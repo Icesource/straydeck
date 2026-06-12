@@ -69,19 +69,19 @@ def test_status_mapping():
 
 
 def test_name_precedence():
-    # prior name wins over title
+    # DD-035: title is the name — pass-through, prior no longer freezes it
     prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
              "initiatives": [{"id": "old-slug", "name": "老名字",
                               "sessions": ["s1"]}]}]}
     mm = run([mk_summary("s1", title="新起的名")], prior=prior)
-    assert cards_of(mm)[0]["name"] == "老名字"
-    # placeholder prior name upgrades to title (DD-030 好名字拷贝)
+    assert cards_of(mm)[0]["name"] == "新起的名"
+    # no title (pre-DD-033 summary) → prior name inherited
     prior2 = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
               "initiatives": [{"id": "subcard::s2", "name": "fix-timeout",
                                "sessions": ["s2"]}]}]}
-    mm2 = run([mk_summary("s2", title="超时根因修复")], prior=prior2,
+    mm2 = run([mk_summary("s2")], prior=prior2,
               created={"s2": {"parent": "p", "slug": "fix-timeout"}})
-    assert cards_of(mm2)[0]["name"] == "超时根因修复"
+    assert cards_of(mm2)[0]["name"] == "fix-timeout"
     # no prior, no title → 目标 first sentence
     mm3 = run([mk_summary("s3", goal="排查 Diamond 推送丢失。然后别的。")])
     assert cards_of(mm3)[0]["name"] == "排查 Diamond 推送丢失"
