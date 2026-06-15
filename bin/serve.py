@@ -631,9 +631,17 @@ def _attach_resource_identity(mindmap: dict) -> int:
 
 RESOURCE_STATUS_JSON = CACHE_DIR / "resource-status.json"
 RESOURCE_EVENTS_JSON = CACHE_DIR / "resource-events.json"   # DD-035 S4 transition ledger
-_RES_SWEEP_LAST = [0.0]            # monotonic time of the last background sweep
-_RES_SWEEP_MIN_INTERVAL = 90.0    # throttle: at most one lazy sweep per 90s
-_RES_SWEEP_RUNNING = threading.Lock()
+# DD-035: background poll. The cockpit's value is catching state changes you
+# DIDN'T go looking for (a CR comes back for review → the band rises while you're
+# elsewhere), so we refresh proactively on a timer rather than only on-view.
+# Kept lean: only two "free" optimizations survive — terminal resources are never
+# re-queried, and errored ones back off — everything else is just the interval.
+_RES_POLL_INTERVAL = 600.0        # poll every 10 min
+_RES_POLL_IDLE_PAUSE = 7200.0     # pause polling if nobody's opened the dashboard in 2h
+_RES_POLL_TTL = 540.0             # don't re-query a resource fetched < 9 min ago (e.g. a manual ⟳)
+_RES_POLL_ACTIVE_DAYS = 30.0      # skip resources on cards untouched > 30 days
+_RES_POLL_BUDGET = 60             # per-cycle safety cap (well above the typical ~30 non-terminal)
+_DASHBOARD_LAST_VIEW = [0.0]      # wall-clock of the last /api/data render (drives idle-pause)
 
 
 def _now_iso() -> str:
@@ -682,10 +690,11 @@ def _run_status_cli(argv: list) -> str:
     return p.stdout
 
 
-def _resource_status_sweep(mindmap: dict, budget: int = 12,
-                           force_artifacts: list = None) -> list:
+def _resource_status_sweep(mindmap: dict, budget: int = 60,
+                           force_artifacts: list = None,
+                           ttl_sec: float = None, active_days: float = None) -> list:
     """One refresh pass. Holds the sidecar lock for the whole read-run-write so
-    the manual button and the lazy background sweep can't clobber each other."""
+    the manual button and the background poll can't clobber each other."""
     if _status_refresh is None:
         return []
     now_ts = time.time()
@@ -706,7 +715,10 @@ def _resource_status_sweep(mindmap: dict, budget: int = 12,
                 return not (a.get("url") or "").strip().lower().startswith("http")
             due = [a for a in force_artifacts if _worth(a)]
         else:
-            due = [a for _, a in _status_refresh.collect_due(mindmap, sidecar, now_ts)]
+            due = [a for _, a in _status_refresh.collect_due(
+                mindmap, sidecar, now_ts,
+                ttl_sec if ttl_sec is not None else _RES_POLL_TTL,
+                active_days if active_days is not None else _RES_POLL_ACTIVE_DAYS)]
         events = _status_refresh.run_sweep(
             due, providers, run=_run_status_cli, now_iso=_now_iso(),
             sidecar=sidecar, which=which, budget=budget)
@@ -733,31 +745,27 @@ def _attach_resource_status(mindmap: dict) -> int:
     return _status_refresh.apply_status(mindmap, _load_resource_status())
 
 
-def _maybe_bg_resource_sweep(mindmap: dict) -> None:
-    """Kick a throttled background refresh when someone's looking at the
-    dashboard AND something non-terminal is past its TTL. Never blocks the
-    request; the freshened status shows up on the next /api/data poll."""
-    if _status_refresh is None or not mindmap:
+def _resource_poll_loop() -> None:
+    """DD-035: the background resource poll. Every interval, refresh non-terminal
+    resources across recently-active cards — so a CR/MR coming back for review
+    raises the card's band even while you're working elsewhere. Pauses itself when
+    the dashboard's been idle a while, so a laptop left open doesn't keep hitting
+    the platform for nobody."""
+    if _status_refresh is None:
         return
-    now = time.time()
-    if now - _RES_SWEEP_LAST[0] < _RES_SWEEP_MIN_INTERVAL:
-        return
-    if not _RES_SWEEP_RUNNING.acquire(blocking=False):
-        return
-    try:
-        sidecar = _load_resource_status()
-        if not _status_refresh.collect_due(mindmap, sidecar, now):
-            return                                 # nothing due → don't spawn
-        _RES_SWEEP_LAST[0] = now
-    finally:
-        _RES_SWEEP_RUNNING.release()
-
-    def _worker():
+    while True:
+        time.sleep(_RES_POLL_INTERVAL)
         try:
-            _resource_status_sweep(mindmap)
+            if time.time() - _DASHBOARD_LAST_VIEW[0] > _RES_POLL_IDLE_PAUSE:
+                continue                           # idle — skip this cycle
+            mm = json.loads(DASHBOARD_JSON.read_text())
+            _attach_resource_urls(mm)              # backfill urls
+            _attach_resource_identity(mm)          # canonical identity + deploy app_id
+            evs = _resource_status_sweep(mm, budget=_RES_POLL_BUDGET)
+            if evs:
+                print(f"[resource-poll] {len(evs)} status transition(s)")
         except Exception:
             pass
-    threading.Thread(target=_worker, daemon=True).start()
 
 
 def _attach_code_location(mindmap: dict) -> int:
@@ -1566,7 +1574,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
             _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
             _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
-            _maybe_bg_resource_sweep(data.get("mindmap"))  # DD-035 S2: throttled live refresh
+            _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
         # DD-027: merge in placeholder cards for work created since the last
@@ -2812,6 +2820,13 @@ def serve(open_browser: bool = True):
             sched_thread.start()
             print("[serve] derived scheduler: tips every 2h, weekly Fri noon",
                   file=sys.stderr)
+
+            # DD-035: background resource-status poll (10 min, pauses when idle).
+            if _status_refresh is not None and (shutil.which("a1") or shutil.which("gh")):
+                threading.Thread(target=_resource_poll_loop, daemon=True,
+                                 name="ccw-resource-poll").start()
+                print("[serve] resource poll: every 10 min (pauses when dashboard idle 2h)",
+                      file=sys.stderr)
 
             # Background update-checker. Updates cache/update_state.json
             # every 24h; the dashboard polls /api/version for the banner.
