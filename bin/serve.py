@@ -630,6 +630,7 @@ def _attach_resource_identity(mindmap: dict) -> int:
 # --------------------------------------------------------------------------- #
 
 RESOURCE_STATUS_JSON = CACHE_DIR / "resource-status.json"
+RESOURCE_EVENTS_JSON = CACHE_DIR / "resource-events.json"   # DD-035 S4 transition ledger
 _RES_SWEEP_LAST = [0.0]            # monotonic time of the last background sweep
 _RES_SWEEP_MIN_INTERVAL = 90.0    # throttle: at most one lazy sweep per 90s
 _RES_SWEEP_RUNNING = threading.Lock()
@@ -648,10 +649,26 @@ def _load_resource_status() -> dict:
 
 
 def _save_resource_status(sidecar: dict) -> None:
+    _atomic_write_json(RESOURCE_STATUS_JSON, sidecar)
+
+
+def _load_resource_events() -> dict:
     try:
-        tmp = RESOURCE_STATUS_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(sidecar, ensure_ascii=False, indent=1))
-        os.replace(tmp, RESOURCE_STATUS_JSON)
+        d = json.loads(RESOURCE_EVENTS_JSON.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_resource_events(ledger: dict) -> None:
+    _atomic_write_json(RESOURCE_EVENTS_JSON, ledger)
+
+
+def _atomic_write_json(path, obj) -> None:
+    try:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1))
+        os.replace(tmp, path)
     except Exception:
         pass
 
@@ -688,7 +705,18 @@ def _resource_status_sweep(mindmap: dict, budget: int = 12,
             due, providers, run=_run_status_cli, now_iso=_now_iso(),
             sidecar=sidecar, which=which, budget=budget)
         _save_resource_status(sidecar)
+        if events:                                  # DD-035 S4: persist transitions
+            ledger = _status_refresh.merge_events(_load_resource_events(), events)
+            _save_resource_events(ledger)
     return events
+
+
+def _attach_resource_events(mindmap: dict) -> int:
+    """DD-035 S4 render overlay: hang each card's unacked status-transition events
+    off init['resource_events'] so the cockpit can surface 『CR 评审通过』etc."""
+    if _status_refresh is None or not mindmap:
+        return 0
+    return _status_refresh.attach_events(mindmap, _load_resource_events())
 
 
 def _attach_resource_status(mindmap: dict) -> int:
@@ -1531,6 +1559,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
             _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
+            _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
             _maybe_bg_resource_sweep(data.get("mindmap"))  # DD-035 S2: throttled live refresh
         except Exception:
             pass
@@ -1698,6 +1727,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/send": "_handle_send",
         "/api/suggest": "_handle_suggest",
         "/api/resource-refresh": "_handle_resource_refresh",
+        "/api/resource-ack": "_handle_resource_ack",
     }
 
     def do_POST(self):
@@ -1749,6 +1779,46 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         events = _resource_status_sweep(d, budget=24,
                                         force_artifacts=card.get("artifacts") or [])
         return self._reply(200, {"ok": True, "events": events, "n": len(events)})
+
+    def _handle_resource_ack(self, body: dict):
+        """DD-035 S4: mark a resource transition event read. Accepts one
+        `identity` or a `card_id` (acks all of that card's events)."""
+        ident = (body.get("identity") or "").strip()
+        cid = (body.get("card_id") or body.get("id") or "").strip()
+        with _cache_lock("resource-status"):
+            ledger = _load_resource_events()
+            n = 0
+            if ident:
+                if ident in ledger:
+                    ledger[ident]["acked"] = True
+                    n = 1
+            elif cid:
+                # ack every event whose identity belongs to this card's artifacts
+                idents = self._identities_for_card(cid)
+                for i in idents:
+                    if i in ledger and not ledger[i].get("acked"):
+                        ledger[i]["acked"] = True
+                        n += 1
+            else:
+                return self._reply(400, {"error": "identity or card_id required"})
+            if n:
+                _save_resource_events(ledger)
+        return self._reply(200, {"ok": True, "acked": n})
+
+    def _identities_for_card(self, cid: str) -> set:
+        try:
+            d = json.loads(DASHBOARD_JSON.read_text())
+            if _resources is not None:
+                _attach_resource_urls(d)
+                _attach_resource_identity(d)
+            for ws in d.get("workspaces", []) or []:
+                for i in (ws.get("initiatives") or []):
+                    if i.get("id") == cid:
+                        return {a.get("identity") for a in (i.get("artifacts") or [])
+                                if a.get("identity")}
+        except Exception:
+            pass
+        return set()
 
     def _handle_send(self, body: dict):
         """Inject a message into a session's LIVE tmux holder (the webterminal

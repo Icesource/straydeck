@@ -199,6 +199,12 @@
   .res-refresh{margin-left:8px;font-family:var(--mono);font-size:10px;color:var(--ink-faint);cursor:pointer;border:1px solid var(--hair);border-radius:4px;padding:1px 6px;background:none;vertical-align:middle}
   .res-refresh:hover{color:var(--run);border-color:var(--run)} .res-refresh:disabled{opacity:.5;cursor:default}
   .tr-h .res-refresh{margin-left:auto;float:right}
+  /* DD-035 S4: resource transition event rows (top of card detail) */
+  .res-events{display:flex;flex-direction:column;gap:4px;margin:2px 0 10px}
+  .res-ev{font-size:11.5px;padding:5px 9px;border-radius:5px;cursor:pointer;border:1px solid transparent}
+  .res-ev.act{color:var(--needs);background:var(--needs-bg);border-color:var(--needs-edge)}
+  .res-ev.info{color:var(--ink-dim);background:color-mix(in srgb,var(--done) 8%,transparent);border-color:var(--hair)}
+  .res-ev:hover{filter:brightness(1.15)}
   .timer{font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);text-align:right;justify-self:end}
   .row[data-band="needs_you"] .timer{color:var(--needs)}
   .go{justify-self:center;width:26px;height:26px;border-radius:6px;border:1px solid var(--hair);color:var(--ink-faint);display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .12s}
@@ -639,6 +645,11 @@
     // ended blocked on you. It outranks done_unread ("待查看") and the old
     // blocker-text regex.
     if(init.awaiting_user) return {band:'needs_you', reason:init.awaiting_user, since};
+    // DD-035 S4: a resource transition that needs YOU (CR approved → 可合并;
+    // 发布回滚 → 出事了) raises the card. Only these two; merged/closed are info,
+    // shown as event rows but they do NOT promote the band (avoid 狼来了).
+    const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
+    if(rev) return {band:'needs_you', reason:resEventMsg(rev), since};
     if(dun) return {band:'done_unread', reason:'AI 已完成,待你查看', since};
     // Only let 'done'/'paused' collapse the card when the session ISN'T still open.
     if(!idle){
@@ -667,6 +678,7 @@
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
+        resource_events:init.resource_events||[],   // DD-035 S4: status-transition events
         merge_status:init.merge_status||null,
         tasks_total:tasks.length, tasks_pending:tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
@@ -869,6 +881,16 @@
     if(a&&a.status_error)return `实查失败(${a.status_error})· 显示会话态`;
     return '来自会话文本 · 未实查';}
   const isResTerminal=a=>RES_TERMINAL.has(resStatus(a));
+  // DD-035 S4: human message for a status-transition event (output_lang here, so
+  // the message stays out of the platform-agnostic Python core).
+  function resEventMsg(e){const lbl=(typeof resLbl==='function'?resLbl(e.type):(e.type||'').toUpperCase())||'资源';
+    const ref=e.ref_id?(' '+e.ref_id):'';const s=(e.status||'').toLowerCase();
+    if(s==='approved')return `✓ ${lbl}${ref} 评审通过 — 可以合并了`;
+    if(s==='rolled-back')return `⚠ ${lbl}${ref} 已回滚 — 需要你看一下`;
+    if(s==='merged')return `✓ ${lbl}${ref} 已合并`;
+    if(s==='closed')return `${lbl}${ref} 已关闭`;
+    if(s==='live')return `✓ ${lbl}${ref} 已发布`;
+    const m=RES_ST[s];return `${lbl}${ref} → ${m?m[0]:s}`;}
   // DD-035 S3: dashboard view sorts external resources actionable-first.
   const extArts=arts=>sortRes(dedupe((arts||[]).filter(isExternal)));
   const locArts=arts=>dedupe((arts||[]).filter(a=>RES_CODELOC.has((a.type||'').toLowerCase())));
@@ -928,6 +950,10 @@
     if(parts.length<=1)return `<div class="progress">${esc(t||'')}</div>`;
     return `<div class="sectit">进展</div><ul class="prog-steps">`+parts.map(p=>`<li>${esc(p)}</li>`).join('')+`</ul>`;}
   function detail(r){let h='';
+    // DD-035 S4: unacked resource transitions surface at the top (actionable
+    // first); click any to mark it read. Action-kind ones also colour the row.
+    {const revs=(r.resource_events||[]).filter(e=>e&&!e.acked);
+     if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="点击标记已读" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
     if(r.summary)h+=`<div class="summary">${esc(r.summary)}</div>`;
     if(r.fresh)h+=`<div class="fresh-tag" title="本轮会话总结的最新状态,AI 跨会话归并仍在进行">● 实时 · 本轮进展</div>`;
     if(r.progress)h+=progSteps(r.progress);
@@ -1581,6 +1607,12 @@
     }catch(e){ toast('实查失败:'+e); }
     finally{ if(btn){btn.disabled=false;btn.textContent='⟳ 实查';} }
   }
+  // DD-035 S4: mark a resource transition event read (one identity, or whole card).
+  async function ackResEvent(ev,cardId,identity){ if(ev)ev.stopPropagation();
+    try{ await fetch(ORIGIN+'/api/resource-ack',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(identity?{identity}:{card_id:cardId})});
+      toast('已标记已读'); await loadData();
+    }catch(e){ toast('操作失败'); } }
 
   function setView(v){document.body.dataset.view=v;try{localStorage.setItem('cockpit-view',v)}catch(e){}
     document.querySelectorAll('#viewtog button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));

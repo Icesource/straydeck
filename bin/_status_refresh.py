@@ -300,7 +300,11 @@ def run_sweep(artifacts: list, providers: list, run, now_iso: str,
         if not argv:
             continue
         ident = art.get("identity") or ""
-        prev = (sidecar.get(ident) or {}).get("status")
+        # baseline for "did it change": the last live value if we have one, else
+        # the artifact's session-text status — so a first sweep that finds the
+        # session was stale (pending → merged/closed) still emits a transition.
+        prev = ((sidecar.get(ident) or {}).get("status")
+                or (art.get("status") or "").strip().lower() or None)
         done += 1
         try:
             out = prov.parse(art, run(argv))
@@ -324,11 +328,77 @@ def run_sweep(artifacts: list, providers: list, run, now_iso: str,
         if prev and prev != out["status"]:
             events.append({
                 "identity": ident, "type": (art.get("type") or ""),
+                "ref_id": str(art.get("ref_id") or ""),
                 "title": (art.get("title") or art.get("ref_id") or ""),
                 "prev": prev, "status": out["status"], "raw": ent["raw"],
                 "at": now_iso,
             })
     return events
+
+
+# --------------------------------------------------------------------------- #
+# DD-035 S4 — attention coupling
+# --------------------------------------------------------------------------- #
+
+# Transitions that should RAISE the card's attention band to needs_you:
+#   approved   → a reviewer passed your CR/MR; it's now on you to merge.
+#   rolled-back → a deploy reverted; something's wrong, look now.
+# Everything else (merged/closed/live/…) is informational — show, don't promote.
+ATTENTION_TRANSITIONS = frozenset({"approved", "rolled-back"})
+
+
+def transition_kind(status: str) -> str:
+    """'action' (raise band) | 'info' (just surface). Drives S4's band promotion
+    and the cockpit event-row colour."""
+    return "action" if (status or "").strip().lower() in ATTENTION_TRANSITIONS else "info"
+
+
+def is_attention_transition(ev: dict) -> bool:
+    return bool(ev) and not ev.get("acked") and \
+        (ev.get("status") or "").strip().lower() in ATTENTION_TRANSITIONS
+
+
+def merge_events(ledger: dict, events: list) -> dict:
+    """Fold freshly-swept transition events into the persistent ledger (keyed by
+    identity, latest transition wins, unacked). Returns the ledger (mutated)."""
+    if not isinstance(ledger, dict):
+        ledger = {}
+    for ev in (events or []):
+        ident = ev.get("identity")
+        if not ident:
+            continue
+        ledger[ident] = {
+            "type": ev.get("type") or "", "ref_id": ev.get("ref_id") or "",
+            "title": ev.get("title") or "",
+            "prev": ev.get("prev") or "", "status": ev.get("status") or "",
+            "at": ev.get("at") or "", "acked": False,
+            "kind": transition_kind(ev.get("status")),
+        }
+    return ledger
+
+
+def attach_events(mindmap: dict, ledger: dict) -> int:
+    """Hang each card's UNACKED transition events off init['resource_events'],
+    matched by the identities of that card's artifacts. Returns count attached."""
+    if not mindmap or not ledger:
+        return 0
+    n = 0
+    for w in (mindmap.get("workspaces") or []):
+        for init in (w.get("initiatives") or []):
+            idents = {a.get("identity") for a in (init.get("artifacts") or [])
+                      if a.get("identity")}
+            evs = [dict(ledger[i], identity=i) for i in idents
+                   if i in ledger and not ledger[i].get("acked")]
+            if evs:
+                evs.sort(key=lambda e: (0 if e.get("kind") == "action" else 1,
+                                        _neg_at(e.get("at"))))
+                init["resource_events"] = evs
+                n += len(evs)
+    return n
+
+
+def _neg_at(at: str):
+    return -_parse_iso(at)
 
 
 def _classify_error(e: Exception) -> str:

@@ -219,6 +219,57 @@ def test_apply_status_overlay():
     assert arts[1]["status_error"] == "auth"
 
 
+# --- S4: transition events + attention coupling -----------------------------
+
+def test_transition_kind_and_attention():
+    assert S.transition_kind("approved") == "action"
+    assert S.transition_kind("rolled-back") == "action"
+    assert S.transition_kind("merged") == "info"
+    assert S.transition_kind("closed") == "info"
+    assert S.is_attention_transition({"status": "approved"}) is True
+    assert S.is_attention_transition({"status": "merged"}) is False
+    assert S.is_attention_transition({"status": "approved", "acked": True}) is False
+
+
+def test_sweep_emits_event_on_first_fetch_when_session_was_stale():
+    # sidecar empty → baseline is the artifact's session status (pending). Live
+    # says merged → that's a real transition the user should see.
+    arts = [_art("codereview:9", "mr", status="pending", ctx={"repo": "g/r"})]
+    sidecar = {}
+    events = S.run_sweep(arts, S.default_providers(),
+                         run=lambda a: MR_JSON, now_iso=NOW, sidecar=sidecar)
+    assert len(events) == 1 and events[0]["prev"] == "pending" and events[0]["status"] == "merged"
+
+
+def test_merge_events_and_attach():
+    ledger = {}
+    ledger = S.merge_events(ledger, [
+        {"identity": "codereview:1", "type": "mr", "ref_id": "1",
+         "prev": "pending", "status": "approved", "at": NOW},
+        {"identity": "change:2", "type": "cr", "ref_id": "2",
+         "prev": "pending", "status": "merged", "at": NOW},
+    ])
+    assert ledger["codereview:1"]["kind"] == "action"   # approved raises attention
+    assert ledger["change:2"]["kind"] == "info"
+    mm = {"workspaces": [{"initiatives": [
+        {"id": "c1", "artifacts": [_art("codereview:1", "mr"), _art("change:2", "cr")]},
+        {"id": "c2", "artifacts": [_art("codereview:99", "mr")]},
+    ]}]}
+    n = S.attach_events(mm, ledger)
+    inits = mm["workspaces"][0]["initiatives"]
+    assert n == 2
+    # action event sorts before info within the card
+    assert inits[0]["resource_events"][0]["status"] == "approved"
+    assert "resource_events" not in inits[1]            # no matching identity
+
+
+def test_attach_events_skips_acked():
+    ledger = {"codereview:1": {"status": "approved", "kind": "action", "acked": True}}
+    mm = {"workspaces": [{"initiatives": [
+        {"id": "c1", "artifacts": [_art("codereview:1", "mr")]}]}]}
+    assert S.attach_events(mm, ledger) == 0
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
