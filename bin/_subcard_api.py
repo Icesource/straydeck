@@ -236,8 +236,17 @@ class SubcardAPI:
         if ttyd:
             import socket as _socket
             s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+            # `-A` attaches to the LIVE holder (the running claude) if it exists;
+            # if claude has since EXITED and the holder is gone, `-A` recreates it —
+            # and without a create-cmd that meant a bare shell (the "重启后进子卡变
+            # 命令行" bug). So carry a `claude --resume <sid>` create-fallback (mirrors
+            # the main-session _wrap_in_holder): alive→attach same claude, dead→resume.
+            # Single-driver safe: -A never spawns a second attach.
+            resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec " + shlex.quote(claude)
+                          + " --resume " + shlex.quote(child_sid) + " --dangerously-skip-permissions")
             attach = (shlex.quote(tmux) + " -L " + S._TMUX_SOCKET + " -f " + shlex.quote(str(S._TMUX_CONF))
-                      + " new-session -A -s " + shlex.quote(holder))
+                      + " new-session -A -s " + shlex.quote(holder)
+                      + " bash -lc " + shlex.quote(resume_cmd))
             args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                     "-t", "titleFixed=" + wt_name, "-t", "rendererType=dom",
                     "-t", "rightClickSelectsWord=true"]
