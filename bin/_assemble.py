@@ -96,28 +96,40 @@ def assign_level(init: dict) -> str:
     return "card"
 
 
-def card_name(prior_init: dict | None, fm: dict, body: str,
-              created_ent: dict | None, ws_name: str) -> str:
-    """DD-036: the card name IS the Layer-1 `title:` — pass-through, main and
-    sub cards alike. Stability lives where the semantics live: Rule 15 feeds
-    the current name back into Layer 1 (<prior_title>, copy byte-for-byte
-    unless the mission genuinely pivoted), so the assembler must not re-freeze
-    it — prior-wins here silently discarded every legitimate pivot (real case:
-    a standby sub-card re-tasked to file an ISSUE stayed「HSF 工作区概览」
-    forever while its summary title had long self-corrected).
+def compute_anchor(prior_init: dict | None, fm: dict, body: str,
+                   created_ent: dict | None, ws_name: str,
+                   pinned: str = "") -> tuple[str, bool, bool]:
+    """DD-037: split the card name into two layers. The ANCHOR (returned here,
+    stored as `name`) is the stable memory point — frozen the moment the card
+    gets its first real Layer-1 title; thereafter only a user pin moves it. The
+    SUBTITLE (the live title, computed in build_card) carries the moving
+    "current focus" separately, so the anchor needn't be perfect — DD-036's
+    pivot case (standby sub-card re-tasked) is absorbed by the subtitle, not by
+    re-naming the card.
 
-    No title (pre-DD-033 summaries) → the old ladder: prior card name →
-    first sentence of `# 目标` → created slug / workspace name."""
+    Returns (anchor, frozen, pinned_flag).
+
+    Ladder:
+      user pinned         → pin text, frozen + pinned, AI never touches it
+      prior already frozen → carry byte-for-byte (locked)
+      not frozen + title   → ★FREEZE★ anchor = title[:60]
+      not frozen, no title → temp name (refinable): prior anchor → 目标首句 →
+                             created slug / workspace name
+    """
+    if pinned:
+        return pinned[:60], True, True
+    prior_anchor = (prior_init or {}).get("name", "").strip()
+    if (prior_init or {}).get("anchor_frozen") and prior_anchor:
+        return prior_anchor, True, False
     title = (fm.get("title") or "").strip()
     if title:
-        return title[:60]
-    prior_name = (prior_init or {}).get("name", "").strip()
-    if prior_name:
-        return prior_name
+        return title[:60], True, False
+    if prior_anchor:
+        return prior_anchor, False, False
     goal = first_sentence(c._body_section(body, "目标", "Goal"))
     if goal:
-        return goal
-    return (created_ent or {}).get("slug") or ws_name
+        return goal, False, False
+    return ((created_ent or {}).get("slug") or ws_name), False, False
 
 
 # ---------- tasks / artifacts: monotone merge vs PRIOR -----------------------
@@ -233,7 +245,8 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
 
 def build_card(sid: str, fm: dict, body: str, raw_fm: str,
                prior_init: dict | None, created_ent: dict | None,
-               hidden_by_init: dict[str, set[str]], now_iso: str) -> dict:
+               hidden_by_init: dict[str, set[str]], now_iso: str,
+               pinned_anchors: dict[str, str] | None = None) -> dict:
     """One session → one card. Field sources per DD-033's table."""
     cwd = fm.get("cwd") or ""
     ws_name = c._ws_name_for_cwd(cwd)
@@ -244,9 +257,14 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     if prior_init and prior_init.get("id"):
         hidden |= hidden_by_init.get(prior_init["id"]) or set()
 
+    # DD-037: pin may be keyed by the canonical card::<sid> or a prior id.
+    pinned = (pinned_anchors or {}).get(cid) or \
+        (pinned_anchors or {}).get((prior_init or {}).get("id")) or ""
+    anchor, anchor_frozen, anchor_pinned = compute_anchor(
+        prior_init, fm, body, created_ent, ws_name, pinned)
     init: dict = {
         "id": cid,
-        "name": card_name(prior_init, fm, body, created_ent, ws_name),
+        "name": anchor,
         "status": derive_status(fm),
         "summary": c._body_section(body, "目标", "Goal") or
                    (prior_init or {}).get("summary", ""),
@@ -258,6 +276,16 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
         "linked_cwds": [cwd] if cwd else [],
         "last_activity_at": fm.get("last_activity_at") or now_iso,
     }
+    if anchor_frozen:
+        init["anchor_frozen"] = True
+    if anchor_pinned:
+        init["anchor_pinned"] = True
+    # DD-037: subtitle = the live Layer-1 title (the moving "current focus").
+    # Only carried when it actually differs from the frozen anchor — early life
+    # (title just froze the anchor) shows one line, divergence shows two.
+    title = (fm.get("title") or "").strip()
+    if title and title[:60] != anchor:
+        init["subtitle"] = title[:80]
     arts = merge_artifacts(prior_init, c.parse_artifacts_from_fm(raw_fm),
                            fm.get("last_activity_at") or "", hidden)
     if arts:
@@ -282,7 +310,8 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
              deleted_ids: list[str], archived_ids: set[str],
              tomb_sids: dict[str, str], hidden_by_init: dict[str, set[str]],
              now_iso: str, *, hot_hours: int | None = None,
-             min_turns: int | None = None) -> dict:
+             min_turns: int | None = None,
+             pinned_anchors: dict[str, str] | None = None) -> dict:
     """Assemble the full mindmap. Pure: every input is an argument.
 
     all_summaries: [(sid, fm, body, raw_fm)] — classify.collect_summaries()
@@ -333,7 +362,7 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
             except (TypeError, ValueError):
                 pass
         card = build_card(sid, fm, body, raw_fm, prior_init, created_ent,
-                          hidden_by_init, now_iso)
+                          hidden_by_init, now_iso, pinned_anchors)
         if card["id"] in dead_ids or (prior_init or {}).get("id") in dead_ids:
             continue
         cards.append(card)
@@ -432,7 +461,8 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
 
     new_mm = assemble(all_summaries, prior, c.load_created_cards_map(),
                       deleted_ids, archived_ids, tomb_sids,
-                      c.load_hidden_artifacts(), c.now_utc_iso())
+                      c.load_hidden_artifacts(), c.now_utc_iso(),
+                      pinned_anchors=c.load_pinned_anchors())
 
     n_cards = sum(len(w["initiatives"]) for w in new_mm["workspaces"])
     print(f"[assemble] {len(all_summaries)} summaries → {n_cards} cards in "
