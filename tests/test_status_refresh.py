@@ -59,15 +59,15 @@ def test_normalizers():
 
 DEPLOY_JSON = json.dumps({"deployOrderId": 155000003, "status": "SUCCESS",
     "description": "hsfops 日常发布单", "pipelineName": "日常",
-    "realDeployUrl": "https://cd.example.com/ec/app/23182/deploy/order?id=155000003&envId=1111111"})
+    "realDeployUrl": "https://cd.example.com/ec/app/12345/deploy/order?id=155000003&envId=1111111"})
 
 
 def test_deploy_provider_plan_and_parse_fills_url():
     p = S.AoneProvider()
-    a = _art("deploy:155000003", "deployment", ctx={"app_id": "23182"})
+    a = _art("deploy:155000003", "deployment", ctx={"app_id": "12345"})
     assert p.match(a)
     assert p.plan(a) == ["a1", "app", "deploy-order", "get", "155000003",
-                         "--app", "23182", "--format", "json"]
+                         "--app", "12345", "--format", "json"]
     r = p.parse(a, DEPLOY_JSON)
     assert r["status"] == "live"                       # SUCCESS → live (terminal)
     assert r["url"].startswith("https://") and "deploy/order" in r["url"]
@@ -126,8 +126,9 @@ def test_github_provider():
 
 def test_artifact_due_terminal_and_ttl():
     now = 1_000_000.0
-    # terminal effective status → never query
-    assert S.artifact_due(_art("change:1", "cr", status="closed"), {}, now) is False
+    # terminal effective status WITH a url → settled, never query
+    assert S.artifact_due(_art("change:1", "cr", status="closed",
+                               url="https://x/cr/1"), {}, now) is False
     # non-terminal, never fetched → due
     assert S.artifact_due(_art("change:2", "cr"), {}, now) is True
     # no identity → can't dispatch → not due

@@ -139,10 +139,10 @@ def test_bare_deploy_order_gets_identity_and_app_id():
     assert deploy["identity"] == "deploy:155000003"
     # a sibling on the same card carries app_id (e.g. a change/变更单 link)
     sibling = {"type": "cr", "ref_id": "34600001",
-               "url": "https://cd.example.com/unite/micro/cr/app/23182/34600001"}
+               "url": "https://cd.example.com/unite/micro/cr/app/12345/34600001"}
     arts = [sibling, deploy]
     _resources.canonicalize_all(arts)   # canonicalizes + links app_id
-    assert deploy["res_ctx"]["app_id"] == "23182"
+    assert deploy["res_ctx"]["app_id"] == "12345"
     # too-short / non-numeric deployment refs are left alone (no false identity)
     short = {"type": "deployment", "ref_id": "12"}
     assert _resources.canonicalize(short) is False and "identity" not in short
