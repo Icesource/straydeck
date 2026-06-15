@@ -267,11 +267,6 @@ class SubcardAPI:
                 S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
             except Exception:
                 pass
-        if parent and S._subcards is not None:
-            try:
-                S._subcards.record(str(S.SUBCARDS_JSON), child_sid, parent, wt_name)
-            except Exception:
-                pass
         try:
             ent = S._TERMINALS.pop(token, None)
             if ent:
@@ -428,12 +423,7 @@ class SubcardAPI:
                 removed_wt = wt_path
         except Exception:
             pass
-        # 3. unregister from the sub-card registry (legacy + unified)
-        try:
-            if S._subcards:
-                S._subcards.remove(str(S.SUBCARDS_JSON), sid)
-        except Exception:
-            pass
+        # 3. unregister from the sub-card registry
         if S._created is not None:
             try:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
@@ -494,15 +484,13 @@ class SubcardAPI:
 
 
     def _parent_of_sid(self, sid: str) -> str:
-        for mod, path, idx in ((S._created, S.CREATED_JSON, lambda d: S._created.by_sid(d)),
-                               (S._subcards, S.SUBCARDS_JSON, lambda d: d)):
-            try:
-                if mod:
-                    ent = (idx(mod.load(str(path))) or {}).get(sid)
-                    if ent and ent.get("parent"):
-                        return ent["parent"]
-            except Exception:
-                pass
+        try:
+            if S._created:
+                ent = (S._created.by_sid(S._created.load(str(S.CREATED_JSON))) or {}).get(sid)
+                if ent and ent.get("parent"):
+                    return ent["parent"]
+        except Exception:
+            pass
         return ""
 
 
@@ -538,11 +526,6 @@ class SubcardAPI:
                 removed = wt
             except Exception as e:
                 print(f"[teardown] {sid[:12]}: {e}", file=sys.stderr)
-        try:
-            if S._subcards:
-                S._subcards.remove(str(S.SUBCARDS_JSON), sid)
-        except Exception:
-            pass
         try:
             if S._created:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)

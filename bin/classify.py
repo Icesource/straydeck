@@ -12,7 +12,7 @@ Reads:
   - cache/dashboard.json             (PRIOR — name stability + monotone floors)
   - cache/deleted_ids.json / cache/archive/   (tombstones, id + session level)
   - cache/user_overrides.json        (task toggles, hidden artifacts)
-  - cache/created-cards.json / subcards.json  (user-created card registry)
+  - cache/created-cards.json         (user-created card registry; sole writer)
 
 Writes:
   - cache/dashboard.json             (replaces; atomic tmp+rename)
@@ -684,21 +684,15 @@ def archived_ids_on_disk() -> set[str]:
     return out
 
 
-def load_subcards_map() -> dict:
-    """cache/subcards.json — {child_sid: {parent, slug, created_at}} (DD-025)."""
-    try:
-        d = json.loads((CACHE_DIR / "subcards.json").read_text())
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
 def load_created_cards_map() -> dict:
     """DD-030: every user-created card (main OR sub) as {sid: {parent, slug}} —
     so mint_subcard_initiatives claims ALL of them into a stable card, not just
-    sub-cards. Unioned with the legacy subcards.json. A main card has parent=None
-    (link() then leaves it top-level); slug falls back to the workspace name."""
-    out = dict(load_subcards_map())
+    sub-cards. A main card has parent=None (link() then leaves it top-level);
+    slug falls back to the workspace name.
+
+    (The legacy cache/subcards.json union was retired once created-cards.json
+    became the sole writer — its entries are a verified subset of this map.)"""
+    out = {}
     try:
         import _created
         doc = json.loads((CACHE_DIR / "created-cards.json").read_text())

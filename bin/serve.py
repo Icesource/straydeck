@@ -509,10 +509,6 @@ try:
 except Exception:
     _worktree = None
 try:
-    import _subcards  # DD-025: parent↔child sub-card registry
-except Exception:
-    _subcards = None
-try:
     import _resources  # DD-026: mechanical url resolution (backfill + reconstruct)
 except Exception:
     _resources = None
@@ -547,7 +543,6 @@ class _LiveGlobals:
 
 
 _subcard_api.install(_LiveGlobals())
-SUBCARDS_JSON = CACHE_DIR / "subcards.json"
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
 _RES_REMOTE_CACHE: dict = {}   # cwd -> (epoch, remote_url)
@@ -2119,11 +2114,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                   initial_task=(body.get("prompt") or "").strip())
                 # sid 是我们铸的(--session-id),t=0 就确定 —— 不存在捕获竞态。
                 _created.capture_sid(str(CREATED_JSON), token, child_sid)
-            except Exception:
-                pass
-        if parent and _subcards is not None:
-            try:
-                _subcards.record(str(SUBCARDS_JSON), child_sid, parent, wt_name)
             except Exception:
                 pass
         # key the terminal by sid directly (the old token→sid re-key thread is gone:
