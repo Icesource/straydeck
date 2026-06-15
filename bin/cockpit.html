@@ -772,7 +772,9 @@
     // 主卡的 band 永远是它自己的真实状态,不被子卡活动遮蔽(用户 2026-06-11:
     // 「子卡进行中把主卡也带成进行中,看不到主卡实际状态」)。
     for(const r of rows){ if(r.children&&r.children.length){
-      if(r.band==='running'||r.band==='needs_you') continue;   // 主卡自己最优先
+      // 主卡自己最优先;parked 是用户【主动挂起】,子卡的等你不得把它拽回等你带
+      // (DD-038:挂起=请走整条线,否则点了挂起还在等你——和它自己的 band 矛盾)。
+      if(r.band==='running'||r.band==='needs_you'||r.band==='parked') continue;
       const cn=r.children.find(c=>c.band==='needs_you');
       if(cn){ r._own_band=r.band; r.band='needs_you';
         if(!r.reason) r.reason=cn.reason||'子卡等你确认'; } } }
