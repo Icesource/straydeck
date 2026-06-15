@@ -170,6 +170,14 @@ def _resolve_bind(lan: bool):
         return env, None, not _is_loopback_host(env)
     if not lan:
         return "127.0.0.1", None, False
+    # STRAY_LAN_IP=<ip>: pin the SECONDARY (phone-facing) listener explicitly,
+    # keeping loopback primary token-free. Escape hatch for when auto-detect
+    # picks the wrong NIC — e.g. a corp LAN on a non-RFC1918 range (30.x) the
+    # rfc1918 gate skips, while a VPN tunnel's 192.168.x looks "private" but is
+    # unreachable from the phone. Smallest footprint: binds only this one NIC.
+    forced = (os.environ.get("STRAY_LAN_IP") or "").strip()
+    if forced:
+        return "127.0.0.1", forced, not _is_loopback_host(forced)
     ip = _detect_lan_ip()
     if ip and _is_rfc1918(ip):
         return "127.0.0.1", ip, True
