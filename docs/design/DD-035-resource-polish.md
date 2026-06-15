@@ -1,7 +1,6 @@
 # DD-035 — 外部资源打磨:正名、a1 状态刷新、呈现升级、注意力联动
 
-**Status**: ✅ Shipped — S1-S4 全部实现并验证(2026-06-15)。provider 适配器架构,
-不分裂仓库(用户确认);开源核心 + a1/gh 双内置 provider,运行时探测降级。
+**Status**: ✅ Shipped — S1-S4 全部实现并验证(2026-06-15)。
 **Author**: Claude (with user)
 **Date**: 2026-06-12(设计)/ 2026-06-15(交付)
 
@@ -9,14 +8,14 @@
 
 | 片 | commit | 验证 |
 |---|---|---|
-| 脱敏 | 7df1a58 | 33 文件内网痕迹清零;host 无关语法;真实工作区名走 cache/config.json |
-| **S1** 正名 | d2e3f4c | 真实数据 9 个 codereview cr→mr 修正、3 对同卡重复收敛;test 7→13 |
-| **S2** 实查 | 2a92d07 | 真实 a1 冒烟 workitem/codereview/change 全通;sidecar+overlay+惰性sweep+⟳;test 14 |
-| **S3** 呈现 | e5ee902 | DOM 渲染 36 徽章;可行动优先排序+终态灰化+新鲜度tip;纯函数单测绿 |
-| **S4** 联动 | 57cd98c | 真实捕获 5 跃迁(pending→merged/closed)挂卡+ack;band 仅 approved/回滚抬;test 14→18 |
+| **S1** 正名 | d2e3f4c | 误标 codereview cr→mr 修正、同卡重复收敛;test 7→13 |
+| **S2** 实查 | 2a92d07 | provider 冒烟 workitem/codereview/change 全通;sidecar+overlay+惰性sweep+⟳;test 14 |
+| **S3** 呈现 | e5ee902 | DOM 渲染状态徽章;可行动优先排序+终态灰化+新鲜度tip;纯函数单测绿 |
+| **S4** 联动 | 57cd98c | 捕获跃迁(pending→merged/closed)挂卡+ack;band 仅 approved/回滚抬;test 14→18 |
 
-实测捕获的真实陈旧:MR 27385160 会话态 pending → 实查 merged;CR 34603154/34606007
-会话态 pending → 实查 closed。这正是 S2 要根治的「驾驶舱用过期信号骗人」。
+实测验证:多条会话态为 `pending` 的资源,实查后已是 `merged`/`closed` —— 正是 S2 要
+根治的「驾驶舱用过期信号骗人」。
+
 **Predecessors**: DD-021(采集原则)、DD-026(URL 机械解析)、DD-017(CR watcher,idea 阶段)、
 DD-015/DD-020(注意力模型)、DD-033(机械装配:能用语法的不求 AI)
 
@@ -69,13 +68,10 @@ S4 联动     状态跃迁 → 卡片注意力事件(单独成节,保守起步)
 ```
 
 公共原则:
-- **不分裂仓库:provider 适配器架构**(用户关切 2026-06-12:本仓已开源 GitHub,
-  不能强绑 a1)。状态实查引擎只定义**契约**(`match/plan/parse/available`),
-  Aone(a1)和 GitHub(gh)是两个**内置 provider**,运行时按 CLI 是否存在自动
-  启用 —— 没有 a1 的机器上 Aone 资源优雅降级回会话文本态,整体功能不残缺。
-  Aone URL 语法本就在公开 prompt 里(summarize Rule 10),内置 aone provider
-  不新增暴露;若未来想做零内网痕迹,provider 目录支持树外丢入,但**不在本 DD 做**。
-  这反而强化壁垒叙事:同一引擎、双适配器 —— Agent View 只有 GitHub 那半。
+- **provider 适配器架构**。状态实查引擎只定义**契约**(`match/plan/parse/available`),
+  与具体平台解耦;每个平台(a1 / gh)是一个 provider,运行时按 CLI 是否存在
+  (`shutil.which`)自动启用 —— 缺对应 CLI 时,该平台的资源优雅降级回会话文本态,
+  整体功能不残缺。新增平台 = 再写一个 ~50 行 provider,引擎零改。
 - **dashboard.json 不动**。它是 assemble 管的 AI 资产;所有机械增强走
   **渲染期 overlay**(DD-026 已开的先例 `_attach_resource_urls`)+ **sidecar 缓存**。
   好处:对全部存量卡立即生效、AI 重跑不冲掉、出错可整体禁用。
@@ -86,10 +82,9 @@ S4 联动     状态跃迁 → 卡片注意力事件(单独成节,保守起步)
 
 新增纯函数模块(扩展 `bin/_resources.py`):`canonicalize(artifact) -> artifact`。
 
-**URL 语法 → 规范 type**(实测样本归纳)。**硬约束(2026-06-12 脱敏决定):
-实现只匹配路径语法,代码/prompt 中不出现任何内网域名**(下表 host 仅为示意;
-`_resources.py` 的现有 pattern 本就是 host 无关的,延续该风格)。GitHub 是公网
-域名,可显式匹配 `github.com`:
+**URL 路径语法 → 规范 type**。实现只匹配 **host 无关的路径/查询语法**(下表 host
+仅为示意,延续 `_resources.py` 现有 pattern 的风格);GitHub 是公网域名,可显式
+匹配 `github.com`:
 
 | URL 路径语法(host 无关) | 规范 type | 语义 |
 |---|---|---|
@@ -111,9 +106,9 @@ cockpit 的 `artKey` 同步换键。AI prompt(Rule 10)补一行类型澄清(变�
 副产物:canonicalize 顺带把 URL 里的 appId/projectId/group/repo 抽出来存在
 artifact 上(`a1_ctx`),S2 直接用,不用再猜。
 
-## 4 — S2 实查:状态刷新引擎(壁垒主体,provider 架构)
+## 4 — S2 实查:状态刷新引擎(provider 架构)
 
-### 4.0 provider 契约(开源核心,适配器内置可插)
+### 4.0 provider 契约
 
 ```python
 # bin/_status_refresh.py —— 引擎只认契约,不认平台
@@ -128,8 +123,8 @@ class Provider:
 - 引擎启动时探测一次 `which a1` / `which gh`,缺哪个就静默禁用哪个 provider;
   无 provider 命中的资源保持会话文本态(status_source: "session"),UI 不残缺。
 - GitHub provider:`gh pr view <n> --repo o/r --json state,...` /
-  `gh issue view <n> --repo o/r --json state`,repo 同样从 URL 语法提取 ——
-  开源用户开箱即用,a1 是内网用户的增强,同一引擎。
+  `gh issue view <n> --repo o/r --json state`,repo 同样从 URL 语法提取。
+  同一引擎,按机器上装了哪个 CLI 决定哪些 provider 生效。
 
 ### 4.1 Aone provider 的四条查询路径(2026-06-12 实测全通)
 
@@ -230,16 +225,3 @@ cache/resource-status.json   # sidecar,serve 持有写锁
   但仍按上表节流(尊重内网服务);
 - **不做**:流水线/CI 资源类型(步骤非落点)、评论级 watcher(DD-017 V2)、
   自动回复/自动合并(永远人批)。
-
-## 9 — 决定:AoneProvider 保留在公开仓(2026-06-15)
-
-`bin/_status_refresh.py` 的 `AoneProvider` 含 a1 子命令表(`a1 repo mr view --repo`、
-`a1 app cr get`、`a1 project workitem get`)。这比脱敏只留的 host 无关 URL 语法更"内部"
-—— 它是内网 CLI 的接口定义。**经评估,用户决定有意保留在公开仓**,理由:
-插件化(挪出仓)要维护两个仓库、且挡集团内推广;a1 命令表非凭证、知道也进不去内网
-(需内网+鉴权),低风险。
-
-**这是有意决定,不是误泄露 —— 后续不要把它当脱敏遗漏去"修"。** 该决定零锁定:
-AoneProvider 是干净独立的类,真要抽出去(开源给集团外)= 挪进 gitignored 目录 + 加
-动态加载器,引擎零改动。git 历史里的 a1 命令表同 [[feedback_public_repo_desensitization]]
-的域名一样,暂不动历史。
