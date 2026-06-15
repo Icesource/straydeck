@@ -351,14 +351,17 @@
   .tside-h:hover .tside-h-n{color:var(--run)}
   .tside-h.on{cursor:default}
   .tside-h.on:hover .tside-h-n{color:var(--ink)}
-  .tside-item{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:33px;padding:0 11px;text-align:left;
+  .tside-item{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-height:33px;padding:5px 11px;text-align:left;
     border:1px solid var(--hair);border-left:2.5px solid var(--connector);border-radius:8px;background:var(--bg-elev);box-shadow:0 4px 13px rgba(0,0,0,.38);
     color:var(--ink-dim);cursor:pointer;font-family:var(--sans);font-size:12px;transition:transform .14s,border-color .15s,box-shadow .15s}
   .tside-item:hover{border-color:var(--run);transform:translateX(3px);box-shadow:0 9px 22px rgba(0,0,0,.5)}
   .tside-item.on{border-left-color:var(--run);color:var(--ink);border-color:color-mix(in srgb,var(--run) 45%,transparent)}
   .tside-item.sub{margin-left:15px;width:calc(100% - 15px)}
   .tside-item.sub::before{content:'';position:absolute;left:-9px;top:50%;width:8px;height:1px;background:var(--connector)}
-  .tside-item .ts-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tside-item .ts-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+  .tside-item .ts-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tside-item .ts-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--ink-faint);opacity:.78}
+  .ts-pin{margin-left:5px;font-size:9.5px;opacity:.85;vertical-align:1px}
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
@@ -409,7 +412,9 @@
   .ttab.closed{opacity:.62;border-style:dashed}   /* 一级卡片在册但终端未开 — 点开 */
   /* 左侧会话族:一级卡片标题 + 二级(子卡)分组小标题 */
   .tside-h{display:flex;align-items:center;gap:6px}
-  .tside-h .tside-h-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px;letter-spacing:.02em;text-transform:none;font-weight:600;transition:color .12s}
+  .tside-h .tside-h-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+  .tside-h .tside-h-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px;letter-spacing:.02em;text-transform:none;font-weight:600;transition:color .12s}
+  .tside-h .tside-h-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;font-family:var(--sans);color:var(--ink-faint);opacity:.78;text-transform:none;letter-spacing:0;font-weight:400}
   .tside-sub-h{font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-faint);text-transform:uppercase;font-weight:700;margin:7px 0 2px 2px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
   .tside-empty{font-size:11px;color:var(--ink-faint);padding:4px 2px 2px;font-family:var(--mono)}
   /* #3 当前卡片进度时间线 — 横在终端顶部的一条 */
@@ -453,20 +458,25 @@
   }
   .termres .tr-h{font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-dim);text-transform:uppercase;font-weight:700;margin:0 0 2px 2px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
   .termres .tr-h2{margin-top:8px}
-  .reschip{display:flex;align-items:center;gap:7px;box-sizing:border-box;width:100%;height:29px;padding:0 10px 0 7px;
+  .reschip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-height:29px;padding:6px 10px 6px 8px;
     border:1px solid var(--hair);border-left-width:2.5px;border-radius:8px;background:var(--bg-elev);
     box-shadow:0 4px 13px rgba(0,0,0,.38);
     text-decoration:none;text-align:left;cursor:pointer;overflow:hidden;transition:transform .14s,border-color .15s,box-shadow .15s}
+  .reschip.loc{min-height:27px;padding-top:0;padding-bottom:0}
   .reschip:hover{border-color:var(--run);transform:translateX(-3px);box-shadow:0 9px 22px rgba(0,0,0,.5)}
   .reschip.loc:hover{border-color:var(--ink-dim)}
   .reschip.nolink{cursor:default}
-  .reschip .rc-ic{flex:none;display:flex;align-items:center;justify-content:center;height:15px;padding:0 5px;
-    font-family:var(--mono);font-size:8px;font-weight:700;letter-spacing:.04em;border-radius:4px;
+  .reschip .rc-ic{flex:none;display:flex;align-items:center;justify-content:center;height:16px;padding:0 5px;
+    font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.04em;border-radius:4px;
     background:var(--bg-row);border:1px solid var(--hair);color:var(--ink-dim)}
-  .reschip .rc-l{flex:1;min-width:0;font-size:11px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .reschip.loc .rc-l{font-family:var(--mono);font-size:10.5px}
-  .reschip .rc-sub{flex:none;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:8.5px;font-family:var(--mono);color:var(--ink-faint);transition:max-width .2s,opacity .2s}
-  .reschip:hover .rc-sub{max-width:92px;opacity:1}
+  .reschip .rc-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+  .reschip .rc-l{min-width:0;font-size:11.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .reschip.loc .rc-l{flex:1;font-family:var(--mono);font-size:10.5px}
+  .reschip .rc-meta{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap}
+  .reschip .rc-ref{flex:none;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)}
+  .reschip .rc-age{flex:none;font-size:9.5px;color:var(--ink-faint)}
+  .reschip .rc-copy{flex:none;font-size:9px;font-family:var(--mono);color:var(--ink-faint);opacity:.6}
+  .reschip.loc:hover .rc-copy{opacity:1;color:var(--ink-dim)}
   .reschip.k-mr,.reschip.k-pr{border-left-color:var(--mr)} .reschip.k-mr .rc-ic,.reschip.k-pr .rc-ic{color:var(--mr);border-color:color-mix(in srgb,var(--mr) 50%,transparent)}
   .reschip.k-cr{border-left-color:var(--cr)} .reschip.k-cr .rc-ic{color:var(--cr);border-color:color-mix(in srgb,var(--cr) 50%,transparent)}
   .reschip.k-issue{border-left-color:var(--needs)} .reschip.k-issue .rc-ic{color:var(--needs);border-color:var(--needs-edge)}
@@ -686,6 +696,7 @@
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null,
+        subtitle:init.subtitle||null, anchor_pinned:!!init.anchor_pinned,   // DD-037
         progress:init.progress, summary:init.summary });
     }}
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
@@ -701,6 +712,7 @@
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
+        subtitle:init.subtitle||null, anchor_pinned:!!init.anchor_pinned,   // DD-037
         next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
     rows.sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
     const top=groupSubcards(rows);   // DD-025: nest sub-cards under their parent
@@ -753,11 +765,12 @@
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.anchor_pinned,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),
     // DD-025: include sub-cards' state too, else a child's band change alone (its own
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.progress,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+    // DD-037: include subtitle/anchor_pinned so the two-line sidebar + 📌 update live.
+    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,c.anchor_pinned,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
@@ -970,8 +983,38 @@
     const sid0=esc(r.session||'');
     // main's layout (terminal button doubles as sealed-card resume); the
     // DD-016 "合并到…" button stays retired per DD-033 (card = session).
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button><span class="acts-sp"></span><button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
+    // DD-037: pin the anchor (card name) so AI never renames it. Sealed cards
+    // are frozen historical records — no pin needed.
+    const pinBtn=r.sealed?'':`<button class="btn" title="${r.anchor_pinned?'锚点已钉住 · 点击改名或解钉':'钉住这张卡的名字(锚点),AI 不再改它 —— 副标题仍随当前焦点走'}" onclick="pinAnchorDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}',${r.anchor_pinned?1:0})">📌 ${r.anchor_pinned?'已钉 · 改/解':'钉住锚点'}</button>`;
+    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button>${pinBtn}<span class="acts-sp"></span><button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
     return `<div class="detail">${h}</div>`;}
+  // DD-037: pin/unpin a card's anchor. A small dialog prefilled with the
+  // current name; 钉住 → POST /api/pin-anchor, 解钉 → POST /api/unpin-anchor.
+  function pinAnchorDialog(e,id,curName,isPinned){ if(e)e.stopPropagation();
+    if(!id){toast('没有卡片 id');return;}
+    if(document.getElementById('pinDlg'))return;
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='pinDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>📌 钉住锚点</h3>`+
+      `<div class="nssub">锚点 = 这张卡的固定名字(记忆点)。钉住后 AI 永不改它;下面的<b>副标题</b>仍会随当前焦点自动更新。</div>`+
+      `<label>锚点名字</label><input type="text" id="pinName" spellcheck="false" value="${esc(curName||'')}">`+
+      `<div class="nsacts">`+(isPinned?`<button class="btn danger" id="pinOff">解钉</button>`:'')+
+      `<span style="flex:1"></span><button class="btn" id="pinCancel">取消</button><button class="btn primary" id="pinGo">钉住 ▸</button></div></div>`;
+    document.body.appendChild(dlg);
+    const inp=dlg.querySelector('#pinName'); inp.focus(); inp.select();
+    const close=()=>dlg.remove();
+    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
+    dlg.querySelector('#pinCancel').addEventListener('click',close);
+    const post=async(path,body,okMsg)=>{ close(); toast('处理中…');
+      try{ const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        const j=await r.json().catch(()=>({}));
+        if(r.ok&&j.ok){ toast(okMsg); loadData(); } else toast(j.error||'操作失败');
+      }catch(_){ toast('操作失败'); } };
+    const go=()=>{ const v=inp.value.trim(); if(!v){toast('名字不能为空');return;}
+      post('/api/pin-anchor',{id,anchor:v},'✓ 已钉住锚点「'+v+'」'); };
+    dlg.querySelector('#pinGo').addEventListener('click',go);
+    if(isPinned)dlg.querySelector('#pinOff').addEventListener('click',()=>post('/api/unpin-anchor',{id},'✓ 已解钉,锚点回到 AI 自动命名'));
+    inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter')go(); if(ev.key==='Escape')close(); });
+  }
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
   // Row click → terminal; the ⌄ button expands a detail panel (full progress /
   // next-step / resources) so a sub-card isn't a second-class one-liner.
@@ -1382,15 +1425,22 @@
   function resChip(a){const t=(a.type||'ref').toLowerCase();
     const isLoc=RES_CODELOC.has(t),u=httpUrl(a),hasTitle=!!(a.title&&a.title.trim());
     const term=(!isLoc&&isResTerminal(a))?' term':'';   // DD-035 S3: settled → grey
+    const lbl=esc(resLbl(t));
     const head=esc(isLoc?(a.ref_id||a.title||''):(hasTitle?a.title:(a.ref_id||resLbl(t))));
-    const sub=esc(isLoc?'复制':(hasTitle&&a.ref_id?(resLbl(t)+' '+a.ref_id):resLbl(t)));
-    const badge=isLoc?'':resBadge(a);
-    const inner=`<span class="rc-ic">${esc(resLbl(t))}</span><span class="rc-l">${head}</span>${badge}<span class="rc-sub">${sub}</span>`;
+    // 代码位置:保持单行(点击复制),腾空间给外部资源。
     if(isLoc){const v=a.ref_id||a.title||'';
-      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">${inner}</button>`;}
+      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">`+
+        `<span class="rc-ic">${lbl}</span><span class="rc-l">${head}</span><span class="rc-copy">复制</span></button>`;}
+    // DD-037 外部资源:两行 —— 标题 over 常驻元信息(编号 · 状态 · 时效),状态不再藏 hover。
+    const refHtml=(hasTitle&&a.ref_id)?`<span class="rc-ref">${esc(a.ref_id)}</span>`:'';
+    const badge=resBadge(a);                         // 彩色状态胶囊('' = unknown)
+    const age=fmtAgo(a.last_mentioned_at); const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';
+    const bits=[refHtml,badge,ageHtml].filter(Boolean).join('');
+    const metaHtml=bits?`<span class="rc-meta">${bits}</span>`:'';
+    const inner=`<span class="rc-ic">${lbl}</span><span class="rc-body"><span class="rc-l">${head}</span>${metaHtml}</span>`;
     const tip=esc((a.title?a.title+' · ':'')+resFreshTip(a));
-    return u?`<a class="reschip k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
-            :`<span class="reschip nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
+    return u?`<a class="reschip two k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
+            :`<span class="reschip two nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
@@ -1436,8 +1486,15 @@
           mrg = (_ms && !(_ms.ahead>0)) ? ''
               : `<span class="ts-merge" title="合并这张子卡回主干(自动落地)" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">合并</span>`; }
       }
-      return `<button class="tside-item${isSub?' sub':''}${on?' on':''}" onclick="openTerminal(event,'${esc(s)}')" title="${esc((r.name||'')+(r.reason?' · '+r.reason:''))}">`+
-        statusIcon(r.band,11)+`<span class="ts-name">${esc(r.name||s.slice(0,8))}</span>`+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
+      // DD-037: two lines — anchor (name, 稳定) over subtitle (live title, 当前焦点).
+      const subt=(r.subtitle||'').trim();
+      const pin=r.anchor_pinned?'<span class="ts-pin" title="锚点已钉住,AI 不再改名">📌</span>':'';
+      const nm=esc(r.name||s.slice(0,8));
+      const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}${pin}</span>`+
+        (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
+      const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
+      return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -1450,7 +1507,10 @@
     const nSub=fam.kids.length+myPending.length;
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
-    let html=`<button class="tside-h${rootOn?' on':''}" title="${esc(fam.root.name||'')} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span></button>`;
+    const rootSub=(fam.root.subtitle||'').trim();
+    const rootPin=fam.root.anchor_pinned?'<span class="ts-pin" title="锚点已钉住,AI 不再改名">📌</span>':'';
+    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}${rootPin}</span>`+
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button>`;
     html+=`<div class="tside-sub-h">二级 · 子卡 ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="子卡正在后台创建+总结,稍候自动出现并可点击">`+
