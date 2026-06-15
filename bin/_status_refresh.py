@@ -257,24 +257,32 @@ def effective_status(artifact: dict, sidecar: dict) -> str:
     return (artifact.get("status") or "").strip().lower()
 
 
+def _has_http_url(artifact: dict) -> bool:
+    return (artifact.get("url") or "").strip().lower().startswith(("http://", "https://"))
+
+
 def artifact_due(artifact: dict, sidecar: dict, now_ts: float,
                  ttl_sec: float = 1800.0, error_backoff_sec: float = 86400.0) -> bool:
     """Is this artifact worth a live query right now?
       · must have a canonical identity (else no provider can dispatch),
-      · current effective status must be NON-terminal (settled = never re-query),
-      · last fetch must be missing or older than ttl (errors back off longer).
+      · a NON-terminal status → refresh on TTL (status may have moved),
+      · a terminal status → settled, but still query ONCE if it has no clickable
+        URL yet (e.g. a 发布单 captured as a bare id) — the query backfills the URL
+        so the dead grey chip becomes a link. After that one fetch, never again.
     """
     ident = (artifact.get("identity") or "").strip()
     if not ident:
         return False
-    if effective_status(artifact, sidecar) in REFRESH_TERMINAL:
-        return False
+    terminal = effective_status(artifact, sidecar) in REFRESH_TERMINAL
     ent = sidecar.get(ident)
     if not ent:
-        return True
+        # first fetch: do it if status could still move, OR we lack a URL to link to.
+        return (not terminal) or (not _has_http_url(artifact))
     age = now_ts - _parse_iso(ent.get("fetched_at") or "")
     if ent.get("error"):
         return age >= error_backoff_sec
+    if terminal:
+        return False               # settled and already fetched once → done
     return age >= ttl_sec
 
 

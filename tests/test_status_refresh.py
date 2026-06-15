@@ -138,6 +138,21 @@ def test_artifact_due_terminal_and_ttl():
     assert S.artifact_due(_art("change:3", "cr"), sc, now + 3600, ttl_sec=1800) is True
 
 
+def test_artifact_due_terminal_urlless_fetches_once_for_link():
+    now = 1_000_000.0
+    # terminal status BUT no clickable url (a bare 发布单) → query once for the URL
+    a = _art("deploy:155000003", "deployment", status="rolled-back", ctx={"app_id": "12345"})
+    assert S.artifact_due(a, {}, now) is True
+    # terminal WITH a url → settled, don't query
+    b = _art("deploy:1", "deployment", status="live", url="https://x/deploy/order?id=1")
+    assert S.artifact_due(b, {}, now) is False
+    # once fetched (sidecar entry exists), a terminal one is never re-queried
+    sc = {"deploy:155000003": {"status": "live", "url": "https://x/order?id=9",
+                               "fetched_at": iso_at(now)}}
+    a2 = _art("deploy:155000003", "deployment", status="live", ctx={"app_id": "12345"})
+    assert S.artifact_due(a2, sc, now + 99999) is False
+
+
 def test_artifact_due_error_backoff():
     now = 1_000_000.0
     sc = {"change:4": {"status": None, "error": "404", "fetched_at": iso_at(now)}}

@@ -694,11 +694,17 @@ def _resource_status_sweep(mindmap: dict, budget: int = 12,
     with _cache_lock("resource-status"):
         sidecar = _load_resource_status()
         if force_artifacts is not None:
-            # manual ⟳: ignore TTL (user asked now), still skip settled resources.
-            due = [a for a in force_artifacts
-                   if a.get("identity") and
-                   _status_refresh.effective_status(a, sidecar)
-                   not in _status_refresh.REFRESH_TERMINAL]
+            # manual ⟳: ignore TTL (user asked now). Query non-terminal resources
+            # (status may have moved) AND any still-urlless one (so a settled-but-
+            # urlless 发布单 gets its clickable link backfilled).
+            def _worth(a):
+                if not a.get("identity"):
+                    return False
+                if _status_refresh.effective_status(a, sidecar) \
+                        not in _status_refresh.REFRESH_TERMINAL:
+                    return True
+                return not (a.get("url") or "").strip().lower().startswith("http")
+            due = [a for a in force_artifacts if _worth(a)]
         else:
             due = [a for _, a in _status_refresh.collect_due(mindmap, sidecar, now_ts)]
         events = _status_refresh.run_sweep(
