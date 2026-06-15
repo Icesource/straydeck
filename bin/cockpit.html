@@ -12,6 +12,7 @@
     --needs:#ffb454; --needs-edge:#ff9f43; --needs-bg:rgba(255,168,64,.065);
     --run:#56d3b6; --run-bg:rgba(86,211,182,.05);
     --idle:#7c7c88; --done:#74b07f; --paused:#6b6b76;
+    --parked:#7e90b3; --parked-wake:#d8a24a; --parked-wake-bg:rgba(216,162,74,.10);
     --mr:#6fb4e8; --cr:#bd92e6; --cd:#e0a36b;
     --proj-open:rgba(255,255,255,.028); --connector:#34343e;
     --topbar-bg:rgba(20,20,23,.92); --disc-bg:rgba(20,20,23,.85);
@@ -26,6 +27,7 @@
     --needs:#a8650f; --needs-edge:#bd7518; --needs-bg:rgba(168,101,15,.10);
     --run:#147a68; --run-bg:rgba(20,122,104,.10);
     --idle:#73747e; --done:#2f8245; --paused:#86868f;
+    --parked:#5a6c93; --parked-wake:#9a6b12; --parked-wake-bg:rgba(154,107,18,.12);
     --mr:#235f9f; --cr:#6a44a0; --cd:#94600f;
     --proj-open:#efece3; --connector:#cbc5b7;
     --topbar-bg:rgba(245,243,238,.92); --disc-bg:rgba(245,243,238,.92);
@@ -109,6 +111,8 @@
   .band[data-band="idle"] .band-head .glyph,.band[data-band="idle"] .band-head .htxt{color:var(--idle)}
   .band[data-band="done"] .band-head .glyph,.band[data-band="done"] .band-head .htxt{color:var(--done)}
   .band[data-band="paused"] .band-head .glyph,.band[data-band="paused"] .band-head .htxt{color:var(--paused)}
+  .band[data-band="parked"] .band-head .glyph,.band[data-band="parked"] .band-head .htxt{color:var(--parked)}
+  .band[data-band="parked"] .band-head .woke{color:var(--parked-wake);font-weight:600;margin-left:7px}
   .band[data-band="done_unread"] .band-head .glyph,.band[data-band="done_unread"] .band-head .htxt{color:var(--done)}
   .sic.dchk{animation:dpulse 1.8s ease-in-out infinite}
   @keyframes dpulse{0%,100%{opacity:1}50%{opacity:.5}}
@@ -214,6 +218,11 @@
   .row[data-band="running"]{background:var(--run-bg)}
   .row[data-band="idle"] .name .t{color:var(--ink-dim)}
   .row[data-band="done"],.row[data-band="paused"]{opacity:.72}
+  /* DD-038 挂起:挂起中=冷灰淡出(像搁置);到点=暖色高亮提醒(不跳带,不抢顶) */
+  .row[data-band="parked"]{opacity:.74}
+  .row[data-band="parked"] .timer{color:var(--parked)}
+  .row[data-band="parked"].woke{opacity:1;background:var(--parked-wake-bg);box-shadow:inset 3px 0 0 var(--parked-wake)}
+  .row[data-band="parked"].woke .timer{color:var(--parked-wake);font-weight:600}
 
   /* expand */
   .detail{display:none;grid-column:1/-1;margin:2px 6px 10px 6px;padding:14px 16px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:8px;border-left:3px solid var(--hair)}
@@ -300,6 +309,7 @@
   .nschips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
   .nschip{font-family:var(--mono);font-size:11px;padding:4px 9px;border:1px solid var(--hair-soft);border-radius:6px;background:var(--bg-row);color:var(--ink-dim);cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .nschip:hover{border-color:var(--run);color:var(--ink)}
+  .nschip.sel{border-color:var(--run);background:var(--run-bg);color:var(--run);font-weight:600}/* DD-038 */
   .nswtrow{display:flex!important;align-items:center;gap:8px;font-family:var(--sans)!important;font-size:12.5px!important;
     letter-spacing:normal!important;text-transform:none!important;color:var(--ink-dim)!important;margin:16px 0 8px!important;cursor:pointer}
   .nswtrow input{cursor:pointer}
@@ -361,14 +371,16 @@
   .tside-h:hover .tside-h-n{color:var(--run)}
   .tside-h.on{cursor:default}
   .tside-h.on:hover .tside-h-n{color:var(--ink)}
-  .tside-item{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:33px;padding:0 11px;text-align:left;
+  .tside-item{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-height:33px;padding:5px 11px;text-align:left;
     border:1px solid var(--hair);border-left:2.5px solid var(--connector);border-radius:8px;background:var(--bg-elev);box-shadow:0 4px 13px rgba(0,0,0,.38);
     color:var(--ink-dim);cursor:pointer;font-family:var(--sans);font-size:12px;transition:transform .14s,border-color .15s,box-shadow .15s}
   .tside-item:hover{border-color:var(--run);transform:translateX(3px);box-shadow:0 9px 22px rgba(0,0,0,.5)}
   .tside-item.on{border-left-color:var(--run);color:var(--ink);border-color:color-mix(in srgb,var(--run) 45%,transparent)}
   .tside-item.sub{margin-left:15px;width:calc(100% - 15px)}
   .tside-item.sub::before{content:'';position:absolute;left:-9px;top:50%;width:8px;height:1px;background:var(--connector)}
-  .tside-item .ts-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tside-item .ts-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+  .tside-item .ts-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tside-item .ts-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--ink-faint);opacity:.78}
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
@@ -419,7 +431,9 @@
   .ttab.closed{opacity:.62;border-style:dashed}   /* 一级卡片在册但终端未开 — 点开 */
   /* 左侧会话族:一级卡片标题 + 二级(子卡)分组小标题 */
   .tside-h{display:flex;align-items:center;gap:6px}
-  .tside-h .tside-h-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px;letter-spacing:.02em;text-transform:none;font-weight:600;transition:color .12s}
+  .tside-h .tside-h-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+  .tside-h .tside-h-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px;letter-spacing:.02em;text-transform:none;font-weight:600;transition:color .12s}
+  .tside-h .tside-h-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;font-family:var(--sans);color:var(--ink-faint);opacity:.78;text-transform:none;letter-spacing:0;font-weight:400}
   .tside-sub-h{font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-faint);text-transform:uppercase;font-weight:700;margin:7px 0 2px 2px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
   .tside-empty{font-size:11px;color:var(--ink-faint);padding:4px 2px 2px;font-family:var(--mono)}
   /* #3 当前卡片进度时间线 — 横在终端顶部的一条 */
@@ -463,20 +477,25 @@
   }
   .termres .tr-h{font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-dim);text-transform:uppercase;font-weight:700;margin:0 0 2px 2px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
   .termres .tr-h2{margin-top:8px}
-  .reschip{display:flex;align-items:center;gap:7px;box-sizing:border-box;width:100%;height:29px;padding:0 10px 0 7px;
+  .reschip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-height:29px;padding:6px 10px 6px 8px;
     border:1px solid var(--hair);border-left-width:2.5px;border-radius:8px;background:var(--bg-elev);
     box-shadow:0 4px 13px rgba(0,0,0,.38);
     text-decoration:none;text-align:left;cursor:pointer;overflow:hidden;transition:transform .14s,border-color .15s,box-shadow .15s}
+  .reschip.loc{min-height:27px;padding-top:0;padding-bottom:0}
   .reschip:hover{border-color:var(--run);transform:translateX(-3px);box-shadow:0 9px 22px rgba(0,0,0,.5)}
   .reschip.loc:hover{border-color:var(--ink-dim)}
   .reschip.nolink{cursor:default}
-  .reschip .rc-ic{flex:none;display:flex;align-items:center;justify-content:center;height:15px;padding:0 5px;
-    font-family:var(--mono);font-size:8px;font-weight:700;letter-spacing:.04em;border-radius:4px;
+  .reschip .rc-ic{flex:none;display:flex;align-items:center;justify-content:center;height:16px;padding:0 5px;
+    font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.04em;border-radius:4px;
     background:var(--bg-row);border:1px solid var(--hair);color:var(--ink-dim)}
-  .reschip .rc-l{flex:1;min-width:0;font-size:11px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .reschip.loc .rc-l{font-family:var(--mono);font-size:10.5px}
-  .reschip .rc-sub{flex:none;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:8.5px;font-family:var(--mono);color:var(--ink-faint);transition:max-width .2s,opacity .2s}
-  .reschip:hover .rc-sub{max-width:92px;opacity:1}
+  .reschip .rc-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+  .reschip .rc-l{min-width:0;font-size:11.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .reschip.loc .rc-l{flex:1;font-family:var(--mono);font-size:10.5px}
+  .reschip .rc-meta{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap}
+  .reschip .rc-ref{flex:none;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)}
+  .reschip .rc-age{flex:none;font-size:9.5px;color:var(--ink-faint)}
+  .reschip .rc-copy{flex:none;font-size:9px;font-family:var(--mono);color:var(--ink-faint);opacity:.6}
+  .reschip.loc:hover .rc-copy{opacity:1;color:var(--ink-dim)}
   .reschip.k-mr,.reschip.k-pr{border-left-color:var(--mr)} .reschip.k-mr .rc-ic,.reschip.k-pr .rc-ic{color:var(--mr);border-color:color-mix(in srgb,var(--mr) 50%,transparent)}
   .reschip.k-cr{border-left-color:var(--cr)} .reschip.k-cr .rc-ic{color:var(--cr);border-color:color-mix(in srgb,var(--cr) 50%,transparent)}
   .reschip.k-issue{border-left-color:var(--needs)} .reschip.k-issue .rc-ic{color:var(--needs);border-color:var(--needs-edge)}
@@ -622,6 +641,12 @@
     let s=(Date.now()-u)/1000; if(s<0)s=0;
     if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+'天'; }
   function idleSecs(iso){ const u=Date.parse(iso); return isNaN(u)?0:Math.max(0,(Date.now()-u)/1000); }
+  // DD-038 挂起:把唤醒时刻渲染成相对的「…后唤醒」(未到点)/「到点了」(已过)。
+  function humanWake(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
+    let s=(u-Date.now())/1000; if(s<=0) return '到点了';
+    if(s<3600) return Math.max(1,Math.round(s/60))+'分钟后唤醒';
+    if(s<86400) return Math.round(s/3600)+'小时后唤醒';
+    return Math.round(s/86400)+'天后唤醒'; }
   // ms-timestamp of this week's Monday 00:00 (local) — the 本周完成 cutoff.
   function weekStartTs(){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-((d.getDay()+6)%7)); return d.getTime(); }
   // band = real status + live telemetry + blocker text (DD-015)
@@ -645,8 +670,20 @@
     // running / waiting-on-you / freshly-finished / still-open(idle) is NOT
     // "done & filed away" — so it must not collapse into 已完成 just because
     // classify marked status==='done' from the last turn's status_guess.
-    if(need) return {band:'needs_you', reason:reason||init.awaiting_user||'等你确认下一步', since};
+    // DD-038 挂起:用户主动按下、卡在外部限制时,它压过所有「等你」类信号(这正是
+    // 挂起的目的——把卡从等你请走),但让位于 live running(你正动手就不算挂起)、也
+    // 让位于一个真正还活着的 live needs_you(原 need>run 优先级对非挂起卡保持不变)。
+    // 顺序:need(非挂起)→ run → parked → 其余级联,这样:挂起+陈旧need→挂起;
+    // 挂起+live running→running;非挂起的 need+run→need(原行为不变)。
+    if(need && !init.parked_until) return {band:'needs_you', reason:reason||init.awaiting_user||'等你确认下一步', since};
     if(run) return {band:'running', activity:'AI 进行中', since};
+    // 到点(now>=wake)不跳带、不弹等你:始终留挂起带,只标记 woke 给暖色高亮。
+    // since=wake_at:未到点→idleSecs=0 排在后;已到点→idleSecs>0 排在前(woke 优先)。
+    if(init.parked_until){
+      const wt=Date.parse(init.parked_until);
+      return {band:'parked', parked_until:init.parked_until, parked_note:init.parked_note||'',
+              woke:!isNaN(wt)&&Date.now()>=wt, since:init.parked_until};
+    }
     // 待开工(零对话的新建卡):它确实在等你 —— 等你去说第一句。落等你带,
     // 你一输入 live 转 running 自动离开;一直不开工就一直提醒(要么开工要么关)。
     // 放在 run 之后:开始说话的瞬间 running 优先。(grilled 2026-06-12 Q2=A)
@@ -696,6 +733,8 @@
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
+        subtitle:init.subtitle||null,   // DD-037 (subtitle 卡;与本卡里程碑 DD-037 编号撞车)
+        parked_until:b.parked_until||null, parked_note:b.parked_note||'', woke:!!b.woke,  // DD-038
         progress:init.progress, summary:init.summary });
     }}
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
@@ -711,6 +750,7 @@
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
+        subtitle:init.subtitle||null,   // DD-037
         next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
     rows.sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
     const top=groupSubcards(rows);   // DD-025: nest sub-cards under their parent
@@ -764,11 +804,15 @@
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
+    // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
+    // 重算出的「到点」高亮不会触发重渲染。parked_until 也带上,挂起/改时间即时反映。
+    r.parked_until,r.woke,
     // DD-025: include sub-cards' state too, else a child's band change alone (its own
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.progress,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+    // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
+    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
@@ -799,11 +843,14 @@
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ loadData(); if(!_es) startLive(); }});
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
-    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'本周完成',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
-  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,paused:5};
+    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'本周完成',collapse:true},
+    {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
+  // DD-038: 挂起(主动按下,到点自动醒)排在「本周完成」之后、「搁置」之前;两者都折叠
+  // 但语义不同——挂起=主动+有唤醒时间,搁置=被动衰减。
+  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,parked:5,paused:6};
   // family roll-up rank: like RANK but running OUTRANKS done_unread — if anything
   // in the card family is still running, the whole card is 进行中, not 待查看.
-  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,paused:5};
+  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,parked:5,paused:6};
   const LV={card:'卡',chip:'片'};  // DD-033: thread level removed (card = session)
   // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
   // main/side tier split comes from cache/config.json `main_workspaces`
@@ -819,6 +866,8 @@
     if(b==='done')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M5 13l4 4L19 7" fill="none" stroke="var(--done)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
     if(b==='paused')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><rect x="7" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/></svg></span>`;
     if(b==='done_unread')return `<span class="sic dchk" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M5 13l4 4L19 7" fill="none" stroke="var(--done)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+    // DD-038 挂起:月牙(主动按下、休眠等点)
+    if(b==='parked')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.3 6.3 0 0 0 10.5 10.5z" fill="var(--parked)"/></svg></span>`;
     return '';}
 
   // HUD
@@ -953,6 +1002,10 @@
       const p=r.progress?firstSent(r.progress):'';const tip=r.progress?` title="${esc(r.progress)}"`:'';
       return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+' 未动'}</span>${a?chip(a):''}</div>`;}
     if(r.band==='done')return progMid('idle', r, '已完成 · '+esc(r.idle)+'前');
+    if(r.band==='parked'){const note=r.parked_note?' · '+esc(r.parked_note):'';
+      return r.woke
+        ? `<div class="mid" style="color:var(--parked-wake)"><span class="rtext">⏰ 到点了 · 可继续${note}</span></div>`
+        : `<div class="mid" style="color:var(--parked)"><span class="rtext">挂起中 · ${esc(humanWake(r.parked_until))}${note}</span></div>`;}
     if(r.band==='paused')return progMid('idle', r, '搁置 · '+esc(r.idle)+'未动');
     return `<div class="mid"></div>`;}
   // 把 progress 自由叙述切成「进展节点」,让关键动作各自成行可扫读(轻量补 task 粒度)
@@ -990,8 +1043,41 @@
     const sid0=esc(r.session||'');
     // main's layout (terminal button doubles as sealed-card resume); the
     // DD-016 "合并到…" button stays retired per DD-033 (card = session).
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button><span class="acts-sp"></span><button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
+    // DD-037: 主标题在最初对话就自动冻结;若不对,「↻ 刷新主标题」让 AI 预填
+    // 一个建议、用户可手改。Sealed 卡是封存历史记录,不提供。
+    const titleBtn=r.sealed?'':`<button class="btn" title="主标题在最初就自动定好并冻结了。点这里换一个 —— AI 会预填一个建议,直接用或改都行(副标题仍随当前焦点自动走)" onclick="refreshTitleDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}','${esc((r.subtitle||'').replace(/'/g,'’'))}')">↻ 刷新主标题</button>`;
+    // DD-038 挂起:非封存/归档的卡才可挂起。已挂起 → 「改时间」+「解挂」;否则「挂起…」。
+    const _pn=esc((r.name||'').replace(/'/g,'’')), _pid=esc(r.id||'');
+    const parkBtn=(r.sealed||r.archived)?'':(r.parked_until
+      ? `<button class="btn" title="改唤醒时间 / 再挂久一点" onclick="parkDialog(event,'${_pid}','${_pn}','${esc(r.parked_until||'')}')">改时间</button><button class="btn" onclick="unparkInit(event,'${_pid}','${_pn}')">解挂</button>`
+      : `<button class="btn" title="挂起:卡在外部限制(等评审 / 封网)现在做不了时,把它从『等你』请走、不抢注意力,到设定时间自动醒。" onclick="parkDialog(event,'${_pid}','${_pn}','')">挂起…</button>`);
+    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
     return `<div class="detail">${h}</div>`;}
+  // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
+  // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
+  function refreshTitleDialog(e,id,curName,aiSuggest){ if(e)e.stopPropagation();
+    if(!id){toast('没有卡片 id');return;}
+    if(document.getElementById('rtDlg'))return;
+    const suggest=(aiSuggest||'').trim()||curName||'';
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>↻ 刷新主标题</h3>`+
+      `<div class="nssub"><b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。</div>`+
+      `<label>主标题</label><input type="text" id="rtName" spellcheck="false" value="${esc(suggest)}">`+
+      `<div style="margin-top:7px;font-size:11px;color:var(--ink-faint)">留空 = 恢复 AI 自动命名</div>`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtCancel">取消</button><button class="btn primary" id="rtGo">用这个名字 ▸</button></div></div>`;
+    document.body.appendChild(dlg);
+    const inp=dlg.querySelector('#rtName'); inp.focus(); inp.select();
+    const close=()=>dlg.remove();
+    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
+    dlg.querySelector('#rtCancel').addEventListener('click',close);
+    const go=async()=>{ const v=inp.value.trim(); close(); toast('处理中…');
+      try{ const r=await fetch(ORIGIN+'/api/set-anchor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,anchor:v})});
+        const j=await r.json().catch(()=>({}));
+        if(r.ok&&j.ok){ toast(v?('✓ 主标题已改为「'+v+'」'):'✓ 已恢复 AI 自动命名'); loadData(); } else toast(j.error||'操作失败');
+      }catch(_){ toast('操作失败'); } };
+    dlg.querySelector('#rtGo').addEventListener('click',go);
+    inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter')go(); if(ev.key==='Escape')close(); });
+  }
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
   // Row click → terminal; the ⌄ button expands a detail panel (full progress /
   // next-step / resources) so a sub-card isn't a second-class one-liner.
@@ -1032,12 +1118,18 @@
     let roll='';
     if(r.children&&r.children.length){const c=subRollup(r.children);
       roll=`<span class="lv subc${c.needs?' needs':(c.running?' run':'')}" title="${c.total} 个子任务">⑃ ${c.total}${c.needs?' · '+c.needs+'等你':(c.running?' · '+c.running+'在跑':(c.done?' · '+c.done+'完成':''))}</span>`;}
-    return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
+    // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
+    const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
+    const timerTxt=r.band==='parked'?(r.woke?'⏰ 到点':esc(humanWake(r.parked_until))):esc(r.idle);
+    return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
       `<div class="name"><div class="t">${esc(r.name)}</div><div class="ws">${esc(r.ws)} ${lv}${seal}${roll}</div></div>`+
-      midCell(r)+`<div class="timer">${esc(r.idle)}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
+      midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
-    return `<section class="band collapsed" data-band="${key}"><div class="band-head clickable"><span class="glyph">${b.glyph}</span><span class="htxt">${b.label}</span><span class="cnt">${rows.length}</span><span class="rule"></span><span class="chev">▾</span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;}
+    // DD-038: 即便折叠,也让「到点」的挂起卡在带头露出 —— 这样你不展开也知道有卡醒了。
+    const woke=key==='parked'?rows.filter(r=>r.woke).length:0;
+    const wokeTag=woke?`<span class="woke">${woke} 到点</span>`:'';
+    return `<section class="band collapsed" data-band="${key}"><div class="band-head clickable"><span class="glyph">${b.glyph}</span><span class="htxt">${b.label}</span><span class="cnt">${rows.length}</span>${wokeTag}<span class="rule"></span><span class="chev">▾</span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;}
 
   // order persistence (draggable priority)
   const loadOrder=t=>{try{return JSON.parse(localStorage.getItem('cockpit-order-'+t)||'null')}catch(e){return null}};
@@ -1169,6 +1261,48 @@
   async function deleteInit(e,id,name){ e.stopPropagation(); if(!id)return;
     if(!confirm('删除「'+name+'」?会从看板移除(记录到 deleted_ids)。')) return;
     try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast('已删除'); setTimeout(()=>loadData(),400);}catch(_){toast('删除失败');}
+  }
+  // DD-038 挂起:弹快捷选项(明天上午/周一/3天后/1周后)+ 自定义时间 + 备注。
+  function parkDialog(e,id,name,curWake){ if(e)e.stopPropagation();
+    if(!id){toast('没有卡片 id');return;}
+    if(document.getElementById('pkDlg'))return;
+    const at9=d=>{d.setHours(9,0,0,0);return d;};
+    const plus=n=>{const d=new Date();d.setDate(d.getDate()+n);return at9(d);};
+    const nextMon=()=>{const d=new Date();let add=(8-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);return at9(d);};
+    // datetime-local 需要本地时区的 "YYYY-MM-DDTHH:MM"(去掉时区偏移再切片)
+    const localStr=d=>{const t=new Date(d.getTime()-d.getTimezoneOffset()*60000);return t.toISOString().slice(0,16);};
+    const opts=[{k:'明天上午',d:plus(1)},{k:'周一上午',d:nextMon()},{k:'3 天后',d:plus(3)},{k:'1 周后',d:plus(7)}];
+    let sel=opts[0].d;  // 默认「明天上午」
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='pkDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>☾ 挂起「${esc(name)}」</h3>`+
+      `<div class="nssub">这张卡卡在外部限制(等评审 / 封网 …)现在做不了?挂起它 —— 从『等你』请走、<b>不抢注意力</b>,到设定时间<b>自动醒</b>(到点会在挂起带里变暖色提醒,不会硬弹回等你)。随时可解挂。</div>`+
+      `<label>什么时候唤醒</label><div class="nschips" id="pkChips">`+
+        opts.map((o,i)=>`<span class="nschip${i===0?' sel':''}" data-i="${i}">${o.k}</span>`).join('')+`</div>`+
+      `<label style="margin-top:12px">自定义时间</label><input type="datetime-local" id="pkCustom" value="${localStr(sel)}" style="font-family:var(--mono);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);width:100%;box-sizing:border-box">`+
+      `<label style="margin-top:12px">备注(可选)</label><input type="text" id="pkNote" spellcheck="false" placeholder="例:等 hsf3 MR 评审" value="">`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="pkCancel">取消</button><button class="btn primary" id="pkGo">挂起到此时 ☾</button></div></div>`;
+    document.body.appendChild(dlg);
+    const custom=dlg.querySelector('#pkCustom'), chips=[...dlg.querySelectorAll('.nschip')];
+    const close=()=>dlg.remove();
+    chips.forEach(c=>c.addEventListener('click',()=>{ chips.forEach(x=>x.classList.remove('sel')); c.classList.add('sel');
+      sel=opts[+c.dataset.i].d; custom.value=localStr(sel); }));
+    custom.addEventListener('input',()=>{ chips.forEach(x=>x.classList.remove('sel')); if(custom.value) sel=new Date(custom.value); });
+    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
+    dlg.querySelector('#pkCancel').addEventListener('click',close);
+    dlg.querySelector('#pkGo').addEventListener('click',async()=>{
+      const when=custom.value?new Date(custom.value):sel;
+      if(isNaN(when.getTime())){toast('时间无效');return;}
+      const note=dlg.querySelector('#pkNote').value.trim(); close();
+      await parkInit(id,when.toISOString(),note); });
+    custom.addEventListener('keydown',ev=>{ if(ev.key==='Escape')close(); });
+  }
+  async function parkInit(id,wake_at,note){ toast('挂起中…');
+    try{ const r=await fetch(ORIGIN+'/api/park',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,wake_at,note})});
+      if(!r.ok)throw 0; OPEN.delete(id); toast('☾ 已挂起'); setTimeout(()=>loadData(),400);}catch(_){toast('挂起失败');}
+  }
+  async function unparkInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
+    try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+      if(!r.ok)throw 0; toast('已解挂'); setTimeout(()=>loadData(),400);}catch(_){toast('解挂失败');}
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
@@ -1402,15 +1536,22 @@
   function resChip(a){const t=(a.type||'ref').toLowerCase();
     const isLoc=RES_CODELOC.has(t),u=httpUrl(a),hasTitle=!!(a.title&&a.title.trim());
     const term=(!isLoc&&isResTerminal(a))?' term':'';   // DD-035 S3: settled → grey
+    const lbl=esc(resLbl(t));
     const head=esc(isLoc?(a.ref_id||a.title||''):(hasTitle?a.title:(a.ref_id||resLbl(t))));
-    const sub=esc(isLoc?'复制':(hasTitle&&a.ref_id?(resLbl(t)+' '+a.ref_id):resLbl(t)));
-    const badge=isLoc?'':resBadge(a);
-    const inner=`<span class="rc-ic">${esc(resLbl(t))}</span><span class="rc-l">${head}</span>${badge}<span class="rc-sub">${sub}</span>`;
+    // 代码位置:保持单行(点击复制),腾空间给外部资源。
     if(isLoc){const v=a.ref_id||a.title||'';
-      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">${inner}</button>`;}
+      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">`+
+        `<span class="rc-ic">${lbl}</span><span class="rc-l">${head}</span><span class="rc-copy">复制</span></button>`;}
+    // DD-037 外部资源:两行 —— 标题 over 常驻元信息(编号 · 状态 · 时效),状态不再藏 hover。
+    const refHtml=(hasTitle&&a.ref_id)?`<span class="rc-ref">${esc(a.ref_id)}</span>`:'';
+    const badge=resBadge(a);                         // 彩色状态胶囊('' = unknown)
+    const age=fmtAgo(a.last_mentioned_at); const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';
+    const bits=[refHtml,badge,ageHtml].filter(Boolean).join('');
+    const metaHtml=bits?`<span class="rc-meta">${bits}</span>`:'';
+    const inner=`<span class="rc-ic">${lbl}</span><span class="rc-body"><span class="rc-l">${head}</span>${metaHtml}</span>`;
     const tip=esc((a.title?a.title+' · ':'')+resFreshTip(a));
-    return u?`<a class="reschip k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
-            :`<span class="reschip nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
+    return u?`<a class="reschip two k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
+            :`<span class="reschip two nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
@@ -1456,8 +1597,14 @@
           mrg = (_ms && !(_ms.ahead>0)) ? ''
               : `<span class="ts-merge" title="合并这张子卡回主干(自动落地)" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">合并</span>`; }
       }
-      return `<button class="tside-item${isSub?' sub':''}${on?' on':''}" onclick="openTerminal(event,'${esc(s)}')" title="${esc((r.name||'')+(r.reason?' · '+r.reason:''))}">`+
-        statusIcon(r.band,11)+`<span class="ts-name">${esc(r.name||s.slice(0,8))}</span>`+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
+      // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).
+      const subt=(r.subtitle||'').trim();
+      const nm=esc(r.name||s.slice(0,8));
+      const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}</span>`+
+        (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
+      const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
+      return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -1470,7 +1617,9 @@
     const nSub=fam.kids.length+myPending.length;
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
-    let html=`<button class="tside-h${rootOn?' on':''}" title="${esc(fam.root.name||'')} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span></button>`;
+    const rootSub=(fam.root.subtitle||'').trim();
+    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button>`;
     html+=`<div class="tside-sub-h">二级 · 子卡 ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="子卡正在后台创建+总结,稍候自动出现并可点击">`+

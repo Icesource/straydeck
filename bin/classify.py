@@ -12,7 +12,7 @@ Reads:
   - cache/dashboard.json             (PRIOR — name stability + monotone floors)
   - cache/deleted_ids.json / cache/archive/   (tombstones, id + session level)
   - cache/user_overrides.json        (task toggles, hidden artifacts)
-  - cache/created-cards.json / subcards.json  (user-created card registry)
+  - cache/created-cards.json         (user-created card registry; sole writer)
 
 Writes:
   - cache/dashboard.json             (replaces; atomic tmp+rename)
@@ -684,21 +684,15 @@ def archived_ids_on_disk() -> set[str]:
     return out
 
 
-def load_subcards_map() -> dict:
-    """cache/subcards.json — {child_sid: {parent, slug, created_at}} (DD-025)."""
-    try:
-        d = json.loads((CACHE_DIR / "subcards.json").read_text())
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
 def load_created_cards_map() -> dict:
     """DD-030: every user-created card (main OR sub) as {sid: {parent, slug}} —
     so mint_subcard_initiatives claims ALL of them into a stable card, not just
-    sub-cards. Unioned with the legacy subcards.json. A main card has parent=None
-    (link() then leaves it top-level); slug falls back to the workspace name."""
-    out = dict(load_subcards_map())
+    sub-cards. A main card has parent=None (link() then leaves it top-level);
+    slug falls back to the workspace name.
+
+    (The legacy cache/subcards.json union was retired once created-cards.json
+    became the sole writer — its entries are a verified subset of this map.)"""
+    out = {}
     try:
         import _created
         doc = json.loads((CACHE_DIR / "created-cards.json").read_text())
@@ -874,10 +868,12 @@ def apply_user_overrides_inplace(mindmap: dict, *, consume: bool = True) -> int:
             # filtering on every classify run.
             try:
                 persistent = overrides.get("hidden_artifacts") or []
+                anchors = overrides.get("anchor_overrides") or []
                 OVERRIDES_FILE.write_text(
                     json.dumps({"version": 1, "task_toggles": [],
                                 "deleted_tasks": [],
                                 "hidden_artifacts": persistent,
+                                "anchor_overrides": anchors,
                                 "consumed_at": now_utc_iso()},
                                indent=2, ensure_ascii=False),
                     encoding="utf-8")
@@ -912,6 +908,23 @@ def _neg_iso(s: str | None) -> str:
         return "\x00"
     # Invert each char so lexicographic sort gives descending order.
     return "".join(chr(0x10FFFF - ord(c)) for c in s)
+
+
+def load_anchor_overrides() -> dict[str, str]:
+    """DD-037: {init_id: 主标题} from user_overrides.json — a user who refreshed
+    a card's 主标题 (↻ 刷新主标题) sets this; the assembler honors it over the
+    AI auto-derived anchor. Stable list (carried forward like hidden_artifacts,
+    never consumed)."""
+    overrides = load_overrides()
+    out: dict[str, str] = {}
+    if not overrides:
+        return out
+    for entry in (overrides.get("anchor_overrides") or []):
+        iid = entry.get("id")
+        anchor = (entry.get("anchor") or "").strip()
+        if iid and anchor:
+            out[iid] = anchor
+    return out
 
 
 def load_hidden_artifacts() -> dict[str, set[str]]:

@@ -60,6 +60,7 @@ DASHBOARD_JSON = CACHE_DIR / "dashboard.json"
 LOCATIONS_JSON = CACHE_DIR / "session_locations.json"
 OVERRIDES_JSON = CACHE_DIR / "user_overrides.json"
 DELETED_JSON = CACHE_DIR / "deleted_ids.json"
+PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -510,10 +511,6 @@ try:
 except Exception:
     _worktree = None
 try:
-    import _subcards  # DD-025: parent↔child sub-card registry
-except Exception:
-    _subcards = None
-try:
     import _resources  # DD-026: mechanical url resolution (backfill + reconstruct)
 except Exception:
     _resources = None
@@ -548,7 +545,6 @@ class _LiveGlobals:
 
 
 _subcard_api.install(_LiveGlobals())
-SUBCARDS_JSON = CACHE_DIR / "subcards.json"
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
 _RES_REMOTE_CACHE: dict = {}   # cwd -> (epoch, remote_url)
@@ -744,6 +740,42 @@ def _attach_resource_status(mindmap: dict) -> int:
     if _status_refresh is None or not mindmap:
         return 0
     return _status_refresh.apply_status(mindmap, _load_resource_status())
+
+
+def _load_parked() -> dict:
+    """DD-038: read cache/parked.json (user-pressed 挂起 state). Best-effort."""
+    try:
+        d = json.loads(PARKED_JSON.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _attach_parked(mindmap: dict) -> int:
+    """DD-038 render overlay: stamp init['parked_until'] / ['parked_note'] /
+    ['parked_at'] from cache/parked.json onto matching cards. This is user-state
+    classify never writes, so a user-pressed 挂起 survives every Layer-2 rebuild.
+    Matches by id OR any shared session, so a re-minted card id keeps its flag."""
+    if not mindmap:
+        return 0
+    entries = _load_parked().get("parked") or []
+    if not entries:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces", []) or []:
+        for init in (ws.get("initiatives") or []):
+            iid = init.get("id")
+            sids = set(init.get("sessions") or [])
+            for e in entries:
+                if not isinstance(e, dict):
+                    continue
+                if e.get("id") == iid or (sids & set(e.get("sessions") or [])):
+                    init["parked_until"] = e.get("wake_at")
+                    init["parked_note"] = e.get("note") or ""
+                    init["parked_at"] = e.get("parked_at")
+                    n += 1
+                    break
+    return n
 
 
 def _resource_poll_loop() -> None:
@@ -966,7 +998,7 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                     continue
                 fm, _, body = txt.partition("\n---")
                 # fm is everything before the closing '---'; pull the scalars.
-                la = nxt = await_u = ""
+                la = nxt = await_u = title = ""
                 for fl in fm.splitlines():
                     if fl.startswith("last_activity_at:"):
                         la = fl.split(":", 1)[1].strip()
@@ -974,10 +1006,12 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                         nxt = fl.split(":", 1)[1].strip()
                     elif fl.startswith("awaiting_user:"):
                         await_u = fl.split(":", 1)[1].strip()
+                    elif fl.startswith("title:"):
+                        title = fl.split(":", 1)[1].strip().strip('"').strip("'")
                 cur = _summary_section(body, "当前状态", "Current state",
                                        "Current Status")
                 if best is None or st.st_mtime > best[0]:
-                    best = (st.st_mtime, la, cur, nxt, await_u)
+                    best = (st.st_mtime, la, cur, nxt, await_u, title)
             if best and best[2]:
                 init["progress"] = best[2]
                 if best[1]:
@@ -986,7 +1020,60 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                 # are real-time, not stale until the next classify.
                 init["next_step"] = best[3] or None
                 init["awaiting_user"] = best[4] or None
+                # DD-037: subtitle = the live title (current focus). Frozen
+                # anchor (`name`) is never touched here — only the subtitle
+                # tracks the latest summary, and only when it diverges.
+                fresh_title = best[5]
+                if fresh_title and fresh_title[:60] != (init.get("name") or ""):
+                    init["subtitle"] = fresh_title[:80]
+                else:
+                    init.pop("subtitle", None)
                 init["_fresh"] = True  # cockpit shows a subtle 实时 marker
+                n += 1
+    return n
+
+
+def _read_overrides_file() -> dict:
+    """The full user_overrides.json dict (or a fresh skeleton). Used by the
+    set-anchor handler to read-modify-write without clobbering sibling keys
+    (task_toggles / hidden_artifacts / anchor_overrides)."""
+    try:
+        return json.load(open(OVERRIDES_JSON)) or {"version": 1}
+    except Exception:
+        return {"version": 1}
+
+
+def _load_anchor_overrides() -> dict:
+    """{init_id: 主标题} from user_overrides.json — the 主标题 a user set via
+    ↻ 刷新主标题 (DD-037). Quiet on any read error."""
+    out = {}
+    for e in (_read_overrides_file().get("anchor_overrides") or []):
+        iid, anchor = e.get("id"), (e.get("anchor") or "").strip()
+        if iid and anchor:
+            out[iid] = anchor
+    return out
+
+
+def _apply_anchor_overrides(mindmap: dict) -> int:
+    """DD-037 display overlay: stamp a user-set 主标题 onto `name` the instant
+    it's saved, without waiting for the next assemble to bake it. The assembler
+    honors the same override permanently; this just lets the 8 s /api/data poll
+    reflect it now. Subtitle (live title) is left intact."""
+    if not mindmap:
+        return 0
+    overrides = _load_anchor_overrides()
+    if not overrides:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces") or []:
+        for init in ws.get("initiatives") or []:
+            anchor = overrides.get(init.get("id"))
+            if anchor:
+                init["name"] = anchor[:60]
+                init["anchor_frozen"] = True
+                # if the live subtitle now equals the new 主标题, drop the dup line
+                if (init.get("subtitle") or "")[:60] == anchor[:60]:
+                    init.pop("subtitle", None)
                 n += 1
     return n
 
@@ -1607,12 +1694,17 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
         try:
+            _apply_anchor_overrides(data.get("mindmap"))  # DD-037: instant 主标题
+        except Exception:
+            pass
+        try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
             _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
             _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
             _attach_milestones(data.get("mindmap"))         # DD-037: active milestone per card
+            _attach_parked(data.get("mindmap"))            # DD-038: 挂起 overlay
             _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
@@ -1774,6 +1866,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-merge": "_handle_subcard_merge",
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
+        "/api/park": "_handle_park",
+        "/api/unpark": "_handle_unpark",
         "/api/terminal": "_handle_terminal",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
@@ -1781,6 +1875,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/suggest": "_handle_suggest",
         "/api/resource-refresh": "_handle_resource_refresh",
         "/api/resource-ack": "_handle_resource_ack",
+        "/api/set-anchor": "_handle_set_anchor",
     }
 
     def do_POST(self):
@@ -2160,11 +2255,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 _created.capture_sid(str(CREATED_JSON), token, child_sid)
             except Exception:
                 pass
-        if parent and _subcards is not None:
-            try:
-                _subcards.record(str(SUBCARDS_JSON), child_sid, parent, wt_name)
-            except Exception:
-                pass
         # key the terminal by sid directly (the old token→sid re-key thread is gone:
         # "open terminal" on the new card reuses this live ttyd from second one).
         try:
@@ -2272,6 +2362,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         _created.remove_by_sid(str(CREATED_JSON), s)
                     except Exception:
                         pass
+            # DD-038: a deleted card must also leave parked.json, else a re-minted
+            # card with the same id would resurface as 挂起.
+            try:
+                with _cache_lock("overrides"):
+                    pdoc = _load_parked()
+                    orig = pdoc.get("parked") or []
+                    kept = [e for e in orig if isinstance(e, dict) and e.get("id") != iid]
+                    if len(kept) != len(orig):
+                        pdoc["version"] = 1; pdoc["parked"] = kept; pdoc["updated_at"] = now
+                        _atomic_write_json(PARKED_JSON, pdoc)
+            except Exception:
+                pass
             self._remove_from_dashboard(iid)
             return self._reply(200, {"ok": True})
         except Exception as e:
@@ -2310,6 +2412,63 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             self._remove_from_dashboard(iid)
         except Exception:
             pass
+
+    # ---- DD-038: 挂起 / 解挂 -----------------------------------------------
+
+    def _handle_park(self, body: dict):
+        """Press 挂起: stash a card out of attention until wake_at. Upsert by id —
+        a re-park / 改时间 on an already-parked card just updates wake_at + note."""
+        iid = (body.get("id") or "").strip()
+        wake_at = (body.get("wake_at") or "").strip()
+        note = (body.get("note") or "").strip()
+        if not iid or not wake_at:
+            return self._reply(400, {"error": "id and wake_at required"})
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sessions = self._sessions_for_init_id(iid)
+        try:
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                entries = doc.get("parked")
+                if not isinstance(entries, list):
+                    entries = []
+                hit = next((e for e in entries
+                            if isinstance(e, dict) and e.get("id") == iid), None)
+                if hit:
+                    hit["wake_at"] = wake_at
+                    hit["note"] = note
+                    if sessions:
+                        hit["sessions"] = sessions
+                else:
+                    entries.append({"id": iid, "sessions": sessions,
+                                    "wake_at": wake_at, "note": note, "parked_at": now})
+                doc["version"] = 1
+                doc["parked"] = entries
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_unpark(self, body: dict):
+        """解挂: drop the card's parked entry. Idempotent."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                entries = [e for e in (doc.get("parked") or [])
+                           if isinstance(e, dict) and e.get("id") != iid]
+                doc["version"] = 1
+                doc["parked"] = entries
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
 
     def _handle_archive(self, body: dict):
         iid = (body.get("id") or "").strip()
@@ -2376,11 +2535,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 # is a persistent suppression list: it stays in the file across
                 # classify runs so a user-deleted MR / PR / etc. never reappears
                 # even when Layer 1 keeps re-emitting it from session frontmatter.
+                # DD-037: anchor_overrides is a persistent list this endpoint
+                # doesn't manage — carry the existing one forward (the client
+                # may send it, else preserve what's on disk) so a task-toggle
+                # save never wipes the user's 主标题 overrides.
+                existing = _read_overrides_file()
+                anchors = (body.get("anchor_overrides")
+                           if "anchor_overrides" in body
+                           else existing.get("anchor_overrides")) or []
                 ov = {
                     "version": 1,
                     "task_toggles": body.get("task_toggles") or [],
                     "deleted_tasks": body.get("deleted_tasks") or [],
                     "hidden_artifacts": body.get("hidden_artifacts") or [],
+                    "anchor_overrides": anchors,
                     "updated_at": now,
                 }
                 OVERRIDES_JSON.write_text(json.dumps(ov, indent=2, ensure_ascii=False))
@@ -2416,6 +2584,35 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             # nav/initial state is fresh).
             threading.Thread(target=regenerate_html, daemon=True).start()
             return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_set_anchor(self, body: dict):
+        """DD-037: set a card's 主标题 (↻ 刷新主标题) so AI never auto-renames it.
+        Body {id, anchor}. Read-modify-write the persistent anchor_overrides list
+        (replace any entry with the same id). Takes effect instantly via the
+        /api/data overlay and permanently on the next assemble. An empty anchor
+        clears the override → the 主标题 falls back to the AI auto value."""
+        iid = (body.get("id") or "").strip()
+        anchor = (body.get("anchor") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with _cache_lock("overrides"):
+                ov = _read_overrides_file()
+                rest = [a for a in (ov.get("anchor_overrides") or [])
+                        if a.get("id") != iid]
+                if anchor:                       # empty = clear → back to AI auto
+                    rest.append({"id": iid, "anchor": anchor[:60], "set_at": now})
+                ov["anchor_overrides"] = rest
+                ov["updated_at"] = now
+                OVERRIDES_JSON.write_text(
+                    json.dumps(ov, indent=2, ensure_ascii=False))
+            threading.Thread(target=regenerate_html, daemon=True).start()
+            return self._reply(200, {"ok": True, "anchor": anchor[:60]})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 

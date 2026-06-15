@@ -282,26 +282,16 @@ def load_prior_tasks_for_sid(sid: str) -> list[dict]:
 
 
 def load_prior_title_for_sid(sid: str) -> str:
-    """DD-033: the name this session's card currently shows, fed back so
-    Layer 1 keeps `title:` stable across reruns (same pattern as
-    prior_tasks / prior_sealed_segments).
+    """Feed this session's PREVIOUS `title:` back into Layer 1 so the title
+    (now the card's SUBTITLE / "current focus" per DD-037) stays stable across
+    reruns — Rule 15's byte-for-byte carry, same pattern as prior_tasks /
+    prior_sealed_segments. Returns "" when no prior summary exists yet.
 
-    Precedence: the dashboard card's `name` (covers user renames and
-    legacy Layer-2-minted names) over this session's own previous
-    summary `title:`. Returns "" when neither exists yet."""
-    if DASHBOARD_FILE.exists():
-        try:
-            d = json.loads(DASHBOARD_FILE.read_text(encoding="utf-8"))
-            for ws in (d.get("workspaces") or []):
-                for init in (ws.get("initiatives") or []):
-                    if init.get("sealed"):
-                        continue
-                    if sid in (init.get("sessions") or []):
-                        name = (init.get("name") or "").strip()
-                        if name:
-                            return name
-        except (OSError, json.JSONDecodeError):
-            pass
+    DD-037 changed the source: we used to prefer the dashboard card's `name`,
+    but `name` is now the FROZEN anchor (pinned/locked), not the live title —
+    feeding it back would re-freeze the title and kill the subtitle's ability
+    to track the moving focus. So we feed the session's own last `title:`
+    instead; the anchor stabilizes via the assembler + user pin, not here."""
     prior_md = SUMMARIES_DIR / f"{sid}.md"
     if prior_md.exists():
         try:

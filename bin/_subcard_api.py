@@ -89,6 +89,22 @@ def repo_probably_trusted(main_repo: str, projects: dict | None = None) -> bool:
     return False
 
 
+def _drop_summary(sid: str) -> None:
+    """Delete a closed sub-card's Layer-1 summary (cache/summaries/<sid>.md).
+    Closing a sub-card destroys its worktree+branch, so it can never do new work
+    — but its summary lingers, and the SESSION tombstone is time-windowed
+    (auto-un-tombstones once last_activity_at passes deleted_at, by design for
+    revisitable DELETED main cards). For a CLOSED sub-card that window let the
+    session re-mint — and with the parent link already removed, it re-minted as a
+    TOP-LEVEL card ("关掉子卡却升到主卡层"). No summary → nothing to re-mint →
+    permanently gone, regardless of the time window. Belt-and-suspenders with the
+    id+session tombstone. Best-effort."""
+    try:
+        (S.SUMMARIES_DIR / f"{sid}.md").unlink()
+    except Exception:
+        pass
+
+
 class SubcardAPI:
     @staticmethod
     def _subcard_cwd(sid: str) -> str:
@@ -236,8 +252,17 @@ class SubcardAPI:
         if ttyd:
             import socket as _socket
             s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+            # `-A` attaches to the LIVE holder (the running claude) if it exists;
+            # if claude has since EXITED and the holder is gone, `-A` recreates it —
+            # and without a create-cmd that meant a bare shell (the "重启后进子卡变
+            # 命令行" bug). So carry a `claude --resume <sid>` create-fallback (mirrors
+            # the main-session _wrap_in_holder): alive→attach same claude, dead→resume.
+            # Single-driver safe: -A never spawns a second attach.
+            resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec " + shlex.quote(claude)
+                          + " --resume " + shlex.quote(child_sid) + " --dangerously-skip-permissions")
             attach = (shlex.quote(tmux) + " -L " + S._TMUX_SOCKET + " -f " + shlex.quote(str(S._TMUX_CONF))
-                      + " new-session -A -s " + shlex.quote(holder))
+                      + " new-session -A -s " + shlex.quote(holder)
+                      + " bash -lc " + shlex.quote(resume_cmd))
             args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                     "-t", "titleFixed=" + wt_name, "-t", "rendererType=dom",
                     "-t", "rightClickSelectsWord=true"]
@@ -265,11 +290,6 @@ class SubcardAPI:
                                   worktree_path=wt_path, worktree_name=wt_name,
                                   parent=parent or None, initial_task=prompt or "")
                 S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
-            except Exception:
-                pass
-        if parent and S._subcards is not None:
-            try:
-                S._subcards.record(str(S.SUBCARDS_JSON), child_sid, parent, wt_name)
             except Exception:
                 pass
         try:
@@ -428,17 +448,13 @@ class SubcardAPI:
                 removed_wt = wt_path
         except Exception:
             pass
-        # 3. unregister from the sub-card registry (legacy + unified)
-        try:
-            if S._subcards:
-                S._subcards.remove(str(S.SUBCARDS_JSON), sid)
-        except Exception:
-            pass
+        # 3. unregister from the sub-card registry + drop its Layer-1 summary
         if S._created is not None:
             try:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
             except Exception:
                 pass
+        _drop_summary(sid)
         # 4. tombstone the card id + drop it from the dashboard now
         if iid:
             try:
@@ -494,15 +510,13 @@ class SubcardAPI:
 
 
     def _parent_of_sid(self, sid: str) -> str:
-        for mod, path, idx in ((S._created, S.CREATED_JSON, lambda d: S._created.by_sid(d)),
-                               (S._subcards, S.SUBCARDS_JSON, lambda d: d)):
-            try:
-                if mod:
-                    ent = (idx(mod.load(str(path))) or {}).get(sid)
-                    if ent and ent.get("parent"):
-                        return ent["parent"]
-            except Exception:
-                pass
+        try:
+            if S._created:
+                ent = (S._created.by_sid(S._created.load(str(S.CREATED_JSON))) or {}).get(sid)
+                if ent and ent.get("parent"):
+                    return ent["parent"]
+        except Exception:
+            pass
         return ""
 
 
@@ -539,15 +553,11 @@ class SubcardAPI:
             except Exception as e:
                 print(f"[teardown] {sid[:12]}: {e}", file=sys.stderr)
         try:
-            if S._subcards:
-                S._subcards.remove(str(S.SUBCARDS_JSON), sid)
-        except Exception:
-            pass
-        try:
             if S._created:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
         except Exception:
             pass
+        _drop_summary(sid)
         self._tombstone_card(self._card_id_for_sid(sid), sid)
         return removed
 
