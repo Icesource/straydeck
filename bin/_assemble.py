@@ -97,18 +97,22 @@ def assign_level(init: dict) -> str:
 
 def card_name(prior_init: dict | None, fm: dict, body: str,
               created_ent: dict | None, ws_name: str) -> str:
-    """Name precedence: prior card name (stability; covers legacy Layer-2
-    names) → Layer-1 `title:` → first sentence of `# 目标` → workspace name.
-    Exception: a prior name that is just the created-card placeholder (the
-    worktree slug / ws name) upgrades to the Layer-1 title when one exists
-    (DD-030's「AI 的好名字同步拷贝」, mechanically)."""
+    """DD-036: the card name IS the Layer-1 `title:` — pass-through, main and
+    sub cards alike. Stability lives where the semantics live: Rule 15 feeds
+    the current name back into Layer 1 (<prior_title>, copy byte-for-byte
+    unless the mission genuinely pivoted), so the assembler must not re-freeze
+    it — prior-wins here silently discarded every legitimate pivot (real case:
+    a standby sub-card re-tasked to file an ISSUE stayed「HSF 工作区概览」
+    forever while its summary title had long self-corrected).
+
+    No title (pre-DD-033 summaries) → the old ladder: prior card name →
+    first sentence of `# 目标` → created slug / workspace name."""
     title = (fm.get("title") or "").strip()
-    prior_name = (prior_init or {}).get("name", "").strip()
-    placeholder = {(created_ent or {}).get("slug") or "", ws_name, "sub-task"}
-    if prior_name and not (prior_name in placeholder and title):
-        return prior_name
     if title:
-        return title
+        return title[:60]
+    prior_name = (prior_init or {}).get("name", "").strip()
+    if prior_name:
+        return prior_name
     goal = first_sentence(c._body_section(body, "目标", "Goal"))
     if goal:
         return goal

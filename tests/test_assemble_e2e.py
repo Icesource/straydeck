@@ -146,8 +146,9 @@ def main():
         assert tasks["follow-up-item"]["status"] == "pending"  # summary merge
         ov = json.load(open(os.path.join(cache, "user_overrides.json")))
         assert ov["task_toggles"] == [], "canonical run must consume toggles"
-        # corpse card was adopted onto s-new pre-assembly; its name survives
-        assert cards["card::s-new"]["name"] == "尸体卡"
+        # corpse card was adopted onto s-new pre-assembly (id/tasks kept);
+        # DD-036: its NAME now follows s-new's Layer-1 title pass-through
+        assert cards["card::s-new"]["name"] == "新功能开发"
         assert all(k.startswith(("card::", "sealed::")) for k in cards)
 
         # ---- 3. second run is stable (no churn) ----
@@ -177,7 +178,8 @@ def main():
         assert data, "serve did not answer /api/data"
         names = {i.get("name") for w in (data["mindmap"]["workspaces"] or [])
                  for i in w["initiatives"]}
-        assert {"继承的老名字", "尸体卡"} <= names, names
+        # DD-036: 尸体卡 was renamed by s-new's title pass-through above
+        assert {"继承的老名字", "新功能开发"} <= names, names
         print("  ok   e2e: migrate → assemble → stable rerun → serve api")
         return 0
     finally:

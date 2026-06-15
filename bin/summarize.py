@@ -48,6 +48,7 @@ SUMMARIES_DIR = CACHE_DIR / "summaries"
 LOCKS_DIR = CACHE_DIR / ".locks"
 CONFIG_FILE = CACHE_DIR / "config.json"
 DASHBOARD_FILE = CACHE_DIR / "dashboard.json"
+CREATED_FILE = CACHE_DIR / "created-cards.json"
 PROMPT_FILE = REPO_ROOT / "prompts" / "summarize-session.md"
 
 # Tail size for the raw jsonl. We read the WHOLE jsonl in (it's local
@@ -314,6 +315,25 @@ def load_prior_title_for_sid(sid: str) -> str:
     return ""
 
 
+def load_delegated_task_for_sid(sid: str) -> str:
+    """DD-036: if this session is a registered SUB-CARD, return the task text
+    it was spawned with (the registry's initial_task) — fed to Layer 1 so
+    `title:` names the delegated mission instead of whatever activity the
+    tail turns happen to show. Returns "" for main cards / unregistered
+    sessions / empty tasks."""
+    try:
+        doc = json.loads(CREATED_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if not isinstance(doc, dict):
+        return ""
+    for ent in doc.values():
+        if (isinstance(ent, dict) and ent.get("sid") == sid
+                and ent.get("parent")):
+            return (ent.get("initial_task") or "").strip()
+    return ""
+
+
 def load_prior_sealed_segments_for_sid(sid: str) -> list[dict]:
     """Return the sealed_segments already minted FROM this session
     (DD-019 intra-session segmentation). A sealed initiative is a frozen
@@ -421,6 +441,23 @@ def build_prompt(sid: str, meta: dict, turns_block: str, lang: str) -> str:
         parts.append("    See Rule 15. -->")
         parts.append(f"  \"{safe_pt}\"")
         parts.append("</prior_title>")
+        parts.append("")
+
+    # DD-036: a sub-card's title must name the delegated MISSION, not a
+    # transient phase. Surface the task it was spawned with; the conversation
+    # still wins when the user has since re-tasked the card (standby
+    # sub-cards get repurposed — see Rule 15).
+    delegated = load_delegated_task_for_sid(sid)
+    if delegated:
+        parts.append("<delegated_task>")
+        parts.append("  <!-- This session is a SUB-CARD spawned to do the task")
+        parts.append("    below. Your `title:` should name this delegated")
+        parts.append("    mission — unless the conversation shows the user has")
+        parts.append("    since RE-TASKED this sub-card, in which case name the")
+        parts.append("    NEW mission. Never name a transient phase (e.g. a")
+        parts.append("    workspace overview done on the way). See Rule 15. -->")
+        parts.append("  " + json.dumps(delegated[:500], ensure_ascii=False))
+        parts.append("</delegated_task>")
         parts.append("")
 
     # DD-012: surface the task wordings that already exist on this

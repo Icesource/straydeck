@@ -426,6 +426,15 @@ weight that risks drift.)
     链路追踪修复" / "cockpit 资源面板重构". Bad: "用户正在修复一个 bug" /
     "继续开发" / a full sentence.
 
+    **Name the MISSION, not a phase (DD-036).** The title is what this
+    session is FOR — its deliverable — not whatever the visible turns
+    happen to be doing. Bad: "HSF 工作区概览" for a session whose
+    mission is filing an ISSUE (exploring the workspace was just a step
+    on the way). When a `<delegated_task>` block is present (this
+    session is a sub-card spawned for that task), the title names that
+    delegated mission — unless the conversation shows the user has
+    since RE-TASKED the card, in which case name the NEW mission.
+
     **Stability is the prime rule.** If a `<prior_title>` block is
     present in the inputs, COPY IT BYTE-FOR-BYTE unless the session's
     fundamental goal has genuinely changed (it pivoted to different
@@ -433,4 +442,6 @@ weight that risks drift.)
     re-word, expand, or "improve" it — the card name flickering across
     refreshes is worse than a slightly imperfect name. When you do
     change it, the new title must describe the NEW goal, not append to
-    the old one.
+    the old one. (DD-036: the dashboard now follows your `title:`
+    directly — a needless re-wording here IS the card renaming itself
+    in the UI.)

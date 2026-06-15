@@ -68,6 +68,43 @@ def test_empty_or_missing():
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0
 
 
+
+
+def test_holder_generating_maps_pane_to_status(monkey=None):
+    """抓屏地面真相:同样『安静的 running』,pane 在生成→保持 running;
+    pane 在等输入→needs_you(用户 bug:子卡等确认却显示运行中)。"""
+    import types
+    # 直接测纯判据:_holder_generating 读 _TERMINALS + tmux capture。
+    # 这里替身掉 tmux 调用,验证 'esc to interrupt' 的有无 → True/False。
+    holder = "stray-test-xyz"
+    serve._TERMINALS["sid-x"] = {"holder": "tmux", "name": holder}
+    serve._PANE_CACHE.clear()
+    import subprocess as _sp
+    real = serve.subprocess.run
+    def fake_run(args, **kw):
+        out = ("footer ⏵⏵ bypass permissions on · esc to interrupt"
+               if FAKE_PANE[0] else "footer ⏵⏵ bypass permissions on (shift+tab)\n❯ ")
+        return types.SimpleNamespace(stdout=out, returncode=0)
+    serve.subprocess.run = fake_run
+    try:
+        FAKE_PANE[0] = True;  serve._PANE_CACHE.clear()
+        assert serve._holder_generating("sid-x") is True      # 生成中
+        # 刚转入「没在生成」→ grace 窗口内乐观判 True(滤动作间隙瞬时态)
+        FAKE_PANE[0] = False; serve._PANE_CACHE.clear()
+        assert serve._holder_generating("sid-x") is True      # 持续性闸门未到
+        # 把 not-gen 起点回拨到超过 PANE_WAIT_STABLE → 确认为「等输入」
+        h = serve._PANE_CACHE[holder]
+        serve._PANE_CACHE[holder] = (0, False, h[2] - serve.PANE_WAIT_STABLE - 1)
+        assert serve._holder_generating("sid-x") is False     # 稳定等待 → False
+        assert serve._holder_generating("no-holder") is None  # 没 holder→未知
+    finally:
+        serve.subprocess.run = real
+        serve._TERMINALS.pop("sid-x", None)
+
+
+FAKE_PANE = [True]
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
