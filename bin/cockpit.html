@@ -587,6 +587,7 @@
   let LIVE = {};
   let MJOBS=[];
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
+  let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let CLAUDE_OK = true;     // is the `claude` CLI available (precondition for sync)
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -642,9 +643,14 @@
     return {band:'idle'};
   }
   function buildRows(){
-    const rows=[];
+    const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
-      const b=bandFor(init); const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
+      const b=bandFor(init);
+      // 「本周完成」只收本周完成的:历史的 done/sealed 卡归入「归档」周视图(serve.py
+      // 已把 status==done 喂给 /api/archive-weeks),不在实时看板里长期堆积 —— 否则
+      // 周一啥也没干也会显示一堆"本周完成"。与下方归档卡同一把 weekStart 尺子。
+      if(b.band==='done' && Date.parse(init.last_activity_at)<weekStart) continue;
+      const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
@@ -661,7 +667,7 @@
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
     // the 本周完成 band so it reflects what you finished this week. Older archives
     // stay only in the 归档 weekly view, to avoid flooding the band.
-    const _seen=new Set(rows.map(r=>r.id)), weekStart=weekStartTs();
+    const _seen=new Set(rows.map(r=>r.id));
     for(const a of (ARCHIVED||[])){ const init=a.init||{}; if(!init.id||_seen.has(init.id))continue;
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
@@ -741,6 +747,7 @@
     ARCHIVED=(d&&d.archived)||[];
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
+    CFG=(d&&d.config)||{};
     buildRows(); refreshUI();
   }catch(e){} }
   let _es=null;
@@ -764,8 +771,9 @@
   const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,paused:5};
   const LV={card:'卡',chip:'片'};  // DD-033: thread level removed (card = session)
   // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
-  const MAIN_WS=['hsf-workspace','hsfops','mw-cli','hsf-doc-generator'];
-  const tierOf = ws => MAIN_WS.includes(ws)?'main':'side';
+  // main/side tier split comes from cache/config.json `main_workspaces`
+  // (user-local, never committed). Unset/empty → everything is 'main'.
+  const tierOf = ws => {const m=(CFG||{}).main_workspaces; return (!m||!m.length||m.includes(ws))?'main':'side';};
   const board=document.getElementById('board'), mini=document.getElementById('minimap');
 
   // animated status icon (转圈=在跑 / 脉冲=等你 / 空心=闲置 / ✓=完成 / ⏸=搁置)

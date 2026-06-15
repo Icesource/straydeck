@@ -186,6 +186,55 @@ def _last_turn_epoch(jp: str) -> float:
     return last
 
 
+_PANE_CACHE: dict = {}     # holder -> (checked_at, raw_generating, notgen_since)
+PANE_WAIT_STABLE = 7.0     # not-generating must PERSIST this long to count as "waiting"
+
+
+def _holder_generating(sid: str):
+    """For a card running in a stray-owned tmux holder, is its claude actively
+    generating? Ground truth = Claude Code's pane footer shows 'esc to interrupt'
+    ONLY while a turn produces output; at an input prompt (turn ended OR mid-turn
+    elicit/choice waiting on you) it's absent. Returns True (generating / unsure)
+    / False (stably waiting on you) / None (no holder or capture failed).
+
+    Why: not every 'blocked on you' moment fires a Notification (verified
+    2026-06-12 — 17-min waits with NO needs_you event), so the hook signal is
+    incomplete and a waiting sub-card hides in 进行中. For tmux we own, the screen
+    is authoritative.
+
+    Stability gate: an active session shows transient 'esc to interrupt'-absent
+    blips BETWEEN actions (caught one falsely flagging the live main session). So
+    we only return False once not-generating has PERSISTED ≥ PANE_WAIT_STABLE;
+    inside that grace window we stay optimistic (True) — a real wait is indefinite,
+    a between-actions gap is sub-second. Cached ~2.5s to bound capture cost."""
+    ent = _TERMINALS.get(sid) or {}
+    holder = ent.get("name")
+    if not holder or ent.get("holder") != "tmux":
+        return None
+    nowt = time.time()
+    cached = _PANE_CACHE.get(holder)
+    if cached and nowt - cached[0] < 2.5:
+        raw, notgen_since = cached[1], cached[2]
+    else:
+        tmux = shutil.which("tmux")
+        if not tmux:
+            return None
+        try:
+            cap = subprocess.run([tmux, "-L", _TMUX_SOCKET, "capture-pane", "-p", "-t", holder],
+                                 capture_output=True, text=True, timeout=4).stdout
+        except Exception:
+            return None
+        if not (cap or "").strip():
+            return None
+        raw = "esc to interrupt" in cap
+        prev_since = cached[2] if cached else None
+        notgen_since = None if raw else (prev_since or nowt)   # start/keep the not-gen clock
+        _PANE_CACHE[holder] = (nowt, raw, notgen_since)
+    if raw:
+        return True
+    return False if (notgen_since and nowt - notgen_since >= PANE_WAIT_STABLE) else True
+
+
 def live_snapshot() -> dict:
     """Per-session live status for the cockpit, keyed by session_id.
     Light staleness handling: a 'running' record untouched for >6h is
@@ -213,14 +262,26 @@ def live_snapshot() -> dict:
         if status == "running":
             jp = _session_jsonl_path(sid)
             jm = _last_turn_epoch(jp) if jp else 0   # last REAL turn, not file mtime
-            # With a transcript we can tell a live turn (constant writes) from a
-            # dead one — Ctrl-C/crash fire no Stop/SessionEnd, so the record would
-            # otherwise sit on 'running' indefinitely. Silent past the threshold
-            # -> the turn is gone. No transcript found -> only the slow 6h net.
             silent = (now - jm) if jm else None
-            if (silent is not None and silent > RUNNING_STALE_SECS) or \
-               (silent is None and age > 6 * 3600):
-                rec = {**rec, "status": "idle", "_inferred": "running-stale"}
+            # Pane truth first (only for tmux we own; cheap, gated on quiet so an
+            # actively-streaming card skips the capture). It RESOLVES the ambiguity
+            # that silence alone can't: quiet+generating = long tool call (keep
+            # running); quiet+not-generating = blocked WAITING on you (needs_you —
+            # the user's "子卡等我确认却显示运行中" bug). Authoritative because not
+            # every wait fires a Notification.
+            gen = _holder_generating(sid) if (silent is None or silent > 20) else True
+            if gen is False:
+                rec = {**rec, "status": "needs_you",
+                       "reason": rec.get("reason") or "等你输入 / 确认",
+                       "_inferred": "pane-waiting"}
+            elif gen is True and silent is not None and silent <= RUNNING_STALE_SECS:
+                pass  # confirmed generating (or recently active) → stays running
+            else:
+                # No pane truth (external session) or genuinely stale → the old net:
+                # Ctrl-C/crash fire no Stop/SessionEnd, so 'running' would sit forever.
+                if (silent is not None and silent > RUNNING_STALE_SECS) or \
+                   (silent is None and age > 6 * 3600):
+                    rec = {**rec, "status": "idle", "_inferred": "running-stale"}
         if status == "done_unread" and age > 16 * 3600:
             rec = {**rec, "status": "idle"}  # stale unread -> you've moved on
         # Transcript-mtime override: the event model has a gap — answering an
@@ -247,7 +308,17 @@ def live_snapshot() -> dict:
                 except Exception:
                     ss_ep = 0
                 if jm > ss_ep + 5 and (now - jm) < RUNNING_STALE_SECS:
-                    rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
+                    # resumed after a missed UserPromptSubmit — BUT if we own the
+                    # tmux and its pane shows it's NOT generating, it resumed only
+                    # to block on you again (a 2nd question, no new Notification):
+                    # keep it as needs_you, don't fake running.
+                    g2 = _holder_generating(sid) if (now - jm) > 20 else True
+                    if g2 is False:
+                        rec = {**rec, "status": "needs_you",
+                               "reason": rec.get("reason") or "等你输入 / 确认",
+                               "_inferred": "pane-waiting"}
+                    else:
+                        rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
         out[sid] = rec
     return out
 
@@ -1323,6 +1394,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
+        # user-local config passthrough (lang, main_workspaces tier split …)
+        try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
+        except Exception: data["config"] = {}
         # (DD-033: the DD-016 render-time dedup safety net was removed — the
         # mechanical assembler builds exactly one card per session, so
         # same-session duplicates are structurally impossible.)
