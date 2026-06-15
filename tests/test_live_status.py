@@ -89,8 +89,13 @@ def test_holder_generating_maps_pane_to_status(monkey=None):
     try:
         FAKE_PANE[0] = True;  serve._PANE_CACHE.clear()
         assert serve._holder_generating("sid-x") is True      # 生成中
+        # 刚转入「没在生成」→ grace 窗口内乐观判 True(滤动作间隙瞬时态)
         FAKE_PANE[0] = False; serve._PANE_CACHE.clear()
-        assert serve._holder_generating("sid-x") is False     # 等输入
+        assert serve._holder_generating("sid-x") is True      # 持续性闸门未到
+        # 把 not-gen 起点回拨到超过 PANE_WAIT_STABLE → 确认为「等输入」
+        h = serve._PANE_CACHE[holder]
+        serve._PANE_CACHE[holder] = (0, False, h[2] - serve.PANE_WAIT_STABLE - 1)
+        assert serve._holder_generating("sid-x") is False     # 稳定等待 → False
         assert serve._holder_generating("no-holder") is None  # 没 holder→未知
     finally:
         serve.subprocess.run = real
