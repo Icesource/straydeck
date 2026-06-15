@@ -1,7 +1,7 @@
 # 多端:手机/iPad 上「谁在等我」
 
 躺床上、离开电脑时,用手机扫一眼有没有卡在等你 —— 还能回一句、派个子卡。
-设计取舍见 [`docs/design/DD-038-multi-device-lan.md`](design/DD-038-multi-device-lan.md)。
+设计取舍见 [`docs/design/DD-039-multi-device-lan.md`](design/DD-039-multi-device-lan.md)。
 
 形态:一个移动网页 `/m`(只读 triage + 轻量驾驶),顶部切换 `Mac | Win` 等多台机器。
 **纯局域网,绝不内网穿透** —— 对公司管控的 mac 安全(见末尾「安全」)。
