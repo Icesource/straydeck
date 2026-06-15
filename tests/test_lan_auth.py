@@ -73,6 +73,18 @@ def test_resolve_bind_env_loopback_no_token():
         os.environ.pop("STRAY_BIND", None)
 
 
+def test_resolve_bind_stray_lan_ip_pins_secondary():
+    # STRAY_LAN_IP pins the phone-facing NIC (escape hatch when auto-detect
+    # picks a wrong VPN NIC); primary stays loopback token-free. Even a
+    # non-RFC1918 corp IP (30.x) is honored — that's the whole point.
+    os.environ["STRAY_LAN_IP"] = "30.166.20.149"
+    try:
+        primary, secondary, lan_mode = serve._resolve_bind(True)
+        assert primary == "127.0.0.1" and secondary == "30.166.20.149" and lan_mode is True
+    finally:
+        os.environ.pop("STRAY_LAN_IP", None)
+
+
 def test_loopback_always_allowed_even_without_token():
     serve.LAN_TOKEN = None
     assert _authorized("127.0.0.1") is True

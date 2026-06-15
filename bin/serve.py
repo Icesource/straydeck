@@ -170,6 +170,14 @@ def _resolve_bind(lan: bool):
         return env, None, not _is_loopback_host(env)
     if not lan:
         return "127.0.0.1", None, False
+    # STRAY_LAN_IP=<ip>: pin the SECONDARY (phone-facing) listener explicitly,
+    # keeping loopback primary token-free. Escape hatch for when auto-detect
+    # picks the wrong NIC — e.g. a corp LAN on a non-RFC1918 range (30.x) the
+    # rfc1918 gate skips, while a VPN tunnel's 192.168.x looks "private" but is
+    # unreachable from the phone. Smallest footprint: binds only this one NIC.
+    forced = (os.environ.get("STRAY_LAN_IP") or "").strip()
+    if forced:
+        return "127.0.0.1", forced, not _is_loopback_host(forced)
     ip = _detect_lan_ip()
     if ip and _is_rfc1918(ip):
         return "127.0.0.1", ip, True
@@ -3309,9 +3317,12 @@ def serve(open_browser: bool = True, lan: bool = False):
                              daemon=True, name="ccw-merge-autoland").start()
 
         # DD-040: follow wifi changes so <host>.local stays a stable bookmark.
-        # Only for the dual-bind autodetect case (LAN_BIND set); an explicit
-        # STRAY_BIND is respected as-is.
-        if LAN_BIND and not os.environ.get("STRAY_BIND"):
+        # Only for the dual-bind AUTODETECT case (LAN_BIND set, nothing pinned).
+        # An explicit STRAY_BIND or STRAY_LAN_IP is the user pinning a NIC —
+        # respect it; never rebind it away (auto-detect may even prefer a wrong
+        # VPN NIC, which is exactly why they pinned).
+        if (LAN_BIND and not os.environ.get("STRAY_BIND")
+                and not os.environ.get("STRAY_LAN_IP")):
             threading.Thread(target=_lan_rebind_loop,
                              args=(_lan_holder, port, _lan_factory, stop_scheduler),
                              daemon=True, name="ccw-lan-rebind").start()
