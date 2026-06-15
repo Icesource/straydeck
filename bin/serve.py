@@ -60,6 +60,7 @@ DASHBOARD_JSON = CACHE_DIR / "dashboard.json"
 LOCATIONS_JSON = CACHE_DIR / "session_locations.json"
 OVERRIDES_JSON = CACHE_DIR / "user_overrides.json"
 DELETED_JSON = CACHE_DIR / "deleted_ids.json"
+PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -738,6 +739,42 @@ def _attach_resource_status(mindmap: dict) -> int:
     if _status_refresh is None or not mindmap:
         return 0
     return _status_refresh.apply_status(mindmap, _load_resource_status())
+
+
+def _load_parked() -> dict:
+    """DD-038: read cache/parked.json (user-pressed 挂起 state). Best-effort."""
+    try:
+        d = json.loads(PARKED_JSON.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _attach_parked(mindmap: dict) -> int:
+    """DD-038 render overlay: stamp init['parked_until'] / ['parked_note'] /
+    ['parked_at'] from cache/parked.json onto matching cards. This is user-state
+    classify never writes, so a user-pressed 挂起 survives every Layer-2 rebuild.
+    Matches by id OR any shared session, so a re-minted card id keeps its flag."""
+    if not mindmap:
+        return 0
+    entries = _load_parked().get("parked") or []
+    if not entries:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces", []) or []:
+        for init in (ws.get("initiatives") or []):
+            iid = init.get("id")
+            sids = set(init.get("sessions") or [])
+            for e in entries:
+                if not isinstance(e, dict):
+                    continue
+                if e.get("id") == iid or (sids & set(e.get("sessions") or [])):
+                    init["parked_until"] = e.get("wake_at")
+                    init["parked_note"] = e.get("note") or ""
+                    init["parked_at"] = e.get("parked_at")
+                    n += 1
+                    break
+    return n
 
 
 def _resource_poll_loop() -> None:
@@ -1628,6 +1665,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
             _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
             _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
+            _attach_parked(data.get("mindmap"))            # DD-038: 挂起 overlay
             _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
@@ -1789,6 +1827,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-merge": "_handle_subcard_merge",
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
+        "/api/park": "_handle_park",
+        "/api/unpark": "_handle_unpark",
         "/api/terminal": "_handle_terminal",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
@@ -2283,6 +2323,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         _created.remove_by_sid(str(CREATED_JSON), s)
                     except Exception:
                         pass
+            # DD-038: a deleted card must also leave parked.json, else a re-minted
+            # card with the same id would resurface as 挂起.
+            try:
+                with _cache_lock("overrides"):
+                    pdoc = _load_parked()
+                    orig = pdoc.get("parked") or []
+                    kept = [e for e in orig if isinstance(e, dict) and e.get("id") != iid]
+                    if len(kept) != len(orig):
+                        pdoc["version"] = 1; pdoc["parked"] = kept; pdoc["updated_at"] = now
+                        _atomic_write_json(PARKED_JSON, pdoc)
+            except Exception:
+                pass
             self._remove_from_dashboard(iid)
             return self._reply(200, {"ok": True})
         except Exception as e:
@@ -2321,6 +2373,63 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             self._remove_from_dashboard(iid)
         except Exception:
             pass
+
+    # ---- DD-038: 挂起 / 解挂 -----------------------------------------------
+
+    def _handle_park(self, body: dict):
+        """Press 挂起: stash a card out of attention until wake_at. Upsert by id —
+        a re-park / 改时间 on an already-parked card just updates wake_at + note."""
+        iid = (body.get("id") or "").strip()
+        wake_at = (body.get("wake_at") or "").strip()
+        note = (body.get("note") or "").strip()
+        if not iid or not wake_at:
+            return self._reply(400, {"error": "id and wake_at required"})
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sessions = self._sessions_for_init_id(iid)
+        try:
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                entries = doc.get("parked")
+                if not isinstance(entries, list):
+                    entries = []
+                hit = next((e for e in entries
+                            if isinstance(e, dict) and e.get("id") == iid), None)
+                if hit:
+                    hit["wake_at"] = wake_at
+                    hit["note"] = note
+                    if sessions:
+                        hit["sessions"] = sessions
+                else:
+                    entries.append({"id": iid, "sessions": sessions,
+                                    "wake_at": wake_at, "note": note, "parked_at": now})
+                doc["version"] = 1
+                doc["parked"] = entries
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_unpark(self, body: dict):
+        """解挂: drop the card's parked entry. Idempotent."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                entries = [e for e in (doc.get("parked") or [])
+                           if isinstance(e, dict) and e.get("id") != iid]
+                doc["version"] = 1
+                doc["parked"] = entries
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
 
     def _handle_archive(self, body: dict):
         iid = (body.get("id") or "").strip()
