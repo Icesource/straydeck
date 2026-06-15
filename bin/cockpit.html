@@ -187,6 +187,18 @@
   .chip{font-family:var(--mono);font-size:10.5px;line-height:1;padding:3px 6px;border:1px solid var(--hair);border-radius:4px;color:var(--ink-dim);white-space:nowrap;display:inline-flex;gap:4px;align-items:center}
   .chip .k{font-weight:700} .chip.mr .k{color:var(--mr)} .chip.cr .k{color:var(--cr)} .chip.cd .k{color:var(--cd)}
   .chip.link:hover{border-color:var(--ink-faint);color:var(--ink)}
+  /* DD-035 S3: resource live-status badge + settled-greying + ⟳ refresh */
+  .stbadge{font-family:var(--mono);font-size:8.5px;line-height:1;padding:2px 4px;border-radius:3px;white-space:nowrap;border:1px solid transparent;flex:none}
+  .stbadge.st-open{color:var(--needs);border-color:var(--needs-edge);background:color-mix(in srgb,var(--needs) 12%,transparent)}
+  .stbadge.st-go{color:var(--mr);border-color:color-mix(in srgb,var(--mr) 45%,transparent);background:color-mix(in srgb,var(--mr) 12%,transparent)}
+  .stbadge.st-done{color:var(--done);border-color:color-mix(in srgb,var(--done) 40%,transparent)}
+  .stbadge.st-gone{color:var(--ink-faint);border-color:var(--hair)}
+  .stbadge.st-bad{color:#ff7a7a;border-color:rgba(255,122,122,.5);background:rgba(255,122,122,.1)}
+  .stbadge.st-unk{display:none}
+  .chip.term,.reschip.term{opacity:.5} .chip.term:hover,.reschip.term:hover{opacity:.9}
+  .res-refresh{margin-left:8px;font-family:var(--mono);font-size:10px;color:var(--ink-faint);cursor:pointer;border:1px solid var(--hair);border-radius:4px;padding:1px 6px;background:none;vertical-align:middle}
+  .res-refresh:hover{color:var(--run);border-color:var(--run)} .res-refresh:disabled{opacity:.5;cursor:default}
+  .tr-h .res-refresh{margin-left:auto;float:right}
   .timer{font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);text-align:right;justify-self:end}
   .row[data-band="needs_you"] .timer{color:var(--needs)}
   .go{justify-self:center;width:26px;height:26px;border-radius:6px;border:1px solid var(--hair);color:var(--ink-faint);display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .12s}
@@ -802,8 +814,10 @@
 
   // shared pieces
   function chip(a){const t=(a.type||'').toLowerCase(),cls=t==='mr'?'mr':(t==='cr'?'cr':'cd');
-    const inner=`<span class="k">${esc(t.toUpperCase()||'REF')}</span><span>!${esc(a.ref_id||'')}</span>`,tip=esc(a.title||'');
-    const u=httpUrl(a);return u?`<a class="chip ${cls} link" href="${esc(u)}" target="_blank" title="${tip}" onclick="event.stopPropagation()">${inner}</a>`:`<span class="chip ${cls}" title="${tip}">${inner}</span>`;}
+    const term=isResTerminal(a)?' term':'';   // DD-035 S3: settled → grey out
+    const inner=`<span class="k">${esc(t.toUpperCase()||'REF')}</span><span>!${esc(a.ref_id||'')}</span>${resBadge(a)}`;
+    const tip=esc((a.title?a.title+' · ':'')+resFreshTip(a));
+    const u=httpUrl(a);return u?`<a class="chip ${cls} link${term}" href="${esc(u)}" target="_blank" title="${tip}" onclick="event.stopPropagation()">${inner}</a>`:`<span class="chip ${cls}${term}" title="${tip}">${inner}</span>`;}
   // DD-021: artifacts split into two visually-distinct groups (the principle):
   //   ① external resources — follow-up endpoints you open in a browser
   //   ② code location      — branch/tag/worktree, where the work lives
@@ -833,7 +847,30 @@
   // not resources). Drop local-path docs so they don't show as dead links.
   const isExternal=a=>{const t=(a.type||'').toLowerCase();if(!RES_EXTERNAL.has(t))return false;
     if(t==='doc'&&!httpUrl(a))return false;return true;};
-  const extArts=arts=>dedupe((arts||[]).filter(isExternal));
+  // DD-035 S3: resource status → a short badge (label + colour bucket). Covers
+  // every enum across mr/cr/pr/issue/deployment. `unk` is hidden (no noise).
+  const RES_ST={pending:['待评审','open'],open:['待处理','open'],active:['活跃','open'],
+    approved:['已通过','go'],live:['已发布','done'],merged:['已合并','done'],
+    released:['已发布','done'],closed:['已关闭','gone'],wontfix:['不修复','gone'],
+    stale:['已过期','gone'],'rolled-back':['已回滚','bad'],unknown:['','unk']};
+  const RES_TERMINAL=new Set(['merged','closed','wontfix','released','rolled-back','stale','live']);
+  const resStatus=a=>(a&&a.status||'').toLowerCase();
+  // actionable-first: 已通过(等你合并)/已回滚(出事)on top, open in the middle,
+  // settled (merged/closed/…) sink to the bottom and grey out.
+  const resRank=a=>{const s=resStatus(a);return (s==='approved'||s==='rolled-back')?0:(RES_TERMINAL.has(s)?2:1);};
+  const _recencyMs=a=>Date.parse(a&&a.last_mentioned_at||'')||0;
+  const sortRes=arts=>(arts||[]).slice().sort((x,y)=>resRank(x)-resRank(y)||_recencyMs(y)-_recencyMs(x));
+  function resBadge(a){const m=RES_ST[resStatus(a)];return (m&&m[0])?`<span class="stbadge st-${m[1]}">${m[0]}</span>`:'';}
+  function fmtAgo(iso){const t=Date.parse(iso);if(isNaN(t))return '';const s=(Date.now()-t)/1000;
+    return s<90?'刚刚':s<3600?Math.floor(s/60)+'分钟前':s<86400?Math.floor(s/3600)+'小时前':Math.floor(s/86400)+'天前';}
+  // freshness for the chip tooltip: live-queried (a1/gh) vs session-text vs error.
+  function resFreshTip(a){const src=a&&a.status_source;
+    if(src&&src!=='session')return `${src} 实查 · ${fmtAgo(a.status_fetched_at)||'刚刚'}`;
+    if(a&&a.status_error)return `实查失败(${a.status_error})· 显示会话态`;
+    return '来自会话文本 · 未实查';}
+  const isResTerminal=a=>RES_TERMINAL.has(resStatus(a));
+  // DD-035 S3: dashboard view sorts external resources actionable-first.
+  const extArts=arts=>sortRes(dedupe((arts||[]).filter(isExternal)));
   const locArts=arts=>dedupe((arts||[]).filter(a=>RES_CODELOC.has((a.type||'').toLowerCase())));
   const noiseCount=arts=>(arts||[]).length-(arts||[]).filter(isExternal).length-(arts||[]).filter(a=>RES_CODELOC.has((a.type||'').toLowerCase())).length;
   // code-location item: name/path is local (no URL) → click to copy so you can
@@ -899,7 +936,7 @@
     if(r.blockers&&r.blockers.length)h+=`<div class="sectit">卡点 / 等待</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
     if(r.tasks_total)h+=`<div class="sectit">任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}</div>`;
     {const ea=extArts(r.artifacts),la=codeLocList(r),nc=noiseCount(r.artifacts);if(ea.length||la.length||nc>0||r.artifacts&&r.artifacts.length){
-      if(ea.length)h+=`<div class="sectit">外部资源</div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
+      if(ea.length)h+=`<div class="sectit">外部资源<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${esc(r.id||'')}')">⟳ 实查</button></div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
       if(la.length)h+=`<div class="sectit">代码位置</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;
       if(nc>0)h+=`<div class="res-noise">+ ${nc} 个已折叠(commit 等噪声,下次同步自动清除)</div>`;}}
     if(r.sealed)h+=`<div class="sealed-note">📑 会话内沉淀 · 这段已完成的工作来自同一会话(<code>${esc((r.origin_session||'').slice(0,8))}</code>)的早期阶段,已封存为独立记录。</div>`;
@@ -1318,22 +1355,27 @@
   // one row in the list: text badge (MR/CR/…) + title; click to open or copy.
   function resChip(a){const t=(a.type||'ref').toLowerCase();
     const isLoc=RES_CODELOC.has(t),u=httpUrl(a),hasTitle=!!(a.title&&a.title.trim());
+    const term=(!isLoc&&isResTerminal(a))?' term':'';   // DD-035 S3: settled → grey
     const head=esc(isLoc?(a.ref_id||a.title||''):(hasTitle?a.title:(a.ref_id||resLbl(t))));
     const sub=esc(isLoc?'复制':(hasTitle&&a.ref_id?(resLbl(t)+' '+a.ref_id):resLbl(t)));
-    const inner=`<span class="rc-ic">${esc(resLbl(t))}</span><span class="rc-l">${head}</span><span class="rc-sub">${sub}</span>`;
+    const badge=isLoc?'':resBadge(a);
+    const inner=`<span class="rc-ic">${esc(resLbl(t))}</span><span class="rc-l">${head}</span>${badge}<span class="rc-sub">${sub}</span>`;
     if(isLoc){const v=a.ref_id||a.title||'';
       return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">${inner}</button>`;}
-    return u?`<a class="reschip k-${esc(t)}" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(a.title||u)}">${inner}</a>`
-            :`<span class="reschip nolink k-${esc(t)}" title="未捕获完整 URL(装全局提示词后会带 URL)">${inner}</span>`;}
+    const tip=esc((a.title?a.title+' · ':'')+resFreshTip(a));
+    return u?`<a class="reschip k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
+            :`<span class="reschip nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
     if(!ea.length&&!la.length){ res.hidden=true; res.innerHTML=''; return; }
     res.hidden=false;
-    const list=arts=>groupByType(arts).flatMap(g=>g.items).map(resChip).join('');   // same-type adjacent
+    // type-grouped, but actionable-first WITHIN each type (DD-035 S3)
+    const list=arts=>groupByType(arts).flatMap(g=>sortRes(g.items)).map(resChip).join('');
+    const rid=esc((row&&row.id)||'');
     let html='';
-    if(ea.length) html+=`<div class="tr-h">外部资源 · ${ea.length}</div>`+list(ea);
+    if(ea.length) html+=`<div class="tr-h">外部资源 · ${ea.length}<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${rid}')">⟳ 实查</button></div>`+list(ea);
     if(la.length) html+=`<div class="tr-h tr-h2">代码位置 · ${la.length}</div>`+list(la);
     res.innerHTML=html;
   }
@@ -1527,6 +1569,18 @@
   // nothing to merge. Sub-card branch merging (DD-031) is a different thing
   // and lives in the terminal sidebar.)
   let tt;function toast(m,ms){const el=document.getElementById('toast');el.textContent=m;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),ms||1800);}
+  // DD-035 S3: manual ⟳ — ask the server to live-query one card's resources via
+  // a1/gh, then reload so the refreshed statuses + any transition events show.
+  async function refreshResources(ev,id){ if(ev)ev.stopPropagation(); if(!id)return;
+    const btn=ev&&ev.currentTarget; if(btn){btn.disabled=true;btn.textContent='⟳ 实查中…';}
+    try{
+      const r=await fetch(ORIGIN+'/api/resource-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+      const j=await r.json().catch(()=>({}));
+      if(j&&j.ok){ toast(j.n?`实查完成 · ${j.n} 项状态有变化`:'实查完成 · 状态无变化'); await loadData(); }
+      else toast((j&&j.reason)||'实查不可用');
+    }catch(e){ toast('实查失败:'+e); }
+    finally{ if(btn){btn.disabled=false;btn.textContent='⟳ 实查';} }
+  }
 
   function setView(v){document.body.dataset.view=v;try{localStorage.setItem('cockpit-view',v)}catch(e){}
     document.querySelectorAll('#viewtog button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
