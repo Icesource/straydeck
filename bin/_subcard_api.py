@@ -89,6 +89,22 @@ def repo_probably_trusted(main_repo: str, projects: dict | None = None) -> bool:
     return False
 
 
+def _drop_summary(sid: str) -> None:
+    """Delete a closed sub-card's Layer-1 summary (cache/summaries/<sid>.md).
+    Closing a sub-card destroys its worktree+branch, so it can never do new work
+    — but its summary lingers, and the SESSION tombstone is time-windowed
+    (auto-un-tombstones once last_activity_at passes deleted_at, by design for
+    revisitable DELETED main cards). For a CLOSED sub-card that window let the
+    session re-mint — and with the parent link already removed, it re-minted as a
+    TOP-LEVEL card ("关掉子卡却升到主卡层"). No summary → nothing to re-mint →
+    permanently gone, regardless of the time window. Belt-and-suspenders with the
+    id+session tombstone. Best-effort."""
+    try:
+        (S.SUMMARIES_DIR / f"{sid}.md").unlink()
+    except Exception:
+        pass
+
+
 class SubcardAPI:
     @staticmethod
     def _subcard_cwd(sid: str) -> str:
@@ -432,12 +448,13 @@ class SubcardAPI:
                 removed_wt = wt_path
         except Exception:
             pass
-        # 3. unregister from the sub-card registry
+        # 3. unregister from the sub-card registry + drop its Layer-1 summary
         if S._created is not None:
             try:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
             except Exception:
                 pass
+        _drop_summary(sid)
         # 4. tombstone the card id + drop it from the dashboard now
         if iid:
             try:
@@ -540,6 +557,7 @@ class SubcardAPI:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
         except Exception:
             pass
+        _drop_summary(sid)
         self._tombstone_card(self._card_id_for_sid(sid), sid)
         return removed
 
