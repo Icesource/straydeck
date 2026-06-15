@@ -197,6 +197,23 @@ def test_build_prompt_injects_delegated_task():
             summarize.SUMMARIES_DIR = old_sums
 
 
+def test_prior_title_from_own_md_not_dashboard_anchor():
+    """DD-037: prior_title 喂 session 自己上一轮 title(防抖副标题),
+    不再喂 dashboard 的 name(那是冻结锚点)。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        old_dash, old_sums = summarize.DASHBOARD_FILE, summarize.SUMMARIES_DIR
+        summarize.SUMMARIES_DIR = Path(tmp)
+        summarize.DASHBOARD_FILE = Path(tmp) / "dashboard.json"
+        # dashboard 锚点 = 「冻结锚点」,但上一轮 title = 「当前焦点」
+        summarize.DASHBOARD_FILE.write_text(json.dumps({"workspaces": [
+            {"initiatives": [{"name": "冻结锚点", "sessions": ["s9"]}]}]}))
+        (Path(tmp) / "s9.md").write_text('title: "当前焦点 v3"\n# 目标\nx\n')
+        try:
+            assert summarize.load_prior_title_for_sid("s9") == "当前焦点 v3"
+        finally:
+            summarize.DASHBOARD_FILE, summarize.SUMMARIES_DIR = old_dash, old_sums
+
+
 def test_prompt_rule15_has_mission_clause():
     text = (Path(REPO) / "prompts" / "summarize-session.md").read_text()
     assert "delegated_task" in text          # Rule 15 提到委派任务
