@@ -132,6 +132,29 @@
     color:var(--ink);padding:11px;font-size:15px;font-family:var(--mono)}
   dialog .drow{display:flex;gap:8px;margin-top:18px;justify-content:flex-end}
   .danger{color:var(--needs);background:none;border:none;font-size:13px;margin-top:6px;padding:0}
+  .btn.chat{background:var(--card2);color:var(--ink);border-color:var(--hair);width:100%;text-align:center}
+  /* ---- chat overlay ---- */
+  #chat{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column}
+  #chat.on{display:flex}
+  .chead{flex:0 0 auto;display:flex;align-items:center;gap:10px;
+    padding:calc(8px + env(safe-area-inset-top)) 12px 9px;border-bottom:1px solid var(--hair2);
+    background:rgba(15,15,18,.9);backdrop-filter:blur(12px)}
+  .cback{background:none;border:none;color:var(--run);font-size:16px;padding:4px 6px;flex:0 0 auto}
+  .chead .ct{flex:1;min-width:0}
+  .chead .cn{font-weight:650;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chead .cs{font-size:11.5px;color:var(--faint)}
+  .clog{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+  .bub{max-width:84%;padding:9px 12px;border-radius:14px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .bub.user{align-self:flex-end;background:var(--needs);color:#15151a;border-bottom-right-radius:5px}
+  .bub.assistant{align-self:flex-start;background:var(--card);border:1px solid var(--hair);border-bottom-left-radius:5px}
+  .bub .bt{display:block;font-size:10px;opacity:.55;margin-top:4px}
+  .cwake{flex:0 0 auto;display:flex;align-items:center;gap:10px;justify-content:center;
+    padding:9px;background:var(--needsbg);border-top:1px solid rgba(255,168,64,.25);font-size:13px;color:var(--needs)}
+  .cfoot{flex:0 0 auto;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--hair2)}
+  .cfoot textarea{flex:1;min-width:0;background:var(--bg2);border:1px solid var(--hair);border-radius:12px;
+    color:var(--ink);padding:11px 12px;font-size:15px;font-family:var(--sans);resize:none;max-height:120px;line-height:1.4}
+  .cfoot textarea:focus{outline:none;border-color:var(--needs2)}
+  .cempty{margin:auto;color:var(--faint);font-size:14px;text-align:center}
 </style>
 </head>
 <body>
@@ -142,6 +165,17 @@
 </header>
 <main id="board"><div class="empty">加载中…</div></main>
 <div class="toast" id="toast"></div>
+
+<div id="chat">
+  <div class="chead">
+    <button class="cback" id="c-back">‹ 返回</button>
+    <div class="ct"><div class="cn" id="c-name"></div><div class="cs" id="c-status"></div></div>
+    <button class="reload" id="c-reload">↻</button>
+  </div>
+  <div class="clog" id="c-log"></div>
+  <div class="cwake" id="c-wake" hidden><span>会话没在运行,先唤醒才能回话</span><button class="btn go" id="c-wakebtn" style="padding:6px 13px">唤醒会话</button></div>
+  <div class="cfoot"><textarea id="c-input" rows="1" placeholder="回一句…"></textarea><button class="btn go" id="c-send">发送</button></div>
+</div>
 
 <dialog id="mdlg">
   <h3>添加机器</h3>
@@ -380,7 +414,7 @@ function cardHtml(r){
     `<div class="art"><span class="k">${esc((a.kind||a.type||'link').slice(0,6))}</span><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title||a.url)}</a></div>`).join('')+`</div>`; }
   const sid=(i.sessions||[])[0]||i.origin_session||'';
   h+=`<div class="acts">`;
-  h+=`<div class="sendrow"><input type="text" class="msg" placeholder="回一句给这张卡…"><button class="btn go send" data-sid="${esc(sid)}">发送</button></div>`;
+  if(sid) h+=`<button class="btn chat openchat" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">💬 打开对话</button>`;
   h+=`<div class="sendrow"><input type="text" class="task" placeholder="或:派个子卡去做…"><button class="btn spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">spawn</button></div>`;
   h+=`</div></div></div>`;
   return h;
@@ -388,13 +422,8 @@ function cardHtml(r){
 
 // ===== light drive =====
 function wireActions(root){
-  root.querySelectorAll('.send').forEach(b=>b.onclick=async(e)=>{
-    e.stopPropagation();
-    const sid=b.dataset.sid, inp=b.parentElement.querySelector('.msg'), text=inp.value.trim();
-    if(!sid){ toast('这张卡没有会话'); return; }
-    if(!text){ inp.focus(); return; }
-    b.disabled=true; const r=await post('/api/send',{sid,text}); b.disabled=false;
-    if(r.ok){ inp.value=''; toast('已发送 ✓'); setTimeout(refresh,800); } else toast(r.hint||r.error||'发送失败');
+  root.querySelectorAll('.openchat').forEach(b=>b.onclick=(e)=>{
+    e.stopPropagation(); openChat(b.dataset.sid, b.dataset.name);
   });
   root.querySelectorAll('.spawn').forEach(b=>b.onclick=async(e)=>{
     e.stopPropagation();
@@ -413,6 +442,71 @@ function post(path,body){ const m=curM();
 let toastT=null;
 function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
   clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600); }
+
+// ===== chat dialog (DD-040): read /api/transcript + send /api/send + wake /api/terminal =====
+let CHAT={sid:null,name:'',poll:null,lastSig:null,live:true};
+const chatEl=document.getElementById('chat');
+function openChat(sid,name){
+  if(!sid){ toast('这张卡没有会话'); return; }
+  CHAT.sid=sid; CHAT.name=name||sid.slice(0,8); CHAT.lastSig=null;
+  document.getElementById('c-name').textContent=CHAT.name;
+  document.getElementById('c-status').textContent='加载对话…';
+  document.getElementById('c-log').innerHTML='<div class="cempty">加载中…</div>';
+  document.getElementById('c-wake').hidden=true;
+  chatEl.classList.add('on');
+  loadChat(true);
+  clearInterval(CHAT.poll);
+  CHAT.poll=setInterval(()=>{ if(document.visibilityState==='visible') loadChat(false); },4000);
+}
+function closeChat(){ chatEl.classList.remove('on'); clearInterval(CHAT.poll); CHAT.sid=null; refresh(); }
+async function loadChat(scroll){
+  if(!CHAT.sid) return;
+  try{
+    const j=await api('/api/transcript?sid='+encodeURIComponent(CHAT.sid)+'&n=30');
+    const turns=j.turns||[];
+    const sig=turns.length+'|'+(turns.length?turns[turns.length-1].at:'');
+    document.getElementById('c-status').textContent=CHAT.name+' · '+turns.length+' 条';
+    if(sig!==CHAT.lastSig){
+      CHAT.lastSig=sig;
+      const log=document.getElementById('c-log');
+      log.innerHTML = turns.length
+        ? turns.map(t=>`<div class="bub ${t.role==='user'?'user':'assistant'}">${esc(t.text)}<span class="bt">${t.role==='user'?'你':'AI'} · ${humanIdle(t.at)}前</span></div>`).join('')
+        : '<div class="cempty">还没有对话内容</div>';
+      if(scroll) log.scrollTop=log.scrollHeight;
+      else log.scrollTop=log.scrollHeight;  // keep pinned to bottom on new msgs
+    }
+  }catch(e){
+    document.getElementById('c-status').textContent = e==='AUTH'?'鉴权失败':'连不上';
+  }
+}
+async function chatSend(){
+  const inp=document.getElementById('c-input'), text=inp.value.trim();
+  if(!CHAT.sid||!text) return;
+  const btn=document.getElementById('c-send'); btn.disabled=true;
+  const r=await post('/api/send',{sid:CHAT.sid,text});
+  btn.disabled=false;
+  if(r.ok){ inp.value=''; inp.style.height='auto'; document.getElementById('c-wake').hidden=true;
+    setTimeout(()=>loadChat(true),700); setTimeout(()=>loadChat(true),2500); }
+  else if(r.error==='no live terminal'||r.error==='terminal_gone'||/终端/.test(r.hint||'')){
+    document.getElementById('c-wake').hidden=false;   // offer wake
+  } else toast(r.hint||r.error||'发送失败');
+}
+async function chatWake(){
+  const wb=document.getElementById('c-wakebtn'); wb.disabled=true; wb.textContent='唤醒中…';
+  const r=await post('/api/terminal',{sid:CHAT.sid,force:true});
+  wb.disabled=false; wb.textContent='唤醒会话';
+  if(r.url||r.reused||r.mode){ toast('已唤醒,稍等几秒再发'); document.getElementById('c-wake').hidden=true;
+    setTimeout(()=>loadChat(true),1500); }
+  else toast(r.hint||r.error||'唤醒失败');
+}
+document.getElementById('c-back').onclick=closeChat;
+document.getElementById('c-reload').onclick=()=>loadChat(true);
+document.getElementById('c-send').onclick=chatSend;
+document.getElementById('c-wakebtn').onclick=chatWake;
+(function(){ const inp=document.getElementById('c-input');
+  inp.addEventListener('input',()=>{ inp.style.height='auto'; inp.style.height=Math.min(120,inp.scrollHeight)+'px'; });
+  inp.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); chatSend(); } });
+})();
 
 // ===== boot =====
 document.getElementById('reload').onclick=refresh;
