@@ -128,6 +128,23 @@ class SubcardAPI:
         md = S._created.subtask_metadata(parent, mm,
                                        S._created.load(str(S.CREATED_JSON)), _jsonl)
         return self._reply(200, {"parent": parent, "subcards": md})
+
+    def _card_name_for_sid(self, sid: str) -> str:
+        """Resolve a session id → its card's human name from the dashboard cache
+        (best-effort, '' if unknown). Used to tell a spawned sub-card who its
+        主卡 is, so the child knows its own place in the parent/child graph."""
+        if not sid:
+            return ""
+        try:
+            mm = json.load(open(S.DASHBOARD_JSON))
+        except Exception:
+            return ""
+        for w in mm.get("workspaces", []):
+            for it in (w.get("initiatives") or []):
+                if sid in (it.get("sessions") or []) or it.get("origin_session") == sid:
+                    return it.get("name") or ""
+        return ""
+
     def _spawn_subcard(self, cwd: str, name: str, parent: str, prompt: str,
                        *, wt_name=None, branch=None, base=None, on_capture=None):
         """DD-025: fan out a sub-card — run `claude -p --worktree <slug>` DETACHED.
@@ -177,6 +194,22 @@ class SubcardAPI:
         holder = "stray-" + token[:8]
         main_repo = cl0.get("main_repo") or cwd
         branch = branch or ("worktree-" + wt_name)
+        # 子卡身份注入:让被 spawn 的 child claude 从 t=0 就知道「我是一张子卡 / 我的
+        # 主卡是谁 / 落地是 stray 流程而非裸 git merge」。否则 child 只看得见一个
+        # worktree 分支,会把「合并到主卡」误解成 git merge 到 main,绕过 stray 记账
+        # (卡不关闭、worktree 泄漏)。仅普通子卡注入;DD-031 merge-agent 变体不注入。
+        ident = ""
+        if parent and base is None and on_capture is None:
+            pname = self._card_name_for_sid(parent) or ("会话 " + parent[:8])
+            ident = (
+                "【你是 claude-stray 的一张子卡,不是一个独立任务】\n"
+                "· 你跑在自己的 git worktree(分支 " + branch + ")里;你的主卡是「" + pname + "」。\n"
+                "· 只在当前 worktree 内改代码并 commit,不要去碰主仓的主干或其它分支。\n"
+                "· 「落地 / 合并到主卡 / 收尾」在 stray 里是子卡落地流程,由用户在驾驶舱点"
+                "「合并」触发:stray 会让你 `git merge <主干>` 把主干并进来,再自动把主干"
+                "快进到你这个分支。你自己不要 git merge / push / checkout 到主干 —— 那会绕过"
+                " stray 记账。干完后留在本分支 commit,并告诉用户「可以落地了」即可。"
+            )
         base_arg = (" " + shlex.quote(base)) if base else ""   # DD-031: branch off target
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
@@ -185,6 +218,7 @@ class SubcardAPI:
                  + shlex.quote(wt_path) + " && exec " + shlex.quote(claude)
                  + " --session-id " + shlex.quote(child_sid)
                  + " --dangerously-skip-permissions"
+                 + ((" --append-system-prompt " + shlex.quote(ident)) if ident else "")
                  + ((" " + shlex.quote(prompt)) if prompt else ""))
         try:
             if not S._TMUX_CONF.exists():
