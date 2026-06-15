@@ -95,6 +95,21 @@ PY
   exit $?
 fi
 
+# --- Subcommand: milestone (DD-037) -----------------------------------------
+# Front-load a large, CHECKABLE milestone onto a card and write it as a standing
+# autonomous mandate into the card's worktree CLAUDE.local.md (the only CC memory
+# home that survives compaction AND scopes to one card). stray only front-loads +
+# triages; it does NOT watch/drive the run (no agent supervisor — DD-037 §Rejected).
+# The mandate is auto-cleared on reached/clear.
+#   Usage: stray milestone set <sid> --goal "…" --done "c1" --done "c2" [--out "x"]
+#          stray milestone set <sid> --json <file|->
+#          stray milestone show|reached|clear <sid>
+if [ "${1:-}" = "milestone" ]; then
+  shift || true
+  python3 "$REPO_ROOT/bin/_milestone.py" "$@"
+  exit $?
+fi
+
 DO_REFRESH=0
 DO_TREE=0
 DO_SERVE=0
