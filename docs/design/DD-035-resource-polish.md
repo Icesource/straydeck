@@ -230,3 +230,16 @@ cache/resource-status.json   # sidecar,serve 持有写锁
   但仍按上表节流(尊重内网服务);
 - **不做**:流水线/CI 资源类型(步骤非落点)、评论级 watcher(DD-017 V2)、
   自动回复/自动合并(永远人批)。
+
+## 9 — 决定:AoneProvider 保留在公开仓(2026-06-15)
+
+`bin/_status_refresh.py` 的 `AoneProvider` 含 a1 子命令表(`a1 repo mr view --repo`、
+`a1 app cr get`、`a1 project workitem get`)。这比脱敏只留的 host 无关 URL 语法更"内部"
+—— 它是内网 CLI 的接口定义。**经评估,用户决定有意保留在公开仓**,理由:
+插件化(挪出仓)要维护两个仓库、且挡集团内推广;a1 命令表非凭证、知道也进不去内网
+(需内网+鉴权),低风险。
+
+**这是有意决定,不是误泄露 —— 后续不要把它当脱敏遗漏去"修"。** 该决定零锁定:
+AoneProvider 是干净独立的类,真要抽出去(开源给集团外)= 挪进 gitignored 目录 + 加
+动态加载器,引擎零改动。git 历史里的 a1 命令表同 [[feedback_public_repo_desensitization]]
+的域名一样,暂不动历史。
