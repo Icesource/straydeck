@@ -1,0 +1,129 @@
+"""DD-038: LAN bind + token auth for multi-device access.
+Run: python3 tests/test_lan_auth.py   (or via bin/test / pytest)
+
+Locks in the security-critical invariant: loopback is always trusted; any
+non-loopback client needs the exact token. Tests the REAL Handler._authorized
+with a fake request object so no live non-loopback socket is required.
+"""
+import os
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "bin"))
+os.environ.setdefault("STRAY_NO_BG", "1")
+import serve  # noqa: E402
+
+
+class _Headers(dict):
+    # http.client-style .get is just dict.get — but header lookups are
+    # case-insensitive in real life; the handler only ever asks for the exact
+    # name it sent, so a plain dict is faithful here.
+    pass
+
+
+class _FakeReq:
+    """Enough of a BaseHTTPRequestHandler for _authorized()."""
+    def __init__(self, ip, path="/api/data", headers=None):
+        self.client_address = (ip, 54321)
+        self.path = path
+        self.headers = _Headers(headers or {})
+
+
+def _authorized(ip, path="/api/data", headers=None):
+    return serve.Handler._authorized(_FakeReq(ip, path, headers))
+
+
+def test_is_loopback_host():
+    for h in ("127.0.0.1", "::1", "localhost", "127.5.5.5"):
+        assert serve._is_loopback_host(h), h
+    for h in ("192.168.1.4", "10.0.0.2", "30.1.2.3", ""):
+        assert not serve._is_loopback_host(h), h
+
+
+def test_is_rfc1918():
+    for ip in ("10.0.0.1", "172.16.5.5", "172.31.255.254", "192.168.1.1"):
+        assert serve._is_rfc1918(ip), ip
+    for ip in ("172.15.0.1", "172.32.0.1", "30.166.20.149", "8.8.8.8",
+               "192.169.0.1", "256.0.0.1", "not.an.ip", ""):
+        assert not serve._is_rfc1918(ip), ip
+
+
+def test_resolve_bind_default_loopback():
+    os.environ.pop("STRAY_BIND", None)
+    primary, secondary, lan_mode = serve._resolve_bind(False)
+    assert primary == "127.0.0.1" and secondary is None and lan_mode is False
+
+
+def test_resolve_bind_env_override():
+    os.environ["STRAY_BIND"] = "0.0.0.0"
+    try:
+        primary, secondary, lan_mode = serve._resolve_bind(False)
+        assert primary == "0.0.0.0" and secondary is None and lan_mode is True
+    finally:
+        os.environ.pop("STRAY_BIND", None)
+
+
+def test_resolve_bind_env_loopback_no_token():
+    os.environ["STRAY_BIND"] = "127.0.0.1"
+    try:
+        primary, secondary, lan_mode = serve._resolve_bind(False)
+        assert lan_mode is False  # explicit loopback → still token-free
+    finally:
+        os.environ.pop("STRAY_BIND", None)
+
+
+def test_loopback_always_allowed_even_without_token():
+    serve.LAN_TOKEN = None
+    assert _authorized("127.0.0.1") is True
+    assert _authorized("::1") is True
+
+
+def test_nonloopback_denied_without_token_config():
+    serve.LAN_TOKEN = None  # loopback-only mode
+    assert _authorized("192.168.1.50") is False
+
+
+def test_nonloopback_needs_correct_token():
+    serve.LAN_TOKEN = "s3cr3t-token"
+    try:
+        assert _authorized("192.168.1.50") is False                       # none
+        assert _authorized("192.168.1.50", path="/api/data?k=wrong") is False
+        assert _authorized("192.168.1.50", path="/api/data?k=s3cr3t-token") is True
+        assert _authorized("192.168.1.50",
+                           headers={"X-Stray-Token": "s3cr3t-token"}) is True
+        assert _authorized("192.168.1.50",
+                           headers={"X-Stray-Token": "nope"}) is False
+    finally:
+        serve.LAN_TOKEN = None
+
+
+def test_token_persisted_and_reloaded():
+    with tempfile.TemporaryDirectory() as d:
+        orig_file, orig_tok = serve.LAN_TOKEN_FILE, serve.LAN_TOKEN
+        try:
+            from pathlib import Path
+            serve.LAN_TOKEN_FILE = Path(d) / "lan_token"
+            serve.LAN_TOKEN = None
+            t1 = serve._load_or_create_token()
+            assert t1 and serve.LAN_TOKEN_FILE.exists()
+            assert oct(serve.LAN_TOKEN_FILE.stat().st_mode)[-3:] == "600"
+            serve.LAN_TOKEN = None  # force reload from disk
+            t2 = serve._load_or_create_token()
+            assert t2 == t1  # stable across restarts
+        finally:
+            serve.LAN_TOKEN_FILE, serve.LAN_TOKEN = orig_file, orig_tok
+
+
+def _run():
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    passed = 0
+    for fn in fns:
+        fn()
+        print(f"  ok   {fn.__name__}")
+        passed += 1
+    print(f"\n{passed}/{len(fns)} passed")
+
+
+if __name__ == "__main__":
+    _run()
