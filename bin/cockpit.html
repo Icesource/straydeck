@@ -247,6 +247,16 @@
   .detail .fresh-tag{font-size:10.5px;color:var(--run);font-family:var(--mono);letter-spacing:.04em;margin-bottom:7px}
   .detail .await-line{font-size:12.5px;color:var(--needs);background:var(--needs-bg);border:1px solid var(--needs-edge);border-radius:7px;padding:7px 10px;margin:2px 0 8px;line-height:1.5}
   .detail .next-line{font-size:12.5px;color:var(--ink-dim);border-left:2px solid var(--run);padding:2px 0 2px 9px;margin:2px 0 9px;line-height:1.5}
+  /* DD-037: milestone contract (front-load); reached = 待你验收 */
+  .detail .ms{border:1px solid var(--hair);border-left:3px solid var(--run);border-radius:8px;padding:9px 12px;margin:2px 0 11px;background:var(--bg-row)}
+  .detail .ms-reached{border-left-color:var(--needs-edge)}
+  .detail .ms-head{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:var(--ink-faint);margin-bottom:5px}
+  .detail .ms-state{color:var(--run)} .detail .ms-reached .ms-state{color:var(--needs)}
+  .detail .ms-goal{font-size:13px;color:var(--ink);font-weight:500;line-height:1.5;margin-bottom:6px}
+  .detail .ms-crit{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
+  .detail .ms-crit li{font-size:12px;color:var(--ink-dim);padding-left:16px;position:relative;line-height:1.45}
+  .detail .ms-crit li::before{content:'◦';position:absolute;left:3px;color:var(--ink-faint)}
+  .detail .ms-out{font-size:11px;color:var(--ink-faint);margin-top:6px}
   .detail .sealed-note{font-size:11.5px;color:var(--ink-faint);background:var(--proj-open);border:1px solid var(--hair-soft);border-radius:7px;padding:7px 9px;margin-bottom:10px;line-height:1.5}
   .detail .sealed-note code{font-family:var(--mono);font-size:10.5px;color:var(--ink-dim)}
   .name .ws .lv.sealed{color:var(--ink-faint);border-color:var(--hair-soft)}
@@ -685,7 +695,7 @@
         session:(init.sessions||[])[0]||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
-        next_step:init.next_step||null, awaiting_user:init.awaiting_user||null,
+        next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
         progress:init.progress, summary:init.summary });
     }}
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
@@ -753,7 +763,8 @@
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),
+    const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
     // DD-025: include sub-cards' state too, else a child's band change alone (its own
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
@@ -949,12 +960,21 @@
     const parts=((t||'').match(/[^。!?；]+[。!?；]?/g)||[]).map(s=>s.trim()).filter(s=>s.length>=6);
     if(parts.length<=1)return `<div class="progress">${esc(t||'')}</div>`;
     return `<div class="sectit">进展</div><ul class="prog-steps">`+parts.map(p=>`<li>${esc(p)}</li>`).join('')+`</ul>`;}
+  // DD-037: the milestone contract a card is running toward (front-load); the
+  // return is read against it. stray never drives the run — display only.
+  function milestoneBox(m){
+    const st={running:'进行中',reached:'待你验收',abandoned:'已撤'}[m.state]||esc(m.state);
+    const crit=(m.done_criteria||[]).map(c=>`<li>${esc(c)}</li>`).join('');
+    const out=(m.out_of_scope&&m.out_of_scope.length)?`<div class="ms-out">范围外:${esc(m.out_of_scope.join('、'))}</div>`:'';
+    return `<div class="ms ms-${esc(m.state||'running')}"><div class="ms-head">🎯 里程碑 · <span class="ms-state">${st}</span></div><div class="ms-goal">${esc(m.goal||'')}</div>${crit?`<ul class="ms-crit">${crit}</ul>`:''}${out}</div>`;
+  }
   function detail(r){let h='';
     // DD-035 S4: unacked resource transitions surface at the top (actionable
     // first); click any to mark it read. Action-kind ones also colour the row.
     {const revs=(r.resource_events||[]).filter(e=>e&&!e.acked);
      if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="点击标记已读" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
     if(r.summary)h+=`<div class="summary">${esc(r.summary)}</div>`;
+    if(r.milestone)h+=milestoneBox(r.milestone);
     if(r.fresh)h+=`<div class="fresh-tag" title="本轮会话总结的最新状态,AI 跨会话归并仍在进行">● 实时 · 本轮进展</div>`;
     if(r.progress)h+=progSteps(r.progress);
     if(r.awaiting_user)h+=`<div class="await-line" title="这件事卡在你这里">⏳ 等你:${esc(r.awaiting_user)}</div>`;

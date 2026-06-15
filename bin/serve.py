@@ -66,6 +66,7 @@ RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
 DERIVED_DIR = CACHE_DIR / "derived"
 SUMMARIES_DIR = CACHE_DIR / "summaries"  # Layer-1 per-session summaries
+MILESTONES_DIR = CACHE_DIR / "milestones"  # DD-037 per-session milestone contracts
 SYNC_STATUS_JSON = CACHE_DIR / "sync_status.json"  # first-sync health for the UI
 SYNC_LOG = CACHE_DIR / "sync.log"
 
@@ -891,6 +892,43 @@ def _summary_section(body: str, *titles: str) -> str | None:
     return text or None
 
 
+def _attach_milestones(mindmap: dict) -> int:
+    """DD-037: attach a card's active milestone (goal + checkable done-criteria +
+    state) so the cockpit can render the return against the contract. Display-only
+    overlay — reads cache/milestones/<sid>.json, mutates the in-memory dict, never
+    writes. A card carries a milestone if ANY of its sessions has one that isn't
+    cleared. This is the TRIAGE half of DD-037; stray never drives the run."""
+    if not mindmap:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces") or []:
+        for init in ws.get("initiatives") or []:
+            sids = init.get("sessions") or (
+                [init["origin_session"]] if init.get("origin_session") else [])
+            best = None
+            for sid in sids:
+                try:
+                    m = json.load(open(MILESTONES_DIR / f"{sid}.json"))
+                except Exception:
+                    continue
+                if not isinstance(m, dict) or m.get("state") in ("abandoned",):
+                    continue
+                # prefer a running milestone; else the most recently set
+                key = (m.get("state") == "running", m.get("set_at") or "")
+                if best is None or key > best[0]:
+                    best = (key, m)
+            if best:
+                m = best[1]
+                init["milestone"] = {
+                    "goal": m.get("goal") or "",
+                    "done_criteria": m.get("done_criteria") or [],
+                    "out_of_scope": m.get("out_of_scope") or [],
+                    "state": m.get("state") or "running",
+                }
+                n += 1
+    return n
+
+
 def _freshen_progress_from_summaries(mindmap: dict) -> int:
     """Real-time overlay: when a card's bound session has a Layer-1 summary
     written AFTER the dashboard was generated, overlay that summary's
@@ -1574,6 +1612,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
             _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
             _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
+            _attach_milestones(data.get("mindmap"))         # DD-037: active milestone per card
             _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
