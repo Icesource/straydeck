@@ -32,6 +32,7 @@ from __future__ import annotations
 import os
 
 import classify as c
+import _resources  # DD-035 S1: canonical type/identity from URL grammar
 
 
 # ---------- small pure helpers ----------------------------------------------
@@ -172,6 +173,9 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
     merged: dict[str, dict] = {}
 
     def absorb(art: dict, source_recency: str) -> None:
+        # DD-035 S1: fix `type` + stamp `identity` from the URL grammar BEFORE
+        # keying, so the cr/deployment label split collapses onto one resource.
+        _resources.canonicalize(art)
         atype = (art.get("type") or "").strip().lower()
         if atype == "commit":
             return
@@ -188,7 +192,7 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
             if source_recency and not merged[k].get("last_mentioned_at"):
                 merged[k]["last_mentioned_at"] = source_recency
             return
-        for f in ("type", "title", "ref_id", "url"):
+        for f in ("type", "title", "ref_id", "url", "identity", "res_ctx"):
             if not cur.get(f) and art.get(f):
                 cur[f] = art[f]
         a_lm = art.get("last_mentioned_at") or source_recency or ""

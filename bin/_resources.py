@@ -67,6 +67,146 @@ def reconstruct_url(art_type, ref_id, remote):
     return f"{base}/codereview/{ref}" if base else ""
 
 
+# ---------------------------------------------------------------------------
+# DD-035 S1 — canonical type + identity from URL grammar.
+#
+# Problem: the AI overloads `type`. A code-review URL (`/codereview/<id>`) and a
+# 变更单 URL (`/cr/app/<app>/<id>`) both arrive as `cr`; the SAME 变更单 shows up
+# once as `cr` and once as `deployment` — so the (type, ref_id) dedup key splits
+# them. But the resource's real KIND is uniquely determined by its URL path, not
+# by the AI's guess. So we derive it mechanically (DD-033: what grammar can decide,
+# don't ask the AI).
+#
+# Vocabulary matches the platform's own CLI (a1): a "代码评审 / codereview" IS a
+# merge request (`a1 repo mr`), a "变更单" is a change request (`a1 app cr`).
+#   codereview  →  type `mr`     (a1 repo mr view)
+#   变更单/cr    →  type `cr`     (a1 app cr get)
+#   publish      →  type `deployment`
+#   workitem     →  type `issue`  (req/bug/task/story/workitem)
+#   github pull  →  type `pr`     ·  github issue → `issue`
+#
+# HOST-AGNOSTIC by rule (DD-035 desensitization): we match on PATH/QUERY grammar
+# only — no internal domains in code. github.com is the one public host we name.
+#
+# Each artifact gets a stable `identity` = "<platform_class>:<id>" used as the
+# dedup key (collapses the cr/deployment split), plus `res_ctx` (repo / app_id /
+# project_id / subkind) so S2's status-refresh provider knows what to query.
+
+
+def canonical_from_url(url):
+    """URL → (platform_class, canonical_type, canonical_id, ctx) or None.
+
+    Pure, host-agnostic: only the path/query shape is matched. Order = most
+    specific first. `ctx` carries the bits S2 needs to query live status.
+    """
+    if not isinstance(url, str):
+        return None
+    u = url.strip()
+    if not (u.startswith("http://") or u.startswith("https://")):
+        return None
+    # GitHub (public host, named explicitly) ----------------------------------
+    m = re.search(r"github\.com/([^/\s]+/[^/\s]+?)(?:\.git)?/pull/(\d+)", u)
+    if m:
+        return ("gh-pr", "pr", m.group(2), {"repo": m.group(1)})
+    m = re.search(r"github\.com/([^/\s]+/[^/\s]+?)(?:\.git)?/issues/(\d+)", u)
+    if m:
+        return ("gh-issue", "issue", m.group(2), {"repo": m.group(1)})
+    # 代码评审 / codereview = merge request ------------------------------------
+    m = re.search(r"/([^/\s]+/[^/\s]+)/codereview/(\d+)", u)
+    if m:
+        return ("codereview", "mr", m.group(2), {"repo": m.group(1)})
+    # GitLab-style merge request ----------------------------------------------
+    m = re.search(r"/([^\s?#]+?)/-/merge_requests/(\d+)", u)
+    if m:
+        return ("gl-mr", "mr", m.group(2), {"repo": m.group(1)})
+    # 变更单 / change request --------------------------------------------------
+    m = re.search(r"/cr/app/(\d+)/(\d+)", u)
+    if m:
+        return ("change", "cr", m.group(2), {"app_id": m.group(1)})
+    # publish flow = deployment ------------------------------------------------
+    m = re.search(r"/publish/app/(\d+)", u)
+    if m:
+        app = m.group(1)
+        fm = re.search(r"[?&]flowId=(\d+)", u)
+        flow = fm.group(1) if fm else ""
+        cid = f"{app}:{flow}" if flow else app
+        ctx = {"app_id": app}
+        if flow:
+            ctx["flow_id"] = flow
+        return ("publish", "deployment", cid, ctx)
+    # work item: 需求/缺陷/任务 (req/bug/task/story/workitem) -------------------
+    m = re.search(r"/(req|bug|task|story|workitem)/(\d+)", u)
+    if m:
+        ctx = {"subkind": m.group(1)}
+        pm = re.search(r"/project/(\d+)", u)
+        if pm:
+            ctx["project_id"] = pm.group(1)
+        return ("workitem", "issue", m.group(2), ctx)
+    return None
+
+
+def canonicalize(artifact):
+    """Mutate one artifact in place: set canonical `type`, `identity`, `res_ctx`
+    from its URL grammar. Returns True if anything changed.
+
+    No-op when there's no http url to anchor on — we keep the AI's `type` and
+    set no identity (the (type, ref_id) fallback key still applies). Idempotent:
+    safe to call at both assemble time and render time.
+    """
+    if not isinstance(artifact, dict):
+        return False
+    parsed = canonical_from_url(artifact.get("url") or "")
+    if not parsed:
+        return False
+    pclass, ctype, cid, ctx = parsed
+    changed = False
+    identity = f"{pclass}:{cid}"
+    if artifact.get("identity") != identity:
+        artifact["identity"] = identity
+        changed = True
+    if ctype and artifact.get("type") != ctype:
+        artifact["type"] = ctype
+        changed = True
+    cur_ctx = artifact.get("res_ctx") if isinstance(artifact.get("res_ctx"), dict) else {}
+    merged_ctx = dict(cur_ctx)
+    for k, v in ctx.items():
+        if v and merged_ctx.get(k) != v:
+            merged_ctx[k] = v
+    if merged_ctx != cur_ctx:
+        artifact["res_ctx"] = merged_ctx
+        changed = True
+    return changed
+
+
+def canonicalize_all(artifacts):
+    """Canonicalize every artifact in a list (in place). Returns count changed."""
+    if not artifacts:
+        return 0
+    return sum(1 for a in artifacts if canonicalize(a))
+
+
+def identity_key(artifact):
+    """The dedup identity for an artifact: canonical `identity` if grammar gave
+    one, else the legacy (type, ref_id) / url / (type, title) fallback. Keeps
+    no-url artifacts behaving exactly as before."""
+    if not isinstance(artifact, dict):
+        return None
+    ident = (artifact.get("identity") or "").strip()
+    if ident:
+        return "id::" + ident
+    typ = (artifact.get("type") or "").strip().lower()
+    ref = str(artifact.get("ref_id") or "").strip()
+    if typ and ref:
+        return f"tid::{typ}::{ref}"
+    url = (artifact.get("url") or "").strip()
+    if url.startswith("http://") or url.startswith("https://"):
+        return "url::" + url
+    title = (artifact.get("title") or "").strip()
+    if typ and title:
+        return f"tid::{typ}::{title}"
+    return None
+
+
 def resolve_urls(artifacts, jsonl_text="", remote="", reconstruct=True):
     """Fill missing http urls on artifacts IN PLACE. Returns count filled.
     Tags each with url_source = 'harvested' (exact) | 'reconstructed' (from repo)."""

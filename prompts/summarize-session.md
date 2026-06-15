@@ -40,7 +40,7 @@ status_guess: active | paused | done | abandoned
 next_step: 跑 daily 验证 tri 路由到 12222   # see Rule 14. one concrete next action, ≤ 80 chars. omit if none.
 awaiting_user: 确认是否接受仅兼容 3 个 _ALL ACL   # see Rule 14. ONLY when blocked on the human. omit otherwise.
 artifacts:                                # see Rule 10. omit key if none.
-  - type: cr                              # cr|mr|pr|issue|deployment|doc|branch|tag|worktree|other  (NO commit; doc=external URL only)
+  - type: mr                              # mr|cr|pr|issue|deployment|doc|branch|tag|worktree|other  (NO commit; doc=external URL only; mr=代码评审, cr=变更单)
     title: HSF Tracer 链路追踪修复       # ≤ 60 chars; REQUIRED & semantic for external resources (not a bare id)
     ref_id: "27369464"                    # platform-specific id, optional
     url: https://code.example.com/group/repo/codereview/27369464
@@ -215,16 +215,23 @@ weight that risks drift.)
     just an ID number. If the URL is not in the conversation
     verbatim, omit the `url` field (see Hard rules below).
 
+    **Disambiguation (important — these two look alike but are different):**
+    a **代码评审 / code review** (path `/<group>/<repo>/codereview/<id>`) is a
+    **merge request** → use `mr`. A **变更单 / change request** (path
+    `/cr/app/<appId>/<crId>`, a deploy-time change object) → use `cr`. Don't put
+    code-review URLs under `cr`. (A downstream mechanical pass re-derives `type`
+    from the URL anyway, so when unsure, just include the verbatim URL.)
+
     | type | URL hint or pattern |
     |---|---|
-    | `cr` | any code-host URL whose path ends in `/codereview/<id>`, or `?cr=<id>`, or `/cr/<id>` |
-    | `mr` | `gitlab.*/-/merge_requests/<id>` (any GitLab host, incl. self-hosted), `<code-host>/<group>/<repo>/codereview/<id>` |
+    | `mr` | 代码评审 / merge request: `<code-host>/<group>/<repo>/codereview/<id>`, or `gitlab.*/-/merge_requests/<id>` (any GitLab host, incl. self-hosted) |
+    | `cr` | 变更单 / change request (deploy-time): path `/cr/app/<appId>/<crId>` |
     | `pr` | `github.com/<org>/<repo>/pull/<id>` |
     | `issue` | `github.com/<org>/<repo>/issues/<id>`; work-item platform paths (any internal DevOps host): `/req/<id>` (需求), `/bug/<id>`, `/task/<id>`, `/story/<id>`, `/workitem/<id>`; JIRA-style `[A-Z]+-\d+` |
     | `branch` | `git checkout <name>`, `branch=<name>` mentioned in plan or PR url |
     | `worktree` | a `git worktree` directory the work lives in (an absolute dir path stated as the worktree/checkout location). NOT an arbitrary edited file — only the worktree/checkout root. Put the dir path in `ref_id` (it has no URL). |
     | `tag` | `v\d+\.\d+\.\d+` mentioned as a release |
-    | `deployment` | "上线 / 灰度 / publish / deploy" + a target env |
+    | `deployment` | 发布 / publish: path `/publish/app/<appId>?flowId=<f>`, a deploy-order id, or "上线 / 灰度 / publish / deploy" + a target env |
     | `doc` | **external doc URL only** — `yuque.com/...`, `confluence/...`, `notion.so/...`, internal wiki URL. A repo-local path like `docs/xxx.md` is NOT a doc artifact (it's a local file path — do not emit). |
     | `other` | anything else with an external URL worth tracking (e.g. a forum thread) |
 

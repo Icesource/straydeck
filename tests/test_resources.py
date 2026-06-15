@@ -76,6 +76,78 @@ def test_resolve_urls_leaves_existing_and_urlless():
     assert "url" not in arts[1] and "url" not in arts[2]
 
 
+# --- DD-035 S1: canonical type + identity from URL grammar -------------------
+
+def test_canonical_from_url_table():
+    f = _resources.canonical_from_url
+    # codereview = 代码评审 = merge request
+    pc, t, cid, ctx = f("https://code.example.com/group/repo/codereview/27800001")
+    assert (pc, t, cid) == ("codereview", "mr", "27800001") and ctx["repo"] == "group/repo"
+    # 变更单 / change request
+    pc, t, cid, ctx = f("https://cd.example.com/unite/micro/cr/app/12345/34600001")
+    assert (pc, t, cid) == ("change", "cr", "34600001") and ctx["app_id"] == "12345"
+    # publish flow = deployment (id = app:flow)
+    pc, t, cid, ctx = f("https://cd.example.com/unite/micro/publish/app/12345?flowId=53131")
+    assert (pc, t, cid) == ("publish", "deployment", "12345:53131")
+    assert ctx["app_id"] == "12345" and ctx["flow_id"] == "53131"
+    # work item (req/bug/task) → issue, with project ctx + subkind
+    pc, t, cid, ctx = f("https://project.example.com/v2/project/1000001/req/82900001")
+    assert (pc, t, cid) == ("workitem", "issue", "82900001")
+    assert ctx["subkind"] == "req" and ctx["project_id"] == "1000001"
+    # github pull / issue (public host named explicitly)
+    assert f("https://github.com/o/r/pull/42")[:3] == ("gh-pr", "pr", "42")
+    assert f("https://github.com/o/r/issues/7")[:3] == ("gh-issue", "issue", "7")
+    # gitlab-style MR
+    assert f("https://gitlab.example.com/grp/sub/repo/-/merge_requests/9")[:3] \
+        == ("gl-mr", "mr", "9")
+    # no url / no grammar → None
+    assert f("") is None and f("https://example.com/whatever") is None
+    assert f("not a url") is None
+
+
+def test_canonicalize_overrides_type_and_stamps_identity():
+    # AI mislabeled a 变更单 URL as 'deployment' — grammar corrects it to 'cr'
+    a = {"type": "deployment", "ref_id": "34600001",
+         "url": "https://cd.example.com/unite/micro/cr/app/12345/34600001"}
+    assert _resources.canonicalize(a) is True
+    assert a["type"] == "cr"
+    assert a["identity"] == "change:34600001"
+    assert a["res_ctx"]["app_id"] == "12345"
+    # idempotent — second call changes nothing
+    assert _resources.canonicalize(a) is False
+
+
+def test_canonicalize_noop_without_url():
+    a = {"type": "issue", "ref_id": "5"}            # no url to anchor on
+    assert _resources.canonicalize(a) is False
+    assert "identity" not in a and a["type"] == "issue"
+
+
+def test_identity_key_collapses_cr_deployment_split():
+    # SAME 变更单, once labeled cr, once deployment, BOTH carry the url → one key
+    url = "https://cd.example.com/unite/micro/cr/app/12345/34600001"
+    a = {"type": "cr", "ref_id": "34600001", "url": url}
+    b = {"type": "deployment", "ref_id": "34600001", "url": url}
+    _resources.canonicalize(a); _resources.canonicalize(b)
+    assert _resources.identity_key(a) == _resources.identity_key(b) == "id::change:34600001"
+
+
+def test_identity_key_falls_back_when_no_identity():
+    assert _resources.identity_key({"type": "mr", "ref_id": "7"}) == "tid::mr::7"
+    assert _resources.identity_key({"type": "doc", "url": "https://x/y"}) == "url::https://x/y"
+    assert _resources.identity_key({"type": "branch", "title": "feat/x"}) == "tid::branch::feat/x"
+    assert _resources.identity_key({}) is None
+
+
+def test_canonicalize_all_counts_changes():
+    arts = [
+        {"type": "cr", "url": "https://code.example.com/g/r/codereview/1"},  # → mr
+        {"type": "issue", "ref_id": "no-url"},                              # no-op
+    ]
+    assert _resources.canonicalize_all(arts) == 1
+    assert arts[0]["type"] == "mr" and arts[0]["identity"] == "codereview:1"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

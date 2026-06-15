@@ -607,6 +607,20 @@ def _attach_resource_urls(mindmap: dict) -> int:
     return n
 
 
+def _attach_resource_identity(mindmap: dict) -> int:
+    """DD-035 S1: canonicalize each artifact's `type` + `identity` from its URL
+    grammar at render time, so EXISTING cards (assembled before S1) get the
+    cr/deployment label split collapsed and correct types without a re-assemble.
+    Runs AFTER _attach_resource_urls (needs the backfilled url to anchor on)."""
+    if _resources is None or not mindmap:
+        return 0
+    n = 0
+    for w in mindmap.get("workspaces", []) or []:
+        for init in w.get("initiatives", []) or []:
+            n += _resources.canonicalize_all(init.get("artifacts") or [])
+    return n
+
+
 def _attach_code_location(mindmap: dict) -> int:
     """DD-022-A: set init['code_location'] = {worktree, branch, is_worktree, main_repo}
     mechanically from each card's session cwd (git, cached) — replaces AI-guessed
@@ -1410,6 +1424,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
+            _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
         except Exception:
             pass
         # DD-027: merge in placeholder cards for work created since the last

@@ -278,6 +278,11 @@ def artifact_key(a: dict) -> str | None:
     """
     if not isinstance(a, dict):
         return None
+    # DD-035 S1: a canonical `identity` (from URL grammar) is the strongest key —
+    # it collapses the cr/deployment label split onto one real resource.
+    ident = (a.get("identity") or "").strip()
+    if ident:
+        return "id::" + ident
     typ = (a.get("type") or "").strip().lower()
     ref = str(a.get("ref_id") or "").strip()
     title = (a.get("title") or "").strip()

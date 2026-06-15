@@ -817,7 +817,12 @@
   // dedupe key: prefer (type, ref_id) — the SAME artifact often arrives once
   // WITH a url and once WITHOUT (different AI runs), so keying on url first would
   // split them. ref_id is the stable identity; fall back to url, then title.
-  const artKey=a=>{const t=(a.type||'').toLowerCase();
+  const artKey=a=>{
+    // DD-035 S1: the server stamps a canonical `identity` from the URL grammar
+    // (codereview/change/publish/workitem/gh-…). It's the strongest dedup key —
+    // it collapses the cr/deployment label split onto one real resource.
+    const id=((a.identity||'')+'').trim(); if(id)return 'id:'+id;
+    const t=(a.type||'').toLowerCase();
     const ref=((a.ref_id||'')+'').trim().toLowerCase(); if(ref)return t+':'+ref;
     const u=httpUrl(a); if(u)return 'u:'+u;
     return t+':'+((a.title||'')+'').trim().toLowerCase();};

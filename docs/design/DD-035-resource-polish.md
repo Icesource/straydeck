@@ -72,15 +72,18 @@ S4 联动     状态跃迁 → 卡片注意力事件(单独成节,保守起步)
 
 新增纯函数模块(扩展 `bin/_resources.py`):`canonicalize(artifact) -> artifact`。
 
-**URL 语法 → 规范 type**(实测样本归纳):
+**URL 语法 → 规范 type**(实测样本归纳)。**硬约束(2026-06-12 脱敏决定):
+实现只匹配路径语法,代码/prompt 中不出现任何内网域名**(下表 host 仅为示意;
+`_resources.py` 的现有 pattern 本就是 host 无关的,延续该风格)。GitHub 是公网
+域名,可显式匹配 `github.com`:
 
-| URL 语法 | 规范 type | 语义 |
+| URL 路径语法(host 无关) | 规范 type | 语义 |
 |---|---|---|
-| `code.example.com/<g>/<r>/codereview/<id>` | `mr` | 代码评审(= Aone MR) |
-| `cd.example.com/.../cr/app/<appId>/<crId>` | `cr` | **变更单** |
-| `cd.example.com/.../publish/app/<appId>?flowId=<f>` | `deployment` | 发布(流水线实例) |
+| `…/<g>/<r>/codereview/<id>` | `mr` | 代码评审(内网 code host) |
+| `…/cr/app/<appId>/<crId>` | `cr` | **变更单** |
+| `…/publish/app/<appId>?flowId=<f>` | `deployment` | 发布(流水线实例) |
 | 发布单 deploy-order id(ref_id 9 位、卡上下文) | `deployment` | 发布单 |
-| `project.example.com/v2/project/<pid>/req\|bug\|task/<id>` | `issue`(+`subkind: req/bug/task`) | 工作项 |
+| `…/v2/project/<pid>/req\|bug\|task/<id>` | `issue`(+`subkind: req/bug/task`) | 工作项 |
 | `github.com/<o>/<r>/pull/<id>` / `issues/<id>` | `pr` / `issue` | GitHub |
 
 **规范身份**:`identity = (platform_class, id)`,如 `aone-codereview:27800001`、
