@@ -134,8 +134,12 @@ def canonical_from_url(url):
         if flow:
             ctx["flow_id"] = flow
         return ("publish", "deployment", cid, ctx)
-    # work item: 需求/缺陷/任务 (req/bug/task/story/workitem) -------------------
-    m = re.search(r"/(req|bug|task|story|workitem)/(\d+)", u)
+    # work item: 需求/缺陷/任务 (req/bug/task/story/workitem) + the generic
+    # `/issue/<id>` short link. The SAME work item is often linked both ways
+    # (`…/issue/<id>` and `…/bug/<id>`) — mapping both onto identity
+    # `workitem:<id>` is what collapses the duplicate chip. (github issues are
+    # `/issues/<id>` plural + matched earlier, so no collision with `/issue/`.)
+    m = re.search(r"/(req|bug|task|story|workitem|issue)/(\d+)", u)
     if m:
         ctx = {"subkind": m.group(1)}
         pm = re.search(r"/project/(\d+)", u)

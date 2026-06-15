@@ -117,6 +117,20 @@ def test_canonicalize_overrides_type_and_stamps_identity():
     assert _resources.canonicalize(a) is False
 
 
+def test_workitem_issue_shortlink_dedups_with_bug_link():
+    # same work item, linked two ways: generic /issue/<id> short link and the
+    # full /bug/<id> path. Both must collapse onto identity workitem:<id>.
+    f = _resources.canonical_from_url
+    assert f("https://devops.example.com/issue/83126048")[:3] == ("workitem", "issue", "83126048")
+    assert f("https://project.example.com/v2/project/1/bug/83126048")[:3] == ("workitem", "issue", "83126048")
+    a = {"type": "issue", "ref_id": "83126048", "url": "https://devops.example.com/issue/83126048"}
+    b = {"type": "issue", "ref_id": "83126048", "url": "https://project.example.com/v2/project/1/bug/83126048"}
+    _resources.canonicalize(a); _resources.canonicalize(b)
+    assert _resources.identity_key(a) == _resources.identity_key(b) == "id::workitem:83126048"
+    # a github issue (plural /issues/) is a DIFFERENT thing, must NOT collapse here
+    assert f("https://github.com/o/r/issues/83126048")[0] == "gh-issue"
+
+
 def test_canonicalize_noop_without_url():
     a = {"type": "issue", "ref_id": "5"}            # no url to anchor on
     assert _resources.canonicalize(a) is False
