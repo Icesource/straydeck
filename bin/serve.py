@@ -63,7 +63,7 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
-MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-039 mobile triage (/m)
+MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
 DERIVED_DIR = CACHE_DIR / "derived"
@@ -75,7 +75,7 @@ SYNC_LOG = CACHE_DIR / "sync.log"
 PORTS = ([int(p) for p in os.environ["STRAY_PORTS"].replace(",", " ").split()]
          if os.environ.get("STRAY_PORTS") else [9876, 9877, 9878])
 BIND = "127.0.0.1"
-# DD-039 multi-device: by default serve binds loopback only (no auth needed —
+# DD-040 multi-device: by default serve binds loopback only (no auth needed —
 # the loopback trust model). `--lan` / STRAY_BIND opens it to the local network
 # so a phone/iPad on the same wifi can reach the cockpit; that REQUIRES a token
 # (set below). We never tunnel (the company mac forbids 内网穿透) — this is plain
@@ -1965,7 +1965,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     }
 
     def _authorized(self) -> bool:
-        """DD-039: loopback clients are always trusted (the classic local
+        """DD-040: loopback clients are always trusted (the classic local
         model). Non-loopback clients (a phone on the LAN) must present the
         token via `?k=` or the X-Stray-Token header. If no token is loaded
         (loopback-only mode) any non-loopback request is denied."""
@@ -1988,7 +1988,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
-            return self._serve_file(MOBILE_FILE, "text/html")  # DD-039 mobile triage view
+            return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":
             return self._serve_file(TREE_FILE, "text/html")
         handler = self._GET_ROUTES.get(path)
@@ -3114,7 +3114,7 @@ def _update_recheck_loop(stop_event) -> None:
 
 def serve(open_browser: bool = True, lan: bool = False):
     global BIND
-    # DD-039: resolve the bind host(s). Primary stays loopback when possible;
+    # DD-040: resolve the bind host(s). Primary stays loopback when possible;
     # the optional secondary is the LAN IP a phone reaches. Any non-loopback
     # listener mints/loads the token that gates every remote request.
     BIND, LAN_BIND, lan_mode = _resolve_bind(lan)
@@ -3159,7 +3159,7 @@ def serve(open_browser: bool = True, lan: bool = False):
         global _BOUND_PORT
         _BOUND_PORT = port   # the auto-land watcher POSTs /api/subcard-land here
 
-        # DD-039: optional secondary listener on the LAN IP (same port, same
+        # DD-040: optional secondary listener on the LAN IP (same port, same
         # Handler — _authorized() token-gates it). Primary stays loopback so
         # the desktop cockpit and 127.0.0.1 self-POSTs are untouched. Daemon
         # thread: dies with the process on Ctrl-C.

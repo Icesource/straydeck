@@ -1,4 +1,4 @@
-# DD-039: 多端统一入口(局域网版)—— 手机/iPad 选机器进驾驶舱
+# DD-040: 多端统一入口(局域网版)—— 手机/iPad 选机器进驾驶舱
 
 **Status**: Design 定稿 2026-06-15(4 项取舍 grill 收敛,实现中)
 **Author**: Claude (with user)
