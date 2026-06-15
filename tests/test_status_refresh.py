@@ -57,22 +57,22 @@ def test_normalizers():
     assert S._norm_deploy("ROLLBACK") == "rolled-back" and S._norm_deploy("FAILED") == "unknown"
 
 
-DEPLOY_JSON = json.dumps({"deployOrderId": 155053267, "status": "SUCCESS",
+DEPLOY_JSON = json.dumps({"deployOrderId": 155000003, "status": "SUCCESS",
     "description": "hsfops 日常发布单", "pipelineName": "日常",
-    "realDeployUrl": "https://cd.example.com/ec/app/23182/deploy/order?id=155053267&envId=3593583"})
+    "realDeployUrl": "https://cd.example.com/ec/app/23182/deploy/order?id=155000003&envId=1111111"})
 
 
 def test_deploy_provider_plan_and_parse_fills_url():
     p = S.AoneProvider()
-    a = _art("deploy:155053267", "deployment", ctx={"app_id": "23182"})
+    a = _art("deploy:155000003", "deployment", ctx={"app_id": "23182"})
     assert p.match(a)
-    assert p.plan(a) == ["a1", "app", "deploy-order", "get", "155053267",
+    assert p.plan(a) == ["a1", "app", "deploy-order", "get", "155000003",
                          "--app", "23182", "--format", "json"]
     r = p.parse(a, DEPLOY_JSON)
     assert r["status"] == "live"                       # SUCCESS → live (terminal)
     assert r["url"].startswith("https://") and "deploy/order" in r["url"]
     # no app_id → can't query → None (degrade, chip stays as-is)
-    assert p.plan(_art("deploy:155053267", "deployment")) is None
+    assert p.plan(_art("deploy:155000003", "deployment")) is None
 
 
 # --- AoneProvider -----------------------------------------------------------
