@@ -74,6 +74,132 @@ SYNC_LOG = CACHE_DIR / "sync.log"
 PORTS = ([int(p) for p in os.environ["STRAY_PORTS"].replace(",", " ").split()]
          if os.environ.get("STRAY_PORTS") else [9876, 9877, 9878])
 BIND = "127.0.0.1"
+# DD-038 multi-device: by default serve binds loopback only (no auth needed —
+# the loopback trust model). `--lan` / STRAY_BIND opens it to the local network
+# so a phone/iPad on the same wifi can reach the cockpit; that REQUIRES a token
+# (set below). We never tunnel (the company mac forbids 内网穿透) — this is plain
+# same-LAN access, qualitatively different and footprint-minimized: bind the LAN
+# interface IP, not 0.0.0.0, so corp ethernet/VPN stay silent.
+LAN_TOKEN_FILE = CACHE_DIR / "lan_token"  # NOT served via /api/data (kept off the wire)
+LAN_TOKEN = None  # loaded/created only when binding non-loopback
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").strip().strip("[]")
+    return h in ("127.0.0.1", "::1", "localhost") or h.startswith("127.")
+
+
+def _is_rfc1918(ip: str) -> bool:
+    if not ip:
+        return False
+    a = ip.split(".")
+    if len(a) != 4 or not all(p.isdigit() and 0 <= int(p) <= 255 for p in a):
+        return False
+    o = [int(p) for p in a]
+    return (o[0] == 10
+            or (o[0] == 172 and 16 <= o[1] <= 31)
+            or (o[0] == 192 and o[1] == 168))
+
+
+def _default_route_ip() -> str | None:
+    """Source IP of the default route (UDP connect() picks it without sending
+    a packet). On a plain home wifi this IS the LAN IP; with a corp VPN up it's
+    the VPN IP, so the caller treats a non-private result as 'keep looking'."""
+    import socket as _s
+    sock = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 9)); return sock.getsockname()[0]
+    except Exception:
+        return None
+    finally:
+        sock.close()
+
+
+def _all_ipv4s() -> list:
+    """Every IPv4 bound to a local interface, via the platform's own tool.
+    Lets us find the home-wifi address even when the default route is a corp
+    VPN (which the connect() trick alone would miss)."""
+    import re
+    try:
+        if sys.platform.startswith("win"):
+            out = subprocess.run(["ipconfig"], capture_output=True, text=True,
+                                 timeout=5).stdout
+            return re.findall(r"IPv4[^\n:]*:\s*(\d+\.\d+\.\d+\.\d+)", out)
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True,
+                             timeout=5).stdout
+        return re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+    except Exception:
+        return []
+
+
+def _detect_lan_ip() -> str | None:
+    """Best-effort home-LAN IPv4 to bind for phone access. Prefer the default
+    route's source when it's already private (the simple no-VPN home case);
+    otherwise enumerate interfaces and pick a private address — preferring
+    192.168.* (typical home router), then 10.*, then 172.16-31.* — so a corp
+    VPN's default route doesn't drag us onto 0.0.0.0."""
+    dr = _default_route_ip()
+    if dr and _is_rfc1918(dr):
+        return dr
+    priv = [ip for ip in _all_ipv4s()
+            if _is_rfc1918(ip) and not ip.startswith("127.")]
+    for pref in ("192.168.", "10.", "172."):
+        for ip in priv:
+            if ip.startswith(pref):
+                return ip
+    return dr  # nothing private found; caller falls back to 0.0.0.0
+
+
+def _resolve_bind(lan: bool):
+    """Return (primary, secondary, lan_mode).
+
+    The PRIMARY listener stays loopback whenever possible so the desktop
+    cockpit and all 127.0.0.1 self-POSTs keep working token-free. The
+    SECONDARY listener (when set) is the LAN IP that a phone reaches — it
+    shares the same port and the same Handler, and is token-gated.
+
+    - STRAY_BIND=<x> (explicit): bind exactly that, single listener. If it's
+      a non-loopback/0.0.0.0 address, token mode turns on.
+    - --lan: primary=127.0.0.1 + secondary=<detected LAN IP> (dual-bind, keeps
+      footprint to the wifi interface). If no private IP is found (e.g. only a
+      corp VPN route), fall back to a single 0.0.0.0 listener.
+    - neither: loopback only, no token."""
+    env = (os.environ.get("STRAY_BIND") or "").strip()
+    if env:
+        return env, None, not _is_loopback_host(env)
+    if not lan:
+        return "127.0.0.1", None, False
+    ip = _detect_lan_ip()
+    if ip and _is_rfc1918(ip):
+        return "127.0.0.1", ip, True
+    print(f"[serve] --lan: no private LAN IP detected (got {ip!r}); binding "
+          f"0.0.0.0. Pin one with STRAY_BIND=<ip> to shrink the footprint.",
+          file=sys.stderr)
+    return "0.0.0.0", None, True
+
+
+def _load_or_create_token() -> str:
+    """A static per-install token gating every non-loopback request. Stored
+    in cache/lan_token (mode 600), never sent in /api/data."""
+    global LAN_TOKEN
+    try:
+        if LAN_TOKEN_FILE.exists():
+            t = LAN_TOKEN_FILE.read_text().strip()
+            if t:
+                LAN_TOKEN = t
+                return t
+    except Exception:
+        pass
+    import secrets
+    t = secrets.token_urlsafe(18)
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        LAN_TOKEN_FILE.write_text(t)
+        os.chmod(LAN_TOKEN_FILE, 0o600)
+    except Exception as e:
+        print(f"[serve] could not persist lan_token: {e}", file=sys.stderr)
+    LAN_TOKEN = t
+    return t
 PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR")
                     or (Path.home() / ".claude" / "projects"))
 _TMUX_SOCKET = os.environ.get("STRAY_TMUX_SOCKET") or "stray"
@@ -1837,7 +1963,26 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/version": "_handle_version",
     }
 
+    def _authorized(self) -> bool:
+        """DD-038: loopback clients are always trusted (the classic local
+        model). Non-loopback clients (a phone on the LAN) must present the
+        token via `?k=` or the X-Stray-Token header. If no token is loaded
+        (loopback-only mode) any non-loopback request is denied."""
+        if _is_loopback_host(self.client_address[0]):
+            return True
+        if not LAN_TOKEN:
+            return False
+        given = self.headers.get("X-Stray-Token")
+        if not given:
+            q = parse_qs(urlparse(self.path).query)
+            given = (q.get("k") or [None])[0]
+        import hmac
+        return bool(given) and hmac.compare_digest(given, LAN_TOKEN)
+
     def do_GET(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized",
+                                     "hint": "append ?k=<token> (LAN access)"})
         path = urlparse(self.path).path
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
@@ -1879,6 +2024,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     }
 
     def do_POST(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized",
+                                     "hint": "append ?k=<token> (LAN access)"})
         path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -2961,7 +3109,14 @@ def _update_recheck_loop(stop_event) -> None:
             pass  # state is best-effort; never let a flake kill serve
 
 
-def serve(open_browser: bool = True):
+def serve(open_browser: bool = True, lan: bool = False):
+    global BIND
+    # DD-038: resolve the bind host(s). Primary stays loopback when possible;
+    # the optional secondary is the LAN IP a phone reaches. Any non-loopback
+    # listener mints/loads the token that gates every remote request.
+    BIND, LAN_BIND, lan_mode = _resolve_bind(lan)
+    if lan_mode:
+        _load_or_create_token()
     # Regenerate HTML before serving so it's fresh.
     regenerate_html()
     # First-time bootstrap: if the user just installed and the cache is
@@ -3001,8 +3156,34 @@ def serve(open_browser: bool = True):
         global _BOUND_PORT
         _BOUND_PORT = port   # the auto-land watcher POSTs /api/subcard-land here
 
+        # DD-038: optional secondary listener on the LAN IP (same port, same
+        # Handler — _authorized() token-gates it). Primary stays loopback so
+        # the desktop cockpit and 127.0.0.1 self-POSTs are untouched. Daemon
+        # thread: dies with the process on Ctrl-C.
+        if LAN_BIND:
+            try:
+                lan_httpd = QuietServer((LAN_BIND, port), Handler)
+                lan_httpd.daemon_threads = True
+                threading.Thread(target=lan_httpd.serve_forever, daemon=True,
+                                 name="ccw-lan-listener").start()
+            except OSError as e:
+                print(f"[serve] LAN listener on {LAN_BIND}:{port} failed: {e}",
+                      file=sys.stderr)
+                LAN_BIND = None
+
         url = f"http://{BIND}:{port}/"
         print(f"\n  ▸ {url}\n")
+        if lan_mode:
+            import socket as _sk
+            host = _sk.gethostname().split(".")[0]
+            pub = LAN_BIND or BIND   # the address a phone actually dials
+            if pub in ("0.0.0.0", "::"):
+                pub = _detect_lan_ip() or pub
+            print(f"[serve] LAN mode: reachable from your phone/iPad on this wifi.")
+            print(f"        mobile view :  http://{pub}:{port}/m?k={LAN_TOKEN}")
+            print(f"        via mDNS    :  http://{host}.local:{port}/m?k={LAN_TOKEN}")
+            print(f"        token       :  {LAN_TOKEN}   (loopback needs none)")
+            print(f"        ⚠ same-LAN only — never tunnel a company-managed mac.\n")
         print(f"[serve] endpoints:")
         print(f"        GET  /            (cockpit)")
         print(f"        GET  /mindmap-tree.html  (markmap export view)")
@@ -3094,5 +3275,7 @@ def serve(open_browser: bool = True):
 
 if __name__ == "__main__":
     # --no-open suppresses auto-opening the browser.
+    # --lan binds the LAN interface (phone/iPad access) + requires a token.
     open_browser = "--no-open" not in sys.argv
-    sys.exit(serve(open_browser=open_browser))
+    lan = "--lan" in sys.argv or bool(os.environ.get("STRAY_BIND"))
+    sys.exit(serve(open_browser=open_browser, lan=lan))
