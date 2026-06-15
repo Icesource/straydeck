@@ -3099,6 +3099,46 @@ def _merge_autoland_loop(stop_event) -> None:
                 pass  # transient; retried next tick
 
 
+def _lan_rebind_loop(holder, port, factory, stop_event) -> None:
+    """DD-040: keep the phone-facing URL stable across wifi changes.
+
+    The LAN listener binds a specific interface IP. When you move networks
+    (company wifi ↔ home wifi) that IP changes and the old listener strands —
+    so `http://<host>.local:<port>` (a stable mDNS name) resolves to the new
+    IP where nothing is listening. This watcher re-detects the LAN IP and
+    rebinds, so the SAME bookmark keeps working everywhere. Only the listener
+    moves; the mDNS name and token never change.
+
+    Best-effort: a rebind failure is logged, never fatal. Skipped entirely when
+    the user pinned STRAY_BIND (holder starts with that ip and we still follow,
+    but explicit 0.0.0.0 already covers every interface so detection no-ops)."""
+    while not stop_event.wait(20.0):
+        try:
+            ip = _detect_lan_ip()
+        except Exception:
+            continue
+        if not ip or not _is_rfc1918(ip) or ip == holder.get("ip"):
+            continue
+        old = holder.get("httpd")
+        try:
+            new_httpd = factory((ip, port))
+            new_httpd.daemon_threads = True
+            threading.Thread(target=new_httpd.serve_forever, daemon=True,
+                             name="ccw-lan-listener").start()
+        except OSError as e:
+            print(f"[serve] LAN rebind to {ip}:{port} failed: {e}", file=sys.stderr)
+            continue
+        holder["httpd"], holder["ip"] = new_httpd, ip
+        if old:
+            try:
+                old.shutdown(); old.server_close()
+            except Exception:
+                pass
+        print(f"[serve] network changed → LAN listener moved to "
+              f"http://{ip}:{port}/m?k={LAN_TOKEN}  (your <host>.local URL is "
+              f"unchanged)", file=sys.stderr)
+
+
 def _update_recheck_loop(stop_event) -> None:
     """Daemon thread: re-run the update check every 24h while serve
     is alive. Silent — updates `cache/update_state.json` only. The
@@ -3163,12 +3203,15 @@ def serve(open_browser: bool = True, lan: bool = False):
         # Handler — _authorized() token-gates it). Primary stays loopback so
         # the desktop cockpit and 127.0.0.1 self-POSTs are untouched. Daemon
         # thread: dies with the process on Ctrl-C.
+        _lan_holder = {"httpd": None, "ip": None}
         if LAN_BIND:
+            _lan_factory = lambda addr: QuietServer(addr, Handler)
             try:
-                lan_httpd = QuietServer((LAN_BIND, port), Handler)
+                lan_httpd = _lan_factory((LAN_BIND, port))
                 lan_httpd.daemon_threads = True
                 threading.Thread(target=lan_httpd.serve_forever, daemon=True,
                                  name="ccw-lan-listener").start()
+                _lan_holder["httpd"], _lan_holder["ip"] = lan_httpd, LAN_BIND
             except OSError as e:
                 print(f"[serve] LAN listener on {LAN_BIND}:{port} failed: {e}",
                       file=sys.stderr)
@@ -3264,6 +3307,14 @@ def serve(open_browser: bool = True, lan: bool = False):
         if not _NO_BG or os.environ.get("STRAY_AUTOLAND") == "1":
             threading.Thread(target=_merge_autoland_loop, args=(stop_scheduler,),
                              daemon=True, name="ccw-merge-autoland").start()
+
+        # DD-040: follow wifi changes so <host>.local stays a stable bookmark.
+        # Only for the dual-bind autodetect case (LAN_BIND set); an explicit
+        # STRAY_BIND is respected as-is.
+        if LAN_BIND and not os.environ.get("STRAY_BIND"):
+            threading.Thread(target=_lan_rebind_loop,
+                             args=(_lan_holder, port, _lan_factory, stop_scheduler),
+                             daemon=True, name="ccw-lan-rebind").start()
 
         try:
             httpd.serve_forever()

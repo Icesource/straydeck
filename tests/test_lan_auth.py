@@ -115,6 +115,73 @@ def test_token_persisted_and_reloaded():
             serve.LAN_TOKEN_FILE, serve.LAN_TOKEN = orig_file, orig_tok
 
 
+class _FakeHttpd:
+    def __init__(self, addr):
+        self.addr = addr
+        self.daemon_threads = False
+        self.shut = False
+        self._stop = __import__("threading").Event()
+    def serve_forever(self):
+        self._stop.wait(5)  # parks the daemon thread; killed on rebind/exit
+    def shutdown(self):
+        self.shut = True; self._stop.set()
+    def server_close(self):
+        pass
+
+
+class _OneShotEvent:
+    """Lets _lan_rebind_loop run its body exactly `n` times, then stops."""
+    def __init__(self, n):
+        self.n = n
+    def wait(self, _t):
+        self.n -= 1
+        return self.n < 0
+
+
+def test_lan_rebind_follows_ip_change(new_ip="192.168.9.9"):
+    # holder starts bound to the "old wifi" IP; detection returns a new one →
+    # the loop must rebind to it (stable-URL-across-wifi invariant).
+    built = []
+    old = _FakeHttpd(("192.168.1.1", 9876))
+    holder = {"httpd": old, "ip": "192.168.1.1"}
+    orig = serve._detect_lan_ip
+    serve._detect_lan_ip = lambda: new_ip
+    try:
+        serve._lan_rebind_loop(holder, 9876,
+                               lambda addr: built.append(addr) or _FakeHttpd(addr),
+                               _OneShotEvent(1))
+    finally:
+        serve._detect_lan_ip = orig
+    assert holder["ip"] == new_ip, holder["ip"]
+    assert built and built[0] == (new_ip, 9876), built
+    assert old.shut is True  # old listener torn down
+
+
+def test_lan_rebind_noop_when_ip_unchanged():
+    old = _FakeHttpd(("192.168.1.1", 9876))
+    holder = {"httpd": old, "ip": "192.168.1.1"}
+    orig = serve._detect_lan_ip
+    serve._detect_lan_ip = lambda: "192.168.1.1"
+    try:
+        serve._lan_rebind_loop(holder, 9876, lambda a: _FakeHttpd(a), _OneShotEvent(1))
+    finally:
+        serve._detect_lan_ip = orig
+    assert holder["httpd"] is old and old.shut is False  # untouched
+
+
+def test_lan_rebind_ignores_nonprivate_ip():
+    # a corp VPN default route (public 30.x) must NOT trigger a rebind
+    old = _FakeHttpd(("192.168.1.1", 9876))
+    holder = {"httpd": old, "ip": "192.168.1.1"}
+    orig = serve._detect_lan_ip
+    serve._detect_lan_ip = lambda: "30.166.20.149"
+    try:
+        serve._lan_rebind_loop(holder, 9876, lambda a: _FakeHttpd(a), _OneShotEvent(1))
+    finally:
+        serve._detect_lan_ip = orig
+    assert holder["ip"] == "192.168.1.1" and old.shut is False
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = 0

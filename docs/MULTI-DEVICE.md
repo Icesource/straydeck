@@ -43,6 +43,18 @@ stray --serve --lan
 
 第一次打开会自动把**这台机器**记下来(名字取自主机名,可改)。
 
+### 一个固定不变的网址(换 wifi 也不用改)
+
+**用 `*.local` 那个地址当永久书签** —— 比如 `http://your-mac.local:9876/m?k=…`。
+主机名不随网络变,白天公司 wifi、晚上回家 wifi,**同一个书签都能用**:
+
+- mDNS 把 `your-mac.local` 解析成 mac 当前网络下的 IP(自动跟着变)。
+- serve 也会**自动跟随换网**:每 20 秒探测一次当前 wifi 的 IP,换网了就把监听挪到新
+  IP(日志 `network changed → LAN listener moved to …`)。所以换 wifi 后**不用重启
+  stray、不用改书签**,等几十秒(或在页面点 ↻)即可。
+- 数字 IP(`192.168.…`)会随网络变,**别拿它当书签**;它只是 `.local` 不通时的备用。
+  token 自始至终不变。
+
 ## 3. 加第二台机器(Win)
 
 在 Win 上同样 `stray --serve --lan`,记下它的地址 + token。
