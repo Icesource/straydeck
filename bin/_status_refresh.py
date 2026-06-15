@@ -94,6 +94,18 @@ def _norm_gh_issue(raw: str) -> str:
         (raw or "").strip().upper(), "unknown")
 
 
+def _norm_deploy(raw: str) -> str:
+    """发布单 / deploy-order status → deployment enum."""
+    r = (raw or "").strip().upper()
+    if r in ("SUCCESS", "SUCCEED", "SUCCEEDED", "FINISHED", "DONE", "PASS"):
+        return "live"
+    if r in ("ROLLBACK", "ROLLEDBACK", "ROLLED_BACK", "ROLLED-BACK"):
+        return "rolled-back"
+    if r in ("RUNNING", "DEPLOYING", "INIT", "WAITING", "PENDING", "EXECUTING"):
+        return "pending"
+    return "unknown"      # FAILED/ERROR/CANCELED → don't fake live or rolled-back
+
+
 def _identity_class(artifact: dict) -> str:
     return ((artifact.get("identity") or "").split(":", 1)[0]).strip()
 
@@ -109,7 +121,7 @@ class AoneProvider:
     publish/deploy-order status is deferred (no clean single-id query)."""
     name = "aone"
     cli = "a1"
-    CLASSES = frozenset({"codereview", "change", "workitem"})
+    CLASSES = frozenset({"codereview", "change", "workitem", "deploy"})
 
     def match(self, artifact: dict) -> bool:
         return _identity_class(artifact) in self.CLASSES
@@ -129,6 +141,12 @@ class AoneProvider:
             return ["a1", "app", "cr", "get", cid, "--format", "json"]
         if cls == "workitem":
             return ["a1", "project", "workitem", "get", cid, "--format", "json"]
+        if cls == "deploy":
+            app = ctx.get("app_id")
+            if not app:
+                return None               # no app_id → can't query; chip unchanged
+            return ["a1", "app", "deploy-order", "get", cid,
+                    "--app", str(app), "--format", "json"]
         return None
 
     def parse(self, artifact: dict, stdout: str) -> dict:
@@ -147,6 +165,13 @@ class AoneProvider:
             raw = _workitem_status_field(data)
             return _result(_norm_workitem(raw), raw,
                            url=data.get("url"), title=data.get("title"))
+        if cls == "deploy":
+            raw = data.get("status") or data.get("finalStatus") or data.get("briefStatus") or ""
+            # a1 hands back a ready clickable deploy-order URL — store it verbatim,
+            # so the dead grey chip becomes a real link (no hard-coded host in our code).
+            return _result(_norm_deploy(raw), raw,
+                           url=data.get("realDeployUrl"),
+                           title=data.get("description") or data.get("pipelineName"))
         return {}
 
 

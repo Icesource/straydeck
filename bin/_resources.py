@@ -161,6 +161,17 @@ def canonicalize(artifact):
         return False
     parsed = canonical_from_url(artifact.get("url") or "")
     if not parsed:
+        # Fallback: a bare 发布单 / deploy-order — the AI caught the deploy-order
+        # id (type=deployment) but no URL (it only ever appeared in bash output).
+        # Give it a stable identity so S2 can fetch BOTH its status AND its real
+        # clickable URL via `a1 app deploy-order get` (app_id added by
+        # link_deploy_app_ids from a sibling on the same card).
+        t = (artifact.get("type") or "").strip().lower()
+        ref = str(artifact.get("ref_id") or "").strip()
+        if t == "deployment" and ref.isdigit() and len(ref) >= 5:
+            if artifact.get("identity") != f"deploy:{ref}":
+                artifact["identity"] = f"deploy:{ref}"
+                return True
         return False
     pclass, ctype, cid, ctx = parsed
     changed = False
@@ -186,7 +197,36 @@ def canonicalize_all(artifacts):
     """Canonicalize every artifact in a list (in place). Returns count changed."""
     if not artifacts:
         return 0
-    return sum(1 for a in artifacts if canonicalize(a))
+    n = sum(1 for a in artifacts if canonicalize(a))
+    link_deploy_app_ids(artifacts)
+    return n
+
+
+def link_deploy_app_ids(artifacts):
+    """Per-card pass: give bare deploy-order artifacts (identity `deploy:<id>`,
+    no app_id) the card's app_id, borrowed from a sibling artifact's res_ctx
+    (a publish/change link carries it) — so S2 can run
+    `a1 app deploy-order get <id> --app <appId>`. Only when the card has a single
+    unambiguous app_id; otherwise leave them (graceful: provider returns None →
+    chip stays as-is, no wrong guess). Returns count linked."""
+    app_ids = {(a.get("res_ctx") or {}).get("app_id")
+               for a in artifacts
+               if isinstance(a, dict) and (a.get("res_ctx") or {}).get("app_id")}
+    app_ids.discard(None)
+    if len(app_ids) != 1:
+        return 0
+    app = next(iter(app_ids))
+    n = 0
+    for a in artifacts:
+        if not isinstance(a, dict) or not (a.get("identity") or "").startswith("deploy:"):
+            continue
+        ctx = a.get("res_ctx") if isinstance(a.get("res_ctx"), dict) else {}
+        if not ctx.get("app_id"):
+            ctx = dict(ctx)
+            ctx["app_id"] = app
+            a["res_ctx"] = ctx
+            n += 1
+    return n
 
 
 def identity_key(artifact):

@@ -131,6 +131,33 @@ def test_workitem_issue_shortlink_dedups_with_bug_link():
     assert f("https://github.com/o/r/issues/83110001")[0] == "gh-issue"
 
 
+def test_bare_deploy_order_gets_identity_and_app_id():
+    # a 发布单 captured as a bare deploy-order id (no URL) still gets identity
+    # deploy:<id>, and borrows the card's app_id from a sibling publish/change link.
+    deploy = {"type": "deployment", "ref_id": "155053267"}          # no url
+    assert _resources.canonicalize(deploy) is True
+    assert deploy["identity"] == "deploy:155053267"
+    # a sibling on the same card carries app_id (e.g. a change/变更单 link)
+    sibling = {"type": "cr", "ref_id": "34603154",
+               "url": "https://cd.example.com/unite/micro/cr/app/23182/34603154"}
+    arts = [sibling, deploy]
+    _resources.canonicalize_all(arts)   # canonicalizes + links app_id
+    assert deploy["res_ctx"]["app_id"] == "23182"
+    # too-short / non-numeric deployment refs are left alone (no false identity)
+    short = {"type": "deployment", "ref_id": "12"}
+    assert _resources.canonicalize(short) is False and "identity" not in short
+
+
+def test_link_deploy_app_ids_ambiguous_app_left_alone():
+    arts = [
+        {"type": "deployment", "ref_id": "155053267", "identity": "deploy:155053267"},
+        {"type": "cr", "res_ctx": {"app_id": "111"}},
+        {"type": "cr", "res_ctx": {"app_id": "222"}},     # two distinct apps → ambiguous
+    ]
+    assert _resources.link_deploy_app_ids(arts) == 0
+    assert "res_ctx" not in arts[0] or not arts[0].get("res_ctx", {}).get("app_id")
+
+
 def test_canonicalize_noop_without_url():
     a = {"type": "issue", "ref_id": "5"}            # no url to anchor on
     assert _resources.canonicalize(a) is False
