@@ -1,4 +1,4 @@
-"""DD-035: 卡名直通 Layer-1 title(主子卡统一)+ 子卡委派任务喂给 Layer-1。
+"""DD-036: 卡名直通 Layer-1 title(主子卡统一)+ 子卡委派任务喂给 Layer-1。
 真实案例:待机子卡(任务=「了解仓库即可」)被改派去提 ISSUE,Layer-1 title 早已
 自纠为「meta-center 预发域名评估单创建」,但装配器 prior-wins 把卡名焊死在
 「HSF 工作区概览」。新规则:有 title 即直通(稳定性=Rule 15 的 prior 回喂);

@@ -316,7 +316,7 @@ def load_prior_title_for_sid(sid: str) -> str:
 
 
 def load_delegated_task_for_sid(sid: str) -> str:
-    """DD-035: if this session is a registered SUB-CARD, return the task text
+    """DD-036: if this session is a registered SUB-CARD, return the task text
     it was spawned with (the registry's initial_task) — fed to Layer 1 so
     `title:` names the delegated mission instead of whatever activity the
     tail turns happen to show. Returns "" for main cards / unregistered
@@ -443,7 +443,7 @@ def build_prompt(sid: str, meta: dict, turns_block: str, lang: str) -> str:
         parts.append("</prior_title>")
         parts.append("")
 
-    # DD-035: a sub-card's title must name the delegated MISSION, not a
+    # DD-036: a sub-card's title must name the delegated MISSION, not a
     # transient phase. Surface the task it was spawned with; the conversation
     # still wins when the user has since re-tasked the card (standby
     # sub-cards get repurposed — see Rule 15).
