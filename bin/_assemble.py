@@ -96,40 +96,37 @@ def assign_level(init: dict) -> str:
     return "card"
 
 
-def compute_anchor(prior_init: dict | None, fm: dict, body: str,
-                   created_ent: dict | None, ws_name: str,
-                   pinned: str = "") -> tuple[str, bool, bool]:
-    """DD-037: split the card name into two layers. The ANCHOR (returned here,
-    stored as `name`) is the stable memory point — frozen the moment the card
-    gets its first real Layer-1 title; thereafter only a user pin moves it. The
-    SUBTITLE (the live title, computed in build_card) carries the moving
-    "current focus" separately, so the anchor needn't be perfect — DD-036's
-    pivot case (standby sub-card re-tasked) is absorbed by the subtitle, not by
-    re-naming the card.
+def compute_auto_anchor(prior_init: dict | None, fm: dict, body: str,
+                        created_ent: dict | None,
+                        ws_name: str) -> tuple[str, bool]:
+    """DD-037: the AI-chosen ANCHOR (stable memory point), independent of any
+    user pin. Frozen the moment the card gets its first real Layer-1 title;
+    thereafter carried byte-for-byte. Returns (auto_anchor, frozen).
 
-    Returns (anchor, frozen, pinned_flag).
+    The frozen carry reads the prior card's `anchor_auto` (NOT `name`) so a
+    user pin never pollutes the AI track — unpinning then restores this value.
+    `name` is the migration fallback for pre-DD-037 cards that have no
+    `anchor_auto` yet.
 
     Ladder:
-      user pinned         → pin text, frozen + pinned, AI never touches it
-      prior already frozen → carry byte-for-byte (locked)
+      prior already frozen → carry `anchor_auto` byte-for-byte (locked)
       not frozen + title   → ★FREEZE★ anchor = title[:60]
-      not frozen, no title → temp name (refinable): prior anchor → 目标首句 →
+      not frozen, no title → temp name (refinable): prior auto → 目标首句 →
                              created slug / workspace name
     """
-    if pinned:
-        return pinned[:60], True, True
-    prior_anchor = (prior_init or {}).get("name", "").strip()
-    if (prior_init or {}).get("anchor_frozen") and prior_anchor:
-        return prior_anchor, True, False
+    prior_auto = ((prior_init or {}).get("anchor_auto")
+                  or (prior_init or {}).get("name") or "").strip()
+    if (prior_init or {}).get("anchor_frozen") and prior_auto:
+        return prior_auto, True
     title = (fm.get("title") or "").strip()
     if title:
-        return title[:60], True, False
-    if prior_anchor:
-        return prior_anchor, False, False
+        return title[:60], True
+    if prior_auto:
+        return prior_auto, False
     goal = first_sentence(c._body_section(body, "目标", "Goal"))
     if goal:
-        return goal, False, False
-    return ((created_ent or {}).get("slug") or ws_name), False, False
+        return goal, False
+    return ((created_ent or {}).get("slug") or ws_name), False
 
 
 # ---------- tasks / artifacts: monotone merge vs PRIOR -----------------------
@@ -257,14 +254,20 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     if prior_init and prior_init.get("id"):
         hidden |= hidden_by_init.get(prior_init["id"]) or set()
 
-    # DD-037: pin may be keyed by the canonical card::<sid> or a prior id.
-    pinned = (pinned_anchors or {}).get(cid) or \
-        (pinned_anchors or {}).get((prior_init or {}).get("id")) or ""
-    anchor, anchor_frozen, anchor_pinned = compute_anchor(
-        prior_init, fm, body, created_ent, ws_name, pinned)
+    # DD-037: the AI anchor (auto track) is computed independent of the pin;
+    # a user pin overrides only the displayed `name`, leaving `anchor_auto`
+    # intact so unpin restores it.
+    anchor_auto, anchor_frozen = compute_auto_anchor(
+        prior_init, fm, body, created_ent, ws_name)
+    # pin may be keyed by the canonical card::<sid> or a prior id.
+    pinned = ((pinned_anchors or {}).get(cid) or
+              (pinned_anchors or {}).get((prior_init or {}).get("id")) or "")
+    anchor_pinned = bool(pinned)
+    anchor = pinned[:60] if anchor_pinned else anchor_auto
     init: dict = {
         "id": cid,
         "name": anchor,
+        "anchor_auto": anchor_auto,
         "status": derive_status(fm),
         "summary": c._body_section(body, "目标", "Goal") or
                    (prior_init or {}).get("summary", ""),

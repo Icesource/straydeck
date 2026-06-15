@@ -85,6 +85,22 @@ def test_pin_overrides_anchor():
     assert card["subtitle"] == "正在重构装配器"
 
 
+def test_unpin_restores_auto_anchor():
+    """解钉:name 回到 AI 自动冻结的 anchor_auto,而非停在 pin 文本。"""
+    prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
+             "initiatives": [{
+                 "id": "card::s1", "name": "claude-stray 驾驶舱",
+                 "anchor_auto": "AI 自动名", "anchor_frozen": True,
+                 "anchor_pinned": True, "status": "active", "level": "card",
+                 "summary": "", "progress": "", "tasks": [], "sessions": ["s1"],
+                 "linked_cwds": ["/repo/myproj"], "last_activity_at": HOT_LA}]}]}
+    mm = run([mk_summary("s1", title="当前焦点")], prior=prior, pinned={})
+    card = cards_of(mm)[0]
+    assert card["name"] == "AI 自动名"          # 回到 AI 冻结锚点
+    assert card.get("anchor_pinned") is None    # 不再 pinned
+    assert card["subtitle"] == "当前焦点"
+
+
 def test_subtitle_absent_when_equals_anchor():
     """刚冻结时 subtitle==anchor → 不带 subtitle(显示一行)。"""
     mm = run([mk_summary("s1", title="卡片命名 v2")])

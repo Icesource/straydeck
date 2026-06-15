@@ -923,7 +923,7 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                     continue
                 fm, _, body = txt.partition("\n---")
                 # fm is everything before the closing '---'; pull the scalars.
-                la = nxt = await_u = ""
+                la = nxt = await_u = title = ""
                 for fl in fm.splitlines():
                     if fl.startswith("last_activity_at:"):
                         la = fl.split(":", 1)[1].strip()
@@ -931,10 +931,12 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                         nxt = fl.split(":", 1)[1].strip()
                     elif fl.startswith("awaiting_user:"):
                         await_u = fl.split(":", 1)[1].strip()
+                    elif fl.startswith("title:"):
+                        title = fl.split(":", 1)[1].strip().strip('"').strip("'")
                 cur = _summary_section(body, "当前状态", "Current state",
                                        "Current Status")
                 if best is None or st.st_mtime > best[0]:
-                    best = (st.st_mtime, la, cur, nxt, await_u)
+                    best = (st.st_mtime, la, cur, nxt, await_u, title)
             if best and best[2]:
                 init["progress"] = best[2]
                 if best[1]:
@@ -943,7 +945,61 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                 # are real-time, not stale until the next classify.
                 init["next_step"] = best[3] or None
                 init["awaiting_user"] = best[4] or None
+                # DD-037: subtitle = the live title (current focus). Frozen
+                # anchor (`name`) is never touched here — only the subtitle
+                # tracks the latest summary, and only when it diverges.
+                fresh_title = best[5]
+                if fresh_title and fresh_title[:60] != (init.get("name") or ""):
+                    init["subtitle"] = fresh_title[:80]
+                else:
+                    init.pop("subtitle", None)
                 init["_fresh"] = True  # cockpit shows a subtle 实时 marker
+                n += 1
+    return n
+
+
+def _read_overrides_file() -> dict:
+    """The full user_overrides.json dict (or a fresh skeleton). Used by the
+    pin/unpin handlers to read-modify-write without clobbering sibling keys
+    (task_toggles / hidden_artifacts / pinned_anchors)."""
+    try:
+        return json.load(open(OVERRIDES_JSON)) or {"version": 1}
+    except Exception:
+        return {"version": 1}
+
+
+def _load_pinned_anchors() -> dict:
+    """{init_id: anchor_text} from user_overrides.json — the user-pinned
+    anchors that lock a card name (DD-037). Quiet on any read error."""
+    out = {}
+    for e in (_read_overrides_file().get("pinned_anchors") or []):
+        iid, anchor = e.get("id"), (e.get("anchor") or "").strip()
+        if iid and anchor:
+            out[iid] = anchor
+    return out
+
+
+def _apply_pinned_anchors(mindmap: dict) -> int:
+    """DD-037 display overlay: stamp the user-pinned anchor onto `name` the
+    instant it's pinned, without waiting for the next assemble to bake it.
+    The assembler honors the same override permanently; this is just so the
+    8 s /api/data poll reflects it now. Subtitle (live title) is left intact."""
+    if not mindmap:
+        return 0
+    pins = _load_pinned_anchors()
+    if not pins:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces") or []:
+        for init in ws.get("initiatives") or []:
+            anchor = pins.get(init.get("id"))
+            if anchor:
+                init["name"] = anchor[:60]
+                init["anchor_pinned"] = True
+                init["anchor_frozen"] = True
+                # if the live subtitle now equals the pin, drop the dup line
+                if (init.get("subtitle") or "")[:60] == anchor[:60]:
+                    init.pop("subtitle", None)
                 n += 1
     return n
 
@@ -1564,6 +1620,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
         try:
+            _apply_pinned_anchors(data.get("mindmap"))  # DD-037: instant pin
+        except Exception:
+            pass
+        try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
@@ -1737,6 +1797,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/suggest": "_handle_suggest",
         "/api/resource-refresh": "_handle_resource_refresh",
         "/api/resource-ack": "_handle_resource_ack",
+        "/api/pin-anchor": "_handle_pin_anchor",
+        "/api/unpin-anchor": "_handle_unpin_anchor",
     }
 
     def do_POST(self):
@@ -2327,11 +2389,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 # is a persistent suppression list: it stays in the file across
                 # classify runs so a user-deleted MR / PR / etc. never reappears
                 # even when Layer 1 keeps re-emitting it from session frontmatter.
+                # DD-037: pinned_anchors is a persistent list this endpoint
+                # doesn't manage — carry the existing one forward (the client
+                # may send it, else preserve what's on disk) so a task-toggle
+                # save never wipes the user's pins.
+                existing = _read_overrides_file()
+                pins = (body.get("pinned_anchors")
+                        if "pinned_anchors" in body
+                        else existing.get("pinned_anchors")) or []
                 ov = {
                     "version": 1,
                     "task_toggles": body.get("task_toggles") or [],
                     "deleted_tasks": body.get("deleted_tasks") or [],
                     "hidden_artifacts": body.get("hidden_artifacts") or [],
+                    "pinned_anchors": pins,
                     "updated_at": now,
                 }
                 OVERRIDES_JSON.write_text(json.dumps(ov, indent=2, ensure_ascii=False))
@@ -2365,6 +2436,54 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             # untouched until next refresh; the HTML uses overrides to compute
             # the effective view at runtime, so this regen mainly ensures any
             # nav/initial state is fresh).
+            threading.Thread(target=regenerate_html, daemon=True).start()
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_pin_anchor(self, body: dict):
+        """DD-037: pin a card's anchor (its name) so AI never moves it. Body
+        {id, anchor}. Read-modify-write the persistent pinned_anchors list
+        (replace any entry with the same id). Takes effect instantly via the
+        /api/data overlay and permanently on the next assemble."""
+        iid = (body.get("id") or "").strip()
+        anchor = (body.get("anchor") or "").strip()
+        if not iid or not anchor:
+            return self._reply(400, {"error": "id and anchor required"})
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with _cache_lock("overrides"):
+                ov = _read_overrides_file()
+                pins = [p for p in (ov.get("pinned_anchors") or [])
+                        if p.get("id") != iid]
+                pins.append({"id": iid, "anchor": anchor[:60], "pinned_at": now})
+                ov["pinned_anchors"] = pins
+                ov["updated_at"] = now
+                OVERRIDES_JSON.write_text(
+                    json.dumps(ov, indent=2, ensure_ascii=False))
+            threading.Thread(target=regenerate_html, daemon=True).start()
+            return self._reply(200, {"ok": True, "anchor": anchor[:60]})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_unpin_anchor(self, body: dict):
+        """DD-037: remove a pin → the name falls back to the AI-frozen
+        anchor_auto (restored on the next assemble). Body {id}."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            with _cache_lock("overrides"):
+                ov = _read_overrides_file()
+                ov["pinned_anchors"] = [p for p in (ov.get("pinned_anchors") or [])
+                                        if p.get("id") != iid]
+                ov["updated_at"] = now
+                OVERRIDES_JSON.write_text(
+                    json.dumps(ov, indent=2, ensure_ascii=False))
             threading.Thread(target=regenerate_html, daemon=True).start()
             return self._reply(200, {"ok": True})
         except Exception as e:
