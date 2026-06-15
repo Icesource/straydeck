@@ -10,12 +10,12 @@ import _resources  # noqa: E402
 
 
 def test_build_url_index():
-    text = ("see https://code.example.com/grp/repo/codereview/27724957 and\n"
-            "bug https://project.example.com/v2/project/1000001/bug/82622043\n"
+    text = ("see https://code.example.com/grp/repo/codereview/27810004 and\n"
+            "bug https://project.example.com/v2/project/1000001/bug/82910002\n"
             "req https://project.example.com/x/req/55 noise 99999")
     idx = _resources.build_url_index(text)
-    assert idx["27724957"].endswith("/codereview/27724957"), idx
-    assert idx["82622043"].endswith("/bug/82622043"), idx
+    assert idx["27810004"].endswith("/codereview/27810004"), idx
+    assert idx["82910002"].endswith("/bug/82910002"), idx
     assert idx["55"].endswith("/req/55"), idx
     assert "99999" not in idx          # a bare number with no url is not indexed
     assert _resources.build_url_index("") == {}
@@ -40,7 +40,7 @@ def test_web_base_from_remote():
 def test_reconstruct_url():
     r = _resources.reconstruct_url
     remote = "git@code.example.com:grp/repo.git"
-    assert r("mr", "27724957", remote) == "https://code.example.com/grp/repo/codereview/27724957"
+    assert r("mr", "27810004", remote) == "https://code.example.com/grp/repo/codereview/27810004"
     assert r("cr", "5", remote).endswith("/codereview/5")
     assert r("issue", "5", remote) == ""        # aone issue grammar needs a project id
     assert r("mr", "not-a-number", remote) == ""
@@ -48,12 +48,12 @@ def test_reconstruct_url():
 
 
 def test_resolve_urls_backfill_beats_reconstruct():
-    arts = [{"type": "mr", "ref_id": "27724957", "title": "x"}]          # no url
-    text = "ran a1 ... https://code.example.com/REALrepo/codereview/27724957 ..."
+    arts = [{"type": "mr", "ref_id": "27810004", "title": "x"}]          # no url
+    text = "ran a1 ... https://code.example.com/REALrepo/codereview/27810004 ..."
     remote = "git@code.example.com:OTHERrepo/repo.git"
     n = _resources.resolve_urls(arts, jsonl_text=text, remote=remote)
     assert n == 1
-    assert arts[0]["url"] == "https://code.example.com/REALrepo/codereview/27724957"
+    assert arts[0]["url"] == "https://code.example.com/REALrepo/codereview/27810004"
     assert arts[0]["url_source"] == "harvested"   # exact transcript url, NOT the remote guess
 
 
@@ -121,14 +121,14 @@ def test_workitem_issue_shortlink_dedups_with_bug_link():
     # same work item, linked two ways: generic /issue/<id> short link and the
     # full /bug/<id> path. Both must collapse onto identity workitem:<id>.
     f = _resources.canonical_from_url
-    assert f("https://devops.example.com/issue/83126048")[:3] == ("workitem", "issue", "83126048")
-    assert f("https://project.example.com/v2/project/1/bug/83126048")[:3] == ("workitem", "issue", "83126048")
-    a = {"type": "issue", "ref_id": "83126048", "url": "https://devops.example.com/issue/83126048"}
-    b = {"type": "issue", "ref_id": "83126048", "url": "https://project.example.com/v2/project/1/bug/83126048"}
+    assert f("https://devops.example.com/issue/83110001")[:3] == ("workitem", "issue", "83110001")
+    assert f("https://project.example.com/v2/project/1/bug/83110001")[:3] == ("workitem", "issue", "83110001")
+    a = {"type": "issue", "ref_id": "83110001", "url": "https://devops.example.com/issue/83110001"}
+    b = {"type": "issue", "ref_id": "83110001", "url": "https://project.example.com/v2/project/1/bug/83110001"}
     _resources.canonicalize(a); _resources.canonicalize(b)
-    assert _resources.identity_key(a) == _resources.identity_key(b) == "id::workitem:83126048"
+    assert _resources.identity_key(a) == _resources.identity_key(b) == "id::workitem:83110001"
     # a github issue (plural /issues/) is a DIFFERENT thing, must NOT collapse here
-    assert f("https://github.com/o/r/issues/83126048")[0] == "gh-issue"
+    assert f("https://github.com/o/r/issues/83110001")[0] == "gh-issue"
 
 
 def test_canonicalize_noop_without_url():

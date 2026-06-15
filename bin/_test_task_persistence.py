@@ -153,7 +153,7 @@ def main() -> int:
                 "tasks": [
                     {"id": "open-1", "title": "Open one", "status": "pending"},
                     {"id": "done-1", "title": "Done one", "status": "done",
-                     "evidence": "merged 27411369",
+                     "evidence": "merged 27810015",
                      "terminal_at": "2026-05-15T10:00:00Z"},
                     {"id": "canc-1", "title": "Cancelled one",
                      "status": "cancelled",
@@ -182,7 +182,7 @@ def main() -> int:
           "done PRIOR stays done")
     check(by_id.get("canc-1", {}).get("status") == "cancelled",
           "cancelled PRIOR stays cancelled")
-    check(by_id.get("done-1", {}).get("evidence") == "merged 27411369",
+    check(by_id.get("done-1", {}).get("evidence") == "merged 27810015",
           "done evidence preserved verbatim")
     check(by_id.get("canc-1", {}).get("evidence") == "merged into Open one",
           "cancelled evidence preserved verbatim")

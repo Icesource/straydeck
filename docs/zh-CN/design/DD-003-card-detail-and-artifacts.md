@@ -36,8 +36,8 @@
 
 一个典型 1 小时的 Claude Code 排查会话最后输出几条**关键信息**：
 
-- 提了 CR `https://code.example.com/.../codereview/27369464`
-- 关联 issue `#82052410`
+- 提了 CR `https://code.example.com/.../codereview/27810001`
+- 关联 issue `#82910001`
 - 推到分支 `bugfix/hsf/trace-gateway-server-ip`
 - 卡点：等 CI + 等 reviewer approve + 等 CodeOwner
 
@@ -58,9 +58,9 @@
 
 | 信息 | 出现位置 | 卡片当前是否显示 |
 |---|---|---|
-| MR 号 `27369464` | session 中第 ~80 轮 AI 回复 | ❌ |
+| MR 号 `27810001` | session 中第 ~80 轮 AI 回复 | ❌ |
 | MR 完整 URL | 同上 | ❌（只在 Layer 1 摘要"产物"自由文本段提了一次）|
-| Issue `#82052410` | 第 ~85 轮 | ❌ |
+| Issue `#82910001` | 第 ~85 轮 | ❌ |
 | 分支名 | 第 ~75 轮 | ❌ |
 | 卡点列表（CI/reviewer/CodeOwner）| Layer 1 摘要"待解决"段 | ✅ 但要展开摘要 |
 
@@ -101,7 +101,7 @@
 | # | 类别 | 来源 | 举例 |
 |---|---|---|---|
 | 1 | **🚨 卡点 / Blockers** | Layer 1 提取 + 用户 toggle | "等 CI 通过"、"等 reviewer approve" |
-| 2 | **🔗 外链 (Artifacts)** | URL pattern + AI 标注 | CR #27369464、Issue #82052410 |
+| 2 | **🔗 外链 (Artifacts)** | URL pattern + AI 标注 | CR #27810001、Issue #82910001 |
 | 3 | **🎯 下一步** | Layer 1 摘要"下一步"段 | "等 review + 合入 master" |
 | 4 | **🌿 分支 / Commit** | URL pattern + 提取 | branch、commit sha、tag |
 | 5 | **📄 in-flight 文件** | extract.py 的 edited_files | TraceHttpHook.java |
@@ -134,16 +134,16 @@ status_guess: paused
 artifacts:
   - type: cr
     title: "Tracer remoteIp fix"
-    ref_id: "27369464"
-    url: "https://code.example.com/acme/runtime-sar/codereview/27369464"
+    ref_id: "27810001"
+    url: "https://code.example.com/acme/runtime-sar/codereview/27810001"
     status: pending
     inferred: true              # AI guess
     first_mentioned_at: "2026-05-13T10:50:00Z"
     last_mentioned_at: "2026-05-13T11:10:00Z"
   - type: issue
     title: "Trace IP null"
-    ref_id: "82052410"
-    url: "https://devops.example.com/v2/project/.../req/82052410"
+    ref_id: "82910001"
+    url: "https://devops.example.com/v2/project/.../req/82910001"
     status: open
     inferred: true
   - type: branch
@@ -186,8 +186,8 @@ Layer 2 把 initiative 关联所有 sessions 的 artifacts **去重合并**（�
     {
       "type": "cr",
       "title": "Tracer remoteIp fix",
-      "ref_id": "27369464",
-      "url": "https://code.example.com/.../27369464",
+      "ref_id": "27810001",
+      "url": "https://code.example.com/.../27810001",
       "status": "pending",
       "inferred": true,
       "user_confirmed": false,
@@ -233,7 +233,7 @@ Layer 2 把 initiative 关联所有 sessions 的 artifacts **去重合并**（�
   "artifact_states": [
     {
       "initiative_id": "rpc-tracing-ip-null-issue",
-      "artifact_key": "cr:27369464",
+      "artifact_key": "cr:27810001",
       "status": "merged",
       "dismissed": false,
       "set_at": "2026-05-14T15:00:00Z"
@@ -296,7 +296,7 @@ Layer 1 prompt 加规则：
 HTML modal 里每个 artifact 旁边有按钮：
 
 ```
-CR #27369464  pending  [view↗]  [✓ mark merged] [✗ dismiss]
+CR #27810001  pending  [view↗]  [✓ mark merged] [✗ dismiss]
 ```
 
 点击：
@@ -378,9 +378,9 @@ height 80vh，超出滚动）：
 │    • 等 CodeOwner approve                                │
 │                                                          │
 │  🔗 关键链接                                              │
-│    📋 CR #27369464  pending  [view↗] [✓merged] [✗]     │
+│    📋 CR #27810001  pending  [view↗] [✓merged] [✗]     │
 │       Tracer remoteIp fix                              │
-│    🎫 Issue #82052410  open  [view↗]   [✗]              │
+│    🎫 Issue #82910001  open  [view↗]   [✗]              │
 │       Trace IP null                             │
 │    🌿 bugfix/hsf/trace-gateway-server-ip  pushed         │
 │                                                          │
@@ -448,7 +448,7 @@ In addition to the existing fields, the frontmatter MUST include:
     - type: cr | mr | pr | issue | branch | commit | tag |
             deployment | doc | other
       title: <short, ≤60 chars>
-      ref_id: <platform-specific short id, e.g. "27369464">
+      ref_id: <platform-specific short id, e.g. "27810001">
       url: <full URL if known, else omit>
       status: <type-specific enum, see below>
       inferred: true                  # always true from AI
@@ -562,7 +562,7 @@ IDENTICAL to PRIOR (just like name/summary/tasks).
 - 点击卡片打开 modal，渲染所有字段
 - artifacts 是可点击外链（`<a target="_blank">`），但**没有 mark 按钮**
 
-**Ship 条件**：浏览器点击 Tracer 卡片能看到 CR #27369464 链接。
+**Ship 条件**：浏览器点击 Tracer 卡片能看到 CR #27810001 链接。
 
 ### Phase 4 — 用户 toggle (artifact_states)
 

@@ -31,7 +31,7 @@ GitHub PR,内网 Aone 的 CR/MR/需求它进不来,我们能。
 按用户 2026-06-08 选定的优先轴:
 
 ### 1. 采集可靠性(harvest)
-AI 的 12 轮窗口会**漏**(本轮 27724957 就是)。加一道**机械 harvest**:扫全 jsonl 的
+AI 的 12 轮窗口会**漏**(本轮 27810004 就是)。加一道**机械 harvest**:扫全 jsonl 的
 codereview/aone 链接,去重后**作为候选 artifact 补进来**(不只是给已采集的补 url)。
 - 张力:DD-021 的初衷是**减噪**(别把每个路过的 CR 都收)。所以 harvest 不能无脑全收。
 - 候选边界:只收**用户/AI 实际操作过**的(出现在 `a1 repo mr` 命令、push 输出、评论创建里),
@@ -56,5 +56,5 @@ MR 显示评审态(待评审/已合并/已关闭)配色、CI/发布状态、谁�
 - `prompts/summarize-session.md` Rule 10(源头采集原则,DD-021)
 
 ## 验证(已做部分)
-`tests/test_resources.py` 7/7;真会话:`27724957`(runtime-sar)、`27821892`(ops-portal)
+`tests/test_resources.py` 7/7;真会话:`27810004`(runtime-sar)、`27810006`(ops-portal)
 经 `harvested` 补齐为可点链接。

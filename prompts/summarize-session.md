@@ -42,8 +42,8 @@ awaiting_user: 确认是否接受仅兼容 3 个 _ALL ACL   # see Rule 14. ONLY 
 artifacts:                                # see Rule 10. omit key if none.
   - type: mr                              # mr|cr|pr|issue|deployment|doc|branch|tag|worktree|other  (NO commit; doc=external URL only; mr=代码评审, cr=变更单)
     title: HSF Tracer 链路追踪修复       # ≤ 60 chars; REQUIRED & semantic for external resources (not a bare id)
-    ref_id: "27369464"                    # platform-specific id, optional
-    url: https://code.example.com/group/repo/codereview/27369464
+    ref_id: "27810001"                    # platform-specific id, optional
+    url: https://code.example.com/group/repo/codereview/27810001
     status: pending                       # see Rule 10 enum table
     last_mentioned_at: 2026-05-13T15:10:00Z   # ISO; omit if uncertain
 blockers:                                 # see Rule 11. omit key if none.
@@ -63,12 +63,12 @@ sealed_segments:                          # see Rule 13. OMIT entirely unless an
     sealed_at: 2026-06-03T02:50:08Z       # ISO; when the segment reached terminal
     artifacts:                            # same shape as top-level artifacts (Rule 10)
       - type: mr
-        ref_id: "27752189"
+        ref_id: "27810002"
         status: merged
     tasks:                                # optional; the done/cancelled tasks belonging to this segment
       - title: 将旧分支蓝色链接样式吸收进 Linkify 组件
         status: done
-        evidence: commit ef2219c，MR 27752189 已合并
+        evidence: commit ef2219c，MR 27810002 已合并
 ---
 
 # 目标
@@ -250,9 +250,9 @@ weight that risks drift.)
     Hard rules for artifacts:
     - **NEVER synthesize a URL.** A `url` field is only valid if the
       exact URL string appears verbatim in `<turns>`. If the user
-      mentioned only a number (e.g. "MR 27499051 已合并") without
+      mentioned only a number (e.g. "MR 27810003 已合并") without
       pasting a link, do NOT construct a URL from the pattern table.
-      Emit the entry with `ref_id: "27499051"` and `type: mr` but
+      Emit the entry with `ref_id: "27810003"` and `type: mr` but
       omit the `url` field entirely. The pattern table above is for
       RECOGNIZING URLs the user pasted, not for building new ones.
     - **But ALWAYS include a verbatim URL when one IS present.** If a
@@ -265,10 +265,10 @@ weight that risks drift.)
     - **Minimum per entry: `type` + `status` + (`url` OR `ref_id`).**
     - **A semantic `title` is REQUIRED for external resources** (`cr`
       `mr` `pr` `issue` `deployment` `doc` `other`). The title is what
-      the user reads in the cockpit — a bare id like "CR 27369464" or
-      "MR 27752189" is useless on its own. Write a short human-readable
+      the user reads in the cockpit — a bare id like "CR 27810001" or
+      "MR 27810002" is useless on its own. Write a short human-readable
       description of *what this resource is* from the conversation
-      context (e.g. `HSF Tracer 链路追踪修复`, not `27369464`). ≤ 60
+      context (e.g. `HSF Tracer 链路追踪修复`, not `27810001`). ≤ 60
       chars, in output_lang. Only if the transcript truly gives no clue
       what it's about may you fall back to id-only. Code-location types
       (`branch` `tag` `worktree`) don't need a title — their name/path
@@ -402,7 +402,7 @@ weight that risks drift.)
     how do I jump back in". Keep them crisp and honest.
     - **`next_step`**: ONE concrete next action for this work — what should
       happen next (≤ 80 chars, imperative). Prefer something actionable, e.g.
-      "跑 daily 验证 tri 路由到 12222" / "等 MR 27752189 评审" / "查旧 7 个 ACL
+      "跑 daily 验证 tri 路由到 12222" / "等 MR 27810002 评审" / "查旧 7 个 ACL
       的持有人数". This is the short structured form of `# 下一步`; keep them
       consistent. Omit the key only when the work is truly finished with
       nothing next.
@@ -415,7 +415,7 @@ weight that risks drift.)
           the AI has done its part and the next move is a manual human step it
           cannot do itself: run a prod/DB-platform SQL, click deploy/发布, merge
           /approve a CR, flip a config switch on a console, etc. e.g. "去数据库
-          平台执行 ALTER 发布 step 3" / "在发布单点确认上线" / "合并 CR 27724957".
+          平台执行 ALTER 发布 step 3" / "在发布单点确认上线" / "合并 CR 27810004".
       The test is **WHO performs the next action**: if only the human can (or
       must decide), emit `awaiting_user` with that specific one-liner. If the AI
       will just do it next turn (run tests, grep code, write a patch), do NOT

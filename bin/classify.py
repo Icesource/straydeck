@@ -308,8 +308,8 @@ def parse_artifacts_from_fm(raw_fm: str) -> list[dict]:
         artifacts:
           - type: mr
             title: Kryo ClassLoader-aware
-            ref_id: "27471050"
-            url: https://code.example.com/.../27471050
+            ref_id: "27810005"
+            url: https://code.example.com/.../27810005
             status: pending
             last_mentioned_at: 2026-05-19T09:21:42Z
 
@@ -377,7 +377,7 @@ def parse_sealed_segments_from_fm(raw_fm: str) -> list[dict]:
             sealed_at: 2026-06-03T02:50:08Z
             artifacts:
               - type: mr
-                ref_id: "27752189"
+                ref_id: "27810002"
                 status: merged
             tasks:
               - title: ...

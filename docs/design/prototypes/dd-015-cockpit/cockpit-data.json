@@ -91,14 +91,14 @@
       "blockers": [
         "待用户确认是否采纳方案 D（自建缓存）"
       ],
-      "progress": "根因已定位：HSFApiConsumerBean 的缓存 key（interface+version+generic）不包含协议维度。Issue #82622043 已提交至 Middleware RPC Aone 项目。已评估四个解决方向，倾向方案 D（ops-portal 自建缓存），等用户确认。",
+      "progress": "根因已定位：HSFApiConsumerBean 的缓存 key（interface+version+generic）不包含协议维度。Issue #82910002 已提交至 Middleware RPC Aone 项目。已评估四个解决方向，倾向方案 D（ops-portal 自建缓存），等用户确认。",
       "summary": "诊断 OpsPortal 在服务测试时，某接口虽配置 Triple 协议但落到 HSF 协议链路的问题。",
       "artifacts": [
         {
           "type": "issue",
-          "ref_id": "82622043",
+          "ref_id": "82910002",
           "title": "HSF ConsumerBean 缓存复用维度未包含协议，导致 OpsPortal 跨协议服务测试结果错乱",
-          "url": "https://project.example.com/v2/project/1000001/bug/82622043",
+          "url": "https://project.example.com/v2/project/1000001/bug/82910002",
           "status": "open"
         }
       ],
@@ -137,21 +137,21 @@
       "idle": "5h12m",
       "idle_secs": 18745,
       "blockers": [],
-      "progress": "已完成 rpc-serializer CR 20401122 的代码评审，e2e-suite MR #27672466 已提交。当前讨论 Record 类型的 e2e 覆盖方案：采用 MRJAR（多版本 JAR）在 serialization/ 模块下，预计追加 ~100 行改动，待用户同意后实施。",
+      "progress": "已完成 rpc-serializer CR 27810008 的代码评审，e2e-suite MR #27810007 已提交。当前讨论 Record 类型的 e2e 覆盖方案：采用 MRJAR（多版本 JAR）在 serialization/ 模块下，预计追加 ~100 行改动，待用户同意后实施。",
       "summary": "为 HSF e2e 集成测试补齐 JDK 高版本新类型的序列化覆盖，跟随 rpc-serializer 4.0.7-bugfix17 的 JDK 21 升级。",
       "artifacts": [
         {
           "type": "mr",
-          "ref_id": "27672466",
+          "ref_id": "27810007",
           "title": "配合 rpc-serializer JDK 高版本序列化 e2e 测试补齐",
-          "url": "https://code.example.com/acme/e2e-suite/codereview/27672466",
+          "url": "https://code.example.com/acme/e2e-suite/codereview/27810007",
           "status": "pending"
         },
         {
           "type": "cr",
-          "ref_id": "20401122",
+          "ref_id": "27810008",
           "title": "rpc-serializer JDK 高版本序列化支持评审",
-          "url": "https://code.example.com/acme/rpc-serializer/codereview/20401122",
+          "url": "https://code.example.com/acme/rpc-serializer/codereview/27810008",
           "status": "pending"
         }
       ],
@@ -303,16 +303,16 @@
       "artifacts": [
         {
           "type": "mr",
-          "ref_id": "27642413",
+          "ref_id": "27810009",
           "title": "doc-generator 近期方向提案（三个方向）",
-          "url": "https://code.example.com/acme/rpc-workspace/codereview/27642413",
+          "url": "https://code.example.com/acme/rpc-workspace/codereview/27810009",
           "status": "unknown"
         },
         {
           "type": "cr",
-          "ref_id": "27385160",
+          "ref_id": "27810010",
           "title": "dev-cli 集成 HSF 服务文档查询功能",
-          "url": "https://code.example.com/acme/dev-cli/codereview/27385160",
+          "url": "https://code.example.com/acme/dev-cli/codereview/27810010",
           "status": "approved"
         }
       ],
@@ -508,11 +508,11 @@
         "default 语义风险"
       ],
       "progress": "评审完成，识别用户配置破坏和 default 语义风险。等待用户决策。",
-      "summary": "完成 MR #27586947 的深度代码评审，识别 2 个值得讨论的风险。",
+      "summary": "完成 MR #27810011 的深度代码评审，识别 2 个值得讨论的风险。",
       "artifacts": [
         {
           "type": "mr",
-          "ref_id": "27586947",
+          "ref_id": "27810011",
           "title": "chore/env-sdk-0.1.1 分支合并",
           "url": null,
           "status": "pending"
@@ -552,13 +552,13 @@
         "等 CR 作者回应 7 大运行时安全风险点"
       ],
       "progress": "已贴 3 条代码审查评论，完成 7 大运行时安全风险深度分析。待确认是否将安全风险作为专项评论贴到 CR。",
-      "summary": "针对 HSF healthcheck 功能的 MR 27619332 执行代码审查与运行时安全评估。",
+      "summary": "针对 HSF healthcheck 功能的 MR 27810012 执行代码审查与运行时安全评估。",
       "artifacts": [
         {
           "type": "mr",
-          "ref_id": "27619332",
+          "ref_id": "27810012",
           "title": "HSF healthcheck 结构化指标发布前安全评审",
-          "url": "https://code.example.com/acme/runtime-sar/codereview/27619332",
+          "url": "https://code.example.com/acme/runtime-sar/codereview/27810012",
           "status": "pending"
         }
       ],
@@ -613,43 +613,43 @@
       "idle_secs": 9877,
       "blockers": [
         "等 rpc-serializer 原作者确认修复 Blocker 问题",
-        "ops-portal CR 34405239 待重新触发构建",
+        "ops-portal CR 34610001 待重新触发构建",
         "e2e-suite 流水线 JDK 11/17/21 矩阵跑测结果待出"
       ],
-      "progress": "确认 HSF JDK21/Hessian 升级为主线，其中 rpc-serializer CR 20401122 包含不可变集合支持。ops-portal CR 34405239 待重新构建，Record e2e 覆盖方案（MRJAR vs 多 source root）已确定为 MRJAR，等用户确认投入开发。",
+      "progress": "确认 HSF JDK21/Hessian 升级为主线，其中 rpc-serializer CR 27810008 包含不可变集合支持。ops-portal CR 34610001 待重新构建，Record e2e 覆盖方案（MRJAR vs 多 source root）已确定为 MRJAR，等用户确认投入开发。",
       "summary": "梳理 HSF JDK21/Hessian 升级近期进展，协调多个关联 CR/MR 的审批与构建状态。",
       "artifacts": [
         {
           "type": "cr",
-          "ref_id": "20401122",
+          "ref_id": "27810008",
           "title": "HSF Hessian JDK21 升级评审",
           "url": null,
           "status": "pending"
         },
         {
           "type": "mr",
-          "ref_id": "27672466",
+          "ref_id": "27810007",
           "title": "HSF e2e 测试修复",
           "url": null,
           "status": "pending"
         },
         {
           "type": "cr",
-          "ref_id": "34405239",
+          "ref_id": "34610001",
           "title": "ops-portal 发布单",
           "url": null,
           "status": "pending"
         },
         {
           "type": "mr",
-          "ref_id": "27665330",
+          "ref_id": "27810013",
           "title": "ops-portal service_ref 数据清洗",
           "url": null,
           "status": "pending"
         },
         {
           "type": "mr",
-          "ref_id": "27665467",
+          "ref_id": "27810014",
           "title": "doc-generator serviceRef 约定修复",
           "url": null,
           "status": "pending"

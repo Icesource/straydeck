@@ -38,8 +38,8 @@
 A typical 1-hour Claude Code debug session ends with several **key
 artifacts**:
 
-- Opened a CR `https://code.example.com/.../codereview/27369464`
-- Linked issue `#82052410`
+- Opened a CR `https://code.example.com/.../codereview/27810001`
+- Linked issue `#82910001`
 - Pushed branch `bugfix/hsf/trace-gateway-server-ip`
 - Blocked on: CI + 1 reviewer approve + CodeOwner approve
 
@@ -60,9 +60,9 @@ Last week's HSF Trace IP=null session:
 
 | Info | Where it lives | Card shows it today |
 |---|---|---|
-| MR number `27369464` | ~80th AI reply in the session | ❌ |
+| MR number `27810001` | ~80th AI reply in the session | ❌ |
 | Full MR URL | same | ❌ (mentioned once in Layer 1 summary "Artifacts" prose) |
-| Issue `#82052410` | ~85th turn | ❌ |
+| Issue `#82910001` | ~85th turn | ❌ |
 | Branch name | ~75th turn | ❌ |
 | Blocker list (CI/reviewer/CodeOwner) | Layer 1 "Open questions" | ✅ but requires unfolding the summary |
 
@@ -105,7 +105,7 @@ URL, but:
 | # | Category | Source | Example |
 |---|---|---|---|
 | 1 | **🚨 Blockers** | Layer 1 extraction + user toggle | "waiting on CI", "waiting for reviewer" |
-| 2 | **🔗 Artifacts** (links) | URL pattern + AI tagging | CR #27369464, Issue #82052410 |
+| 2 | **🔗 Artifacts** (links) | URL pattern + AI tagging | CR #27810001, Issue #82910001 |
 | 3 | **🎯 Next step** | Layer 1 summary "Next step" | "wait for CI + 1 approve, then merge" |
 | 4 | **🌿 Branch / commit** | URL pattern + extraction | branch name, commit sha, tag |
 | 5 | **📄 In-flight files** | extract.py edited_files | TraceHttpHook.java |
@@ -138,16 +138,16 @@ status_guess: paused
 artifacts:
   - type: cr
     title: "Tracer remoteIp fix"
-    ref_id: "27369464"
-    url: "https://code.example.com/acme/runtime-sar/codereview/27369464"
+    ref_id: "27810001"
+    url: "https://code.example.com/acme/runtime-sar/codereview/27810001"
     status: pending
     inferred: true              # AI guess
     first_mentioned_at: "2026-05-13T10:50:00Z"
     last_mentioned_at: "2026-05-13T11:10:00Z"
   - type: issue
     title: "Trace IP null"
-    ref_id: "82052410"
-    url: "https://devops.example.com/v2/project/.../req/82052410"
+    ref_id: "82910001"
+    url: "https://devops.example.com/v2/project/.../req/82910001"
     status: open
     inferred: true
   - type: branch
@@ -190,8 +190,8 @@ Layer 2 unions all artifacts across the initiative's sessions
     {
       "type": "cr",
       "title": "Tracer remoteIp fix",
-      "ref_id": "27369464",
-      "url": "https://code.example.com/.../27369464",
+      "ref_id": "27810001",
+      "url": "https://code.example.com/.../27810001",
       "status": "pending",
       "inferred": true,
       "user_confirmed": false,
@@ -238,7 +238,7 @@ forced to produce a non-unknown status.
   "artifact_states": [
     {
       "initiative_id": "rpc-tracing-ip-null-issue",
-      "artifact_key": "cr:27369464",
+      "artifact_key": "cr:27810001",
       "status": "merged",
       "dismissed": false,
       "set_at": "2026-05-14T15:00:00Z"
@@ -305,7 +305,7 @@ Layer 1 prompt addendum:
 HTML modal shows action buttons next to each artifact:
 
 ```
-CR #27369464  pending  [view↗]  [✓ mark merged]  [✗ dismiss]
+CR #27810001  pending  [view↗]  [✓ mark merged]  [✗ dismiss]
 ```
 
 Behavior:
@@ -390,9 +390,9 @@ overlay + rounded 600px wide, max-height 80vh, scrollable):
 │    • waiting for CodeOwner approve                       │
 │                                                          │
 │  🔗 Key links                                            │
-│    📋 CR #27369464  pending  [view↗] [✓merged] [✗]     │
+│    📋 CR #27810001  pending  [view↗] [✓merged] [✗]     │
 │       Tracer remoteIp fix                              │
-│    🎫 Issue #82052410  open  [view↗]  [✗]               │
+│    🎫 Issue #82910001  open  [view↗]  [✗]               │
 │       Trace IP null                             │
 │    🌿 bugfix/hsf/trace-gateway-server-ip  pushed         │
 │                                                          │
@@ -460,7 +460,7 @@ In addition to the existing fields, frontmatter MUST include:
     - type: cr | mr | pr | issue | branch | commit | tag |
             deployment | doc | other
       title: <short, ≤60 chars>
-      ref_id: <platform-specific short id, e.g. "27369464">
+      ref_id: <platform-specific short id, e.g. "27810001">
       url: <full URL if known, else omit>
       status: <type-specific enum, see below>
       inferred: true                  # always true from AI
@@ -580,7 +580,7 @@ artifacts array.
   mark buttons yet**
 
 **Ship condition**: clicking Tracer card in browser shows CR
-#27369464 link.
+#27810001 link.
 
 ### Phase 4 — User toggle (artifact_states)
 

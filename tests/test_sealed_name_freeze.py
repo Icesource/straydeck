@@ -18,17 +18,17 @@ sealed_segments:
     sealed_at: 2026-06-06T06:36:32Z
     artifacts:
       - type: cr
-        ref_id: "27665330"
+        ref_id: "27810013"
         status: closed
 """
 
 PRIOR_CARD = {
-    "id": "sealed::tid::cr::27665330",
+    "id": "sealed::tid::cr::27810013",
     "name": "HSF app-doc strip-group 清洗(探索后弃用)",
     "status": "archived", "level": "card", "sealed": True,
     "summary": "原始总结", "progress": "原始总结",
     "tasks": [], "sessions": [], "linked_cwds": [],
-    "artifacts": [{"type": "cr", "ref_id": "27665330"}],
+    "artifacts": [{"type": "cr", "ref_id": "27810013"}],
     "origin_session": "S1", "seg_id": "seg-1",
     "last_activity_at": "2026-06-06T06:36:32Z", "sealed_at": "2026-06-06T06:36:32Z",
 }
