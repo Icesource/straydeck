@@ -1,4 +1,4 @@
-# DD-035: 卡片命名 —— 名字直通 Layer-1 title,装配器不再焊死
+# DD-036: 卡片命名 —— 名字直通 Layer-1 title,装配器不再焊死
 
 **Status**: Implemented 2026-06-12(tests/test_card_naming.py + 全套回归)
 **Author**: Claude (with user, grill 定稿)

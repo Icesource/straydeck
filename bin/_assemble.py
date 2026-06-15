@@ -97,7 +97,7 @@ def assign_level(init: dict) -> str:
 
 def card_name(prior_init: dict | None, fm: dict, body: str,
               created_ent: dict | None, ws_name: str) -> str:
-    """DD-035: the card name IS the Layer-1 `title:` — pass-through, main and
+    """DD-036: the card name IS the Layer-1 `title:` — pass-through, main and
     sub cards alike. Stability lives where the semantics live: Rule 15 feeds
     the current name back into Layer 1 (<prior_title>, copy byte-for-byte
     unless the mission genuinely pivoted), so the assembler must not re-freeze

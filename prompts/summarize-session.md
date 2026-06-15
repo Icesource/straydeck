@@ -426,7 +426,7 @@ weight that risks drift.)
     链路追踪修复" / "cockpit 资源面板重构". Bad: "用户正在修复一个 bug" /
     "继续开发" / a full sentence.
 
-    **Name the MISSION, not a phase (DD-035).** The title is what this
+    **Name the MISSION, not a phase (DD-036).** The title is what this
     session is FOR — its deliverable — not whatever the visible turns
     happen to be doing. Bad: "HSF 工作区概览" for a session whose
     mission is filing an ISSUE (exploring the workspace was just a step
@@ -442,6 +442,6 @@ weight that risks drift.)
     re-word, expand, or "improve" it — the card name flickering across
     refreshes is worse than a slightly imperfect name. When you do
     change it, the new title must describe the NEW goal, not append to
-    the old one. (DD-035: the dashboard now follows your `title:`
+    the old one. (DD-036: the dashboard now follows your `title:`
     directly — a needless re-wording here IS the card renaming itself
     in the UI.)

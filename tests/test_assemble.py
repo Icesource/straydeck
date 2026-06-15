@@ -69,7 +69,7 @@ def test_status_mapping():
 
 
 def test_name_precedence():
-    # DD-035: title is the name — pass-through, prior no longer freezes it
+    # DD-036: title is the name — pass-through, prior no longer freezes it
     prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
              "initiatives": [{"id": "old-slug", "name": "老名字",
                               "sessions": ["s1"]}]}]}
