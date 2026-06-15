@@ -361,7 +361,6 @@
   .tside-item .ts-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
   .tside-item .ts-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tside-item .ts-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--ink-faint);opacity:.78}
-  .ts-pin{margin-left:5px;font-size:9.5px;opacity:.85;vertical-align:1px}
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
@@ -696,7 +695,7 @@
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null,
-        subtitle:init.subtitle||null, anchor_pinned:!!init.anchor_pinned,   // DD-037
+        subtitle:init.subtitle||null,   // DD-037
         progress:init.progress, summary:init.summary });
     }}
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
@@ -712,7 +711,7 @@
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
-        subtitle:init.subtitle||null, anchor_pinned:!!init.anchor_pinned,   // DD-037
+        subtitle:init.subtitle||null,   // DD-037
         next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
     rows.sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
     const top=groupSubcards(rows);   // DD-025: nest sub-cards under their parent
@@ -765,12 +764,12 @@
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.anchor_pinned,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),
     // DD-025: include sub-cards' state too, else a child's band change alone (its own
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
-    // DD-037: include subtitle/anchor_pinned so the two-line sidebar + 📌 update live.
-    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,c.anchor_pinned,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+    // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
+    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
@@ -983,36 +982,34 @@
     const sid0=esc(r.session||'');
     // main's layout (terminal button doubles as sealed-card resume); the
     // DD-016 "合并到…" button stays retired per DD-033 (card = session).
-    // DD-037: pin the anchor (card name) so AI never renames it. Sealed cards
-    // are frozen historical records — no pin needed.
-    const pinBtn=r.sealed?'':`<button class="btn" title="${r.anchor_pinned?'锚点已钉住 · 点击改名或解钉':'钉住这张卡的名字(锚点),AI 不再改它 —— 副标题仍随当前焦点走'}" onclick="pinAnchorDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}',${r.anchor_pinned?1:0})">📌 ${r.anchor_pinned?'已钉 · 改/解':'钉住锚点'}</button>`;
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button>${pinBtn}<span class="acts-sp"></span><button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
+    // DD-037: 主标题在最初对话就自动冻结;若不对,「↻ 刷新主标题」让 AI 预填
+    // 一个建议、用户可手改。Sealed 卡是封存历史记录,不提供。
+    const titleBtn=r.sealed?'':`<button class="btn" title="主标题在最初就自动定好并冻结了。点这里换一个 —— AI 会预填一个建议,直接用或改都行(副标题仍随当前焦点自动走)" onclick="refreshTitleDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}','${esc((r.subtitle||'').replace(/'/g,'’'))}')">↻ 刷新主标题</button>`;
+    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button>${titleBtn}<span class="acts-sp"></span><button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
     return `<div class="detail">${h}</div>`;}
-  // DD-037: pin/unpin a card's anchor. A small dialog prefilled with the
-  // current name; 钉住 → POST /api/pin-anchor, 解钉 → POST /api/unpin-anchor.
-  function pinAnchorDialog(e,id,curName,isPinned){ if(e)e.stopPropagation();
+  // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
+  // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
+  function refreshTitleDialog(e,id,curName,aiSuggest){ if(e)e.stopPropagation();
     if(!id){toast('没有卡片 id');return;}
-    if(document.getElementById('pinDlg'))return;
-    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='pinDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>📌 钉住锚点</h3>`+
-      `<div class="nssub">锚点 = 这张卡的固定名字(记忆点)。钉住后 AI 永不改它;下面的<b>副标题</b>仍会随当前焦点自动更新。</div>`+
-      `<label>锚点名字</label><input type="text" id="pinName" spellcheck="false" value="${esc(curName||'')}">`+
-      `<div class="nsacts">`+(isPinned?`<button class="btn danger" id="pinOff">解钉</button>`:'')+
-      `<span style="flex:1"></span><button class="btn" id="pinCancel">取消</button><button class="btn primary" id="pinGo">钉住 ▸</button></div></div>`;
+    if(document.getElementById('rtDlg'))return;
+    const suggest=(aiSuggest||'').trim()||curName||'';
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>↻ 刷新主标题</h3>`+
+      `<div class="nssub"><b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。</div>`+
+      `<label>主标题</label><input type="text" id="rtName" spellcheck="false" value="${esc(suggest)}">`+
+      `<div style="margin-top:7px;font-size:11px;color:var(--ink-faint)">留空 = 恢复 AI 自动命名</div>`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtCancel">取消</button><button class="btn primary" id="rtGo">用这个名字 ▸</button></div></div>`;
     document.body.appendChild(dlg);
-    const inp=dlg.querySelector('#pinName'); inp.focus(); inp.select();
+    const inp=dlg.querySelector('#rtName'); inp.focus(); inp.select();
     const close=()=>dlg.remove();
     dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
-    dlg.querySelector('#pinCancel').addEventListener('click',close);
-    const post=async(path,body,okMsg)=>{ close(); toast('处理中…');
-      try{ const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    dlg.querySelector('#rtCancel').addEventListener('click',close);
+    const go=async()=>{ const v=inp.value.trim(); close(); toast('处理中…');
+      try{ const r=await fetch(ORIGIN+'/api/set-anchor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,anchor:v})});
         const j=await r.json().catch(()=>({}));
-        if(r.ok&&j.ok){ toast(okMsg); loadData(); } else toast(j.error||'操作失败');
+        if(r.ok&&j.ok){ toast(v?('✓ 主标题已改为「'+v+'」'):'✓ 已恢复 AI 自动命名'); loadData(); } else toast(j.error||'操作失败');
       }catch(_){ toast('操作失败'); } };
-    const go=()=>{ const v=inp.value.trim(); if(!v){toast('名字不能为空');return;}
-      post('/api/pin-anchor',{id,anchor:v},'✓ 已钉住锚点「'+v+'」'); };
-    dlg.querySelector('#pinGo').addEventListener('click',go);
-    if(isPinned)dlg.querySelector('#pinOff').addEventListener('click',()=>post('/api/unpin-anchor',{id},'✓ 已解钉,锚点回到 AI 自动命名'));
+    dlg.querySelector('#rtGo').addEventListener('click',go);
     inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter')go(); if(ev.key==='Escape')close(); });
   }
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
@@ -1486,11 +1483,10 @@
           mrg = (_ms && !(_ms.ahead>0)) ? ''
               : `<span class="ts-merge" title="合并这张子卡回主干(自动落地)" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">合并</span>`; }
       }
-      // DD-037: two lines — anchor (name, 稳定) over subtitle (live title, 当前焦点).
+      // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).
       const subt=(r.subtitle||'').trim();
-      const pin=r.anchor_pinned?'<span class="ts-pin" title="锚点已钉住,AI 不再改名">📌</span>':'';
       const nm=esc(r.name||s.slice(0,8));
-      const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}${pin}</span>`+
+      const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}</span>`+
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
       return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
@@ -1508,8 +1504,7 @@
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
-    const rootPin=fam.root.anchor_pinned?'<span class="ts-pin" title="锚点已钉住,AI 不再改名">📌</span>':'';
-    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}${rootPin}</span>`+
+    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button>`;
     html+=`<div class="tside-sub-h">二级 · 子卡 ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);

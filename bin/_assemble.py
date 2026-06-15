@@ -99,14 +99,15 @@ def assign_level(init: dict) -> str:
 def compute_auto_anchor(prior_init: dict | None, fm: dict, body: str,
                         created_ent: dict | None,
                         ws_name: str) -> tuple[str, bool]:
-    """DD-037: the AI-chosen ANCHOR (stable memory point), independent of any
-    user pin. Frozen the moment the card gets its first real Layer-1 title;
-    thereafter carried byte-for-byte. Returns (auto_anchor, frozen).
+    """DD-037: the AI-chosen 主标题 (stable memory point), independent of any
+    user override. Frozen the moment the card gets its first real Layer-1 title
+    (the initial mission); thereafter carried byte-for-byte. Returns
+    (auto_anchor, frozen).
 
     The frozen carry reads the prior card's `anchor_auto` (NOT `name`) so a
-    user pin never pollutes the AI track — unpinning then restores this value.
-    `name` is the migration fallback for pre-DD-037 cards that have no
-    `anchor_auto` yet.
+    user-set 主标题 never pollutes the AI track — clearing the override then
+    restores this value. `name` is the migration fallback for pre-DD-037 cards
+    that have no `anchor_auto` yet.
 
     Ladder:
       prior already frozen → carry `anchor_auto` byte-for-byte (locked)
@@ -243,7 +244,7 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
 def build_card(sid: str, fm: dict, body: str, raw_fm: str,
                prior_init: dict | None, created_ent: dict | None,
                hidden_by_init: dict[str, set[str]], now_iso: str,
-               pinned_anchors: dict[str, str] | None = None) -> dict:
+               anchor_overrides: dict[str, str] | None = None) -> dict:
     """One session → one card. Field sources per DD-033's table."""
     cwd = fm.get("cwd") or ""
     ws_name = c._ws_name_for_cwd(cwd)
@@ -254,16 +255,16 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     if prior_init and prior_init.get("id"):
         hidden |= hidden_by_init.get(prior_init["id"]) or set()
 
-    # DD-037: the AI anchor (auto track) is computed independent of the pin;
-    # a user pin overrides only the displayed `name`, leaving `anchor_auto`
-    # intact so unpin restores it.
+    # DD-037: the 主标题 (anchor). The AI auto-derives + freezes it at the first
+    # real title (the initial mission); thereafter it never auto-renames. A user
+    # who refreshes the title (↻ 刷新主标题) sets an override that wins over the
+    # auto track — `anchor_auto` is kept intact so dropping the override falls
+    # back to the AI value. Override may be keyed by card::<sid> or a prior id.
     anchor_auto, anchor_frozen = compute_auto_anchor(
         prior_init, fm, body, created_ent, ws_name)
-    # pin may be keyed by the canonical card::<sid> or a prior id.
-    pinned = ((pinned_anchors or {}).get(cid) or
-              (pinned_anchors or {}).get((prior_init or {}).get("id")) or "")
-    anchor_pinned = bool(pinned)
-    anchor = pinned[:60] if anchor_pinned else anchor_auto
+    override = ((anchor_overrides or {}).get(cid) or
+                (anchor_overrides or {}).get((prior_init or {}).get("id")) or "")
+    anchor = override[:60] if override else anchor_auto
     init: dict = {
         "id": cid,
         "name": anchor,
@@ -281,8 +282,6 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     }
     if anchor_frozen:
         init["anchor_frozen"] = True
-    if anchor_pinned:
-        init["anchor_pinned"] = True
     # DD-037: subtitle = the live Layer-1 title (the moving "current focus").
     # Only carried when it actually differs from the frozen anchor — early life
     # (title just froze the anchor) shows one line, divergence shows two.
@@ -314,7 +313,7 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
              tomb_sids: dict[str, str], hidden_by_init: dict[str, set[str]],
              now_iso: str, *, hot_hours: int | None = None,
              min_turns: int | None = None,
-             pinned_anchors: dict[str, str] | None = None) -> dict:
+             anchor_overrides: dict[str, str] | None = None) -> dict:
     """Assemble the full mindmap. Pure: every input is an argument.
 
     all_summaries: [(sid, fm, body, raw_fm)] — classify.collect_summaries()
@@ -365,7 +364,7 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
             except (TypeError, ValueError):
                 pass
         card = build_card(sid, fm, body, raw_fm, prior_init, created_ent,
-                          hidden_by_init, now_iso, pinned_anchors)
+                          hidden_by_init, now_iso, anchor_overrides)
         if card["id"] in dead_ids or (prior_init or {}).get("id") in dead_ids:
             continue
         cards.append(card)
@@ -465,7 +464,7 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     new_mm = assemble(all_summaries, prior, c.load_created_cards_map(),
                       deleted_ids, archived_ids, tomb_sids,
                       c.load_hidden_artifacts(), c.now_utc_iso(),
-                      pinned_anchors=c.load_pinned_anchors())
+                      anchor_overrides=c.load_anchor_overrides())
 
     n_cards = sum(len(w["initiatives"]) for w in new_mm["workspaces"])
     print(f"[assemble] {len(all_summaries)} summaries → {n_cards} cards in "

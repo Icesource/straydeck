@@ -868,12 +868,12 @@ def apply_user_overrides_inplace(mindmap: dict, *, consume: bool = True) -> int:
             # filtering on every classify run.
             try:
                 persistent = overrides.get("hidden_artifacts") or []
-                pins = overrides.get("pinned_anchors") or []
+                anchors = overrides.get("anchor_overrides") or []
                 OVERRIDES_FILE.write_text(
                     json.dumps({"version": 1, "task_toggles": [],
                                 "deleted_tasks": [],
                                 "hidden_artifacts": persistent,
-                                "pinned_anchors": pins,
+                                "anchor_overrides": anchors,
                                 "consumed_at": now_utc_iso()},
                                indent=2, ensure_ascii=False),
                     encoding="utf-8")
@@ -910,16 +910,16 @@ def _neg_iso(s: str | None) -> str:
     return "".join(chr(0x10FFFF - ord(c)) for c in s)
 
 
-def load_pinned_anchors() -> dict[str, str]:
-    """DD-037: {init_id: anchor_text} from user_overrides.json. A user-pinned
-    anchor locks the card name — the assembler honors it and AI never moves it.
-    Stable suppression list (carried forward like hidden_artifacts, never
-    consumed)."""
+def load_anchor_overrides() -> dict[str, str]:
+    """DD-037: {init_id: 主标题} from user_overrides.json — a user who refreshed
+    a card's 主标题 (↻ 刷新主标题) sets this; the assembler honors it over the
+    AI auto-derived anchor. Stable list (carried forward like hidden_artifacts,
+    never consumed)."""
     overrides = load_overrides()
     out: dict[str, str] = {}
     if not overrides:
         return out
-    for entry in (overrides.get("pinned_anchors") or []):
+    for entry in (overrides.get("anchor_overrides") or []):
         iid = entry.get("id")
         anchor = (entry.get("anchor") or "").strip()
         if iid and anchor:

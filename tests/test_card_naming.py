@@ -29,10 +29,10 @@ def mk_summary(sid, *, la=HOT_LA, cwd="/repo/myproj", title="", goal="做点什�
     return (sid, fm, body, f"session_id: {sid}\n")
 
 
-def run(summaries, prior=None, created=None, pinned=None):
+def run(summaries, prior=None, created=None, overrides=None):
     return _assemble.assemble(summaries, prior, created or {}, [], set(),
                               {}, {}, NOW, hot_hours=48, min_turns=2,
-                              pinned_anchors=pinned or {})
+                              anchor_overrides=overrides or {})
 
 
 def cards_of(mm):
@@ -74,30 +74,28 @@ def test_frozen_anchor_locks_subtitle_follows():
     assert card["anchor_frozen"] is True
 
 
-def test_pin_overrides_anchor():
-    """用户 pin → name = pin 文本,标 anchor_pinned,无视当前 title。"""
-    prior = prior_with("s1", "旧锚点", frozen=True)
-    pins = {"card::s1": "claude-stray 驾驶舱"}
-    mm = run([mk_summary("s1", title="正在重构装配器")], prior=prior, pinned=pins)
+def test_anchor_override_wins():
+    """用户刷新主标题 → name = 用户值,无视当前 title;副标题仍随 live title。"""
+    prior = prior_with("s1", "旧主标题", frozen=True)
+    overrides = {"card::s1": "claude-stray 驾驶舱"}
+    mm = run([mk_summary("s1", title="正在重构装配器")], prior=prior, overrides=overrides)
     card = cards_of(mm)[0]
     assert card["name"] == "claude-stray 驾驶舱"
-    assert card["anchor_pinned"] is True
     assert card["subtitle"] == "正在重构装配器"
 
 
-def test_unpin_restores_auto_anchor():
-    """解钉:name 回到 AI 自动冻结的 anchor_auto,而非停在 pin 文本。"""
+def test_cleared_override_restores_auto_anchor():
+    """清空主标题(去掉 override)→ name 回到 AI 自动冻结的 anchor_auto。"""
     prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
              "initiatives": [{
                  "id": "card::s1", "name": "claude-stray 驾驶舱",
                  "anchor_auto": "AI 自动名", "anchor_frozen": True,
-                 "anchor_pinned": True, "status": "active", "level": "card",
+                 "status": "active", "level": "card",
                  "summary": "", "progress": "", "tasks": [], "sessions": ["s1"],
                  "linked_cwds": ["/repo/myproj"], "last_activity_at": HOT_LA}]}]}
-    mm = run([mk_summary("s1", title="当前焦点")], prior=prior, pinned={})
+    mm = run([mk_summary("s1", title="当前焦点")], prior=prior, overrides={})
     card = cards_of(mm)[0]
     assert card["name"] == "AI 自动名"          # 回到 AI 冻结锚点
-    assert card.get("anchor_pinned") is None    # 不再 pinned
     assert card["subtitle"] == "当前焦点"
 
 
