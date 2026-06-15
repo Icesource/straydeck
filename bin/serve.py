@@ -517,6 +517,10 @@ try:
 except Exception:
     _resources = None
 try:
+    import _status_refresh  # DD-035 S2: live status via a1/gh provider adapters
+except Exception:
+    _status_refresh = None
+try:
     import _created  # DD-030: unified created-cards registry (取代 pending+subcards)
 except Exception:
     _created = None
@@ -619,6 +623,107 @@ def _attach_resource_identity(mindmap: dict) -> int:
         for init in w.get("initiatives", []) or []:
             n += _resources.canonicalize_all(init.get("artifacts") or [])
     return n
+
+
+# --------------------------------------------------------------------------- #
+# DD-035 S2 — live status refresh (a1/gh provider adapters)
+# --------------------------------------------------------------------------- #
+
+RESOURCE_STATUS_JSON = CACHE_DIR / "resource-status.json"
+_RES_SWEEP_LAST = [0.0]            # monotonic time of the last background sweep
+_RES_SWEEP_MIN_INTERVAL = 90.0    # throttle: at most one lazy sweep per 90s
+_RES_SWEEP_RUNNING = threading.Lock()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _load_resource_status() -> dict:
+    try:
+        d = json.loads(RESOURCE_STATUS_JSON.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_resource_status(sidecar: dict) -> None:
+    try:
+        tmp = RESOURCE_STATUS_JSON.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(sidecar, ensure_ascii=False, indent=1))
+        os.replace(tmp, RESOURCE_STATUS_JSON)
+    except Exception:
+        pass
+
+
+def _run_status_cli(argv: list) -> str:
+    """Run an a1/gh status query. Raises on non-zero so run_sweep records the
+    error (404/auth/timeout) and backs off — never crashes the sweep."""
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "nonzero exit").strip()[:200])
+    return p.stdout
+
+
+def _resource_status_sweep(mindmap: dict, budget: int = 12,
+                           force_artifacts: list = None) -> list:
+    """One refresh pass. Holds the sidecar lock for the whole read-run-write so
+    the manual button and the lazy background sweep can't clobber each other."""
+    if _status_refresh is None:
+        return []
+    now_ts = time.time()
+    providers = _status_refresh.default_providers()
+    which = lambda cli: shutil.which(cli) is not None
+    with _cache_lock("resource-status"):
+        sidecar = _load_resource_status()
+        if force_artifacts is not None:
+            # manual ⟳: ignore TTL (user asked now), still skip settled resources.
+            due = [a for a in force_artifacts
+                   if a.get("identity") and
+                   _status_refresh.effective_status(a, sidecar)
+                   not in _status_refresh.REFRESH_TERMINAL]
+        else:
+            due = [a for _, a in _status_refresh.collect_due(mindmap, sidecar, now_ts)]
+        events = _status_refresh.run_sweep(
+            due, providers, run=_run_status_cli, now_iso=_now_iso(),
+            sidecar=sidecar, which=which, budget=budget)
+        _save_resource_status(sidecar)
+    return events
+
+
+def _attach_resource_status(mindmap: dict) -> int:
+    """DD-035 S2 render overlay: stamp each artifact with its live (sidecar)
+    status, beating the stale session-text value. Pure read — no CLI here."""
+    if _status_refresh is None or not mindmap:
+        return 0
+    return _status_refresh.apply_status(mindmap, _load_resource_status())
+
+
+def _maybe_bg_resource_sweep(mindmap: dict) -> None:
+    """Kick a throttled background refresh when someone's looking at the
+    dashboard AND something non-terminal is past its TTL. Never blocks the
+    request; the freshened status shows up on the next /api/data poll."""
+    if _status_refresh is None or not mindmap:
+        return
+    now = time.time()
+    if now - _RES_SWEEP_LAST[0] < _RES_SWEEP_MIN_INTERVAL:
+        return
+    if not _RES_SWEEP_RUNNING.acquire(blocking=False):
+        return
+    try:
+        sidecar = _load_resource_status()
+        if not _status_refresh.collect_due(mindmap, sidecar, now):
+            return                                 # nothing due → don't spawn
+        _RES_SWEEP_LAST[0] = now
+    finally:
+        _RES_SWEEP_RUNNING.release()
+
+    def _worker():
+        try:
+            _resource_status_sweep(mindmap)
+        except Exception:
+            pass
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def _attach_code_location(mindmap: dict) -> int:
@@ -1425,6 +1530,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
+            _attach_resource_status(data.get("mindmap"))   # DD-035 S2: live status overlay
+            _maybe_bg_resource_sweep(data.get("mindmap"))  # DD-035 S2: throttled live refresh
         except Exception:
             pass
         # DD-027: merge in placeholder cards for work created since the last
@@ -1590,6 +1697,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/terminal-close": "_handle_terminal_close",
         "/api/send": "_handle_send",
         "/api/suggest": "_handle_suggest",
+        "/api/resource-refresh": "_handle_resource_refresh",
     }
 
     def do_POST(self):
@@ -1605,6 +1713,42 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if handler:
             return getattr(self, handler)(body)
         self._reply(404, {"error": "not found", "path": path})
+
+    def _handle_resource_refresh(self, body: dict):
+        """DD-035 S2: 手动『⟳ 实查』one card's external resources now (bypasses the
+        TTL; still skips settled ones). Returns the transition events so the
+        cockpit can flag what changed; the new statuses land on the next
+        /api/data via the sidecar overlay."""
+        if _status_refresh is None:
+            return self._reply(200, {"ok": False,
+                "reason": "状态实查不可用(缺 _status_refresh 模块)"})
+        iid = (body.get("id") or body.get("card_id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            d = json.loads(DASHBOARD_JSON.read_text())
+        except Exception:
+            return self._reply(500, {"error": "no dashboard"})
+        # rebuild identities the same way /api/data does, so the card's artifacts
+        # carry `identity` + `res_ctx` before we dispatch providers.
+        try:
+            _attach_resource_urls(d)
+            _attach_resource_identity(d)
+        except Exception:
+            pass
+        card = None
+        for ws in d.get("workspaces", []) or []:
+            for i in (ws.get("initiatives") or []):
+                if i.get("id") == iid:
+                    card = i
+                    break
+            if card:
+                break
+        if card is None:
+            return self._reply(404, {"error": "card not found", "id": iid})
+        events = _resource_status_sweep(d, budget=24,
+                                        force_artifacts=card.get("artifacts") or [])
+        return self._reply(200, {"ok": True, "events": events, "n": len(events)})
 
     def _handle_send(self, body: dict):
         """Inject a message into a session's LIVE tmux holder (the webterminal

@@ -1,0 +1,231 @@
+"""DD-035 S2 test: live status refresh engine + providers (pure, injected run).
+Run: python3 tests/test_status_refresh.py
+JSON shapes below are the REAL a1 / gh outputs captured 2026-06-12.
+"""
+import json
+import os
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "bin"))
+import _status_refresh as S  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
+NOW = "2026-06-12T00:00:00Z"
+
+
+def iso_at(ts: float) -> str:
+    """epoch seconds → the Z-suffixed ISO that _parse_iso round-trips."""
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+# --- real platform JSON shapes ----------------------------------------------
+MR_JSON = json.dumps({"mergeRequest": {
+    "id": 27800001, "state": "merged", "title": "feat: FQCN 查询",
+    "detailUrl": "https://code.example.com/group/repo/codereview/27800001"}})
+CR_JSON = json.dumps({"crId": 34600001, "status": "CLOSED", "creator": "x"})
+WORKITEM_JSON = json.dumps({"id": "83100001", "title": "预发域名绑定",
+    "url": "https://project.example.com/v2/project/1/task/83100001",
+    "fields": [{"identifier": "workitemType", "value": "任务"},
+               {"identifier": "status", "value": "待处理"}]})
+GH_PR_JSON = json.dumps({"state": "OPEN", "title": "fix x",
+    "url": "https://github.com/o/r/pull/42"})
+
+
+def _art(identity, type_, status="pending", ctx=None, **kw):
+    a = {"identity": identity, "type": type_, "status": status}
+    if ctx:
+        a["res_ctx"] = ctx
+    a.update(kw)
+    return a
+
+
+# --- normalization ----------------------------------------------------------
+
+def test_normalizers():
+    assert S._norm_mr("merged") == "merged"
+    assert S._norm_mr("opened") == "pending"
+    assert S._norm_mr("closed") == "closed"
+    assert S._norm_change("CLOSED") == "closed"
+    assert S._norm_change("DEV") == "pending"
+    assert S._norm_change("PUBLISHED") == "merged"
+    assert S._norm_workitem("待处理") == "open"
+    assert S._norm_workitem("已完成") == "closed"
+    assert S._norm_workitem("不修复") == "wontfix"
+    assert S._norm_gh_pr("MERGED") == "merged" and S._norm_gh_pr("OPEN") == "pending"
+    assert S._norm_gh_issue("CLOSED") == "closed" and S._norm_gh_issue("OPEN") == "open"
+
+
+# --- AoneProvider -----------------------------------------------------------
+
+def test_aone_plan_codereview_needs_repo():
+    p = S.AoneProvider()
+    a = _art("codereview:27800001", "mr", ctx={"repo": "group/repo"})
+    assert p.match(a)
+    assert p.plan(a) == ["a1", "repo", "mr", "view", "27800001",
+                         "--repo", "group/repo", "-f", "json"]
+    # no repo ctx → can't build the MR view → None (degrade, don't guess)
+    assert p.plan(_art("codereview:27800001", "mr")) is None
+
+
+def test_aone_plan_change_and_workitem():
+    p = S.AoneProvider()
+    assert p.plan(_art("change:34600001", "cr")) == \
+        ["a1", "app", "cr", "get", "34600001", "--format", "json"]
+    assert p.plan(_art("workitem:83100001", "issue")) == \
+        ["a1", "project", "workitem", "get", "83100001", "--format", "json"]
+    # publish/deploy not handled by Aone provider in v1
+    assert p.match(_art("publish:12345:1", "deployment")) is False
+
+
+def test_aone_parse_real_shapes():
+    p = S.AoneProvider()
+    r = p.parse(_art("codereview:27800001", "mr"), MR_JSON)
+    assert r["status"] == "merged" and r["title"] == "feat: FQCN 查询"
+    assert r["url"].endswith("/codereview/27800001")
+    r = p.parse(_art("change:34600001", "cr"), CR_JSON)
+    assert r["status"] == "closed" and r["raw"] == "CLOSED"
+    r = p.parse(_art("workitem:83100001", "issue"), WORKITEM_JSON)
+    assert r["status"] == "open" and r["raw"] == "待处理"
+    assert r["url"].endswith("/task/83100001")
+
+
+# --- GithubProvider ---------------------------------------------------------
+
+def test_github_provider():
+    p = S.GithubProvider()
+    a = _art("gh-pr:42", "pr", ctx={"repo": "o/r"})
+    assert p.match(a)
+    assert p.plan(a) == ["gh", "pr", "view", "42", "--repo", "o/r",
+                         "--json", "state,url,title"]
+    r = p.parse(a, GH_PR_JSON)
+    assert r["status"] == "pending" and r["url"].endswith("/pull/42")
+    assert p.plan(_art("gh-pr:42", "pr")) is None        # needs repo
+
+
+# --- due logic --------------------------------------------------------------
+
+def test_artifact_due_terminal_and_ttl():
+    now = 1_000_000.0
+    # terminal effective status → never query
+    assert S.artifact_due(_art("change:1", "cr", status="closed"), {}, now) is False
+    # non-terminal, never fetched → due
+    assert S.artifact_due(_art("change:2", "cr"), {}, now) is True
+    # no identity → can't dispatch → not due
+    assert S.artifact_due({"type": "cr", "ref_id": "9"}, {}, now) is False
+    # fetched recently (within ttl) → not due
+    sc = {"change:3": {"status": "pending", "fetched_at": iso_at(now)}}
+    assert S.artifact_due(_art("change:3", "cr"), sc, now + 60, ttl_sec=1800) is False
+    assert S.artifact_due(_art("change:3", "cr"), sc, now + 3600, ttl_sec=1800) is True
+
+
+def test_artifact_due_error_backoff():
+    now = 1_000_000.0
+    sc = {"change:4": {"status": None, "error": "404", "fetched_at": iso_at(now)}}
+    # within backoff → not due; past backoff → due
+    assert S.artifact_due(_art("change:4", "cr"), sc, now + 3600, error_backoff_sec=86400) is False
+    assert S.artifact_due(_art("change:4", "cr"), sc, now + 90000, error_backoff_sec=86400) is True
+
+
+def test_effective_status_live_wins():
+    a = _art("change:5", "cr", status="pending")
+    assert S.effective_status(a, {}) == "pending"
+    assert S.effective_status(a, {"change:5": {"status": "closed"}}) == "closed"
+    # an errored sidecar entry falls back to the artifact's own status
+    assert S.effective_status(a, {"change:5": {"status": None, "error": "auth"}}) == "pending"
+
+
+# --- sweep ------------------------------------------------------------------
+
+def test_run_sweep_records_and_emits_transition():
+    arts = [_art("codereview:1", "mr", ctx={"repo": "g/r"}, title="MR one")]
+    sidecar = {"codereview:1": {"status": "pending", "fetched_at": "2026-06-01T00:00:00Z"}}
+    events = S.run_sweep(arts, S.default_providers(),
+                         run=lambda argv: MR_JSON, now_iso=NOW, sidecar=sidecar)
+    assert sidecar["codereview:1"]["status"] == "merged"
+    assert sidecar["codereview:1"]["provider"] == "aone"
+    assert len(events) == 1 and events[0]["prev"] == "pending" and events[0]["status"] == "merged"
+
+
+def test_run_sweep_no_transition_when_unchanged():
+    arts = [_art("change:1", "cr")]
+    sidecar = {"change:1": {"status": "closed"}}   # but it's terminal so won't even run...
+    # use a fresh non-terminal prior to force a run that lands on same value
+    sidecar = {"change:1": {"status": "pending"}}
+    events = S.run_sweep(arts, S.default_providers(),
+                         run=lambda argv: json.dumps({"status": "DEV"}),
+                         now_iso=NOW, sidecar=sidecar)
+    assert sidecar["change:1"]["status"] == "pending"
+    assert events == []        # pending → pending is not a transition
+
+
+def test_run_sweep_error_recorded_not_raised():
+    def boom(argv):
+        raise RuntimeError("a1-server error 404 Not Found")
+    arts = [_art("change:1", "cr")]
+    sidecar = {}
+    events = S.run_sweep(arts, S.default_providers(), run=boom, now_iso=NOW, sidecar=sidecar)
+    assert events == []
+    assert sidecar["change:1"]["error"] == "404"
+    assert sidecar["change:1"]["fetched_at"] == NOW
+
+
+def test_run_sweep_budget_and_which_gating():
+    arts = [_art(f"change:{i}", "cr") for i in range(5)]
+    sidecar = {}
+    calls = []
+    def run(argv):
+        calls.append(argv); return json.dumps({"status": "DEV"})
+    S.run_sweep(arts, S.default_providers(), run=run, now_iso=NOW,
+                sidecar=sidecar, budget=2)
+    assert len(calls) == 2               # budget cap respected
+    # gh disabled → gh resources are skipped entirely
+    calls.clear()
+    gh_arts = [_art("gh-pr:1", "pr", ctx={"repo": "o/r"})]
+    S.run_sweep(gh_arts, S.default_providers(), run=run, now_iso=NOW,
+                sidecar={}, which=lambda cli: cli != "gh")
+    assert calls == []
+
+
+def test_collect_due_skips_dead_cards():
+    now = 2_000_000_000.0
+    fresh = iso_at(now - 3600)          # an hour ago
+    old = iso_at(now - 40 * 86400)      # 40 days ago
+    mm = {"workspaces": [{"initiatives": [
+        {"last_activity_at": fresh, "artifacts": [_art("change:1", "cr")]},
+        {"last_activity_at": old, "artifacts": [_art("change:2", "cr")]},
+    ]}]}
+    due = S.collect_due(mm, {}, now, active_days=7)
+    idents = [a.get("identity") for _, a in due]
+    assert idents == ["change:1"]    # the ancient card's resource is skipped
+
+
+def test_apply_status_overlay():
+    mm = {"workspaces": [{"initiatives": [{"artifacts": [
+        _art("codereview:1", "mr", status="pending", title="keep me"),
+        _art("change:2", "cr", status="pending"),
+    ]}]}]}
+    sidecar = {
+        "codereview:1": {"status": "merged", "provider": "aone",
+                         "fetched_at": NOW, "prev_status": "pending",
+                         "title": "ignored because artifact has one"},
+        "change:2": {"status": None, "error": "auth"},
+    }
+    n = S.apply_status(mm, sidecar)
+    arts = mm["workspaces"][0]["initiatives"][0]["artifacts"]
+    assert n == 1
+    assert arts[0]["status"] == "merged" and arts[0]["status_source"] == "aone"
+    assert arts[0]["status_prev"] == "pending" and arts[0]["title"] == "keep me"
+    assert arts[1]["status"] == "pending" and arts[1]["status_source"] == "session"
+    assert arts[1]["status_error"] == "auth"
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    failed = 0
+    for fn in fns:
+        try:
+            fn(); print(f"  ok   {fn.__name__}")
+        except Exception as e:
+            failed += 1; print(f"  FAIL {fn.__name__}: {e}")
+    print(f"\n{len(fns) - failed}/{len(fns)} passed")
+    sys.exit(1 if failed else 0)
