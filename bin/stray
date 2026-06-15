@@ -126,7 +126,7 @@ while [ $# -gt 0 ]; do
     --tree)       DO_TREE=1; shift ;;
     --serve|-s)   DO_SERVE=1; shift ;;
     --no-open)    NO_OPEN=1; shift ;;
-    --lan)        LAN=1; shift ;;  # DD-039: bind LAN iface + token (phone access)
+    --lan)        LAN=1; shift ;;  # DD-040: bind LAN iface + token (phone access)
     --diagnose|--diag)
       DO_DIAGNOSE=1
       shift

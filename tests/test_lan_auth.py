@@ -1,4 +1,4 @@
-"""DD-039: LAN bind + token auth for multi-device access.
+"""DD-040: LAN bind + token auth for multi-device access.
 Run: python3 tests/test_lan_auth.py   (or via bin/test / pytest)
 
 Locks in the security-critical invariant: loopback is always trusted; any
