@@ -111,6 +111,7 @@ DO_WELLNESS=0
 DO_CHECK_UPDATES=0
 DO_UPDATE=0
 NO_OPEN=0
+LAN=0
 DIAG_ARG=""
 COST_ARG=""
 PAUSE_REASON=""
@@ -125,6 +126,7 @@ while [ $# -gt 0 ]; do
     --tree)       DO_TREE=1; shift ;;
     --serve|-s)   DO_SERVE=1; shift ;;
     --no-open)    NO_OPEN=1; shift ;;
+    --lan)        LAN=1; shift ;;  # DD-038: bind LAN iface + token (phone access)
     --diagnose|--diag)
       DO_DIAGNOSE=1
       shift
@@ -187,6 +189,10 @@ Without flags: render the cached stray to stdout as an ANSI tree.
                       the cockpit is live and needs the local server).
   --tree              Open the markmap tree view (cache/mindmap-tree.html).
   --no-open           With --serve: don't auto-open the browser.
+  --lan               With --serve: also listen on this machine's LAN IP so a
+                      phone/iPad on the SAME wifi can open /m (token-gated).
+                      Loopback stays open & token-free. Never tunnels — same-LAN
+                      only (safe for a company-managed mac). See docs/MULTI-DEVICE.md.
   --diagnose [SID]    Show why a session may not appear in the dashboard.
                       Without SID, picks the most recently active session.
   --cost [PERIOD]     Show AI call counts and costs.
@@ -300,11 +306,10 @@ if [ "$DO_UPDATE" -eq 1 ]; then
 fi
 
 if [ "$DO_SERVE" -eq 1 ]; then
-  if [ "$NO_OPEN" -eq 1 ]; then
-    exec python3 "$REPO_ROOT/bin/serve.py" --no-open
-  else
-    exec python3 "$REPO_ROOT/bin/serve.py"
-  fi
+  SERVE_ARGS=""
+  [ "$NO_OPEN" -eq 1 ] && SERVE_ARGS="$SERVE_ARGS --no-open"
+  [ "$LAN" -eq 1 ] && SERVE_ARGS="$SERVE_ARGS --lan"
+  exec python3 "$REPO_ROOT/bin/serve.py" $SERVE_ARGS
 fi
 
 if [ "$DO_REFRESH" -eq 1 ]; then

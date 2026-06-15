@@ -133,6 +133,7 @@ finish updates its card in the background.
 
 ```bash
 stray --serve              # the dashboard (the usual)
+stray --serve --lan        # also reachable from your phone on the same wifi → /m
 stray                      # terminal tree of the current cache (no AI)
 stray --refresh            # re-classify now, then render
 stray --backfill           # summarize ALL history, not just the last 48h
@@ -194,6 +195,13 @@ notes live under [`docs/`](docs/) — start with
    (`brew install tmux`) for refresh-proof terminals.
 
 More in [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+## On your phone (multi-device)
+
+`stray --serve --lan` opens a mobile triage view at `/m` — glance at who's
+waiting on you, reply to a card, or spawn a sub-card, from a phone/iPad on the
+same wifi. Token-gated, **same-LAN only (never tunnels)**. Switch between your
+Mac / PC from the top bar. Setup + security: [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
 
 ## Uninstall
 
