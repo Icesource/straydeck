@@ -63,6 +63,7 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
+MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-038 mobile triage (/m)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
 DERIVED_DIR = CACHE_DIR / "derived"
@@ -1986,6 +1987,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
+        if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
+            return self._serve_file(MOBILE_FILE, "text/html")  # DD-038 mobile triage view
         if path == "/mindmap-tree.html":
             return self._serve_file(TREE_FILE, "text/html")
         handler = self._GET_ROUTES.get(path)

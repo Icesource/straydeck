@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#141417">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="谁在等我">
+<title>谁在等我 · stray</title>
+<!--
+  DD-038 多端统一入口(局域网版)· /m 移动 triage 视图。
+  只读为主 + 轻量驾驶(发消息 / spawn 子卡)。顶部机器切换器(Mac|Win),
+  每台机器的 {name,base,token} 存手机 localStorage,复用各机 /api/data + /api/live。
+  bandFor() 是 cockpit.html 同名函数的「needs_you 精简镜像」——保持同步;若
+  cockpit 的归带逻辑大改,这里要跟。
+-->
+<style>
+  :root{
+    --bg:#141417; --bg-elev:#1b1b21; --bg-row:#191920;
+    --hair:#2a2a32; --hair-soft:#232329;
+    --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
+    --needs:#ffb454; --needs-edge:#ff9f43; --needs-bg:rgba(255,168,64,.07);
+    --run:#56d3b6; --run-bg:rgba(86,211,182,.06);
+    --idle:#7c7c88; --done:#74b07f;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%}
+  body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  a{color:var(--run);text-decoration:none}
+  /* top bar */
+  header{position:sticky;top:0;z-index:5;background:rgba(20,20,23,.94);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--hair);
+    padding:10px 12px calc(10px + env(safe-area-inset-top));margin-top:calc(-1*env(safe-area-inset-top))}
+  .machines{display:flex;gap:8px;overflow-x:auto;align-items:center;scrollbar-width:none}
+  .machines::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;padding:7px 14px;border-radius:999px;border:1px solid var(--hair);
+    background:var(--bg-row);color:var(--ink-dim);font-size:14px;font-weight:600;white-space:nowrap}
+  .chip.on{background:var(--ink);color:#15151a;border-color:var(--ink)}
+  .chip.add{color:var(--ink-faint);font-weight:400}
+  .sub{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;
+    font-size:12px;color:var(--ink-faint)}
+  .sub .err{color:var(--needs)}
+  .reload{background:none;border:none;color:var(--ink-faint);font-size:13px;padding:2px 6px}
+  /* sections */
+  main{padding:12px 12px 60px;max-width:680px;margin:0 auto}
+  .sech{font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--ink-faint);
+    margin:18px 4px 8px;text-transform:uppercase}
+  .sech.needs{color:var(--needs)}
+  .empty{color:var(--ink-faint);text-align:center;padding:40px 0;font-size:15px}
+  .empty .big{font-size:34px;display:block;margin-bottom:8px}
+  /* card */
+  .card{background:var(--bg-row);border:1px solid var(--hair);border-radius:12px;
+    padding:13px 14px;margin-bottom:9px}
+  .card.needs{background:var(--needs-bg);border-color:var(--needs-edge)}
+  .card.run{background:var(--run-bg)}
+  .crow{display:flex;align-items:flex-start;gap:9px}
+  .glyph{flex:0 0 auto;font-size:15px;line-height:1.3}
+  .needs .glyph{color:var(--needs)} .run .glyph{color:var(--run)} .done .glyph{color:var(--done)}
+  .ctitle{flex:1;min-width:0}
+  .nm{font-weight:650;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st{font-size:13px;color:var(--ink-dim);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta{font-size:11.5px;color:var(--ink-faint);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap}
+  .badge{font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--hair);color:var(--ink-dim)}
+  .reason{margin-top:7px;font-size:13.5px;color:var(--needs);line-height:1.4}
+  .timer{flex:0 0 auto;font-size:12px;color:var(--ink-faint);font-variant-numeric:tabular-nums}
+  .needs .timer{color:var(--needs)}
+  /* expand */
+  .detail{margin-top:11px;padding-top:11px;border-top:1px solid var(--hair-soft);display:none}
+  .card.open .detail{display:block}
+  .prog{font-size:13px;color:var(--ink-dim);line-height:1.5;white-space:pre-wrap;
+    max-height:6.6em;overflow:hidden}
+  .arts{margin-top:9px;display:flex;flex-direction:column;gap:5px}
+  .art{font-size:13px;display:flex;gap:7px;align-items:center}
+  .art .k{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--hair);color:var(--ink-faint);flex:0 0 auto}
+  .acts{margin-top:11px;display:flex;flex-direction:column;gap:8px}
+  .sendrow{display:flex;gap:7px}
+  .sendrow input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--hair);
+    border-radius:9px;color:var(--ink);padding:10px 11px;font-size:15px;font-family:var(--sans)}
+  .sendrow input:focus{outline:none;border-color:var(--needs-edge)}
+  .btn{flex:0 0 auto;border:1px solid var(--hair);background:var(--bg-elev);color:var(--ink);
+    border-radius:9px;padding:10px 14px;font-size:14px;font-weight:600}
+  .btn.go{background:var(--needs);color:#15151a;border-color:var(--needs)}
+  .btn:disabled{opacity:.45}
+  .toggle{font-size:13px;color:var(--ink-faint);background:none;border:none;padding:6px 0}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--bg-elev);
+    border:1px solid var(--hair);color:var(--ink);padding:11px 18px;border-radius:11px;font-size:14px;
+    z-index:20;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
+  .toast.show{opacity:1}
+  dialog{background:var(--bg-elev);color:var(--ink);border:1px solid var(--hair);border-radius:14px;
+    padding:18px;width:min(92vw,420px)}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  dialog h3{margin:0 0 12px;font-size:16px}
+  dialog label{display:block;font-size:12px;color:var(--ink-faint);margin:10px 0 4px}
+  dialog input{width:100%;background:var(--bg);border:1px solid var(--hair);border-radius:9px;
+    color:var(--ink);padding:10px;font-size:15px;font-family:var(--mono)}
+  dialog .drow{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
+  .danger{color:var(--needs);background:none;border:none;font-size:13px;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <div class="machines" id="machines"></div>
+  <div class="sub"><span id="status">加载中…</span><button class="reload" id="reload">↻ 刷新</button></div>
+</header>
+<main id="board"><div class="empty">加载中…</div></main>
+<div class="toast" id="toast"></div>
+
+<dialog id="mdlg">
+  <h3>添加机器</h3>
+  <label>名字(如 Win)</label><input id="m-name" placeholder="Win">
+  <label>地址(如 http://desktop.local:9876)</label><input id="m-base" placeholder="http://desktop.local:9876" inputmode="url" autocapitalize="off">
+  <label>token</label><input id="m-token" placeholder="粘贴该机启动横幅里的 token" autocapitalize="off">
+  <button class="danger" id="m-del" hidden>删除这台机器</button>
+  <div class="drow"><button class="btn" id="m-cancel">取消</button><button class="btn go" id="m-save">保存</button></div>
+</dialog>
+
+<script>
+"use strict";
+const LS_M='stray_machines', LS_CUR='stray_machine_cur';
+let MACHINES=[], CUR=null, DATA={mindmap:{workspaces:[]}}, LIVE={}, OPEN=new Set(), showRest=false, editId=null;
+
+// ---- machine registry ----
+function loadMachines(){
+  try{ MACHINES=JSON.parse(localStorage.getItem(LS_M)||'[]'); }catch(e){ MACHINES=[]; }
+  // Seed THIS machine from the URL we were opened with (?k=token).
+  const k=new URLSearchParams(location.search).get('k');
+  if(k){
+    const base=location.origin;
+    let me=MACHINES.find(m=>m.base===base);
+    if(me){ me.token=k; }
+    else{ const host=location.hostname.split('.')[0]||'本机';
+      me={id:'m'+Date.now(),name:host,base,token:k}; MACHINES.unshift(me); }
+    if(!CUR) CUR=MACHINES.find(m=>m.base===base).id;
+    saveMachines();
+  }
+  CUR=localStorage.getItem(LS_CUR)||CUR||(MACHINES[0]&&MACHINES[0].id)||null;
+}
+function saveMachines(){ localStorage.setItem(LS_M,JSON.stringify(MACHINES)); if(CUR)localStorage.setItem(LS_CUR,CUR); }
+function curM(){ return MACHINES.find(m=>m.id===CUR)||MACHINES[0]||null; }
+
+function renderMachines(){
+  const el=document.getElementById('machines'); el.innerHTML='';
+  for(const m of MACHINES){
+    const b=document.createElement('button');
+    b.className='chip'+(m.id===CUR?' on':''); b.textContent=m.name;
+    b.onclick=()=>{ if(m.id===CUR){ openDlg(m); } else { CUR=m.id; saveMachines(); renderMachines(); refresh(); } };
+    el.appendChild(b);
+  }
+  const add=document.createElement('button');
+  add.className='chip add'; add.textContent='＋'; add.onclick=()=>openDlg(null);
+  el.appendChild(add);
+}
+
+// ---- add/edit machine dialog ----
+const dlg=document.getElementById('mdlg');
+function openDlg(m){
+  editId=m?m.id:null;
+  document.getElementById('m-name').value=m?m.name:'';
+  document.getElementById('m-base').value=m?m.base:'';
+  document.getElementById('m-token').value=m?m.token:'';
+  document.getElementById('m-del').hidden=!m||MACHINES.length<=1;
+  dlg.showModal();
+}
+document.getElementById('m-cancel').onclick=()=>dlg.close();
+document.getElementById('m-save').onclick=()=>{
+  const name=document.getElementById('m-name').value.trim();
+  let base=document.getElementById('m-base').value.trim().replace(/\/+$/,'');
+  const token=document.getElementById('m-token').value.trim();
+  if(!name||!base){ toast('名字和地址都要填'); return; }
+  if(!/^https?:\/\//.test(base)) base='http://'+base;
+  if(editId){ const m=MACHINES.find(x=>x.id===editId); Object.assign(m,{name,base,token}); }
+  else{ const m={id:'m'+Date.now(),name,base,token}; MACHINES.push(m); CUR=m.id; }
+  saveMachines(); dlg.close(); renderMachines(); refresh();
+};
+document.getElementById('m-del').onclick=()=>{
+  MACHINES=MACHINES.filter(x=>x.id!==editId);
+  if(CUR===editId) CUR=MACHINES[0]&&MACHINES[0].id;
+  saveMachines(); dlg.close(); renderMachines(); refresh();
+};
+
+// ---- fetch ----
+function api(path){ const m=curM(); if(!m) return Promise.reject('no machine');
+  const sep=path.includes('?')?'&':'?';
+  return fetch(m.base+path+sep+'k='+encodeURIComponent(m.token||''),{cache:'no-store'})
+    .then(r=>{ if(r.status===401) throw 'AUTH'; if(!r.ok) throw 'HTTP '+r.status; return r.json(); });
+}
+async function refresh(){
+  const m=curM(); const st=document.getElementById('status');
+  if(!m){ document.getElementById('board').innerHTML='<div class="empty"><span class="big">📱</span>还没有机器<br>点右上 ＋ 添加</div>'; st.textContent=''; return; }
+  st.textContent='连接 '+m.name+'…'; st.className='';
+  try{
+    const [d,l]=await Promise.all([api('/api/data'),api('/api/live')]);
+    DATA=d; LIVE=(l&&l.live)||{};
+    st.textContent=m.name+' · '+nowTime(); st.className='';
+    render();
+  }catch(e){
+    const msg=e==='AUTH'?'鉴权失败 — token 不对(点机器名重设)':'连不上 '+m.name+'(同一 wifi?)';
+    st.textContent=msg; st.className='err';
+  }
+}
+function nowTime(){ const d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+
+// ---- triage: faithful mirror of cockpit.html bandFor (needs_you 精简) ----
+const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
+function bandFor(init){
+  if(init.sealed) return {band:'done'};
+  const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;
+  for(const s of sids){ const r=LIVE[s]; if(!r)continue;
+    if(r.status==='needs_you'){need=true;reason=r.reason;since=r.status_since||since;}
+    else if(r.status==='running'){run=true;since=r.status_since||since;}
+    else if(r.status==='done_unread'){dun=true; if(!since)since=r.status_since;}
+    else if(r.status==='idle'){const u=Date.parse(r.status_since||''); if(!isNaN(u)&&(Date.now()-u)<864e5){idle=true; if(!since)since=r.status_since;}} }
+  if(need) return {band:'needs_you',reason:reason||init.awaiting_user||'等你确认下一步',since};
+  if(run) return {band:'running',since};
+  if(init._not_started) return {band:'needs_you',reason:'新卡 · 等你开工(进终端说第一句)',since};
+  if(init.awaiting_user) return {band:'needs_you',reason:init.awaiting_user,since};
+  const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
+  if(rev) return {band:'needs_you',reason:(rev.msg||rev.text||'资源状态变化,需要你'),since};
+  if(dun) return {band:'done_unread',reason:'AI 已完成,待你查看',since};
+  if(!idle){
+    if(init.status==='done') return {band:'done'};
+    if(init.status==='paused'){const iso=init.last_activity_at;const days=iso?(Date.now()-Date.parse(iso))/864e5:999; return days<=4?{band:'idle'}:{band:'paused'};}
+  }
+  const blk=(init.blockers||[]).find(b=>NEEDS_RE.test(b));
+  if(blk) return {band:'needs_you',reason:blk};
+  return {band:'idle'};
+}
+function flatten(){
+  const rows=[];
+  for(const w of (DATA.mindmap&&DATA.mindmap.workspaces||[])){
+    for(const init of (w.initiatives||[])){
+      const b=bandFor(init);
+      rows.push({init, ws:w.name, cwd:(init.linked_cwds&&init.linked_cwds[0])||w.cwd||'',
+        band:b.band, reason:b.reason, since:b.since||init.last_activity_at});
+    }
+  }
+  return rows;
+}
+function humanIdle(iso){ if(!iso)return''; let s=(Date.now()-Date.parse(iso))/1000; if(isNaN(s))return''; if(s<0)s=0;
+  if(s<3600)return Math.floor(s/60)+'m'; if(s<864e2)return Math.floor(s/3600)+'h'; return Math.floor(s/864e2)+'天'; }
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+const GLYPH={needs_you:'⚠',running:'◐',done_unread:'✅',idle:'·',done:'✓',paused:'⏸'};
+
+// ---- render ----
+function render(){
+  const rows=flatten();
+  const needs=rows.filter(r=>r.band==='needs_you').sort((a,b)=>Date.parse(a.since)-Date.parse(b.since));
+  const run=rows.filter(r=>r.band==='running');
+  const dun=rows.filter(r=>r.band==='done_unread');
+  const rest=rows.filter(r=>['idle','paused'].includes(r.band));
+  const board=document.getElementById('board');
+  let h='';
+  h+=`<div class="sech needs">⚠ 等你 · ${needs.length}</div>`;
+  if(needs.length) h+=needs.map(cardHtml).join('');
+  else h+='<div class="empty"><span class="big">🌙</span>没有卡在等你<br><span style="font-size:13px">安心躺着</span></div>';
+  if(run.length){ h+=`<div class="sech">◐ AI 在跑 · ${run.length}</div>`+run.map(cardHtml).join(''); }
+  if(dun.length){ h+=`<div class="sech">✅ 完成 · 待看 · ${dun.length}</div>`+dun.map(cardHtml).join(''); }
+  if(rest.length){
+    h+=`<div class="sech">其他 · ${rest.length}</div>`;
+    h+=`<button class="toggle" id="toggleRest">${showRest?'▾ 收起':'▸ 展开'} ${rest.length} 张闲置卡</button>`;
+    if(showRest) h+=rest.map(cardHtml).join('');
+  }
+  board.innerHTML=h;
+  const tr=document.getElementById('toggleRest'); if(tr) tr.onclick=()=>{ showRest=!showRest; render(); };
+  board.querySelectorAll('.card').forEach(el=>{
+    el.querySelector('.crow').onclick=()=>{ const id=el.dataset.id;
+      if(OPEN.has(id))OPEN.delete(id); else OPEN.add(id); render(); };
+  });
+  wireActions(board);
+}
+function cardHtml(r){
+  const i=r.init, id=i.id, open=OPEN.has(id);
+  const sub=i.subtitle&&i.subtitle!==i.name?i.subtitle:'';
+  const isSub=!!i.parent_session_id;
+  const prog=(i.progress||i.summary||'').toString().trim();
+  let h=`<div class="card ${r.band==='needs_you'?'needs':r.band==='running'?'run':r.band} ${open?'open':''}" data-id="${esc(id)}">`;
+  h+=`<div class="crow"><span class="glyph">${GLYPH[r.band]||'·'}</span><div class="ctitle">`;
+  h+=`<div class="nm">${isSub?'⑃ ':''}${esc(i.name||'(无名)')}</div>`;
+  if(sub) h+=`<div class="st">${esc(sub)}</div>`;
+  h+=`<div class="meta"><span>${esc(r.ws)}</span>`;
+  if((i.tasks||[]).some(t=>(t.status||(t.done?'done':'pending'))==='pending')) h+=`<span class="badge">有待办</span>`;
+  if((i.artifacts||[]).length) h+=`<span class="badge">${i.artifacts.length} 产出</span>`;
+  h+=`</div>`;
+  if(r.reason&&r.band==='needs_you') h+=`<div class="reason">${esc(r.reason)}</div>`;
+  h+=`</div><span class="timer">${humanIdle(r.since)}</span></div>`;
+  // detail
+  h+=`<div class="detail">`;
+  if(prog) h+=`<div class="prog">${esc(prog)}</div>`;
+  const arts=(i.artifacts||[]).filter(a=>a&&a.url);
+  if(arts.length){ h+=`<div class="arts">`+arts.slice(0,6).map(a=>
+    `<div class="art"><span class="k">${esc((a.kind||a.type||'link').slice(0,6))}</span><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title||a.url)}</a></div>`).join('')+`</div>`; }
+  // light drive
+  const sid=(i.sessions||[])[0]||i.origin_session||'';
+  h+=`<div class="acts">`;
+  h+=`<div class="sendrow"><input type="text" class="msg" placeholder="回一句给这张卡…" data-sid="${esc(sid)}"><button class="btn go send" data-sid="${esc(sid)}">发送</button></div>`;
+  h+=`<div class="sendrow"><input type="text" class="task" placeholder="或:派个子卡去做…" data-cwd="${esc(r.cwd)}"><button class="btn spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">spawn</button></div>`;
+  h+=`</div>`;
+  h+=`</div></div>`;
+  return h;
+}
+
+// ---- light drive ----
+function wireActions(root){
+  root.querySelectorAll('.send').forEach(b=>b.onclick=async(e)=>{
+    e.stopPropagation();
+    const sid=b.dataset.sid, inp=b.parentElement.querySelector('.msg'), text=inp.value.trim();
+    if(!sid){ toast('这张卡没有会话'); return; }
+    if(!text){ inp.focus(); return; }
+    b.disabled=true;
+    const r=await post('/api/send',{sid,text});
+    b.disabled=false;
+    if(r.ok){ inp.value=''; toast('已发送 ✓'); setTimeout(refresh,800); }
+    else toast(r.hint||r.error||'发送失败');
+  });
+  root.querySelectorAll('.spawn').forEach(b=>b.onclick=async(e)=>{
+    e.stopPropagation();
+    const cwd=b.dataset.cwd, parent=b.dataset.parent, inp=b.parentElement.querySelector('.task'), prompt=inp.value.trim();
+    if(!cwd){ toast('不知道这张卡的代码目录'); return; }
+    if(!prompt){ inp.focus(); return; }
+    b.disabled=true;
+    const r=await post('/api/new-session',{cwd,worktree:true,parent,prompt});
+    b.disabled=false;
+    if(r.ok!==false&&!r.error){ inp.value=''; toast('子卡已起 ✓'); setTimeout(refresh,1200); }
+    else toast(r.hint||r.error||'spawn 失败');
+  });
+}
+function post(path,body){ const m=curM();
+  return fetch(m.base+path+'?k='+encodeURIComponent(m.token||''),
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json().catch(()=>({ok:r.ok}))).catch(e=>({error:String(e)})); }
+
+let toastT=null;
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600); }
+
+// ---- boot ----
+document.getElementById('reload').onclick=refresh;
+loadMachines(); renderMachines(); refresh();
+setInterval(()=>{ if(!dlg.open&&document.visibilityState==='visible') refresh(); },12000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') refresh(); });
+</script>
+</body>
+</html>
