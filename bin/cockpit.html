@@ -643,9 +643,14 @@
     return {band:'idle'};
   }
   function buildRows(){
-    const rows=[];
+    const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
-      const b=bandFor(init); const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
+      const b=bandFor(init);
+      // 「本周完成」只收本周完成的:历史的 done/sealed 卡归入「归档」周视图(serve.py
+      // 已把 status==done 喂给 /api/archive-weeks),不在实时看板里长期堆积 —— 否则
+      // 周一啥也没干也会显示一堆"本周完成"。与下方归档卡同一把 weekStart 尺子。
+      if(b.band==='done' && Date.parse(init.last_activity_at)<weekStart) continue;
+      const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
@@ -662,7 +667,7 @@
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
     // the 本周完成 band so it reflects what you finished this week. Older archives
     // stay only in the 归档 weekly view, to avoid flooding the band.
-    const _seen=new Set(rows.map(r=>r.id)), weekStart=weekStartTs();
+    const _seen=new Set(rows.map(r=>r.id));
     for(const a of (ARCHIVED||[])){ const init=a.init||{}; if(!init.id||_seen.has(init.id))continue;
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
