@@ -1,8 +1,22 @@
 # DD-035 — 外部资源打磨:正名、a1 状态刷新、呈现升级、注意力联动
 
-**Status**: Draft — 待用户确认
+**Status**: ✅ Shipped — S1-S4 全部实现并验证(2026-06-15)。provider 适配器架构,
+不分裂仓库(用户确认);开源核心 + a1/gh 双内置 provider,运行时探测降级。
 **Author**: Claude (with user)
-**Date**: 2026-06-12
+**Date**: 2026-06-12(设计)/ 2026-06-15(交付)
+
+## 交付状态(2026-06-15)
+
+| 片 | commit | 验证 |
+|---|---|---|
+| 脱敏 | 7df1a58 | 33 文件内网痕迹清零;host 无关语法;真实工作区名走 cache/config.json |
+| **S1** 正名 | d2e3f4c | 真实数据 9 个 codereview cr→mr 修正、3 对同卡重复收敛;test 7→13 |
+| **S2** 实查 | 2a92d07 | 真实 a1 冒烟 workitem/codereview/change 全通;sidecar+overlay+惰性sweep+⟳;test 14 |
+| **S3** 呈现 | e5ee902 | DOM 渲染 36 徽章;可行动优先排序+终态灰化+新鲜度tip;纯函数单测绿 |
+| **S4** 联动 | 57cd98c | 真实捕获 5 跃迁(pending→merged/closed)挂卡+ack;band 仅 approved/回滚抬;test 14→18 |
+
+实测捕获的真实陈旧:MR 27385160 会话态 pending → 实查 merged;CR 34603154/34606007
+会话态 pending → 实查 closed。这正是 S2 要根治的「驾驶舱用过期信号骗人」。
 **Predecessors**: DD-021(采集原则)、DD-026(URL 机械解析)、DD-017(CR watcher,idea 阶段)、
 DD-015/DD-020(注意力模型)、DD-033(机械装配:能用语法的不求 AI)
 
