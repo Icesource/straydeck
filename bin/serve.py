@@ -1810,17 +1810,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             key = f"{y}-W{wk:02d}"
             weeks.setdefault(key, []).append(it)
         cur_y, cur_wk, _ = datetime.now(timezone.utc).isocalendar()
+        try:
+            _en = (json.load(open(CACHE_DIR / "config.json")).get("lang") or "").lower()[:2] == "en"
+        except Exception:
+            _en = False
         out = []
         for key in sorted(weeks, reverse=True):
             its = sorted(weeks[key], key=lambda x: x.get("when") or "", reverse=True)
             try:
                 y, w = int(key[:4]), int(key[6:])
                 delta = (cur_y - y) * 52 + (cur_wk - w)
-                label = {0: "本周", 1: "上周"}.get(delta, f"{delta} 周前" if delta > 1 else key)
+                if _en:
+                    label = {0: "This week", 1: "Last week"}.get(delta, f"{delta} weeks ago" if delta > 1 else key)
+                else:
+                    label = {0: "本周", 1: "上周"}.get(delta, f"{delta} 周前" if delta > 1 else key)
             except Exception:
                 label = key
             names = [it["name"] for it in its if it.get("name")]
-            tally = f"完成/归档 {len(its)} 项:" + "、".join(names[:4]) + ("…" if len(names) > 4 else "")
+            tally = ((f"Finished/archived {len(its)}: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else "")) if _en
+                     else (f"完成/归档 {len(its)} 项:" + "、".join(names[:4]) + ("…" if len(names) > 4 else "")))
             rep = DERIVED_DIR / "reports" / f"{key}.md"
             lead, highlights, has_report = None, [], False
             if rep.exists():

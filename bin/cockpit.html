@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>claude-stray · 注意力驾驶舱 (DD-015 原型)</title>
+<title>claude-stray · attention cockpit</title>
 <style>
   :root{
     --bg:#141417; --bg-elev:#1b1b21; --bg-row:#191920; --bg-row-hover:#20212a;
@@ -643,7 +643,9 @@
   function idleSecs(iso){ const u=Date.parse(iso); return isNaN(u)?0:Math.max(0,(Date.now()-u)/1000); }
   // DD-038 挂起:把唤醒时刻渲染成相对的「…后唤醒」(未到点)/「到点了」(已过)。
   function humanWake(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
-    let s=(u-Date.now())/1000; if(s<=0) return '到点了';
+    let s=(u-Date.now())/1000; if(s<=0) return t('wake_due','到点了');
+    if(LANG==='en'){ if(s<3600) return 'wakes in '+Math.max(1,Math.round(s/60))+'m';
+      if(s<86400) return 'wakes in '+Math.round(s/3600)+'h'; return 'wakes in '+Math.round(s/86400)+'d'; }
     if(s<3600) return Math.max(1,Math.round(s/60))+'分钟后唤醒';
     if(s<86400) return Math.round(s/3600)+'小时后唤醒';
     return Math.round(s/86400)+'天后唤醒'; }
@@ -675,7 +677,7 @@
     // 让位于一个真正还活着的 live needs_you(原 need>run 优先级对非挂起卡保持不变)。
     // 顺序:need(非挂起)→ run → parked → 其余级联,这样:挂起+陈旧need→挂起;
     // 挂起+live running→running;非挂起的 need+run→need(原行为不变)。
-    if(need && !init.parked_until) return {band:'needs_you', reason:reason||init.awaiting_user||'等你确认下一步', since};
+    if(need && !init.parked_until) return {band:'needs_you', reason:reason||init.awaiting_user||t('reason_needs','等你确认下一步'), since};
     if(run) return {band:'running', activity:t('activity_running','AI 进行中'), since};
     // 到点(now>=wake)不跳带、不弹等你:始终留挂起带,只标记 woke 给暖色高亮。
     // since=wake_at:未到点→idleSecs=0 排在后;已到点→idleSecs>0 排在前(woke 优先)。
@@ -687,7 +689,7 @@
     // 待开工(零对话的新建卡):它确实在等你 —— 等你去说第一句。落等你带,
     // 你一输入 live 转 running 自动离开;一直不开工就一直提醒(要么开工要么关)。
     // 放在 run 之后:开始说话的瞬间 running 优先。(grilled 2026-06-12 Q2=A)
-    if(init._not_started) return {band:'needs_you', reason:'新卡 · 等你开工(进终端输入第一句)', since};
+    if(init._not_started) return {band:'needs_you', reason:t('reason_notstarted','新卡 · 等你开工(进终端输入第一句)'), since};
     // DD-020: awaiting_user is the strongest non-live signal — the last turn
     // ended blocked on you. It outranks done_unread ("待查看") and the old
     // blocker-text regex.
@@ -697,7 +699,7 @@
     // shown as event rows but they do NOT promote the band (avoid 狼来了).
     const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
     if(rev) return {band:'needs_you', reason:resEventMsg(rev), since};
-    if(dun) return {band:'done_unread', reason:'AI 已完成,待你查看', since};
+    if(dun) return {band:'done_unread', reason:t('reason_dun','AI 已完成,待你查看'), since};
     // Only let 'done'/'paused' collapse the card when the session ISN'T still open.
     if(!idle){
       if(init.status==='done') return {band:'done'};
@@ -745,7 +747,7 @@
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
-        band:'done', reason:'已归档', idle:humanIdle(iso), idle_secs:idleSecs(iso),
+        band:'done', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
@@ -777,7 +779,7 @@
       if(r.band==='running'||r.band==='needs_you'||r.band==='parked') continue;
       const cn=r.children.find(c=>c.band==='needs_you');
       if(cn){ r._own_band=r.band; r.band='needs_you';
-        if(!r.reason) r.reason=cn.reason||'子卡等你确认'; } } }
+        if(!r.reason) r.reason=cn.reason||t('reason_sub_needs','子卡等你确认'); } } }
     return rows.filter(r=>!childIds.has(r.id));
   }
   // roll-up of a parent's children: counts by band for the parent's badge
@@ -787,19 +789,19 @@
   // 归档周视图:已完成/归档的工作按 ISO 周分组,每周一句话小结
   async function renderArchive(){
     mini.innerHTML='';
-    board.innerHTML='<div style="padding:40px;text-align:center;color:var(--ink-faint)">加载归档…</div>';
+    board.innerHTML=`<div style="padding:40px;text-align:center;color:var(--ink-faint)">${t('arch_loading','加载归档…')}</div>`;
     try{
       const j=await fetch(ORIGIN+'/api/archive-weeks').then(r=>r.json());
       const weeks=j.weeks||[];
-      if(!weeks.length){ board.innerHTML='<div style="padding:48px;text-align:center;color:var(--ink-faint)">还没有完成 / 归档的工作</div>'; return; }
+      if(!weeks.length){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_empty','还没有完成 / 归档的工作')}</div>`; return; }
       board.innerHTML=weeks.map(w=>{
         const byWs={}; (w.items||[]).forEach(it=>{(byWs[it.ws]=byWs[it.ws]||[]).push(it);});
         const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}</span>`).join('')+`</div></div>`).join('');
-        const rep=w.has_report?`<span class="aw-rep" title="基于 DD-006 周报提炼">周报</span>`:'';
+        const rep=w.has_report?`<span class="aw-rep" title="${esc(t('arch_report_t','基于 DD-006 周报提炼'))}">${t('arch_report','周报')}</span>`:'';
         const hl=(w.highlights&&w.highlights.length)?`<ul class="aw-hl">`+w.highlights.map(h=>`<li>${esc(h)}</li>`).join('')+`</ul>`:'';
-        return `<section class="aw-week"><div class="aw-head"><span class="aw-label">${esc(w.label)}</span><span class="aw-wk">${esc(w.week)}</span>${rep}<span class="aw-cnt">${w.count} 项</span></div><div class="aw-summary">${esc(w.summary)}</div>${hl}${groups}</section>`;
+        return `<section class="aw-week"><div class="aw-head"><span class="aw-label">${esc(w.label)}</span><span class="aw-wk">${esc(w.week)}</span>${rep}<span class="aw-cnt">${w.count}${LANG==='en'?'':' 项'}</span></div><div class="aw-summary">${esc(w.summary)}</div>${hl}${groups}</section>`;
       }).join('');
-    }catch(_){ board.innerHTML='<div style="padding:48px;text-align:center;color:var(--ink-faint)">加载失败</div>'; }
+    }catch(_){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_load_fail','加载失败')}</div>`; }
   }
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
@@ -891,6 +893,54 @@
     sub_merge:'Merge', sub_merge_t:'Merge this sub-card back to the trunk: it merges the target into itself to resolve conflicts, then stray fast-forwards the target (one step; the card stays).',
     mj_queued:'queued…', mj_queued_t:'queued — another merge is still running (serialized)',
     mj_landblock:'land blocked', mj_merging:'merging…',
+    // --- embedded terminal modal ---
+    tt_newtab:'↗ New tab', tt_newtab_t:'If the terminal is blank (ttyd refused to be embedded), open it in a new tab',
+    tt_close:'Close', tt_close_t:'Keeps every terminal running — click a card’s Terminal to jump back instantly',
+    tt_starting:'Starting terminal…',
+    tt_no_session:'This work has no linked session',
+    tt_resuming:'Resuming the session · starting the terminal…',
+    tt_resuming_sub:'First open waits on claude resume + tmux — a few seconds',
+    tt_maybe_live:'This session may still be open elsewhere — open a copy in the cockpit anyway?',
+    tt_no_ttyd:'ttyd not installed: brew install ttyd',
+    tt_open_fail:'Failed to open the terminal',
+    rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
+    ts_subhead:'Sub-cards', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
+    ts_add_t:'Start a new sub-card under this card (runs claude -p in its own worktree)',
+    ts_creating:'creating…', ts_pending_t:'The sub-card is being created + summarized in the background; it shows up and becomes clickable shortly.',
+    ts_root_here:'click — (you’re already on the main card)', ts_root_back:'click to jump back to the main card’s terminal',
+    sc_title:'＋ Sub-card', sc_cancel:'Cancel', sc_go:'Start sub-card ▸',
+    sc_task_label:'Task (optional)',
+    sc_task_ph:'What this sub-card should do, e.g. make the auth timeout configurable and add tests. Empty = a blank sub-card; open its terminal and type the first line to start.',
+    sc_name_label:'Name · worktree name (optional, auto-named if blank)',
+    sc_name_ph:'e.g. authz-timeout (blank → task-xxxx)',
+    sc_starting:'Starting the sub-card…', sc_starting_blank:'Starting a blank sub-card…',
+    sc_no_parent:'No session to use as the parent card', sc_curcard:'this card',
+    // chat-history + AI next-message modals
+    ht_you:'You', hist_empty:'No conversation to show', hist_loading:'Loading…',
+    hist_head:'Session chat · last', hist_turns:'turns', hist_live:'● live',
+    hist_ph:'Send a message to this session (injected into its terminal)…', hist_send:'Send',
+    hist_sent:'Sent to the session', hist_send_fail:'Send failed',
+    sugg_head:'AI-suggested next message', sugg_gen:'Generating… (whole-board view, a few seconds)',
+    sugg_hint:'Click one → inject into this session (copies if no live pane)',
+    sugg_none:'No suggestion', req_fail:'Request failed',
+    sugg_nopane_copied:'No live pane — copied to clipboard', copied_clip:'Copied to clipboard',
+    // action toasts + new-task dialog
+    to_no_id:'No card id', to_working:'Working…', to_action_fail:'Action failed',
+    to_archived:'Archived', to_archive_fail:'Archive failed', to_deleted:'Deleted', to_delete_fail:'Delete failed',
+    to_bad_time:'Invalid time', to_parking:'Snoozing…', to_parked:'☾ Snoozed', to_park_fail:'Snooze failed',
+    to_unparked:'Unsnoozed', to_unpark_fail:'Unsnooze failed', to_cancelled:'Cancelled', to_close_fail:'Close failed',
+    to_merge_notify:'Notifying the sub-card to merge…', to_merge_fail:'Merge failed',
+    to_landing:'Landing (fast-forwarding the target branch)…', to_land_fail:'Land failed',
+    to_spawn_fail:'Failed to start the sub-card', to_recheck_fail:'Re-check failed',
+    to_marked_read:'Marked read', to_refresh_fail:'Refresh failed (is the server running?)',
+    to_newsess_fail:'Failed to start the session', to_collapsed:'Collapsed all cards',
+    new_sess_label:'🆕 New session', nt_title:'＋ New task',
+    nt_sub:'Start a fresh Claude session in a chosen directory. Once you get going, the cockpit auto-creates a card for it within a few messages.',
+    reason_notstarted:'New card · waiting for you to start (type the first line in the terminal)',
+    reason_archived:'Archived', reason_sub_needs:'sub-card waiting on you',
+    arch_loading:'Loading archive…', arch_empty:'Nothing finished / archived yet',
+    arch_report:'Weekly', arch_report_t:'distilled from the DD-006 weekly report', arch_load_fail:'Load failed',
+    wake_due:'due now',
     await_prefix:'⏳ Waiting on you: ', meta_level:'Level', meta_ws:'Workspace',
     btn_retitle:'↻ Rename',
     btn_retitle_title:'The main title was auto-set and frozen at the start. Click to change it — the AI pre-fills a suggestion you can keep or edit (the subtitle still tracks the current focus).',
@@ -902,6 +952,7 @@
     sec_codeloc:'Code locations',
   } };
   function t(k, zh){ const e=STR.en[k]; return (LANG==='en' && e!=null) ? e : zh; }
+  const tr = t;   // alias for scopes that locally shadow `t` (e.g. resChip's type var)
   function bandLabel(key, zh){ return t('band_'+key, zh); }
   // Translate the static top-bar chrome (present in HTML before CFG loads).
   function applyChromeLang(){
@@ -1016,14 +1067,21 @@
     return s<90?'刚刚':s<3600?Math.floor(s/60)+'分钟前':s<86400?Math.floor(s/3600)+'小时前':Math.floor(s/86400)+'天前';}
   // freshness for the chip tooltip: live-queried (a1/gh) vs session-text vs error.
   function resFreshTip(a){const src=a&&a.status_source;
-    if(src&&src!=='session')return `${src} 实查 · ${fmtAgo(a.status_fetched_at)||'刚刚'}`;
-    if(a&&a.status_error)return `实查失败(${a.status_error})· 显示会话态`;
-    return '来自会话文本 · 未实查';}
+    if(src&&src!=='session')return LANG==='en'?`${src} live-checked · ${fmtAgo(a.status_fetched_at)||'just now'}`:`${src} 实查 · ${fmtAgo(a.status_fetched_at)||'刚刚'}`;
+    if(a&&a.status_error)return LANG==='en'?`live-check failed (${a.status_error}) · showing session state`:`实查失败(${a.status_error})· 显示会话态`;
+    return LANG==='en'?'from session text · not live-checked':'来自会话文本 · 未实查';}
   const isResTerminal=a=>RES_TERMINAL.has(resStatus(a));
   // DD-035 S4: human message for a status-transition event (output_lang here, so
   // the message stays out of the platform-agnostic Python core).
-  function resEventMsg(e){const lbl=(typeof resLbl==='function'?resLbl(e.type):(e.type||'').toUpperCase())||'资源';
+  function resEventMsg(e){const lbl=(typeof resLbl==='function'?resLbl(e.type):(e.type||'').toUpperCase())||(LANG==='en'?'resource':'资源');
     const ref=e.ref_id?(' '+e.ref_id):'';const s=(e.status||'').toLowerCase();
+    if(LANG==='en'){
+      if(s==='approved')return `✓ ${lbl}${ref} approved — ready to merge`;
+      if(s==='rolled-back')return `⚠ ${lbl}${ref} rolled back — take a look`;
+      if(s==='merged')return `✓ ${lbl}${ref} merged`;
+      if(s==='closed')return `${lbl}${ref} closed`;
+      if(s==='live')return `✓ ${lbl}${ref} live`;
+      const me=RES_ST_EN[s]; return `${lbl}${ref} → ${me??(RES_ST[s]?RES_ST[s][0]:s)}`; }
     if(s==='approved')return `✓ ${lbl}${ref} 评审通过 — 可以合并了`;
     if(s==='rolled-back')return `⚠ ${lbl}${ref} 已回滚 — 需要你看一下`;
     if(s==='merged')return `✓ ${lbl}${ref} 已合并`;
@@ -1038,7 +1096,7 @@
   // cd / git checkout it. data-copy carries the raw value (esc-safe in attr).
   function locItem(a){const t=(a.type||'ref').toLowerCase(),v=a.ref_id||a.title||'';
     const icon=(t==='worktree'||t==='dir')?'📁':(t==='tag'?'🏷':'⎇');
-    return `<button class="loc-item" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))"><span class="loc-k">${icon} ${esc(t)}</span><span class="loc-v">${esc(v)}</span></button>`;}
+    return `<button class="loc-item" data-copy="${esc(v)}" title="${esc(tr('rc_copy_tip','点击复制:'))}${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast(tr('rc_copied','已复制 ')+this.dataset.copy))"><span class="loc-k">${icon} ${esc(t)}</span><span class="loc-v">${esc(v)}</span></button>`;}
   // DD-022-A: code location is MECHANICAL (worktree/branch from the session's cwd)
   // when serve provides it, else fall back to AI-extracted artifacts. The main
   // checkout shows just its branch; a real linked worktree also shows its dir path.
@@ -1061,16 +1119,16 @@
     // HERE (the blocker lives on this checkout), actionable: stash → auto-lands.
     const wk=(r.children||[]).map(c=>(MJOBS||[]).find(j=>j.sub_sid===(c.session||(c.sessions||[])[0])))
       .find(j=>j&&(j.land||{}).wip_block);
-    if(wk)return `<div class="mid needs_you"><span class="rtext" title="子卡已合并好、就等落地,但本卡改了同一文件,git 不能安全快进">⚠ 子卡待落地 · 本卡改了 ${esc(wk.land.wip_block)} 挡着 → git stash 后自动落地</span></div>`;
+    if(wk)return `<div class="mid needs_you"><span class="rtext" title="${esc(LANG==='en'?'The sub-card is merged and ready to land, but this card changed the same file, so git can’t fast-forward safely':'子卡已合并好、就等落地,但本卡改了同一文件,git 不能安全快进')}">${LANG==='en'?`⚠ Sub-card ready to land · this card changed ${esc(wk.land.wip_block)} → auto-lands after git stash`:'⚠ 子卡待落地 · 本卡改了 '+esc(wk.land.wip_block)+' 挡着 → git stash 后自动落地'}</span></div>`;
     // DD-030: 准备中 is orthogonal to band — show it whenever the card has no AI
     // content yet, styled by whatever its real band is (色彩跟随真实状态).
-    if(r.pending){ if(r.stuck==='trust')return `<div class="mid needs_you"><span class="rtext" title="Claude 对没打开过的目录会弹 folder-trust 确认;子卡在它后面动不了">⚠ 等 trust 确认 — 打开终端选 “Yes, I trust”</span></div>`;
+    if(r.pending){ if(r.stuck==='trust')return `<div class="mid needs_you"><span class="rtext" title="${esc(LANG==='en'?'Claude shows a folder-trust prompt for directories it hasn’t opened before; the sub-card is stuck behind it':'Claude 对没打开过的目录会弹 folder-trust 确认;子卡在它后面动不了')}">${LANG==='en'?'⚠ Waiting on trust — open the terminal and pick “Yes, I trust”':'⚠ 等 trust 确认 — 打开终端选 “Yes, I trust”'}</span></div>`;
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','claude 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
     if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||t('reason_needs','等你确认下一步'))}</span></div>`;
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','进行中'))}</span></div>`;}
-    if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||'AI 已完成,待你查看'));
+    if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','AI 已完成,待你查看')));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被
     // 子卡活动遮蔽),但 mid 格必须大声标出子卡活动 —— 否则「两个子卡都在跑,
     // 主卡却显示闲置」看起来像整件事死了。
@@ -1079,32 +1137,32 @@
       return `<div class="mid running"><span class="rtext">${LANG==='en'?`⑃ ${kr} sub-card${kr>1?'s':''} running · main card ${r.band==='idle'?'idle':r.band==='paused'?'paused':'done'}`:`⑃ ${kr} 个子卡进行中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'搁置':'已完成'}`}</span></div>`;
     if(r.band==='idle'){const a=(r.artifacts||[]).find(x=>x&&(x.url||x.ref_id));
       const p=r.progress?firstSent(r.progress):'';const tip=r.progress?` title="${esc(r.progress)}"`:'';
-      return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+' 未动'}</span>${a?chip(a):''}</div>`;}
-    if(r.band==='done')return progMid('idle', r, '已完成 · '+esc(r.idle)+'前');
+      return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+(LANG==='en'?' idle':' 未动')}</span>${a?chip(a):''}</div>`;}
+    if(r.band==='done')return progMid('idle', r, (LANG==='en'?'Done · '+esc(r.idle)+' ago':'已完成 · '+esc(r.idle)+'前'));
     if(r.band==='parked'){const note=r.parked_note?' · '+esc(r.parked_note):'';
       return r.woke
-        ? `<div class="mid" style="color:var(--parked-wake)"><span class="rtext">⏰ 到点了 · 可继续${note}</span></div>`
-        : `<div class="mid" style="color:var(--parked)"><span class="rtext">挂起中 · ${esc(humanWake(r.parked_until))}${note}</span></div>`;}
-    if(r.band==='paused')return progMid('idle', r, '搁置 · '+esc(r.idle)+'未动');
+        ? `<div class="mid" style="color:var(--parked-wake)"><span class="rtext">${LANG==='en'?'⏰ Due · ready to resume':'⏰ 到点了 · 可继续'}${note}</span></div>`
+        : `<div class="mid" style="color:var(--parked)"><span class="rtext">${LANG==='en'?'Snoozed · '+esc(humanWake(r.parked_until)):'挂起中 · '+esc(humanWake(r.parked_until))}${note}</span></div>`;}
+    if(r.band==='paused')return progMid('idle', r, (LANG==='en'?'Paused · '+esc(r.idle)+' idle':'搁置 · '+esc(r.idle)+'未动'));
     return `<div class="mid"></div>`;}
   // 把 progress 自由叙述切成「进展节点」,让关键动作各自成行可扫读(轻量补 task 粒度)
   function progSteps(t){
     const parts=((t||'').match(/[^。!?；]+[。!?；]?/g)||[]).map(s=>s.trim()).filter(s=>s.length>=6);
     if(parts.length<=1)return `<div class="progress">${esc(t||'')}</div>`;
-    return `<div class="sectit">进展</div><ul class="prog-steps">`+parts.map(p=>`<li>${esc(p)}</li>`).join('')+`</ul>`;}
+    return `<div class="sectit">${LANG==='en'?'Progress':'进展'}</div><ul class="prog-steps">`+parts.map(p=>`<li>${esc(p)}</li>`).join('')+`</ul>`;}
   // DD-037: the milestone contract a card is running toward (front-load); the
   // return is read against it. stray never drives the run — display only.
   function milestoneBox(m){
-    const st={running:'进行中',reached:'待你验收',abandoned:'已撤'}[m.state]||esc(m.state);
+    const st=(LANG==='en'?{running:'in progress',reached:'awaiting your sign-off',abandoned:'dropped'}:{running:'进行中',reached:'待你验收',abandoned:'已撤'})[m.state]||esc(m.state);
     const crit=(m.done_criteria||[]).map(c=>`<li>${esc(c)}</li>`).join('');
-    const out=(m.out_of_scope&&m.out_of_scope.length)?`<div class="ms-out">范围外:${esc(m.out_of_scope.join('、'))}</div>`:'';
-    return `<div class="ms ms-${esc(m.state||'running')}"><div class="ms-head">🎯 里程碑 · <span class="ms-state">${st}</span></div><div class="ms-goal">${esc(m.goal||'')}</div>${crit?`<ul class="ms-crit">${crit}</ul>`:''}${out}</div>`;
+    const out=(m.out_of_scope&&m.out_of_scope.length)?`<div class="ms-out">${LANG==='en'?'Out of scope: '+esc(m.out_of_scope.join(', ')):'范围外:'+esc(m.out_of_scope.join('、'))}</div>`:'';
+    return `<div class="ms ms-${esc(m.state||'running')}"><div class="ms-head">🎯 ${LANG==='en'?'Milestone':'里程碑'} · <span class="ms-state">${st}</span></div><div class="ms-goal">${esc(m.goal||'')}</div>${crit?`<ul class="ms-crit">${crit}</ul>`:''}${out}</div>`;
   }
   function detail(r){let h='';
     // DD-035 S4: unacked resource transitions surface at the top (actionable
     // first); click any to mark it read. Action-kind ones also colour the row.
     {const revs=(r.resource_events||[]).filter(e=>e&&!e.acked);
-     if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="点击标记已读" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
+     if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="${esc(LANG==='en'?'Click to mark read':'点击标记已读')}" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
     if(r.summary)h+=`<div class="summary">${esc(r.summary)}</div>`;
     if(r.milestone)h+=milestoneBox(r.milestone);
     if(r.fresh)h+=`<div class="fresh-tag" title="${esc(t('fresh_title','本轮会话总结的最新状态,AI 跨会话归并仍在进行'))}">${t('fresh_tag','● 实时 · 本轮进展')}</div>`;
@@ -1136,25 +1194,25 @@
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
   function refreshTitleDialog(e,id,curName,aiSuggest){ if(e)e.stopPropagation();
-    if(!id){toast('没有卡片 id');return;}
+    if(!id){toast(t('to_no_id','没有卡片 id'));return;}
     if(document.getElementById('rtDlg'))return;
     const suggest=(aiSuggest||'').trim()||curName||'';
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>↻ 刷新主标题</h3>`+
-      `<div class="nssub"><b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。</div>`+
-      `<label>主标题</label><input type="text" id="rtName" spellcheck="false" value="${esc(suggest)}">`+
-      `<div style="margin-top:7px;font-size:11px;color:var(--ink-faint)">留空 = 恢复 AI 自动命名</div>`+
-      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtCancel">取消</button><button class="btn primary" id="rtGo">用这个名字 ▸</button></div></div>`;
+    dlg.innerHTML=`<div class="nsbox"><h3>${t('btn_retitle','↻ 刷新主标题')}</h3>`+
+      `<div class="nssub">${LANG==='en'?'<b>The main title</b> is this card’s fixed name — auto-set and frozen at the start. If it’s wrong, change it here. The field is pre-filled with <b>the AI’s current suggestion</b>; keep or edit it. The <b>subtitle</b> still tracks the current focus automatically.':'<b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。'}</div>`+
+      `<label>${LANG==='en'?'Main title':'主标题'}</label><input type="text" id="rtName" spellcheck="false" value="${esc(suggest)}">`+
+      `<div style="margin-top:7px;font-size:11px;color:var(--ink-faint)">${LANG==='en'?'Blank = restore AI auto-naming':'留空 = 恢复 AI 自动命名'}</div>`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="rtGo">${LANG==='en'?'Use this name ▸':'用这个名字 ▸'}</button></div></div>`;
     document.body.appendChild(dlg);
     const inp=dlg.querySelector('#rtName'); inp.focus(); inp.select();
     const close=()=>dlg.remove();
     dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
     dlg.querySelector('#rtCancel').addEventListener('click',close);
-    const go=async()=>{ const v=inp.value.trim(); close(); toast('处理中…');
+    const go=async()=>{ const v=inp.value.trim(); close(); toast(t('to_working','处理中…'));
       try{ const r=await fetch(ORIGIN+'/api/set-anchor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,anchor:v})});
         const j=await r.json().catch(()=>({}));
-        if(r.ok&&j.ok){ toast(v?('✓ 主标题已改为「'+v+'」'):'✓ 已恢复 AI 自动命名'); loadData(); } else toast(j.error||'操作失败');
-      }catch(_){ toast('操作失败'); } };
+        if(r.ok&&j.ok){ toast(v?(LANG==='en'?`✓ Title changed to “${v}”`:'✓ 主标题已改为「'+v+'」'):(LANG==='en'?'✓ Restored AI auto-naming':'✓ 已恢复 AI 自动命名')); loadData(); } else toast(j.error||t('to_action_fail','操作失败')); }
+      catch(_){ toast(t('to_action_fail','操作失败')); } };
     dlg.querySelector('#rtGo').addEventListener('click',go);
     inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter')go(); if(ev.key==='Escape')close(); });
   }
@@ -1335,32 +1393,34 @@
   // (zellij focus/newpane retired 2026-06-11 — the cockpit is fully web+webterminal
   //  now; 终端 ▸ (openTerminal) covers attach AND resume, single-driver gated.)
   async function archiveInit(e,id,name){ e.stopPropagation(); if(!id)return;
-    if(!confirm('归档「'+name+'」?可在 cache/archive 找回。')) return;
-    try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast('已归档'); setTimeout(()=>loadData(),400);}catch(_){toast('归档失败');}
+    if(!confirm(LANG==='en'?`Archive “${name}”? You can recover it from cache/archive.`:'归档「'+name+'」?可在 cache/archive 找回。')) return;
+    try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_archived','已归档')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_archive_fail','归档失败'));}
   }
   async function deleteInit(e,id,name){ e.stopPropagation(); if(!id)return;
-    if(!confirm('删除「'+name+'」?会从看板移除(记录到 deleted_ids)。')) return;
-    try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast('已删除'); setTimeout(()=>loadData(),400);}catch(_){toast('删除失败');}
+    if(!confirm(LANG==='en'?`Delete “${name}”? It’s removed from the board (recorded in deleted_ids).`:'删除「'+name+'」?会从看板移除(记录到 deleted_ids)。')) return;
+    try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_deleted','已删除')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_delete_fail','删除失败'));}
   }
   // DD-038 挂起:弹快捷选项(明天上午/周一/3天后/1周后)+ 自定义时间 + 备注。
   function parkDialog(e,id,name,curWake){ if(e)e.stopPropagation();
-    if(!id){toast('没有卡片 id');return;}
+    if(!id){toast(t('to_no_id','没有卡片 id'));return;}
     if(document.getElementById('pkDlg'))return;
     const at9=d=>{d.setHours(9,0,0,0);return d;};
     const plus=n=>{const d=new Date();d.setDate(d.getDate()+n);return at9(d);};
     const nextMon=()=>{const d=new Date();let add=(8-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);return at9(d);};
     // datetime-local 需要本地时区的 "YYYY-MM-DDTHH:MM"(去掉时区偏移再切片)
     const localStr=d=>{const t=new Date(d.getTime()-d.getTimezoneOffset()*60000);return t.toISOString().slice(0,16);};
-    const opts=[{k:'明天上午',d:plus(1)},{k:'周一上午',d:nextMon()},{k:'3 天后',d:plus(3)},{k:'1 周后',d:plus(7)}];
+    const opts=LANG==='en'
+      ?[{k:'Tomorrow AM',d:plus(1)},{k:'Monday AM',d:nextMon()},{k:'In 3 days',d:plus(3)},{k:'In 1 week',d:plus(7)}]
+      :[{k:'明天上午',d:plus(1)},{k:'周一上午',d:nextMon()},{k:'3 天后',d:plus(3)},{k:'1 周后',d:plus(7)}];
     let sel=opts[0].d;  // 默认「明天上午」
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='pkDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>☾ 挂起「${esc(name)}」</h3>`+
-      `<div class="nssub">这张卡卡在外部限制(等评审 / 封网 …)现在做不了?挂起它 —— 从『等你』请走、<b>不抢注意力</b>,到设定时间<b>自动醒</b>(到点会在挂起带里变暖色提醒,不会硬弹回等你)。随时可解挂。</div>`+
-      `<label>什么时候唤醒</label><div class="nschips" id="pkChips">`+
+    dlg.innerHTML=`<div class="nsbox"><h3>${LANG==='en'?`☾ Snooze “${esc(name)}”`:'☾ 挂起「'+esc(name)+'」'}</h3>`+
+      `<div class="nssub">${LANG==='en'?'Card stuck on something external (review / freeze …) and can’t move? Snooze it — out of “Waiting on you”, <b>not grabbing attention</b>, and it <b>auto-wakes</b> at the time you set (it warms up in the Snoozed band, never hard-bounces back to needs-you). Unsnooze anytime.':'这张卡卡在外部限制(等评审 / 封网 …)现在做不了?挂起它 —— 从『等你』请走、<b>不抢注意力</b>,到设定时间<b>自动醒</b>(到点会在挂起带里变暖色提醒,不会硬弹回等你)。随时可解挂。'}</div>`+
+      `<label>${LANG==='en'?'When to wake it':'什么时候唤醒'}</label><div class="nschips" id="pkChips">`+
         opts.map((o,i)=>`<span class="nschip${i===0?' sel':''}" data-i="${i}">${o.k}</span>`).join('')+`</div>`+
-      `<label style="margin-top:12px">自定义时间</label><input type="datetime-local" id="pkCustom" value="${localStr(sel)}" style="font-family:var(--mono);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);width:100%;box-sizing:border-box">`+
-      `<label style="margin-top:12px">备注(可选)</label><input type="text" id="pkNote" spellcheck="false" placeholder="例:等 hsf3 MR 评审" value="">`+
-      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="pkCancel">取消</button><button class="btn primary" id="pkGo">挂起到此时 ☾</button></div></div>`;
+      `<label style="margin-top:12px">${LANG==='en'?'Custom time':'自定义时间'}</label><input type="datetime-local" id="pkCustom" value="${localStr(sel)}" style="font-family:var(--mono);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);width:100%;box-sizing:border-box">`+
+      `<label style="margin-top:12px">${LANG==='en'?'Note (optional)':'备注(可选)'}</label><input type="text" id="pkNote" spellcheck="false" placeholder="${LANG==='en'?'e.g. waiting on the hsf3 MR review':'例:等 hsf3 MR 评审'}" value="">`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="pkCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="pkGo">${LANG==='en'?'Snooze until then ☾':'挂起到此时 ☾'}</button></div></div>`;
     document.body.appendChild(dlg);
     const custom=dlg.querySelector('#pkCustom'), chips=[...dlg.querySelectorAll('.nschip')];
     const close=()=>dlg.remove();
@@ -1371,22 +1431,22 @@
     dlg.querySelector('#pkCancel').addEventListener('click',close);
     dlg.querySelector('#pkGo').addEventListener('click',async()=>{
       const when=custom.value?new Date(custom.value):sel;
-      if(isNaN(when.getTime())){toast('时间无效');return;}
+      if(isNaN(when.getTime())){toast(t('to_bad_time','时间无效'));return;}
       const note=dlg.querySelector('#pkNote').value.trim(); close();
       await parkInit(id,when.toISOString(),note); });
     custom.addEventListener('keydown',ev=>{ if(ev.key==='Escape')close(); });
   }
-  async function parkInit(id,wake_at,note){ toast('挂起中…');
+  async function parkInit(id,wake_at,note){ toast(t('to_parking','挂起中…'));
     try{ const r=await fetch(ORIGIN+'/api/park',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,wake_at,note})});
-      if(!r.ok)throw 0; OPEN.delete(id); toast('☾ 已挂起'); setTimeout(()=>loadData(),400);}catch(_){toast('挂起失败');}
+      if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_parked','☾ 已挂起')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_park_fail','挂起失败'));}
   }
   async function unparkInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
     try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-      if(!r.ok)throw 0; toast('已解挂'); setTimeout(()=>loadData(),400);}catch(_){toast('解挂失败');}
+      if(!r.ok)throw 0; toast(t('to_unparked','已解挂')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_unpark_fail','解挂失败'));}
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
-    if(!confirm('关闭子卡「'+name+'」?\n会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。')) return;
+    if(!confirm(LANG==='en'?`Close sub-card “${name}”?\nThis deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.`:'关闭子卡「'+name+'」?\n会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。')) return;
     await _closeSubcardReq(sid,id,false);
   }
   // Two-phase close: the first request is NOT forced. The server live-guard
@@ -1399,14 +1459,14 @@
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
         const why=j.hint||'该子卡还在使用中';
-        if(confirm('⚠️ 这张子卡还不该删:\n  '+why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。')){
+        if(confirm((LANG==='en'?`⚠️ This sub-card isn’t safe to delete yet:\n  ${why}\n\nForce-delete its worktree + branch anyway? Uncommitted changes are lost permanently and any running session is killed.`:'⚠️ 这张子卡还不该删:\n  '+why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。'))){
           return _closeSubcardReq(sid,id,true);
         }
-        toast('已取消'); return;
+        toast(t('to_cancelled','已取消')); return;
       }
       if(r.ok&&j.ok){ toast(j.removed_worktree?'✓ 已关闭 + 删除 worktree':'✓ 已关闭'); setTimeout(()=>loadData(),500); }
       else toast(j.hint||j.error||'关闭失败');
-    }catch(_){ toast('关闭失败'); }
+    }catch(_){ toast(t('to_close_fail','关闭失败')); }
   }
   // DD-034 单按钮:点「合并」= 子卡把目标合进自己 → stray 自动 FF 回目标。
   // 一个按钮按 job 状态变成状态文字(合并中…/排队中/落地受阻),无需第二次点。
@@ -1427,30 +1487,30 @@
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
   async function mergeSubcard(e,sid,name){ if(e)e.stopPropagation(); if(!sid)return;
-    const t=prompt('把子卡「'+name+'」合并回哪个分支?\n留空 = 主卡所在分支(默认)。\n子卡会先把该分支合进自己解冲突(拿不准会问你),之后 stray 自动落地回去——你只点这一次。','');
+    const t=prompt(LANG==='en'?`Merge sub-card “${name}” back into which branch?\nBlank = the main card’s branch (default).\nThe sub-card first merges that branch into itself to resolve conflicts (it’ll ask if unsure), then stray auto-lands it back — you only click once.`:'把子卡「'+name+'」合并回哪个分支?\n留空 = 主卡所在分支(默认)。\n子卡会先把该分支合进自己解冲突(拿不准会问你),之后 stray 自动落地回去——你只点这一次。','');
     if(t===null) return;   // cancelled
     await _mergeReq(sid,(t||'').trim(),false);
   }
   async function _mergeReq(sid,target,force){
-    toast('正在通知子卡合并…');
+    toast(t('to_merge_notify','正在通知子卡合并…'));
     try{ const r=await fetch(ORIGIN+'/api/subcard-merge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,target,force})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
-        if(confirm('⚠️ '+(j.warn||'有未提交改动')+'\n\n仍要合并(只合已提交的部分)吗?')) return _mergeReq(sid,target,true);
-        toast('已取消'); return;
+        if(confirm('⚠️ '+(j.warn||(LANG==='en'?'There are uncommitted changes':'有未提交改动'))+(LANG==='en'?'\n\nMerge anyway (only the committed part)?':'\n\n仍要合并(只合已提交的部分)吗?'))) return _mergeReq(sid,target,true);
+        toast(t('to_cancelled','已取消')); return;
       }
       if(r.ok&&j.ok){ toast(j.queued?('已排队,等前一个合并落地…'):('已通知子卡合并 '+j.target+';解完冲突后会自动落地回去,你不用管'),5000); setTimeout(()=>loadData(),600); }
       else toast(j.error||j.hint||'合并失败');
-    }catch(_){ toast('合并失败'); }
+    }catch(_){ toast(t('to_merge_fail','合并失败')); }
   }
   // DD-031: land — FF the target branch to the conflict-free merge branch, then auto-close.
   async function landSubcard(e,sid,force){ if(e)e.stopPropagation(); if(!sid)return;
-    toast('正在落地(fast-forward 目标分支)…');
+    toast(t('to_landing','正在落地(fast-forward 目标分支)…'));
     try{ const r=await fetch(ORIGIN+'/api/subcard-land',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({merge_sid:sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
-        if(confirm('⚠️ '+(j.reason||'主卡有未提交改动')+'\n\n仍要强制落地吗?')) return landSubcard(e,sid,true);
-        toast('已取消'); return;
+        if(confirm('⚠️ '+(j.reason||(LANG==='en'?'The main card has uncommitted changes':'主卡有未提交改动'))+(LANG==='en'?'\n\nForce-land anyway?':'\n\n仍要强制落地吗?'))) return landSubcard(e,sid,true);
+        toast(t('to_cancelled','已取消')); return;
       }
       if(r.status===409&&'catchup_sent' in j){
         // DD-031 follow-up: target advanced / sub-card got new commits — the
@@ -1459,9 +1519,9 @@
                             :('⚠ '+(j.error||'落地被拦')+';'+(j.hint||'')),6000);
         return;
       }
-      if(r.ok&&j.ok){ toast('✓ 已落地到 '+j.target+';子卡保留可继续使用,不需要时点 × 关闭',6000); setTimeout(()=>loadData(),600); }
+      if(r.ok&&j.ok){ toast((LANG==='en'?`✓ Landed to ${j.target}; the sub-card stays usable — click × to close it when you’re done`:'✓ 已落地到 '+j.target+';子卡保留可继续使用,不需要时点 × 关闭'),6000); setTimeout(()=>loadData(),600); }
       else toast(j.hint||j.error||'落地失败');
-    }catch(_){ toast('落地失败'); }
+    }catch(_){ toast(t('to_land_fail','落地失败')); }
   }
   // DD-015 Stage 3a: read-only recent conversation
   // Live read-only conversation mirror: reads the session jsonl (which Claude
@@ -1475,7 +1535,7 @@
       const turns=j.turns||[];
       const hb=m.querySelector('.histbody'); if(!hb)return;
       const atBottom = hb.scrollHeight-hb.scrollTop-hb.clientHeight < 80;
-      hb.innerHTML = turns.length?turns.map(t=>`<div class="ht ${esc(t.role)}"><div class="ht-role">${t.role==='user'?'你':'Claude'}</div><div class="ht-text">${esc(t.text)}</div></div>`).join(''):'<div style="color:var(--ink-faint);padding:24px;text-align:center">没有可显示的对话</div>';
+      hb.innerHTML = turns.length?turns.map(t=>`<div class="ht ${esc(t.role)}"><div class="ht-role">${t.role==='user'?tr('ht_you','你'):'Claude'}</div><div class="ht-text">${esc(t.text)}</div></div>`).join(''):`<div style="color:var(--ink-faint);padding:24px;text-align:center">${tr('hist_empty','没有可显示的对话')}</div>`;
       const cnt=m.querySelector('.hist-cnt'); if(cnt)cnt.textContent=turns.length;
       if(atBottom) hb.scrollTop=hb.scrollHeight;
     }catch(_){}
@@ -1483,7 +1543,7 @@
   function viewHistory(e,sid){ e.stopPropagation(); if(!sid){toast('该工作没有关联会话');return;}
     let m=document.getElementById('histModal');
     if(!m){m=document.createElement('div');m.id='histModal';m.className='histmask';document.body.appendChild(m);}
-    m.innerHTML=`<div class="histbox"><div class="histhead"><span>会话对话 · 最近 <b class="hist-cnt">…</b> 轮 · <span style="color:var(--run)">● 实时</span></span><button class="btn" onclick="closeHist()">关闭</button></div><div class="histbody"><div style="color:var(--ink-faint);padding:24px;text-align:center">加载中…</div></div><div class="histfoot"><input id="histInput" class="histin" placeholder="发条消息到这个会话(注入到它的终端)…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMsg('${esc(sid)}')}"><button class="btn primary" onclick="sendMsg('${esc(sid)}')">发送</button></div></div>`;
+    m.innerHTML=`<div class="histbox"><div class="histhead"><span>${t('hist_head','会话对话 · 最近')} <b class="hist-cnt">…</b> ${t('hist_turns','轮')} · <span style="color:var(--run)">${t('hist_live','● 实时')}</span></span><button class="btn" onclick="closeHist()">${t('tt_close','关闭')}</button></div><div class="histbody"><div style="color:var(--ink-faint);padding:24px;text-align:center">${t('hist_loading','加载中…')}</div></div><div class="histfoot"><input id="histInput" class="histin" placeholder="${esc(t('hist_ph','发条消息到这个会话(注入到它的终端)…'))}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMsg('${esc(sid)}')}"><button class="btn primary" onclick="sendMsg('${esc(sid)}')">${t('hist_send','发送')}</button></div></div>`;
     m.onclick=ev=>{if(ev.target===m)closeHist();};
     loadHist(sid);
     clearInterval(_histTimer); _histTimer=setInterval(()=>loadHist(sid), 4000);
@@ -1496,9 +1556,9 @@
     try{
       const r=await fetch(ORIGIN+'/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,text})});
       const j=await r.json();
-      if(r.ok){ inp.value=''; toast('已发送到会话'); setTimeout(()=>loadHist(sid),1200); }
-      else toast(j.hint||j.error||'发送失败');
-    }catch(_){ toast('发送失败'); }
+      if(r.ok){ inp.value=''; toast(t('hist_sent','已发送到会话')); setTimeout(()=>loadHist(sid),1200); }
+      else toast(j.hint||j.error||t('hist_send_fail','发送失败'));
+    }catch(_){ toast(t('hist_send_fail','发送失败')); }
     inp.disabled=false; inp.focus();
   }
   // DD-018 §B: embedded ttyd terminal — resume the session IN the cockpit
@@ -1507,30 +1567,30 @@
   // (would fork the jsonl), and asks for confirm when one might be parked.
   // B (DD-020): AI 建议下一句 — 全局视角、多选;点一条即注入(/api/send)或复制。
   async function suggestReplies(e,sid){ if(e&&e.stopPropagation)e.stopPropagation();
-    if(!sid){toast('该工作没有关联会话');return;}
+    if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     let m=document.getElementById('suggModal');
     if(!m){m=document.createElement('div');m.id='suggModal';m.className='histmask';document.body.appendChild(m);}
     m.dataset.sid=sid;
-    m.innerHTML=`<div class="suggbox"><div class="sugghead"><span>AI 建议的下一句 · <code>${esc(sid.slice(0,8))}</code></span><button class="btn" onclick="closeSugg()">关闭</button></div><div class="suggbody"><div class="sugg-load">生成中…(全局视角,几秒)</div></div></div>`;
+    m.innerHTML=`<div class="suggbox"><div class="sugghead"><span>${t('sugg_head','AI 建议的下一句')} · <code>${esc(sid.slice(0,8))}</code></span><button class="btn" onclick="closeSugg()">${t('tt_close','关闭')}</button></div><div class="suggbody"><div class="sugg-load">${t('sugg_gen','生成中…(全局视角,几秒)')}</div></div></div>`;
     m.onclick=ev=>{if(ev.target===m)closeSugg();};
     try{
       const r=await fetch(ORIGIN+'/api/suggest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
       const j=await r.json().catch(()=>({}));
       const body=m.querySelector('.suggbody'); if(!body||m.dataset.sid!==sid)return;
       if(r.ok&&(j.suggestions||[]).length){
-        body.innerHTML=`<div class="sugg-hint">点一条 → 注入到这条会话(无活跃 pane 则复制)</div>`+
+        body.innerHTML=`<div class="sugg-hint">${t('sugg_hint','点一条 → 注入到这条会话(无活跃 pane 则复制)')}</div>`+
           j.suggestions.map(s=>`<button class="sugg-opt" onclick='sendSuggestion("${esc(sid)}",this.dataset.t)' data-t="${esc(s)}">${esc(s)}</button>`).join('');
-      } else { body.innerHTML=`<div class="sugg-load">${esc((j&&(j.hint||j.error))||'没拿到建议')}</div>`; }
-    }catch(_){ const body=m.querySelector('.suggbody'); if(body)body.innerHTML='<div class="sugg-load">请求失败</div>'; }
+      } else { body.innerHTML=`<div class="sugg-load">${esc((j&&(j.hint||j.error))||t('sugg_none','没拿到建议'))}</div>`; }
+    }catch(_){ const body=m.querySelector('.suggbody'); if(body)body.innerHTML=`<div class="sugg-load">${t('req_fail','请求失败')}</div>`; }
   }
   async function sendSuggestion(sid,text){
     try{
       const r=await fetch(ORIGIN+'/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,text})});
       const j=await r.json().catch(()=>({}));
-      if(r.ok){ toast('已发送到会话'); closeSugg(); return; }
+      if(r.ok){ toast(t('hist_sent','已发送到会话')); closeSugg(); return; }
       // no live pane → copy to clipboard so you can paste into the terminal
-      await copyText(text); toast('无活跃 pane,已复制到剪贴板'); closeSugg();
-    }catch(_){ await copyText(text); toast('已复制到剪贴板'); closeSugg(); }
+      await copyText(text); toast(t('sugg_nopane_copied','无活跃 pane,已复制到剪贴板')); closeSugg();
+    }catch(_){ await copyText(text); toast(t('copied_clip','已复制到剪贴板')); closeSugg(); }
   }
   async function copyText(t){ try{ await navigator.clipboard.writeText(t); }
     catch(_){ const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch(e){}ta.remove(); } }
@@ -1544,30 +1604,30 @@
   function getTermModal(){
     let m=document.getElementById('termModal');
     if(!m){ m=document.createElement('div'); m.id='termModal'; m.className='termmask';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"><span class="termtabs"></span><span class="tsp"></span><a class="btn ttnew" target="_blank" rel="noopener" title="若终端空白(ttyd 拒绝被内嵌),用此在新标签打开">↗ 新标签</a><button class="btn" onclick="hideTerm()" title="保留所有终端运行,随时点卡片「终端」秒回">关闭</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">正在启动终端…</b><span class="tl-sub"></span></div></div></div></div></div><div class="termres" hidden></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"><span class="termtabs"></span><span class="tsp"></span><a class="btn ttnew" target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn" onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div></div></div><div class="termres" hidden></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); }; }
     return m;
   }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
-    if(!sid){toast('该工作没有关联会话');return;}
+    if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     const m=getTermModal();
     // already have a live terminal for this sid → just reveal it (instant,
     // same WS, scroll preserved, zero re-resume).
     if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){ _revealTerm(m); setActiveTerm(sid); return; }
-    _revealTerm(m); showTermLoading('正在 resume 会话 · 启动终端…','首次打开要等 claude resume + tmux,几秒');
+    _revealTerm(m); showTermLoading(t('tt_resuming','正在 resume 会话 · 启动终端…'),t('tt_resuming_sub','首次打开要等 claude resume + tmux,几秒'));
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
       hideTermLoading();
-      if(j.error==='maybe_live'&&j.need_force){ if(confirm(j.hint||'该会话可能还在别处开着,确定在驾驶舱新开一个副本?')) openTerminal(null,sid,true); return; }
-      if(String(j.error||'').indexOf('ttyd')>=0){ toast('未装 ttyd:brew install ttyd'); return; }
-      toast(j.hint||j.error||'打开终端失败');
-    }catch(_){ hideTermLoading(); toast('打开终端失败'); }
+      if(j.error==='maybe_live'&&j.need_force){ if(confirm(j.hint||t('tt_maybe_live','该会话可能还在别处开着,确定在驾驶舱新开一个副本?'))) openTerminal(null,sid,true); return; }
+      if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
+      toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
+    }catch(_){ hideTermLoading(); toast(t('tt_open_fail','打开终端失败')); }
   }
   function showTermLoading(msg,sub){ const m=document.getElementById('termModal'); if(!m)return;
     const o=m.querySelector('.term-loading'); if(!o)return;
-    o.querySelector('.tl-msg').textContent=msg||'正在启动终端…'; o.querySelector('.tl-sub').textContent=sub||''; o.hidden=false; }
+    o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…'); o.querySelector('.tl-sub').textContent=sub||''; o.hidden=false; }
   function hideTermLoading(){ const o=document.getElementById('termModal')?.querySelector('.term-loading'); if(o)o.hidden=true; }
   function addTerm(sid,url,reused){
     const stack=getTermModal().querySelector('.termstack');
@@ -1609,7 +1669,7 @@
   function findRowForSid(sid){ return (DATA.allRows||DATA.rows||[]).find(r=>r.session===sid||(r.sessions||[]).includes(sid)); }
   // floating-panel chips: a glanceable TEXT label (MR/CR/ISSUE…) marks the kind,
   // and same-type chips render as one fanned cluster (--i index, --n cluster size).
-  const RES_LBL={mr:'MR',pr:'PR',cr:'CR',issue:'ISSUE',deployment:'DEPLOY',doc:'DOC',other:'LINK',branch:'BRANCH',tag:'TAG',worktree:'WORKTREE',dir:'目录'};
+  const RES_LBL={mr:'MR',pr:'PR',cr:'CR',issue:'ISSUE',deployment:'DEPLOY',doc:'DOC',other:'LINK',branch:'BRANCH',tag:'TAG',worktree:'WORKTREE',dir:'DIR'};
   const resLbl=t=>RES_LBL[(t||'').toLowerCase()]||(t||'REF').toUpperCase().slice(0,5);
   function groupByType(arts){const g={},ord=[];for(const a of (arts||[])){const t=(a.type||'other').toLowerCase();if(!g[t]){g[t]=[];ord.push(t);}g[t].push(a);}return ord.map(t=>({type:t,items:g[t]}));}
   // one row in the list: text badge (MR/CR/…) + title; click to open or copy.
@@ -1620,8 +1680,8 @@
     const head=esc(isLoc?(a.ref_id||a.title||''):(hasTitle?a.title:(a.ref_id||resLbl(t))));
     // 代码位置:保持单行(点击复制),腾空间给外部资源。
     if(isLoc){const v=a.ref_id||a.title||'';
-      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">`+
-        `<span class="rc-ic">${lbl}</span><span class="rc-l">${head}</span><span class="rc-copy">复制</span></button>`;}
+      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="${esc(tr('rc_copy_tip','点击复制:'))}${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast(tr('rc_copied','已复制 ')+this.dataset.copy))">`+
+        `<span class="rc-ic">${lbl}</span><span class="rc-l">${head}</span><span class="rc-copy">${tr('rc_copy','复制')}</span></button>`;}
     // DD-037 外部资源:两行 —— 标题 over 常驻元信息(编号 · 状态 · 时效),状态不再藏 hover。
     const refHtml=(hasTitle&&a.ref_id)?`<span class="rc-ref">${esc(a.ref_id)}</span>`:'';
     const badge=resBadge(a);                         // 彩色状态胶囊('' = unknown)
@@ -1642,8 +1702,8 @@
     const list=arts=>groupByType(arts).flatMap(g=>sortRes(g.items)).map(resChip).join('');
     const rid=esc((row&&row.id)||'');
     let html='';
-    if(ea.length) html+=`<div class="tr-h">外部资源 · ${ea.length}<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${rid}')">⟳ 实查</button></div>`+list(ea);
-    if(la.length) html+=`<div class="tr-h tr-h2">代码位置 · ${la.length}</div>`+list(la);
+    if(ea.length) html+=`<div class="tr-h">${t('sec_resources','外部资源')} · ${ea.length}<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${rid}')">${t('res_recheck','⟳ 实查')}</button></div>`+list(ea);
+    if(la.length) html+=`<div class="tr-h tr-h2">${t('sec_codeloc','代码位置')} · ${la.length}</div>`+list(la);
     res.innerHTML=html;
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
@@ -1665,17 +1725,17 @@
     const open=new Set([...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid));
     const item=(r,isSub)=>{ const s=r.session||(r.sessions||[])[0]||r.origin_session||'';
       const on=s===sid;
-      const close=isSub?`<span class="ts-close" title="关闭子卡(删除它的 worktree + 分支)" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
-      // DD-034 单按钮(同 dashboard 逻辑):合并 / 合并中… / 排队中… / 落地受阻
+      const close=isSub?`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
+      // DD-034 single button (same logic as the dashboard): merge / merging / queued / land-blocked
       let mrg='';
       if(isSub){ const _mj=(MJOBS||[]).find(j=>j.sub_sid===s);
         if(_mj){ const wb=(_mj.land||{}).wip_block;
-          mrg = _mj.state==='queued' ? `<span class="ts-merge" title="排队中(串行)">排队中…</span>`
-              : wb ? `<span class="ts-merge" title="主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地">落地受阻</span>`
-              : `<span class="ts-merge" title="子卡合并中,完成后自动落地回去">合并中…</span>`;
-        } else { const _ms=r.merge_status;   // 已合并(ahead=0)→ 不渲染按钮,同 mergeOrLandBtn
+          mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
+              : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
+              : `<span class="ts-merge" title="${esc(LANG==='en'?'the sub-card is merging; it auto-lands when done':'子卡合并中,完成后自动落地回去')}">${t('mj_merging','合并中…')}</span>`;
+        } else { const _ms=r.merge_status;   // already merged (ahead=0) → no button, like mergeOrLandBtn
           mrg = (_ms && !(_ms.ahead>0)) ? ''
-              : `<span class="ts-merge" title="合并这张子卡回主干(自动落地)" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">合并</span>`; }
+              : `<span class="ts-merge" title="${esc(LANG==='en'?'Merge this sub-card back to the trunk (auto-lands)':'合并这张子卡回主干(自动落地)')}" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</span>`; }
       }
       // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).
       const subt=(r.subtitle||'').trim();
@@ -1698,14 +1758,14 @@
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
-    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · 点击${rootOn?'(当前就在主卡)':'切回主卡终端'}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button>`;
-    html+=`<div class="tside-sub-h">二级 · 子卡 ${nSub}</div>`;
+    html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
-    for(const p of myPending) html+=`<div class="tside-item sub pending" title="子卡正在后台创建+总结,稍候自动出现并可点击">`+
-      `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · 创建中…</span></div>`;
-    if(!nSub) html+=`<div class="tside-empty">还没有子卡</div>`;
-    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="在这张主卡下起一个新子卡(独立 worktree 里跑 claude -p)">＋ 子卡</button>`;
+    for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
+      `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
+    if(!nSub) html+=`<div class="tside-empty">${t('ts_no_subs','还没有子卡')}</div>`;
+    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree 里跑 claude -p)'))}">${t('ts_add','＋ 子卡')}</button>`;
     side.innerHTML=html;
   }
   // 交互优化 / #3: a horizontal progress timeline for the ACTIVE card, shown atop
@@ -1742,24 +1802,24 @@
   }
   // 一个整洁的弹框替代之前连续两个 prompt():任务(多行)+ 可选名字,一次填完。
   function spawnSubcardFromUI(e,rootSid){ if(e)e.stopPropagation();
-    if(!rootSid){toast('没有可作父卡的会话');return;}
+    if(!rootSid){toast(t('sc_no_parent','没有可作父卡的会话'));return;}
     const root=(DATA.rows||[]).find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
-    const pname=(root&&root.name)||'当前卡';
+    const pname=(root&&root.name)||t('sc_curcard','当前卡');
     const cwd=(root&&root.code_location&&root.code_location.main_repo)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
     if(document.getElementById('scDlg'))return;
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='scDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>＋ 子卡</h3><div class="nssub">在「${esc(pname)}」下起一个独立 worktree 的子任务(后台 <code>claude -p</code> 跑,跑完在左侧 resume 接管)。</div>`+
-      `<label>任务(可留空)</label><textarea id="scTask" class="nstext" rows="3" placeholder="要这个子卡去做的事,例:把鉴权超时改成可配置并补测试。留空 = 起一张空白子卡,进终端说第一句即开工" spellcheck="false"></textarea>`+
-      `<label style="margin-top:13px">名字 · worktree 名(可留空自动命名)</label><input type="text" id="scName" placeholder="如 authz-timeout(留空则 task-xxxx)" spellcheck="false">`+
-      `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Claude 会列出拆分方案,确认后自动 fan out(stray-subcards skill)</div>`+
-      `<div class="nsacts"><button class="btn" id="scCancel">取消</button><button class="btn primary" id="scGo">起子卡 ▸</button></div></div>`;
+    dlg.innerHTML=`<div class="nsbox"><h3>${t('sc_title','＋ 子卡')}</h3><div class="nssub">${LANG==='en'?`Start a sub-task under “${esc(pname)}” in its own worktree (runs <code>claude -p</code> in the background; resume it on the left when it’s done).`:`在「${esc(pname)}」下起一个独立 worktree 的子任务(后台 <code>claude -p</code> 跑,跑完在左侧 resume 接管)。`}</div>`+
+      `<label>${t('sc_task_label','任务(可留空)')}</label><textarea id="scTask" class="nstext" rows="3" placeholder="${esc(t('sc_task_ph','要这个子卡去做的事,例:把鉴权超时改成可配置并补测试。留空 = 起一张空白子卡,进终端说第一句即开工'))}" spellcheck="false"></textarea>`+
+      `<label style="margin-top:13px">${t('sc_name_label','名字 · worktree 名(可留空自动命名)')}</label><input type="text" id="scName" placeholder="${esc(t('sc_name_ph','如 authz-timeout(留空则 task-xxxx)'))}" spellcheck="false">`+
+      `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">${LANG==='en'?'Tip: you can also just say “split into sub-cards: task A, task B” in this card’s session — Claude lists a split and fans it out on your OK (stray-subcards skill).':'提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Claude 会列出拆分方案,确认后自动 fan out(stray-subcards skill)'}</div>`+
+      `<div class="nsacts"><button class="btn" id="scCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="scGo">${t('sc_go','起子卡 ▸')}</button></div></div>`;
     document.body.appendChild(dlg);
     const ta=dlg.querySelector('#scTask'); ta.focus();
     const close=()=>dlg.remove();
     dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
     dlg.querySelector('#scCancel').addEventListener('click',close);
     const go=async()=>{ const task=ta.value.trim();   // 任务可空:起空白子卡,进终端说第一句即开工
-      const name=dlg.querySelector('#scName').value.trim(); close(); toast(task?'正在起子卡…':'正在起空白子卡…');
+      const name=dlg.querySelector('#scName').value.trim(); close(); toast(task?t('sc_starting','正在起子卡…'):t('sc_starting_blank','正在起空白子卡…'));
       try{
         const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({parent:rootSid,cwd,worktree:true,name,prompt:task})});
@@ -1772,7 +1832,7 @@
           loadData();   // DD-027: 子卡占位卡即时上板(嵌套在父卡下)
           toast(j.trust_warning?('✓ 子卡已起;⚠ '+j.trust_warning):'✓ 子卡已起,正在创建…',j.trust_warning?7000:undefined);
         } else toast(j.hint||j.error||'起子卡失败');
-      }catch(_){ toast('起子卡失败'); } };
+      }catch(_){ toast(t('to_spawn_fail','起子卡失败')); } };
     dlg.querySelector('#scGo').addEventListener('click',go);
     // Cmd/Ctrl+Enter 提交;Esc 取消(textarea 里单 Enter 换行)
     ta.addEventListener('keydown',ev=>{ if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))go(); if(ev.key==='Escape')close(); });
@@ -1811,7 +1871,7 @@
       const r=findRowForSid(rs), nm=r&&r.name?r.name:'';
       const rootOpen=openSids.has(rs), on=rs===activeRoot;
       const icon=r?statusIcon(r.band,11):'';   // r.band is the family-rolled-up band
-      const lbl=rs.indexOf('new-')===0?'🆕 新会话':esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
+      const lbl=rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
       // 子卡状态小圆点:每个子卡一个,颜色=真实 band(running 转圈 / needs_you 红 / …),
       // 悬停看「名字 · 状态」,点它直接开那张子卡的终端 —— 子卡停了在 Header 一眼可见。
       const dots=((r&&r.children)||[]).slice(0,8).map(c=>
@@ -1853,14 +1913,14 @@
       const j=await r.json().catch(()=>({}));
       if(j&&j.ok){ toast(j.n?`实查完成 · ${j.n} 项状态有变化`:'实查完成 · 状态无变化'); await loadData(); }
       else toast((j&&j.reason)||'实查不可用');
-    }catch(e){ toast('实查失败:'+e); }
+    }catch(e){ toast(t('to_recheck_fail','实查失败')+': '+e); }
     finally{ if(btn){btn.disabled=false;btn.textContent='⟳ 实查';} }
   }
   // DD-035 S4: mark a resource transition event read (one identity, or whole card).
   async function ackResEvent(ev,cardId,identity){ if(ev)ev.stopPropagation();
     try{ await fetch(ORIGIN+'/api/resource-ack',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(identity?{identity}:{card_id:cardId})});
-      toast('已标记已读'); await loadData();
+      toast(t('to_marked_read','已标记已读')); await loadData();
     }catch(e){ toast('操作失败'); } }
 
   function setView(v){document.body.dataset.view=v;try{localStorage.setItem('cockpit-view',v)}catch(e){}
@@ -1894,8 +1954,8 @@
       b.classList.add('spinning');
       try{
         const r=await fetch(ORIGIN+'/api/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-        toast((r.ok||r.status===202)?'正在后台重新分析最近会话…完成后自动更新':'刷新失败');
-      }catch(_){ toast('刷新失败(服务未启动?)'); }
+        toast((r.ok||r.status===202)?(LANG==='en'?'Re-analyzing recent sessions in the background… updates automatically':'正在后台重新分析最近会话…完成后自动更新'):t('to_refresh_fail','刷新失败'));
+      }catch(_){ toast(t('to_refresh_fail','刷新失败(服务未启动?)')); }
       const start=lastSig; let waited=0;
       const iv=setInterval(()=>{ waited+=2500; if(lastSig!==start||waited>120000){clearInterval(iv);b.classList.remove('spinning');} },2500);
     });
@@ -1907,11 +1967,11 @@
     const shortp=c=>c.replace(/^.*\/([^/]+\/[^/]+)$/,'…/$1');
     const chips=cwds.slice(0,8).map(c=>`<span class="nschip" title="${esc(c)}" data-cwd="${esc(c)}">${esc(shortp(c))}</span>`).join('');
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='nsDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>＋ 新建任务</h3><div class="nssub">在选定目录里从头开始一条新的 Claude 会话。开始干活后,几句话之内驾驶舱会自动为它生成一张卡片。</div>`+
-      `<label>工作目录</label><input type="text" id="nsCwd" placeholder="~/Code/..." value="${esc(cwds[0]||'')}" spellcheck="false">`+
+    dlg.innerHTML=`<div class="nsbox"><h3>${t('nt_title','＋ 新建任务')}</h3><div class="nssub">${t('nt_sub','在选定目录里从头开始一条新的 Claude 会话。开始干活后,几句话之内驾驶舱会自动为它生成一张卡片。')}</div>`+
+      `<label>${LANG==='en'?'Working directory':'工作目录'}</label><input type="text" id="nsCwd" placeholder="~/Code/..." value="${esc(cwds[0]||'')}" spellcheck="false">`+
       (chips?`<div class="nschips">${chips}</div>`:'')+
-      `<label class="nswtrow"><input type="checkbox" id="nsWt"> 在新 git worktree 里开(任务隔离,自动命名)</label>`+
-      `<div class="nsacts"><button class="btn" id="nsCancel">取消</button><button class="btn primary" id="nsGo">开始 ▸</button></div></div>`;
+      `<label class="nswtrow"><input type="checkbox" id="nsWt"> ${LANG==='en'?'Open in a new git worktree (task isolation, auto-named)':'在新 git worktree 里开(任务隔离,自动命名)'}</label>`+
+      `<div class="nsacts"><button class="btn" id="nsCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="nsGo">${LANG==='en'?'Start ▸':'开始 ▸'}</button></div></div>`;
     document.body.appendChild(dlg);
     const inp=dlg.querySelector('#nsCwd'); inp.focus(); inp.select();
     const wt=dlg.querySelector('#nsWt');
@@ -1934,11 +1994,11 @@
       if(r.ok&&j.url){ addTerm(j.token,j.url); setActiveTerm(j.token); loadData(); return; }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast('未装 ttyd:brew install ttyd'); return; }
-      toast((j.error==='not a directory'?'目录不存在:':'')+(j.hint||j.error||'新建会话失败'));
-    }catch(_){ hideTermLoading(); toast('新建会话失败'); }
+      toast((j.error==='not a directory'?(LANG==='en'?'No such directory: ':'目录不存在:'):'')+(j.hint||j.error||t('to_newsess_fail','新建会话失败')));
+    }catch(_){ hideTermLoading(); toast(t('to_newsess_fail','新建会话失败')); }
   }
   (function(){ const nb=document.getElementById('newTaskBtn'); if(nb)nb.addEventListener('click',newSession); })();
-  (function(){ const b=document.getElementById('collapseAllBtn'); if(b)b.addEventListener('click',()=>{ OPEN.clear(); document.querySelectorAll('.row.open').forEach(r=>r.classList.remove('open')); toast('已收起全部卡片'); }); })();
+  (function(){ const b=document.getElementById('collapseAllBtn'); if(b)b.addEventListener('click',()=>{ OPEN.clear(); document.querySelectorAll('.row.open').forEach(r=>r.classList.remove('open')); toast(t('to_collapsed','已收起全部卡片')); }); })();
   // ── 键盘交互层 (交互优化) ──────────────────────────────────────────────
   // Esc 关掉最上层的弹层;不打字 / 不在内嵌终端里时,单键直驱高频操作。
   // 注意:焦点在终端 iframe 内时,keydown 进不了父文档 —— 所以在终端里敲
