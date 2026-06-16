@@ -41,10 +41,13 @@ def test_reconstruct_url():
     r = _resources.reconstruct_url
     remote = "git@code.example.com:grp/repo.git"
     assert r("mr", "27810004", remote) == "https://code.example.com/grp/repo/codereview/27810004"
-    assert r("cr", "5", remote).endswith("/codereview/5")
+    # 可疑小号不反向重构(真 codereview 号是 8 位大数;小 iid 拼 /codereview/N 必 404)
+    assert r("cr", "5", remote) == ""           # 小号 → 不瞎拼
+    assert r("mr", "289", remote) == ""         # 仓库内 MR iid 误当 codereview 号(用户实测 bug)
+    assert r("mr", "1000000", remote).endswith("/codereview/1000000")  # 7 位起视为真号
     assert r("issue", "5", remote) == ""        # aone issue grammar needs a project id
     assert r("mr", "not-a-number", remote) == ""
-    assert r("mr", "5", "") == ""               # no remote → can't build
+    assert r("mr", "27810004", "") == ""        # no remote → can't build
 
 
 def test_resolve_urls_backfill_beats_reconstruct():
@@ -58,10 +61,17 @@ def test_resolve_urls_backfill_beats_reconstruct():
 
 
 def test_resolve_urls_reconstruct_fallback():
-    arts = [{"type": "cr", "ref_id": "999"}]                              # url nowhere in text
+    arts = [{"type": "cr", "ref_id": "27819999"}]                         # 真号(大),url nowhere in text
     n = _resources.resolve_urls(arts, jsonl_text="no url here", remote="git@h:g/r.git")
-    assert n == 1 and arts[0]["url"] == "https://h/g/r/codereview/999"
+    assert n == 1 and arts[0]["url"] == "https://h/g/r/codereview/27819999"
     assert arts[0]["url_source"] == "reconstructed"
+
+
+def test_resolve_urls_skips_small_iid():
+    # 小号(仓库内 MR iid)既不 harvest 也不重构 → 保持无 url,展示层会丢弃
+    arts = [{"type": "mr", "ref_id": "289"}]
+    n = _resources.resolve_urls(arts, jsonl_text="no url here", remote="git@h:g/r.git")
+    assert n == 0 and not arts[0].get("url")
 
 
 def test_resolve_urls_leaves_existing_and_urlless():

@@ -785,6 +785,16 @@ def _attach_resource_urls(mindmap: dict) -> int:
             cwd = _resume_cwd_for(sids[0])
             n += _resources.resolve_urls(arts, _jsonl_text_cached(sids[0]),
                                          _remote_for_cwd(cwd))
+            # 丢掉解析后仍无真 URL 的 codereview 条目(mr/cr/pr 有 ref 却拼不出链接
+            # = 可疑小号,既点进去 404 又常与真 CR 重复)。harvest 到完整 URL 或大号
+            # 重构成功的都保留;只清这种拼不出的噪声。render-time,不动 summary。
+            kept = [a for a in arts if not (
+                isinstance(a, dict)
+                and (a.get("type") or "").lower() in ("mr", "cr", "pr")
+                and a.get("ref_id")
+                and not str(a.get("url") or "").startswith("http"))]
+            if len(kept) != len(arts):
+                init["artifacts"] = kept
     return n
 
 
