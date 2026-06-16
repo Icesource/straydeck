@@ -17,7 +17,7 @@
 #                  same convention as ~/.fzf, ~/.nvm, ~/.oh-my-zsh; the
 #                  tool manages this directory, users don't touch it)
 #   INSTALL_REF    branch/tag to checkout   (default: stable — the released line)
-#   LANG_CHOICE    zh-CN | en               (default: zh-CN)
+#   LANG_CHOICE    zh-CN | en               (default: en)
 #   NO_SKILL=1     skip SKILL install
 #
 # Read me before piping: source is at
@@ -28,7 +28,7 @@ set -euo pipefail
 # --- knobs -------------------------------------------------------------------
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
 INSTALL_REF="${INSTALL_REF:-stable}"
-LANG_CHOICE="${LANG_CHOICE:-zh-CN}"
+LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
 REPO_URL="${REPO_URL:-https://github.com/Icesource/claude-stray.git}"
 

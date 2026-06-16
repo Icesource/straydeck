@@ -639,7 +639,7 @@
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
     let s=(Date.now()-u)/1000; if(s<0)s=0;
-    if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+'天'; }
+    if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+(LANG==='en'?'d':'天'); }
   function idleSecs(iso){ const u=Date.parse(iso); return isNaN(u)?0:Math.max(0,(Date.now()-u)/1000); }
   // DD-038 挂起:把唤醒时刻渲染成相对的「…后唤醒」(未到点)/「到点了」(已过)。
   function humanWake(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -829,6 +829,8 @@
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
     CFG=(d&&d.config)||{};
+    LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
+    document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
     buildRows(); refreshUI();
   }catch(e){} }
   let _es=null;
@@ -844,6 +846,67 @@
   // look stale. Force an immediate refresh + SSE reconnect the instant you return.
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ loadData(); if(!_es) startLive(); }});
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  // --- i18n (DD-041): high-visibility UI chrome. config.lang='en' flips the
+  // everyday board chrome to English; anything without an EN key falls back to
+  // the zh default passed inline, so a missing key never breaks the UI. ---
+  let LANG='zh';
+  const STR={ en:{
+    sub:'· attention cockpit',
+    hud_inflight:'In flight', hud_needs:'Waiting on you', hud_review:'To review', hud_airun:'AI running', hud_idle:'Idle',
+    band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
+    band_idle:'Idle', band_done:'Done this week', band_parked:'Snoozed', band_paused:'Paused',
+    btn_new:'＋ New task',
+    btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
+    btn_collapse_title:'Collapse all expanded cards · shortcut c',
+    btn_refresh_title:'Refresh (incremental): pick up new + recently-updated sessions and re-classify. Full history: stray --backfill · shortcut r',
+    btn_theme_title:'Toggle light / dark · shortcut t',
+    v_project:'By project', v_attention:'By attention', v_archive:'Archive',
+    v_project_title:'By project · shortcut 1', v_attention_title:'By attention · shortcut 2', v_archive_title:'Archive · shortcut 3',
+    clock_live:'Live',
+    disc:'<b>Live</b>: status is driven by Claude Code hooks (running / idle / needs-you). “Main / side” and “priority” are examples — drag to reorder. · Press <b>?</b> for shortcuts',
+    reason_needs:'Waiting on your call on the next step', reason_dun:'AI finished — your turn to review',
+    mid_running:'In flight', mid_preparing:'Preparing…',
+    mid_preparing_title:'Card created; the AI summary (progress / resources / name) fills in shortly.',
+    sec_blockers:'Blockers / waiting', sec_resources:'External resources',
+    res_recheck:'⟳ Re-check', res_recheck_title:'Re-check live status with a1/gh',
+    next_prefix:'▸ Next:', next_title:'The next action, inferred by the AI', sd_next:'Next',
+    tl_progress:'Progress', no_progress:'(no progress summary yet)', fresh_tag:'● Live · this round',
+    es_noclaude_t:'⚠ claude CLI not found',
+    es_noclaude_b:'Background analysis can’t run. Make sure Claude Code is installed, <code>claude</code> is on PATH and logged in (try <code>claude -p hi</code>), then refresh.',
+    es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
+    es_fail_t:'⚠ Background sync hit a problem', es_fail_b:'Sync failed.',
+    es_fail_b2:'Fix it and refresh, or run <code>stray --refresh</code> in a terminal.',
+    es_empty_t:'No cards yet',
+    es_empty_b:'No Claude Code sessions in the last 48h? To pull in all your history, run <code>stray --backfill</code> in a terminal.',
+    all_idle:'Everything’s idle — if something just happened but nothing changed, run stray --diagnose to check the hooks are wired up.',
+    mid_notstarted:'🆕 Not started · open the terminal and say the first line',
+    mid_notstarted_title:'claude is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
+    tier_main:'Main', tier_side:'Side · personal / interests',
+    mind_head:'Map · projects → tasks',
+    await_prefix:'⏳ Waiting on you: ', meta_level:'Level', meta_ws:'Workspace',
+    btn_retitle:'↻ Rename',
+    btn_retitle_title:'The main title was auto-set and frozen at the start. Click to change it — the AI pre-fills a suggestion you can keep or edit (the subtitle still tracks the current focus).',
+    btn_retime:'Reschedule', btn_retime_title:'Change the wake time / snooze a bit longer',
+    btn_unpark:'Unsnooze', btn_park:'Snooze…',
+    btn_park_title:'Snooze: when a card is stuck on something external (review / freeze) and can’t move, take it out of “Waiting on you”, stop it grabbing attention, and auto-wake it at a set time.',
+    btn_terminal:'Terminal ▸', btn_resume_src:'Back to source session', btn_history:'View chat',
+    btn_archive:'Archive', btn_delete:'Delete',
+    sec_codeloc:'Code locations',
+  } };
+  function t(k, zh){ const e=STR.en[k]; return (LANG==='en' && e!=null) ? e : zh; }
+  function bandLabel(key, zh){ return t('band_'+key, zh); }
+  // Translate the static top-bar chrome (present in HTML before CFG loads).
+  function applyChromeLang(){
+    const set=(sel,txt,title)=>{const el=document.querySelector(sel); if(!el)return; if(txt!=null)el.textContent=txt; if(title!=null)el.title=title;};
+    set('.brand .sub', t('sub','· 注意力驾驶舱'));
+    set('#newTaskBtn', t('btn_new','＋ 新建任务'), t('btn_new_title','在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n'));
+    set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
+    set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类。全量导入历史用 stray --backfill · 快捷键 r'));
+    set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
+    const vt=document.getElementById('viewtog');
+    if(vt){const m={project:['v_project','按项目','v_project_title','按项目 · 快捷键 1'],attention:['v_attention','按注意力','v_attention_title','按注意力 · 快捷键 2'],archive:['v_archive','归档','v_archive_title','归档 · 快捷键 3']};
+      vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
+  }
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
     {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'本周完成',collapse:true},
     {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
@@ -877,13 +940,14 @@
   function rebuildHud(){
   const c=DATA.counts||{}; active=(c.needs_you||0)+(c.done_unread||0)+(c.running||0)+(c.idle||0);
   document.getElementById('hud').innerHTML=
-    `<div class="stat"><span class="n">${active}</span><span class="lbl">进行中</span></div><span class="sep">·</span>`+
-    `<div class="stat k-needs"><span class="n">${c.needs_you||0}</span><span class="lbl">等你</span></div>`+
-    `<div class="stat k-dun${(c.done_unread||0)>0?' on':''}"><span class="n">${c.done_unread||0}</span><span class="lbl">待查看</span></div>`+
-    `<div class="stat k-run"><span class="n">${c.running||0}</span><span class="lbl">AI在跑</span></div>`+
-    `<div class="stat k-idle"><span class="n">${c.idle||0}</span><span class="lbl">闲置</span></div>`;
-  const _cl=document.getElementById('clock'); if(_cl)_cl.textContent='实时 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
-  const _dc=document.getElementById('disc'); if(_dc)_dc.innerHTML=`<b>实时</b>:状态由 Claude Code hooks 驱动(running/idle/needs-you)。「主线/支线」「优先级」为示例,可拖拽。 · 按 <b>?</b> 看快捷键`;
+    `<div class="stat"><span class="n">${active}</span><span class="lbl">${t('hud_inflight','进行中')}</span></div><span class="sep">·</span>`+
+    `<div class="stat k-needs"><span class="n">${c.needs_you||0}</span><span class="lbl">${t('hud_needs','等你')}</span></div>`+
+    `<div class="stat k-dun${(c.done_unread||0)>0?' on':''}"><span class="n">${c.done_unread||0}</span><span class="lbl">${t('hud_review','待查看')}</span></div>`+
+    `<div class="stat k-run"><span class="n">${c.running||0}</span><span class="lbl">${t('hud_airun','AI在跑')}</span></div>`+
+    `<div class="stat k-idle"><span class="n">${c.idle||0}</span><span class="lbl">${t('hud_idle','闲置')}</span></div>`;
+  const _cl=document.getElementById('clock'); if(_cl)_cl.textContent=t('clock_live','实时')+' · '+new Date().toLocaleTimeString(LANG==='en'?'en-US':'zh-CN',{hour:'2-digit',minute:'2-digit'});
+  const _dc=document.getElementById('disc'); if(_dc)_dc.innerHTML=t('disc','<b>实时</b>:状态由 Claude Code hooks 驱动(running/idle/needs-you)。「主线/支线」「优先级」为示例,可拖拽。 · 按 <b>?</b> 看快捷键');
+  applyChromeLang();
   }
 
   // shared pieces
@@ -927,6 +991,10 @@
     approved:['已通过','go'],live:['已发布','done'],merged:['已合并','done'],
     released:['已发布','done'],closed:['已关闭','gone'],wontfix:['不修复','gone'],
     stale:['已过期','gone'],'rolled-back':['已回滚','bad'],unknown:['','unk']};
+  const RES_ST_EN={pending:'In review',open:'Open',active:'Active',approved:'Approved',
+    live:'Live',merged:'Merged',released:'Released',closed:'Closed',wontfix:'Won’t fix',
+    stale:'Stale','rolled-back':'Rolled back',unknown:''};
+  const resStLabel=s=>{const m=RES_ST[s]; if(!m)return ['','unk']; return [LANG==='en'?(RES_ST_EN[s]??m[0]):m[0], m[1]];};
   const RES_TERMINAL=new Set(['merged','closed','wontfix','released','rolled-back','stale','live']);
   const resStatus=a=>(a&&a.status||'').toLowerCase();
   // actionable-first: 已通过(等你合并)/已回滚(出事)on top, open in the middle,
@@ -934,8 +1002,9 @@
   const resRank=a=>{const s=resStatus(a);return (s==='approved'||s==='rolled-back')?0:(RES_TERMINAL.has(s)?2:1);};
   const _recencyMs=a=>Date.parse(a&&a.last_mentioned_at||'')||0;
   const sortRes=arts=>(arts||[]).slice().sort((x,y)=>resRank(x)-resRank(y)||_recencyMs(y)-_recencyMs(x));
-  function resBadge(a){const m=RES_ST[resStatus(a)];return (m&&m[0])?`<span class="stbadge st-${m[1]}">${m[0]}</span>`:'';}
-  function fmtAgo(iso){const t=Date.parse(iso);if(isNaN(t))return '';const s=(Date.now()-t)/1000;
+  function resBadge(a){const m=resStLabel(resStatus(a));return m[0]?`<span class="stbadge st-${m[1]}">${m[0]}</span>`:'';}
+  function fmtAgo(iso){const tp=Date.parse(iso);if(isNaN(tp))return '';const s=(Date.now()-tp)/1000;
+    if(LANG==='en')return s<90?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';
     return s<90?'刚刚':s<3600?Math.floor(s/60)+'分钟前':s<86400?Math.floor(s/3600)+'小时前':Math.floor(s/86400)+'天前';}
   // freshness for the chip tooltip: live-queried (a1/gh) vs session-text vs error.
   function resFreshTip(a){const src=a&&a.status_source;
@@ -989,9 +1058,9 @@
     // content yet, styled by whatever its real band is (色彩跟随真实状态).
     if(r.pending){ if(r.stuck==='trust')return `<div class="mid needs_you"><span class="rtext" title="Claude 对没打开过的目录会弹 folder-trust 确认;子卡在它后面动不了">⚠ 等 trust 确认 — 打开终端选 “Yes, I trust”</span></div>`;
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
-      if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="claude 已就绪,等你的第一句话;点行尾 ▸ 进终端">🆕 待开工 · 进终端说第一句</span></div>`;
-      return `<div class="mid ${esc(r.band)}"><span class="rtext" title="卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充">准备中…</span></div>`; }
-    if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||'等你确认下一步')}</span></div>`;
+      if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','claude 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
+      return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
+    if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||t('reason_needs','等你确认下一步'))}</span></div>`;
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||'进行中')}</span></div>`;}
     if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||'AI 已完成,待你查看'));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被
@@ -1030,30 +1099,31 @@
      if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="点击标记已读" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
     if(r.summary)h+=`<div class="summary">${esc(r.summary)}</div>`;
     if(r.milestone)h+=milestoneBox(r.milestone);
-    if(r.fresh)h+=`<div class="fresh-tag" title="本轮会话总结的最新状态,AI 跨会话归并仍在进行">● 实时 · 本轮进展</div>`;
+    if(r.fresh)h+=`<div class="fresh-tag" title="${esc(t('fresh_title','本轮会话总结的最新状态,AI 跨会话归并仍在进行'))}">${t('fresh_tag','● 实时 · 本轮进展')}</div>`;
     if(r.progress)h+=progSteps(r.progress);
-    if(r.awaiting_user)h+=`<div class="await-line" title="这件事卡在你这里">⏳ 等你:${esc(r.awaiting_user)}</div>`;
-    if(r.next_step)h+=`<div class="next-line" title="AI 判断的下一步动作">▸ 下一步:${esc(r.next_step)}</div>`;
-    if(r.blockers&&r.blockers.length)h+=`<div class="sectit">卡点 / 等待</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
-    if(r.tasks_total)h+=`<div class="sectit">任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}</div>`;
+    if(r.awaiting_user)h+=`<div class="await-line" title="${esc(t('await_title','这件事卡在你这里'))}">${t('await_prefix','⏳ 等你:')}${esc(r.awaiting_user)}</div>`;
+    if(r.next_step)h+=`<div class="next-line" title="${esc(t('next_title','AI 判断的下一步动作'))}">${t('next_prefix','▸ 下一步:')}${esc(r.next_step)}</div>`;
+    if(r.blockers&&r.blockers.length)h+=`<div class="sectit">${t('sec_blockers','卡点 / 等待')}</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
+    if(r.tasks_total)h+=`<div class="sectit">${LANG==='en'?`Tasks · ${r.tasks_total} total · ${r.tasks_pending} to do`:`任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}`}</div>`;
     {const ea=extArts(r.artifacts),la=codeLocList(r),nc=noiseCount(r.artifacts);if(ea.length||la.length||nc>0||r.artifacts&&r.artifacts.length){
-      if(ea.length)h+=`<div class="sectit">外部资源<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${esc(r.id||'')}')">⟳ 实查</button></div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
-      if(la.length)h+=`<div class="sectit">代码位置</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;
-      if(nc>0)h+=`<div class="res-noise">+ ${nc} 个已折叠(commit 等噪声,下次同步自动清除)</div>`;}}
+      if(ea.length)h+=`<div class="sectit">${t('sec_resources','外部资源')}<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${esc(r.id||'')}')">${t('res_recheck','⟳ 实查')}</button></div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
+      if(la.length)h+=`<div class="sectit">${t('sec_codeloc','代码位置')}</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;
+      if(nc>0)h+=`<div class="res-noise">${LANG==='en'?`+ ${nc} collapsed (commit noise etc.; cleared on next sync)`:`+ ${nc} 个已折叠(commit 等噪声,下次同步自动清除)`}</div>`;}}
     if(r.sealed)h+=`<div class="sealed-note">📑 会话内沉淀 · 这段已完成的工作来自同一会话(<code>${esc((r.origin_session||'').slice(0,8))}</code>)的早期阶段,已封存为独立记录。</div>`;
-    h+=`<div class="meta"><span>${r.sealed?'源自会话 '+esc((r.origin_session||'').slice(0,8)):'会话 '+(r.n_sessions||0)+' 个'}</span><span>层级 ${LV[r.level]||esc(r.level)||''}</span><span>工作区 ${esc(r.ws)}</span></div>`;
+    const _metaSess=r.sealed?(LANG==='en'?'from session '+esc((r.origin_session||'').slice(0,8)):'源自会话 '+esc((r.origin_session||'').slice(0,8))):(LANG==='en'?(r.n_sessions||0)+' session'+((r.n_sessions||0)===1?'':'s'):'会话 '+(r.n_sessions||0)+' 个');
+    h+=`<div class="meta"><span>${_metaSess}</span><span>${t('meta_level','层级')} ${LV[r.level]||esc(r.level)||''}</span><span>${t('meta_ws','工作区')} ${esc(r.ws)}</span></div>`;
     const sid0=esc(r.session||'');
     // main's layout (terminal button doubles as sealed-card resume); the
     // DD-016 "合并到…" button stays retired per DD-033 (card = session).
     // DD-037: 主标题在最初对话就自动冻结;若不对,「↻ 刷新主标题」让 AI 预填
     // 一个建议、用户可手改。Sealed 卡是封存历史记录,不提供。
-    const titleBtn=r.sealed?'':`<button class="btn" title="主标题在最初就自动定好并冻结了。点这里换一个 —— AI 会预填一个建议,直接用或改都行(副标题仍随当前焦点自动走)" onclick="refreshTitleDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}','${esc((r.subtitle||'').replace(/'/g,'’'))}')">↻ 刷新主标题</button>`;
+    const titleBtn=r.sealed?'':`<button class="btn" title="${esc(t('btn_retitle_title','主标题在最初就自动定好并冻结了。点这里换一个 —— AI 会预填一个建议,直接用或改都行(副标题仍随当前焦点自动走)'))}" onclick="refreshTitleDialog(event,'${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,'’'))}','${esc((r.subtitle||'').replace(/'/g,'’'))}')">${t('btn_retitle','↻ 刷新主标题')}</button>`;
     // DD-038 挂起:非封存/归档的卡才可挂起。已挂起 → 「改时间」+「解挂」;否则「挂起…」。
     const _pn=esc((r.name||'').replace(/'/g,'’')), _pid=esc(r.id||'');
     const parkBtn=(r.sealed||r.archived)?'':(r.parked_until
-      ? `<button class="btn" title="改唤醒时间 / 再挂久一点" onclick="parkDialog(event,'${_pid}','${_pn}','${esc(r.parked_until||'')}')">改时间</button><button class="btn" onclick="unparkInit(event,'${_pid}','${_pn}')">解挂</button>`
-      : `<button class="btn" title="挂起:卡在外部限制(等评审 / 封网)现在做不了时,把它从『等你』请走、不抢注意力,到设定时间自动醒。" onclick="parkDialog(event,'${_pid}','${_pn}','')">挂起…</button>`);
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?'回到源会话':'终端 ▸'}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">查看对话</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">归档</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">删除</button></div>`;
+      ? `<button class="btn" title="${esc(t('btn_retime_title','改唤醒时间 / 再挂久一点'))}" onclick="parkDialog(event,'${_pid}','${_pn}','${esc(r.parked_until||'')}')">${t('btn_retime','改时间')}</button><button class="btn" onclick="unparkInit(event,'${_pid}','${_pn}')">${t('btn_unpark','解挂')}</button>`
+      : `<button class="btn" title="${esc(t('btn_park_title','挂起:卡在外部限制(等评审 / 封网)现在做不了时,把它从『等你』请走、不抢注意力,到设定时间自动醒。'))}" onclick="parkDialog(event,'${_pid}','${_pn}','')">${t('btn_park','挂起…')}</button>`);
+    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">${t('btn_history','查看对话')}</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
@@ -1108,12 +1178,12 @@
   function subDetailEl(c){
     const parts=[];
     if(c.progress) parts.push(`<div class="sd-prog">${esc(c.progress)}</div>`);
-    if(c.next_step) parts.push(`<div class="sd-next"><b>下一步</b>${esc(c.next_step)}</div>`);
+    if(c.next_step) parts.push(`<div class="sd-next"><b>${t('sd_next','下一步')}</b>${esc(c.next_step)}</div>`);
     if(c.awaiting_user) parts.push(`<div class="sd-next sd-aw"><b>等你</b>${esc(c.awaiting_user)}</div>`);
     const ea=extArts(c.artifacts||[]), la=codeLocList(c);
     if(ea.length) parts.push(`<div class="sd-res">`+ea.map(resChip).join('')+`</div>`);
     if(la.length) parts.push(`<div class="sd-res">`+la.map(resChip).join('')+`</div>`);
-    if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">(还没有进度总结)</div>`);
+    if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">${t('no_progress','(还没有进度总结)')}</div>`);
     return `<div class="subdetail">${parts.join('')}</div>`;}
   function rowEl(r){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
     const seal=r.sealed?`<span class="lv sealed">沉淀</span>`:(r.archived?`<span class="lv arch">📦 已归档</span>`:'');
@@ -1131,7 +1201,7 @@
     // DD-038: 即便折叠,也让「到点」的挂起卡在带头露出 —— 这样你不展开也知道有卡醒了。
     const woke=key==='parked'?rows.filter(r=>r.woke).length:0;
     const wokeTag=woke?`<span class="woke">${woke} 到点</span>`:'';
-    return `<section class="band collapsed" data-band="${key}"><div class="band-head clickable"><span class="glyph">${b.glyph}</span><span class="htxt">${b.label}</span><span class="cnt">${rows.length}</span>${wokeTag}<span class="rule"></span><span class="chev">▾</span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;}
+    return `<section class="band collapsed" data-band="${key}"><div class="band-head clickable"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span>${wokeTag}<span class="rule"></span><span class="chev">▾</span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;}
 
   // order persistence (draggable priority)
   const loadOrder=t=>{try{return JSON.parse(localStorage.getItem('cockpit-order-'+t)||'null')}catch(e){return null}};
@@ -1141,21 +1211,21 @@
   // so a fresh user (or a colleague) sees WHY (syncing / failed / claude missing)
   // instead of a silent blank board.
   function emptyStateHTML(){
-    if(!CLAUDE_OK) return `<div class="empty-state err"><div class="es-t">⚠ 未找到 claude CLI</div><div class="es-b">后台分析无法进行。确认已安装 Claude Code、<code>claude</code> 在 PATH 且已登录(试 <code>claude -p hi</code>),然后刷新。</div></div>`;
+    if(!CLAUDE_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noclaude_t','⚠ 未找到 claude CLI')}</div><div class="es-b">${t('es_noclaude_b','后台分析无法进行。确认已安装 Claude Code、<code>claude</code> 在 PATH 且已登录(试 <code>claude -p hi</code>),然后刷新。')}</div></div>`;
     const st=SYNC.state||'';
-    if(st==='running') return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">首次同步中…</div><div class="es-b">${esc(SYNC.reason||'正在分析你最近的会话(首次约 1–2 分钟,会用一点 Haiku)。')}</div></div>`;
-    if(st==='failed') return `<div class="empty-state err"><div class="es-t">⚠ 后台同步出问题了</div><div class="es-b">${esc(SYNC.reason||'同步失败。')}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">修好后刷新页面,或在终端跑 <code>stray --refresh</code>。</div></div>`;
-    return `<div class="empty-state"><div class="es-t">还没有卡片</div><div class="es-b">近 48 小时没有 Claude Code 会话?要把全部历史拉进来,终端跑 <code>stray --backfill</code>。</div></div>`;
+    if(st==='running') return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${t('es_sync_t','首次同步中…')}</div><div class="es-b">${esc(SYNC.reason||t('es_sync_b','正在分析你最近的会话(首次约 1–2 分钟,会用一点 Haiku)。'))}</div></div>`;
+    if(st==='failed') return `<div class="empty-state err"><div class="es-t">${t('es_fail_t','⚠ 后台同步出问题了')}</div><div class="es-b">${esc(SYNC.reason||t('es_fail_b','同步失败。'))}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">${t('es_fail_b2','修好后刷新页面,或在终端跑 <code>stray --refresh</code>。')}</div></div>`;
+    return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${t('es_empty_b','近 48 小时没有 Claude Code 会话?要把全部历史拉进来,终端跑 <code>stray --backfill</code>。')}</div></div>`;
   }
   // ATTENTION view
   function renderAttention(){mini.innerHTML='';let html='';
     if(!DATA.rows.length){board.innerHTML=emptyStateHTML();return;}
     BANDS.forEach(b=>{const rows=DATA.rows.filter(r=>r.band===b.key).sort((x,y)=>y.idle_secs-x.idle_secs);
       if(!rows.length)return; if(b.collapse){html+=collapsedBand(b.key);return;}
-      html+=`<section class="band" data-band="${b.key}"><div class="band-head"><span class="glyph">${b.glyph}</span><span class="htxt">${b.label}</span><span class="cnt">${rows.length}</span><span class="rule"></span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;});
+      html+=`<section class="band" data-band="${b.key}"><div class="band-head"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span><span class="rule"></span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;});
     const cz=DATA.counts||{};
     if(!(cz.needs_you||cz.done_unread||cz.running)&&(cz.idle||0)>0)
-      html+=`<div class="allidle">全部处于闲置 —— 若刚有活动却不见变化,跑一下 stray --diagnose 检查 hooks 是否接入</div>`;
+      html+=`<div class="allidle">${t('all_idle','全部处于闲置 —— 若刚有活动却不见变化,跑一下 stray --diagnose 检查 hooks 是否接入')}</div>`;
     board.innerHTML=html;wire();}
 
   // PROJECT view (tiers + minimap + draggable + item strips)
@@ -1171,7 +1241,7 @@
     if(ord)return arr.slice().sort((a,b)=>{const ia=ord.indexOf(a.ws),ib=ord.indexOf(b.ws);return (ia<0?999:ia)-(ib<0?999:ib)||b.urg-a.urg;});
     return arr.slice().sort((a,b)=>b.urg-a.urg||a.recency-b.recency);}
   function streamLine(p,open){
-    const counts=`${p.rows.length} 件`+(p.needs?` · <span class="amb">${p.needs} 等你</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} 待查看</span>`:'')+(p.run?` · <span class="run">${p.run} 跑</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} 闲</span>`:'');
+    const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
     const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle');
     const strip=p.rows.slice(0,6).map(r=>`<span class="it" title="${esc(r.name)}">${statusIcon(r.band,10)}${esc(r.name)}</span>`).join('')+(p.rows.length>6?`<span class="it more">+${p.rows.length-6}</span>`:'');
     return `<section class="proj${open?'':' collapsed'}" data-ws="${esc(p.ws)}" draggable="true">`+
@@ -1189,7 +1259,7 @@
       const leaves=p.rows.slice(0,8).map(r=>`<span class="mleaf" data-ws="${esc(p.ws)}" title="${esc(r.name)}">${statusIcon(r.band,10)}${esc(r.name)}</span>`).join('');
       return `<div class="mbranch"><div class="mnode" data-ws="${esc(p.ws)}" data-urg="${p.urg}">${statusIcon(pcls,13)}<span class="mname">${esc(p.ws)}</span><span class="mc">${p.rows.length}</span></div><div class="mleaves">${leaves}</div></div>`;};
     mini.className='minimap';
-    mini.innerHTML=`<div class="mind-head">脑图总览 · 项目 → 任务 <span class="mh-chev">▾</span></div>`+
+    mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-chev">▾</span></div>`+
       `<div class="mind"><svg class="mind-links"></svg>`+
       `<div class="mind-root"><span>全部</span><b>${active}</b></div>`+
       `<div class="mind-branches">`+main.concat(side).map(branch).join('')+`</div></div>`;
@@ -1201,8 +1271,8 @@
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
         `<div class="zone" data-tier="${tier}">`+arr.map((p,i)=>streamLine(p, topOpen&&i===0)).join('')+`</div>`;
     };
-    html+=zone('main','主线',main);
-    html+=zone('side','支线 · 个人 / 兴趣',side);
+    html+=zone('main',t('tier_main','主线'),main);
+    html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
     html+=collapsedBand('done')+collapsedBand('paused');
     board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
 
@@ -1654,7 +1724,7 @@
     if(tl.dataset.sig===sig) return;
     tl.dataset.sig=sig;
     const cur=nodes.filter(n=>n.done).length;   // index of the live edge
-    tl.innerHTML=`<span class="ttl-cap" title="当前卡片的进度时间线">进度</span><div class="ttl-track">`+
+    tl.innerHTML=`<span class="ttl-cap" title="${esc(t('tl_progress_title','当前卡片的进度时间线'))}">${t('tl_progress','进度')}</span><div class="ttl-track">`+
       nodes.map((n,i)=>`<div class="ttl-node${n.done?' done':''}${n.next?' next':''}${i===cur-1?' live':''}" title="${esc(n.full||n.t)}">`+
         `<span class="ttl-dot"></span><span class="ttl-lbl">${esc(n.t)}</span></div>`).join('')+
       `</div>`;

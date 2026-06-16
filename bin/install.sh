@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
       ;;
     -h|--help)
       echo "Usage: bash bin/install.sh [--lang zh-CN|en]"
-      echo "  --lang   Output language for dashboard content (default: zh-CN)"
+      echo "  --lang   UI + dashboard-content language: en | zh-CN (default: en)"
       exit 0
       ;;
     *)
@@ -48,14 +48,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "${LANG_CHOICE:-zh-CN}" in
+case "${LANG_CHOICE:-en}" in
   zh-CN|en) ;;
   *)
     echo "Unsupported --lang: $LANG_CHOICE (use zh-CN or en)" >&2
     exit 1
     ;;
 esac
-LANG_CHOICE="${LANG_CHOICE:-zh-CN}"
+LANG_CHOICE="${LANG_CHOICE:-en}"
 
 echo "Installing claude-stray (lang=$LANG_CHOICE)..."
 echo
