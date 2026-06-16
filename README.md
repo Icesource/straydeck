@@ -78,6 +78,9 @@ attention**, **by project**, and **archive** — over the same cards:
   terminal** right inside the cockpit (`claude --resume`, no new
   window), or jump to its live pane. With `tmux`/`screen` installed the
   terminal even survives a page refresh.
+
+  ![resume a session in an embedded terminal](docs/assets/webterminal.gif)
+
 - **AI "next message" suggestions.** Ask a card for 2–3 ready-to-send
   next prompts — generated with a view across *all* your active work,
   not just that one session.

@@ -92,6 +92,46 @@ magick -delay 8 -loop 0 /tmp/stray-hero/frames/f*.png \
 `playwright-shots.js` (via the skill's runner, or with
 `NODE_PATH=~/.claude/skills/playwright-skill/node_modules`).
 
+## Webterminal clip (`docs/assets/webterminal.gif`)
+
+Shows the embedded terminal resuming a real session. It can't be faked
+(`claude --resume` needs a real session), so:
+
+```bash
+# 1. mint a benign, resumable throwaway session — MULTIPLE turns, so the
+#    conversation is long enough that claude's welcome banner (which prints
+#    the maintainer's account email) scrolls off on its own (no cover needed).
+#    STRAY_REPO_ROOT pins hook side-effects to the throwaway cache.
+mkdir -p /tmp/stray-demo-proj && cd /tmp/stray-demo-proj
+DEMO_SID=feeddead-0000-4000-8000-c0ffee000001
+M="STRAY_REPO_ROOT=/tmp/stray-hero claude --dangerously-skip-permissions"
+eval $M -p "Write reverse_words(s) that reverses word order, with a docstring + example." --session-id "$DEMO_SID"
+eval $M -p --resume "$DEMO_SID" "Add type hints and handle multiple spaces."
+eval $M -p --resume "$DEMO_SID" "Write three short pytest cases for reverse_words."
+
+# 2. add the demo card to the isolated mock cache with the real sid AND a few
+#    fake artifacts (so the terminal's right-hand EXTERNAL RESOURCES panel
+#    has something to show), start the isolated serve (see "Hero GIF"), then:
+DEMO_SID="$DEMO_SID" node bin/_screenshots/hero-webterminal.js
+magick -delay 9 -loop 0 /tmp/stray-hero/wframes/f*.png \
+  -resize 1040x -layers Optimize -colors 200 docs/assets/webterminal.gif
+```
+
+`hero-webterminal.js` drives claude's folder-trust prompt (`1` + Enter); the
+multi-turn conversation pushes the welcome banner off-screen, so the frame is
+just the resumed coding session — no banner cover, nothing faked. A fresh
+`DEMO_SID` each run avoids reusing a stale ttyd/tmux holder.
+
+**Cleanup (important):** driving the terminal interactively fires the Stop
+hook, which processes the throwaway session into your *real* cache. After
+capturing, remove it:
+
+```bash
+rm -rf ~/.claude/projects/-private-tmp-stray-demo-proj /tmp/stray-demo-proj
+rm -f ~/Code/claude-stray/cache/{sessions,live,summaries,subcard-notify}/$DEMO_SID*
+# and drop the card from cache/dashboard.json + the trust entry from ~/.claude.json
+```
+
 ## Why the dance
 
 - `stray --serve` polls `cache/dashboard.json` and re-renders HTML on
