@@ -33,6 +33,9 @@ mm = {
           "id": "checkout-applepay-integration",
           "name": "Apple Pay integration on web checkout",
           "status": "active",
+          # awaiting_user → lands the card in the "Waiting on you" band (the hero's
+          # whole point: a session that ended on a decision only YOU can make).
+          "awaiting_user": "Ship Apple Pay behind a feature flag for the first rollout?",
           "summary": "Wire Apple Pay into the web checkout flow so iOS Safari users skip the card form and pay with Face ID.",
           "progress": "Merchant cert issued, backend /payment/applepay/session endpoint live. Frontend PaymentRequest integration in progress; iOS 17 + sandbox transaction succeeded. Waiting on Stripe staging unblock before running end-to-end.",
           "last_activity_at": iso(2),
@@ -160,6 +163,7 @@ mm = {
           "id": "anomaly-alert-dedup",
           "name": "De-duplicate anomaly alerts",
           "status": "active",
+          "awaiting_user": "Reviewer signed off — OK to enable the 60s dedup window in prod?",
           "summary": "When a transaction trips multiple rules simultaneously, send one consolidated alert to oncall instead of five separate pages.",
           "progress": "Aggregation window implemented (60s window, dedupe by (txn_id, merchant_id)). Integration tests pass. MR open, waiting on review.",
           "last_activity_at": iso(8),
@@ -370,10 +374,19 @@ reports_dir.mkdir(parents=True, exist_ok=True)
     "new_artifacts_this_week": [],
 }, indent=2, ensure_ascii=False))
 
+# one live "AI running" card — a fresh live record survives the staleness
+# checks in serve.live_snapshot(), so the fee-calc session shows as running.
+live_dir = cache / "live"
+live_dir.mkdir(parents=True, exist_ok=True)
+(live_dir / f"{SID['fees']}.json").write_text(json.dumps({
+    "session_id": SID["fees"], "status": "running",
+    "status_since": iso(0), "reason": "shadow-reconciliation run in progress",
+}, indent=2, ensure_ascii=False))
+
 # flip UI lang to en
 config_p = cache / "config.json"
 cfg = json.loads(config_p.read_text())
 cfg["lang"] = "en"
 config_p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
 
-print("EN mock data written + config.lang=en")
+print("EN mock data written + config.lang=en (2 waiting-on-you, 1 AI-running)")

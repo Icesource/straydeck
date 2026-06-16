@@ -64,6 +64,34 @@ UI changes.
    python3 bin/render-html.py
    ```
 
+## Hero GIF (`docs/assets/hero.gif`)
+
+The README hero is a short screencast of the English mock board. It's
+captured against an **isolated** serve so it never touches your real cache,
+and assembled with ImageMagick (no ffmpeg).
+
+```bash
+# 1. isolated cache with the English mock (2 waiting-on-you + 1 AI-running)
+HERO=/tmp/stray-hero; rm -rf "$HERO"; mkdir -p "$HERO/cache"
+printf '{"lang":"en"}' > "$HERO/cache/config.json"
+REPO_ROOT="$HERO" python3 bin/_screenshots/make-mock-en.py
+
+# 2. throwaway serve on :9890 reading that cache + THIS worktree's cockpit.html
+#    (STRAY_REPO_ROOT pins the cockpit to the worktree; _repo_root would
+#     otherwise resolve to the MAIN checkout and serve its cockpit.html)
+STRAY_REPO_ROOT="$PWD" STRAY_CACHE_DIR="$HERO/cache" STRAY_PORTS=9890 \
+  STRAY_NO_BG=1 python3 bin/serve.py --no-open &
+
+# 3. capture PNG frames, then assemble (delay 8 ≈ 12fps, optimized palette)
+node bin/_screenshots/hero-capture.js          # needs the playwright skill's node_modules on NODE_PATH
+magick -delay 8 -loop 0 /tmp/stray-hero/frames/f*.png \
+  -resize 1080x -layers Optimize -colors 200 docs/assets/hero.gif
+```
+
+`hero-capture.js` requires Playwright; run it the same way as
+`playwright-shots.js` (via the skill's runner, or with
+`NODE_PATH=~/.claude/skills/playwright-skill/node_modules`).
+
 ## Why the dance
 
 - `stray --serve` polls `cache/dashboard.json` and re-renders HTML on

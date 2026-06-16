@@ -2,6 +2,8 @@
 
 **An attention cockpit for Claude Code.**
 
+![claude-stray in action](docs/assets/hero.gif)
+
 You run many things in Claude Code in parallel. Some are mid-run, some
 are waiting on *you*, some finished hours ago, some you forgot about.
 The hard part isn't doing the work — it's knowing, at a glance, **who's
@@ -16,10 +18,6 @@ attention** — needs-you → running → idle → done. Click into any card to
 read where it's at, see its MR/issue links, or **open a terminal right
 in the card** to pick the work back up.
 
-It is **not** another agent. It reuses Claude Code for the actual work;
-its whole job is triage + handoff — helping you spend attention well
-across everything in flight.
-
 One-line install. No login. Nothing leaves your machine except the
 summary calls to Anthropic. Auto-syncs your existing history on first
 launch, then keeps itself fresh in the background — every time a Claude
@@ -27,12 +25,31 @@ Code session ends, the matching card updates.
 
 [中文文档](docs/README.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release model](docs/RELEASE.md) · [Changelog](CHANGELOG.md)
 
-![dashboard preview](docs/assets/screenshots/en/01-overview.png)
+## Why not just Agent View?
+
+Claude Code's built-in **Agent View** is great at watching the agents
+*inside one session*. `claude-stray` is the layer above that — triage
+**across every session you have in flight**, with memory:
+
+| | Official **Agent View** | **claude-stray** |
+|---|---|---|
+| **Scope** | Agents within *one* session | **All** your Claude Code sessions, across projects |
+| **Triage** | A list to scroll | **Attention bands** — needs-you → running → idle → done |
+| **Per-item detail** | Live status | **Thick AI summary**: progress, tasks, blockers, *next step* |
+| **Parallel work** | — | **Sub-cards**: own git worktree + one-click **merge-back** |
+| **Ecosystem** | — | Auto-collects the **MR / PR / issue / CR / release** each task touched |
+| **Pick back up** | In-app | Resume any session in an **embedded terminal**, in place |
+
+It's **not** another agent and doesn't compete with Agent View — it
+reuses Claude Code for the actual work. Its whole job is *triage +
+handoff*: helping you spend attention well across everything at once.
 
 ## What you get
 
 A dashboard at `http://127.0.0.1:9876/` with three views — **by
 attention**, **by project**, and **archive** — over the same cards:
+
+![dashboard preview](docs/assets/screenshots/en/01-overview.png)
 
 - **Attention bands, live.** Every piece of work is sorted into
   **需要你 / running / idle / done**, driven by real-time telemetry from

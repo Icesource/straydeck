@@ -676,7 +676,7 @@
     // 顺序:need(非挂起)→ run → parked → 其余级联,这样:挂起+陈旧need→挂起;
     // 挂起+live running→running;非挂起的 need+run→need(原行为不变)。
     if(need && !init.parked_until) return {band:'needs_you', reason:reason||init.awaiting_user||'等你确认下一步', since};
-    if(run) return {band:'running', activity:'AI 进行中', since};
+    if(run) return {band:'running', activity:t('activity_running','AI 进行中'), since};
     // 到点(now>=wake)不跳带、不弹等你:始终留挂起带,只标记 woke 给暖色高亮。
     // since=wake_at:未到点→idleSecs=0 排在后;已到点→idleSecs>0 排在前(woke 优先)。
     if(init.parked_until){
@@ -865,7 +865,7 @@
     clock_live:'Live',
     disc:'<b>Live</b>: status is driven by Claude Code hooks (running / idle / needs-you). “Main / side” and “priority” are examples — drag to reorder. · Press <b>?</b> for shortcuts',
     reason_needs:'Waiting on your call on the next step', reason_dun:'AI finished — your turn to review',
-    mid_running:'In flight', mid_preparing:'Preparing…',
+    mid_running:'In flight', activity_running:'AI working', mid_preparing:'Preparing…',
     mid_preparing_title:'Card created; the AI summary (progress / resources / name) fills in shortly.',
     sec_blockers:'Blockers / waiting', sec_resources:'External resources',
     res_recheck:'⟳ Re-check', res_recheck_title:'Re-check live status with a1/gh',
@@ -1061,7 +1061,7 @@
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','claude 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
     if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||t('reason_needs','等你确认下一步'))}</span></div>`;
-    if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||'进行中')}</span></div>`;}
+    if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','进行中'))}</span></div>`;}
     if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||'AI 已完成,待你查看'));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被
     // 子卡活动遮蔽),但 mid 格必须大声标出子卡活动 —— 否则「两个子卡都在跑,
