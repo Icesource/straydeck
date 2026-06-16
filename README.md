@@ -2,7 +2,7 @@
 
 **An attention cockpit for Claude Code.**
 
-![claude-stray in action](docs/assets/hero.gif)
+![claude-stray in action — triage board → card detail & resources → sub-cards → resume a session in an embedded terminal](docs/assets/hero.gif)
 
 You run many things in Claude Code in parallel. Some are mid-run, some
 are waiting on *you*, some finished hours ago, some you forgot about.
@@ -76,11 +76,9 @@ attention**, **by project**, and **archive** — over the same cards:
   AI never silently drops a link.
 - **Jump back in, in place.** Open a card's session as an **embedded
   terminal** right inside the cockpit (`claude --resume`, no new
-  window), or jump to its live pane. With `tmux`/`screen` installed the
-  terminal even survives a page refresh.
-
-  ![resume a session in an embedded terminal](docs/assets/webterminal.gif)
-
+  window — see the end of the hero above), or jump to its live pane.
+  With `tmux`/`screen` installed the terminal even survives a page
+  refresh.
 - **AI "next message" suggestions.** Ask a card for 2–3 ready-to-send
   next prompts — generated with a view across *all* your active work,
   not just that one session.

@@ -66,70 +66,71 @@ UI changes.
 
 ## Hero GIF (`docs/assets/hero.gif`)
 
-The README hero is a short screencast of the English mock board. It's
-captured against an **isolated** serve so it never touches your real cache,
-and assembled with ImageMagick (no ffmpeg).
+One continuous screencast: triage board → open a card → its detail + external
+resources → sub-cards (with Merge-back) → by-project view → **resume a real
+session in the embedded terminal**. Captured against an **isolated** serve
+(never touches your real cache) at **1800×1080 @2x** — wide enough (>1640px)
+that the terminal's side/resources panels float centered, then downscaled by
+ImageMagick (no ffmpeg).
 
 ```bash
-# 1. isolated cache with the English mock (2 waiting-on-you + 1 AI-running)
-HERO=/tmp/stray-hero; rm -rf "$HERO"; mkdir -p "$HERO/cache"
-printf '{"lang":"en"}' > "$HERO/cache/config.json"
-REPO_ROOT="$HERO" python3 bin/_screenshots/make-mock-en.py
+HERO=/tmp/stray-hero
+DEMO_SID=feeddead-0000-4000-8000-c0ffee000001
 
-# 2. throwaway serve on :9890 reading that cache + THIS worktree's cockpit.html
-#    (STRAY_REPO_ROOT pins the cockpit to the worktree; _repo_root would
-#     otherwise resolve to the MAIN checkout and serve its cockpit.html)
-STRAY_REPO_ROOT="$PWD" STRAY_CACHE_DIR="$HERO/cache" STRAY_PORTS=9890 \
-  STRAY_NO_BG=1 python3 bin/serve.py --no-open &
-
-# 3. capture PNG frames, then assemble (delay 8 ≈ 12fps, optimized palette)
-node bin/_screenshots/hero-capture.js          # needs the playwright skill's node_modules on NODE_PATH
-magick -delay 8 -loop 0 /tmp/stray-hero/frames/f*.png \
-  -resize 1080x -layers Optimize -colors 200 docs/assets/hero.gif
-```
-
-`hero-capture.js` requires Playwright; run it the same way as
-`playwright-shots.js` (via the skill's runner, or with
-`NODE_PATH=~/.claude/skills/playwright-skill/node_modules`).
-
-## Webterminal clip (`docs/assets/webterminal.gif`)
-
-Shows the embedded terminal resuming a real session. It can't be faked
-(`claude --resume` needs a real session), so:
-
-```bash
-# 1. mint a benign, resumable throwaway session — MULTIPLE turns, so the
+# 1. mint a benign, resumable throwaway session — MANY turns, so the
 #    conversation is long enough that claude's welcome banner (which prints
 #    the maintainer's account email) scrolls off on its own (no cover needed).
 #    STRAY_REPO_ROOT pins hook side-effects to the throwaway cache.
 mkdir -p /tmp/stray-demo-proj && cd /tmp/stray-demo-proj
-DEMO_SID=feeddead-0000-4000-8000-c0ffee000001
-M="STRAY_REPO_ROOT=/tmp/stray-hero claude --dangerously-skip-permissions"
-eval $M -p "Write reverse_words(s) that reverses word order, with a docstring + example." --session-id "$DEMO_SID"
-eval $M -p --resume "$DEMO_SID" "Add type hints and handle multiple spaces."
-eval $M -p --resume "$DEMO_SID" "Write three short pytest cases for reverse_words."
+P="STRAY_REPO_ROOT=$HERO claude --dangerously-skip-permissions -p"
+eval "$P 'Write reverse_words(s) that reverses word order, with a docstring + example.' --session-id $DEMO_SID < /dev/null"
+for q in "Add type hints and handle multiple spaces." \
+         "Write three short pytest cases for reverse_words." \
+         "Walk through the multi-space handling, step by step." \
+         "Add four more pytest cases for edge cases."; do
+  eval "$P --resume $DEMO_SID \"$q\" < /dev/null"
+done
+cd -
 
-# 2. add the demo card to the isolated mock cache with the real sid AND a few
-#    fake artifacts (so the terminal's right-hand EXTERNAL RESOURCES panel
-#    has something to show), start the isolated serve (see "Hero GIF"), then:
-DEMO_SID="$DEMO_SID" node bin/_screenshots/hero-webterminal.js
-magick -delay 9 -loop 0 /tmp/stray-hero/wframes/f*.png \
-  -resize 1040x -layers Optimize -colors 200 docs/assets/webterminal.gif
+# 2. isolated cache: English mock board + a demo card carrying the real sid
+#    AND a few FAKE artifacts (so the terminal's EXTERNAL RESOURCES panel has
+#    something to show). (make-mock-en.py seeds the board; append the demo card.)
+rm -rf "$HERO/cache"; mkdir -p "$HERO/cache"; printf '{"lang":"en"}' > "$HERO/cache/config.json"
+REPO_ROOT="$HERO" python3 bin/_screenshots/make-mock-en.py
+#   …then insert {id:reverse-words-helper, sessions:[$DEMO_SID], artifacts:[pr,issue,doc]}
+#   into $HERO/cache/dashboard.json (see the demo-card snippet in git history).
+
+# 3. throwaway serve on :9890 reading that cache + THIS worktree's cockpit.html
+#    (STRAY_REPO_ROOT pins the cockpit to the worktree; rm terminals.json so a
+#     stale ttyd/tmux holder isn't reused with an old conversation).
+rm -f "$HERO/cache/terminals.json"
+STRAY_REPO_ROOT="$PWD" STRAY_CACHE_DIR="$HERO/cache" STRAY_PORTS=9890 \
+  STRAY_NO_BG=1 python3 bin/serve.py --no-open &
+
+# 4. capture + assemble (delay 9 ≈ 11fps, optimized palette)
+DEMO_SID="$DEMO_SID" node bin/_screenshots/hero-capture.js   # needs playwright on NODE_PATH
+magick -delay 9 -loop 0 "$HERO/cframes/f"*.png \
+  -resize 1320x -layers Optimize -colors 160 docs/assets/hero.gif
 ```
 
-`hero-webterminal.js` drives claude's folder-trust prompt (`1` + Enter); the
-multi-turn conversation pushes the welcome banner off-screen, so the frame is
-just the resumed coding session — no banner cover, nothing faked. A fresh
-`DEMO_SID` each run avoids reusing a stale ttyd/tmux holder.
+`hero-capture.js` drives claude's folder-trust prompt (`1` + Enter); the
+multi-turn conversation pushes the welcome banner off-screen, so the terminal
+beat is just the resumed coding session — no banner cover, nothing faked. Use
+a FRESH `DEMO_SID` each run to avoid reusing a stale terminal holder.
 
-**Cleanup (important):** driving the terminal interactively fires the Stop
-hook, which processes the throwaway session into your *real* cache. After
-capturing, remove it:
+**Cleanup (important):**
+- ⚠️ NEVER `tmux -L stray kill-server` — your own Claude session and the
+  cockpit webterminals both live on that socket. Kill only the demo:
+  `pkill -f "$DEMO_SID"`.
+- Driving the terminal fires the Stop hook, which leaks the throwaway session
+  into your *real* cache. Remove it:
 
 ```bash
+pkill -f "$DEMO_SID"; lsof -ti:9890 | xargs kill
 rm -rf ~/.claude/projects/-private-tmp-stray-demo-proj /tmp/stray-demo-proj
 rm -f ~/Code/claude-stray/cache/{sessions,live,summaries,subcard-notify}/$DEMO_SID*
-# and drop the card from cache/dashboard.json + the trust entry from ~/.claude.json
+# also drop the demo card from cache/dashboard.json + the trust entry in
+# ~/.claude.json (the live claude proc re-adds it — remove AFTER pkill).
 ```
 
 ## Why the dance
