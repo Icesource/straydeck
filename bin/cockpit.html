@@ -516,6 +516,25 @@
   .reschip.loc .rc-l{font-family:var(--mono);font-size:10.5px;color:var(--ink-dim)}
   .reschip.loc .rc-copy{justify-self:end;font-size:11px;color:var(--ink-faint);opacity:.5}
   .reschip.loc:hover .rc-copy{opacity:1;color:var(--ink-dim)}
+  /* DD-040: 本会话产出的本地图片(SendUserFile)。终端渲染不了图,这条 filmstrip
+     贴在终端下沿,把"这个会话生成了什么"端到眼前。点缩略图 → 全屏 lightbox。 */
+  .termshots{flex:none;display:flex;align-items:center;gap:7px;overflow-x:auto;overflow-y:hidden;
+    padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent)}
+  .termshots[hidden]{display:none}
+  .termshots .ts-lbl{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--ink-faint);white-space:nowrap}
+  .termshots .ts-shot{flex:none;position:relative;height:52px;padding:0;border-radius:6px;overflow:hidden;
+    border:1px solid var(--hair);background:var(--bg-row);cursor:zoom-in;transition:border-color .12s,transform .12s}
+  .termshots .ts-shot:hover{border-color:var(--run);transform:translateY(-2px)}
+  .termshots .ts-shot img{height:100%;width:auto;max-width:184px;display:block;object-fit:cover}
+  .termshots .ts-shot .ts-cap{position:absolute;left:0;right:0;bottom:0;font-size:8px;line-height:1.25;padding:2px 4px;
+    color:#f0f0f0;background:linear-gradient(transparent,rgba(0,0,0,.8));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .12s}
+  .termshots .ts-shot:hover .ts-cap{opacity:1}
+  /* full-screen lightbox */
+  .shotbox{position:fixed;inset:0;z-index:120;display:flex;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.84);backdrop-filter:blur(4px);cursor:zoom-out;padding:34px}
+  .shotbox[hidden]{display:none}
+  .shotbox img{max-width:94vw;max-height:86vh;border-radius:8px;box-shadow:0 22px 74px rgba(0,0,0,.62)}
+  .shotbox .sb-cap{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:#dcdce2;font-size:12.5px;padding:0 40px;pointer-events:none}
   /* code-location items in the CARD DETAIL stay static rows (not floating chips) */
   .loc-item{position:relative;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;
     width:100%;padding:9px 12px;border-radius:10px;text-align:left;font:inherit;cursor:pointer;
@@ -832,7 +851,7 @@
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
-    const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); } }
+    const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
   async function loadData(){ try{
     const [d,l]=await Promise.all([
       fetch(ORIGIN+'/api/data').then(r=>r.json()),
@@ -1480,7 +1499,7 @@
   function getTermModal(){
     let m=document.getElementById('termModal');
     if(!m){ m=document.createElement('div'); m.id='termModal'; m.className='termmask';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"><span class="termtabs"></span><span class="tsp"></span><a class="btn ttnew" target="_blank" rel="noopener" title="若终端空白(ttyd 拒绝被内嵌),用此在新标签打开">↗ 新标签</a><button class="btn" onclick="hideTerm()" title="保留所有终端运行,随时点卡片「终端」秒回">关闭</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">正在启动终端…</b><span class="tl-sub"></span></div></div></div></div></div><div class="termres" hidden></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"><span class="termtabs"></span><span class="tsp"></span><a class="btn ttnew" target="_blank" rel="noopener" title="若终端空白(ttyd 拒绝被内嵌),用此在新标签打开">↗ 新标签</a><button class="btn" onclick="hideTerm()" title="保留所有终端运行,随时点卡片「终端」秒回">关闭</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">正在启动终端…</b><span class="tl-sub"></span></div></div></div></div><div class="termshots" hidden></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); }; }
     return m;
   }
@@ -1595,6 +1614,30 @@
     res.hidden=false;
     const rid=esc((row&&row.id)||'');
     res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
+  }
+  // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
+  // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
+  const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+  const artifactUrl=p=>ORIGIN+'/api/artifact?p='+encodeURIComponent(p);
+  function openShot(p,cap){const m=document.getElementById('termModal');if(!m)return;
+    const sb=m.querySelector('.shotbox');if(!sb)return;
+    sb.innerHTML=`<img src="${esc(artifactUrl(p))}">`+(cap?`<div class="sb-cap">${esc(cap)}</div>`:'');
+    sb.hidden=false;}
+  function renderTermShots(sid){
+    const m=document.getElementById('termModal');if(!m)return;
+    const strip=m.querySelector('.termshots');if(!strip)return;
+    fetch(ORIGIN+'/api/sent-files?sid='+encodeURIComponent(sid)).then(r=>r.json()).then(d=>{
+      if(m.dataset.sid!==sid)return;                 // raced to another tab → drop
+      const shots=[];
+      for(const e of ((d&&d.sent_files)||[]))
+        for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||''});
+      if(!shots.length){strip.hidden=true;strip.innerHTML='';return;}
+      strip.hidden=false;
+      strip.innerHTML=`<span class="ts-lbl">📷 本会话产出 · ${shots.length}</span>`+shots.map(s=>
+        `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
+        `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" src="${esc(artifactUrl(s.p))}">`+
+        (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
+    }).catch(()=>{strip.hidden=true;});
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
   // DD-025: the current main card's family for the terminal sidebar — the top-level
@@ -1734,7 +1777,7 @@
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];
     frames.forEach(f=>{ f.style.display=(f.dataset.sid===sid)?'block':'none'; });
-    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid);
+    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermShots(sid);
     // 交互优化: the header lists 一级卡片 (families) ONLY — one tab per top-level
     // card. Every open terminal maps to its family root; sub-cards (二级) live in
     // the left 会话族 panel, never the header. The active family's root always
