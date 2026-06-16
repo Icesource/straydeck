@@ -181,12 +181,27 @@ def test_lan_rebind_noop_when_ip_unchanged():
     assert holder["httpd"] is old and old.shut is False  # untouched
 
 
-def test_lan_rebind_ignores_nonprivate_ip():
-    # a corp VPN default route (public 30.x) must NOT trigger a rebind
+def test_lan_rebind_follows_corp_nonprivate_ip():
+    # _detect_lan_ip is VPN-safe and returns the REAL wifi NIC, which on a corp
+    # LAN can be a non-RFC1918 range (30.x). Rebind must follow it (the old
+    # rfc1918-only guard wrongly skipped corp wifi → phone unreachable).
     old = _FakeHttpd(("192.168.1.1", 9876))
     holder = {"httpd": old, "ip": "192.168.1.1"}
     orig = serve._detect_lan_ip
-    serve._detect_lan_ip = lambda: "30.166.20.149"
+    serve._detect_lan_ip = lambda: "30.166.21.35"
+    try:
+        serve._lan_rebind_loop(holder, 9876, lambda a: _FakeHttpd(a), _OneShotEvent(1))
+    finally:
+        serve._detect_lan_ip = orig
+    assert holder["ip"] == "30.166.21.35" and old.shut is True
+
+
+def test_lan_rebind_ignores_loopback():
+    # detection returning loopback (no real NIC) must NOT rebind
+    old = _FakeHttpd(("192.168.1.1", 9876))
+    holder = {"httpd": old, "ip": "192.168.1.1"}
+    orig = serve._detect_lan_ip
+    serve._detect_lan_ip = lambda: "127.0.0.1"
     try:
         serve._lan_rebind_loop(holder, 9876, lambda a: _FakeHttpd(a), _OneShotEvent(1))
     finally:

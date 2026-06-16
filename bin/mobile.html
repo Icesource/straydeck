@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-store, max-age=0">
 <meta name="theme-color" content="#0f0f12">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -274,10 +275,6 @@ function nowTime(){ const d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+
 // ===== triage: mirror of cockpit.html bandFor =====
 const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
 function bandFor(init){
-  // DD-038 parked: a still-suspended card is its own (low) band.
-  if(init.parked_until && Date.parse(init.parked_until)>Date.now() &&
-     !((init.sessions||[]).some(s=>LIVE[s]&&(LIVE[s].status==='running'||LIVE[s].status==='needs_you'))))
-    return {band:'parked',reason:init.parked_note||'已挂起'};
   if(init.sealed) return {band:'done'};
   const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;
   for(const s of sids){ const r=LIVE[s]; if(!r)continue;
@@ -285,8 +282,16 @@ function bandFor(init){
     else if(r.status==='running'){run=true;since=r.status_since||since;}
     else if(r.status==='done_unread'){dun=true; if(!since)since=r.status_since;}
     else if(r.status==='idle'){const u=Date.parse(r.status_since||''); if(!isNaN(u)&&(Date.now()-u)<864e5){idle=true; if(!since)since=r.status_since;}} }
-  if(need) return {band:'needs_you',reason:reason||init.awaiting_user||'等你确认下一步',since};
+  // DD-038 挂起:用户主动按下,压过所有「等你」类信号(挂起的目的就是把卡请出等你),
+  // 但让位于 live running。镜像 cockpit:need(非挂起)→ run → parked → 级联。
+  // 到点(now>=wake)不跳带,只标记 woke;parked_until 是否设置 = 是否挂起(不论是否到点)。
+  if(need && !init.parked_until) return {band:'needs_you',reason:reason||init.awaiting_user||'等你确认下一步',since};
   if(run) return {band:'running',since};
+  if(init.parked_until){
+    const wt=Date.parse(init.parked_until);
+    return {band:'parked',reason:init.parked_note||'已挂起',since:init.parked_until,
+            woke:!isNaN(wt)&&Date.now()>=wt};
+  }
   if(init._not_started) return {band:'needs_you',reason:'新卡 · 等你开工(进终端说第一句)',since};
   if(init.awaiting_user) return {band:'needs_you',reason:init.awaiting_user,since};
   const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
@@ -323,7 +328,8 @@ function flatten(){
   // roll up: a child waiting on you lifts a quiet parent into 等你 (so it's not buried)
   for(const r of rows){ if(r.children&&r.children.length){
     r.kids=r.children.reduce((a,c)=>{a[c.band]=(a[c.band]||0)+1;return a;},{});
-    if(r.band!=='running'&&r.band!=='needs_you'){
+    // parked 也不被子卡的等你拽回(挂起=请走整条线,镜像 cockpit)
+    if(r.band!=='running'&&r.band!=='needs_you'&&r.band!=='parked'){
       const cn=r.children.find(c=>c.band==='needs_you');
       if(cn){ r._own=r.band; r.band='needs_you'; if(!r.reason) r.reason='子卡等你:'+(cn.reason||cn.name); } }
   }}
