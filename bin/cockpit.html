@@ -37,6 +37,12 @@
   html,body{background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.45}
   a{color:inherit;text-decoration:none}
 
+  /* serve 失联横幅:serve 宕/失联时,看板数据是冻结的旧快照,显眼标出来,
+     免得把陈旧状态误当真状态去排查(用户高频自迭代 serve 时的刚需) */
+  .connbar{position:sticky;top:0;z-index:40;background:#7a1f24;color:#ffd9d9;
+    font-size:12.5px;font-weight:600;text-align:center;padding:6px 12px;letter-spacing:.02em;
+    box-shadow:0 2px 10px rgba(0,0,0,.4)}
+  .connbar[hidden]{display:none}
   /* topbar */
   .topbar{position:sticky;top:0;z-index:20;background:var(--topbar-bg);backdrop-filter:blur(8px);
     border-bottom:1px solid var(--hair);display:flex;align-items:center;gap:28px;padding:13px 28px}
@@ -629,6 +635,7 @@
 </style>
 </head>
 <body>
+  <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
     <div class="brand"><span class="mark"></span><span class="name">claude-stray</span><span class="sub">· 注意力驾驶舱</span></div>
     <div class="hud" id="hud"></div>
@@ -856,6 +863,12 @@
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
+  let _connFail=0;
+  function setConn(ok){
+    // 连续 2 次拉取失败(~6s)才亮失联横幅,避免单次抖动闪烁;一成功立刻消。
+    if(ok){ _connFail=0; } else { _connFail++; }
+    const b=document.getElementById('connbar'); if(b) b.hidden = !(_connFail>=2);
+  }
   async function loadData(){ try{
     const [d,l]=await Promise.all([
       fetch(ORIGIN+'/api/data').then(r=>r.json()),
@@ -866,8 +879,8 @@
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
     CFG=(d&&d.config)||{};
-    buildRows(); refreshUI();
-  }catch(e){} }
+    buildRows(); refreshUI(); setConn(true);
+  }catch(e){ setConn(false); } }
   let _es=null;
   function startLive(){
     try{ if(_es)_es.close(); }catch(_){}
