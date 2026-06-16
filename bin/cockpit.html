@@ -883,6 +883,14 @@
     mid_notstarted_title:'claude is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
     tier_main:'Main', tier_side:'Side · personal / interests',
     mind_head:'Map · projects → tasks',
+    sub_exp:'Expand details', sub_term:'Open the sub-task terminal',
+    sub_close:'Close sub-card (deletes its worktree + branch)', sd_aw:'Waiting on you',
+    merge_dirty:'✎ uncommitted', merge_dirty_t:'worktree has uncommitted changes — closing loses them',
+    merge_merged:'✓ merged', merge_merged_t:'all commits are merged back to the trunk — safe to close',
+    seal_sealed:'sealed', seal_arch:'📦 archived', woke_due:'⏰ due',
+    sub_merge:'Merge', sub_merge_t:'Merge this sub-card back to the trunk: it merges the target into itself to resolve conflicts, then stray fast-forwards the target (one step; the card stays).',
+    mj_queued:'queued…', mj_queued_t:'queued — another merge is still running (serialized)',
+    mj_landblock:'land blocked', mj_merging:'merging…',
     await_prefix:'⏳ Waiting on you: ', meta_level:'Level', meta_ws:'Workspace',
     btn_retitle:'↻ Rename',
     btn_retitle_title:'The main title was auto-set and frozen at the start. Click to change it — the AI pre-fills a suggestion you can keep or edit (the subtitle still tracks the current focus).',
@@ -1068,7 +1076,7 @@
     // 主卡却显示闲置」看起来像整件事死了。
     const kr=(r.children||[]).filter(c=>c.band==='running').length;
     if(kr&&(r.band==='idle'||r.band==='paused'||r.band==='done'))
-      return `<div class="mid running"><span class="rtext">⑃ ${kr} 个子卡进行中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'搁置':'已完成'}</span></div>`;
+      return `<div class="mid running"><span class="rtext">${LANG==='en'?`⑃ ${kr} sub-card${kr>1?'s':''} running · main card ${r.band==='idle'?'idle':r.band==='paused'?'paused':'done'}`:`⑃ ${kr} 个子卡进行中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'搁置':'已完成'}`}</span></div>`;
     if(r.band==='idle'){const a=(r.artifacts||[]).find(x=>x&&(x.url||x.ref_id));
       const p=r.progress?firstSent(r.progress):'';const tip=r.progress?` title="${esc(r.progress)}"`:'';
       return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+' 未动'}</span>${a?chip(a):''}</div>`;}
@@ -1159,18 +1167,18 @@
   // (for the roomier dashboard sub-row). Same tooltip either way.
   function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
-    if(m.dirty)return `<span class="mbadge dirty${k}" title="worktree 有未提交改动 — 关闭会丢失">${compact?'✎':'✎ 未提交'}</span>`;
-    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="有 ${m.ahead} 个提交还没合并回任何其它分支 — 关闭会丢失。先合并落地">⎌${m.ahead}${compact?'':' 未合并'}</span>`;
-    return `<span class="mbadge merged${k}" title="提交都已合并回主干 — 关闭安全">${compact?'✓':'✓已合并'}</span>`;}
+    if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
+    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) not yet merged into any other branch — closing loses them; merge first`:`有 ${m.ahead} 个提交还没合并回任何其它分支 — 关闭会丢失。先合并落地`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' unmerged':' 未合并')}</span>`;
+    return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;}
   function subRowsEl(ch){ if(!ch||!ch.length)return '';
     const rows=ch.slice().sort((a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
-      const sid=esc(c.session||''); const prog=c.pending?(c.not_started?'🆕 待开工 · 进终端说第一句':'准备中…'):(c.progress?firstSent(c.progress):(c.reason||''));
+      const sid=esc(c.session||''); const prog=c.pending?(c.not_started?t('mid_notstarted','🆕 待开工 · 进终端说第一句'):t('mid_preparing','准备中…')):(c.progress?firstSent(c.progress):(c.reason||''));
       return `<div class="subwrap"><div class="subrow" data-sid="${sid}" title="${esc(c.name)}">${statusIcon(c.band,10)}`+
         `<span class="sr-name">${esc(c.name)}</span>${mergeBadge(c)}<span class="sr-prog">${esc(prog)}</span>`+
-        `<button class="sr-exp" title="展开详情" onclick="event.stopPropagation();this.closest('.subwrap').classList.toggle('open')">⌄</button>`+
-        `<button class="sr-go" title="打开子任务终端" onclick="event.stopPropagation();openTerminal(event,'${sid}')">▸</button>`+
+        `<button class="sr-exp" title="${esc(t('sub_exp','展开详情'))}" onclick="event.stopPropagation();this.closest('.subwrap').classList.toggle('open')">⌄</button>`+
+        `<button class="sr-go" title="${esc(t('sub_term','打开子任务终端'))}" onclick="event.stopPropagation();openTerminal(event,'${sid}')">▸</button>`+
         mergeOrLandBtn(c,sid)+
-        `<button class="sr-close" title="关闭子卡(删除它的 worktree + 分支)" onclick="closeSubcard(event,'${sid}','${esc(c.id||'')}','${esc((c.name||'').replace(/'/g,''))}')">×</button></div>`+
+        `<button class="sr-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="closeSubcard(event,'${sid}','${esc(c.id||'')}','${esc((c.name||'').replace(/'/g,''))}')">×</button></div>`+
         subDetailEl(c)+`</div>`;
     }).join('');
     return `<div class="subcards">${rows}</div>`;}
@@ -1179,20 +1187,20 @@
     const parts=[];
     if(c.progress) parts.push(`<div class="sd-prog">${esc(c.progress)}</div>`);
     if(c.next_step) parts.push(`<div class="sd-next"><b>${t('sd_next','下一步')}</b>${esc(c.next_step)}</div>`);
-    if(c.awaiting_user) parts.push(`<div class="sd-next sd-aw"><b>等你</b>${esc(c.awaiting_user)}</div>`);
+    if(c.awaiting_user) parts.push(`<div class="sd-next sd-aw"><b>${t('sd_aw','等你')}</b>${esc(c.awaiting_user)}</div>`);
     const ea=extArts(c.artifacts||[]), la=codeLocList(c);
     if(ea.length) parts.push(`<div class="sd-res">`+ea.map(resChip).join('')+`</div>`);
     if(la.length) parts.push(`<div class="sd-res">`+la.map(resChip).join('')+`</div>`);
     if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">${t('no_progress','(还没有进度总结)')}</div>`);
     return `<div class="subdetail">${parts.join('')}</div>`;}
   function rowEl(r){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
-    const seal=r.sealed?`<span class="lv sealed">沉淀</span>`:(r.archived?`<span class="lv arch">📦 已归档</span>`:'');
+    const seal=r.sealed?`<span class="lv sealed">${t('seal_sealed','沉淀')}</span>`:(r.archived?`<span class="lv arch">${t('seal_arch','📦 已归档')}</span>`:'');
     let roll='';
     if(r.children&&r.children.length){const c=subRollup(r.children);
-      roll=`<span class="lv subc${c.needs?' needs':(c.running?' run':'')}" title="${c.total} 个子任务">⑃ ${c.total}${c.needs?' · '+c.needs+'等你':(c.running?' · '+c.running+'在跑':(c.done?' · '+c.done+'完成':''))}</span>`;}
+      roll=`<span class="lv subc${c.needs?' needs':(c.running?' run':'')}" title="${c.total} ${LANG==='en'?'sub-tasks':'个子任务'}">⑃ ${c.total}${c.needs?' · '+c.needs+(LANG==='en'?' waiting':'等你'):(c.running?' · '+c.running+(LANG==='en'?' running':'在跑'):(c.done?' · '+c.done+(LANG==='en'?' done':'完成'):''))}</span>`;}
     // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
-    const timerTxt=r.band==='parked'?(r.woke?'⏰ 到点':esc(humanWake(r.parked_until))):esc(r.idle);
+    const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
     return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
       `<div class="name"><div class="t">${esc(r.name)}</div><div class="ws">${esc(r.ws)} ${lv}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
@@ -1405,17 +1413,17 @@
   function mergeOrLandBtn(c,sid){
     const mj=(MJOBS||[]).find(j=>j.sub_sid===sid);
     if(mj){
-      if(mj.state==='queued') return `<span class="sr-merge busy" title="排队中 — 前面还有合并在进行(串行)">排队中…</span>`;
+      if(mj.state==='queued') return `<span class="sr-merge busy" title="${esc(t('mj_queued_t','排队中 — 前面还有合并在进行(串行)'))}">${t('mj_queued','排队中…')}</span>`;
       const wb=(mj.land||{}).wip_block;
-      if(wb) return `<span class="sr-merge warn" title="主卡改了同一文件(${esc(wb)})挡住落地 —— 在主卡 git stash 后会自动落地">落地受阻</span>`;
-      return `<span class="sr-merge busy" title="子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管">合并中…</span>`;
+      if(wb) return `<span class="sr-merge warn" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked — it auto-lands after you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 在主卡 git stash 后会自动落地`)}">${t('mj_landblock','落地受阻')}</span>`;
+      return `<span class="sr-merge busy" title="${esc(LANG==='en'?`the sub-card is merging ${mj.target_branch||'the target'} into itself; stray auto-lands it back — nothing for you to do`:`子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管`)}">${t('mj_merging','合并中…')}</span>`;
     }
     // 已合并(没有任何未合并提交,ahead=0)→ 没东西可合,不渲染按钮;徽章
     // ✓已合并 已表达状态。子卡再出新提交时 ahead>0,按钮自动回来。
     // merge_status 缺失(非 worktree 子卡 / 取数失败)时保守显示按钮。
     const ms=c.merge_status;
     if(ms && !(ms.ahead>0)) return '';
-    return `<button class="sr-merge" title="把这张子卡合并回主干:子卡先把目标合进来解冲突,stray 再自动 FF 回目标(一步到位,卡保留)" onclick="event.stopPropagation();mergeSubcard(event,'${sid}','${esc((c.name||'').replace(/'/g,''))}')">合并</button>`;
+    return `<button class="sr-merge" title="${esc(t('sub_merge_t','把这张子卡合并回主干:子卡先把目标合进来解冲突,stray 再自动 FF 回目标(一步到位,卡保留)'))}" onclick="event.stopPropagation();mergeSubcard(event,'${sid}','${esc((c.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</button>`;
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
   async function mergeSubcard(e,sid,name){ if(e)e.stopPropagation(); if(!sid)return;

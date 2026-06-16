@@ -25,24 +25,35 @@ Code session ends, the matching card updates.
 
 [中文文档](docs/README.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release model](docs/RELEASE.md) · [Changelog](CHANGELOG.md)
 
-## Why not just Agent View?
+## Where it sits (vs Agent View & orchestrators)
 
-Claude Code's built-in **Agent View** is great at watching the agents
-*inside one session*. `claude-stray` is the layer above that — triage
-**across every session you have in flight**, with memory:
+Two things already live near this problem, and `claude-stray` is neither:
 
-| | Official **Agent View** | **claude-stray** |
-|---|---|---|
-| **Scope** | Agents within *one* session | **All** your Claude Code sessions, across projects |
-| **Triage** | A list to scroll | **Attention bands** — needs-you → running → idle → done |
-| **Per-item detail** | Live status | **Thick AI summary**: progress, tasks, blockers, *next step* |
-| **Parallel work** | — | **Sub-cards**: own git worktree + one-click **merge-back** |
-| **Ecosystem** | — | Auto-collects the **MR / PR / issue / CR / release** each task touched |
-| **Pick back up** | In-app | Resume any session in an **embedded terminal**, in place |
+- Claude Code's built-in **Agent View** watches the agents *inside one
+  session*.
+- **Multi-agent orchestrators** — [Superset](https://github.com/superset-sh/superset),
+  [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal),
+  [Claude Squad](https://github.com/smtg-ai/claude-squad) — *launch and run*
+  swarms of agents in parallel, each in its own worktree. You work *inside*
+  them; they own the agents.
 
-It's **not** another agent and doesn't compete with Agent View — it
-reuses Claude Code for the actual work. Its whole job is *triage +
-handoff*: helping you spend attention well across everything at once.
+`claude-stray` is the **attention layer over the sessions you already
+run** — read-first, with memory. It doesn't launch or own your agents; it
+reads the Claude Code sessions you already have and tells you where to look.
+
+| | **Agent View** (official) | **Orchestrators** (Superset, Conductor, Crystal…) | **claude-stray** |
+|---|---|---|---|
+| What it is | In-session agent monitor | Launch & run parallel agents — you work *inside* it | Attention layer *over* the sessions you already run |
+| Owns / launches agents | built-in | **yes** — it spawns them | **no** — reads your existing sessions |
+| Triage | one session | per-task list / status | **attention bands across all sessions** (needs-you → running → idle → done) |
+| Per-item memory | live status | status + diff | **thick AI summary**: progress, tasks, blockers, next step (persists) |
+| Ecosystem | — | — | **auto-collects MR / PR / issue / CR / release** each task touched |
+| Parallel work | — | core (worktrees) | sub-cards w/ worktree + merge-back (additive) |
+| Resume | in-app | in-app terminal | **embedded terminal in any card**, in place |
+
+> Run an orchestrator to **launch** swarms of agents. Run `claude-stray` to
+> keep your head straight across the sessions you **already** have — and it
+> plays fine alongside one.
 
 ## What you get
 
