@@ -1851,7 +1851,12 @@
     try{
       const r=await fetch(ORIGIN+'/api/resource-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
       const j=await r.json().catch(()=>({}));
-      if(j&&j.ok){ toast(j.n?`实查完成 · ${j.n} 项状态有变化`:'实查完成 · 状态无变化'); await loadData(); }
+      if(j&&j.ok){ toast(j.n?`实查完成 · ${j.n} 项状态有变化`:'实查完成 · 状态无变化'); await loadData();
+        // 用户点「实查」时人就在 webterminal 里 —— loadData 只刷主板,这里补刷
+        // 当前终端的资源栏,否则要离开再回来才看得到新状态(用户报的 bug)。
+        const tm=document.getElementById('termModal');
+        if(tm&&tm.style.display!=='none'&&tm.dataset.sid&&typeof renderTermRes==='function') renderTermRes(tm.dataset.sid);
+      }
       else toast((j&&j.reason)||'实查不可用');
     }catch(e){ toast('实查失败:'+e); }
     finally{ if(btn){btn.disabled=false;btn.textContent='⟳ 实查';} }
