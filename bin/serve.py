@@ -1861,7 +1861,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         """DD-040: files a session handed the user via SendUserFile (extract.py
         stamps them into the session summary). The terminal can't render images,
         so the cockpit shows them. Read straight from cache/sessions/<sid>.json —
-        no need to thread through the classify pipeline."""
+        no need to thread through the classify pipeline.
+
+        No retention by design: these are the user's own temp files. The original
+        path IS the source of truth — entries whose files no longer exist are
+        dropped here, so the filmstrip naturally shrinks as /tmp gets cleaned
+        (no accumulation, no broken thumbnails)."""
         from urllib.parse import parse_qs as _pqs
         qs = _pqs(urlparse(self.path).query)
         sid = (qs.get("sid") or [""])[0]
@@ -1872,7 +1877,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             sent = json.loads(meta.read_text()).get("sent_files") or []
         except Exception:
             sent = []
-        return self._reply(200, {"sent_files": sent})
+        live = []
+        for e in sent:
+            paths = [p for p in (e.get("paths") or [])
+                     if isinstance(p, str) and os.path.exists(p)]
+            if paths:
+                live.append({**e, "paths": paths})
+        return self._reply(200, {"sent_files": live})
 
     def _artifact_allowlist(self) -> set:
         """Every file path the agent explicitly handed the user via SendUserFile,

@@ -466,17 +466,17 @@
      or copy. No decks/fans — just legible and complete. (Fancier layouts later.) */
   /* DD-040 redesign: one cohesive translucent panel (not N floating cards). Triage-
      grouped, columnar rows — see resChip / extResHtml. */
-  .termres{position:fixed;z-index:71;top:50%;transform:translateY(-50%);left:calc(50% + 558px);
+  .termres{position:fixed;z-index:71;top:50%;transform:translateY(-50%);left:calc(50% + 580px);
     width:248px;max-height:92vh;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:0;
-    padding:9px 7px 8px;background:color-mix(in srgb,var(--bg) 80%,transparent);
-    border:1px solid var(--hair-soft);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.44);backdrop-filter:blur(8px)}
+    padding:9px 7px 8px;background:color-mix(in srgb,var(--bg) 95%,transparent);
+    border:1px solid var(--hair-soft);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.5);backdrop-filter:blur(8px)}
   .termres[hidden]{display:none}
-  /* Narrow screens (laptops) have no gutter to float in → dock the panel beside a
-     slightly-shrunk terminal so resources stay visible. */
-  @media (max-width:1640px){
-    .termbox{width:min(1120px, calc(95vw - 256px))}
-    .termres{position:static;transform:none;left:auto;top:auto;flex:none;width:236px;
-      height:min(80vh,880px);max-height:none;margin-left:14px;overflow-y:auto}
+  /* Below this width the gutter can't hold the panel + a clean gap → dock it
+     beside a slightly-shrunk terminal instead (with breathing room). */
+  @media (max-width:1700px){
+    .termbox{width:min(1120px, calc(95vw - 280px))}
+    .termres{position:static;transform:none;left:auto;top:auto;flex:none;width:244px;
+      height:min(80vh,880px);max-height:none;margin-left:22px;overflow-y:auto}
   }
   .termres .tr-h{display:flex;align-items:center;gap:6px;font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-dim);text-transform:uppercase;font-weight:700;margin:0 2px 4px}
   .termres .tr-h .tr-n{color:var(--ink-faint);font-weight:600;letter-spacing:.04em}
@@ -486,20 +486,24 @@
   .termres .tr-sub::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
   /* DD-040: dense columnar row — [color dot][2-char type][title ellipsis][status·age].
      No per-card shadow/border; the panel is the container, rows highlight on hover. */
-  .reschip{display:grid;grid-template-columns:auto 17px minmax(0,1fr) auto;align-items:center;column-gap:6px;
-    box-sizing:border-box;width:100%;min-height:24px;padding:3px 6px;border-radius:6px;
+  .reschip{display:grid;grid-template-columns:auto 17px minmax(0,1fr) auto;align-items:start;column-gap:6px;
+    box-sizing:border-box;width:100%;min-height:26px;padding:5px 6px;border-radius:6px;
     background:none;border:0;-webkit-appearance:none;appearance:none;font:inherit;color:inherit;
     text-decoration:none;text-align:left;cursor:pointer;overflow:hidden;transition:background .12s}
   .reschip:hover{background:var(--bg-row-hover)}
   .reschip.nolink{cursor:default}
-  .reschip .rc-dot{box-sizing:border-box;width:7px;height:7px;border-radius:50%;background:var(--ink-faint)}
-  .reschip .rc-ty{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.02em;color:var(--ink-dim)}
-  .reschip .rc-l{min-width:0;font-size:11.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .reschip .rc-r{justify-self:end;display:flex;align-items:baseline;gap:3px;white-space:nowrap}
+  /* dot/type nudged down to sit on the title's first line */
+  .reschip .rc-dot{box-sizing:border-box;width:7px;height:7px;margin-top:5px;border-radius:50%;background:var(--ink-faint)}
+  .reschip .rc-ty{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.02em;color:var(--ink-dim);margin-top:3px}
+  /* title gets the room — up to 2 lines, then ellipsis (no more mid-word chop) */
+  .reschip .rc-l{min-width:0;font-size:11.5px;color:var(--ink);line-height:1.33;word-break:break-word;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  /* status over age, right-aligned — a narrow column so the title keeps its width */
+  .reschip .rc-r{justify-self:end;display:flex;flex-direction:column;align-items:flex-end;gap:1px;white-space:nowrap;margin-top:2px}
   .reschip .rc-st{font-size:9.5px;color:var(--ink-dim)}
   .reschip .rc-st.b-open{color:var(--needs)} .reschip .rc-st.b-go{color:var(--mr)}
   .reschip .rc-st.b-done{color:var(--done)} .reschip .rc-st.b-gone{color:var(--ink-faint)} .reschip .rc-st.b-bad{color:#ff7a7a}
-  .reschip .rc-age{font-size:9.5px;color:var(--ink-faint)}
+  .reschip .rc-age{font-size:9px;color:var(--ink-faint)}
   /* settled (merged/closed/released/…) sink + grey, hollow dot */
   .reschip.term .rc-dot{background:transparent;border:1.5px solid var(--ink-faint);width:7px;height:7px}
   .reschip.term .rc-l{color:var(--ink-dim)} .reschip.term .rc-ty{color:var(--ink-faint)}
@@ -1585,7 +1589,7 @@
     const stm=RES_ST[resStatus(a)];                  // [label, bucket] | undefined
     const stHtml=(stm&&stm[0])?`<span class="rc-st b-${stm[1]}">${esc(stm[0])}</span>`:'';
     const age=fmtAgo(a.last_mentioned_at);
-    const ageHtml=age?`<span class="rc-age">${stHtml?'· ':''}${esc(age)}</span>`:'';
+    const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';
     const inner=`<span class="rc-dot"></span><span class="rc-ty">${ty}</span><span class="rc-l">${head}</span>`+
       `<span class="rc-r">${stHtml}${ageHtml}</span>`;
     const tip=esc((a.ref_id?a.ref_id+' · ':'')+(a.title?a.title+' · ':'')+resFreshTip(a));
@@ -1623,6 +1627,9 @@
     const sb=m.querySelector('.shotbox');if(!sb)return;
     sb.innerHTML=`<img src="${esc(artifactUrl(p))}">`+(cap?`<div class="sb-cap">${esc(cap)}</div>`:'');
     sb.hidden=false;}
+  // 原图没了(/tmp 被清等)→ 缩略图跟着删,空了就收起整条 strip。无留存,不堆积。
+  function shotGone(img){const b=img.closest('.ts-shot'),s=b&&b.parentNode;if(b)b.remove();
+    if(s&&!s.querySelector('.ts-shot'))s.hidden=true;}
   function renderTermShots(sid){
     const m=document.getElementById('termModal');if(!m)return;
     const strip=m.querySelector('.termshots');if(!strip)return;
@@ -1635,7 +1642,7 @@
       strip.hidden=false;
       strip.innerHTML=`<span class="ts-lbl">📷 本会话产出 · ${shots.length}</span>`+shots.map(s=>
         `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
-        `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" src="${esc(artifactUrl(s.p))}">`+
+        `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
     }).catch(()=>{strip.hidden=true;});
   }
