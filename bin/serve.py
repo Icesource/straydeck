@@ -133,12 +133,55 @@ def _all_ipv4s() -> list:
         return []
 
 
+_TUNNEL_IFACES = ("utun", "ppp", "ipsec", "tun", "tap", "gif", "stf")
+
+
+def _default_iface_ip() -> str | None:
+    """The IPv4 of the interface carrying the default route — i.e. the REAL
+    wifi/ethernet the phone shares. This is the reliable signal: it works on a
+    corp LAN whose range isn't RFC1918 (e.g. 30.x), and it never returns a VPN
+    tunnel (those are point-to-point side interfaces, not the default route;
+    and a full-tunnel VPN iface is name-filtered). macOS/BSD: `route get
+    default` → iface → `ipconfig getifaddr`. Linux/WSL: `ip route get`."""
+    import re
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["route", "-n", "get", "default"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            m = re.search(r"interface:\s*(\S+)", out)
+            if not m:
+                return None
+            iface = m.group(1)
+            if iface.startswith(_TUNNEL_IFACES):
+                return None
+            ip = subprocess.run(["ipconfig", "getifaddr", iface],
+                                capture_output=True, text=True, timeout=5).stdout.strip()
+            return ip or None
+        if sys.platform.startswith("linux"):
+            out = subprocess.run(["ip", "route", "get", "1.1.1.1"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            dev = re.search(r"\bdev\s+(\S+)", out)
+            if dev and dev.group(1).startswith(_TUNNEL_IFACES):
+                return None
+            src = re.search(r"\bsrc\s+(\d+\.\d+\.\d+\.\d+)", out)
+            return src.group(1) if src else None
+    except Exception:
+        return None
+    return None
+
+
 def _detect_lan_ip() -> str | None:
-    """Best-effort home-LAN IPv4 to bind for phone access. Prefer the default
-    route's source when it's already private (the simple no-VPN home case);
-    otherwise enumerate interfaces and pick a private address — preferring
-    192.168.* (typical home router), then 10.*, then 172.16-31.* — so a corp
-    VPN's default route doesn't drag us onto 0.0.0.0."""
+    """The IPv4 to bind so a phone on the same wifi can reach this host.
+
+    Priority: the default-route interface's IP (real wifi/ethernet, e.g. en0).
+    This is correct even when the corp LAN uses a non-RFC1918 range (30.x) and,
+    crucially, never picks a VPN tunnel (utun 192.168.x looks 'private' but is
+    point-to-point and unreachable from the phone). Falls back to the old
+    connect-trick + RFC1918 enumeration when the default iface can't be read
+    (rare). STRAY_LAN_IP overrides everything upstream in _resolve_bind."""
+    di = _default_iface_ip()
+    if di and not di.startswith(("127.", "169.254.")):
+        return di
     dr = _default_route_ip()
     if dr and _is_rfc1918(dr):
         return dr
@@ -148,7 +191,7 @@ def _detect_lan_ip() -> str | None:
         for ip in priv:
             if ip.startswith(pref):
                 return ip
-    return dr  # nothing private found; caller falls back to 0.0.0.0
+    return dr  # last resort; caller falls back to 0.0.0.0 if None/loopback
 
 
 def _resolve_bind(lan: bool):
@@ -178,11 +221,13 @@ def _resolve_bind(lan: bool):
     forced = (os.environ.get("STRAY_LAN_IP") or "").strip()
     if forced:
         return "127.0.0.1", forced, not _is_loopback_host(forced)
+    # Trust the detected real-interface IP (default-route NIC, VPN-tunnel-safe)
+    # even if it's a non-RFC1918 corp range — that's the wifi the phone shares.
     ip = _detect_lan_ip()
-    if ip and _is_rfc1918(ip):
+    if ip and not _is_loopback_host(ip):
         return "127.0.0.1", ip, True
-    print(f"[serve] --lan: no private LAN IP detected (got {ip!r}); binding "
-          f"0.0.0.0. Pin one with STRAY_BIND=<ip> to shrink the footprint.",
+    print(f"[serve] --lan: couldn't detect the wifi NIC (got {ip!r}); binding "
+          f"0.0.0.0. Pin it with STRAY_LAN_IP=<ip> stray --serve --lan.",
           file=sys.stderr)
     return "0.0.0.0", None, True
 
@@ -3125,7 +3170,10 @@ def _lan_rebind_loop(holder, port, factory, stop_event) -> None:
             ip = _detect_lan_ip()
         except Exception:
             continue
-        if not ip or not _is_rfc1918(ip) or ip == holder.get("ip"):
+        # Follow to whatever the real wifi NIC now is (incl. non-RFC1918 corp
+        # ranges). _detect_lan_ip is VPN-tunnel-safe, so trust any non-loopback
+        # change.
+        if not ip or _is_loopback_host(ip) or ip == holder.get("ip"):
             continue
         old = holder.get("httpd")
         try:
