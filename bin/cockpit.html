@@ -464,44 +464,58 @@
   /* DD-021②: a simple single-column list — every resource shown, one per line,
      grouped into 外部资源 / 代码位置. Text badge (MR/CR/…) + title; click to open
      or copy. No decks/fans — just legible and complete. (Fancier layouts later.) */
+  /* DD-040 redesign: one cohesive translucent panel (not N floating cards). Triage-
+     grouped, columnar rows — see resChip / extResHtml. */
   .termres{position:fixed;z-index:71;top:50%;transform:translateY(-50%);left:calc(50% + 558px);
-    width:250px;max-height:92vh;overflow-y:auto;overflow-x:visible;display:flex;flex-direction:column;gap:8px;padding:6px 8px}
+    width:248px;max-height:92vh;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:0;
+    padding:9px 7px 8px;background:color-mix(in srgb,var(--bg) 80%,transparent);
+    border:1px solid var(--hair-soft);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.44);backdrop-filter:blur(8px)}
   .termres[hidden]{display:none}
-  /* Narrow screens (laptops) have no gutter to float in → dock the column beside a
-     slightly-shrunk terminal so resources stay visible. Panel stays TRANSPARENT —
-     the chips float as individual tags (each has its own shadow), not one block. */
+  /* Narrow screens (laptops) have no gutter to float in → dock the panel beside a
+     slightly-shrunk terminal so resources stay visible. */
   @media (max-width:1640px){
     .termbox{width:min(1120px, calc(95vw - 256px))}
     .termres{position:static;transform:none;left:auto;top:auto;flex:none;width:236px;
-      height:min(80vh,880px);max-height:none;margin-left:14px;padding:4px 6px;overflow-y:auto}
+      height:min(80vh,880px);max-height:none;margin-left:14px;overflow-y:auto}
   }
-  .termres .tr-h{font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-dim);text-transform:uppercase;font-weight:700;margin:0 0 2px 2px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
-  .termres .tr-h2{margin-top:8px}
-  .reschip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-height:29px;padding:6px 10px 6px 8px;
-    border:1px solid var(--hair);border-left-width:2.5px;border-radius:8px;background:var(--bg-elev);
-    box-shadow:0 4px 13px rgba(0,0,0,.38);
-    text-decoration:none;text-align:left;cursor:pointer;overflow:hidden;transition:transform .14s,border-color .15s,box-shadow .15s}
-  .reschip.loc{min-height:27px;padding-top:0;padding-bottom:0}
-  .reschip:hover{border-color:var(--run);transform:translateX(-3px);box-shadow:0 9px 22px rgba(0,0,0,.5)}
-  .reschip.loc:hover{border-color:var(--ink-dim)}
+  .termres .tr-h{display:flex;align-items:center;gap:6px;font-size:8.5px;font-family:var(--mono);letter-spacing:.13em;color:var(--ink-dim);text-transform:uppercase;font-weight:700;margin:0 2px 4px}
+  .termres .tr-h .tr-n{color:var(--ink-faint);font-weight:600;letter-spacing:.04em}
+  .termres .tr-h2{margin-top:11px}
+  /* triage sub-group rule (待你处理 / 已完成) — only shown when both groups exist */
+  .termres .tr-sub{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:8px;letter-spacing:.05em;color:var(--ink-faint);margin:7px 2px 2px}
+  .termres .tr-sub::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
+  /* DD-040: dense columnar row — [color dot][2-char type][title ellipsis][status·age].
+     No per-card shadow/border; the panel is the container, rows highlight on hover. */
+  .reschip{display:grid;grid-template-columns:auto 17px minmax(0,1fr) auto;align-items:center;column-gap:6px;
+    box-sizing:border-box;width:100%;min-height:24px;padding:3px 6px;border-radius:6px;
+    background:none;border:0;-webkit-appearance:none;appearance:none;font:inherit;color:inherit;
+    text-decoration:none;text-align:left;cursor:pointer;overflow:hidden;transition:background .12s}
+  .reschip:hover{background:var(--bg-row-hover)}
   .reschip.nolink{cursor:default}
-  .reschip .rc-ic{flex:none;display:flex;align-items:center;justify-content:center;height:16px;padding:0 5px;
-    font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.04em;border-radius:4px;
-    background:var(--bg-row);border:1px solid var(--hair);color:var(--ink-dim)}
-  .reschip .rc-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+  .reschip .rc-dot{box-sizing:border-box;width:7px;height:7px;border-radius:50%;background:var(--ink-faint)}
+  .reschip .rc-ty{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.02em;color:var(--ink-dim)}
   .reschip .rc-l{min-width:0;font-size:11.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .reschip.loc .rc-l{flex:1;font-family:var(--mono);font-size:10.5px}
-  .reschip .rc-meta{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap}
-  .reschip .rc-ref{flex:none;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)}
-  .reschip .rc-age{flex:none;font-size:9.5px;color:var(--ink-faint)}
-  .reschip .rc-copy{flex:none;font-size:9px;font-family:var(--mono);color:var(--ink-faint);opacity:.6}
+  .reschip .rc-r{justify-self:end;display:flex;align-items:baseline;gap:3px;white-space:nowrap}
+  .reschip .rc-st{font-size:9.5px;color:var(--ink-dim)}
+  .reschip .rc-st.b-open{color:var(--needs)} .reschip .rc-st.b-go{color:var(--mr)}
+  .reschip .rc-st.b-done{color:var(--done)} .reschip .rc-st.b-gone{color:var(--ink-faint)} .reschip .rc-st.b-bad{color:#ff7a7a}
+  .reschip .rc-age{font-size:9.5px;color:var(--ink-faint)}
+  /* settled (merged/closed/released/…) sink + grey, hollow dot */
+  .reschip.term .rc-dot{background:transparent;border:1.5px solid var(--ink-faint);width:7px;height:7px}
+  .reschip.term .rc-l{color:var(--ink-dim)} .reschip.term .rc-ty{color:var(--ink-faint)}
+  /* type → dot colour */
+  .reschip.k-mr .rc-dot,.reschip.k-pr .rc-dot{background:var(--mr)}
+  .reschip.k-cr .rc-dot{background:var(--cr)}
+  .reschip.k-issue .rc-dot{background:var(--needs)}
+  .reschip.k-deployment .rc-dot{background:var(--run)}
+  .reschip.k-doc .rc-dot{background:var(--cd)}
+  .reschip.k-branch .rc-dot,.reschip.k-tag .rc-dot,.reschip.k-worktree .rc-dot,.reschip.k-dir .rc-dot,.reschip.k-other .rc-dot{background:var(--ink-faint)}
+  /* code-location row: [glyph][path][copy] — click copies */
+  .reschip.loc{grid-template-columns:auto minmax(0,1fr) auto;min-height:22px}
+  .reschip.loc .rc-ic2{font-family:var(--mono);font-size:10px;color:var(--ink-faint)}
+  .reschip.loc .rc-l{font-family:var(--mono);font-size:10.5px;color:var(--ink-dim)}
+  .reschip.loc .rc-copy{justify-self:end;font-size:11px;color:var(--ink-faint);opacity:.5}
   .reschip.loc:hover .rc-copy{opacity:1;color:var(--ink-dim)}
-  .reschip.k-mr,.reschip.k-pr{border-left-color:var(--mr)} .reschip.k-mr .rc-ic,.reschip.k-pr .rc-ic{color:var(--mr);border-color:color-mix(in srgb,var(--mr) 50%,transparent)}
-  .reschip.k-cr{border-left-color:var(--cr)} .reschip.k-cr .rc-ic{color:var(--cr);border-color:color-mix(in srgb,var(--cr) 50%,transparent)}
-  .reschip.k-issue{border-left-color:var(--needs)} .reschip.k-issue .rc-ic{color:var(--needs);border-color:var(--needs-edge)}
-  .reschip.k-deployment{border-left-color:var(--run)} .reschip.k-deployment .rc-ic{color:var(--run);border-color:color-mix(in srgb,var(--run) 50%,transparent)}
-  .reschip.k-doc{border-left-color:var(--cd)} .reschip.k-doc .rc-ic{color:var(--cd);border-color:color-mix(in srgb,var(--cd) 50%,transparent)}
-  .reschip.k-branch,.reschip.k-tag,.reschip.k-worktree,.reschip.k-dir,.reschip.k-other{border-left-color:var(--ink-faint)}
   /* code-location items in the CARD DETAIL stay static rows (not floating chips) */
   .loc-item{position:relative;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;
     width:100%;padding:9px 12px;border-radius:10px;text-align:left;font:inherit;cursor:pointer;
@@ -1533,40 +1547,54 @@
   // and same-type chips render as one fanned cluster (--i index, --n cluster size).
   const RES_LBL={mr:'MR',pr:'PR',cr:'CR',issue:'ISSUE',deployment:'DEPLOY',doc:'DOC',other:'LINK',branch:'BRANCH',tag:'TAG',worktree:'WORKTREE',dir:'目录'};
   const resLbl=t=>RES_LBL[(t||'').toLowerCase()]||(t||'REF').toUpperCase().slice(0,5);
-  function groupByType(arts){const g={},ord=[];for(const a of (arts||[])){const t=(a.type||'other').toLowerCase();if(!g[t]){g[t]=[];ord.push(t);}g[t].push(a);}return ord.map(t=>({type:t,items:g[t]}));}
-  // one row in the list: text badge (MR/CR/…) + title; click to open or copy.
+  // DD-040: 2-char compact type tag (colour dot carries the type; full name in tooltip)
+  const RES_LBL2={mr:'MR',pr:'PR',cr:'CR',issue:'IS',deployment:'DP',doc:'DC',other:'LK'};
+  const resLbl2=t=>{t=(t||'').toLowerCase();return RES_LBL2[t]!=null?RES_LBL2[t]:t.toUpperCase().slice(0,2);};
+  const LOC_GLYPH={branch:'⎇',worktree:'⎇',tag:'⌗',dir:'▸'};
+  // one row in the list: colour dot + 2-char type + title; click to open or copy.
   function resChip(a){const t=(a.type||'ref').toLowerCase();
     const isLoc=RES_CODELOC.has(t),u=httpUrl(a),hasTitle=!!(a.title&&a.title.trim());
     const term=(!isLoc&&isResTerminal(a))?' term':'';   // DD-035 S3: settled → grey
-    const lbl=esc(resLbl(t));
-    const head=esc(isLoc?(a.ref_id||a.title||''):(hasTitle?a.title:(a.ref_id||resLbl(t))));
-    // 代码位置:保持单行(点击复制),腾空间给外部资源。
-    if(isLoc){const v=a.ref_id||a.title||'';
+    // 代码位置:单行 [字形][路径][复制图标],点击复制。
+    if(isLoc){const v=a.ref_id||a.title||'';const g=LOC_GLYPH[t]||'⎇';
       return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">`+
-        `<span class="rc-ic">${lbl}</span><span class="rc-l">${head}</span><span class="rc-copy">复制</span></button>`;}
-    // DD-037 外部资源:两行 —— 标题 over 常驻元信息(编号 · 状态 · 时效),状态不再藏 hover。
-    const refHtml=(hasTitle&&a.ref_id)?`<span class="rc-ref">${esc(a.ref_id)}</span>`:'';
-    const badge=resBadge(a);                         // 彩色状态胶囊('' = unknown)
-    const age=fmtAgo(a.last_mentioned_at); const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';
-    const bits=[refHtml,badge,ageHtml].filter(Boolean).join('');
-    const metaHtml=bits?`<span class="rc-meta">${bits}</span>`:'';
-    const inner=`<span class="rc-ic">${lbl}</span><span class="rc-body"><span class="rc-l">${head}</span>${metaHtml}</span>`;
-    const tip=esc((a.title?a.title+' · ':'')+resFreshTip(a));
-    return u?`<a class="reschip two k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
-            :`<span class="reschip two nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
+        `<span class="rc-ic2">${g}</span><span class="rc-l">${esc(v)}</span><span class="rc-copy">⧉</span></button>`;}
+    // DD-040 外部资源:单行密列 —— 色点 · 2字类型 · 标题省略 · 右对齐(状态·时效)。
+    // 编号(!142)进 tooltip;无标题时回落显示编号。
+    const head=esc(hasTitle?a.title:(a.ref_id||resLbl(t)));
+    const ty=esc(resLbl2(t));
+    const stm=RES_ST[resStatus(a)];                  // [label, bucket] | undefined
+    const stHtml=(stm&&stm[0])?`<span class="rc-st b-${stm[1]}">${esc(stm[0])}</span>`:'';
+    const age=fmtAgo(a.last_mentioned_at);
+    const ageHtml=age?`<span class="rc-age">${stHtml?'· ':''}${esc(age)}</span>`:'';
+    const inner=`<span class="rc-dot"></span><span class="rc-ty">${ty}</span><span class="rc-l">${head}</span>`+
+      `<span class="rc-r">${stHtml}${ageHtml}</span>`;
+    const tip=esc((a.ref_id?a.ref_id+' · ':'')+(a.title?a.title+' · ':'')+resFreshTip(a));
+    return u?`<a class="reschip ext k-${esc(t)}${term}" href="${esc(u)}" target="_blank" rel="noopener" title="${tip}">${inner}</a>`
+            :`<span class="reschip ext nolink k-${esc(t)}${term}" title="${tip}">${inner}</span>`;}
+  // DD-040: external resources grouped by triage — 待你处理(active) 置顶, 已完成(settled)
+  // 收底置灰。Sub-headers only when both groups exist (else the 外部资源 header suffices).
+  function extResHtml(ea,rid){
+    if(!ea.length) return '';
+    const sorted=sortRes(ea);
+    const active=sorted.filter(a=>!isResTerminal(a)), done=sorted.filter(a=>isResTerminal(a));
+    const both=active.length&&done.length;
+    let h=`<div class="tr-h">外部资源 <span class="tr-n">· ${ea.length}</span>`+
+      (rid?`<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${rid}')">⟳ 实查</button>`:'')+`</div>`;
+    if(active.length) h+=(both?`<div class="tr-sub">待你处理</div>`:'')+active.map(resChip).join('');
+    if(done.length) h+=(both?`<div class="tr-sub">已完成</div>`:'')+done.map(resChip).join('');
+    return h;}
+  function locResHtml(la){
+    if(!la.length) return '';
+    return `<div class="tr-h tr-h2">代码位置 <span class="tr-n">· ${la.length}</span></div>`+sortRes(la).map(resChip).join('');}
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
     if(!ea.length&&!la.length){ res.hidden=true; res.innerHTML=''; return; }
     res.hidden=false;
-    // type-grouped, but actionable-first WITHIN each type (DD-035 S3)
-    const list=arts=>groupByType(arts).flatMap(g=>sortRes(g.items)).map(resChip).join('');
     const rid=esc((row&&row.id)||'');
-    let html='';
-    if(ea.length) html+=`<div class="tr-h">外部资源 · ${ea.length}<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${rid}')">⟳ 实查</button></div>`+list(ea);
-    if(la.length) html+=`<div class="tr-h tr-h2">代码位置 · ${la.length}</div>`+list(la);
-    res.innerHTML=html;
+    res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
   // DD-025: the current main card's family for the terminal sidebar — the top-level
