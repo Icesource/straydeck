@@ -616,6 +616,13 @@
     color:var(--ink-dim);background:var(--bg-elev);border:1px solid var(--hair);border-radius:6px;
     cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:color .12s,border-color .12s,background .12s}
   .tips-bubble .tt-chat:hover{color:var(--ink);border-color:var(--ink-faint);background:var(--bg-row-hover)}
+  /* 闲聊会话状态:进行中=绿点脉动;有新进展未看=红点。右上角一颗点。 */
+  .tips-bubble .tt-chat::after{content:'';position:absolute;top:-4px;right:-4px;width:8px;height:8px;
+    border-radius:50%;display:none;border:1.5px solid var(--bg)}
+  .tips-bubble .tt-chat.running{color:var(--ink);border-color:color-mix(in srgb,var(--run) 50%,transparent)}
+  .tips-bubble .tt-chat.running::after{display:block;background:var(--run);box-shadow:0 0 5px var(--run-glow);animation:pulse 1.6s ease-in-out infinite}
+  .tips-bubble .tt-chat.unread{color:var(--ink);border-color:var(--needs-edge)}
+  .tips-bubble .tt-chat.unread::after{display:block;background:var(--needs)}
   .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 「闲聊」入口 */
   .tips-bubble.cycling .tt-pet{animation:pet-hop .55s cubic-bezier(.34,1.56,.64,1),pet-walk .9s steps(6) infinite .55s}
   @keyframes pet-hop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-10px) scale(1.05)}
@@ -883,7 +890,27 @@
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
     (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+  // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
+  // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
+  function updateChatBadge(){
+    const btn=document.getElementById('tt-chat'); if(!btn) return;
+    const r = CHAT_SID ? LIVE[CHAT_SID] : null;
+    const running = !!(r && r.status==='running');
+    const tm=document.getElementById('termModal');
+    const viewing = !!(tm && tm.style.display!=='none' && tm.dataset.sid===CHAT_SID);
+    if(viewing){ try{ localStorage.setItem('strayChatReadAt', String(Date.now())); }catch(_){} }
+    let readAt=0; try{ readAt=+(localStorage.getItem('strayChatReadAt')||0)||0; }catch(_){}
+    const since=(r&&r.status_since)?Date.parse(r.status_since):0;
+    // 未读 = 它有动静(等你 / 一轮刚结束)且没在跑、你也没正看着、且发生在上次已读之后
+    const unread = !running && !viewing && !!r && (r.status==='needs_you' || (since>0 && since>readAt));
+    btn.classList.toggle('running', running);
+    btn.classList.toggle('unread', unread);
+    btn.title = running ? t('chat_running','闲聊 · 进行中')
+              : unread ? t('chat_unread','闲聊 · 有新进展待看')
+              : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
+  }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
+    updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
@@ -1729,7 +1756,8 @@
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url&&j.sid){
-        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid)}catch(_){}
+        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
+        updateChatBadge();   // 打开即已读 → 清掉未读点
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(j.sid)}"]`)){ hideTermLoading(); setActiveTerm(j.sid); return; }
         addTerm(j.sid,j.url,!!j.reused); setActiveTerm(j.sid); return;
       }
