@@ -41,7 +41,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
-PROJECTS_DIR = HOME / ".claude" / "projects"
+# STRAY_PROJECTS_DIR overrides the source dir (test isolation; matches serve.py).
+PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
 CACHE_DIR = REPO_ROOT / "cache"
 SESSIONS_DIR = CACHE_DIR / "sessions"
 SUMMARIES_DIR = CACHE_DIR / "summaries"

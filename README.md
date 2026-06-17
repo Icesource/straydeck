@@ -150,7 +150,10 @@ stray --serve     # dashboard at http://127.0.0.1:9876/
   a **"first sync…"** state and fills in as cards are produced; if it
   fails it tells you why (most often `claude` isn't logged in — check
   with `claude -p hi`).
-- It uses a little Haiku — **~$0.3–0.5** for a handful of sessions.
+- It uses a little Haiku — **~$0.3–0.5** for a handful of sessions. If you're
+  already a heavy Claude Code user with lots of recent history, the first sync
+  has more to summarize and can run higher (roughly $0.04 per session); watch
+  it live with `stray --cost`.
 - Only sessions from the **last ~48h** sync on first run (older ones
   refresh lazily when you revisit them). To pull in your full history
   now, run `stray --backfill`.

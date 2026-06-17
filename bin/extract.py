@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 HOME = Path.home()
-PROJECTS_DIR = HOME / ".claude" / "projects"
+# STRAY_PROJECTS_DIR overrides the source dir (test isolation; matches serve.py).
+PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "cache"
 SESSIONS_DIR = CACHE_DIR / "sessions"
