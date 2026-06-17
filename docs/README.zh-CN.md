@@ -19,8 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install
 ## 它有什么不一样
 
 - **它做分诊，不只是列清单。** 每条会话实时落进注意力分带，数据直接来自 Claude Code 的 hooks。卡在你这里等决定的那条会排到最前面，还带着要你拍板的那个问题。不用再一个个翻终端窗口。
-- **每条会话都有记忆。** 每张卡片存着一份 AI 总结：进展、任务、卡点、下一步，还有它碰过的 MR、PR、ISSUE。关掉终端，下次回来上下文还在。
-- **原地就能接着干。** 用 `claude --resume` 在卡片里直接打开这条会话的终端。也可以把一个任务拆成几张子卡，每张各自一个 git worktree，做完一键合并回来。
+- **进展交给 AI 记。** 每条会话结束都会在卡片上留下一份 AI 总结：进展、任务、卡点、下一步，还有它碰过的 MR、PR、ISSUE。关掉终端，下次回来上下文还在。
+- **原地就能接着干。** 用 `claude --resume` 在卡片里直接打开这条会话的终端——在卡片里干，还是回自己的终端干，随你。也可以把一个任务拆成几张子卡，每张各自一个 git worktree，做完一键合并回来。
 
 ## 它不是 orchestrator
 
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install
 | | **Agent View**（官方内置） | **Orchestrators**（[Superset](https://github.com/superset-sh/superset)、[Conductor](https://conductor.build)、[Crystal](https://github.com/stravu/crystal)、[Claude Squad](https://github.com/smtg-ai/claude-squad)） | **claude-stray** |
 |---|---|---|---|
 | 干什么 | 盯一条会话里的 agent | 拉起并运行一堆 agent | 读你已经在跑的会话 |
-| 你在哪干活 | 会话里 | 它里面 | 你自己的终端，照旧 |
+| 你在哪干活 | 会话里 | 它里面 | 你自己的终端，或直接在卡片里 |
 | 跨所有会话 | — | 列一个按任务的清单 | 注意力分带 + AI 记忆 |
 | 生态 | — | — | 收集每个任务碰过的 MR、ISSUE、CR、发布单 |
 

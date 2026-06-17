@@ -19,8 +19,8 @@ Then run `stray --serve` and open `http://127.0.0.1:9876/`. No login. Nothing le
 ## What makes it different
 
 - **It triages, it doesn't just list.** Sessions sort into attention bands in real time, off Claude Code's own hooks. The one waiting on your decision moves to the top, with the question attached. No more digging through terminal windows.
-- **Every session has memory.** Each card keeps an AI summary — progress, tasks, blockers, next step — plus the MRs, PRs, and issues it touched. Close the terminal; the context is still there when you come back.
-- **You resume in place.** Open a session's terminal right inside its card with `claude --resume`. Or split a task into sub-cards, each in its own git worktree, and merge them back when they're done.
+- **AI keeps the progress for you.** Every session ends with an AI summary on its card — progress, tasks, blockers, next step — plus the MRs, PRs, and issues it touched. Close the terminal; the context is still there when you come back.
+- **You resume in place.** Open a session's terminal right inside its card with `claude --resume` — work from there or from your own terminal, whichever you like. Or split a task into sub-cards, each in its own git worktree, and merge them back when they're done.
 
 ## It's not an orchestrator
 
@@ -29,7 +29,7 @@ Two kinds of tools already live near this problem. claude-stray is neither — i
 | | **Agent View** (built-in) | **Orchestrators** ([Superset](https://github.com/superset-sh/superset), [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal), [Claude Squad](https://github.com/smtg-ai/claude-squad)) | **claude-stray** |
 |---|---|---|---|
 | What it does | watches agents inside one session | launches and runs swarms of agents | reads the sessions you already run |
-| Where you work | in the session | inside it | in your own terminals, as usual |
+| Where you work | in the session | inside it | your own terminal, or right inside a card |
 | Across all sessions | — | a per-task list | attention bands + AI memory |
 | Ecosystem | — | — | collects the MRs, issues, CRs, and releases each task touched |
 
