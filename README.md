@@ -92,14 +92,14 @@ the summaries.
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
 Plain shell — Claude Code isn't involved in the install. The script
 clones into `~/.claude-stray/`, sets up the `/stray` slash command, the
 `stray` shell wrapper, and the Claude Code hooks that keep the dashboard
 fresh. Read it first if you like:
-[`bin/quick-install.sh`](bin/quick-install.sh).
+[`install.sh`](install.sh).
 
 > **About `~/.claude-stray/`** — the tool's own home (like `~/.fzf`,
 > `~/.nvm`). Don't `mv`/`rm -rf` it manually; the slash command, hooks,
@@ -111,7 +111,7 @@ Override defaults via env vars before the pipe:
 
 ```bash
 INSTALL_DIR=~/code/claude-stray INSTALL_REF=stable LANG_CHOICE=en NO_SKILL=1 \
-  curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
 ### Manual install (fully transparent)

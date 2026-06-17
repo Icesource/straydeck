@@ -3,7 +3,7 @@
 #
 # Standard usage (curl-pipe-bash):
 #
-#   curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 #
 # What it does:
 #   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
@@ -21,7 +21,7 @@
 #   NO_SKILL=1     skip SKILL install
 #
 # Read me before piping: source is at
-#   https://github.com/Icesource/claude-stray/blob/main/bin/quick-install.sh
+#   https://github.com/Icesource/claude-stray/blob/main/install.sh
 
 set -euo pipefail
 

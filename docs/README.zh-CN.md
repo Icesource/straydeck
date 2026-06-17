@@ -47,12 +47,12 @@ handoff —— 帮你把注意力花在刀刃上。
 ## 安装
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
 纯 shell —— 安装过程不经过 Claude Code。脚本克隆到 `~/.claude-stray/`,装好
 `/stray` 斜杠命令、`stray` shell 封装,以及保持面板新鲜的 Claude Code hooks。想先
-读读:[`bin/quick-install.sh`](../bin/quick-install.sh)。
+读读:[`install.sh`](../install.sh)。
 
 > **关于 `~/.claude-stray/`** —— 工具自己的家目录(类似 `~/.fzf`、`~/.nvm`)。
 > 别手动 `mv`/`rm -rf` 它;斜杠命令、hooks、`stray` CLI 都持有指向它的绝对路径。
@@ -63,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/qui
 
 ```bash
 INSTALL_DIR=~/code/claude-stray INSTALL_REF=stable LANG_CHOICE=zh-CN NO_SKILL=1 \
-  curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
 ### 手动安装(完全透明)
