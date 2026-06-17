@@ -1,252 +1,107 @@
 # claude-stray
 
-**An attention cockpit for Claude Code.**
+**An attention cockpit for parallel Claude Code sessions.**
+Ten agents running. Which one's waiting on *you*? Don't let your work — or your focus — stray.
 
-![claude-stray in action — triage board → card detail & resources → sub-cards → resume a session in an embedded terminal](docs/assets/hero.gif)
+![claude-stray — a triage board of Claude Code sessions, opening a card to its detail and resources, then resuming a session in an embedded terminal](docs/assets/hero.gif)
 
-You run many things in Claude Code in parallel. Some are mid-run, some
-are waiting on *you*, some finished hours ago, some you forgot about.
-The hard part isn't doing the work — it's knowing, at a glance, **who's
-waiting on you, where each thing stands, and how to drop back into any
-of them at near-zero cost.**
-
-`claude-stray` is a small local dashboard that sits on top of Claude
-Code and does exactly that: it reads your sessions, has AI summarize
-each one's progress and collect the resources it produced (MRs, issues,
-docs), and lays them out as cards **ranked by what needs your
-attention** — needs-you → running → idle → done. Click into any card to
-read where it's at, see its MR/issue links, or **open a terminal right
-in the card** to pick the work back up.
-
-One-line install. No login. Nothing leaves your machine except the
-summary calls to Anthropic. Auto-syncs your existing history on first
-launch, then keeps itself fresh in the background — every time a Claude
-Code session ends, the matching card updates.
-
-[中文文档](docs/README.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release model](docs/RELEASE.md) · [Changelog](CHANGELOG.md)
-
-## Where it sits (vs Agent View & orchestrators)
-
-Two things already live near this problem, and `claude-stray` is neither:
-
-- Claude Code's built-in **Agent View** watches the agents *inside one
-  session*.
-- **Multi-agent orchestrators** — [Superset](https://github.com/superset-sh/superset),
-  [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal),
-  [Claude Squad](https://github.com/smtg-ai/claude-squad) — *launch and run*
-  swarms of agents in parallel, each in its own worktree. You work *inside*
-  them; they own the agents.
-
-`claude-stray` is the **attention layer over the sessions you already
-run** — read-first, with memory. It doesn't launch or own your agents; it
-reads the Claude Code sessions you already have and tells you where to look.
-
-| | **Agent View** (official) | **Orchestrators** (Superset, Conductor, Crystal…) | **claude-stray** |
-|---|---|---|---|
-| What it is | In-session agent monitor | Launch & run parallel agents — you work *inside* it | Attention layer *over* the sessions you already run |
-| Owns / launches agents | built-in | **yes** — it spawns them | **no** — reads your existing sessions |
-| Triage | one session | per-task list / status | **attention bands across all sessions** (needs-you → running → idle → done) |
-| Per-item memory | live status | status + diff | **thick AI summary**: progress, tasks, blockers, next step (persists) |
-| Ecosystem | — | — | **auto-collects MR / PR / issue / CR / release** each task touched |
-| Parallel work | — | core (worktrees) | sub-cards w/ worktree + merge-back (additive) |
-| Resume | in-app | in-app terminal | **embedded terminal in any card**, in place |
-
-> Run an orchestrator to **launch** swarms of agents. Run `claude-stray` to
-> keep your head straight across the sessions you **already** have — and it
-> plays fine alongside one.
-
-## What you get
-
-A dashboard at `http://127.0.0.1:9876/` with three views — **by
-attention**, **by project**, and **archive** — over the same cards:
-
-![dashboard preview](docs/assets/screenshots/en/01-overview.png)
-
-- **Attention bands, live.** Every piece of work is sorted into
-  **需要你 / running / idle / done**, driven by real-time telemetry from
-  Claude Code hooks. A session that's actively generating shows
-  *running*; one that ended waiting on your decision shows *needs-you*
-  with the specific question. You see the whole board at once and know
-  where to look first.
-- **AI-summarized, per card.** Each card carries a one-line *what this
-  is*, the **latest progress** (auto, kept current), tri-state tasks
-  (pending / done / cancelled), blockers, a **next step**, and the
-  external resources it touched — **MR / PR / CR / issue**. Resources
-  are sticky: once an MR is on a card it stays until you remove it; the
-  AI never silently drops a link.
-- **Jump back in, in place.** Open a card's session as an **embedded
-  terminal** right inside the cockpit (`claude --resume`, no new
-  window — see the end of the hero above), or jump to its live pane.
-  With `tmux`/`screen` installed the terminal even survives a page
-  refresh.
-- **AI "next message" suggestions.** Ask a card for 2–3 ready-to-send
-  next prompts — generated with a view across *all* your active work,
-  not just that one session.
-- **A weekly recap** every Friday at noon, and **next-step
-  suggestions** drawn from your own data (not generic advice).
-- **Pause / resume** the background AI any time, from the banner.
-
-Nothing leaves your machine except the Anthropic calls that generate
-the summaries.
-
-## Install
+claude-stray reads the Claude Code sessions you already run and lays them out as a live board, ranked by what needs your attention — **waiting on you → running → idle → done**. AI keeps a running summary of each, collects the MRs and issues it touched, and lets you drop back into any session in an embedded terminal. One glance, and you know where to look.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
-Plain shell — Claude Code isn't involved in the install. The script
-clones into `~/.claude-stray/`, sets up the `/stray` slash command, the
-`stray` shell wrapper, and the Claude Code hooks that keep the dashboard
-fresh. Read it first if you like:
-[`install.sh`](install.sh).
+Then `stray --serve` → `http://127.0.0.1:9876/`. No login. Nothing leaves your machine except the summary calls to Anthropic.
 
-> **About `~/.claude-stray/`** — the tool's own home (like `~/.fzf`,
-> `~/.nvm`). Don't `mv`/`rm -rf` it manually; the slash command, hooks,
-> and `stray` CLI hold absolute paths into it. Update with
-> `cd ~/.claude-stray && git pull` (or rerun the curl-pipe). To relocate,
-> `bin/uninstall.sh` first, then reinstall with `INSTALL_DIR=<path>`.
+[中文文档](docs/README.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-Override defaults via env vars before the pipe:
+## Why it's different
+
+- **Triage, not a to-do list.** Every session sorts into attention bands in real time, off Claude Code's own hooks. The one stuck on *your* decision floats to the top with the actual question attached. You stop hunting for "wait, which window was that?"
+- **Memory, per session.** Each card carries a live AI summary — progress, tasks, blockers, next step — plus every MR / PR / issue it touched. Close the terminal; the context doesn't evaporate.
+- **Resume in place.** Open any session's terminal right inside its card (`claude --resume`, no new window). Or fan a task into parallel **sub-cards** — each in its own git worktree — and merge them back with one click.
+
+## Not an orchestrator
+
+Two things already live near this problem. claude-stray is neither — it's the layer *above* them.
+
+| | **Agent View** (built-in) | **Orchestrators** ([Superset](https://github.com/superset-sh/superset), [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal), [Claude Squad](https://github.com/smtg-ai/claude-squad)) | **claude-stray** |
+|---|---|---|---|
+| What it does | watches agents *inside one* session | *launches & runs* swarms of agents | *reads* the sessions you already run |
+| You work… | in the session | inside it | in your own terminals, as usual |
+| Across all sessions | — | per-task list | **attention bands + AI memory** |
+| Ecosystem | — | — | **auto-collects MR / issue / CR / release** |
+
+Run an orchestrator to *launch* agents. Run claude-stray to keep your head straight across the ones you *already* have — they coexist fine.
+
+<details>
+<summary><b>Install & first run</b></summary>
+
+The installer is plain shell — Claude Code isn't involved. It clones into `~/.claude-stray/`, adds the `/stray` slash command, the `stray` CLI, and the hooks that keep the board fresh. Read it first if you like: [`install.sh`](install.sh).
 
 ```bash
-INSTALL_DIR=~/code/claude-stray INSTALL_REF=stable LANG_CHOICE=en NO_SKILL=1 \
-  curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
-```
-
-### Manual install (fully transparent)
-
-```bash
+# manual / fully transparent
 git clone https://github.com/Icesource/claude-stray.git ~/.claude-stray
-cd ~/.claude-stray
-bash bin/install.sh
-bash bin/install-skill.sh    # optional — lets Claude Code recognize the tool
+cd ~/.claude-stray && bash bin/install.sh
+bash bin/install-skill.sh    # optional: let Claude Code answer "what am I working on?"
 ```
 
-### Requirements
+**Requirements:** Python 3.9+, the `claude` CLI logged in (a Pro/Max plan is fine — no API key), macOS or Linux (Windows via WSL).
+**Optional:** `ttyd` for the in-card terminal (`brew install ttyd`), `tmux` so it survives a page refresh. Without them you can still browse every card.
 
-- Python 3.9+
-- `claude` CLI **logged in** (a Claude Code Pro/Max subscription is fine —
-  no separate API key). The background analysis can't run without it.
-- macOS or Linux (Windows via WSL)
+**First launch** kicks a one-time background sync of your recent sessions (~1–2 min, a little Haiku — roughly **$0.3–0.5** for a handful; more if you have lots of history). No sessions yet? The board shows sample cards so you can see the shape of it. After that it's automatic: every session you finish updates its card.
+</details>
 
-**Optional** (the in-card terminal degrades gracefully without them):
-
-- `ttyd` — embed a real terminal in a card (`brew install ttyd`).
-- `tmux` (or `screen`, usually preinstalled on macOS) — keep an embedded
-  terminal alive **and repainted** across a page refresh
-  (`brew install tmux`). Without it the terminal still works; it just
-  re-`resume`s on reload. (`abduco`/`dtach` do **not** work here — they
-  don't replay the screen, so a TUI reattaches black.)
-
-## First run (what to expect)
-
-```bash
-stray --serve     # dashboard at http://127.0.0.1:9876/
-```
-
-- On the first launch with an empty cache, the dashboard kicks a
-  background analysis of your recent sessions (~1–2 min). The page shows
-  a **"first sync…"** state and fills in as cards are produced; if it
-  fails it tells you why (most often `claude` isn't logged in — check
-  with `claude -p hi`).
-- It uses a little Haiku — **~$0.3–0.5** for a handful of sessions. If you're
-  already a heavy Claude Code user with lots of recent history, the first sync
-  has more to summarize and can run higher (roughly $0.04 per session); watch
-  it live with `stray --cost`.
-- Only sessions from the **last ~48h** sync on first run (older ones
-  refresh lazily when you revisit them). To pull in your full history
-  now, run `stray --backfill`.
-
-After that you don't have to do anything: every Claude Code session you
-finish updates its card in the background.
-
-## Usage
+<details>
+<summary><b>Everyday use</b></summary>
 
 ```bash
 stray --serve              # the dashboard (the usual)
 stray --serve --lan        # also reachable from your phone on the same wifi → /m
-stray                      # terminal tree of the current cache (no AI)
-stray --refresh            # re-classify now, then render
 stray --backfill           # summarize ALL history, not just the last 48h
-stray --cost [month]       # today + 7-day (or full-month) cost breakdown
+stray --cost [month]       # cost breakdown
 stray --diagnose [SID]     # "why doesn't session X show up?"
-stray --pause "reason"     # pause background AI …
-stray --resume             #   … and release it
+stray --pause "reason"     # pause / resume the background AI
 stray --weekly-report      # last week's recap
-stray --next-steps         # 3 suggestions on what to focus on next
 stray --help               # full flag list
 ```
 
-Inside Claude Code, `/stray` renders the cached dashboard in the chat.
-The dashboard's ⟳ button (top-right) is the everyday "refresh now".
+Inside Claude Code, `/stray` renders the board in chat. The ⟳ button (top-right) is the everyday "refresh now".
 
-### Inside Claude Code conversations
+**On your phone:** `stray --serve --lan` opens a mobile triage view at `/m` — glance at who's waiting on you, reply, or spawn a sub-card, from a phone/iPad on the same wifi. Token-gated, same-LAN only (never tunnels). Details: [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
+</details>
 
-If you ran `bin/install-skill.sh`, the main Claude Code agent learns
-about stray and can answer things like *"what am I working on this
-week?"*, *"show me what's blocked"*, *"how much have I spent this
-month?"* without you typing `stray`.
+<details>
+<summary><b>Costs</b></summary>
 
-## Costs
-
-`claude-stray` is lazy — it only calls the API when a session ends or a
-scheduler tick fires. Typical per-run costs on Haiku-4.5:
+Lazy by design — it only calls the API when a session ends or a scheduler tick fires. Typical on Haiku-4.5:
 
 | Job | When | Cost / run |
 |---|---|---|
 | Per-session summary | each session ends | ~$0.04 |
-| Cross-session classify | ~5×/day in active use | ~$0.17 |
+| Cross-session classify | ~5×/day, active use | ~$0.17 |
 | Next-message suggestions | when you ask a card | ~$0.02 |
-| Weekly report | Fri 12:00 local | $0.10–$0.50 |
+| Weekly report | Fri noon | $0.10–$0.50 |
 
-Guards: a cooldown on classify, unchanged sessions are skipped, and
-every call goes out under a daily budget cap. Watch live with
-`stray --cost`.
+Guards: a classify cooldown, unchanged sessions skipped, a daily budget cap. Watch live with `stray --cost`.
+</details>
 
-## How it works (briefly)
+<details>
+<summary><b>How it works · troubleshooting · uninstall</b></summary>
 
-The sessions Claude Code already writes to `~/.claude/projects/` flow
-through a small lazy pipeline: **extract** (read new transcript bytes)
-→ **summarize** (one AI pass per session → progress, tasks, resources,
-next step) → **classify/assemble** (lay the cards out into the board) →
-**serve** (the cockpit + live status via hooks). The detailed design
-notes live under [`docs/`](docs/) — start with
-[ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Pipeline.** Sessions Claude Code writes to `~/.claude/projects/` flow through a small lazy chain: **extract** (new transcript bytes) → **summarize** (one AI pass → progress, tasks, resources, next step) → **classify** (lay out the board) → **serve** (the cockpit + live status via hooks). Design notes: [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Troubleshooting
-
-1. **Dashboard empty / "sync failed"** — the page now states the cause;
-   the usual one is `claude` not logged in (`claude -p hi`). Re-run with
-   `stray --refresh` once fixed.
-2. **A card didn't update** — Claude Code hooks may have drifted;
-   `bash bin/install.sh` reinstalls them safely.
-3. **Session not showing** — `stray --diagnose <sid>` walks the pipeline
-   and says which step dropped it.
-4. **In-card terminal black on refresh** — install `tmux`
-   (`brew install tmux`) for refresh-proof terminals.
+**Troubleshooting.**
+- *Board empty / sync failed* — usually `claude` isn't logged in (`claude -p hi`), then `stray --refresh`.
+- *A card didn't update* — `bash bin/install.sh` reinstalls the hooks safely.
+- *Session missing* — `stray --diagnose <sid>` walks the pipeline and says which step dropped it.
+- *In-card terminal black on refresh* — `brew install tmux`.
 
 More in [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-## On your phone (multi-device)
-
-`stray --serve --lan` opens a mobile triage view at `/m` — glance at who's
-waiting on you, reply to a card, or spawn a sub-card, from a phone/iPad on the
-same wifi. Token-gated, **same-LAN only (never tunnels)**. Switch between your
-Mac / PC from the top bar. Setup + security: [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
-
-## Uninstall
-
-```bash
-bash bin/uninstall.sh           # default — keeps your data
-bash bin/uninstall.sh --purge   # also wipes cache + transcripts (y/N gated)
-```
-
-Default removes the slash command, the `stray` CLI, the optional SKILL,
-and the hook entries in `~/.claude/settings.json` (backed up first).
-Repo source, local cache, and your Claude Code transcripts stay — they're
-your data.
+**Uninstall.** `bash bin/uninstall.sh` removes the command, CLI, skill, and hook entries (settings backed up first); your repo, cache, and transcripts stay. `--purge` wipes those too (y/N gated).
+</details>
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Built on top of Claude Code; not affiliated with Anthropic.
