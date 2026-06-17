@@ -188,7 +188,7 @@ echo "[3/3] installed Claude Code hooks (Stop, SessionStart + live: UserPromptSu
 
 # Optional: in-browser terminal (DD-015). Off by default; needs ttyd. Never required.
 if ! command -v ttyd >/dev/null 2>&1; then
-  echo "      (required for terminals) the cockpit's 终端 is a browser webterminal via ttyd:"
+  echo "      (optional) the cockpit's in-card terminal is a browser webterminal via ttyd:"
   case "$OS" in
     Darwin) echo "         brew install ttyd" ;;
     *)      echo "         apt install ttyd   # or your distro's package / https://github.com/tsl0922/ttyd" ;;

@@ -3000,6 +3000,15 @@ def _dashboard_empty() -> bool:
         return True
 
 
+def _ui_en() -> bool:
+    """True when the UI language is English (config.lang). Used to localize the
+    few server-generated strings the cockpit shows (sync status, archive labels)."""
+    try:
+        return (json.load(open(CACHE_DIR / "config.json")).get("lang") or "").lower()[:2] == "en"
+    except Exception:
+        return False
+
+
 def _write_sync_status(state: str, reason: str = "", log_tail: str = "") -> None:
     try:
         SYNC_STATUS_JSON.write_text(json.dumps(
@@ -3037,21 +3046,27 @@ def _maybe_kick_first_sync() -> bool:
     # claude availability is a PRECONDITION for the background analysis. If it's
     # missing we can't sync at all — surface that to the page instead of leaving
     # a silent blank dashboard.
+    en = _ui_en()
     if not shutil.which("claude"):
         _write_sync_status("failed",
-            "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。")
+            ("claude CLI not found — background analysis can't run. Make sure Claude Code "
+             "is installed, `claude` is on PATH and logged in (try `claude -p hi`)." if en else
+             "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。"))
         print("[serve] first-sync: claude CLI not found", file=sys.stderr)
         return False
-    _write_sync_status("running", "正在分析你最近的会话(首次约 1–2 分钟)…")
+    _write_sync_status("running",
+        "Analyzing your recent sessions (first run ~1–2 min)…" if en else
+        "正在分析你最近的会话(首次约 1–2 分钟)…")
 
     def _runner():
         try:
             with open(SYNC_LOG, "w") as log:
-                subprocess.run(
+                rc = subprocess.run(
                     ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"],
-                    env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT)
+                    env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT).returncode
         except Exception as e:
-            _write_sync_status("failed", f"后台同步启动失败:{e}")
+            _write_sync_status("failed",
+                (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"))
             return
         if not _dashboard_empty():
             _write_sync_status("ok")
@@ -3061,18 +3076,29 @@ def _maybe_kick_first_sync() -> bool:
             tail = "\n".join(SYNC_LOG.read_text(errors="replace").splitlines()[-12:])
         except Exception:
             pass
-        # Ran but produced nothing → almost always claude not logged in / AI call
-        # failing, or simply no sessions in the last 48h.
-        _write_sync_status("failed",
-            "后台同步跑完但没产出卡片 —— 多半是 `claude` 未登录或 AI 调用失败(试 `claude -p hi`),也可能近 48h 内没有会话(全量历史跑 `stray --backfill`)。",
-            tail)
+        if rc != 0:
+            # The pipeline actually errored → surface it as a problem.
+            _write_sync_status("failed",
+                ("Background sync hit an error — check the log below, and that `claude` is "
+                 "logged in (try `claude -p hi`)." if en else
+                 "后台同步出错 —— 看下方日志,并确认 `claude` 已登录(试 `claude -p hi`)。"),
+                tail)
+            return
+        # Ran cleanly but produced nothing → this is "no data yet", NOT an error.
+        # Leave a non-failed state so the dashboard shows the calm "No cards yet"
+        # onboarding instead of a red alarm. (Demo/sample data fills this later.)
+        _write_sync_status("empty",
+            ("No Claude Code sessions in the last 48h yet — start one and a card appears here, "
+             "or run `stray --backfill` to pull in all your history." if en else
+             "近 48 小时还没有 Claude Code 会话 —— 开一个就会出卡,或跑 `stray --backfill` 拉全部历史。"))
 
     try:
         threading.Thread(target=_runner, daemon=True).start()
         print("[serve] cache is empty — kicked first-time sync in background")
         return True
     except Exception as e:
-        _write_sync_status("failed", f"后台同步启动失败:{e}")
+        _write_sync_status("failed",
+            (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"))
         print(f"[serve] first-sync kick failed: {e}", file=sys.stderr)
         return False
 
