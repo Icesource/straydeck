@@ -609,13 +609,19 @@
     animation:pet-walk .9s steps(6) infinite;transform-origin:bottom center;transition:transform .15s ease}
   @keyframes pet-walk{from{background-position:0 0}to{background-position:-432px 0}}
   .tips-bubble:hover .tt-pet{transform:scale(1.1)}
-  /* 💬 闲聊入口:钉在桌宠头上的小角标(不劫持桌宠本体的换提示/拖动/双击) */
-  .tips-bubble .tt-chat{position:absolute;left:42px;top:-9px;z-index:3;
-    width:24px;height:24px;padding:0;line-height:22px;text-align:center;font-size:13px;
-    border:none;border-radius:50%;cursor:pointer;background:#fff;
-    box-shadow:0 2px 8px rgba(0,0,0,.28);transition:transform .15s ease,box-shadow .15s ease}
-  .tips-bubble .tt-chat:hover{transform:scale(1.18);box-shadow:0 4px 14px rgba(0,0,0,.34)}
-  .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 💬 闲聊入口 */
+  /* 「闲聊」入口:钉在桌宠头上的小气泡按钮(不劫持桌宠本体的换提示/拖动/双击)。
+     bottom 定位 → 不管气泡在不在,都稳稳浮在猫头顶上。 */
+  .tips-bubble .tt-chat{position:absolute;left:12px;bottom:50px;z-index:4;
+    padding:2px 10px;font-size:11px;font-weight:700;letter-spacing:.06em;line-height:1.55;
+    color:#fff;border:none;border-radius:11px;cursor:pointer;white-space:nowrap;
+    background:linear-gradient(135deg,#6366f1,#8b5cf6);
+    box-shadow:0 3px 10px rgba(99,102,241,.45);
+    transition:transform .15s cubic-bezier(.34,1.56,.64,1),box-shadow .15s ease}
+  .tips-bubble .tt-chat::after{content:"";position:absolute;left:15px;bottom:-3px;
+    width:8px;height:8px;background:#8455ec;transform:rotate(45deg);border-radius:1px}
+  .tips-bubble .tt-chat:hover{transform:translateY(-2px) scale(1.06);box-shadow:0 6px 16px rgba(99,102,241,.55)}
+  .tips-bubble .tt-chat:active{transform:translateY(0) scale(.98)}
+  .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 「闲聊」入口 */
   .tips-bubble.cycling .tt-pet{animation:pet-hop .55s cubic-bezier(.34,1.56,.64,1),pet-walk .9s steps(6) infinite .55s}
   @keyframes pet-hop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-10px) scale(1.05)}
     70%{transform:translateY(0) scale(1,.95)}100%{transform:translateY(0) scale(1)}}
@@ -673,7 +679,7 @@
        至少有一条 tip 才显示。点击换下一句,拖动可移动。 -->
   <div class="tips-bubble" id="tips-ticker" hidden title="点一下听下一句 · 拖动可移动 · 双击展开/收起气泡">
     <div class="tt-pet" id="tt-kind" aria-hidden="true"></div>
-    <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="闲聊">💬</button>
+    <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="闲聊">闲聊</button>
     <div class="tt-balloon">
       <span class="tt-lead" id="tt-lead"></span>
       <span class="tt-text" id="tt-text"></span>
@@ -692,6 +698,9 @@
   let MINDMAP = {workspaces:[]};
   let ARCHIVED = [];          // [{ws_name, init, archived_at}] — filed-away cards
   let LIVE = {};
+  // 闲聊会话的 sid(服务端 marker 钉死的那一条)。openChat 学到后落 localStorage,
+  // 刷新后预连重开时仍能把它的 Header 标签显示成「闲聊」(它没有卡片可查名)。
+  let CHAT_SID = (()=>{ try{return localStorage.getItem('strayChatSid')||null}catch(_){return null} })();
   let MJOBS=[];
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
@@ -1005,6 +1014,8 @@
     to_marked_read:'Marked read', to_refresh_fail:'Refresh failed (is the server running?)',
     to_newsess_fail:'Failed to start the session', to_collapsed:'Collapsed all cards',
     new_sess_label:'🆕 New session', nt_title:'＋ New task',
+    chat_btn:'Chat', chat_tab_label:'Chat', chat_tab_title:'Casual chat · a resident session that never becomes a card',
+    chat_opening:'Opening the chat session…', chat_opening_sub:'A resident session · context kept forever · never carded', chat_fail:'Failed to open chat',
     nt_sub:'Start a fresh Claude session in a chosen directory. Once you get going, the cockpit auto-creates a card for it within a few messages.',
     reason_notstarted:'New card · waiting for you to start (type the first line in the terminal)',
     reason_archived:'Archived', reason_sub_needs:'sub-card waiting on you',
@@ -1719,6 +1730,7 @@
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url&&j.sid){
+        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid)}catch(_){}
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(j.sid)}"]`)){ hideTermLoading(); setActiveTerm(j.sid); return; }
         addTerm(j.sid,j.url,!!j.reused); setActiveTerm(j.sid); return;
       }
@@ -2014,14 +2026,15 @@
       const r=findRowForSid(rs), nm=r&&r.name?r.name:'';
       const rootOpen=openSids.has(rs), on=rs===activeRoot;
       const icon=r?statusIcon(r.band,11):'';   // r.band is the family-rolled-up band
-      const lbl=rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
+      const lbl=rs===CHAT_SID?t('chat_tab_label','闲聊'):rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
       // 子卡状态小圆点:每个子卡一个,颜色=真实 band(running 转圈 / needs_you 红 / …),
       // 悬停看「名字 · 状态」,点它直接开那张子卡的终端 —— 子卡停了在 Header 一眼可见。
       const dots=((r&&r.children)||[]).slice(0,8).map(c=>
         `<i class="ttd" onclick="event.stopPropagation();openTerminal(event,'${esc(c.session||'')}')" title="${esc((c.name||'')+' · '+(c.band==='needs_you'?'等你':c.band==='running'?'进行中':c.band==='done_unread'?'待查看':c.band||''))}">${statusIcon(c.band,8)}</i>`).join('');
       // focus the root terminal if it's open, else resume/open it
       const click=rootOpen?`setActiveTerm('${esc(rs)}')`:`openTerminal(event,'${esc(rs)}')`;
-      return `<span class="ttab${on?' on':''}${rootOpen?'':' closed'}" onclick="${click}" title="${esc((nm||rs)+' · 一级卡片')}">${icon}<span class="tt-l">${lbl}</span>${dots}<b onclick="endTermFamily(event,'${esc(rs)}')" title="关闭这张卡片(及其已开的子卡终端)">×</b></span>`;
+      const ttl=rs===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||rs)+' · 一级卡片';
+      return `<span class="ttab${on?' on':''}${rootOpen?'':' closed'}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${dots}<b onclick="endTermFamily(event,'${esc(rs)}')" title="关闭这张卡片(及其已开的子卡终端)">×</b></span>`;
     }).join('');
   }
   // close a whole 一级卡片 family: end every open terminal whose family root matches.
@@ -2280,6 +2293,8 @@
         pool=tips; shuffle(); idx=0; renderAt(0); schedule(); $bubble.hidden=false;
       }catch(e){ /* 网络/解析失败 → 不显示桌宠,不报错 */ }
     }
+    // 「闲聊」按钮文案随语言(en→Chat);默认 fallback 是中文「闲聊」。
+    try{ const cb=document.getElementById('tt-chat'); if(cb) cb.textContent=t('chat_btn','闲聊'); }catch(_){}
     // 首屏拉一次,之后每 10min 刷新池子(tips 由 serve.py 每 2h 生成)。
     loadTips(); setInterval(loadTips, 10*60*1000);
   })();
