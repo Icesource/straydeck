@@ -4,6 +4,8 @@
 
 Run a bunch of Claude Code agents at once and it gets hard to track which one needs you. claude-stray puts them all on one board, sorted by who's waiting — so you always know where to look next.
 
+*The more of our work runs as parallel agents, the more the bottleneck becomes attention, not code.*
+
 ![claude-stray — a board of Claude Code sessions; opening a card to its detail and resources, then resuming a session in an embedded terminal](docs/assets/hero.gif)
 
 It reads the sessions you already run, has AI summarize each one, collects the MRs and issues they produce, and lets you jump back into any of them in an embedded terminal.
