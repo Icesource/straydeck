@@ -1,0 +1,87 @@
+{
+  "schema_version": 2,
+  "_demo": true,
+  "generated_at": "2026-01-01T00:00:00Z",
+  "workspaces": [
+    {
+      "name": "your-project",
+      "cwd": "~/code/your-project",
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "initiatives": [
+        {
+          "id": "demo-welcome",
+          "name": "👋 This is sample data",
+          "status": "active",
+          "awaiting_user": "Start (or resume) a Claude Code session — your real cards replace these.",
+          "summary": "claude-stray turns your parallel Claude Code sessions into cards, ranked by what needs your attention. What you see here is a preview with example data.",
+          "progress": "These sample cards show the layout: an attention band per state, a thick AI summary per card, the tasks/blockers it tracks, and the MRs/issues it collected. Your own sessions look like this once they run.",
+          "last_activity_at": "2026-01-01T00:00:00Z",
+          "sessions": ["demo0000-0000-0000-0000-000000000001"],
+          "tasks": [
+            {"id": "t1", "title": "Install claude-stray", "status": "done", "evidence": "you're looking at it"},
+            {"id": "t2", "title": "Start a Claude Code session in any project", "status": "pending"},
+            {"id": "t3", "title": "Watch its card appear here (~1–2 min the first time)", "status": "pending"}
+          ]
+        },
+        {
+          "id": "demo-feature",
+          "name": "Add CSV export to the reports page",
+          "status": "active",
+          "awaiting_user": "Approve the column order before I wire up the download?",
+          "summary": "Let users export the reports table as CSV from the toolbar.",
+          "progress": "Backend /reports/export endpoint streams the rows; frontend download button wired to it. Pinning the column order before finishing.",
+          "last_activity_at": "2026-01-01T00:00:00Z",
+          "sessions": ["demo0000-0000-0000-0000-000000000002"],
+          "tasks": [
+            {"id": "a1", "title": "Stream the CSV from /reports/export", "status": "done", "evidence": "PR #312 open"},
+            {"id": "a2", "title": "Wire the toolbar download button", "status": "done"},
+            {"id": "a3", "title": "Confirm column order + headers", "status": "pending"},
+            {"id": "a4", "title": "Add an integration test", "status": "pending"}
+          ],
+          "blockers": ["Waiting on your call on the column order"],
+          "artifacts": [
+            {"type": "pr", "title": "feat(reports): CSV export endpoint + button", "ref_id": "312",
+             "url": "https://github.com/example/your-project/pull/312", "status": "pending",
+             "last_mentioned_at": "2026-01-01T00:00:00Z"},
+            {"type": "issue", "title": "Reports: let users export to CSV", "ref_id": "288",
+             "url": "https://github.com/example/your-project/issues/288", "status": "open",
+             "last_mentioned_at": "2026-01-01T00:00:00Z"}
+          ]
+        },
+        {
+          "id": "demo-refactor",
+          "name": "Split the 900-line settings module",
+          "status": "active",
+          "summary": "Break settings.py into focused modules without changing behavior.",
+          "progress": "Carved out auth/ and billing/ config; tests still green. Notifications config left to move.",
+          "last_activity_at": "2026-01-01T00:00:00Z",
+          "sessions": ["demo0000-0000-0000-0000-000000000003"],
+          "tasks": [
+            {"id": "r1", "title": "Extract auth config", "status": "done"},
+            {"id": "r2", "title": "Extract billing config", "status": "done"},
+            {"id": "r3", "title": "Extract notifications config", "status": "pending"}
+          ]
+        },
+        {
+          "id": "demo-shipped",
+          "name": "Fix the flaky login test",
+          "status": "done",
+          "summary": "Stop the login e2e from failing ~1 in 10 runs in CI.",
+          "progress": "Shipped. Root-caused a timing race (assert ran before the redirect settled); added an explicit wait. Green for 3 days straight.",
+          "last_activity_at": "2026-01-01T00:00:00Z",
+          "sessions": ["demo0000-0000-0000-0000-000000000004"],
+          "tasks": [
+            {"id": "s1", "title": "Reproduce the flake locally", "status": "done"},
+            {"id": "s2", "title": "Add the wait + de-flake", "status": "done"},
+            {"id": "s3", "title": "Watch CI for 3 days", "status": "done"}
+          ],
+          "artifacts": [
+            {"type": "mr", "title": "test(login): wait for redirect before asserting", "ref_id": "305",
+             "url": "https://github.com/example/your-project/pull/305", "status": "merged",
+             "last_mentioned_at": "2026-01-01T00:00:00Z"}
+          ]
+        }
+      ]
+    }
+  ]
+}

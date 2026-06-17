@@ -1871,6 +1871,22 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
+        # Demo/sample data: a brand-new user with an empty cache sees curated
+        # sample cards (clearly flagged) instead of a blank board, so the first
+        # impression shows what the product does. Dropped the moment any real
+        # card exists. Opt out with STRAY_NO_DEMO=1 or config.demo=false.
+        data["demo"] = False
+        try:
+            mm = data.get("mindmap") or {}
+            real_n = sum(len(w.get("initiatives") or []) for w in (mm.get("workspaces") or []))
+            if (real_n == 0 and os.environ.get("STRAY_NO_DEMO") != "1"
+                    and data["config"].get("demo") is not False):
+                demo_file = REPO_ROOT / "bin" / "assets" / "demo-dashboard.json"
+                if demo_file.exists():
+                    data["mindmap"] = json.load(open(demo_file))
+                    data["demo"] = True
+        except Exception:
+            pass
         # (DD-033: the DD-016 render-time dedup safety net was removed — the
         # mechanical assembler builds exactly one card per session, so
         # same-session duplicates are structurally impossible.)

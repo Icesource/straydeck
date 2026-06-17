@@ -46,6 +46,13 @@
   .brand .sub{font-size:12px;color:var(--ink-faint)}
   .mid .chip{flex:none;margin-left:8px}
   .allidle{margin:10px 4px;font-size:11.5px;color:var(--ink-faint);text-align:center}
+  /* demo/sample-data banner (empty real cache → curated examples) */
+  .demo-banner{display:none;align-items:center;gap:10px;margin:10px auto 0;max-width:1120px;
+    padding:8px 14px;border:1px solid var(--needs-edge);border-radius:9px;background:var(--needs-bg);
+    font-size:12.5px;color:var(--ink-dim);line-height:1.5}
+  body.is-demo .demo-banner{display:flex}
+  .demo-banner b{color:var(--ink)}
+  .demo-banner .db-x{margin-left:auto;cursor:pointer;color:var(--ink-faint);border:none;background:none;font-size:15px;padding:0 4px}
   .hud{display:flex;align-items:baseline;gap:20px;margin-left:4px}
   .hud .stat{display:flex;align-items:baseline;gap:6px}
   .hud .n{font-family:var(--mono);font-size:21px;font-weight:600;letter-spacing:-.01em}
@@ -605,6 +612,7 @@
       
     </div>
   </div>
+  <div class="demo-banner" id="demoBanner"></div>
   <div class="minimap" id="minimap"></div>
   <div class="board" id="board"></div>
   <div class="disc" id="disc"></div>
@@ -636,6 +644,8 @@
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let CLAUDE_OK = true;     // is the `claude` CLI available (precondition for sync)
+  let DEMO = false;         // /api/data demo flag — showing curated sample cards (empty real cache)
+  let demoDismissed = false; // user closed the sample-data banner this session
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
     let s=(Date.now()-u)/1000; if(s<0)s=0;
@@ -831,8 +841,10 @@
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
     CFG=(d&&d.config)||{};
+    DEMO=!!(d&&d.demo);
     LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
+    applyDemoBanner();
     buildRows(); refreshUI();
   }catch(e){} }
   let _es=null;
@@ -955,6 +967,18 @@
   const tr = t;   // alias for scopes that locally shadow `t` (e.g. resChip's type var)
   function bandLabel(key, zh){ return t('band_'+key, zh); }
   // Translate the static top-bar chrome (present in HTML before CFG loads).
+  function dismissDemo(){ demoDismissed=true; document.body.classList.remove('is-demo'); }
+  function applyDemoBanner(){
+    const el=document.getElementById('demoBanner'); if(!el) return;
+    if(DEMO && !el.dataset.filled){
+      el.innerHTML=(LANG==='en'
+        ? '<span>👋 <b>Sample data.</b> These are example cards so you can see the layout. Start (or resume) a Claude Code session and your real cards replace them — one per session, ranked by attention.</span>'
+        : '<span>👋 <b>示例数据。</b>这些是样例卡片,方便你看清布局。开一个(或 resume)Claude Code 会话,真实卡片就会替换它们 —— 每会话一张,按注意力排序。</span>')
+        +`<button class="db-x" title="${LANG==='en'?'Dismiss':'关闭'}" onclick="dismissDemo()">×</button>`;
+      el.dataset.filled='1';
+    }
+    document.body.classList.toggle('is-demo', !!DEMO && !demoDismissed);
+  }
   function applyChromeLang(){
     const set=(sel,txt,title)=>{const el=document.querySelector(sel); if(!el)return; if(txt!=null)el.textContent=txt; if(title!=null)el.title=title;};
     set('.brand .sub', t('sub','· 注意力驾驶舱'));
