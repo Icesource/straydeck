@@ -609,6 +609,13 @@
     animation:pet-walk .9s steps(6) infinite;transform-origin:bottom center;transition:transform .15s ease}
   @keyframes pet-walk{from{background-position:0 0}to{background-position:-432px 0}}
   .tips-bubble:hover .tt-pet{transform:scale(1.1)}
+  /* 💬 闲聊入口:钉在桌宠头上的小角标(不劫持桌宠本体的换提示/拖动/双击) */
+  .tips-bubble .tt-chat{position:absolute;left:42px;top:-9px;z-index:3;
+    width:24px;height:24px;padding:0;line-height:22px;text-align:center;font-size:13px;
+    border:none;border-radius:50%;cursor:pointer;background:#fff;
+    box-shadow:0 2px 8px rgba(0,0,0,.28);transition:transform .15s ease,box-shadow .15s ease}
+  .tips-bubble .tt-chat:hover{transform:scale(1.18);box-shadow:0 4px 14px rgba(0,0,0,.34)}
+  .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 💬 闲聊入口 */
   .tips-bubble.cycling .tt-pet{animation:pet-hop .55s cubic-bezier(.34,1.56,.64,1),pet-walk .9s steps(6) infinite .55s}
   @keyframes pet-hop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-10px) scale(1.05)}
     70%{transform:translateY(0) scale(1,.95)}100%{transform:translateY(0) scale(1)}}
@@ -666,6 +673,7 @@
        至少有一条 tip 才显示。点击换下一句,拖动可移动。 -->
   <div class="tips-bubble" id="tips-ticker" hidden title="点一下听下一句 · 拖动可移动 · 双击展开/收起气泡">
     <div class="tt-pet" id="tt-kind" aria-hidden="true"></div>
+    <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="闲聊">💬</button>
     <div class="tt-balloon">
       <span class="tt-lead" id="tt-lead"></span>
       <span class="tt-text" id="tt-text"></span>
@@ -1702,6 +1710,23 @@
       toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
     }catch(_){ hideTermLoading(); toast(t('tt_open_fail','打开终端失败')); }
   }
+  // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
+  // 复用整套终端 UI(reveal/loading/addTerm),只是入口走 /api/chat。
+  async function openChat(e){ if(e&&e.stopPropagation)e.stopPropagation();
+    const m=getTermModal();
+    _revealTerm(m); showTermLoading(t('chat_opening','正在打开闲聊会话…'),t('chat_opening_sub','一条常驻会话 · 上下文一直保留 · 不进卡片'));
+    try{
+      const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      const j=await r.json().catch(()=>({}));
+      if(r.ok&&j.url&&j.sid){
+        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(j.sid)}"]`)){ hideTermLoading(); setActiveTerm(j.sid); return; }
+        addTerm(j.sid,j.url,!!j.reused); setActiveTerm(j.sid); return;
+      }
+      hideTermLoading();
+      if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
+      toast(j.hint||j.error||t('chat_fail','打开闲聊失败'));
+    }catch(_){ hideTermLoading(); toast(t('chat_fail','打开闲聊失败')); }
+  }
   function showTermLoading(msg,sub){ const m=document.getElementById('termModal'); if(!m)return;
     const o=m.querySelector('.term-loading'); if(!o)return;
     o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…'); o.querySelector('.tl-sub').textContent=sub||''; o.hidden=false; }
@@ -2218,7 +2243,7 @@
     }catch(e){}
     let drag=null, suppressClick=false;
     $bubble.addEventListener('mousedown',ev=>{
-      if(ev.target.closest('.tt-source'))return; if(ev.button!==0)return;
+      if(ev.target.closest('.tt-source')||ev.target.closest('.tt-chat'))return; if(ev.button!==0)return;
       const r=$bubble.getBoundingClientRect();
       drag={startX:ev.clientX,startY:ev.clientY,origLeft:r.left,origTop:r.top,moved:false}; ev.preventDefault();});
     document.addEventListener('mousemove',ev=>{
@@ -2232,6 +2257,7 @@
         suppressClick=true; setTimeout(()=>{suppressClick=false;},0);}
       drag=null;});
     $bubble.addEventListener('click',ev=>{
+      if(ev.target.closest('.tt-chat')){ev.stopPropagation();openChat(ev);return;}
       if(suppressClick)return; if(ev.target.closest('.tt-source'))return; if(!pool.length)return;
       renderAt(idx+1); schedule();});
     addEventListener('resize',()=>{ if(!$bubble.style.left)return;
@@ -2247,7 +2273,10 @@
         let tips=null;
         if(d.tips&&Array.isArray(d.tips.tips)&&d.tips.tips.length) tips=d.tips.tips.slice();
         else if(d.tips&&d.tips.tip) tips=[{kind:d.tips.pattern?'work':'wisdom',text:d.tips.tip}];  // v1 兼容
-        if(!tips){ $bubble.hidden=true; return; }
+        // 没有 tip 时仍显示桌宠 + 💬(只藏气泡),让「闲聊」入口常驻可达
+        // —— 冷启动 / tips 生成失败时,闲聊抽屉不该跟着消失。
+        if(!tips){ pool=[]; $bubble.classList.add('notips'); $bubble.hidden=false; return; }
+        $bubble.classList.remove('notips');
         pool=tips; shuffle(); idx=0; renderAt(0); schedule(); $bubble.hidden=false;
       }catch(e){ /* 网络/解析失败 → 不显示桌宠,不报错 */ }
     }

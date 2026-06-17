@@ -460,6 +460,13 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     for sid, ts in c.deleted_session_ids_on_disk().items():
         if sid not in tomb_sids or ts > tomb_sids[sid]:
             tomb_sids[sid] = ts
+    # The global '闲聊' session is a permanent non-card: pin it as a far-future
+    # tombstone so the existing eligibility gate (session_tombstoned) drops it
+    # every round — never carded, never in the dashboard / attention bands. One
+    # source of truth (cache/chat.json) shared with summarize.py.  See _chat.py.
+    import _chat
+    for sid in _chat.chat_sids(c.CACHE_DIR):
+        tomb_sids[sid] = "9999-12-31T23:59:59+00:00"
 
     new_mm = assemble(all_summaries, prior, c.load_created_cards_map(),
                       deleted_ids, archived_ids, tomb_sids,
