@@ -721,6 +721,7 @@ MERGE_JOBS_JSON = CACHE_DIR / "merge-jobs.json"
 # hottest change surface — kept out of serve.py so parallel sub-cards stop
 # colliding here). The mixin reads serve's globals through install().
 import _subcard_api
+import _chat  # the global '闲聊' resident session (never carded) — see _chat.py
 
 
 class _LiveGlobals:
@@ -2181,6 +2182,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
         "/api/terminal": "_handle_terminal",
+        "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
         "/api/send": "_handle_send",
@@ -2469,6 +2471,70 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "mode": mode})
+
+    def _handle_chat(self, body: dict):
+        """The global '闲聊' resident session (see _chat.py). FIRST open prebakes a
+        session id (`claude --session-id`, mirroring _handle_new_session — no
+        capture race), writes cache/chat.json, and starts a FRESH claude in $HOME
+        (a global scratch drawer, NOT bound to any repo). LATER opens RESUME the
+        SAME sid, so its context accumulates forever and survives a serve restart.
+
+        It's an ordinary session — the webterminal resume is its SOLE driver, so
+        the single-driver invariant (DD-018) holds. The non-card contract is
+        enforced downstream (assemble tombstone + summarize skip), not here."""
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
+        cwd = os.path.expanduser("~")          # global drawer — not tied to stray/any repo
+        marker = _chat.read_marker(CACHE_DIR)
+        sid = (marker or {}).get("sid") if marker else None
+        fresh = not sid
+        if fresh:
+            import uuid as _uuid
+            sid = str(_uuid.uuid4())
+            _chat.write_marker(CACHE_DIR, sid, datetime.now(timezone.utc).isoformat())
+        else:
+            # Reuse a live ttyd across page refresh / serve restart, exactly like
+            # _handle_terminal — but only if its holder type still matches.
+            ex = _TERMINALS.get(sid)
+            if ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder():
+                return self._reply(200, {"url": f"http://127.0.0.1:{ex['port']}/",
+                                         "sid": sid, "reused": True})
+            if ex:  # stale/mismatched — tear down before respawning
+                try:
+                    os.kill(int(ex["pid"]), signal.SIGTERM)
+                except Exception:
+                    pass
+                run_cmd(["pkill", "-f", "stray-" + sid[:8]])
+                _TERMINALS.pop(sid, None)
+                _save_terminals()
+        if fresh:
+            inner = ("cd " + shlex.quote(cwd) + " && claude --session-id "
+                     + shlex.quote(sid) + " --dangerously-skip-permissions")
+        else:
+            inner = ("cd " + shlex.quote(cwd) + " && claude --dangerously-skip-permissions"
+                     " --resume " + shlex.quote(sid))
+        inner, holder_name = _wrap_in_holder(sid, inner)
+        import socket
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                "-t", "titleFixed=chat", "-t", "rendererType=dom",
+                "-t", "rightClickSelectsWord=true"]
+        idx = _ttyd_patched_index()
+        if idx:
+            args += ["-I", idx]
+        args += ["bash", "-lc", inner]
+        try:
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env=child_env, start_new_session=True)
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+        _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                           "name": "stray-" + sid[:8]}
+        _save_terminals()
+        time.sleep(0.4)  # let ttyd bind before the browser connects
+        return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "sid": sid, "fresh": fresh})
 
     def _handle_new_session(self, body: dict):
         """Start a FRESH claude session in a chosen directory, in an embedded

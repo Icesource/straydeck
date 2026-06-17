@@ -620,6 +620,14 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
         print(f"[summarize] skip {sid} (is_automation)")
         return 0
 
+    # The global '闲聊' session never becomes a card (see _chat.py), so summarizing
+    # it would be wasted AI spend — its context lives in the jsonl and is read by
+    # `claude --resume` directly. Skip Layer-1 entirely.
+    import _chat
+    if sid in _chat.chat_sids(CACHE_DIR):
+        print(f"[summarize] skip {sid} (chat session — never carded)")
+        return 0
+
     jsonl_path = find_jsonl(sid)
     if not jsonl_path:
         print(f"[summarize] jsonl not found for {sid}", file=sys.stderr)
