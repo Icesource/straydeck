@@ -673,7 +673,7 @@
        至少有一条 tip 才显示。点击换下一句,拖动可移动。 -->
   <div class="tips-bubble" id="tips-ticker" hidden title="点一下听下一句 · 拖动可移动 · 双击展开/收起气泡">
     <div class="tt-pet" id="tt-kind" aria-hidden="true"></div>
-    <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="闲聊">💬</button>
+    <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="chat">💬</button>
     <div class="tt-balloon">
       <span class="tt-lead" id="tt-lead"></span>
       <span class="tt-text" id="tt-text"></span>
@@ -1022,6 +1022,9 @@
     sec_codeloc:'Code locations',
     tr_active:'Needs you', tr_done:'Done', shots_label:'📷 produced this session',
     conn_lost:'⚠ Lost contact with serve — card status may be stale. Auto-recovers when serve restarts.',
+    chat_title:'Chat · a persistent session that never becomes a card (context kept)',
+    chat_opening:'Opening the chat session…', chat_opening_sub:'A persistent session · context kept · never a card',
+    chat_fail:'Failed to open chat',
   } };
   function t(k, zh){ const e=STR.en[k]; return (LANG==='en' && e!=null) ? e : zh; }
   const tr = t;   // alias for scopes that locally shadow `t` (e.g. resChip's type var)
@@ -1047,6 +1050,7 @@
     set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类。全量导入历史用 stray --backfill · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
     set('#connbar', t('conn_lost','⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。'));
+    set('#tt-chat', null, t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)'));
     const vt=document.getElementById('viewtog');
     if(vt){const m={project:['v_project','按项目','v_project_title','按项目 · 快捷键 1'],attention:['v_attention','按注意力','v_attention_title','按注意力 · 快捷键 2'],archive:['v_archive','归档','v_archive_title','归档 · 快捷键 3']};
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
