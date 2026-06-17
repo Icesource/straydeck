@@ -536,7 +536,9 @@
   /* DD-040: 本会话产出的本地图片(SendUserFile)。终端渲染不了图,这条 filmstrip
      贴在终端下沿,把"这个会话生成了什么"端到眼前。点缩略图 → 全屏 lightbox。 */
   .termshots{flex:none;display:flex;align-items:center;gap:7px;overflow-x:auto;overflow-y:hidden;
-    padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent)}
+    padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent);
+    scrollbar-width:none}                              /* 原生横向滚动条太丑;滚轮/触控板仍可横滚 */
+  .termshots::-webkit-scrollbar{display:none}
   .termshots[hidden]{display:none}
   .termshots .ts-lbl{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--ink-faint);white-space:nowrap}
   .termshots .ts-shot{flex:none;position:relative;height:52px;padding:0;border-radius:6px;overflow:hidden;
@@ -1887,6 +1889,10 @@
         `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
         `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
+      // 图片集变化时默认滚到最右(最新);内容没变就别动,保住用户手动滚的位置。
+      const sig=sid+'|'+shots.map(s=>s.p).join(',');
+      if(strip.dataset.sig!==sig){ strip.dataset.sig=sig;
+        requestAnimationFrame(()=>{ strip.scrollLeft=strip.scrollWidth; }); }
     }).catch(()=>{strip.hidden=true;});
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
