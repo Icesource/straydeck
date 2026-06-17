@@ -544,7 +544,17 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
                 else "wl-copy" if shutil.which("wl-copy")
                 else "xclip -selection clipboard" if shutil.which("xclip")
                 else "")
-        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10"]
+        # history-limit 50000: the default 2000 lets long Claude-TUI redraws push
+        #   real history out the top of scrollback. window-size largest: with
+        #   several clients (refresh leaves stale ones) tmux otherwise tracks the
+        #   *latest* client's COLUMN count, and every column change reflows the
+        #   scrollback — re-wrapping a wide table's continuation rows so one row
+        #   merges into its neighbor and visually VANISHES. `largest` locks the
+        #   window to the widest client so width stops oscillating on attach churn.
+        #   (We can't pin width outright — Claude is a full-screen TUI whose live
+        #   frame must match the client width, so width has to follow the browser.)
+        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
+                 "set -g history-limit 50000", "set -g window-size largest"]
         if clip:
             for tbl in ("copy-mode", "copy-mode-vi"):
                 lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -785,6 +795,16 @@ def _attach_resource_urls(mindmap: dict) -> int:
             cwd = _resume_cwd_for(sids[0])
             n += _resources.resolve_urls(arts, _jsonl_text_cached(sids[0]),
                                          _remote_for_cwd(cwd))
+            # 丢掉解析后仍无真 URL 的 codereview 条目(mr/cr/pr 有 ref 却拼不出链接
+            # = 可疑小号,既点进去 404 又常与真 CR 重复)。harvest 到完整 URL 或大号
+            # 重构成功的都保留;只清这种拼不出的噪声。render-time,不动 summary。
+            kept = [a for a in arts if not (
+                isinstance(a, dict)
+                and (a.get("type") or "").lower() in ("mr", "cr", "pr")
+                and a.get("ref_id")
+                and not str(a.get("url") or "").startswith("http"))]
+            if len(kept) != len(arts):
+                init["artifacts"] = kept
     return n
 
 
@@ -1864,6 +1884,71 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         })
     def _handle_live(self):
         return self._reply(200, {"live": live_snapshot()})
+
+    def _handle_sent_files(self):
+        """DD-040: files a session handed the user via SendUserFile (extract.py
+        stamps them into the session summary). The terminal can't render images,
+        so the cockpit shows them. Read straight from cache/sessions/<sid>.json —
+        no need to thread through the classify pipeline.
+
+        No retention by design: these are the user's own temp files. The original
+        path IS the source of truth — entries whose files no longer exist are
+        dropped here, so the filmstrip naturally shrinks as /tmp gets cleaned
+        (no accumulation, no broken thumbnails)."""
+        from urllib.parse import parse_qs as _pqs
+        qs = _pqs(urlparse(self.path).query)
+        sid = (qs.get("sid") or [""])[0]
+        if not sid or "/" in sid or ".." in sid:
+            return self._reply(400, {"error": "bad sid"})
+        meta = CACHE_DIR / "sessions" / f"{sid}.json"
+        try:
+            sent = json.loads(meta.read_text()).get("sent_files") or []
+        except Exception:
+            sent = []
+        live = []
+        for e in sent:
+            paths = [p for p in (e.get("paths") or [])
+                     if isinstance(p, str) and os.path.exists(p)]
+            if paths:
+                live.append({**e, "paths": paths})
+        return self._reply(200, {"sent_files": live})
+
+    def _artifact_allowlist(self) -> set:
+        """Every file path the agent explicitly handed the user via SendUserFile,
+        across all cached sessions, resolved to realpath. /api/artifact serves a
+        file ONLY if it is in here — so the endpoint can never read an arbitrary
+        path off disk, only artifacts a session actually produced."""
+        allow = set()
+        sess_dir = CACHE_DIR / "sessions"
+        try:
+            files = list(sess_dir.glob("*.json"))
+        except Exception:
+            return allow
+        for jf in files:
+            try:
+                for entry in (json.loads(jf.read_text()).get("sent_files") or []):
+                    for p in (entry.get("paths") or []):
+                        if isinstance(p, str) and p.strip():
+                            allow.add(os.path.realpath(p))
+            except Exception:
+                continue
+        return allow
+
+    def _handle_artifact(self):
+        """DD-040: serve a SendUserFile artifact (image/report) for the cockpit.
+        Allowlisted to paths a session actually sent — not a general file proxy."""
+        from urllib.parse import parse_qs as _pqs
+        qs = _pqs(urlparse(self.path).query)
+        p = (qs.get("p") or [""])[0]
+        if not p:
+            return self._reply(400, {"error": "missing p"})
+        real = os.path.realpath(p)
+        if real not in self._artifact_allowlist():
+            return self._reply(403, {"error": "not an allowlisted artifact"})
+        if not os.path.isfile(real):
+            return self._reply(404, {"error": "artifact gone", "path": p})
+        return self._serve_file(Path(real))
+
     def _handle_data(self):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
@@ -2033,6 +2118,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/live": "_handle_live",
         "/api/events": "_handle_sse",
         "/api/transcript": "_handle_transcript",
+        "/api/sent-files": "_handle_sent_files",
+        "/api/artifact": "_handle_artifact",
         "/api/archive-weeks": "_handle_archive_weeks",
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
