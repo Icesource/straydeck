@@ -1,55 +1,57 @@
 # claude-stray
 
 **并行 Claude Code 会话的注意力驾驶舱。**
-十个 agent 同时在跑,哪个正等你拍板?AI Coding 多任务并行的时代,别让你的活、和你的注意力,走丢(stray)。
 
-![claude-stray —— 把 Claude Code 会话摆成分诊看板,点开卡片看详情和资源,再在内嵌终端里 resume 一条会话](assets/hero.gif)
+同时跑一堆 Claude Code，很容易忘了哪个在等你。claude-stray 把它们放进同一块看板，按"谁在等你"排序，你一眼就知道接下来该看哪。
 
-claude-stray 读取你**本来就在跑**的 Claude Code 会话,摆成一块实时看板,按注意力排序 —— **等你 → 跑着 → 闲置 → 完成**。AI 给每条会话维护一份持续更新的总结,顺手收集它产出的 MR / ISSUE,还能让你在内嵌终端里直接接回任意一条会话。一眼,就知道该看哪。
+![claude-stray：把 Claude Code 会话摆成一块看板，点开卡片看详情和资源，再在内嵌终端里接回一条会话](assets/hero.gif)
+
+它读取你本来就在跑的会话，让 AI 给每条做总结，顺手收集它们产出的 MR 和 ISSUE，还能让你在内嵌终端里直接接回任意一条。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
-之后 `stray --serve` → `http://127.0.0.1:9876/`。无需登录。除了生成总结时调 Anthropic,数据不出你的机器。
+然后运行 `stray --serve`，打开 `http://127.0.0.1:9876/`。无需登录。除了写总结时调用 Anthropic，数据都不出你的电脑。
 
 [English](../README.md) · [架构](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Changelog](../CHANGELOG.md)
 
-## 凭什么不一样
+## 它有什么不一样
 
-- **是分诊,不是待办列表。** 每条会话实时落进注意力分带(直接吃 Claude Code 的 hooks)。卡在**你这儿**等决定的那条会浮到最上面,还带着具体的问题。你不用再翻"刚才那条是哪个窗口来着"。
-- **每条会话都有记忆。** 每张卡带一份活的 AI 总结 —— 进展、任务、卡点、下一步 —— 外加它碰过的每个 MR / PR / ISSUE。关掉终端,上下文不蒸发。
-- **原地接着干。** 在卡片里直接开这条会话的终端(`claude --resume`,不弹新窗口)。或者把一个任务**拆成并行子卡** —— 各自独立 git worktree —— 干完一键合并回来。
+- **它做分诊，不只是列清单。** 每条会话实时落进注意力分带，数据直接来自 Claude Code 的 hooks。卡在你这里等决定的那条会排到最前面，还带着要你拍板的那个问题。不用再一个个翻终端窗口。
+- **每条会话都有记忆。** 每张卡片存着一份 AI 总结：进展、任务、卡点、下一步，还有它碰过的 MR、PR、ISSUE。关掉终端，下次回来上下文还在。
+- **原地就能接着干。** 用 `claude --resume` 在卡片里直接打开这条会话的终端。也可以把一个任务拆成几张子卡，每张各自一个 git worktree，做完一键合并回来。
 
 ## 它不是 orchestrator
 
-这问题旁边已经有两类东西,claude-stray 哪个都不是 —— 它在它们**之上**。
+这个问题旁边已经有两类工具，claude-stray 哪个都不是，它在两者之上。
 
-| | **Agent View**(官方内置) | **Orchestrators**（[Superset](https://github.com/superset-sh/superset)、[Conductor](https://conductor.build)、[Crystal](https://github.com/stravu/crystal)、[Claude Squad](https://github.com/smtg-ai/claude-squad)） | **claude-stray** |
+| | **Agent View**（官方内置） | **Orchestrators**（[Superset](https://github.com/superset-sh/superset)、[Conductor](https://conductor.build)、[Crystal](https://github.com/stravu/crystal)、[Claude Squad](https://github.com/smtg-ai/claude-squad)） | **claude-stray** |
 |---|---|---|---|
-| 干什么 | 盯**单条**会话里的 agent | **拉起并运行**一堆 agent | **读**你已经在跑的会话 |
-| 你在哪干活 | 会话里 | 它里面 | 你自己的终端,照旧 |
-| 跨所有会话 | — | 按任务列个清单 | **注意力分带 + AI 记忆** |
-| 生态 | — | — | **自动采集 MR / ISSUE / CR / 发布单** |
+| 干什么 | 盯一条会话里的 agent | 拉起并运行一堆 agent | 读你已经在跑的会话 |
+| 你在哪干活 | 会话里 | 它里面 | 你自己的终端，照旧 |
+| 跨所有会话 | — | 列一个按任务的清单 | 注意力分带 + AI 记忆 |
+| 生态 | — | — | 收集每个任务碰过的 MR、ISSUE、CR、发布单 |
 
-要*拉起* agent 大军,用 orchestrator;要在你**已经**有的一堆会话里保持头脑清醒,用 claude-stray —— 两者并存无碍。
+要拉起一堆 agent，用 orchestrator；要在你已经有的一堆会话里保持清醒，用 claude-stray。两者一起用也没问题。
 
 <details>
-<summary><b>安装 & 首次运行</b></summary>
+<summary><b>安装与首次运行</b></summary>
 
-安装脚本是纯 shell,不经过 Claude。它克隆到 `~/.claude-stray/`,装上 `/stray` 斜杠命令、`stray` CLI,以及让看板保持新鲜的 hooks。想先读一眼:[`install.sh`](../install.sh)。
+安装脚本是纯 shell，不经过 Claude。它会克隆到 `~/.claude-stray/`，装上 `/stray` 命令、`stray` CLI，以及让看板保持新鲜的 hooks。想先读一眼：[`install.sh`](../install.sh)。
 
 ```bash
-# 手动 / 完全透明
+# 手动安装
 git clone https://github.com/Icesource/claude-stray.git ~/.claude-stray
 cd ~/.claude-stray && bash bin/install.sh
-bash bin/install-skill.sh    # 可选:让 Claude Code 直接答"我这周在做什么"
+bash bin/install-skill.sh    # 可选:让 Claude Code 能直接回答"我这周在做什么"
 ```
 
-**依赖：** Python 3.9+、登录好的 `claude` CLI(Pro/Max 订阅即可,不用单独 API key)、macOS 或 Linux(Windows 走 WSL)。
-**可选：** `ttyd` 装内嵌终端(`brew install ttyd`)、`tmux` 让终端刷新后不丢。没有它们也能浏览所有卡片。
+**依赖：** Python 3.9+，登录好的 `claude` CLI（Pro/Max 订阅就行，不用单独的 API key），macOS 或 Linux（Windows 走 WSL）。
 
-**首次启动**会跑一次后台同步(约 1–2 分钟,用一点 Haiku —— 几条会话大概 **$0.3–0.5**,历史很多会更高)。还没有会话?看板会先放一组示例卡,让你看清它长什么样。之后全自动:每结束一条会话,对应卡片就更新。
+**可选：** `ttyd` 用于卡片里的内嵌终端（`brew install ttyd`），`tmux` 让终端在页面刷新后不丢。没有它们也能浏览所有卡片。
+
+首次启动会跑一次后台同步，大概一两分钟，用一点 Haiku：几条会话大约 **$0.3 到 $0.5**，历史多就更高些。还没有会话也没关系，看板会先放几张示例卡，让你看清它长什么样。之后它会随着你结束会话自动更新。
 </details>
 
 <details>
@@ -57,51 +59,51 @@ bash bin/install-skill.sh    # 可选:让 Claude Code 直接答"我这周在做�
 
 ```bash
 stray --serve              # 看板(最常用)
-stray --serve --lan        # 同 wifi 下手机也能看 → /m
-stray --backfill           # 总结全部历史,不只近 48h
+stray --serve --lan        # 同一 wifi 下手机也能看,在 /m
+stray --backfill           # 总结全部历史,不只近 48 小时
 stray --cost [月份]        # 成本明细
-stray --diagnose [SID]     # "为什么会话 X 不显示?"
+stray --diagnose [SID]     # 某条会话为什么不显示
 stray --pause "原因"       # 暂停 / 恢复后台 AI
 stray --weekly-report      # 上周回顾
 stray --help               # 全部参数
 ```
 
-在 Claude Code 里 `/stray` 把看板渲染进对话。看板右上角 ⟳ 是日常的"立即刷新"。
+在 Claude Code 里输入 `/stray`，会把看板渲染进对话。看板右上角的 ⟳ 是"立即刷新"。
 
-**手机上：** `stray --serve --lan` 在 `/m` 开一个移动分诊视图 —— 在同 wifi 的手机/iPad 上瞄一眼谁在等你、回一句、或起一张子卡。Token 校验、仅限同局域网(绝不穿透)。详见 [MULTI-DEVICE.md](MULTI-DEVICE.md)。
+**手机上：** `stray --serve --lan` 会在 `/m` 开一个移动视图，在同一 wifi 的手机或 iPad 上看看谁在等你、回一句、或起一张子卡。它有 token 校验，而且只在同一局域网内（绝不向外穿透）。详见 [MULTI-DEVICE.md](MULTI-DEVICE.md)。
 </details>
 
 <details>
 <summary><b>成本</b></summary>
 
-天生懒 —— 只在会话结束或定时 tick 时才调 API。Haiku-4.5 上的典型成本:
+它只在会话结束、或定时任务触发时才调 API。Haiku-4.5 上的典型成本：
 
 | 任务 | 何时 | 每次成本 |
 |---|---|---|
 | 单会话总结 | 每条会话结束 | ~$0.04 |
-| 跨会话分类 | 活跃时约 5 次/天 | ~$0.17 |
+| 跨会话分类 | 活跃时约每天 5 次 | ~$0.17 |
 | 下一句建议 | 你问某张卡时 | ~$0.02 |
 | 周报 | 周五中午 | $0.10–$0.50 |
 
-护栏:分类有冷却、没变的会话跳过、每次调用都在每日预算上限内。`stray --cost` 实时看。
+分类有冷却，没变化的会话会跳过，每次调用都在每日预算上限之内。用 `stray --cost` 实时看。
 </details>
 
 <details>
 <summary><b>工作原理 · 排错 · 卸载</b></summary>
 
-**流水线。** Claude Code 写到 `~/.claude/projects/` 的会话,过一条懒加载链:**extract**(读新增字节)→ **summarize**(一次 AI 总结 → 进展/任务/资源/下一步)→ **classify**(排版成看板)→ **serve**(驾驶舱 + 经 hooks 的实时状态)。设计笔记见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+**流水线。** Claude Code 写到 `~/.claude/projects/` 的会话，会过一条小链路：**extract**（读新增的字节）→ **summarize**（一次 AI 总结：进展、任务、资源、下一步）→ **classify**（排版成看板）→ **serve**（驾驶舱，状态由 hooks 实时驱动）。设计笔记见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 **排错。**
-- *看板空 / 同步失败* —— 多半是 `claude` 没登录(`claude -p hi`),然后 `stray --refresh`。
-- *某张卡没更新* —— `bash bin/install.sh` 安全重装 hooks。
-- *会话不显示* —— `stray --diagnose <sid>` 走一遍流水线,告诉你哪步丢的。
-- *刷新后终端黑屏* —— `brew install tmux`。
+- *看板是空的，或同步失败：* 多半是 `claude` 没登录（试试 `claude -p hi`），然后 `stray --refresh`。
+- *某张卡没更新：* 运行 `bash bin/install.sh` 重装 hooks。
+- *某条会话不显示：* `stray --diagnose <sid>` 会走一遍流水线，告诉你哪一步丢了。
+- *刷新后终端黑屏：* 装 `tmux`。
 
 更多见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 
-**卸载。** `bash bin/uninstall.sh` 移除命令、CLI、skill 和 hook 条目(settings 先备份);你的仓库、缓存、transcript 都留着。`--purge` 连这些一起清(y/N 二次确认)。
+**卸载。** `bash bin/uninstall.sh` 会移除命令、CLI、skill 和 hook 条目（会先备份你的 settings）。你的仓库、缓存、transcript 都保留。加 `--purge` 连这些一起清（会先问你）。
 </details>
 
 ## 许可
 
-MIT —— 见 [LICENSE](../LICENSE)。架在 Claude Code 之上,与 Anthropic 无隶属关系。
+MIT，见 [LICENSE](../LICENSE)。架在 Claude Code 之上，与 Anthropic 无隶属关系。
