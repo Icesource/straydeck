@@ -1012,6 +1012,8 @@
     btn_terminal:'Terminal ▸', btn_resume_src:'Back to source session', btn_history:'View chat',
     btn_archive:'Archive', btn_delete:'Delete',
     sec_codeloc:'Code locations',
+    tr_active:'Needs you', tr_done:'Done', shots_label:'📷 produced this session',
+    conn_lost:'⚠ Lost contact with serve — card status may be stale. Auto-recovers when serve restarts.',
   } };
   function t(k, zh){ const e=STR.en[k]; return (LANG==='en' && e!=null) ? e : zh; }
   const tr = t;   // alias for scopes that locally shadow `t` (e.g. resChip's type var)
@@ -1036,6 +1038,7 @@
     set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
     set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类。全量导入历史用 stray --backfill · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
+    set('#connbar', t('conn_lost','⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。'));
     const vt=document.getElementById('viewtog');
     if(vt){const m={project:['v_project','按项目','v_project_title','按项目 · 快捷键 1'],attention:['v_attention','按注意力','v_attention_title','按注意力 · 快捷键 2'],archive:['v_archive','归档','v_archive_title','归档 · 快捷键 3']};
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
@@ -1528,18 +1531,18 @@
   // terminal / has uncommitted changes — irreversible loss the small × button
   // shouldn't cause on a misclick. Only an explicit hard-confirm retries forced.
   async function _closeSubcardReq(sid,id,force){
-    toast(force?'强制关闭子卡 + 删 worktree…':'正在关闭子卡 + 删 worktree…');
+    toast(force?(LANG==='en'?'Force-closing sub-card + deleting worktree…':'强制关闭子卡 + 删 worktree…'):(LANG==='en'?'Closing sub-card + deleting worktree…':'正在关闭子卡 + 删 worktree…'));
     try{ const r=await fetch(ORIGIN+'/api/subcard-close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,id,force})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
-        const why=j.hint||'该子卡还在使用中';
+        const why=j.hint||(LANG==='en'?'This sub-card is still in use':'该子卡还在使用中');
         if(confirm((LANG==='en'?`⚠️ This sub-card isn’t safe to delete yet:\n  ${why}\n\nForce-delete its worktree + branch anyway? Uncommitted changes are lost permanently and any running session is killed.`:'⚠️ 这张子卡还不该删:\n  '+why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。'))){
           return _closeSubcardReq(sid,id,true);
         }
         toast(t('to_cancelled','已取消')); return;
       }
-      if(r.ok&&j.ok){ toast(j.removed_worktree?'✓ 已关闭 + 删除 worktree':'✓ 已关闭'); setTimeout(()=>loadData(),500); }
-      else toast(j.hint||j.error||'关闭失败');
+      if(r.ok&&j.ok){ toast(j.removed_worktree?(LANG==='en'?'✓ Closed + deleted worktree':'✓ 已关闭 + 删除 worktree'):(LANG==='en'?'✓ Closed':'✓ 已关闭')); setTimeout(()=>loadData(),500); }
+      else toast(j.hint||j.error||t('to_close_fail','关闭失败'));
     }catch(_){ toast(t('to_close_fail','关闭失败')); }
   }
   // DD-034 单按钮:点「合并」= 子卡把目标合进自己 → stray 自动 FF 回目标。
@@ -1573,8 +1576,8 @@
         if(confirm('⚠️ '+(j.warn||(LANG==='en'?'There are uncommitted changes':'有未提交改动'))+(LANG==='en'?'\n\nMerge anyway (only the committed part)?':'\n\n仍要合并(只合已提交的部分)吗?'))) return _mergeReq(sid,target,true);
         toast(t('to_cancelled','已取消')); return;
       }
-      if(r.ok&&j.ok){ toast(j.queued?('已排队,等前一个合并落地…'):('已通知子卡合并 '+j.target+';解完冲突后会自动落地回去,你不用管'),5000); setTimeout(()=>loadData(),600); }
-      else toast(j.error||j.hint||'合并失败');
+      if(r.ok&&j.ok){ toast(j.queued?(LANG==='en'?'Queued — waiting for the previous merge to land…':'已排队,等前一个合并落地…'):(LANG==='en'?`Told the sub-card to merge ${j.target}; it auto-lands back once conflicts resolve — nothing for you to do`:'已通知子卡合并 '+j.target+';解完冲突后会自动落地回去,你不用管'),5000); setTimeout(()=>loadData(),600); }
+      else toast(j.error||j.hint||t('to_merge_fail','合并失败'));
     }catch(_){ toast(t('to_merge_fail','合并失败')); }
   }
   // DD-031: land — FF the target branch to the conflict-free merge branch, then auto-close.
@@ -1589,12 +1592,12 @@
       if(r.status===409&&'catchup_sent' in j){
         // DD-031 follow-up: target advanced / sub-card got new commits — the
         // server already nudged the merge agent; just say so, clearly.
-        toast(j.catchup_sent?('⟳ '+(j.error||'需要先追赶')+';解完后再点落地')
-                            :('⚠ '+(j.error||'落地被拦')+';'+(j.hint||'')),6000);
+        toast(j.catchup_sent?('⟳ '+(j.error||(LANG==='en'?'needs to catch up first':'需要先追赶'))+(LANG==='en'?'; click Land again once resolved':';解完后再点落地'))
+                            :('⚠ '+(j.error||(LANG==='en'?'land blocked':'落地被拦'))+';'+(j.hint||'')),6000);
         return;
       }
       if(r.ok&&j.ok){ toast((LANG==='en'?`✓ Landed to ${j.target}; the sub-card stays usable — click × to close it when you’re done`:'✓ 已落地到 '+j.target+';子卡保留可继续使用,不需要时点 × 关闭'),6000); setTimeout(()=>loadData(),600); }
-      else toast(j.hint||j.error||'落地失败');
+      else toast(j.hint||j.error||t('to_land_fail','落地失败'));
     }catch(_){ toast(t('to_land_fail','落地失败')); }
   }
   // DD-015 Stage 3a: read-only recent conversation
@@ -1614,7 +1617,7 @@
       if(atBottom) hb.scrollTop=hb.scrollHeight;
     }catch(_){}
   }
-  function viewHistory(e,sid){ e.stopPropagation(); if(!sid){toast('该工作没有关联会话');return;}
+  function viewHistory(e,sid){ e.stopPropagation(); if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     let m=document.getElementById('histModal');
     if(!m){m=document.createElement('div');m.id='histModal';m.className='histmask';document.body.appendChild(m);}
     m.innerHTML=`<div class="histbox"><div class="histhead"><span>${t('hist_head','会话对话 · 最近')} <b class="hist-cnt">…</b> ${t('hist_turns','轮')} · <span style="color:var(--run)">${t('hist_live','● 实时')}</span></span><button class="btn" onclick="closeHist()">${t('tt_close','关闭')}</button></div><div class="histbody"><div style="color:var(--ink-faint);padding:24px;text-align:center">${t('hist_loading','加载中…')}</div></div><div class="histfoot"><input id="histInput" class="histin" placeholder="${esc(t('hist_ph','发条消息到这个会话(注入到它的终端)…'))}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMsg('${esc(sid)}')}"><button class="btn primary" onclick="sendMsg('${esc(sid)}')">${t('hist_send','发送')}</button></div></div>`;
@@ -1755,13 +1758,13 @@
     const term=(!isLoc&&isResTerminal(a))?' term':'';   // DD-035 S3: settled → grey
     // 代码位置:单行 [字形][路径][复制图标],点击复制。
     if(isLoc){const v=a.ref_id||a.title||'';const g=LOC_GLYPH[t]||'⎇';
-      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="点击复制:${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast('已复制 '+this.dataset.copy))">`+
+      return `<button class="reschip loc k-${esc(t)}" data-copy="${esc(v)}" title="${esc(tr('rc_copy_tip','点击复制:'))}${esc(v)}" onclick="event.stopPropagation();copyText(this.dataset.copy).then(()=>toast(tr('rc_copied','已复制 ')+this.dataset.copy))">`+
         `<span class="rc-ic2">${g}</span><span class="rc-l">${esc(v)}</span><span class="rc-copy">⧉</span></button>`;}
     // DD-040 外部资源:单行密列 —— 色点 · 2字类型 · 标题省略 · 右对齐(状态·时效)。
     // 编号(!142)进 tooltip;无标题时回落显示编号。
     const head=esc(hasTitle?a.title:(a.ref_id||resLbl(t)));
     const ty=esc(resLbl2(t));
-    const stm=RES_ST[resStatus(a)];                  // [label, bucket] | undefined
+    const stm=resStLabel(resStatus(a));              // [label(lang-aware), bucket]
     const stHtml=(stm&&stm[0])?`<span class="rc-st b-${stm[1]}">${esc(stm[0])}</span>`:'';
     const age=fmtAgo(a.last_mentioned_at);
     const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';
@@ -1777,14 +1780,14 @@
     const sorted=sortRes(ea);
     const active=sorted.filter(a=>!isResTerminal(a)), done=sorted.filter(a=>isResTerminal(a));
     const both=active.length&&done.length;
-    let h=`<div class="tr-h">外部资源 <span class="tr-n">· ${ea.length}</span>`+
-      (rid?`<button class="res-refresh" title="用 a1/gh 实查这些资源的最新状态" onclick="refreshResources(event,'${rid}')">⟳ 实查</button>`:'')+`</div>`;
-    if(active.length) h+=(both?`<div class="tr-sub">待你处理</div>`:'')+active.map(resChip).join('');
-    if(done.length) h+=(both?`<div class="tr-sub">已完成</div>`:'')+done.map(resChip).join('');
+    let h=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${ea.length}</span>`+
+      (rid?`<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${rid}')">${t('res_recheck','⟳ 实查')}</button>`:'')+`</div>`;
+    if(active.length) h+=(both?`<div class="tr-sub">${t('tr_active','待你处理')}</div>`:'')+active.map(resChip).join('');
+    if(done.length) h+=(both?`<div class="tr-sub">${t('tr_done','已完成')}</div>`:'')+done.map(resChip).join('');
     return h;}
   function locResHtml(la){
     if(!la.length) return '';
-    return `<div class="tr-h tr-h2">代码位置 <span class="tr-n">· ${la.length}</span></div>`+sortRes(la).map(resChip).join('');}
+    return `<div class="tr-h tr-h2">${t('sec_codeloc','代码位置')} <span class="tr-n">· ${la.length}</span></div>`+sortRes(la).map(resChip).join('');}
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
@@ -1815,7 +1818,7 @@
         for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||''});
       if(!shots.length){strip.hidden=true;strip.innerHTML='';return;}
       strip.hidden=false;
-      strip.innerHTML=`<span class="ts-lbl">📷 本会话产出 · ${shots.length}</span>`+shots.map(s=>
+      strip.innerHTML=`<span class="ts-lbl">${t('shots_label','📷 本会话产出')} · ${shots.length}</span>`+shots.map(s=>
         `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
         `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
@@ -1945,8 +1948,8 @@
                             baseKids:((termFamily(rootSid)||{}).kids||[]).length});
           const tm=document.getElementById('termModal'); if(tm&&tm.dataset.sid) renderTermSide(tm.dataset.sid);
           loadData();   // DD-027: 子卡占位卡即时上板(嵌套在父卡下)
-          toast(j.trust_warning?('✓ 子卡已起;⚠ '+j.trust_warning):'✓ 子卡已起,正在创建…',j.trust_warning?7000:undefined);
-        } else toast(j.hint||j.error||'起子卡失败');
+          toast(j.trust_warning?((LANG==='en'?'✓ Sub-card started; ⚠ ':'✓ 子卡已起;⚠ ')+j.trust_warning):(LANG==='en'?'✓ Sub-card started, creating…':'✓ 子卡已起,正在创建…'),j.trust_warning?7000:undefined);
+        } else toast(j.hint||j.error||t('to_spawn_fail','起子卡失败'));
       }catch(_){ toast(t('to_spawn_fail','起子卡失败')); } };
     dlg.querySelector('#scGo').addEventListener('click',go);
     // Cmd/Ctrl+Enter 提交;Esc 取消(textarea 里单 Enter 换行)
@@ -2026,13 +2029,13 @@
     try{
       const r=await fetch(ORIGIN+'/api/resource-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
       const j=await r.json().catch(()=>({}));
-      if(j&&j.ok){ toast(j.n?`实查完成 · ${j.n} 项状态有变化`:'实查完成 · 状态无变化'); await loadData();
+      if(j&&j.ok){ toast(j.n?(LANG==='en'?`Re-check done · ${j.n} status change(s)`:`实查完成 · ${j.n} 项状态有变化`):(LANG==='en'?'Re-check done · no status changes':'实查完成 · 状态无变化')); await loadData();
         // 用户点「实查」时人就在 webterminal 里 —— loadData 只刷主板,这里补刷
         // 当前终端的资源栏,否则要离开再回来才看得到新状态(用户报的 bug)。
         const tm=document.getElementById('termModal');
         if(tm&&tm.style.display!=='none'&&tm.dataset.sid&&typeof renderTermRes==='function') renderTermRes(tm.dataset.sid);
       }
-      else toast((j&&j.reason)||'实查不可用');
+      else toast((j&&j.reason)||(LANG==='en'?'Re-check unavailable':'实查不可用'));
     }catch(e){ toast(t('to_recheck_fail','实查失败')+': '+e); }
     finally{ if(btn){btn.disabled=false;btn.textContent='⟳ 实查';} }
   }
@@ -2041,7 +2044,7 @@
     try{ await fetch(ORIGIN+'/api/resource-ack',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(identity?{identity}:{card_id:cardId})});
       toast(t('to_marked_read','已标记已读')); await loadData();
-    }catch(e){ toast('操作失败'); } }
+    }catch(e){ toast(t('to_action_fail','操作失败')); } }
 
   function setView(v){document.body.dataset.view=v;try{localStorage.setItem('cockpit-view',v)}catch(e){}
     document.querySelectorAll('#viewtog button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
@@ -2113,7 +2116,7 @@
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ addTerm(j.token,j.url); setActiveTerm(j.token); loadData(); return; }  // DD-027: 占位卡即时上板
       hideTermLoading();
-      if(String(j.error||'').indexOf('ttyd')>=0){ toast('未装 ttyd:brew install ttyd'); return; }
+      if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
       toast((j.error==='not a directory'?(LANG==='en'?'No such directory: ':'目录不存在:'):'')+(j.hint||j.error||t('to_newsess_fail','新建会话失败')));
     }catch(_){ hideTermLoading(); toast(t('to_newsess_fail','新建会话失败')); }
   }
