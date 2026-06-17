@@ -472,7 +472,7 @@
   .empty-state code{font-family:var(--mono);font-size:11.5px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:4px;padding:1px 5px}
   .empty-state .es-log{text-align:left;font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);background:var(--bg-elev);border:1px solid var(--hair-soft);border-radius:7px;padding:9px 11px;margin:10px 0;max-height:160px;overflow:auto;white-space:pre-wrap}
   .empty-state .es-spin{width:24px;height:24px;margin:0 auto 14px;border:3px solid var(--hair);border-top-color:var(--run);border-radius:50%;animation:tlspin .8s linear infinite}
-  .termbody{flex:1;min-height:0;display:flex}
+  .termbody{flex:1;min-height:0;display:flex;flex-direction:column}  /* 终端在上、产出图片栏(.termshots)在下;漏了 column 会把图片栏挤到右侧竖排 */
   .termstack{flex:1;min-height:0;display:flex;position:relative}
   /* DD-021②: a simple single-column list — every resource shown, one per line,
      grouped into 外部资源 / 代码位置. Text badge (MR/CR/…) + title; click to open
