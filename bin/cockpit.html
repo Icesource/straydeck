@@ -609,18 +609,13 @@
     animation:pet-walk .9s steps(6) infinite;transform-origin:bottom center;transition:transform .15s ease}
   @keyframes pet-walk{from{background-position:0 0}to{background-position:-432px 0}}
   .tips-bubble:hover .tt-pet{transform:scale(1.1)}
-  /* 「闲聊」入口:钉在桌宠头上的小气泡按钮(不劫持桌宠本体的换提示/拖动/双击)。
-     bottom 定位 → 不管气泡在不在,都稳稳浮在猫头顶上。 */
-  .tips-bubble .tt-chat{position:absolute;left:12px;bottom:50px;z-index:4;
-    padding:2px 10px;font-size:11px;font-weight:700;letter-spacing:.06em;line-height:1.55;
-    color:#fff;border:none;border-radius:11px;cursor:pointer;white-space:nowrap;
-    background:linear-gradient(135deg,#6366f1,#8b5cf6);
-    box-shadow:0 3px 10px rgba(99,102,241,.45);
-    transition:transform .15s cubic-bezier(.34,1.56,.64,1),box-shadow .15s ease}
-  .tips-bubble .tt-chat::after{content:"";position:absolute;left:15px;bottom:-3px;
-    width:8px;height:8px;background:#8455ec;transform:rotate(45deg);border-radius:1px}
-  .tips-bubble .tt-chat:hover{transform:translateY(-2px) scale(1.06);box-shadow:0 6px 16px rgba(99,102,241,.55)}
-  .tips-bubble .tt-chat:active{transform:translateY(0) scale(.98)}
+  /* 「闲聊」入口:钉在桌宠头上的朴素文字框(贴合页面 .btn 风格,不劫持桌宠本体的
+     换提示/拖动/双击)。bottom 定位 → 不管气泡在不在,都稳稳浮在猫头顶上。 */
+  .tips-bubble .tt-chat{position:absolute;left:10px;bottom:52px;z-index:4;
+    padding:3px 9px;font-size:11px;line-height:1.4;font-family:var(--sans);white-space:nowrap;
+    color:var(--ink-dim);background:var(--bg-elev);border:1px solid var(--hair);border-radius:6px;
+    cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:color .12s,border-color .12s,background .12s}
+  .tips-bubble .tt-chat:hover{color:var(--ink);border-color:var(--ink-faint);background:var(--bg-row-hover)}
   .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 「闲聊」入口 */
   .tips-bubble.cycling .tt-pet{animation:pet-hop .55s cubic-bezier(.34,1.56,.64,1),pet-walk .9s steps(6) infinite .55s}
   @keyframes pet-hop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-10px) scale(1.05)}
