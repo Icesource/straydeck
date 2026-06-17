@@ -2134,6 +2134,11 @@
     if(pref==='m')tb.classList.add('tmini');
     tb.addEventListener('dblclick',()=>{const m=tb.classList.toggle('tmini');try{localStorage.setItem('cockpit-tips',m?'m':'f')}catch(e){}});
   })();
+  // 默认视图 = 「按注意力」(2026-06-17)。历史上默认是「按项目」并被持久化进
+  // localStorage,旧值会盖过新默认 → 一次性迁移:清掉残留的旧 'project' 默认(回落
+  // attention)。打了迁移标记后,用户之后再【主动】选「按项目」仍会被尊重、不再清。
+  try{ if(!localStorage.getItem('cockpit-view-mig')){ localStorage.setItem('cockpit-view-mig','1');
+    if(localStorage.getItem('cockpit-view')==='project') localStorage.removeItem('cockpit-view'); } }catch(e){}
   let initView='attention';try{initView=localStorage.getItem('cockpit-view')||'attention'}catch(e){}
   if(location.hash.indexOf('attention')>=0)initView='attention';
   if(location.hash.indexOf('archive')>=0)initView='archive';
