@@ -536,7 +536,9 @@
   /* DD-040: 本会话产出的本地图片(SendUserFile)。终端渲染不了图,这条 filmstrip
      贴在终端下沿,把"这个会话生成了什么"端到眼前。点缩略图 → 全屏 lightbox。 */
   .termshots{flex:none;display:flex;align-items:center;gap:7px;overflow-x:auto;overflow-y:hidden;
-    padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent)}
+    padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent);
+    scrollbar-width:none}                              /* 原生横向滚动条太丑;滚轮/触控板仍可横滚 */
+  .termshots::-webkit-scrollbar{display:none}
   .termshots[hidden]{display:none}
   .termshots .ts-lbl{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--ink-faint);white-space:nowrap}
   .termshots .ts-shot{flex:none;position:relative;height:52px;padding:0;border-radius:6px;overflow:hidden;
@@ -616,6 +618,13 @@
     color:var(--ink-dim);background:var(--bg-elev);border:1px solid var(--hair);border-radius:6px;
     cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:color .12s,border-color .12s,background .12s}
   .tips-bubble .tt-chat:hover{color:var(--ink);border-color:var(--ink-faint);background:var(--bg-row-hover)}
+  /* 闲聊会话状态:进行中=绿点脉动;有新进展未看=红点。右上角一颗点。 */
+  .tips-bubble .tt-chat::after{content:'';position:absolute;top:-4px;right:-4px;width:8px;height:8px;
+    border-radius:50%;display:none;border:1.5px solid var(--bg)}
+  .tips-bubble .tt-chat.running{color:var(--ink);border-color:color-mix(in srgb,var(--run) 50%,transparent)}
+  .tips-bubble .tt-chat.running::after{display:block;background:var(--run);box-shadow:0 0 5px var(--run-glow);animation:pulse 1.6s ease-in-out infinite}
+  .tips-bubble .tt-chat.unread{color:var(--ink);border-color:var(--needs-edge)}
+  .tips-bubble .tt-chat.unread::after{display:block;background:var(--needs)}
   .tips-bubble.notips .tt-balloon{display:none}   /* 无 tip:只留桌宠 + 「闲聊」入口 */
   .tips-bubble.cycling .tt-pet{animation:pet-hop .55s cubic-bezier(.34,1.56,.64,1),pet-walk .9s steps(6) infinite .55s}
   @keyframes pet-hop{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-10px) scale(1.05)}
@@ -883,7 +892,27 @@
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
     (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+  // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
+  // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
+  function updateChatBadge(){
+    const btn=document.getElementById('tt-chat'); if(!btn) return;
+    const r = CHAT_SID ? LIVE[CHAT_SID] : null;
+    const running = !!(r && r.status==='running');
+    const tm=document.getElementById('termModal');
+    const viewing = !!(tm && tm.style.display!=='none' && tm.dataset.sid===CHAT_SID);
+    if(viewing){ try{ localStorage.setItem('strayChatReadAt', String(Date.now())); }catch(_){} }
+    let readAt=0; try{ readAt=+(localStorage.getItem('strayChatReadAt')||0)||0; }catch(_){}
+    const since=(r&&r.status_since)?Date.parse(r.status_since):0;
+    // 未读 = 它有动静(等你 / 一轮刚结束)且没在跑、你也没正看着、且发生在上次已读之后
+    const unread = !running && !viewing && !!r && (r.status==='needs_you' || (since>0 && since>readAt));
+    btn.classList.toggle('running', running);
+    btn.classList.toggle('unread', unread);
+    btn.title = running ? t('chat_running','闲聊 · 进行中')
+              : unread ? t('chat_unread','闲聊 · 有新进展待看')
+              : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
+  }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
+    updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
@@ -1266,10 +1295,11 @@
     if(r.next_step)h+=`<div class="next-line" title="${esc(t('next_title','AI 判断的下一步动作'))}">${t('next_prefix','▸ 下一步:')}${esc(r.next_step)}</div>`;
     if(r.blockers&&r.blockers.length)h+=`<div class="sectit">${t('sec_blockers','卡点 / 等待')}</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
     if(r.tasks_total)h+=`<div class="sectit">${LANG==='en'?`Tasks · ${r.tasks_total} total · ${r.tasks_pending} to do`:`任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}`}</div>`;
-    {const ea=extArts(r.artifacts),la=codeLocList(r),nc=noiseCount(r.artifacts);if(ea.length||la.length||nc>0||r.artifacts&&r.artifacts.length){
-      if(ea.length)h+=`<div class="sectit">${t('sec_resources','外部资源')}<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${esc(r.id||'')}')">${t('res_recheck','⟳ 实查')}</button></div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
-      if(la.length)h+=`<div class="sectit">${t('sec_codeloc','代码位置')}</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;
-      if(nc>0)h+=`<div class="res-noise">${LANG==='en'?`+ ${nc} collapsed (commit noise etc.; cleared on next sync)`:`+ ${nc} 个已折叠(commit 等噪声,下次同步自动清除)`}</div>`;}}
+    // 卡片展开里【不再列外部资源】(一堆「MR xxx 已合并」竖排,占空间、信息量低;
+    // 用户 2026-06-17 要求删)。资源仍在 webterminal 右侧专门面板可查。只保留紧凑的
+    // 「代码位置」(分支/worktree,体量小且有用)。
+    {const la=codeLocList(r);if(la.length){
+      h+=`<div class="sectit">${t('sec_codeloc','代码位置')}</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;}}
     if(r.sealed)h+=`<div class="sealed-note">📑 会话内沉淀 · 这段已完成的工作来自同一会话(<code>${esc((r.origin_session||'').slice(0,8))}</code>)的早期阶段,已封存为独立记录。</div>`;
     const _metaSess=r.sealed?(LANG==='en'?'from session '+esc((r.origin_session||'').slice(0,8)):'源自会话 '+esc((r.origin_session||'').slice(0,8))):(LANG==='en'?(r.n_sessions||0)+' session'+((r.n_sessions||0)===1?'':'s'):'会话 '+(r.n_sessions||0)+' 个');
     h+=`<div class="meta"><span>${_metaSess}</span><span>${t('meta_level','层级')} ${LV[r.level]||esc(r.level)||''}</span><span>${t('meta_ws','工作区')} ${esc(r.ws)}</span></div>`;
@@ -1729,7 +1759,8 @@
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url&&j.sid){
-        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid)}catch(_){}
+        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
+        updateChatBadge();   // 打开即已读 → 清掉未读点
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(j.sid)}"]`)){ hideTermLoading(); setActiveTerm(j.sid); return; }
         addTerm(j.sid,j.url,!!j.reused); setActiveTerm(j.sid); return;
       }
@@ -1858,6 +1889,10 @@
         `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
         `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
+      // 图片集变化时默认滚到最右(最新);内容没变就别动,保住用户手动滚的位置。
+      const sig=sid+'|'+shots.map(s=>s.p).join(',');
+      if(strip.dataset.sig!==sig){ strip.dataset.sig=sig;
+        requestAnimationFrame(()=>{ strip.scrollLeft=strip.scrollWidth; }); }
     }).catch(()=>{strip.hidden=true;});
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
