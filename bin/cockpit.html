@@ -1293,10 +1293,11 @@
     if(r.next_step)h+=`<div class="next-line" title="${esc(t('next_title','AI 判断的下一步动作'))}">${t('next_prefix','▸ 下一步:')}${esc(r.next_step)}</div>`;
     if(r.blockers&&r.blockers.length)h+=`<div class="sectit">${t('sec_blockers','卡点 / 等待')}</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
     if(r.tasks_total)h+=`<div class="sectit">${LANG==='en'?`Tasks · ${r.tasks_total} total · ${r.tasks_pending} to do`:`任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}`}</div>`;
-    {const ea=extArts(r.artifacts),la=codeLocList(r),nc=noiseCount(r.artifacts);if(ea.length||la.length||nc>0||r.artifacts&&r.artifacts.length){
-      if(ea.length)h+=`<div class="sectit">${t('sec_resources','外部资源')}<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${esc(r.id||'')}')">${t('res_recheck','⟳ 实查')}</button></div><div class="chips-full">`+ea.map(a=>`<span style="display:flex;gap:6px;align-items:center">${chip(a)}${a.title?`<span style="font-size:11.5px;color:var(--ink-faint)">${esc(a.title)}</span>`:''}</span>`).join('')+`</div>`;
-      if(la.length)h+=`<div class="sectit">${t('sec_codeloc','代码位置')}</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;
-      if(nc>0)h+=`<div class="res-noise">${LANG==='en'?`+ ${nc} collapsed (commit noise etc.; cleared on next sync)`:`+ ${nc} 个已折叠(commit 等噪声,下次同步自动清除)`}</div>`;}}
+    // 卡片展开里【不再列外部资源】(一堆「MR xxx 已合并」竖排,占空间、信息量低;
+    // 用户 2026-06-17 要求删)。资源仍在 webterminal 右侧专门面板可查。只保留紧凑的
+    // 「代码位置」(分支/worktree,体量小且有用)。
+    {const la=codeLocList(r);if(la.length){
+      h+=`<div class="sectit">${t('sec_codeloc','代码位置')}</div><div class="loc-row">`+la.map(locItem).join('')+`</div>`;}}
     if(r.sealed)h+=`<div class="sealed-note">📑 会话内沉淀 · 这段已完成的工作来自同一会话(<code>${esc((r.origin_session||'').slice(0,8))}</code>)的早期阶段,已封存为独立记录。</div>`;
     const _metaSess=r.sealed?(LANG==='en'?'from session '+esc((r.origin_session||'').slice(0,8)):'源自会话 '+esc((r.origin_session||'').slice(0,8))):(LANG==='en'?(r.n_sessions||0)+' session'+((r.n_sessions||0)===1?'':'s'):'会话 '+(r.n_sessions||0)+' 个');
     h+=`<div class="meta"><span>${_metaSess}</span><span>${t('meta_level','层级')} ${LV[r.level]||esc(r.level)||''}</span><span>${t('meta_ws','工作区')} ${esc(r.ws)}</span></div>`;
