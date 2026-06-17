@@ -544,7 +544,17 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
                 else "wl-copy" if shutil.which("wl-copy")
                 else "xclip -selection clipboard" if shutil.which("xclip")
                 else "")
-        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10"]
+        # history-limit 50000: the default 2000 lets long Claude-TUI redraws push
+        #   real history out the top of scrollback. window-size largest: with
+        #   several clients (refresh leaves stale ones) tmux otherwise tracks the
+        #   *latest* client's COLUMN count, and every column change reflows the
+        #   scrollback — re-wrapping a wide table's continuation rows so one row
+        #   merges into its neighbor and visually VANISHES. `largest` locks the
+        #   window to the widest client so width stops oscillating on attach churn.
+        #   (We can't pin width outright — Claude is a full-screen TUI whose live
+        #   frame must match the client width, so width has to follow the browser.)
+        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
+                 "set -g history-limit 50000", "set -g window-size largest"]
         if clip:
             for tbl in ("copy-mode", "copy-mode-vi"):
                 lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "

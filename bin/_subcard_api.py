@@ -238,11 +238,20 @@ class SubcardAPI:
                  + ((" " + shlex.quote(prompt)) if prompt else ""))
         try:
             if not S._TMUX_CONF.exists():
-                S._TMUX_CONF.write_text("set -g status off\nset -g mouse off\nset -g escape-time 10\n")
+                S._TMUX_CONF.write_text("set -g status off\nset -g mouse off\nset -g escape-time 10\n"
+                                        "set -g history-limit 50000\nset -g window-size largest\n")
         except Exception:
             pass
         try:
+            # -x 220 -y 50: cold-create WIDE. A sub-card runs headless before any
+            # browser attaches, so its scrollback is written at the create width;
+            # if that were the default 80, the first attach (≈139 cols) would GROW
+            # the width and tmux would reflow scrollback by MERGING each wide row's
+            # wrapped continuation back up — silently dropping table rows. Creating
+            # wider than any real client makes that first attach a SHRINK instead,
+            # which only re-wraps (splits) rows and never loses content.
             subprocess.run([tmux, "-L", S._TMUX_SOCKET, "-f", str(S._TMUX_CONF), "new-session", "-d",
+                            "-x", "220", "-y", "50",
                             "-s", holder, "bash", "-lc", inner], env=child_env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         except Exception as e:
