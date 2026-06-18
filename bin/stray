@@ -115,7 +115,6 @@ DO_TREE=0
 DO_SERVE=0
 DO_DIAGNOSE=0
 DO_COST=0
-DO_BACKFILL=0
 DO_PAUSE=0
 DO_RESUME=0
 DO_STATUS=0
@@ -158,8 +157,6 @@ while [ $# -gt 0 ]; do
         COST_ARG="$1"; shift
       fi
       ;;
-    --backfill)
-      DO_BACKFILL=1; shift ;;
     --pause)
       DO_PAUSE=1
       shift
@@ -213,8 +210,6 @@ Without flags: render the cached stray to stdout as an ANSI tree.
   --cost [PERIOD]     Show AI call counts and costs.
                       PERIOD: today | week | month | all | log | json.
                       Default (no arg): today + last 7 days table.
-  --backfill          Re-summarize every session (one-shot migration).
-                      Cost ~\$0.04 per session × ~200 sessions = ~\$8.
   --pause [REASON]    Engage the kill switch. The pipeline stops
                       processing on all subsequent hooks/triggers
                       until --resume. Optional REASON shows on the
@@ -294,22 +289,6 @@ fi
 
 if [ "$DO_WELLNESS" -eq 1 ]; then
   exec python3 "$REPO_ROOT/bin/derived/wellness.py"
-fi
-
-if [ "$DO_BACKFILL" -eq 1 ]; then
-  echo "About to backfill summaries for all sessions."
-  echo "This will call Haiku once per session (cost ~\$0.04/session)."
-  N=$(ls "$REPO_ROOT/cache/sessions/" 2>/dev/null | wc -l | tr -d '[:space:]')
-  S=$(ls "$REPO_ROOT/cache/summaries/" 2>/dev/null | wc -l | tr -d '[:space:]')
-  echo "Sessions cached: $N    Summaries already present: $S"
-  echo "Estimated to do: ~$((N - S)) calls, ~\$$(( (N - S) * 4 / 100 ))"
-  echo
-  read -r -p "Proceed? [y/N] " yn
-  case "$yn" in
-    y|Y|yes|YES) ;;
-    *) echo "aborted"; exit 0 ;;
-  esac
-  exec bash "$REPO_ROOT/bin/pipeline-run.sh" --backfill --force-classify
 fi
 
 if [ "$DO_CHECK_UPDATES" -eq 1 ]; then

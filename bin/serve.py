@@ -30,7 +30,7 @@ import shutil
 import shlex
 import signal
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 import threading
@@ -1957,22 +1957,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
-        # Demo/sample data: a brand-new user with an empty cache sees curated
-        # sample cards (clearly flagged) instead of a blank board, so the first
-        # impression shows what the product does. Dropped the moment any real
-        # card exists. Opt out with STRAY_NO_DEMO=1 or config.demo=false.
+        # No mock/sample cards. An empty board shows an honest onboarding state
+        # (first-sync progress, or "no recent sessions" with real next steps),
+        # driven by data["sync"] below — never fake data.
         data["demo"] = False
-        try:
-            mm = data.get("mindmap") or {}
-            real_n = sum(len(w.get("initiatives") or []) for w in (mm.get("workspaces") or []))
-            if (real_n == 0 and os.environ.get("STRAY_NO_DEMO") != "1"
-                    and data["config"].get("demo") is not False):
-                demo_file = REPO_ROOT / "bin" / "assets" / "demo-dashboard.json"
-                if demo_file.exists():
-                    data["mindmap"] = json.load(open(demo_file))
-                    data["demo"] = True
-        except Exception:
-            pass
         # (DD-033: the DD-016 render-time dedup safety net was removed — the
         # mechanical assembler builds exactly one card per session, so
         # same-session duplicates are structurally impossible.)
@@ -2171,6 +2159,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     _POST_ROUTES = {
         "/api/save": "_handle_save",
         "/api/refresh": "_handle_refresh",
+        "/api/extend-window": "_handle_extend",
         "/api/lifecycle": "_handle_lifecycle",
         "/api/consolidate-tasks": "_handle_consolidate",
         "/api/update": "_handle_update",
@@ -3015,6 +3004,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
+    def _handle_extend(self, body: dict):
+        """Empty-state 'look back further': summarize a wider but still bounded
+        window so a user whose recent work predates the first-sync window can
+        still get cards — the bounded replacement for the old unbounded
+        `--backfill`. Reuses the first-sync machinery (progress + cost hint)."""
+        try:
+            days = int(body.get("days") or 30)
+        except (TypeError, ValueError):
+            days = 30
+        days = max(1, min(days, 90))
+        if not _start_window_sync(days * 24):
+            return self._reply(503, {"error": "could not start sync"})
+        return self._reply(202, {"ok": True, "days": days})
+
     def _handle_consolidate(self, body: dict):
         """One-shot AI dedup for a single initiative's pending tasks
         (DD-012 tail).
@@ -3178,12 +3181,12 @@ def _ui_en() -> bool:
         return False
 
 
-def _write_sync_status(state: str, reason: str = "", log_tail: str = "") -> None:
+def _write_sync_status(state: str, reason: str = "", log_tail: str = "", **extra) -> None:
     try:
-        SYNC_STATUS_JSON.write_text(json.dumps(
-            {"state": state, "reason": reason, "log_tail": log_tail,
-             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
-            ensure_ascii=False))
+        d = {"state": state, "reason": reason, "log_tail": log_tail,
+             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        d.update({k: v for k, v in extra.items() if v is not None})
+        SYNC_STATUS_JSON.write_text(json.dumps(d, ensure_ascii=False))
     except Exception:
         pass
 
@@ -3195,48 +3198,163 @@ def _read_sync_status() -> dict:
         return {}
 
 
-def _maybe_kick_first_sync() -> bool:
-    """Trigger a background pipeline run iff the cache is empty.
+FIRST_SYNC_HOURS = int(os.environ.get("STRAY_FIRST_SYNC_HOURS") or 240)  # 10 days
 
-    First-time users install + `stray --serve` and would otherwise see
-    a blank dashboard until their next Claude Code session ends (when
-    the Stop hook fires the pipeline). This kicks the pipeline once on
-    behalf of the user when there's nothing to show — costs roughly the
-    same as one `stray --refresh` and disappears after first run.
 
-    Returns True if a sync was started, False otherwise. The dashboard
-    polls /api/data every 8 s and will pick up cards as classify
-    produces them; no need for serve.py to block.
-    """
+def _auth_mode() -> str:
+    """Best-effort guess at how `claude` bills, to tailor the cost hint:
+    'api' (ANTHROPIC_API_KEY set → token/$ billing), 'subscription' (OAuth
+    login → Pro/Max quota), or 'unknown'. Heuristic, not authoritative."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "api"
+    try:
+        if json.load(open(Path.home() / ".claude.json")).get("oauthAccount"):
+            return "subscription"
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _session_title(d: dict, sid: str) -> str:
+    prompts = d.get("recent_user_prompts") or []
+    t = (prompts[0] if prompts else "") or d.get("last_assistant_summary") or ""
+    t = " ".join(str(t).split())
+    return t[:80] or sid[:8]
+
+
+def _dirty_hot_sessions(window_hours: int) -> list:
+    """Sessions first-sync WOULD summarize: extracted but not yet summarized
+    (or stale), non-automation, ≥1 user message, last active within the
+    window. Returns [{sid, title}] newest-first. Needs extract.py to have
+    populated cache/sessions/ first."""
+    out = []
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    for p in (CACHE_DIR / "sessions").glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        if d.get("is_automation") or (d.get("user_message_count", 0) or 0) < 1:
+            continue
+        sm = CACHE_DIR / "summaries" / f"{p.stem}.md"
+        if sm.exists() and p.stat().st_mtime <= sm.stat().st_mtime:
+            continue  # already summarized and not stale
+        la = d.get("last_activity_at") or ""
+        try:
+            if datetime.fromisoformat(la.replace("Z", "+00:00")) < cutoff:
+                continue
+        except ValueError:
+            continue
+        out.append({"sid": p.stem, "title": _session_title(d, p.stem), "la": la})
+    out.sort(key=lambda x: x["la"], reverse=True)
+    return [{"sid": x["sid"], "title": x["title"]} for x in out]
+
+
+def _has_older_dirty(beyond_hours: int) -> bool:
+    """Any never-carded session whose last activity is OLDER than the window —
+    i.e. work the empty-state 'look back further' button could still pull in."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=beyond_hours)
+    for p in (CACHE_DIR / "sessions").glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        if d.get("is_automation") or (d.get("user_message_count", 0) or 0) < 1:
+            continue
+        if (CACHE_DIR / "summaries" / f"{p.stem}.md").exists():
+            continue
+        la = d.get("last_activity_at") or ""
+        try:
+            if datetime.fromisoformat(la.replace("Z", "+00:00")) < cutoff:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _update_progress_from_log(total: int, title_by_sid: dict, mode: str,
+                              window_days: int) -> None:
+    """Parse the pipeline log the runner streams and republish live progress."""
+    try:
+        txt = SYNC_LOG.read_text(errors="replace")
+    except Exception:
+        return
+    hits = re.findall(r"Layer 1 \[(\d+)/(\d+)\]: (\S+)", txt)
+    if not hits:
+        return
+    k, m, sid = hits[-1]
+    _write_sync_status("running", "", total=int(m) or total,
+                       done=max(0, int(k) - 1), current=title_by_sid.get(sid, ""),
+                       mode=mode, window_days=window_days)
+
+
+def _start_window_sync(window_hours: int) -> bool:
+    """Shared first-run / look-further machinery. Extract (free) to learn what
+    we'd summarize; if nothing in the window, write a calm 'empty' state (no
+    spend); otherwise summarize with live progress. The window is bounded, so
+    spend is bounded — no confirm gate. Returns True if a run actually started.
+    The dashboard polls /api/data and shows progress from data["sync"]."""
     if not PIPELINE_RUN.exists():
         return False
-    if not _dashboard_empty():
-        return False
-    # claude availability is a PRECONDITION for the background analysis. If it's
-    # missing we can't sync at all — surface that to the page instead of leaving
-    # a silent blank dashboard.
     en = _ui_en()
+    mode = _auth_mode()
+    window_days = max(1, window_hours // 24)
+    # claude is a precondition for any summarization — surface its absence
+    # instead of leaving a silent blank board.
     if not shutil.which("claude"):
         _write_sync_status("failed",
             ("claude CLI not found — background analysis can't run. Make sure Claude Code "
              "is installed, `claude` is on PATH and logged in (try `claude -p hi`)." if en else
-             "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。"))
-        print("[serve] first-sync: claude CLI not found", file=sys.stderr)
+             "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。"),
+            mode=mode)
+        print("[serve] sync: claude CLI not found", file=sys.stderr)
         return False
     _write_sync_status("running",
-        "Analyzing your recent sessions (first run ~1–2 min)…" if en else
-        "正在分析你最近的会话(首次约 1–2 分钟)…")
+        ("Checking your recent sessions…" if en else "正在检查你最近的会话…"),
+        mode=mode, window_days=window_days)
+    env = os.environ.copy()
+    env["CLAUDE_WORKTREE_HOT_HOURS"] = str(window_hours)
 
     def _runner():
+        # Layer 0 (extract) first, so we can enumerate what we'll summarize and
+        # show real titles + a real total. Cheap, no AI.
         try:
-            with open(SYNC_LOG, "w") as log:
-                rc = subprocess.run(
-                    ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"],
-                    env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT).returncode
+            subprocess.run(["python3", str(REPO_ROOT / "bin" / "extract.py")],
+                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        sessions = _dirty_hot_sessions(window_hours)
+        if not sessions:
+            _write_sync_status("empty",
+                (f"No Claude Code sessions in the last {window_days} days — start one and a "
+                 "card appears here." if en else
+                 f"近 {window_days} 天没有 Claude Code 会话 —— 开一个就会出卡。"),
+                has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
+            return
+        title_by_sid = {s["sid"]: s["title"] for s in sessions}
+        _write_sync_status("running", "", total=len(sessions), done=0,
+                           sessions=[s["title"] for s in sessions][:60], current="",
+                           mode=mode, window_days=window_days)
+        log = open(SYNC_LOG, "w")
+        try:
+            p = subprocess.Popen(
+                ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"],
+                env=env, stdout=log, stderr=subprocess.STDOUT)
+            while True:
+                try:
+                    rc = p.wait(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    _update_progress_from_log(len(sessions), title_by_sid, mode, window_days)
         except Exception as e:
             _write_sync_status("failed",
-                (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"))
+                (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"), mode=mode)
             return
+        finally:
+            try:
+                log.close()
+            except Exception:
+                pass
         if not _dashboard_empty():
             _write_sync_status("ok")
             return
@@ -3246,30 +3364,37 @@ def _maybe_kick_first_sync() -> bool:
         except Exception:
             pass
         if rc != 0:
-            # The pipeline actually errored → surface it as a problem.
             _write_sync_status("failed",
                 ("Background sync hit an error — check the log below, and that `claude` is "
                  "logged in (try `claude -p hi`)." if en else
                  "后台同步出错 —— 看下方日志,并确认 `claude` 已登录(试 `claude -p hi`)。"),
-                tail)
+                tail, mode=mode)
             return
-        # Ran cleanly but produced nothing → this is "no data yet", NOT an error.
-        # Leave a non-failed state so the dashboard shows the calm "No cards yet"
-        # onboarding instead of a red alarm. (Demo/sample data fills this later.)
         _write_sync_status("empty",
-            ("No Claude Code sessions in the last 48h yet — start one and a card appears here, "
-             "or run `stray --backfill` to pull in all your history." if en else
-             "近 48 小时还没有 Claude Code 会话 —— 开一个就会出卡,或跑 `stray --backfill` 拉全部历史。"))
+            (f"No cards came out of the last {window_days} days." if en else
+             f"近 {window_days} 天没有产出卡片。"),
+            has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
 
     try:
         threading.Thread(target=_runner, daemon=True).start()
-        print("[serve] cache is empty — kicked first-time sync in background")
+        print(f"[serve] kicked a {window_days}d window sync in background")
         return True
     except Exception as e:
         _write_sync_status("failed",
-            (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"))
-        print(f"[serve] first-sync kick failed: {e}", file=sys.stderr)
+            (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"), mode=mode)
+        print(f"[serve] sync kick failed: {e}", file=sys.stderr)
         return False
+
+
+def _maybe_kick_first_sync() -> bool:
+    """First-run bootstrap: if the cache is empty, summarize the last
+    FIRST_SYNC_HOURS (default 10 days) so the user sees their real recent
+    work within a minute or two instead of a blank board. No-op once any
+    card exists. Daily behavior is unchanged (the per-session Stop hook
+    still drives a 48h window)."""
+    if not _dashboard_empty():
+        return False
+    return _start_window_sync(FIRST_SYNC_HOURS)
 
 
 def _check_updates_interactive() -> None:
