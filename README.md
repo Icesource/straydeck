@@ -53,7 +53,7 @@ bash bin/install-skill.sh    # optional: lets Claude Code answer "what am I work
 
 **Optional (for the in-card terminal and sub-cards):** `ttyd` powers the embedded terminal; `tmux` is required for sub-cards (parallel git-worktree tasks) and keeps a terminal alive across a page refresh. The installer detects what's missing and offers to install them for you. Without them you can still browse every card.
 
-The first launch runs a one-time sync of your recent sessions. It takes a minute or two and a little Haiku — about **$0.3–0.5** for a handful of sessions, more if you have a lot of history. No sessions yet? The board shows a few sample cards so you can see what it looks like. After that it updates on its own as you finish sessions.
+The first launch summarizes your **last 10 days** of sessions into cards, with a live progress bar — a minute or two. On a Pro/Max plan that's a small slice of your Haiku quota (no separate bill); on an API key it's roughly **$0.3–0.5** for a handful of sessions. No sessions in that window? The board says so and offers to look further back or start a task — no fake data. After that it updates on its own as you finish sessions.
 </details>
 
 <details>
@@ -62,7 +62,6 @@ The first launch runs a one-time sync of your recent sessions. It takes a minute
 ```bash
 stray --serve              # the dashboard (what you'll use)
 stray --serve --lan        # also reachable from your phone on the same wifi, at /m
-stray --backfill           # summarize all history, not just the last 48h
 stray --cost [month]       # cost breakdown
 stray --diagnose [SID]     # why a session isn't showing up
 stray --pause "reason"     # pause / resume the background AI
@@ -78,9 +77,9 @@ Inside Claude Code, `/stray` renders the board in chat. The ⟳ button (top righ
 <details>
 <summary><b>Costs</b></summary>
 
-It only calls the API when a session ends or a scheduled task fires. Typical costs on Haiku-4.5:
+It only runs the model when a session ends or a scheduled task fires — on Haiku-4.5, through your `claude` CLI. **On a Pro/Max plan that's your subscription's Haiku quota, not a separate bill; the prices below are the API-key equivalent.**
 
-| Job | When | Cost per run |
+| Job | When | API-key cost per run |
 |---|---|---|
 | Per-session summary | each session ends | ~$0.04 |
 | Cross-session classify | about 5×/day in active use | ~$0.17 |

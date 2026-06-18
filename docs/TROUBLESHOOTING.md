@@ -19,8 +19,8 @@ The cockpit now states the cause on the page itself. The usual ones:
   Check with `claude -p hi`; if it fails, log in, then `stray --refresh`.
 - **Still syncing** — first run analyzes your recent sessions in the
   background (~1–2 min); the page shows a "first sync…" state.
-- **Nothing in the last ~48h** — first run only syncs recent sessions.
-  Pull in your full history with `stray --backfill`.
+- **No sessions in the window** — first run summarizes your last ~10 days.
+  If your recent work is older, use the board's **Look further back** button.
 - **`claude` not installed / not on PATH** — the page says so; install
   Claude Code and re-open `http://127.0.0.1:9876/`.
 
