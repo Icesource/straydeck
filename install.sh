@@ -99,6 +99,53 @@ else
   bash "$INSTALL_DIR/bin/install-skill.sh"
 fi
 
+# --- optional runtime deps: in-card terminal (ttyd) + sub-cards (tmux) --------
+# Offer to install them. Core install is already done; these only gate the
+# embedded terminal and sub-cards, so a decline/failure never fails the install.
+step "Optional: in-card terminal & sub-cards (ttyd, tmux)"
+opt_missing=()
+command -v ttyd >/dev/null 2>&1 || opt_missing+=("ttyd")
+command -v tmux >/dev/null 2>&1 || opt_missing+=("tmux")
+if [ ${#opt_missing[@]} -eq 0 ]; then
+  dim "  ttyd ✓  tmux ✓  (embedded terminal + sub-cards ready)"
+else
+  for m in "${opt_missing[@]}"; do
+    case "$m" in
+      ttyd) yellow "  • ttyd missing — the in-card terminal (resume a session in its card) won't work" ;;
+      tmux) yellow "  • tmux missing — sub-cards (parallel git-worktree tasks) won't work, and terminals won't survive a page refresh" ;;
+    esac
+  done
+  # pick a package manager for this platform
+  OPT_MGR=""; OPT_INST=""
+  if   command -v brew    >/dev/null 2>&1; then OPT_MGR="brew";   OPT_INST="brew install"
+  elif command -v apt-get >/dev/null 2>&1; then OPT_MGR="apt";    OPT_INST="sudo apt-get install -y"
+  elif command -v dnf     >/dev/null 2>&1; then OPT_MGR="dnf";    OPT_INST="sudo dnf install -y"
+  elif command -v pacman  >/dev/null 2>&1; then OPT_MGR="pacman"; OPT_INST="sudo pacman -S --noconfirm"
+  elif command -v zypper  >/dev/null 2>&1; then OPT_MGR="zypper"; OPT_INST="sudo zypper install -y"
+  fi
+  if [ -z "$OPT_MGR" ]; then
+    yellow "  No supported package manager found — install manually: ${opt_missing[*]}"
+  else
+    # curl|bash makes stdin the piped script, so a plain `read` can't see the
+    # keyboard — read the answer from the controlling terminal instead. No tty
+    # (CI / non-interactive) → skip without hanging.
+    printf "\033[33m  Install %s with %s now? [Y/n] \033[0m" "${opt_missing[*]}" "$OPT_MGR"
+    if read -r opt_ans < /dev/tty 2>/dev/null; then
+      case "${opt_ans:-Y}" in
+        ""|y|Y|yes|Yes|YES)
+          for m in "${opt_missing[@]}"; do
+            if $OPT_INST "$m" < /dev/tty; then green "  installed: $m"
+            else yellow "  couldn't install $m — try later:  $OPT_INST $m"; fi
+          done ;;
+        *) dim "  skipped — add later with:  $OPT_INST ${opt_missing[*]}" ;;
+      esac
+    else
+      echo
+      dim "  non-interactive — skipped. Add later with:  $OPT_INST ${opt_missing[*]}"
+    fi
+  fi
+fi
+
 # --- next steps --------------------------------------------------------------
 echo
 green "════════════════════════════════════════════════════════════"

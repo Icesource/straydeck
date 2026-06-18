@@ -51,7 +51,7 @@ bash bin/install-skill.sh    # optional: lets Claude Code answer "what am I work
 
 **Requirements:** Python 3.9+, the `claude` CLI logged in (a Pro/Max plan works — no API key needed), macOS or Linux (Windows via WSL).
 
-**Optional:** `ttyd` for the in-card terminal (`brew install ttyd`), and `tmux` so it survives a page refresh. Without them you can still browse every card.
+**Optional (for the in-card terminal and sub-cards):** `ttyd` powers the embedded terminal; `tmux` is required for sub-cards (parallel git-worktree tasks) and keeps a terminal alive across a page refresh. The installer detects what's missing and offers to install them for you. Without them you can still browse every card.
 
 The first launch runs a one-time sync of your recent sessions. It takes a minute or two and a little Haiku — about **$0.3–0.5** for a handful of sessions, more if you have a lot of history. No sessions yet? The board shows a few sample cards so you can see what it looks like. After that it updates on its own as you finish sessions.
 </details>
