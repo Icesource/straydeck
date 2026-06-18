@@ -1876,7 +1876,7 @@
   // 原图没了(/tmp 被清等)→ 缩略图跟着删,空了就收起整条 strip。无留存,不堆积。
   function shotGone(img){const b=img.closest('.ts-shot'),s=b&&b.parentNode;if(b)b.remove();
     if(s&&!s.querySelector('.ts-shot'))s.hidden=true;}
-  function renderTermShots(sid){
+  function renderTermShots(sid, forceEnd){
     const m=document.getElementById('termModal');if(!m)return;
     const strip=m.querySelector('.termshots');if(!strip)return;
     fetch(ORIGIN+'/api/sent-files?sid='+encodeURIComponent(sid)).then(r=>r.json()).then(d=>{
@@ -1890,10 +1890,16 @@
         `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
         `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
-      // 图片集变化时默认滚到最右(最新);内容没变就别动,保住用户手动滚的位置。
+      // 打开/切换会话(forceEnd)→ 一定滚到最右(最新);刷新 tick → 只在图片集变化时
+      // 滚(保住手动滚的位置)。缩略图懒加载,宽度要等图 load 才定,所以多滚几遍:
+      // rAF + 延时 + 每张图 onload 后再贴右(仅在本次该贴右时)。
       const sig=sid+'|'+shots.map(s=>s.p).join(',');
-      if(strip.dataset.sig!==sig){ strip.dataset.sig=sig;
-        requestAnimationFrame(()=>{ strip.scrollLeft=strip.scrollWidth; }); }
+      if(forceEnd || strip.dataset.sig!==sig){
+        strip.dataset.sig=sig;
+        const toEnd=()=>{ if(m.dataset.sid===sid) strip.scrollLeft=strip.scrollWidth; };
+        requestAnimationFrame(toEnd); setTimeout(toEnd,120); setTimeout(toEnd,400);
+        strip.querySelectorAll('img').forEach(im=>im.addEventListener('load',toEnd,{once:true}));
+      }
     }).catch(()=>{strip.hidden=true;});
   }
   let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
@@ -2034,7 +2040,7 @@
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];
     frames.forEach(f=>{ f.style.display=(f.dataset.sid===sid)?'block':'none'; });
-    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermShots(sid);
+    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     // 交互优化: the header lists 一级卡片 (families) ONLY — one tab per top-level
     // card. Every open terminal maps to its family root; sub-cards (二级) live in
     // the left 会话族 panel, never the header. The active family's root always
@@ -2128,6 +2134,11 @@
     if(pref==='m')tb.classList.add('tmini');
     tb.addEventListener('dblclick',()=>{const m=tb.classList.toggle('tmini');try{localStorage.setItem('cockpit-tips',m?'m':'f')}catch(e){}});
   })();
+  // 默认视图 = 「按注意力」(2026-06-17)。历史上默认是「按项目」并被持久化进
+  // localStorage,旧值会盖过新默认 → 一次性迁移:清掉残留的旧 'project' 默认(回落
+  // attention)。打了迁移标记后,用户之后再【主动】选「按项目」仍会被尊重、不再清。
+  try{ if(!localStorage.getItem('cockpit-view-mig')){ localStorage.setItem('cockpit-view-mig','1');
+    if(localStorage.getItem('cockpit-view')==='project') localStorage.removeItem('cockpit-view'); } }catch(e){}
   let initView='attention';try{initView=localStorage.getItem('cockpit-view')||'attention'}catch(e){}
   if(location.hash.indexOf('attention')>=0)initView='attention';
   if(location.hash.indexOf('archive')>=0)initView='archive';
