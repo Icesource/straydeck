@@ -122,6 +122,19 @@ class SubcardAPI:
             pass
         return S._resume_cwd_for(sid)
 
+    @staticmethod
+    def _recorded_base_branch(sid: str) -> str:
+        """The branch this sub-card was forked from at spawn (recorded in the
+        created-cards registry) — the branch it should merge BACK to. Empty for
+        legacy sub-cards spawned before this was recorded."""
+        try:
+            if S._created is not None:
+                ent = S._created.by_sid(S._created.load(str(S.CREATED_JSON))).get(sid) or {}
+                return (ent.get("base_branch") or "").strip()
+        except Exception:
+            pass
+        return ""
+
     def _handle_subtasks(self):
         from urllib.parse import parse_qs
         parent = (parse_qs(urlparse(self.path).query).get("parent") or [""])[0]
@@ -226,7 +239,23 @@ class SubcardAPI:
                 "快进到你这个分支。你自己不要 git merge / push / checkout 到主干 —— 那会绕过"
                 " stray 记账。干完后留在本分支 commit,并告诉用户「可以落地了」即可。"
             )
-        base_arg = (" " + shlex.quote(base)) if base else ""   # DD-031: branch off target
+        # Fork base = the branch the sub-card is born off (and later merges back to).
+        # DD-031 merge-agent passes `base` explicitly. A NORMAL sub-card must fork off
+        # the PARENT CARD's branch (cl0.branch), NOT main_repo's live HEAD: the main
+        # checkout often sits on develop/main while the parent works a CR/feature
+        # branch in its own worktree — forking (and later merging) off HEAD lands the
+        # sub on the wrong branch entirely (用户 2026-06-18: 子卡合到了 develop 而非
+        # 主卡的 CR 分支). Fall back to main_repo HEAD only when the parent branch is
+        # unusable (detached / same as the new branch).
+        parent_branch = (cl0.get("branch") or "").strip()
+        if base is not None:
+            fork_base = base
+        elif parent_branch and parent_branch not in ("HEAD", branch):
+            fork_base = parent_branch
+        else:
+            fork_base = (S._worktree._git(main_repo, "rev-parse", "--abbrev-ref", "HEAD")
+                         or "").strip() or None
+        base_arg = (" " + shlex.quote(fork_base)) if fork_base else ""
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
                  + " " + shlex.quote(wt_path) + base_arg + " 2>/dev/null || git -C " + shlex.quote(main_repo)
@@ -297,7 +326,8 @@ class SubcardAPI:
             try:
                 S._created.register(str(S.CREATED_JSON), token, name=name, cwd=cwd,
                                   worktree_path=wt_path, worktree_name=wt_name,
-                                  parent=parent or None, initial_task=prompt or "")
+                                  parent=parent or None, initial_task=prompt or "",
+                                  base_branch=fork_base or None)
                 S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
             except Exception:
                 pass
@@ -652,7 +682,13 @@ class SubcardAPI:
         sub_slug = (sub_branch[len("worktree-"):] if sub_branch.startswith("worktree-")
                     else os.path.basename(sub_wt.rstrip("/")))
         if not target:
-            target = (S._worktree._git(main_repo, "branch", "--show-current") or "").strip() or "main"
+            # Default to the branch this sub-card was FORKED from (recorded at spawn)
+            # — that's the parent card's branch, the branch it should land on. Only
+            # fall back to main_repo's live HEAD if nothing was recorded (legacy
+            # sub-cards). Recompute-from-HEAD was the develop-instead-of-CR bug.
+            target = self._recorded_base_branch(sid) \
+                or (S._worktree._git(main_repo, "branch", "--show-current") or "").strip() \
+                or "main"
         target_exists = S._worktree._git(main_repo, "rev-parse", "--verify", "--quiet", target) is not None
         commits_ahead = 0
         if target_exists and sub_branch:
