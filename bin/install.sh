@@ -128,10 +128,42 @@ if [ -L "$LEGACY_LINK" ] || [ -f "$LEGACY_LINK" ]; then
 fi
 ln -s "$REPO_ROOT/bin/stray" "$LEGACY_LINK"
 echo "[2/3]   alias: mindmap -> $REPO_ROOT/bin/stray"
+ON_PATH=1
 if ! echo ":$PATH:" | grep -q ":$LOCAL_BIN:"; then
-  echo "      WARNING: $LOCAL_BIN is not in \$PATH"
-  echo "      Add to your shell rc:  export PATH=\"\$HOME/.local/bin:\$PATH\""
+  ON_PATH=0
+  case "${SHELL:-}" in
+    *zsh)  RC="$HOME_DIR/.zshrc" ;;
+    *bash) RC="$HOME_DIR/.bashrc" ;;
+    *)     RC="$HOME_DIR/.profile" ;;
+  esac
+  EXPORT_LINE='export PATH="$HOME/.local/bin:$PATH"'
+  IN_RC=0
+  if [ -f "$RC" ] && grep -qF '.local/bin' "$RC"; then IN_RC=1; fi
+  if [ "$IN_RC" = "1" ]; then
+    echo "      note: $LOCAL_BIN is on PATH in $RC but not this shell yet — open a new terminal."
+    ON_PATH=2
+  else
+    # curl|bash makes stdin the script, so read the answer from the controlling
+    # terminal; no tty (CI / non-interactive) → print the manual step instead.
+    echo "      $LOCAL_BIN is not on your \$PATH, so the 'stray' command isn't found yet."
+    printf "      Add it to %s now? [Y/n] " "$RC"
+    if read -r _ans < /dev/tty 2>/dev/null; then
+      case "${_ans:-Y}" in
+        ""|y|Y|yes|Yes|YES)
+          printf '\n# claude-stray: put the stray CLI on PATH\n%s\n' "$EXPORT_LINE" >> "$RC"
+          echo "      added to $RC — run 'source $RC' or open a new terminal, then: stray --serve"
+          ON_PATH=2 ;;
+        *) echo "      skipped. Add later:  echo '$EXPORT_LINE' >> $RC" ;;
+      esac
+    else
+      echo
+      echo "      non-interactive — add it with:  echo '$EXPORT_LINE' >> $RC   (then open a new terminal)"
+    fi
+  fi
 fi
+# What to print in "next steps": the bare name once it's on PATH, otherwise the
+# full path (which works in the current shell regardless of PATH).
+if [ "$ON_PATH" = "1" ]; then STRAY_CMD="stray"; else STRAY_CMD="$REPO_ROOT/bin/stray"; fi
 
 # --- 3. Claude Code hooks ----------------------------------------------------
 # refresh-bg.sh (Stop, SessionStart) runs the AI pipeline + records live state.
@@ -263,7 +295,7 @@ echo
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo "完成！现在在终端运行："
   echo
-  echo "  stray --serve"
+  echo "  $STRAY_CMD --serve"
   echo
   echo "首次会自动扫描你的 Claude Code 历史会话生成卡片（~30-120 秒），"
   echo "之后每次会话结束都会自动更新。"
@@ -272,7 +304,7 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
 else
   echo "Done! Now in your terminal run:"
   echo
-  echo "  stray --serve"
+  echo "  $STRAY_CMD --serve"
   echo
   echo "First launch auto-scans your Claude Code history into cards (~30-120s);"
   echo "every session afterwards updates the dashboard automatically."

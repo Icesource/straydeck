@@ -152,11 +152,19 @@ green "════════════════════════�
 green "  claude-stray installed at $INSTALL_DIR"
 green "════════════════════════════════════════════════════════════"
 echo
+# Show a command that works right now: the bare name if ~/.local/bin is on
+# PATH, else the full path (bin/install.sh may have just added it to the rc,
+# but this shell hasn't re-sourced it yet).
+if echo ":$PATH:" | grep -q ":$HOME/.local/bin:"; then
+  STRAY_CMD="stray"
+else
+  STRAY_CMD="$INSTALL_DIR/bin/stray"
+fi
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo "下一步:"
   echo
   echo "  打开 dashboard:"
-  echo "      stray --serve"
+  echo "      $STRAY_CMD --serve"
   echo
   echo "  浏览器会自动打开 http://127.0.0.1:9876/。第一次启动会自动"
   echo "  扫描你的 Claude Code 历史会话生成卡片（约 30–120 秒）；"
@@ -167,7 +175,7 @@ else
   echo "Next steps:"
   echo
   echo "  Open the dashboard:"
-  echo "      stray --serve"
+  echo "      $STRAY_CMD --serve"
   echo
   echo "  The browser opens http://127.0.0.1:9876/. First launch auto-scans"
   echo "  your Claude Code session history into cards (~30–120s); every"
