@@ -476,9 +476,10 @@
   .empty-state .es-li.dim{color:var(--ink-faint)}
   .empty-state .es-hint{font-size:11px;color:var(--ink-faint);margin-top:12px}
   .empty-state .es-actions{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
-  .empty-state .es-btn{font:inherit;font-size:12.5px;padding:7px 14px;border-radius:8px;border:1px solid var(--hair);background:var(--bg-elev);color:var(--ink-dim);cursor:pointer}
-  .empty-state .es-btn:hover{color:var(--ink)}
-  .empty-state .es-btn.primary{background:var(--run);border-color:var(--run);color:#fff}
+  .empty-state .es-btn{font-family:var(--sans);font-size:12.5px;font-weight:600;line-height:1;padding:9px 16px;border-radius:7px;border:1px solid var(--hair);background:var(--bg-elev);color:var(--ink-dim);cursor:pointer;white-space:nowrap}
+  .empty-state .es-btn:hover{color:var(--ink);border-color:var(--ink-faint)}
+  .empty-state .es-btn.primary{border:1px solid color-mix(in srgb,var(--run) 55%,transparent);background:var(--run-bg);color:var(--run)}
+  .empty-state .es-btn.primary:hover{border-color:var(--run);background:color-mix(in srgb,var(--run) 14%,transparent)}
   .termbody{flex:1;min-height:0;display:flex;flex-direction:column}  /* 终端在上、产出图片栏(.termshots)在下;漏了 column 会把图片栏挤到右侧竖排 */
   .termstack{flex:1;min-height:0;display:flex;position:relative}
   /* DD-021②: a simple single-column list — every resource shown, one per line,
