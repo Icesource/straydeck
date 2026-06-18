@@ -1019,7 +1019,7 @@
     tt_no_session:'This work has no linked session',
     tt_resuming:'Resuming the session · starting the terminal…',
     tt_resuming_sub:'First open waits on claude resume + tmux — a few seconds',
-    tt_maybe_live:'This session may still be open elsewhere — open a copy in the cockpit anyway?',
+    term_hint_once:'Tip: don’t drive one session in two places at once (this terminal + your own) — both write the same history and can conflict.',
     tt_no_ttyd:'ttyd not installed: brew install ttyd',
     tt_open_fail:'Failed to open the terminal',
     rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
@@ -1779,19 +1779,26 @@
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); }; }
     return m;
   }
+  // One-time note for new users: driving a session in two places at once (this
+  // terminal + your own) writes the same history twice and can conflict. Shown
+  // once ever, then never again.
+  function termFirstOpenHint(){
+    try{ if(localStorage.getItem('stray-term-hint'))return; localStorage.setItem('stray-term-hint','1'); }catch(_){ return; }
+    toast(t('term_hint_once','提示:同一条会话别在两处同时对话(这里的终端 + 你自己的终端),两边会写同一份历史、可能冲突。'),7000);
+  }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     const m=getTermModal();
     // already have a live terminal for this sid → just reveal it (instant,
     // same WS, scroll preserved, zero re-resume).
     if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){ _revealTerm(m); setActiveTerm(sid); return; }
+    termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
     _revealTerm(m); showTermLoading(t('tt_resuming','正在 resume 会话 · 启动终端…'),t('tt_resuming_sub','首次打开要等 claude resume + tmux,几秒'));
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
       hideTermLoading();
-      if(j.error==='maybe_live'&&j.need_force){ if(confirm(j.hint||t('tt_maybe_live','该会话可能还在别处开着,确定在驾驶舱新开一个副本?'))) openTerminal(null,sid,true); return; }
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
       toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
     }catch(_){ hideTermLoading(); toast(t('tt_open_fail','打开终端失败')); }

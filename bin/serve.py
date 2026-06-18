@@ -2391,27 +2391,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             run_cmd(["pkill", "-f", "stray-" + sid[:8]])
             _TERMINALS.pop(sid, None)
             _save_terminals()
-        # Single-driver gate (DD-018): never `claude --resume <sid>` a session
-        # that already has a live process elsewhere. Two resumes fork the
-        # session jsonl (uuid/parentUuid chain): the two agents diverge, can't
-        # see each other, race the same repo, and the next resume orphans one
-        # branch. So gate on live status:
-        #   running              -> hard refuse (it's actively working).
-        #   idle/done_unread/... -> a process may still be parked in a pane;
-        #                           require explicit ?force after a UI confirm.
-        #   ended / no record    -> safe: this resume is the sole driver.
-        lst = (live_snapshot().get(sid) or {}).get("status")
-        if lst in ("running", "idle", "done_unread", "needs_you") and not body.get("force"):
-            # WARN, don't block: the session looks live elsewhere (e.g. open in
-            # ghostty). Opening it here resumes a SECOND copy, and two
-            # `claude --resume` writing one jsonl can conflict. But it's the
-            # user's call — confirm and proceed.
-            run = lst == "running"
-            return self._reply(409, {"error": "maybe_live", "state": lst,
-                "need_force": True,
-                "hint": ("这条会话正在另一个终端里运行(比如 ghostty)。" if run
-                         else "这条会话可能还在某个终端里开着。")
-                        + "在驾驶舱打开会 resume 一个独立副本,两边同时写同一条会话历史可能冲突。确认仍要打开吗?"})
+        # Single-driver caveat (DD-018): resuming a session that's ALSO live in
+        # another terminal forks its jsonl — the two copies diverge and can
+        # conflict. We no longer gate every open on this: it fired on nearly
+        # every card (most are idle/done/needs_you) and got in the way. Instead
+        # the cockpit shows a one-time hint to new users — "don't drive the same
+        # session in two places at once" — and the open proceeds unconditionally.
         # Use the session's project cwd (from its jsonl), NOT the latest cwd in
         # session_locations — otherwise `claude --resume` fails "No conversation
         # found" when the user cd'd into a subdir during the session.
