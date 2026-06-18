@@ -1276,9 +1276,12 @@
     return `<div class="ms ms-${esc(m.state||'running')}"><div class="ms-head">🎯 ${LANG==='en'?'Milestone':'里程碑'} · <span class="ms-state">${st}</span></div><div class="ms-goal">${esc(m.goal||'')}</div>${crit?`<ul class="ms-crit">${crit}</ul>`:''}${out}</div>`;
   }
   function detail(r){let h='';
-    // DD-035 S4: unacked resource transitions surface at the top (actionable
-    // first); click any to mark it read. Action-kind ones also colour the row.
-    {const revs=(r.resource_events||[]).filter(e=>e&&!e.acked);
+    // DD-035 S4: only *actionable* unacked transitions surface here (e.g. "CR
+    // 等你评审") — they're the ack entry point and already promote the band.
+    // info-kind ones ("✓ MR xxx 已合并") are FYI noise → dropped from the card
+    // (用户 2026-06-18:别在卡片展开里竖排一堆「已合并」). Resources still live
+    // in the webterminal panel.
+    {const revs=(r.resource_events||[]).filter(e=>e&&!e.acked&&e.kind==='action');
      if(revs.length)h+=`<div class="res-events">`+revs.map(e=>`<div class="res-ev ${e.kind==='action'?'act':'info'}" title="${esc(LANG==='en'?'Click to mark read':'点击标记已读')}" onclick="ackResEvent(event,'${esc(r.id||'')}','${esc(e.identity||'')}')">${esc(resEventMsg(e))}</div>`).join('')+`</div>`;}
     if(r.summary)h+=`<div class="summary">${esc(r.summary)}</div>`;
     if(r.milestone)h+=milestoneBox(r.milestone);
