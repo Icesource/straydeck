@@ -2,7 +2,7 @@
 
 **An attention cockpit for parallel Claude Code sessions.**
 
-Run a bunch of Claude Code agents at once and it gets hard to track which one needs you. claude-stray puts them all on one board, sorted by who's waiting — so you always know where to look next.
+Run a bunch of Claude Code agents at once and it's easy to lose the thread of which one needs you. claude-stray puts them all on one board, sorted by who's waiting — so your attention doesn't go astray across a dozen sessions. (Yes, that's the name: a *stray* wanders off and gets lost — this is so you don't.)
 
 *The more of our work runs as parallel agents, the more the bottleneck becomes attention, not code.*
 
