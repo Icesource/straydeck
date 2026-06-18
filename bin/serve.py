@@ -3247,7 +3247,10 @@ def _dirty_hot_sessions(window_hours: int) -> list:
             continue
         out.append({"sid": p.stem, "title": _session_title(d, p.stem), "la": la})
     out.sort(key=lambda x: x["la"], reverse=True)
-    return [{"sid": x["sid"], "title": x["title"]} for x in out]
+    # match pipeline-run.sh's MAX_BATCH_REFRESH cap so the total/list we show
+    # equals what actually gets summarized (newest-first, same as the pipeline).
+    cap = int(os.environ.get("CLAUDE_WORKTREE_MAX_BATCH_REFRESH") or 40)
+    return [{"sid": x["sid"], "title": x["title"]} for x in out[:cap]]
 
 
 def _has_older_dirty(beyond_hours: int) -> bool:
