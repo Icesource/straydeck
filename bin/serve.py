@@ -3199,6 +3199,8 @@ def _read_sync_status() -> dict:
 
 
 FIRST_SYNC_HOURS = int(os.environ.get("STRAY_FIRST_SYNC_HOURS") or 240)  # 10 days
+FIRST_SYNC_MAX = int(os.environ.get("STRAY_FIRST_SYNC_MAX") or 20)       # newest-N cap
+FIRST_SYNC_MIN_TURNS = int(os.environ.get("STRAY_FIRST_SYNC_MIN_TURNS") or 2)  # skip trivial OLD sessions
 
 
 def _auth_mode() -> str:
@@ -3222,11 +3224,11 @@ def _session_title(d: dict, sid: str) -> str:
     return t[:80] or sid[:8]
 
 
-def _dirty_hot_sessions(window_hours: int) -> list:
+def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX) -> list:
     """Sessions first-sync WOULD summarize: extracted but not yet summarized
     (or stale), non-automation, ≥1 user message, last active within the
-    window. Returns [{sid, title}] newest-first. Needs extract.py to have
-    populated cache/sessions/ first."""
+    window. Returns [{sid, title}] newest-first, capped to `cap`. Needs
+    extract.py to have populated cache/sessions/ first."""
     out = []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
     for p in (CACHE_DIR / "sessions").glob("*.json"):
@@ -3247,9 +3249,8 @@ def _dirty_hot_sessions(window_hours: int) -> list:
             continue
         out.append({"sid": p.stem, "title": _session_title(d, p.stem), "la": la})
     out.sort(key=lambda x: x["la"], reverse=True)
-    # match pipeline-run.sh's MAX_BATCH_REFRESH cap so the total/list we show
-    # equals what actually gets summarized (newest-first, same as the pipeline).
-    cap = int(os.environ.get("CLAUDE_WORKTREE_MAX_BATCH_REFRESH") or 40)
+    # newest-first cap — keeps the most recently-active sessions and matches the
+    # MAX_BATCH_REFRESH we hand the pipeline, so total/list == what's summarized.
     return [{"sid": x["sid"], "title": x["title"]} for x in out[:cap]]
 
 
@@ -3317,6 +3318,11 @@ def _start_window_sync(window_hours: int) -> bool:
         mode=mode, window_days=window_days)
     env = os.environ.copy()
     env["CLAUDE_WORKTREE_HOT_HOURS"] = str(window_hours)
+    # cap to the newest-N substantive sessions (bounded spend + a tighter, less
+    # noisy first board); raise MIN_TURNS so bulk history minting skips trivial
+    # one-off OLD sessions — daily hook-driven classify keeps the default (1).
+    env["CLAUDE_WORKTREE_MAX_BATCH_REFRESH"] = str(FIRST_SYNC_MAX)
+    env["CLAUDE_WORKTREE_MIN_TURNS"] = str(FIRST_SYNC_MIN_TURNS)
 
     def _runner():
         # Layer 0 (extract) first, so we can enumerate what we'll summarize and
