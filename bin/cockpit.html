@@ -52,13 +52,6 @@
   .brand .sub{font-size:12px;color:var(--ink-faint)}
   .mid .chip{flex:none;margin-left:8px}
   .allidle{margin:10px 4px;font-size:11.5px;color:var(--ink-faint);text-align:center}
-  /* demo/sample-data banner (empty real cache → curated examples) */
-  .demo-banner{display:none;align-items:center;gap:10px;margin:10px auto 0;max-width:1120px;
-    padding:8px 14px;border:1px solid var(--needs-edge);border-radius:9px;background:var(--needs-bg);
-    font-size:12.5px;color:var(--ink-dim);line-height:1.5}
-  body.is-demo .demo-banner{display:flex}
-  .demo-banner b{color:var(--ink)}
-  .demo-banner .db-x{margin-left:auto;cursor:pointer;color:var(--ink-faint);border:none;background:none;font-size:15px;padding:0 4px}
   .hud{display:flex;align-items:baseline;gap:20px;margin-left:4px}
   .hud .stat{display:flex;align-items:baseline;gap:6px}
   .hud .n{font-family:var(--mono);font-size:21px;font-weight:600;letter-spacing:-.01em}
@@ -472,6 +465,20 @@
   .empty-state code{font-family:var(--mono);font-size:11.5px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:4px;padding:1px 5px}
   .empty-state .es-log{text-align:left;font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);background:var(--bg-elev);border:1px solid var(--hair-soft);border-radius:7px;padding:9px 11px;margin:10px 0;max-height:160px;overflow:auto;white-space:pre-wrap}
   .empty-state .es-spin{width:24px;height:24px;margin:0 auto 14px;border:3px solid var(--hair);border-top-color:var(--run);border-radius:50%;animation:tlspin .8s linear infinite}
+  .empty-state .es-bar{height:6px;border-radius:4px;background:var(--bg-elev);border:1px solid var(--hair-soft);overflow:hidden;margin:14px 0 6px}
+  .empty-state .es-bar-fill{height:100%;background:var(--run);transition:width .4s ease}
+  .empty-state .es-prog{font-family:var(--mono);font-size:11px;color:var(--ink-dim)}
+  .empty-state .es-cur{font-size:12px;color:var(--ink);margin:8px 0 2px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty-state .es-list{text-align:left;margin:12px auto 2px;max-width:430px;display:flex;flex-direction:column;gap:3px}
+  .empty-state .es-li{font-size:12px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono)}
+  .empty-state .es-li.done{color:var(--ink-faint)}
+  .empty-state .es-li.cur{color:var(--ink);font-weight:500}
+  .empty-state .es-li.dim{color:var(--ink-faint)}
+  .empty-state .es-hint{font-size:11px;color:var(--ink-faint);margin-top:12px}
+  .empty-state .es-actions{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+  .empty-state .es-btn{font:inherit;font-size:12.5px;padding:7px 14px;border-radius:8px;border:1px solid var(--hair);background:var(--bg-elev);color:var(--ink-dim);cursor:pointer}
+  .empty-state .es-btn:hover{color:var(--ink)}
+  .empty-state .es-btn.primary{background:var(--run);border-color:var(--run);color:#fff}
   .termbody{flex:1;min-height:0;display:flex;flex-direction:column}  /* 终端在上、产出图片栏(.termshots)在下;漏了 column 会把图片栏挤到右侧竖排 */
   .termstack{flex:1;min-height:0;display:flex;position:relative}
   /* DD-021②: a simple single-column list — every resource shown, one per line,
@@ -666,14 +673,13 @@
     <div class="right">
       <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
-      <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类。全量导入历史用 stray --backfill · 快捷键 r">⟳</button>
+      <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
       <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
       <div class="viewtog" id="viewtog"><button data-v="project" title="按项目 · 快捷键 1">按项目</button><button data-v="attention" title="按注意力 · 快捷键 2">按注意力</button><button data-v="archive" title="归档 · 快捷键 3">归档</button></div>
       <span class="clock" id="clock"></span>
       
     </div>
   </div>
-  <div class="demo-banner" id="demoBanner"></div>
   <div class="minimap" id="minimap"></div>
   <div class="board" id="board"></div>
   <div class="disc" id="disc"></div>
@@ -709,8 +715,6 @@
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let CLAUDE_OK = true;     // is the `claude` CLI available (precondition for sync)
-  let DEMO = false;         // /api/data demo flag — showing curated sample cards (empty real cache)
-  let demoDismissed = false; // user closed the sample-data banner this session
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
     let s=(Date.now()-u)/1000; if(s<0)s=0;
@@ -932,10 +936,8 @@
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
     CFG=(d&&d.config)||{};
-    DEMO=!!(d&&d.demo);
     LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
-    applyDemoBanner();
     buildRows(); refreshUI(); setConn(true);
   }catch(e){ setConn(false); } }
   let _es=null;
@@ -963,7 +965,7 @@
     btn_new:'＋ New task',
     btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
-    btn_refresh_title:'Refresh (incremental): pick up new + recently-updated sessions and re-classify. Full history: stray --backfill · shortcut r',
+    btn_refresh_title:'Refresh (incremental): pick up new + recently-updated sessions and re-classify · shortcut r',
     btn_theme_title:'Toggle light / dark · shortcut t',
     v_project:'By project', v_attention:'By attention', v_archive:'Archive',
     v_project_title:'By project · shortcut 1', v_attention_title:'By attention · shortcut 2', v_archive_title:'Archive · shortcut 3',
@@ -979,10 +981,12 @@
     es_noclaude_t:'⚠ claude CLI not found',
     es_noclaude_b:'Background analysis can’t run. Make sure Claude Code is installed, <code>claude</code> is on PATH and logged in (try <code>claude -p hi</code>), then refresh.',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
+    es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized',
+    es_cost_api:'~$0.3–0.5 of API usage', es_cost_sub:'Runs on your Claude plan’s Haiku quota — no extra bill',
+    es_newtask:'＋ New task', es_look:'Look further back (30 days)', to_extend_fail:'Couldn’t start',
     es_fail_t:'⚠ Background sync hit a problem', es_fail_b:'Sync failed.',
     es_fail_b2:'Fix it and refresh, or run <code>stray --refresh</code> in a terminal.',
     es_empty_t:'No cards yet',
-    es_empty_b:'No Claude Code sessions in the last 48h? To pull in all your history, run <code>stray --backfill</code> in a terminal.',
     all_idle:'Everything’s idle — if something just happened but nothing changed, run stray --diagnose to check the hooks are wired up.',
     mid_notstarted:'🆕 Not started · open the terminal and say the first line',
     mid_notstarted_title:'claude is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
@@ -1066,24 +1070,12 @@
   const tr = t;   // alias for scopes that locally shadow `t` (e.g. resChip's type var)
   function bandLabel(key, zh){ return t('band_'+key, zh); }
   // Translate the static top-bar chrome (present in HTML before CFG loads).
-  function dismissDemo(){ demoDismissed=true; document.body.classList.remove('is-demo'); }
-  function applyDemoBanner(){
-    const el=document.getElementById('demoBanner'); if(!el) return;
-    if(DEMO && !el.dataset.filled){
-      el.innerHTML=(LANG==='en'
-        ? '<span>👋 <b>Sample data.</b> These are example cards so you can see the layout. Start (or resume) a Claude Code session and your real cards replace them — one per session, ranked by attention.</span>'
-        : '<span>👋 <b>示例数据。</b>这些是样例卡片,方便你看清布局。开一个(或 resume)Claude Code 会话,真实卡片就会替换它们 —— 每会话一张,按注意力排序。</span>')
-        +`<button class="db-x" title="${LANG==='en'?'Dismiss':'关闭'}" onclick="dismissDemo()">×</button>`;
-      el.dataset.filled='1';
-    }
-    document.body.classList.toggle('is-demo', !!DEMO && !demoDismissed);
-  }
   function applyChromeLang(){
     const set=(sel,txt,title)=>{const el=document.querySelector(sel); if(!el)return; if(txt!=null)el.textContent=txt; if(title!=null)el.title=title;};
     set('.brand .sub', t('sub','· 注意力驾驶舱'));
     set('#newTaskBtn', t('btn_new','＋ 新建任务'), t('btn_new_title','在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n'));
     set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
-    set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类。全量导入历史用 stray --backfill · 快捷键 r'));
+    set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
     set('#connbar', t('conn_lost','⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。'));
     set('#tt-chat', t('chat_label','闲聊'), t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)'));
@@ -1402,12 +1394,37 @@
   // Empty / first-run / sync-health panel — shown when there are no cards yet,
   // so a fresh user (or a colleague) sees WHY (syncing / failed / claude missing)
   // instead of a silent blank board.
+  function costHint(){
+    const m=SYNC.mode||'';
+    if(m==='api') return `<div class="es-hint">${t('es_cost_api','约消耗 $0.3–0.5 API 用量')}</div>`;
+    if(m==='subscription') return `<div class="es-hint">${t('es_cost_sub','用的是你 Claude 计划里的 Haiku 额度,不另计费')}</div>`;
+    return '';
+  }
+  function extendWindow(days){
+    fetch(ORIGIN+'/api/extend-window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({days})})
+      .then(()=>{ SYNC={state:'running',reason:LANG==='en'?'Looking further back…':'正在往前翻…'}; refreshUI(); setTimeout(loadData,800); })
+      .catch(()=>toast(t('to_extend_fail','启动失败')));
+  }
   function emptyStateHTML(){
     if(!CLAUDE_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noclaude_t','⚠ 未找到 claude CLI')}</div><div class="es-b">${t('es_noclaude_b','后台分析无法进行。确认已安装 Claude Code、<code>claude</code> 在 PATH 且已登录(试 <code>claude -p hi</code>),然后刷新。')}</div></div>`;
     const st=SYNC.state||'';
-    if(st==='running') return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${t('es_sync_t','首次同步中…')}</div><div class="es-b">${esc(SYNC.reason||t('es_sync_b','正在分析你最近的会话(首次约 1–2 分钟,会用一点 Haiku)。'))}</div></div>`;
+    if(st==='running'){
+      const total=+SYNC.total||0, done=Math.min(+SYNC.done||0, total);
+      const pct = total ? Math.round(done/total*100) : 0;
+      const head = total ? t('es_sync_t2','正在总结你最近的会话…') : esc(SYNC.reason||t('es_sync_t','首次同步中…'));
+      const bar = total ? `<div class="es-bar"><div class="es-bar-fill" style="width:${pct}%"></div></div><div class="es-prog">${done} / ${total} ${t('es_prog_done','已总结')}</div>` : '';
+      const sess = SYNC.sessions||[];
+      const list = sess.length ? `<div class="es-list">`+sess.slice(0,8).map((s,i)=>`<div class="es-li ${i<done?'done':(i===done?'cur':'')}">${i<done?'✓':(i===done?'◌':'·')} ${esc(s)}</div>`).join('')+(sess.length>8?`<div class="es-li dim">+${sess.length-8} …</div>`:'')+`</div>` : '';
+      return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${head}</div>${bar}${list}${costHint()}</div>`;
+    }
     if(st==='failed') return `<div class="empty-state err"><div class="es-t">${t('es_fail_t','⚠ 后台同步出问题了')}</div><div class="es-b">${esc(SYNC.reason||t('es_fail_b','同步失败。'))}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">${t('es_fail_b2','修好后刷新页面,或在终端跑 <code>stray --refresh</code>。')}</div></div>`;
-    return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${t('es_empty_b','近 48 小时没有 Claude Code 会话?要把全部历史拉进来,终端跑 <code>stray --backfill</code>。')}</div></div>`;
+    // no cards yet — honest empty state with real next steps (no mock data)
+    const days = +SYNC.window_days||10;
+    const body = (LANG==='en')
+      ? `No Claude Code sessions in the last ${days} days. Start a task and a card shows up after a few messages.`
+      : `近 ${days} 天没有 Claude Code 会话。开一个新任务，几句话后就会出现一张卡片。`;
+    const look = SYNC.has_older ? `<button class="es-btn" onclick="extendWindow(30)">${t('es_look','载入更早(30 天)')}</button>` : '';
+    return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button>${look}</div></div>`;
   }
   // ATTENTION view
   function renderAttention(){mini.innerHTML='';let html='';
