@@ -258,6 +258,58 @@ def test_single_button_auto_lands(h):
     assert h.branch_exists("worktree-" + slug)
 
 
+@_scenario("forkbase")
+def test_subcard_forks_off_parent_branch_not_main_head(h):
+    """用户 2026-06-18 bug: the main checkout sat on `develop` while the parent
+    card worked a CR/feature branch in its OWN worktree. The sub-card was forked
+    off (and later merged back to) develop — the CR branch never entered it. A
+    sub-card must fork off the PARENT's branch and default its merge target to
+    that same branch, regardless of where the main checkout's HEAD drifted to."""
+    repo = h.repo
+    # parent works on `cr-feature` in its own worktree, with a CR-only commit.
+    _git(repo, "branch", "cr-feature")
+    pwt = os.path.join(h.dir, "parent-wt")
+    _git(repo, "worktree", "add", "-q", pwt, "cr-feature")
+    with open(os.path.join(pwt, "cr.txt"), "w") as f:
+        f.write("cr-only\n")
+    _git(pwt, "add", "-A"); _git(pwt, "commit", "-q", "-m", "cr-work")
+    # the main checkout then drifts onto a divergent `develop`.
+    _git(repo, "checkout", "-q", "-b", "develop")
+    with open(os.path.join(repo, "dev.txt"), "w") as f:
+        f.write("dev-only\n")
+    _git(repo, "add", "-A"); _git(repo, "commit", "-q", "-m", "dev-work")
+    assert _git(repo, "branch", "--show-current")[1] == "develop"
+
+    # spawn a sub-card FROM the parent's worktree (cwd = pwt).
+    prompt = ("task fb\nDO:echo s > sub.txt\n"
+              "DO:git add -A && git commit -q -m sub-work")
+    st, j = h.post("/api/new-session", {
+        "cwd": pwt, "worktree": True, "name": "fb",
+        "parent": "parent-e2e", "prompt": prompt})
+    assert st == 200 and j.get("ok"), (st, j)
+    slug, sid = j["worktree_name"], j["sid"]
+
+    h._wait(lambda: h.branch_exists("worktree-" + slug), 30, "sub branch never created")
+    h._wait(lambda: _git(repo, "rev-list", "--count",
+                         "cr-feature..worktree-" + slug)[1] in ("1", "2"),
+            30, "sub-card work never committed")
+    # forked off cr-feature (contains it) and NOT off develop (excludes it).
+    assert _git(repo, "merge-base", "--is-ancestor",
+                "cr-feature", "worktree-" + slug)[0] == 0, \
+        "sub-card is NOT based on the parent's cr-feature branch"
+    assert _git(repo, "merge-base", "--is-ancestor",
+                "develop", "worktree-" + slug)[0] != 0, \
+        "sub-card wrongly contains develop (forked off the main checkout HEAD)"
+    # the fork base is recorded so the merge target can't drift later.
+    reg = json.load(open(os.path.join(h.cache, "created-cards.json")))
+    ent = next(e for e in reg.values() if e.get("worktree_name") == slug)
+    assert ent.get("base_branch") == "cr-feature", ent
+    # merge WITHOUT an explicit target → defaults to cr-feature, never develop.
+    st, j = h.post("/api/subcard-merge", {"sid": sid})
+    assert st == 200 and j.get("ok"), (st, j)
+    assert j.get("target") == "cr-feature", j
+
+
 @_scenario("single")
 def test_single_subcard_merge_and_land(h):
     sid, slug = h.spawn_subcard("alpha", [
