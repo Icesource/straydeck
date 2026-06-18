@@ -13,7 +13,10 @@ State machine (verified against the hooks docs, 2026-06-01):
   Stop                                   -> idle      (turn ended)
   Notification permission_prompt/elicit  -> needs_you (AI blocked on your approval/input)
   Notification idle_prompt               -> (no change; never downgrades done_unread)
-  SessionStart (startup/resume)          -> idle      (opened, nothing running yet)
+  SessionStart (startup/resume)          -> idle      (opened, nothing running yet),
+                                            BUT never downgrades a pending
+                                            needs_you / done_unread (opening a
+                                            card ≠ acting on it)
   SessionEnd                             -> ended
   (other notifications)                  -> ignored   (don't clobber current status)
 
@@ -125,6 +128,17 @@ def main() -> int:
             prev = {}
     except (OSError, json.JSONDecodeError):
         prev = {}
+
+    # SessionStart means the session was just OPENED / RESUMED — that is NOT
+    # evidence you engaged or that the AI is working. It must not clear an
+    # attention-pending status: a card blocked on you (needs_you) or finished-
+    # awaiting-review (done_unread) stays that way until you actually act
+    # (UserPromptSubmit → running) or the AI does (Stop). Otherwise merely
+    # clicking a card to look at it silently demotes it to 闲置.
+    # (用户 2026-06-18: 「等你」的卡点开一下就掉进「闲置」.)
+    event = payload.get("hook_event_name") or payload.get("source") or ""
+    if event == "SessionStart" and prev.get("status") in ("needs_you", "done_unread"):
+        return 0
 
     record = {
         "session_id": session_id,
