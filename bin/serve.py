@@ -1883,6 +1883,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "terminal": shutil.which("ttyd") is not None,
             "ttyd": shutil.which("ttyd") is not None,
         })
+    def _handle_lan_get(self):
+        """DD-040: current phone-access state for the cockpit toggle."""
+        return self._reply(200, _lan_state())
+
+    def _handle_lan(self, body: dict):
+        """DD-040: toggle phone access at runtime. {enable:true} starts the LAN
+        listener (+token+URL); {enable:false} stops it. Loopback/desktop is
+        never affected. Toggling is a local-trust action — fine from loopback,
+        and from a phone only if it already holds the token."""
+        if body.get("enable"):
+            return self._reply(200, _lan_enable())
+        return self._reply(200, _lan_disable())
+
     def _handle_live(self):
         return self._reply(200, {"live": live_snapshot()})
 
@@ -2112,6 +2125,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/archive-weeks": "_handle_archive_weeks",
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
+        "/api/lan": "_handle_lan_get",
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
@@ -2179,6 +2193,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/resource-refresh": "_handle_resource_refresh",
         "/api/resource-ack": "_handle_resource_ack",
         "/api/set-anchor": "_handle_set_anchor",
+        "/api/lan": "_handle_lan",
     }
 
     def do_POST(self):
@@ -3522,6 +3537,80 @@ def _lan_rebind_loop(holder, port, factory, stop_event) -> None:
               f"unchanged)", file=sys.stderr)
 
 
+# DD-040: runtime phone-access state, toggled from the cockpit (POST /api/lan).
+# The secondary LAN listener can be started/stopped while serve runs — no
+# restart needed. factory/port are wired once at serve() startup.
+_LAN = {"httpd": None, "ip": None, "port": None, "factory": None,
+        "rebind_stop": None, "pinned": False}
+
+
+def _lan_state() -> dict:
+    """Current phone-access state for the cockpit toggle + URL display."""
+    import socket as _sk
+    host = _sk.gethostname().split(".")[0]
+    port = _LAN["port"] or (_BOUND_PORT or 0)
+    primary_exposed = not _is_loopback_host(BIND)   # STRAY_BIND override case
+    ip = _LAN["ip"] or (BIND if primary_exposed else None)
+    on = bool(_LAN["httpd"]) or primary_exposed
+    out = {"enabled": on, "port": port, "host": host,
+           "pinned": _LAN["pinned"] or primary_exposed,
+           "token": LAN_TOKEN if on else None}
+    if on and ip:
+        pub = ip if ip not in ("0.0.0.0", "::") else (_detect_lan_ip() or ip)
+        out["ip"] = pub
+        out["url"] = f"http://{pub}:{port}/m?k={LAN_TOKEN}"
+        out["mdns_url"] = f"http://{host}.local:{port}/m?k={LAN_TOKEN}"
+    return out
+
+
+def _lan_enable() -> dict:
+    """Start the secondary LAN listener now (idempotent). Resolves the bind IP
+    the same way --lan does: STRAY_LAN_IP / STRAY_BIND pin wins, else autodetect
+    the real wifi NIC; mints the token; starts the wifi-follow rebind loop when
+    autodetected."""
+    if _LAN["httpd"]:
+        return _lan_state()
+    if not _LAN["factory"] or not _LAN["port"]:
+        return {"enabled": False, "error": "serve 还没就绪"}
+    forced = (os.environ.get("STRAY_LAN_IP") or "").strip()
+    env = (os.environ.get("STRAY_BIND") or "").strip()
+    pinned = bool(forced or env)
+    ip = forced or (env if env and not _is_loopback_host(env) else "") or _detect_lan_ip()
+    if not ip or _is_loopback_host(ip):
+        ip = "0.0.0.0"
+    _load_or_create_token()
+    try:
+        httpd = _LAN["factory"]((ip, _LAN["port"]))
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True,
+                         name="ccw-lan-listener").start()
+    except OSError as e:
+        return {"enabled": False, "error": f"绑定 {ip}:{_LAN['port']} 失败:{e}"}
+    _LAN["httpd"], _LAN["ip"], _LAN["pinned"] = httpd, ip, pinned
+    if not pinned and ip not in ("0.0.0.0", "::"):
+        stop = threading.Event(); _LAN["rebind_stop"] = stop
+        threading.Thread(target=_lan_rebind_loop,
+                         args=(_LAN, _LAN["port"], _LAN["factory"], stop),
+                         daemon=True, name="ccw-lan-rebind").start()
+    print(f"[serve] LAN access ENABLED → http://{ip}:{_LAN['port']}/m?k={LAN_TOKEN}",
+          file=sys.stderr)
+    return _lan_state()
+
+
+def _lan_disable() -> dict:
+    """Stop the secondary LAN listener now (loopback/desktop unaffected)."""
+    if _LAN["rebind_stop"]:
+        _LAN["rebind_stop"].set(); _LAN["rebind_stop"] = None
+    h = _LAN["httpd"]; _LAN["httpd"], _LAN["ip"] = None, None
+    if h:
+        try:
+            h.shutdown(); h.server_close()
+        except Exception:
+            pass
+    print("[serve] LAN access DISABLED", file=sys.stderr)
+    return _lan_state()
+
+
 def _update_recheck_loop(stop_event) -> None:
     """Daemon thread: re-run the update check every 24h while serve
     is alive. Silent — updates `cache/update_state.json` only. The
@@ -3582,23 +3671,15 @@ def serve(open_browser: bool = True, lan: bool = False):
         global _BOUND_PORT
         _BOUND_PORT = port   # the auto-land watcher POSTs /api/subcard-land here
 
-        # DD-040: optional secondary listener on the LAN IP (same port, same
-        # Handler — _authorized() token-gates it). Primary stays loopback so
-        # the desktop cockpit and 127.0.0.1 self-POSTs are untouched. Daemon
-        # thread: dies with the process on Ctrl-C.
-        _lan_holder = {"httpd": None, "ip": None}
-        if LAN_BIND:
-            _lan_factory = lambda addr: QuietServer(addr, Handler)
-            try:
-                lan_httpd = _lan_factory((LAN_BIND, port))
-                lan_httpd.daemon_threads = True
-                threading.Thread(target=lan_httpd.serve_forever, daemon=True,
-                                 name="ccw-lan-listener").start()
-                _lan_holder["httpd"], _lan_holder["ip"] = lan_httpd, LAN_BIND
-            except OSError as e:
-                print(f"[serve] LAN listener on {LAN_BIND}:{port} failed: {e}",
-                      file=sys.stderr)
-                LAN_BIND = None
+        # DD-040: the secondary LAN listener is now runtime-toggleable (POST
+        # /api/lan). Wire the factory + port once; --lan auto-enables it on boot,
+        # otherwise the cockpit toggle starts it on demand. Primary stays
+        # loopback so the desktop cockpit and 127.0.0.1 self-POSTs are untouched.
+        _LAN["factory"] = lambda addr: QuietServer(addr, Handler)
+        _LAN["port"] = port
+        if lan and _is_loopback_host(BIND):
+            _lan_enable()
+        LAN_BIND = _LAN["ip"]   # for the banner below
 
         url = f"http://{BIND}:{port}/"
         print(f"\n  ▸ {url}\n")
@@ -3691,16 +3772,9 @@ def serve(open_browser: bool = True, lan: bool = False):
             threading.Thread(target=_merge_autoland_loop, args=(stop_scheduler,),
                              daemon=True, name="ccw-merge-autoland").start()
 
-        # DD-040: follow wifi changes so <host>.local stays a stable bookmark.
-        # Only for the dual-bind AUTODETECT case (LAN_BIND set, nothing pinned).
-        # An explicit STRAY_BIND or STRAY_LAN_IP is the user pinning a NIC —
-        # respect it; never rebind it away (auto-detect may even prefer a wrong
-        # VPN NIC, which is exactly why they pinned).
-        if (LAN_BIND and not os.environ.get("STRAY_BIND")
-                and not os.environ.get("STRAY_LAN_IP")):
-            threading.Thread(target=_lan_rebind_loop,
-                             args=(_lan_holder, port, _lan_factory, stop_scheduler),
-                             daemon=True, name="ccw-lan-rebind").start()
+        # (DD-040: the wifi-follow rebind loop is started by _lan_enable() when
+        # LAN access turns on — at boot via --lan or later via the cockpit
+        # toggle — so there's nothing to start here.)
 
         try:
             httpd.serve_forever()

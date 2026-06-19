@@ -676,6 +676,34 @@
   .tips-bubble.tmini{width:auto}
   .tips-bubble.tmini .tt-balloon{display:none}
   .tips-bubble.tmini:hover .tt-balloon{display:block;position:absolute;left:78px;bottom:0;width:300px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  /* DD-040 phone-access toggle + URL popover */
+  .lanwrap{position:relative}
+  .iconbtn.on{color:var(--run)}
+  #lanPanel{position:absolute;top:34px;right:0;width:330px;background:var(--bg-elev);
+    border:1px solid var(--hair);border-radius:12px;padding:15px;z-index:60;
+    box-shadow:0 12px 30px rgba(0,0,0,.4);display:none;font-size:13px}
+  #lanPanel.on{display:block}
+  #lanPanel .lh{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  #lanPanel .lh b{font-size:14px}
+  #lanPanel .desc{color:var(--ink-dim);font-size:12px;line-height:1.5;margin:6px 0 12px}
+  .switch{position:relative;width:44px;height:25px;flex:0 0 auto;cursor:pointer}
+  .switch input{opacity:0;width:0;height:0}
+  .switch .sl{position:absolute;inset:0;background:var(--hair);border-radius:999px;transition:.2s}
+  .switch .sl::before{content:"";position:absolute;height:19px;width:19px;left:3px;top:3px;
+    background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked + .sl{background:var(--run)}
+  .switch input:checked + .sl::before{transform:translateX(19px)}
+  .lanrow{margin:9px 0}
+  .lanrow .lab{color:var(--ink-faint);font-size:11px;margin-bottom:3px}
+  .lanurl{display:flex;gap:6px;align-items:center}
+  .lanurl code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    background:var(--bg-row);border:1px solid var(--hair);border-radius:7px;padding:7px 9px;
+    font-family:var(--mono);font-size:11.5px;color:var(--ink)}
+  .lanurl button{flex:0 0 auto;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink-dim);
+    border-radius:7px;padding:7px 9px;font-size:11px;cursor:pointer}
+  .lanurl button:hover{color:var(--ink)}
+  #lanPanel .warn{color:var(--needs);font-size:11px;line-height:1.5;margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:9px}
+  #lanPanel .err{color:var(--needs);font-size:12px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -688,6 +716,23 @@
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
       <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
+      <div class="lanwrap">
+        <button class="iconbtn" id="lanBtn" title="手机访问:在同一 wifi 用手机看『谁在等我』">📱</button>
+        <div id="lanPanel">
+          <div class="lh"><b>📱 手机访问</b>
+            <label class="switch"><input type="checkbox" id="lanToggle"><span class="sl"></span></label>
+          </div>
+          <div class="desc" id="lanDesc">同一 wifi 下,用手机扫一眼『谁在等你』。打开后会绑当前网卡(强制 token),桌面不受影响。</div>
+          <div id="lanUrls" style="display:none">
+            <div class="lanrow"><div class="lab">永久书签(推荐,换 wifi 不变)</div>
+              <div class="lanurl"><code id="lanMdns"></code><button data-copy="lanMdns">复制</button></div></div>
+            <div class="lanrow"><div class="lab">IP 地址(.local 不通时用)</div>
+              <div class="lanurl"><code id="lanIp"></code><button data-copy="lanIp">复制</button></div></div>
+          </div>
+          <div class="err" id="lanErr" style="display:none"></div>
+          <div class="warn">仅局域网直连,绝不内网穿透。带 token 的链接别外发。</div>
+        </div>
+      </div>
       <div class="viewtog" id="viewtog"><button data-v="project" title="按项目 · 快捷键 1">按项目</button><button data-v="attention" title="按注意力 · 快捷键 2">按注意力</button><button data-v="archive" title="归档 · 快捷键 3">归档</button></div>
       <span class="clock" id="clock"></span>
       
@@ -2205,6 +2250,39 @@
   (function(){const b=document.getElementById('themetog');if(b)b.addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='light'?'dark':'light'));
     let it='dark';try{it=localStorage.getItem('cockpit-theme')||'dark'}catch(e){}
     if(location.hash.indexOf('light')>=0)it='light'; setTheme(it);})();
+  // DD-040 手机访问开关 + URL
+  (function(){
+    const btn=document.getElementById('lanBtn'), panel=document.getElementById('lanPanel');
+    const tog=document.getElementById('lanToggle'), urls=document.getElementById('lanUrls');
+    const mdns=document.getElementById('lanMdns'), ipc=document.getElementById('lanIp');
+    const desc=document.getElementById('lanDesc'), err=document.getElementById('lanErr');
+    if(!btn)return;
+    function paint(s){
+      const on=!!s.enabled; tog.checked=on; btn.classList.toggle('on',on);
+      urls.style.display=on?'block':'none';
+      desc.style.display=on?'none':'block';
+      err.style.display=s.error?'block':'none'; if(s.error)err.textContent=s.error;
+      if(on){ mdns.textContent=s.mdns_url||''; ipc.textContent=s.url||'';
+        tog.parentElement.title=s.pinned?'已固定网卡':'自动跟随 wifi'; }
+    }
+    async function load(){ try{paint(await fetch(ORIGIN+'/api/lan').then(r=>r.json()));}catch(e){} }
+    async function set(on){
+      tog.disabled=true;
+      try{ paint(await fetch(ORIGIN+'/api/lan',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({enable:on})}).then(r=>r.json())); }
+      catch(e){ err.style.display='block'; err.textContent='操作失败:'+e; }
+      tog.disabled=false;
+    }
+    btn.addEventListener('click',e=>{ e.stopPropagation();
+      const show=!panel.classList.contains('on'); panel.classList.toggle('on',show); if(show)load(); });
+    panel.addEventListener('click',e=>e.stopPropagation());
+    document.addEventListener('click',()=>panel.classList.remove('on'));
+    tog.addEventListener('change',()=>set(tog.checked));
+    panel.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
+      const txt=document.getElementById(b.dataset.copy).textContent;
+      navigator.clipboard.writeText(txt).then(()=>{const o=b.textContent;b.textContent='已复制';setTimeout(()=>b.textContent=o,1200);});
+    }));
+  })();
   loadData(); setInterval(loadData, 3000); startLive();
   // ⟳ manual refresh — kicks the AI pipeline (summarize dirty sessions + classify);
   // spins until the data actually changes (or a 2min fallback).
