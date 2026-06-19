@@ -740,7 +740,7 @@
   </div>
   <div id="syncbar"></div>
   <div class="minimap" id="minimap"></div>
-  <div class="board" id="board"></div>
+  <div class="board" id="board"><div class="empty-state"><div class="es-spin"></div><div class="es-t">正在加载卡片…</div><div class="es-b">首次加载可能要几秒</div></div></div>
   <div class="disc" id="disc"></div>
   <div class="toast" id="toast"></div>
 
@@ -778,6 +778,7 @@
   const OPEN = new Set();   // expanded initiative ids — preserved across re-renders
   const PCOLLAPSE = {};      // ws -> 'o'|'c' : manual project collapse override
   let lastSig = null;        // skip re-render when nothing actually changed
+  let LOADED = false;        // DD-040: has the first /api/data resolved? (loading vs empty)
   let MINDMAP = {workspaces:[]};
   let ARCHIVED = [];          // [{ws_name, init, archived_at}] — filed-away cards
   let LIVE = {};
@@ -1011,7 +1012,7 @@
     CFG=(d&&d.config)||{};
     LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
-    buildRows(); refreshUI(); applySyncBar(); setConn(true);
+    LOADED=true; buildRows(); refreshUI(); applySyncBar(); setConn(true);
   }catch(e){ setConn(false); } }
   let _es=null;
   function startLive(){
@@ -1053,6 +1054,7 @@
     tl_progress:'Progress', no_progress:'(no progress summary yet)', fresh_tag:'● Live · this round',
     es_noclaude_t:'⚠ claude CLI not found',
     es_noclaude_b:'Background analysis can’t run. Make sure Claude Code is installed, <code>claude</code> is on PATH and logged in (try <code>claude -p hi</code>), then refresh.',
+    es_loading:'Loading cards…', es_loading_b:'First load can take a few seconds',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
     es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions',
     es_cost_api:'~$0.3–0.5 of API usage', es_cost_sub:'Runs on your Claude plan’s Haiku quota — no extra bill',
@@ -1495,6 +1497,10 @@
       .catch(()=>toast(t('to_extend_fail','启动失败')));
   }
   function emptyStateHTML(){
+    // DD-040: until the FIRST /api/data resolves we don't yet know whether
+    // there are cards — show a loading spinner, NOT "还没有卡片" (which made an
+    // in-flight load look like an empty board). /api/data can take a few seconds.
+    if(!LOADED) return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${t('es_loading','正在加载卡片…')}</div><div class="es-b">${t('es_loading_b','首次加载可能要几秒')}</div></div>`;
     if(!CLAUDE_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noclaude_t','⚠ 未找到 claude CLI')}</div><div class="es-b">${t('es_noclaude_b','后台分析无法进行。确认已安装 Claude Code、<code>claude</code> 在 PATH 且已登录(试 <code>claude -p hi</code>),然后刷新。')}</div></div>`;
     const st=SYNC.state||'';
     if(st==='running'){
