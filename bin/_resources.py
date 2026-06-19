@@ -63,6 +63,12 @@ def reconstruct_url(art_type, ref_id, remote):
     ref = str(ref_id or "").strip()
     if t not in _CODEREVIEW_TYPES or not ref.isdigit():
         return ""
+    # 可疑小号不反向重构:真实全局 codereview/CR 号是大数(实测均 8 位)。仓库内
+    # MR iid(如 `!289`)是小号,拼成 `/codereview/289` 必 404、且常与真 CR 重复
+    # (用户实测)。只信任 transcript 直接出现的完整 URL(harvest);小号宁可无链接,
+    # 不瞎拼。阈值 7 位(≥100万)——真号远超,小 iid 远低。
+    if len(ref) < 7:
+        return ""
     base = web_base_from_remote(remote)
     return f"{base}/codereview/{ref}" if base else ""
 

@@ -61,10 +61,13 @@ TASK_TERMINAL = ("done", "cancelled")
 # Hot/cold threshold (configurable via env). A cold session that never had a
 # card never becomes one (the DD-033 eligibility gate).
 HOT_HOURS = int(os.environ.get("CLAUDE_WORKTREE_HOT_HOURS", "48"))
-# Minimum user_turns for a session to mint a NEW card. Single-turn sessions
-# are usually automation noise. User-created cards and sessions already
-# carded in PRIOR are exempt. Set to 1 to disable filtering.
-MIN_TURNS = int(os.environ.get("CLAUDE_WORKTREE_MIN_TURNS", "2"))
+# Minimum user_turns for a session to mint a NEW card. Default 1 = card any
+# real session from its first turn (daily use: a session you just started
+# should show on the board immediately). The first-run / look-further sync
+# raises this (to 2) via env so it skips trivial one-off OLD sessions when
+# bulk-minting history. User-created cards and sessions already carded in PRIOR
+# are exempt regardless.
+MIN_TURNS = int(os.environ.get("CLAUDE_WORKTREE_MIN_TURNS", "1"))
 
 
 # ---------- helpers ---------------------------------------------------------

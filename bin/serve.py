@@ -30,7 +30,7 @@ import shutil
 import shlex
 import signal
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 import threading
@@ -544,7 +544,17 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
                 else "wl-copy" if shutil.which("wl-copy")
                 else "xclip -selection clipboard" if shutil.which("xclip")
                 else "")
-        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10"]
+        # history-limit 50000: the default 2000 lets long Claude-TUI redraws push
+        #   real history out the top of scrollback. window-size largest: with
+        #   several clients (refresh leaves stale ones) tmux otherwise tracks the
+        #   *latest* client's COLUMN count, and every column change reflows the
+        #   scrollback — re-wrapping a wide table's continuation rows so one row
+        #   merges into its neighbor and visually VANISHES. `largest` locks the
+        #   window to the widest client so width stops oscillating on attach churn.
+        #   (We can't pin width outright — Claude is a full-screen TUI whose live
+        #   frame must match the client width, so width has to follow the browser.)
+        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
+                 "set -g history-limit 50000", "set -g window-size largest"]
         if clip:
             for tbl in ("copy-mode", "copy-mode-vi"):
                 lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -711,6 +721,7 @@ MERGE_JOBS_JSON = CACHE_DIR / "merge-jobs.json"
 # hottest change surface — kept out of serve.py so parallel sub-cards stop
 # colliding here). The mixin reads serve's globals through install().
 import _subcard_api
+import _chat  # the global '闲聊' resident session (never carded) — see _chat.py
 
 
 class _LiveGlobals:
@@ -785,6 +796,16 @@ def _attach_resource_urls(mindmap: dict) -> int:
             cwd = _resume_cwd_for(sids[0])
             n += _resources.resolve_urls(arts, _jsonl_text_cached(sids[0]),
                                          _remote_for_cwd(cwd))
+            # 丢掉解析后仍无真 URL 的 codereview 条目(mr/cr/pr 有 ref 却拼不出链接
+            # = 可疑小号,既点进去 404 又常与真 CR 重复)。harvest 到完整 URL 或大号
+            # 重构成功的都保留;只清这种拼不出的噪声。render-time,不动 summary。
+            kept = [a for a in arts if not (
+                isinstance(a, dict)
+                and (a.get("type") or "").lower() in ("mr", "cr", "pr")
+                and a.get("ref_id")
+                and not str(a.get("url") or "").startswith("http"))]
+            if len(kept) != len(arts):
+                init["artifacts"] = kept
     return n
 
 
@@ -1810,17 +1831,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             key = f"{y}-W{wk:02d}"
             weeks.setdefault(key, []).append(it)
         cur_y, cur_wk, _ = datetime.now(timezone.utc).isocalendar()
+        try:
+            _en = (json.load(open(CACHE_DIR / "config.json")).get("lang") or "").lower()[:2] == "en"
+        except Exception:
+            _en = False
         out = []
         for key in sorted(weeks, reverse=True):
             its = sorted(weeks[key], key=lambda x: x.get("when") or "", reverse=True)
             try:
                 y, w = int(key[:4]), int(key[6:])
                 delta = (cur_y - y) * 52 + (cur_wk - w)
-                label = {0: "本周", 1: "上周"}.get(delta, f"{delta} 周前" if delta > 1 else key)
+                if _en:
+                    label = {0: "This week", 1: "Last week"}.get(delta, f"{delta} weeks ago" if delta > 1 else key)
+                else:
+                    label = {0: "本周", 1: "上周"}.get(delta, f"{delta} 周前" if delta > 1 else key)
             except Exception:
                 label = key
             names = [it["name"] for it in its if it.get("name")]
-            tally = f"完成/归档 {len(its)} 项:" + "、".join(names[:4]) + ("…" if len(names) > 4 else "")
+            tally = ((f"Finished/archived {len(its)}: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else "")) if _en
+                     else (f"完成/归档 {len(its)} 项:" + "、".join(names[:4]) + ("…" if len(names) > 4 else "")))
             rep = DERIVED_DIR / "reports" / f"{key}.md"
             lead, highlights, has_report = None, [], False
             if rep.exists():
@@ -1869,6 +1898,71 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
     def _handle_live(self):
         return self._reply(200, {"live": live_snapshot()})
+
+    def _handle_sent_files(self):
+        """DD-040: files a session handed the user via SendUserFile (extract.py
+        stamps them into the session summary). The terminal can't render images,
+        so the cockpit shows them. Read straight from cache/sessions/<sid>.json —
+        no need to thread through the classify pipeline.
+
+        No retention by design: these are the user's own temp files. The original
+        path IS the source of truth — entries whose files no longer exist are
+        dropped here, so the filmstrip naturally shrinks as /tmp gets cleaned
+        (no accumulation, no broken thumbnails)."""
+        from urllib.parse import parse_qs as _pqs
+        qs = _pqs(urlparse(self.path).query)
+        sid = (qs.get("sid") or [""])[0]
+        if not sid or "/" in sid or ".." in sid:
+            return self._reply(400, {"error": "bad sid"})
+        meta = CACHE_DIR / "sessions" / f"{sid}.json"
+        try:
+            sent = json.loads(meta.read_text()).get("sent_files") or []
+        except Exception:
+            sent = []
+        live = []
+        for e in sent:
+            paths = [p for p in (e.get("paths") or [])
+                     if isinstance(p, str) and os.path.exists(p)]
+            if paths:
+                live.append({**e, "paths": paths})
+        return self._reply(200, {"sent_files": live})
+
+    def _artifact_allowlist(self) -> set:
+        """Every file path the agent explicitly handed the user via SendUserFile,
+        across all cached sessions, resolved to realpath. /api/artifact serves a
+        file ONLY if it is in here — so the endpoint can never read an arbitrary
+        path off disk, only artifacts a session actually produced."""
+        allow = set()
+        sess_dir = CACHE_DIR / "sessions"
+        try:
+            files = list(sess_dir.glob("*.json"))
+        except Exception:
+            return allow
+        for jf in files:
+            try:
+                for entry in (json.loads(jf.read_text()).get("sent_files") or []):
+                    for p in (entry.get("paths") or []):
+                        if isinstance(p, str) and p.strip():
+                            allow.add(os.path.realpath(p))
+            except Exception:
+                continue
+        return allow
+
+    def _handle_artifact(self):
+        """DD-040: serve a SendUserFile artifact (image/report) for the cockpit.
+        Allowlisted to paths a session actually sent — not a general file proxy."""
+        from urllib.parse import parse_qs as _pqs
+        qs = _pqs(urlparse(self.path).query)
+        p = (qs.get("p") or [""])[0]
+        if not p:
+            return self._reply(400, {"error": "missing p"})
+        real = os.path.realpath(p)
+        if real not in self._artifact_allowlist():
+            return self._reply(403, {"error": "not an allowlisted artifact"})
+        if not os.path.isfile(real):
+            return self._reply(404, {"error": "artifact gone", "path": p})
+        return self._serve_file(Path(real))
+
     def _handle_data(self):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
@@ -1876,6 +1970,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
+        # No mock/sample cards. An empty board shows an honest onboarding state
+        # (first-sync progress, or "no recent sessions" with real next steps),
+        # driven by data["sync"] below — never fake data.
+        data["demo"] = False
         # (DD-033: the DD-016 render-time dedup safety net was removed — the
         # mechanical assembler builds exactly one card per session, so
         # same-session duplicates are structurally impossible.)
@@ -2022,6 +2120,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/live": "_handle_live",
         "/api/events": "_handle_sse",
         "/api/transcript": "_handle_transcript",
+        "/api/sent-files": "_handle_sent_files",
+        "/api/artifact": "_handle_artifact",
         "/api/archive-weeks": "_handle_archive_weeks",
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
@@ -2073,6 +2173,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     _POST_ROUTES = {
         "/api/save": "_handle_save",
         "/api/refresh": "_handle_refresh",
+        "/api/extend-window": "_handle_extend",
         "/api/lifecycle": "_handle_lifecycle",
         "/api/consolidate-tasks": "_handle_consolidate",
         "/api/update": "_handle_update",
@@ -2084,6 +2185,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
         "/api/terminal": "_handle_terminal",
+        "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
         "/api/send": "_handle_send",
@@ -2304,27 +2406,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             run_cmd(["pkill", "-f", "stray-" + sid[:8]])
             _TERMINALS.pop(sid, None)
             _save_terminals()
-        # Single-driver gate (DD-018): never `claude --resume <sid>` a session
-        # that already has a live process elsewhere. Two resumes fork the
-        # session jsonl (uuid/parentUuid chain): the two agents diverge, can't
-        # see each other, race the same repo, and the next resume orphans one
-        # branch. So gate on live status:
-        #   running              -> hard refuse (it's actively working).
-        #   idle/done_unread/... -> a process may still be parked in a pane;
-        #                           require explicit ?force after a UI confirm.
-        #   ended / no record    -> safe: this resume is the sole driver.
-        lst = (live_snapshot().get(sid) or {}).get("status")
-        if lst in ("running", "idle", "done_unread", "needs_you") and not body.get("force"):
-            # WARN, don't block: the session looks live elsewhere (e.g. open in
-            # ghostty). Opening it here resumes a SECOND copy, and two
-            # `claude --resume` writing one jsonl can conflict. But it's the
-            # user's call — confirm and proceed.
-            run = lst == "running"
-            return self._reply(409, {"error": "maybe_live", "state": lst,
-                "need_force": True,
-                "hint": ("这条会话正在另一个终端里运行(比如 ghostty)。" if run
-                         else "这条会话可能还在某个终端里开着。")
-                        + "在驾驶舱打开会 resume 一个独立副本,两边同时写同一条会话历史可能冲突。确认仍要打开吗?"})
+        # Single-driver caveat (DD-018): resuming a session that's ALSO live in
+        # another terminal forks its jsonl — the two copies diverge and can
+        # conflict. We no longer gate every open on this: it fired on nearly
+        # every card (most are idle/done/needs_you) and got in the way. Instead
+        # the cockpit shows a one-time hint to new users — "don't drive the same
+        # session in two places at once" — and the open proceeds unconditionally.
         # Use the session's project cwd (from its jsonl), NOT the latest cwd in
         # session_locations — otherwise `claude --resume` fails "No conversation
         # found" when the user cd'd into a subdir during the session.
@@ -2373,6 +2460,70 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "mode": mode})
+
+    def _handle_chat(self, body: dict):
+        """The global '闲聊' resident session (see _chat.py). FIRST open prebakes a
+        session id (`claude --session-id`, mirroring _handle_new_session — no
+        capture race), writes cache/chat.json, and starts a FRESH claude in $HOME
+        (a global scratch drawer, NOT bound to any repo). LATER opens RESUME the
+        SAME sid, so its context accumulates forever and survives a serve restart.
+
+        It's an ordinary session — the webterminal resume is its SOLE driver, so
+        the single-driver invariant (DD-018) holds. The non-card contract is
+        enforced downstream (assemble tombstone + summarize skip), not here."""
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
+        cwd = os.path.expanduser("~")          # global drawer — not tied to stray/any repo
+        marker = _chat.read_marker(CACHE_DIR)
+        sid = (marker or {}).get("sid") if marker else None
+        fresh = not sid
+        if fresh:
+            import uuid as _uuid
+            sid = str(_uuid.uuid4())
+            _chat.write_marker(CACHE_DIR, sid, datetime.now(timezone.utc).isoformat())
+        else:
+            # Reuse a live ttyd across page refresh / serve restart, exactly like
+            # _handle_terminal — but only if its holder type still matches.
+            ex = _TERMINALS.get(sid)
+            if ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder():
+                return self._reply(200, {"url": f"http://127.0.0.1:{ex['port']}/",
+                                         "sid": sid, "reused": True})
+            if ex:  # stale/mismatched — tear down before respawning
+                try:
+                    os.kill(int(ex["pid"]), signal.SIGTERM)
+                except Exception:
+                    pass
+                run_cmd(["pkill", "-f", "stray-" + sid[:8]])
+                _TERMINALS.pop(sid, None)
+                _save_terminals()
+        if fresh:
+            inner = ("cd " + shlex.quote(cwd) + " && claude --session-id "
+                     + shlex.quote(sid) + " --dangerously-skip-permissions")
+        else:
+            inner = ("cd " + shlex.quote(cwd) + " && claude --dangerously-skip-permissions"
+                     " --resume " + shlex.quote(sid))
+        inner, holder_name = _wrap_in_holder(sid, inner)
+        import socket
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                "-t", "titleFixed=chat", "-t", "rendererType=dom",
+                "-t", "rightClickSelectsWord=true"]
+        idx = _ttyd_patched_index()
+        if idx:
+            args += ["-I", idx]
+        args += ["bash", "-lc", inner]
+        try:
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env=child_env, start_new_session=True)
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+        _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                           "name": "stray-" + sid[:8]}
+        _save_terminals()
+        time.sleep(0.4)  # let ttyd bind before the browser connects
+        return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "sid": sid, "fresh": fresh})
 
     def _handle_new_session(self, body: dict):
         """Start a FRESH claude session in a chosen directory, in an embedded
@@ -2853,6 +3004,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
+    def _handle_extend(self, body: dict):
+        """Empty-state 'look back further': summarize a wider but still bounded
+        window so a user whose recent work predates the first-sync window can
+        still get cards — the bounded replacement for the old unbounded
+        `--backfill`. Reuses the first-sync machinery (progress + cost hint)."""
+        try:
+            days = int(body.get("days") or 30)
+        except (TypeError, ValueError):
+            days = 30
+        days = max(1, min(days, 90))
+        if not _start_window_sync(days * 24):
+            return self._reply(503, {"error": "could not start sync"})
+        return self._reply(202, {"ok": True, "days": days})
+
     def _handle_consolidate(self, body: dict):
         """One-shot AI dedup for a single initiative's pending tasks
         (DD-012 tail).
@@ -3007,12 +3172,21 @@ def _dashboard_empty() -> bool:
         return True
 
 
-def _write_sync_status(state: str, reason: str = "", log_tail: str = "") -> None:
+def _ui_en() -> bool:
+    """True when the UI language is English (config.lang). Used to localize the
+    few server-generated strings the cockpit shows (sync status, archive labels)."""
     try:
-        SYNC_STATUS_JSON.write_text(json.dumps(
-            {"state": state, "reason": reason, "log_tail": log_tail,
-             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
-            ensure_ascii=False))
+        return (json.load(open(CACHE_DIR / "config.json")).get("lang") or "").lower()[:2] == "en"
+    except Exception:
+        return False
+
+
+def _write_sync_status(state: str, reason: str = "", log_tail: str = "", **extra) -> None:
+    try:
+        d = {"state": state, "reason": reason, "log_tail": log_tail,
+             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        d.update({k: v for k, v in extra.items() if v is not None})
+        SYNC_STATUS_JSON.write_text(json.dumps(d, ensure_ascii=False))
     except Exception:
         pass
 
@@ -3024,42 +3198,177 @@ def _read_sync_status() -> dict:
         return {}
 
 
-def _maybe_kick_first_sync() -> bool:
-    """Trigger a background pipeline run iff the cache is empty.
+FIRST_SYNC_HOURS = int(os.environ.get("STRAY_FIRST_SYNC_HOURS") or 240)  # 10 days
+FIRST_SYNC_MAX = int(os.environ.get("STRAY_FIRST_SYNC_MAX") or 20)       # newest-N cap
+FIRST_SYNC_MIN_TURNS = int(os.environ.get("STRAY_FIRST_SYNC_MIN_TURNS") or 2)  # skip trivial OLD sessions
 
-    First-time users install + `stray --serve` and would otherwise see
-    a blank dashboard until their next Claude Code session ends (when
-    the Stop hook fires the pipeline). This kicks the pipeline once on
-    behalf of the user when there's nothing to show — costs roughly the
-    same as one `stray --refresh` and disappears after first run.
 
-    Returns True if a sync was started, False otherwise. The dashboard
-    polls /api/data every 8 s and will pick up cards as classify
-    produces them; no need for serve.py to block.
-    """
+def _auth_mode() -> str:
+    """Best-effort guess at how `claude` bills, to tailor the cost hint:
+    'api' (ANTHROPIC_API_KEY set → token/$ billing), 'subscription' (OAuth
+    login → Pro/Max quota), or 'unknown'. Heuristic, not authoritative."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "api"
+    try:
+        if json.load(open(Path.home() / ".claude.json")).get("oauthAccount"):
+            return "subscription"
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _session_title(d: dict, sid: str) -> str:
+    # Prefer the AI summary (reads like "what this session is about") over the
+    # raw first user prompt (often a shell command or slash-command wrapper).
+    t = str(d.get("last_assistant_summary") or "")
+    if not t:
+        prompts = d.get("recent_user_prompts") or []
+        t = str((prompts[0] if prompts else "") or "")
+    t = re.sub(r"<[^>]+>", " ", t)               # strip any xml-ish tags
+    t = " ".join(t.split())
+    return t[:80] or sid[:8]
+
+
+def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX) -> list:
+    """Sessions first-sync WOULD summarize: extracted but not yet summarized
+    (or stale), non-automation, ≥1 user message, last active within the
+    window. Returns [{sid, title}] newest-first, capped to `cap`. Needs
+    extract.py to have populated cache/sessions/ first."""
+    out = []
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    for p in (CACHE_DIR / "sessions").glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        if d.get("is_automation") or (d.get("user_message_count", 0) or 0) < 1:
+            continue
+        sm = CACHE_DIR / "summaries" / f"{p.stem}.md"
+        if sm.exists() and p.stat().st_mtime <= sm.stat().st_mtime:
+            continue  # already summarized and not stale
+        la = d.get("last_activity_at") or ""
+        try:
+            if datetime.fromisoformat(la.replace("Z", "+00:00")) < cutoff:
+                continue
+        except ValueError:
+            continue
+        out.append({"sid": p.stem, "title": _session_title(d, p.stem), "la": la})
+    out.sort(key=lambda x: x["la"], reverse=True)
+    # newest-first cap — keeps the most recently-active sessions and matches the
+    # MAX_BATCH_REFRESH we hand the pipeline, so total/list == what's summarized.
+    return [{"sid": x["sid"], "title": x["title"]} for x in out[:cap]]
+
+
+def _has_older_dirty(beyond_hours: int) -> bool:
+    """Any never-carded session whose last activity is OLDER than the window —
+    i.e. work the empty-state 'look back further' button could still pull in."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=beyond_hours)
+    for p in (CACHE_DIR / "sessions").glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        if d.get("is_automation") or (d.get("user_message_count", 0) or 0) < 1:
+            continue
+        if (CACHE_DIR / "summaries" / f"{p.stem}.md").exists():
+            continue
+        la = d.get("last_activity_at") or ""
+        try:
+            if datetime.fromisoformat(la.replace("Z", "+00:00")) < cutoff:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _update_progress_from_log(total: int, title_by_sid: dict, mode: str,
+                              window_days: int) -> None:
+    """Parse the pipeline log the runner streams and republish live progress."""
+    try:
+        txt = SYNC_LOG.read_text(errors="replace")
+    except Exception:
+        return
+    hits = re.findall(r"Layer 1 \[(\d+)/(\d+)\]: (\S+)", txt)
+    if not hits:
+        return
+    k, m, sid = hits[-1]
+    _write_sync_status("running", "", total=int(m) or total,
+                       done=max(0, int(k) - 1), current=title_by_sid.get(sid, ""),
+                       mode=mode, window_days=window_days)
+
+
+def _start_window_sync(window_hours: int) -> bool:
+    """Shared first-run / look-further machinery. Extract (free) to learn what
+    we'd summarize; if nothing in the window, write a calm 'empty' state (no
+    spend); otherwise summarize with live progress. The window is bounded, so
+    spend is bounded — no confirm gate. Returns True if a run actually started.
+    The dashboard polls /api/data and shows progress from data["sync"]."""
     if not PIPELINE_RUN.exists():
         return False
-    if not _dashboard_empty():
-        return False
-    # claude availability is a PRECONDITION for the background analysis. If it's
-    # missing we can't sync at all — surface that to the page instead of leaving
-    # a silent blank dashboard.
+    en = _ui_en()
+    mode = _auth_mode()
+    window_days = max(1, window_hours // 24)
+    # claude is a precondition for any summarization — surface its absence
+    # instead of leaving a silent blank board.
     if not shutil.which("claude"):
         _write_sync_status("failed",
-            "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。")
-        print("[serve] first-sync: claude CLI not found", file=sys.stderr)
+            ("claude CLI not found — background analysis can't run. Make sure Claude Code "
+             "is installed, `claude` is on PATH and logged in (try `claude -p hi`)." if en else
+             "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。"),
+            mode=mode)
+        print("[serve] sync: claude CLI not found", file=sys.stderr)
         return False
-    _write_sync_status("running", "正在分析你最近的会话(首次约 1–2 分钟)…")
+    _write_sync_status("running",
+        ("Checking your recent sessions…" if en else "正在检查你最近的会话…"),
+        mode=mode, window_days=window_days)
+    env = os.environ.copy()
+    env["CLAUDE_WORKTREE_HOT_HOURS"] = str(window_hours)
+    # cap to the newest-N substantive sessions (bounded spend + a tighter, less
+    # noisy first board); raise MIN_TURNS so bulk history minting skips trivial
+    # one-off OLD sessions — daily hook-driven classify keeps the default (1).
+    env["CLAUDE_WORKTREE_MAX_BATCH_REFRESH"] = str(FIRST_SYNC_MAX)
+    env["CLAUDE_WORKTREE_MIN_TURNS"] = str(FIRST_SYNC_MIN_TURNS)
 
     def _runner():
+        # Layer 0 (extract) first, so we can enumerate what we'll summarize and
+        # show real titles + a real total. Cheap, no AI.
         try:
-            with open(SYNC_LOG, "w") as log:
-                subprocess.run(
-                    ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"],
-                    env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT)
-        except Exception as e:
-            _write_sync_status("failed", f"后台同步启动失败:{e}")
+            subprocess.run(["python3", str(REPO_ROOT / "bin" / "extract.py")],
+                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        sessions = _dirty_hot_sessions(window_hours)
+        if not sessions:
+            _write_sync_status("empty",
+                (f"No Claude Code sessions in the last {window_days} days — start one and a "
+                 "card appears here." if en else
+                 f"近 {window_days} 天没有 Claude Code 会话 —— 开一个就会出卡。"),
+                has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
             return
+        title_by_sid = {s["sid"]: s["title"] for s in sessions}
+        _write_sync_status("running", "", total=len(sessions), done=0,
+                           sessions=[s["title"] for s in sessions][:60], current="",
+                           mode=mode, window_days=window_days)
+        log = open(SYNC_LOG, "w")
+        try:
+            p = subprocess.Popen(
+                ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"],
+                env=env, stdout=log, stderr=subprocess.STDOUT)
+            while True:
+                try:
+                    rc = p.wait(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    _update_progress_from_log(len(sessions), title_by_sid, mode, window_days)
+        except Exception as e:
+            _write_sync_status("failed",
+                (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"), mode=mode)
+            return
+        finally:
+            try:
+                log.close()
+            except Exception:
+                pass
         if not _dashboard_empty():
             _write_sync_status("ok")
             return
@@ -3068,20 +3377,38 @@ def _maybe_kick_first_sync() -> bool:
             tail = "\n".join(SYNC_LOG.read_text(errors="replace").splitlines()[-12:])
         except Exception:
             pass
-        # Ran but produced nothing → almost always claude not logged in / AI call
-        # failing, or simply no sessions in the last 48h.
-        _write_sync_status("failed",
-            "后台同步跑完但没产出卡片 —— 多半是 `claude` 未登录或 AI 调用失败(试 `claude -p hi`),也可能近 48h 内没有会话(全量历史跑 `stray --backfill`)。",
-            tail)
+        if rc != 0:
+            _write_sync_status("failed",
+                ("Background sync hit an error — check the log below, and that `claude` is "
+                 "logged in (try `claude -p hi`)." if en else
+                 "后台同步出错 —— 看下方日志,并确认 `claude` 已登录(试 `claude -p hi`)。"),
+                tail, mode=mode)
+            return
+        _write_sync_status("empty",
+            (f"No cards came out of the last {window_days} days." if en else
+             f"近 {window_days} 天没有产出卡片。"),
+            has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
 
     try:
         threading.Thread(target=_runner, daemon=True).start()
-        print("[serve] cache is empty — kicked first-time sync in background")
+        print(f"[serve] kicked a {window_days}d window sync in background")
         return True
     except Exception as e:
-        _write_sync_status("failed", f"后台同步启动失败:{e}")
-        print(f"[serve] first-sync kick failed: {e}", file=sys.stderr)
+        _write_sync_status("failed",
+            (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"), mode=mode)
+        print(f"[serve] sync kick failed: {e}", file=sys.stderr)
         return False
+
+
+def _maybe_kick_first_sync() -> bool:
+    """First-run bootstrap: if the cache is empty, summarize the last
+    FIRST_SYNC_HOURS (default 10 days) so the user sees their real recent
+    work within a minute or two instead of a blank board. No-op once any
+    card exists. Daily behavior is unchanged (the per-session Stop hook
+    still drives a 48h window)."""
+    if not _dashboard_empty():
+        return False
+    return _start_window_sync(FIRST_SYNC_HOURS)
 
 
 def _check_updates_interactive() -> None:

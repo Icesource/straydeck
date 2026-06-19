@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 HOME = Path.home()
-PROJECTS_DIR = HOME / ".claude" / "projects"
+# STRAY_PROJECTS_DIR overrides the source dir (test isolation; matches serve.py).
+PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "cache"
 SESSIONS_DIR = CACHE_DIR / "sessions"
@@ -45,6 +46,10 @@ class SessionSummary:
     edited_files: list[str] = field(default_factory=list)  # unique Write/Edit targets
     task_events: list[str] = field(default_factory=list)  # "created: …" / "completed: …"
     is_automation: bool = False  # set true for self-referential classify/agent runs
+    # Files the agent handed the user via SendUserFile. The terminal CLI can't render
+    # images inline, so the cockpit surfaces them instead. Each: {paths, caption,
+    # status, at}. Paths feed the allowlist for serve.py's /api/artifact endpoint.
+    sent_files: list[dict] = field(default_factory=list)
 
 
 def load_state() -> dict[str, dict[str, Any]]:
@@ -95,6 +100,7 @@ def extract_text_from_message(msg: Any) -> str:
 RECENT_PROMPT_LIMIT = 5
 EDITED_FILES_LIMIT = 20
 TASK_EVENTS_LIMIT = 20
+SENT_FILES_LIMIT = 30
 PROMPT_TRIM = 400
 # last_assistant_summary previously captured only the first paragraph,
 # which often missed the actual content (when the assistant opened with
@@ -204,6 +210,19 @@ def apply_record(summary: SessionSummary, rec: dict[str, Any]) -> None:
                         tid = inp.get("taskId")
                         if status and tid:
                             summary.task_events.append(f"{status}: #{tid}")
+                    # SendUserFile: a file the agent handed the user (screenshot, report,
+                    # diagram). Surfaced by the cockpit since the terminal can't show it.
+                    elif name == "SendUserFile":
+                        paths = [p for p in (inp.get("files") or []) if isinstance(p, str) and p.strip()]
+                        if paths:
+                            summary.sent_files.append({
+                                "paths": paths,
+                                "caption": (inp.get("caption") or "").strip()[:280],
+                                "status": (inp.get("status") or "normal").strip(),
+                                "at": ts,
+                            })
+                            if len(summary.sent_files) > SENT_FILES_LIMIT:
+                                summary.sent_files = summary.sent_files[-SENT_FILES_LIMIT:]
                     if len(summary.task_events) > TASK_EVENTS_LIMIT:
                         summary.task_events = summary.task_events[-TASK_EVENTS_LIMIT:]
                 elif btype == "text":

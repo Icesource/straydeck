@@ -9,6 +9,8 @@ def iso(delta_h=0):
 SID = {
     "applepay":  "a1b2c3d4-1111-2222-3333-444455556666",
     "applepay2": "a1b2c3d4-1111-2222-3333-444455556677",
+    "ap_sub1":   "a1b2c3d4-1111-2222-3333-4444555566aa",  # sub-card of applepay
+    "ap_sub2":   "a1b2c3d4-1111-2222-3333-4444555566bb",  # sub-card of applepay
     "a11y":      "b2c3d4e5-2222-3333-4444-555566667777",
     "fees":      "c3d4e5f6-3333-4444-5555-666677778888",
     "fees2":     "c3d4e5f6-3333-4444-5555-666677778899",
@@ -33,6 +35,9 @@ mm = {
           "id": "checkout-applepay-integration",
           "name": "Apple Pay integration on web checkout",
           "status": "active",
+          # awaiting_user → lands the card in the "Waiting on you" band (the hero's
+          # whole point: a session that ended on a decision only YOU can make).
+          "awaiting_user": "Ship Apple Pay behind a feature flag for the first rollout?",
           "summary": "Wire Apple Pay into the web checkout flow so iOS Safari users skip the card form and pay with Face ID.",
           "progress": "Merchant cert issued, backend /payment/applepay/session endpoint live. Frontend PaymentRequest integration in progress; iOS 17 + sandbox transaction succeeded. Waiting on Stripe staging unblock before running end-to-end.",
           "last_activity_at": iso(2),
@@ -88,6 +93,32 @@ mm = {
             {"id": "impl", "title": "Build the new component + old-component fallback", "status": "pending"},
           ],
           "blockers": ["Waiting on Sarah (design) for high-contrast error visuals — expected this weekend"],
+        },
+        # Two sub-cards under the Apple Pay card (parent_session_id → applepay).
+        # They nest beneath it, each with its own worktree + merge-back. One is
+        # still running, so the parent shows the ⑃ sub-card badge.
+        {
+          "id": "applepay-e2e-harness",
+          "name": "Sub: Playwright E2E harness for Apple Pay",
+          "status": "active",
+          "parent_session_id": SID["applepay"],
+          "summary": "Stand up a Playwright suite that drives the full Apple Pay sheet on staging.",
+          "progress": "Harness scaffolded; mock merchant session wired. Writing the happy-path spec now.",
+          "last_activity_at": iso(0),
+          "sessions": [SID["ap_sub1"]],
+          "linked_cwds": [],
+        },
+        {
+          "id": "applepay-error-copy",
+          "name": "Sub: error-state copy for declined cards",
+          "status": "active",
+          "parent_session_id": SID["applepay"],
+          "awaiting_user": "Approve the declined-card wording before I wire it in?",
+          "summary": "Write and wire the user-facing copy for the declined / cancelled Apple Pay states.",
+          "progress": "Draft copy ready for the 3 decline reasons; needs your sign-off.",
+          "last_activity_at": iso(3),
+          "sessions": [SID["ap_sub2"]],
+          "linked_cwds": [],
         },
       ],
     },
@@ -160,6 +191,7 @@ mm = {
           "id": "anomaly-alert-dedup",
           "name": "De-duplicate anomaly alerts",
           "status": "active",
+          "awaiting_user": "Reviewer signed off — OK to enable the 60s dedup window in prod?",
           "summary": "When a transaction trips multiple rules simultaneously, send one consolidated alert to oncall instead of five separate pages.",
           "progress": "Aggregation window implemented (60s window, dedupe by (txn_id, merchant_id)). Integration tests pass. MR open, waiting on review.",
           "last_activity_at": iso(8),
@@ -370,10 +402,23 @@ reports_dir.mkdir(parents=True, exist_ok=True)
     "new_artifacts_this_week": [],
 }, indent=2, ensure_ascii=False))
 
+# one live "AI running" card — a fresh live record survives the staleness
+# checks in serve.live_snapshot(), so the fee-calc session shows as running.
+live_dir = cache / "live"
+live_dir.mkdir(parents=True, exist_ok=True)
+for sid, reason in [
+    (SID["fees"], "shadow-reconciliation run in progress"),
+    (SID["ap_sub1"], "writing the happy-path E2E spec"),  # sub-card running → parent shows ⑃
+]:
+    (live_dir / f"{sid}.json").write_text(json.dumps({
+        "session_id": sid, "status": "running",
+        "status_since": iso(0), "reason": reason,
+    }, indent=2, ensure_ascii=False))
+
 # flip UI lang to en
 config_p = cache / "config.json"
 cfg = json.loads(config_p.read_text())
 cfg["lang"] = "en"
 config_p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
 
-print("EN mock data written + config.lang=en")
+print("EN mock data written + config.lang=en (2 waiting-on-you, 1 AI-running)")

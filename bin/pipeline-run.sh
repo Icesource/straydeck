@@ -3,7 +3,8 @@
 #   - bin/refresh-bg.sh on every Stop / SessionStart hook
 #   - bin/stray --refresh (with FORCE_CLASSIFY=1 to bypass dirty
 #     gating on Layer 2)
-#   - bin/stray --backfill (delegates to backfill mode here)
+#   - serve.py first-run / "look further" sync (with CLAUDE_WORKTREE_HOT_HOURS
+#     widened to the chosen window, e.g. 10 or 30 days)
 #
 # Flow:
 #   Layer 0: extract.py reads any new jsonl bytes into cache/sessions/
@@ -20,14 +21,11 @@
 #   --sid <session_id>      Restrict Layer 1 to just this session
 #                           (canonical hook-driven path)
 #   --all-dirty             Sweep dirty sessions whose last_activity_at
-#                           is within HOT_HOURS (default 48h). Cold
-#                           dirty sessions are intentionally left as-is;
-#                           they'll refresh lazily when the user next
-#                           talks in them. See the Python heredoc below
-#                           for the design rationale.
-#   --backfill              Force re-summarize EVERY session (hot OR
-#                           cold). One-shot opt-in, e.g. first install
-#                           on a long-running CC user. Expensive.
+#                           is within HOT_HOURS (default 48h; widened via
+#                           CLAUDE_WORKTREE_HOT_HOURS for first-run/look-
+#                           further). Cold dirty sessions are left as-is;
+#                           they refresh lazily on the next Stop hook. See
+#                           the Python heredoc below for the rationale.
 #   --force-classify        Always trigger Layer 2 at the end, even if
 #                           Layer 1 wrote nothing new (used by the UI
 #                           "🔄 refresh" button).
@@ -46,13 +44,11 @@ SUMMARIES_DIR="$CACHE_DIR/summaries"
 # Args
 SID=""
 ALL_DIRTY=0
-BACKFILL=0
 FORCE_CLASSIFY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --sid) SID="$2"; shift 2 ;;
     --all-dirty) ALL_DIRTY=1; shift ;;
-    --backfill) BACKFILL=1; ALL_DIRTY=1; shift ;;
     --force-classify) FORCE_CLASSIFY=1; shift ;;
     *) echo "[pipeline] unknown arg: $1" >&2; exit 2 ;;
   esac
@@ -60,15 +56,13 @@ done
 
 # Require explicit scope. We do NOT default to "all-dirty" because on
 # a fresh install with N untracked sessions that would be a surprise
-# spend of N × ~$0.04 (could be $5-10 silently).
-if [ -z "$SID" ] && [ "$ALL_DIRTY" -eq 0 ] && [ "$BACKFILL" -eq 0 ]; then
+# spend of N × ~$0.04.
+if [ -z "$SID" ] && [ "$ALL_DIRTY" -eq 0 ]; then
   cat >&2 <<EOF
 [pipeline] usage: pipeline-run.sh (one of)
     --sid <session_id>     summarize a specific session (hook-triggered)
-    --all-dirty            sweep all sessions whose extract is newer
-                           than its summary (rare; recovery mode)
-    --backfill             force re-summarize every session (one-shot
-                           migration; costs ~\$0.04 per session)
+    --all-dirty            sweep dirty sessions within HOT_HOURS
+                           (CLAUDE_WORKTREE_HOT_HOURS to widen the window)
     --force-classify       additionally trigger Layer 2 at the end
 EOF
   exit 2
@@ -108,18 +102,17 @@ trap "rm -f $DIRTY_SIDS_FILE" EXIT
 # forever and that's fine. If the user revisits a cold session it
 # becomes hot via its own Stop hook and gets summarized then.
 #
-# --backfill ignores this filter (it's the explicit "I want everything"
-# opt-in, e.g., first install of a long-running CC user).
+# serve.py's first-run / "look further" sync widens the window by exporting
+# CLAUDE_WORKTREE_HOT_HOURS (e.g. 240 = 10d, 720 = 30d) for that one run.
 #
 # MAX_BATCH is a safety belt: even within the hot window, if for some
 # reason 100 sessions are hot-dirty, we cap to avoid runaway. With
 # normal usage the dirty hot queue is 0-5 entries.
 HOT_HOURS=${CLAUDE_WORKTREE_HOT_HOURS:-48}
 MAX_BATCH_REFRESH=${CLAUDE_WORKTREE_MAX_BATCH_REFRESH:-40}
-MAX_BATCH_BACKFILL=${CLAUDE_WORKTREE_MAX_BATCH_BACKFILL:-200}
 
-python3 - "$SESSIONS_DIR" "$SUMMARIES_DIR" "$SID" "$BACKFILL" \
-         "$HOT_HOURS" "$MAX_BATCH_REFRESH" "$MAX_BATCH_BACKFILL" \
+python3 - "$SESSIONS_DIR" "$SUMMARIES_DIR" "$SID" \
+         "$HOT_HOURS" "$MAX_BATCH_REFRESH" \
          > "$DIRTY_SIDS_FILE" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
@@ -128,10 +121,8 @@ from pathlib import Path
 sessions_dir = Path(sys.argv[1])
 summaries_dir = Path(sys.argv[2])
 restrict_sid = sys.argv[3] or None
-backfill = sys.argv[4] == "1"
-hot_hours = int(sys.argv[5])
-max_batch_refresh = int(sys.argv[6])
-max_batch_backfill = int(sys.argv[7])
+hot_hours = int(sys.argv[4])
+max_batch_refresh = int(sys.argv[5])
 
 if not sessions_dir.exists():
     sys.exit(0)
@@ -166,13 +157,13 @@ for sj in candidates:
     if (d.get("user_message_count", 0) or 0) < 1:
         continue
     sm = summaries_dir / f"{sid}.md"
-    is_dirty = backfill or not sm.exists() or sj.stat().st_mtime > sm.stat().st_mtime
+    is_dirty = not sm.exists() or sj.stat().st_mtime > sm.stat().st_mtime
     if not is_dirty:
         continue
     la = d.get("last_activity_at") or ""
     # --sid (single-session, hook-driven) bypasses the hot filter — the
     # caller already knows it's the session of interest.
-    if restrict_sid or backfill or is_hot(la):
+    if restrict_sid or is_hot(la):
         dirty.append((la, sid))
     else:
         skipped_cold += 1
@@ -180,7 +171,7 @@ for sj in candidates:
 dirty.sort(reverse=True)
 
 if not restrict_sid:
-    cap = max_batch_backfill if backfill else max_batch_refresh
+    cap = max_batch_refresh
     if len(dirty) > cap:
         print(f"# {len(dirty)} dirty; capping to {cap}", file=sys.stderr)
         dirty = dirty[:cap]
@@ -201,14 +192,9 @@ PROCESSED=0
 while IFS= read -r sid; do
   [ -z "$sid" ] && continue
   PROCESSED=$((PROCESSED + 1))
-  if [ "$BACKFILL" -eq 1 ] && [ "$DIRTY_COUNT" -gt 0 ]; then
-    printf "[pipeline] Layer 1 [%d/%d]: %s\n" "$PROCESSED" "$DIRTY_COUNT" "$sid"
-  else
-    echo "[pipeline] Layer 1: summarize $sid"
-  fi
-  SUMMARIZE_ARGS=("$sid")
-  [ "$BACKFILL" -eq 1 ] && SUMMARIZE_ARGS+=("--force")
-  python3 "$REPO_ROOT/bin/summarize.py" "${SUMMARIZE_ARGS[@]}"
+  # Always emit [done/total] so serve.py's first-run UI can show a progress bar.
+  printf "[pipeline] Layer 1 [%d/%d]: %s\n" "$PROCESSED" "$DIRTY_COUNT" "$sid"
+  python3 "$REPO_ROOT/bin/summarize.py" "$sid"
   rc=$?
   case "$rc" in
     0) WROTE_ANY=1 ;;

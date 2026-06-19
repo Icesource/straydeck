@@ -64,6 +64,75 @@ UI changes.
    python3 bin/render-html.py
    ```
 
+## Hero GIF (`docs/assets/hero.gif`)
+
+One continuous screencast: triage board → open a card → its detail + external
+resources → sub-cards (with Merge-back) → by-project view → **resume a real
+session in the embedded terminal**. Captured against an **isolated** serve
+(never touches your real cache) at **1800×1080 @2x** — wide enough (>1640px)
+that the terminal's side/resources panels float centered, then downscaled by
+ImageMagick (no ffmpeg).
+
+```bash
+HERO=/tmp/stray-hero
+DEMO_SID=feeddead-0000-4000-8000-c0ffee000001
+
+# 1. mint a benign, resumable throwaway session — MANY turns, so the
+#    conversation is long enough that claude's welcome banner (which prints
+#    the maintainer's account email) scrolls off on its own (no cover needed).
+#    STRAY_REPO_ROOT pins hook side-effects to the throwaway cache.
+mkdir -p /tmp/stray-demo-proj && cd /tmp/stray-demo-proj
+P="STRAY_REPO_ROOT=$HERO claude --dangerously-skip-permissions -p"
+eval "$P 'Write reverse_words(s) that reverses word order, with a docstring + example.' --session-id $DEMO_SID < /dev/null"
+for q in "Add type hints and handle multiple spaces." \
+         "Write three short pytest cases for reverse_words." \
+         "Walk through the multi-space handling, step by step." \
+         "Add four more pytest cases for edge cases."; do
+  eval "$P --resume $DEMO_SID \"$q\" < /dev/null"
+done
+cd -
+
+# 2. isolated cache: English mock board + a demo card carrying the real sid
+#    AND a few FAKE artifacts (so the terminal's EXTERNAL RESOURCES panel has
+#    something to show). (make-mock-en.py seeds the board; append the demo card.)
+rm -rf "$HERO/cache"; mkdir -p "$HERO/cache"; printf '{"lang":"en"}' > "$HERO/cache/config.json"
+REPO_ROOT="$HERO" python3 bin/_screenshots/make-mock-en.py
+#   …then insert {id:reverse-words-helper, sessions:[$DEMO_SID], artifacts:[pr,issue,doc]}
+#   into $HERO/cache/dashboard.json (see the demo-card snippet in git history).
+
+# 3. throwaway serve on :9890 reading that cache + THIS worktree's cockpit.html
+#    (STRAY_REPO_ROOT pins the cockpit to the worktree; rm terminals.json so a
+#     stale ttyd/tmux holder isn't reused with an old conversation).
+rm -f "$HERO/cache/terminals.json"
+STRAY_REPO_ROOT="$PWD" STRAY_CACHE_DIR="$HERO/cache" STRAY_PORTS=9890 \
+  STRAY_NO_BG=1 python3 bin/serve.py --no-open &
+
+# 4. capture + assemble (delay 9 ≈ 11fps, optimized palette)
+DEMO_SID="$DEMO_SID" node bin/_screenshots/hero-capture.js   # needs playwright on NODE_PATH
+magick -delay 9 -loop 0 "$HERO/cframes/f"*.png \
+  -resize 1320x -layers Optimize -colors 160 docs/assets/hero.gif
+```
+
+`hero-capture.js` drives claude's folder-trust prompt (`1` + Enter); the
+multi-turn conversation pushes the welcome banner off-screen, so the terminal
+beat is just the resumed coding session — no banner cover, nothing faked. Use
+a FRESH `DEMO_SID` each run to avoid reusing a stale terminal holder.
+
+**Cleanup (important):**
+- ⚠️ NEVER `tmux -L stray kill-server` — your own Claude session and the
+  cockpit webterminals both live on that socket. Kill only the demo:
+  `pkill -f "$DEMO_SID"`.
+- Driving the terminal fires the Stop hook, which leaks the throwaway session
+  into your *real* cache. Remove it:
+
+```bash
+pkill -f "$DEMO_SID"; lsof -ti:9890 | xargs kill
+rm -rf ~/.claude/projects/-private-tmp-stray-demo-proj /tmp/stray-demo-proj
+rm -f ~/Code/claude-stray/cache/{sessions,live,summaries,subcard-notify}/$DEMO_SID*
+# also drop the demo card from cache/dashboard.json + the trust entry in
+# ~/.claude.json (the live claude proc re-adds it — remove AFTER pkill).
+```
+
 ## Why the dance
 
 - `stray --serve` polls `cache/dashboard.json` and re-renders HTML on

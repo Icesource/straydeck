@@ -76,9 +76,13 @@ def _atomic_dump(path, doc):
 
 
 def register(path, token, *, name="", cwd="", worktree_path=None,
-             worktree_name=None, parent=None, initial_task="", _now=None):
+             worktree_name=None, parent=None, initial_task="", base_branch=None,
+             _now=None):
     """Register a created card under `token`. Atomic + lost-update safe.
-    Re-registering the same token overwrites (idempotent)."""
+    Re-registering the same token overwrites (idempotent).
+    `base_branch` is the branch the sub-card's worktree was forked from — the
+    branch it should merge BACK to. Recorded at spawn so the merge target can't
+    drift to the main checkout's live HEAD (e.g. develop) later."""
     with _locked(path):
         d = load(path)
         d[token] = {
@@ -89,6 +93,7 @@ def register(path, token, *, name="", cwd="", worktree_path=None,
             "worktree_name": worktree_name or None,
             "parent": parent or None,
             "initial_task": (initial_task or "").strip(),
+            "base_branch": (base_branch or "").strip() or None,
             "created_at": _now if _now is not None else time.time(),
         }
         _atomic_dump(path, d)

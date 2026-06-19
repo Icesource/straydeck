@@ -3,7 +3,7 @@
 #
 # Standard usage (curl-pipe-bash):
 #
-#   curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 #
 # What it does:
 #   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
@@ -17,18 +17,18 @@
 #                  same convention as ~/.fzf, ~/.nvm, ~/.oh-my-zsh; the
 #                  tool manages this directory, users don't touch it)
 #   INSTALL_REF    branch/tag to checkout   (default: stable — the released line)
-#   LANG_CHOICE    zh-CN | en               (default: zh-CN)
+#   LANG_CHOICE    zh-CN | en               (default: en)
 #   NO_SKILL=1     skip SKILL install
 #
 # Read me before piping: source is at
-#   https://github.com/Icesource/claude-stray/blob/main/bin/quick-install.sh
+#   https://github.com/Icesource/claude-stray/blob/main/install.sh
 
 set -euo pipefail
 
 # --- knobs -------------------------------------------------------------------
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
 INSTALL_REF="${INSTALL_REF:-stable}"
-LANG_CHOICE="${LANG_CHOICE:-zh-CN}"
+LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
 REPO_URL="${REPO_URL:-https://github.com/Icesource/claude-stray.git}"
 
@@ -99,17 +99,72 @@ else
   bash "$INSTALL_DIR/bin/install-skill.sh"
 fi
 
+# --- optional runtime deps: in-card terminal (ttyd) + sub-cards (tmux) --------
+# Offer to install them. Core install is already done; these only gate the
+# embedded terminal and sub-cards, so a decline/failure never fails the install.
+step "Optional: in-card terminal & sub-cards (ttyd, tmux)"
+opt_missing=()
+command -v ttyd >/dev/null 2>&1 || opt_missing+=("ttyd")
+command -v tmux >/dev/null 2>&1 || opt_missing+=("tmux")
+if [ ${#opt_missing[@]} -eq 0 ]; then
+  dim "  ttyd ✓  tmux ✓  (embedded terminal + sub-cards ready)"
+else
+  for m in "${opt_missing[@]}"; do
+    case "$m" in
+      ttyd) yellow "  • ttyd missing — the in-card terminal (resume a session in its card) won't work" ;;
+      tmux) yellow "  • tmux missing — sub-cards (parallel git-worktree tasks) won't work, and terminals won't survive a page refresh" ;;
+    esac
+  done
+  # pick a package manager for this platform
+  OPT_MGR=""; OPT_INST=""
+  if   command -v brew    >/dev/null 2>&1; then OPT_MGR="brew";   OPT_INST="brew install"
+  elif command -v apt-get >/dev/null 2>&1; then OPT_MGR="apt";    OPT_INST="sudo apt-get install -y"
+  elif command -v dnf     >/dev/null 2>&1; then OPT_MGR="dnf";    OPT_INST="sudo dnf install -y"
+  elif command -v pacman  >/dev/null 2>&1; then OPT_MGR="pacman"; OPT_INST="sudo pacman -S --noconfirm"
+  elif command -v zypper  >/dev/null 2>&1; then OPT_MGR="zypper"; OPT_INST="sudo zypper install -y"
+  fi
+  if [ -z "$OPT_MGR" ]; then
+    yellow "  No supported package manager found — install manually: ${opt_missing[*]}"
+  else
+    # curl|bash makes stdin the piped script, so a plain `read` can't see the
+    # keyboard — read the answer from the controlling terminal instead. No tty
+    # (CI / non-interactive) → skip without hanging.
+    printf "\033[33m  Install %s with %s now? [Y/n] \033[0m" "${opt_missing[*]}" "$OPT_MGR"
+    if read -r opt_ans < /dev/tty 2>/dev/null; then
+      case "${opt_ans:-Y}" in
+        ""|y|Y|yes|Yes|YES)
+          for m in "${opt_missing[@]}"; do
+            if $OPT_INST "$m" < /dev/tty; then green "  installed: $m"
+            else yellow "  couldn't install $m — try later:  $OPT_INST $m"; fi
+          done ;;
+        *) dim "  skipped — add later with:  $OPT_INST ${opt_missing[*]}" ;;
+      esac
+    else
+      echo
+      dim "  non-interactive — skipped. Add later with:  $OPT_INST ${opt_missing[*]}"
+    fi
+  fi
+fi
+
 # --- next steps --------------------------------------------------------------
 echo
 green "════════════════════════════════════════════════════════════"
 green "  claude-stray installed at $INSTALL_DIR"
 green "════════════════════════════════════════════════════════════"
 echo
+# Show a command that works right now: the bare name if ~/.local/bin is on
+# PATH, else the full path (bin/install.sh may have just added it to the rc,
+# but this shell hasn't re-sourced it yet).
+if echo ":$PATH:" | grep -q ":$HOME/.local/bin:"; then
+  STRAY_CMD="stray"
+else
+  STRAY_CMD="$INSTALL_DIR/bin/stray"
+fi
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo "下一步:"
   echo
   echo "  打开 dashboard:"
-  echo "      stray --serve"
+  echo "      $STRAY_CMD --serve"
   echo
   echo "  浏览器会自动打开 http://127.0.0.1:9876/。第一次启动会自动"
   echo "  扫描你的 Claude Code 历史会话生成卡片（约 30–120 秒）；"
@@ -120,7 +175,7 @@ else
   echo "Next steps:"
   echo
   echo "  Open the dashboard:"
-  echo "      stray --serve"
+  echo "      $STRAY_CMD --serve"
   echo
   echo "  The browser opens http://127.0.0.1:9876/. First launch auto-scans"
   echo "  your Claude Code session history into cards (~30–120s); every"

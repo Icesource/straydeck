@@ -60,7 +60,7 @@ in the chat as a prompt — that triggers prompt-injection protection
 and is the wrong shape anyway):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/bin/quick-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
 ```
 
 Or, for users who want to inspect first:
