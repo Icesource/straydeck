@@ -1620,6 +1620,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # DD-040: plant the LAN token as a cookie after a valid ?k= load, so
+        # same-origin sub-requests (ttyd /token + /ws iframe traffic) authorize
+        # without re-appending ?k=. SameSite=Lax + HttpOnly; LAN http so no Secure.
+        if getattr(self, "_k_cookie", None):
+            self.send_header("Set-Cookie",
+                f"stray_k={self._k_cookie}; Path=/; Max-Age=2592000; "
+                f"SameSite=Lax; HttpOnly")
 
     def _reply(self, code: int, body: dict | None = None):
         payload = json.dumps(body or {}, ensure_ascii=False).encode("utf-8")
@@ -2131,27 +2138,147 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/version": "_handle_version",
     }
 
+    def _proxy_term(self):
+        """DD-040: reverse-proxy an embedded ttyd through the main (token-gated)
+        port so the in-card terminal works from another machine — ttyd itself
+        binds 127.0.0.1, so a remote browser can't reach it directly. ttyd is
+        spawned with `-b /term/<key>` (emits prefixed client URLs); we strip the
+        prefix and forward to its loopback port. Handles both the HTTP page load
+        and the WebSocket upgrade by raw-pumping bytes both ways."""
+        import socket as _sock, select
+        from urllib.parse import parse_qsl, urlencode
+        pu = urlparse(self.path)
+        segs = pu.path.split("/", 3)          # ['', 'term', key, rest?]
+        key = segs[2] if len(segs) > 2 else ""
+        ent = _TERMINALS.get(key)
+        if not ent:
+            return self._reply(404, {"error": "terminal not found",
+                                     "hint": "重新点卡片『终端』打开一次"})
+        tport = ent.get("port")
+        if not tport or not _pid_alive(ent.get("pid")):
+            return self._reply(502, {"error": "terminal not running"})
+        # Forward the FULL path unchanged (ttyd is launched with -b /term/<key>,
+        # so it serves + emits client URLs under exactly this base). Strip only
+        # our own ?k= so ttyd sees a clean query.
+        q = [(k, v) for k, v in parse_qsl(pu.query) if k != "k"]
+        tgt = pu.path + (("?" + urlencode(q)) if q else "")
+        is_ws = self.headers.get("Upgrade", "").lower() == "websocket"
+        try:
+            up = _sock.create_connection(("127.0.0.1", int(tport)), timeout=10)
+        except Exception as e:
+            return self._reply(502, {"error": f"terminal connect failed: {e}"})
+        try:
+            lines = [f"{self.command} {tgt} HTTP/1.1"]
+            for k, v in self.headers.items():
+                lk = k.lower()
+                if lk == "host":
+                    v = f"127.0.0.1:{tport}"
+                if lk == "cookie":          # don't leak our auth cookie to ttyd
+                    continue
+                if lk == "connection" and not is_ws:
+                    continue
+                lines.append(f"{k}: {v}")
+            if not is_ws:
+                lines.append("Connection: close")
+            up.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+            clen = int(self.headers.get("Content-Length") or 0)
+            if clen:
+                up.sendall(self.rfile.read(clen))
+            client = self.connection
+            if not is_ws:
+                # HTTP: read ttyd's response headers, inject our auth cookie (the
+                # raw pump bypasses _cors), then stream the body. The cookie lets
+                # ttyd's own /token + /ws sub-requests authorize without ?k=.
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    chunk = up.recv(8192)
+                    if not chunk:
+                        break
+                    buf += chunk
+                head, _sep, rest = buf.partition(b"\r\n\r\n")
+                if getattr(self, "_k_cookie", None) and _sep:
+                    head += (b"\r\nSet-Cookie: stray_k=" + self._k_cookie.encode()
+                             + b"; Path=/; Max-Age=2592000; SameSite=Lax; HttpOnly")
+                client.sendall(head + b"\r\n\r\n" + rest)
+                while True:
+                    data = up.recv(65536)
+                    if not data:
+                        break
+                    client.sendall(data)
+            else:
+                # WebSocket: raw bidirectional pump until either side closes.
+                socks = [client, up]
+                while True:
+                    r, _, x = select.select(socks, [], socks, 30)
+                    if x:
+                        break
+                    if not r:
+                        if not _pid_alive(ent.get("pid")):
+                            break
+                        continue          # idle terminal — keep the pipe open
+                    stop = False
+                    for s in r:
+                        try:
+                            data = s.recv(65536)
+                        except Exception:
+                            stop = True; break
+                        if not data:
+                            stop = True; break
+                        (up if s is client else client).sendall(data)
+                    if stop:
+                        break
+        except Exception:
+            pass
+        finally:
+            try: up.close()
+            except Exception: pass
+            self.close_connection = True
+
+    def _term_url(self, key: str) -> str:
+        """Same-origin proxied URL for an embedded terminal (DD-040). Relative,
+        so the iframe resolves it against whatever host the cockpit was opened on
+        (loopback or LAN). Carries ?k= so a remote first-load authorizes and gets
+        the cookie that ttyd's /token + /ws sub-requests then ride."""
+        base = f"/term/{key}/"
+        return base + (f"?k={LAN_TOKEN}" if LAN_TOKEN else "")
+
     def _authorized(self) -> bool:
         """DD-040: loopback clients are always trusted (the classic local
-        model). Non-loopback clients (a phone on the LAN) must present the
-        token via `?k=` or the X-Stray-Token header. If no token is loaded
-        (loopback-only mode) any non-loopback request is denied."""
+        model). Non-loopback clients (a phone/another PC on the LAN) must
+        present the token via `?k=`, the X-Stray-Token header, OR a stray_k
+        cookie. The cookie is what lets the embedded ttyd terminal work
+        remotely: its iframe loads once with ?k=, we Set-Cookie, and ttyd's own
+        sub-requests (/token, /ws) — which can't carry ?k= — ride the cookie."""
         if _is_loopback_host(self.client_address[0]):
             return True
         if not LAN_TOKEN:
             return False
+        import hmac
         given = self.headers.get("X-Stray-Token")
+        from_query = False
         if not given:
             q = parse_qs(urlparse(self.path).query)
             given = (q.get("k") or [None])[0]
-        import hmac
-        return bool(given) and hmac.compare_digest(given, LAN_TOKEN)
+            from_query = bool(given)
+        if not given:
+            ck = self.headers.get("Cookie") or ""
+            for part in ck.split(";"):
+                if part.strip().startswith("stray_k="):
+                    given = part.strip()[len("stray_k="):]
+                    break
+        ok = bool(given) and hmac.compare_digest(given, LAN_TOKEN)
+        if ok and from_query:
+            self._k_cookie = LAN_TOKEN   # plant it so sub-requests stay authorized
+        return ok
 
     def do_GET(self):
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized",
                                      "hint": "append ?k=<token> (LAN access)"})
         path = urlparse(self.path).path
+        if path.startswith("/term/"):
+            return self._proxy_term()   # DD-040: reverse-proxy ttyd so the embedded
+                                        # terminal works from another machine, too
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
@@ -2392,8 +2519,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # type still matches what we'd spawn now. A stale terminal from an older
         # holder (e.g. the abduco era, which left TUIs black) is dropped so we
         # respawn a fresh, correct one instead of reusing a broken black screen.
-        if ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder():
-            return self._reply(200, {"url": f"http://127.0.0.1:{ex['port']}/", "reused": True})
+        if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
+                and ex.get("based")):   # DD-040: pre-proxy ttyd (no -b) → respawn
+            return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.
         if body.get("probe"):
@@ -2442,6 +2570,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         #   longer pops over the selection (the rightClickSelectsWord option alone
         #   does NOT stop it). Falls back to no -I if patching fails.
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=" + sid[:8],
                 "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true"]
@@ -2456,10 +2585,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "name": "stray-" + sid[:8]}
+                           "name": "stray-" + sid[:8], "based": True}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
-        return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "mode": mode})
+        return self._reply(200, {"url": self._term_url(sid), "mode": mode})
 
     def _handle_chat(self, body: dict):
         """The global '闲聊' resident session (see _chat.py). FIRST open prebakes a
@@ -2486,8 +2615,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             # Reuse a live ttyd across page refresh / serve restart, exactly like
             # _handle_terminal — but only if its holder type still matches.
             ex = _TERMINALS.get(sid)
-            if ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder():
-                return self._reply(200, {"url": f"http://127.0.0.1:{ex['port']}/",
+            if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
+                and ex.get("based")):   # DD-040: pre-proxy ttyd (no -b) → respawn
+                return self._reply(200, {"url": self._term_url(sid),
                                          "sid": sid, "reused": True})
             if ex:  # stale/mismatched — tear down before respawning
                 try:
@@ -2508,6 +2638,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true"]
         idx = _ttyd_patched_index()
@@ -2520,10 +2651,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "name": "stray-" + sid[:8]}
+                           "name": "stray-" + sid[:8], "based": True}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
-        return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "sid": sid, "fresh": fresh})
+        return self._reply(200, {"url": self._term_url(sid), "sid": sid, "fresh": fresh})
 
     def _handle_new_session(self, body: dict):
         """Start a FRESH claude session in a chosen directory, in an embedded
@@ -2599,6 +2730,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                "-b", f"/term/{child_sid}",   # DD-040: proxied; keyed by final sid
                 "-t", "titleFixed=new", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true"]
         idx = _ttyd_patched_index()
@@ -2611,7 +2743,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                             "name": "stray-" + token[:8]}
+                             "name": "stray-" + token[:8], "based": True}
         _save_terminals()
         if _created is not None:
             try:
@@ -2635,7 +2767,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
         time.sleep(0.4)
-        return self._reply(200, {"url": f"http://127.0.0.1:{port}/", "token": token,
+        return self._reply(200, {"url": self._term_url(child_sid), "token": token,
                                  "sid": child_sid, "cwd": cwd, "worktree": want_wt,
                                  "worktree_name": wt_name if want_wt else None,
                                  "parent": parent or None})
