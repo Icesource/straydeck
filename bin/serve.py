@@ -3203,13 +3203,13 @@ def _auth_mode() -> str:
 
 
 def _session_title(d: dict, sid: str) -> str:
-    prompts = d.get("recent_user_prompts") or []
-    t = str((prompts[0] if prompts else "") or "")
-    # A slash-command turn carries <local-command-caveat>/<command-name> wrapper
-    # boilerplate — useless as a title. Fall back to the assistant summary.
-    if "<local-command" in t or "<command-name>" in t or t.lower().startswith("caveat:"):
-        t = d.get("last_assistant_summary") or ""
-    t = re.sub(r"<[^>]+>", " ", str(t))          # strip any stray xml-ish tags
+    # Prefer the AI summary (reads like "what this session is about") over the
+    # raw first user prompt (often a shell command or slash-command wrapper).
+    t = str(d.get("last_assistant_summary") or "")
+    if not t:
+        prompts = d.get("recent_user_prompts") or []
+        t = str((prompts[0] if prompts else "") or "")
+    t = re.sub(r"<[^>]+>", " ", t)               # strip any xml-ish tags
     t = " ".join(t.split())
     return t[:80] or sid[:8]
 
