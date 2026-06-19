@@ -759,6 +759,20 @@
 
   <script>
   const ORIGIN = location.origin;
+  // DD-040 远程访问:从另一台电脑打开本机驾驶舱时,所有请求需带 token(非 loopback
+  // 被 serve 鉴权拦下)。第一次用 ?k=<token> 打开即记住;loopback(本机桌面)无 k →
+  // K 为空,withK 是 no-op,行为完全不变。一处拦截 fetch + EventSource,免改 31 处调用。
+  let K = '';
+  try{ K = new URLSearchParams(location.search).get('k') || localStorage.getItem('stray_k') || '';
+    if(new URLSearchParams(location.search).get('k')) localStorage.setItem('stray_k', K); }catch(e){}
+  function withK(u){ if(!K) return u;
+    const s = typeof u === 'string' ? u : '';
+    if(!(s.startsWith(ORIGIN) || s.startsWith('/'))) return u;   // only same-origin
+    return s + (s.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(K); }
+  if(K){
+    const _fetch = window.fetch.bind(window);
+    window.fetch = (u, o) => _fetch(withK(u), o);
+  }
   let DATA = {counts:{}, rows:[]};
   let LOCATIONS = {};        // session_id -> {cwd, ...} (cwd 用于 spawn/新会话建议)
   const OPEN = new Set();   // expanded initiative ids — preserved across re-renders
@@ -1002,7 +1016,7 @@
   let _es=null;
   function startLive(){
     try{ if(_es)_es.close(); }catch(_){}
-    try{ const es=new EventSource(ORIGIN+'/api/events'); _es=es;
+    try{ const es=new EventSource(withK(ORIGIN+'/api/events')); _es=es;  // DD-040: token for remote
       es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{}; buildRows(); refreshUI(); }catch(_){}};
       es.onerror=()=>{ try{es.close()}catch(_){}; _es=null; setTimeout(startLive,3000); };
     }catch(_){ setTimeout(startLive,3000); }
