@@ -60,9 +60,11 @@ def seed_cache(cache):
     # s-new: hot + Layer-1 title → fresh card named by title
     open(os.path.join(sumdir, "s-new.md"), "w").write(summary_md(
         "s-new", la=hot_la, cwd="/work/alpha", title="新功能开发"))
-    # s-thin: hot but 1 turn → gated
+    # s-thin: hot but below MIN_TURNS (0 turns) → gated. (MIN_TURNS default is
+    # now 1 — card from the first real turn — so a 1-turn session is NO LONGER
+    # thin; use 0 to exercise the eligibility gate.)
     open(os.path.join(sumdir, "s-thin.md"), "w").write(summary_md(
-        "s-thin", la=hot_la, cwd="/work/alpha", turns=1))
+        "s-thin", la=hot_la, cwd="/work/alpha", turns=0))
     # s-cold: cold, never carded → gated
     open(os.path.join(sumdir, "s-cold.md"), "w").write(summary_md(
         "s-cold", la=COLD, cwd="/work/alpha"))
