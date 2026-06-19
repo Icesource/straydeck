@@ -1002,35 +1002,50 @@ def _resource_poll_loop() -> None:
             pass
 
 
+_CODELOC_CACHE: dict = {}     # sid -> (ts, code_location|None, merge_status|None)
+_CODELOC_TTL = 12.0           # DD-040: bound git cost per card to ~once/12s
+
+
 def _attach_code_location(mindmap: dict) -> int:
     """DD-022-A: set init['code_location'] = {worktree, branch, is_worktree, main_repo}
     mechanically from each card's session cwd (git, cached) — replaces AI-guessed
-    worktree/branch. Best-effort; absent git / non-repo cwd just leaves it unset."""
+    worktree/branch. Best-effort; absent git / non-repo cwd just leaves it unset.
+
+    DD-040: this is the heaviest part of /api/data — per-card git (code_location +
+    merge_status). The inner merge_status memo thrashes when worktree tips churn
+    (active sessions commit constantly), so /api/data spiked to ~7s on every 3s
+    poll and piled up. A short per-sid TTL cache bounds it: each card's git runs at
+    most once per _CODELOC_TTL; steady-state /api/data drops to sub-second."""
     if _worktree is None or not mindmap:
         return 0
     n = 0
+    now = time.time()
     for w in mindmap.get("workspaces", []) or []:
         for init in w.get("initiatives", []) or []:
             sids = init.get("sessions") or (
                 [init["origin_session"]] if init.get("origin_session") else [])
             if not sids:
                 continue
-            cwd = _resume_cwd_for(sids[0])
-            cl = _worktree.code_location_for_cwd(cwd) if cwd else None
+            sid0 = sids[0]
+            hit = _CODELOC_CACHE.get(sid0)
+            if hit and now - hit[0] < _CODELOC_TTL:
+                cl, ms = hit[1], hit[2]
+            else:
+                cwd = _resume_cwd_for(sid0)
+                cl = _worktree.code_location_for_cwd(cwd) if cwd else None
+                ms = None
+                if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
+                    try:
+                        ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
+                                                    cl["branch"]) or None
+                    except Exception:
+                        ms = None
+                _CODELOC_CACHE[sid0] = (now, cl, ms)
             if cl:
                 init["code_location"] = cl
                 n += 1
-                # DD-034 视角:子卡相对主干的合并状态,挂到卡上让列表实时显示
-                # 「已合并 / N 未合并 / 未提交」。只算 worktree 子卡;merge_status
-                # 按 tip+mtime 缓存,稳态近零成本(只多一次 rev-parse)。
-                if cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
-                    try:
-                        ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
-                                                    cl["branch"])
-                        if ms:
-                            init["merge_status"] = ms
-                    except Exception:
-                        pass
+                if ms:
+                    init["merge_status"] = ms
     # DD-030: tag cards that are registered created cards with their parent_session_id.
     if _created is not None:
         try:
