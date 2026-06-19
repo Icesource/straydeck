@@ -605,7 +605,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "3-select-copy"
+    PATCH_REV = "4-insecure-copy"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -627,8 +627,18 @@ def _ttyd_patched_index():
         html = _ureq.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8", "replace")
         inject = (
             "<script>(function(){"
-            "function cp(t){try{if(t&&navigator.clipboard)"
-            "navigator.clipboard.writeText(t).catch(function(){});}catch(e){}}"
+            # DD-040: copy must work from a REMOTE browser too. navigator.clipboard
+            # only exists in a secure context (https/localhost) — on a phone/PC at
+            # http://<host>:9876 it's undefined, so we fall back to a hidden-textarea
+            # execCommand('copy'). That's allowed now because the terminal iframe is
+            # SAME-ORIGIN via the /term proxy (it used to be a cross-origin random
+            # port, where execCommand was blocked).
+            "function fb(t){try{var a=document.createElement('textarea');a.value=t;"
+            "a.style.position='fixed';a.style.top='0';a.style.opacity='0';"
+            "document.body.appendChild(a);a.focus();a.select();"
+            "try{document.execCommand('copy');}catch(e){}document.body.removeChild(a);}catch(e){}}"
+            "function cp(t){if(!t)return;try{if(navigator.clipboard&&navigator.clipboard.writeText){"
+            "navigator.clipboard.writeText(t).catch(function(){fb(t);});return;}}catch(e){}fb(t);}"
             # tmux runs with mouse OFF, so a drag is a real xterm selection. ttyd
             # exposes the xterm instance as window.term; copy via the async Clipboard
             # API (execCommand('copy') is blocked in this cross-origin iframe). Poll
