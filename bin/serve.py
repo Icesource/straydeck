@@ -605,7 +605,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "4-insecure-copy"
+    PATCH_REV = "5-paste-in"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -663,6 +663,17 @@ def _ttyd_patched_index():
             "window.addEventListener('contextmenu',function(e){"
             "try{var t=window.term,s=t&&t.getSelection&&t.getSelection();if(s)cp(s);}catch(_){}"
             "e.preventDefault();},true);"
+            # DD-040 paste-IN: own the paste event so it works from a REMOTE browser.
+            # We read the text straight off the native paste event (no
+            # navigator.clipboard → fine on insecure http) and feed it via
+            # term.paste(); capture + stopImmediatePropagation so xterm's own
+            # handler doesn't also fire (no double paste). Ctrl-V / Shift-Insert /
+            # Win+V→Enter all dispatch this event onto the focused terminal.
+            "window.addEventListener('paste',function(e){"
+            "try{var d=(e.clipboardData||window.clipboardData);var t=d&&d.getData('text');"
+            "if(t&&window.term&&window.term.paste){window.term.paste(t);"
+            "e.preventDefault();e.stopImmediatePropagation();}}catch(_){}"
+            "},true);"
             "})();</script>")
         html = html.replace("</body>", inject + "</body>", 1) if "</body>" in html else html + inject
         out.write_text(html)
