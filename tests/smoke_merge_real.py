@@ -218,6 +218,9 @@ finally:
             serve_proc.wait(timeout=10)
         except Exception:
             serve_proc.kill()
+    # NEVER kill-server the production 'stray' socket (live webterminals); SOCK
+    # is always an isolated smoke socket.
+    assert SOCK != "stray", "refusing to kill the production tmux socket"
     subprocess.run(["tmux", "-L", SOCK, "kill-server"], capture_output=True)
     # ttyds for the temp cards (start_new_session → survive serve)
     try:
