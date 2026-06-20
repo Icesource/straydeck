@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-555?style=flat)](#安装)
 [![Built on Claude Code](https://img.shields.io/badge/built%20on-Claude%20Code-555?style=flat)](https://claude.com/code)
 
-同时跑一堆 Claude Code，很容易忘了哪个在等你。<br />
+**别让自己迷失在海量的 Claude Code 会话和上下文里。**<br />
 claude-stray 把它们放进同一块看板，按"谁在等你"排序——每条会话都有 AI 总结。
 
 [**安装**](#安装) &nbsp;&bull;&nbsp; [工作原理](#工作原理) &nbsp;&bull;&nbsp; [Changelog](../CHANGELOG.md) &nbsp;&bull;&nbsp; [English](../README.md)
