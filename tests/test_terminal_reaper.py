@@ -1,0 +1,72 @@
+"""Regression for '终端打不开' (用户 2026-06-18): serve is fine but a webterminal
+won't open. Root cause: terminal-open reused a ttyd whenever its PID was alive,
+never checking that the tmux holder session INSIDE it still existed. A ttyd whose
+holder died (claude exited / tmux server crashed) keeps running but its
+`tmux attach` target is gone → it paints a BLANK terminal. They also pile up
+(10 ttyd / 5 holders observed).
+
+These cover the pure decision logic that drives both the self-healing open
+(reuse only when the holder is alive) and the periodic reaper.
+"""
+import importlib.util
+import os
+import sys
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "bin"))
+_spec = importlib.util.spec_from_file_location("serve", os.path.join(REPO, "bin", "serve.py"))
+serve = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(serve)
+
+
+class TestClassifyTerminals(unittest.TestCase):
+    def setUp(self):
+        # ttyd pid alive iff > 0; holder alive iff ent["holder_ok"]
+        self.alive = lambda pid: bool(pid) and int(pid) > 0
+        self.holder = lambda ent: bool(ent.get("holder_ok"))
+
+    def test_keep_only_when_whole_chain_alive(self):
+        reg = {"s1": {"pid": 100, "holder_ok": True}}
+        keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
+        self.assertIn("s1", keep)
+        self.assertEqual(reap, {})
+
+    def test_dead_ttyd_is_reaped(self):
+        reg = {"s1": {"pid": 0, "holder_ok": True}}
+        keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
+        self.assertEqual(keep, {})
+        self.assertEqual(reap["s1"][0], "dead_ttyd")
+
+    def test_live_ttyd_dead_holder_is_reaped_as_blank(self):
+        # THE bug: ttyd alive but holder gone → blank terminal → '打不开'.
+        reg = {"s1": {"pid": 100, "holder_ok": False}}
+        keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
+        self.assertEqual(keep, {})
+        self.assertEqual(reap["s1"][0], "dead_holder")
+
+    def test_mixed_registry_partitions_correctly(self):
+        reg = {
+            "good": {"pid": 100, "holder_ok": True},
+            "deadttyd": {"pid": 0, "holder_ok": True},
+            "blank": {"pid": 100, "holder_ok": False},
+        }
+        keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
+        self.assertEqual(set(keep), {"good"})
+        self.assertEqual(set(reap), {"deadttyd", "blank"})
+
+
+class TestHolderSessionAlive(unittest.TestCase):
+    def test_no_holder_entry_is_trivially_alive(self):
+        # direct-resume terminal (no tmux/screen) — nothing to probe.
+        self.assertTrue(serve._holder_session_alive({"holder": None}))
+        self.assertTrue(serve._holder_session_alive({}))
+
+    def test_tmux_holder_without_name_is_dead(self):
+        # can't probe a nameless holder → treat as dead so we respawn, never
+        # reuse a terminal we can't verify.
+        self.assertFalse(serve._holder_session_alive({"holder": "tmux", "name": ""}))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
