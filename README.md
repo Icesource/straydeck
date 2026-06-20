@@ -31,8 +31,12 @@ The installer is plain shell — Claude Code isn't involved. It clones into `~/.
 ## What makes it different
 
 - **It triages, it doesn't just list.** Sessions sort into attention bands in real time, off Claude Code's own hooks. The one waiting on your decision moves to the top, with the question attached. No more digging through terminal windows.
-- **AI keeps the progress for you.** Every session ends with an AI summary on its card — progress, tasks, blockers, next step — plus the MRs, PRs, and issues it touched. Close the terminal; the context is still there when you come back.
-- **You resume in place.** Open a session's terminal right inside its card with `claude --resume` — work from there or from your own terminal, whichever you like. Or split a task into sub-cards, each in its own git worktree, and merge them back when they're done.
+- **AI keeps the progress for you.** Every session ends with an AI summary on its card — progress, tasks, blockers, next step. Close the terminal; the context is still there when you come back.
+- **It collects what each task touched.** The MRs, PRs, issues, CRs, and release tickets a session produced are gathered onto its card with live status (open / merged / closed) — the whole footprint of a task in one place, no hunting.
+- **You resume in place.** Open a session's terminal right inside its card with `claude --resume` — work from there or from your own terminal, whichever you like.
+- **Split a task into sub-cards.** Lean parent/child agent collaboration: each sub-card runs in its own git worktree so they never step on each other, and merges back with one click when it's done.
+- **Snooze what isn't now.** A card blocked on something external (a review, a freeze) can be parked — it leaves "Waiting on you", stops grabbing attention, and auto-wakes at the time you set.
+- **And a black cat that recites poetry.** A little pixel cat naps in the corner; its speech bubble rotates AI tips — and the occasional line of verse. Personality is allowed.
 
 *The more of our work runs as parallel agents, the more the bottleneck becomes attention, not code.*
 
