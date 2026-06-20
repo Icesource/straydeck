@@ -95,6 +95,25 @@ PY
   exit $?
 fi
 
+# --- Subcommand: restart / doctor -------------------------------------------
+# Hardened (re)start for the production serve so iterating on stray's own code
+# can NEVER take down the LAN service. `restart` py_compiles + boots an ISOLATED
+# candidate (random port + private tmux socket) and waits for /ping BEFORE it
+# kickstarts the launchd-supervised production instance — a broken edit is caught
+# against a throwaway port and :9876 is left untouched. See bin/_deploy.py.
+#   stray restart            preflight + restart supervised prod
+#   stray restart --install  install the launchd KeepAlive agent (one-time)
+#   stray restart --status   show supervisor + /ping health
+#   stray restart --uninstall
+# `stray doctor` is an alias for `stray restart --status`.
+if [ "${1:-}" = "restart" ]; then
+  shift || true
+  exec python3 "$REPO_ROOT/bin/_deploy.py" "$@"
+fi
+if [ "${1:-}" = "doctor" ]; then
+  exec python3 "$REPO_ROOT/bin/_deploy.py" status
+fi
+
 # --- Subcommand: milestone (DD-037) -----------------------------------------
 # Front-load a large, CHECKABLE milestone onto a card and write it as a standing
 # autonomous mandate into the card's worktree CLAUDE.local.md (the only CC memory

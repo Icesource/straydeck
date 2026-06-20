@@ -300,6 +300,69 @@ def _load_terminals() -> None:
                       if isinstance(e, dict) and _pid_alive(e.get("pid"))}
     except Exception:
         _TERMINALS = {}
+
+
+def _holder_session_alive(ent: dict) -> bool:
+    """Is the tmux/screen holder session INSIDE a ttyd still present? A ttyd whose
+    holder died (claude exited / the whole tmux server crashed / OOM) keeps
+    running but its `tmux attach` target is gone, so it serves a BLANK terminal —
+    the #1 cause of '终端打不开'. Reuse must verify the WHOLE chain, not just that
+    the ttyd pid is alive. No-holder entries (direct resume) have nothing to
+    check → True."""
+    h = (ent or {}).get("holder")
+    name = (ent or {}).get("name") or ""
+    if h == "tmux":
+        tmux = shutil.which("tmux")
+        if not tmux or not name:
+            return False
+        try:
+            return subprocess.run([tmux, "-L", _TMUX_SOCKET, "has-session", "-t", name],
+                                  capture_output=True, timeout=5).returncode == 0
+        except Exception:
+            return False
+    if h == "screen":
+        try:
+            return subprocess.run(["screen", "-S", name, "-X", "select", "."],
+                                  capture_output=True, timeout=5).returncode == 0
+        except Exception:
+            return False
+    return True   # no holder → ttyd-alive is the best signal we have
+
+
+def _classify_terminals(terminals: dict, pid_alive, holder_alive):
+    """Pure split of the terminal registry into (keep, reap). An entry is reaped
+    when its ttyd is dead OR its ttyd is alive but the holder session is gone (a
+    blank terminal that only leaks a port). Returns (keep:dict, reap:dict[sid] =
+    (reason, ent)). Pure → unit-testable without real processes."""
+    keep, reap = {}, {}
+    for sid, ent in terminals.items():
+        if not pid_alive(ent.get("pid")):
+            reap[sid] = ("dead_ttyd", ent)
+        elif not holder_alive(ent):
+            reap[sid] = ("dead_holder", ent)
+        else:
+            keep[sid] = ent
+    return keep, reap
+
+
+def _reap_dead_terminals() -> int:
+    """Sweep the registry: drop entries whose ttyd died, and KILL ttyds whose
+    holder died (they can only paint a blank screen + hold a port). Lets the next
+    open respawn a clean terminal. Returns how many were reaped. Cheap + safe to
+    call periodically. (用户 2026-06-18: serve 没事但 tmux/webterminal 挂了。)"""
+    global _TERMINALS
+    keep, reap = _classify_terminals(_TERMINALS, _pid_alive, _holder_session_alive)
+    if not reap:
+        return 0
+    for sid, (reason, ent) in reap.items():
+        if reason == "dead_holder":          # ttyd still up → kill it so it respawns clean
+            try:
+                os.kill(int(ent["pid"]), signal.SIGTERM)
+            except Exception:
+                pass
+    _TERMINALS = keep
+    _save_terminals()
+    return len(reap)
     _save_terminals()
 
 
@@ -2552,11 +2615,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(400, {"error": "sid required"})
         ex = _TERMINALS.get(sid)
         # Reuse a live ttyd (survives serve restart) — but ONLY if its holder
-        # type still matches what we'd spawn now. A stale terminal from an older
-        # holder (e.g. the abduco era, which left TUIs black) is dropped so we
-        # respawn a fresh, correct one instead of reusing a broken black screen.
+        # type still matches what we'd spawn now AND the holder session INSIDE it
+        # is still alive. A stale terminal from an older holder (abduco era → black
+        # TUIs) is dropped; so is a ttyd whose tmux holder died (claude exited /
+        # tmux server crashed) — reusing that returns a URL to a BLANK terminal,
+        # the '终端打不开' bug. Both → fall through and respawn a clean one.
         if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
-                and ex.get("based")):   # DD-040: pre-proxy ttyd (no -b) → respawn
+                and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
+                and _holder_session_alive(ex)):
             return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.
@@ -2652,7 +2718,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             # _handle_terminal — but only if its holder type still matches.
             ex = _TERMINALS.get(sid)
             if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
-                and ex.get("based")):   # DD-040: pre-proxy ttyd (no -b) → respawn
+                and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
+                and _holder_session_alive(ex)):   # dead holder → respawn, not blank reuse
                 return self._reply(200, {"url": self._term_url(sid),
                                          "sid": sid, "reused": True})
             if ex:  # stale/mismatched — tear down before respawning
@@ -3634,6 +3701,21 @@ def _check_updates_interactive() -> None:
 _BOUND_PORT = None  # set once serve binds — the auto-land watcher POSTs to self here
 
 
+def _terminal_reaper_loop(stop_event) -> None:
+    """Periodically reap leaked/blank webterminals (see _reap_dead_terminals).
+    A ttyd whose tmux holder died serves a black screen and leaks a port; a full
+    tmux-server crash orphans ALL of them at once. Sweeping every 90s keeps the
+    registry honest so the next open respawns cleanly instead of reusing junk."""
+    while not stop_event.wait(90.0):
+        try:
+            n = _reap_dead_terminals()
+            if n:
+                print(f"[serve] terminal-reaper: reaped {n} dead/blank webterminal(s)",
+                      file=sys.stderr)
+        except Exception:
+            pass
+
+
 def _merge_autoland_loop(stop_event) -> None:
     """DD-034 single-button: once a sub-card has merged the target into its own
     branch (and the main checkout is clean), fast-forward the target to it —
@@ -3948,6 +4030,14 @@ def serve(open_browser: bool = True, lan: bool = False):
         if not _NO_BG or os.environ.get("STRAY_AUTOLAND") == "1":
             threading.Thread(target=_merge_autoland_loop, args=(stop_scheduler,),
                              daemon=True, name="ccw-merge-autoland").start()
+
+        # Reap leaked / blank webterminals: a ttyd whose tmux holder died keeps
+        # running and serves a black screen ('终端打不开'); without a sweep they
+        # also pile up (10 ttyd / 5 holders observed). Cheap has-session probe
+        # every 90s; the next open then respawns a clean terminal on demand.
+        if not _NO_BG:
+            threading.Thread(target=_terminal_reaper_loop, args=(stop_scheduler,),
+                             daemon=True, name="ccw-terminal-reaper").start()
 
         # (DD-040: the wifi-follow rebind loop is started by _lan_enable() when
         # LAN access turns on — at boot via --lan or later via the cockpit

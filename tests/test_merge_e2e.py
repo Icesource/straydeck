@@ -216,6 +216,9 @@ class Harness:
             self.proc.wait(timeout=10)
         except Exception:
             self.proc.kill()
+        # NEVER kill-server the production 'stray' socket (it hosts live
+        # webterminals). self.sock is always an isolated st-e2e-* socket.
+        assert self.sock != "stray", "refusing to kill the production tmux socket"
         subprocess.run([TMUX, "-L", self.sock, "kill-server"],
                        capture_output=True, timeout=10)
         self.log.close()
