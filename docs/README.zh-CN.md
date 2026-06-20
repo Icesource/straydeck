@@ -6,8 +6,8 @@
 
 [![Stars](https://img.shields.io/github/stars/Icesource/claude-stray?style=flat&logo=github&color=ff8a3d)](https://github.com/Icesource/claude-stray/stargazers)
 [![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](../LICENSE)
-[![Platform](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-555?style=flat)](#安装)
-[![Built on Claude Code](https://img.shields.io/badge/built%20on-Claude%20Code-555?style=flat)](https://claude.com/code)
+[![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#安装)
+[![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
 
 **别让自己迷失在海量的 Claude Code 会话和上下文里。**<br />
 claude-stray 把它们放进同一块看板，按"谁在等你"排序——每条会话都有 AI 总结。
@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install
 
 安装脚本是纯 shell，不经过 Claude。它会克隆到 `~/.claude-stray/`，装上 `stray` CLI、`/stray` 命令，以及让看板保持新鲜的 hooks。想先读一眼：[`install.sh`](../install.sh)。
 
-> **依赖：** Python 3.9+ 和登录好的 `claude` CLI（Pro/Max 订阅就行，不用单独的 API key），macOS 或 Linux。可选：`ttyd`（卡片内嵌终端）、`tmux`（子卡）——安装脚本会问你要不要顺手装上。
+> **依赖：** **macOS**，以及安装并登录好的 **[Claude Code](https://claude.com/code) CLI**（Pro/Max 订阅就行，不用单独的 API key）。还要 Python 3.9+（macOS 自带）。**`tmux` 和 `ttyd`** 驱动卡片内嵌终端和子卡——没装的话，安装脚本会检测到并问你要不要顺手帮你装上。
 
 ## 它有什么不一样
 
@@ -62,25 +62,43 @@ Claude Code 写到 `~/.claude/projects/` 的会话，会过一条小链路：**e
 <details>
 <summary><b>日常用法</b></summary>
 
+日常其实只有一条命令：
+
 ```bash
-stray --serve              # 看板(最常用)
-stray --serve --lan        # 同一 wifi 下手机也能看,在 /m
+stray --serve
+```
+
+它打开看板，并在后台随着你结束会话自动保持新鲜——这就够了。在 Claude Code 里输入 `/stray` 也能把看板直接渲染进对话。
+
+剩下的都是偶尔才用的：
+
+```bash
+stray --serve --lan        # 让同一 wifi 下的其他设备也能访问看板
 stray --cost [月份]        # 成本明细
 stray --diagnose [SID]     # 某条会话为什么不显示
 stray --pause "原因"       # 暂停 / 恢复后台 AI
 stray --weekly-report      # 上周回顾
 stray --help               # 全部参数
 ```
+</details>
 
-在 Claude Code 里输入 `/stray`，会把看板渲染进对话。看板右上角的 ⟳ 是"立即刷新"。
+<details>
+<summary><b>用手机或另一台电脑访问</b></summary>
 
-**手机上：** `stray --serve --lan` 会在 `/m` 开一个移动视图，在同一 wifi 的手机或 iPad 上看看谁在等你、回一句、或起一张子卡。它有 token 校验，而且只在同一局域网内（绝不向外穿透）。详见 [MULTI-DEVICE.md](MULTI-DEVICE.md)。
+`stray --serve --lan` 会让看板在同一 wifi 下的任意设备上都能访问——你的手机、iPad、或另一台电脑。手机会得到一个适配触屏的视图（在 `/m`）；电脑上直接打开命令行打印出的 `http://<你的mac>:9876/...` 地址就是完整看板。
+
+在上面你可以看谁在等你、回一句、或起一张子卡——不用再回到 Mac 跟前。它有 token 校验，且只在同一局域网内（绝不向公网穿透）。详见 [MULTI-DEVICE.md](MULTI-DEVICE.md)。
 </details>
 
 <details>
 <summary><b>成本</b></summary>
 
-它只在会话结束、或定时任务触发时才跑模型，走你的 `claude` CLI、用 Haiku-4.5。**Pro/Max 计划下这是你订阅里的 Haiku 额度，不另计费；下面是用 API key 的等价价格。**
+费用**很低**。一切都用便宜的 **Haiku-4.5** 模型，而且只在会话结束、或定时任务触发时才跑——绝不是每敲一下都调。
+
+- **Pro/Max 计划：** 只是用掉你订阅里一点点 Haiku 额度——不另计费，基本不用考虑。
+- **API key 用户：** 是真金白银，但很小。`stray --cost` 会实时打印逐项的费率明细，让你清清楚楚看到花了多少、把控成本。
+
+用 API key 计价时，大致是这样：
 
 | 任务 | 何时 | API key 每次成本 |
 |---|---|---|
@@ -89,7 +107,7 @@ stray --help               # 全部参数
 | 下一句建议 | 你问某张卡时 | ~$0.02 |
 | 周报 | 周五中午 | $0.10–$0.50 |
 
-分类有冷却，没变化的会话会跳过，每次调用都在每日预算上限之内。用 `stray --cost` 实时看。
+分类有冷却，没变化的会话会跳过，每次调用都在每日预算上限之内。
 </details>
 
 <details>

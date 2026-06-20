@@ -6,8 +6,8 @@
 
 [![Stars](https://img.shields.io/github/stars/Icesource/claude-stray?style=flat&logo=github&color=ff8a3d)](https://github.com/Icesource/claude-stray/stargazers)
 [![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](LICENSE)
-[![Platform](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-555?style=flat)](#install)
-[![Built on Claude Code](https://img.shields.io/badge/built%20on-Claude%20Code-555?style=flat)](https://claude.com/code)
+[![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#install)
+[![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
 
 **Don't stray in a sea of Claude Code sessions and context.**<br />
 claude-stray puts them all on one board, sorted by who's waiting — every session summarized by AI.
@@ -26,7 +26,7 @@ Then run `stray --serve` and open `http://127.0.0.1:9876/`. No login. Nothing le
 
 The installer is plain shell — Claude Code isn't involved. It clones into `~/.claude-stray/`, adds the `stray` CLI, the `/stray` command, and the hooks that keep the board fresh. Read it first if you like: [`install.sh`](install.sh).
 
-> **Requirements:** Python 3.9+ and the `claude` CLI logged in (a Pro/Max plan works — no API key needed), on macOS or Linux. Optional: `ttyd` for the in-card terminal and `tmux` for sub-cards — the installer offers to add them.
+> **Requirements:** **macOS**, and the **[Claude Code](https://claude.com/code) CLI** installed and logged in (a Pro/Max plan works — no API key needed). Also Python 3.9+ (already on macOS). **`tmux` and `ttyd`** drive the in-card terminal and sub-cards — if they're missing, the installer detects it and offers to install them for you.
 
 ## What makes it different
 
@@ -62,25 +62,43 @@ The first launch summarizes your **last 10 days** of sessions into cards, with a
 <details>
 <summary><b>Everyday use</b></summary>
 
+Day to day there's just one command:
+
 ```bash
-stray --serve              # the dashboard (what you'll use)
-stray --serve --lan        # also reachable from your phone on the same wifi, at /m
+stray --serve
+```
+
+That opens the board and keeps it fresh in the background as you finish sessions — that's all you need. Inside Claude Code, `/stray` also renders the board right in chat.
+
+The rest are occasional extras:
+
+```bash
+stray --serve --lan        # also reach the board from other devices on your wifi
 stray --cost [month]       # cost breakdown
 stray --diagnose [SID]     # why a session isn't showing up
 stray --pause "reason"     # pause / resume the background AI
 stray --weekly-report      # last week's recap
 stray --help               # all flags
 ```
+</details>
 
-Inside Claude Code, `/stray` renders the board in chat. The ⟳ button (top right) refreshes now.
+<details>
+<summary><b>Use it from your phone or another computer</b></summary>
 
-**On your phone:** `stray --serve --lan` opens a mobile view at `/m` — check who's waiting on you, reply, or start a sub-card, from a phone or iPad on the same wifi. It's token-gated and same-LAN only (it never tunnels out). See [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
+`stray --serve --lan` makes the board reachable from any device on the same wifi — your phone, an iPad, or another computer. Phones get a touch-friendly view at `/m`; open the printed `http://<your-mac>:9876/...` URL on a laptop for the full board.
+
+From there you can see who's waiting on you, reply to a session, or start a sub-card — without going back to your Mac. It's token-gated and same-LAN only; it never tunnels out to the internet. Details in [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
 </details>
 
 <details>
 <summary><b>Costs</b></summary>
 
-It only runs the model when a session ends or a scheduled task fires — on Haiku-4.5, through your `claude` CLI. **On a Pro/Max plan that's your subscription's Haiku quota, not a separate bill; the prices below are the API-key equivalent.**
+Cost is **very low**. Everything runs on the cheap **Haiku-4.5** model, and only when a session ends or a scheduled task fires — never on every keystroke.
+
+- **Pro/Max plan:** it's just a small slice of your subscription's Haiku quota — no separate bill, nothing to think about.
+- **API key:** it's real spend, but small. `stray --cost` prints a live, itemized rate breakdown so you can see exactly what it costs and stay in control.
+
+For reference, on API-key pricing:
 
 | Job | When | API-key cost per run |
 |---|---|---|
@@ -89,7 +107,7 @@ It only runs the model when a session ends or a scheduled task fires — on Haik
 | Next-message suggestions | when you ask a card | ~$0.02 |
 | Weekly report | Friday noon | $0.10–$0.50 |
 
-There's a cooldown on classify, unchanged sessions are skipped, and every call stays under a daily budget cap. Watch it live with `stray --cost`.
+There's a cooldown on classify, unchanged sessions are skipped, and every call stays under a daily budget cap.
 </details>
 
 <details>
