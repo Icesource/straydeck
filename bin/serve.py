@@ -3812,6 +3812,15 @@ def serve(open_browser: bool = True, lan: bool = False):
     _load_terminals()
     if _TERMINALS:
         print(f"[serve] recovered {len(_TERMINALS)} live terminal(s) across restart")
+        # DD-040: recovered ttyds were launched with `-I <cache>/ttyd-index.html`
+        # and ttyd re-reads that file PER REQUEST. If the cache was cleared while
+        # they kept running, every embedded terminal 404s. Regenerate it eagerly
+        # at startup so the file is always present for the terminals that survived.
+        if shutil.which("ttyd"):
+            try:
+                _ttyd_patched_index()
+            except Exception:
+                pass
     # If a new release is out and the user is running interactively,
     # offer to upgrade in place before binding the port.
     if not _NO_BG:
