@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-555?style=flat)](#install)
 [![Built on Claude Code](https://img.shields.io/badge/built%20on-Claude%20Code-555?style=flat)](https://claude.com/code)
 
-**Don't get lost in a sea of Claude Code sessions and context.**<br />
+**Don't stray in a sea of Claude Code sessions and context.**<br />
 claude-stray puts them all on one board, sorted by who's waiting — every session summarized by AI.
 
 [**Install**](#install) &nbsp;&bull;&nbsp; [How it works](#how-it-works) &nbsp;&bull;&nbsp; [Changelog](CHANGELOG.md) &nbsp;&bull;&nbsp; [中文文档](docs/README.zh-CN.md)
