@@ -36,10 +36,19 @@ stray = 看板 + 窗口 + 入口,happy = 驱动底座。
 ## 实现切片
 1. **基础(已实测)**:`_wrap_in_holder` 在 happy 模式下 `unset $TMUX`;`_claude_launch="happy"`。
 2. **全局开关 UI**:cockpit 一个 switch 写 `config.happy_terminal`(已有读取逻辑)。默认关。
-3. **优雅停止机制**(唯一待定螺丝):确定 stray 怎么优雅停一个 happy 会话(daemon RPC?
-   SIGTERM 给 happy 进程让它善后?)—— 实测决定。
-4. **注册 pass**:对活跃卡逐张起一次 happy(注册)→ 优雅停;覆盖「电脑没点开过」的卡,
-   让手机也能看到/唤起。新建卡自动纳入。
+3. **优雅停止机制 ✅ 已实测确定**:
+   - **停**:`happy daemon stop-session <happySessionId>`(CLI,实测回 "Session stopped",
+     daemon active 数减一、离开列表;= 手机 close 走的同一条 daemon stopSession)。
+     也可 `POST http://127.0.0.1:<httpPort>/stop-session {sessionId}`(httpPort 见
+     `~/.happy/daemon.state.json`)。**SIGTERM/kill 不行**(会变唤不醒)。
+   - **拿 happySessionId**:`happy daemon list` 给 `{happySessionId, pid}`;stray spawn 时
+     记下 happy CLI pid,起来后查 list 按 pid 映射到 hid,存「claude-sid ↔ hid」。
+   - **唤醒**:stray 重开 = `happy --resume <claude-sid>`(实测可,claude 从 jsonl 起+重新注册);
+     手机 = daemon spawn(用户实测可)。注:裸 `happy resume <hid>` 需 `agent.key`,我们两条
+     真实路径都不走它,无关。
+4. **注册 pass**:对活跃卡逐张 `happy --resume <sid>`(注册)→ 记 hid → `stop-session` 优雅停;
+   覆盖「电脑没点开过」的卡,让手机也能看到/唤起。新建卡自动纳入。
+   注:**关掉 stray 终端 ≠ 停会话**(daemon 会让它继续后台跑),省内存必须显式 `stop-session`。
 
 ## 非目标
 - per-卡开关 / 父子级联(已砍)。
