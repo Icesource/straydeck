@@ -165,6 +165,19 @@ def registered_sids(doc):
     return set(by_sid(doc).keys())
 
 
+def root_parent(by_sid_map, parent_sid):
+    """Walk the parent chain in `by_sid_map` ({sid: entry}) up to the root — the
+    first ancestor with no recorded parent, or one not in the map (the organic
+    main session). Used to flatten grandchildren: a sub-card spawned BY a sub-card
+    attaches to the top-level card, not its spawner ('子卡启动的子卡也算主卡的子卡').
+    Cycle-guarded. Pure → unit-testable."""
+    cur, seen = parent_sid, set()
+    while cur in by_sid_map and (by_sid_map[cur] or {}).get("parent") and cur not in seen:
+        seen.add(cur)
+        cur = by_sid_map[cur]["parent"]
+    return cur
+
+
 def _firstline(s):
     return (s or "").splitlines()[0].strip() if s else ""
 
