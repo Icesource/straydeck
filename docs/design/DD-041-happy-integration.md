@@ -35,7 +35,10 @@ stray = 看板 + 窗口 + 入口,happy = 驱动底座。
 
 ## 实现切片
 1. **基础(已实测)**:`_wrap_in_holder` 在 happy 模式下 `unset $TMUX`;`_claude_launch="happy"`。
-2. **全局开关 UI**:cockpit 一个 switch 写 `config.happy_terminal`(已有读取逻辑)。默认关。
+2. **全局开关 UI ✅ 已实现**:cockpit 📱 面板「🍵 Happy 驱动(全局)」switch → `GET/POST /api/happy`
+   写 `cache/config.json {happy_terminal}`(`_set_happy_config`,保留其它键、加锁;`_happy_enabled()`
+   每次开终端现读 → 下次开终端生效、无需重启)。`_happy_state` 暴露 enabled/installed/config/
+   env_forced,未装 happy / `STRAY_HAPPY` 强制 / 配置已开但未生效都在 UI 标注。默认关。
 3. **优雅停止机制 ✅ 已实测确定**:
    - **停**:`happy daemon stop-session <happySessionId>`(CLI,实测回 "Session stopped",
      daemon active 数减一、离开列表;= 手机 close 走的同一条 daemon stopSession)。
@@ -46,9 +49,19 @@ stray = 看板 + 窗口 + 入口,happy = 驱动底座。
    - **唤醒**:stray 重开 = `happy --resume <claude-sid>`(实测可,claude 从 jsonl 起+重新注册);
      手机 = daemon spawn(用户实测可)。注:裸 `happy resume <hid>` 需 `agent.key`,我们两条
      真实路径都不走它,无关。
-4. **注册 pass**:对活跃卡逐张 `happy --resume <sid>`(注册)→ 记 hid → `stop-session` 优雅停;
-   覆盖「电脑没点开过」的卡,让手机也能看到/唤起。新建卡自动纳入。
+4. **注册 pass ✅ 已实现**:对活跃卡逐张 `happy --resume <sid>`(注册)→ 映射 hid → `stop-session`
+   优雅停;覆盖「电脑没点开过」的卡,让手机也能看到/唤起。新建卡自动纳入。
    注:**关掉 stray 终端 ≠ 停会话**(daemon 会让它继续后台跑),省内存必须显式 `stop-session`。
+   - **pid→hid 映射**:sessions.json 是 E2E 加密的,本地唯一链路是运行进程的 cmdline
+     (`--resume <sid>`);`happy daemon list` 给 `{hid,pid}`,按 pid 的 `ps -o command` 反查 sid →
+     `_happy_hid_for_sid`(对 LIVE daemon 实测 3/3 round-trip)。
+   - **生命周期**(`_happy_register_one`):detached 无 ttyd 的 tmux holder(unset $TMUX 单层)起
+     happy → 轮询 list 拿 hid → `stop-session`(失败重试 1 次,仍失败则**保留 holder 不硬杀**)→
+     拆 holder;**注册超时(从未上线)= 没建中继会话 → 拆 holder 安全**。
+   - **候选**(`_happy_register_candidates`):跳过 filed / 正在生成 / 已开终端(防 jsonl 分叉)/
+     已注册(`force` 可重注册)/ `exclude`。
+   - **触发**:`POST /api/happy-register` 后台串行+capped(峰值 +1 会话);`_happy_register_loop`
+     每 240s 自动纳入新卡,**INERT 除非全局开关 ON** —— housekeeping,非会话看门狗。
 
 ## 非目标
 - per-卡开关 / 父子级联(已砍)。
