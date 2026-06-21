@@ -100,8 +100,18 @@
   .kdot.done_unread{background:var(--doneu)} .kdot.idle{background:var(--idle)}
   .kdot.paused,.kdot.parked{background:var(--park)} .kdot.done{background:var(--done)}
   .kname{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .kreason{font-size:11.5px;color:var(--needs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%;flex:0 1 auto}
+  .kreason{font-size:11.5px;color:var(--needs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:42%;flex:0 1 auto}
   .ktime{font-size:11px;color:var(--faint);flex:0 0 auto}
+  .kid{cursor:pointer}
+  .schip.sm{font-size:9.5px;padding:1px 5px}
+  .kid-detail{padding:4px 2px 10px;border-bottom:1px solid var(--hair2)}
+  /* ---- action row (park/archive/merge/close) ---- */
+  .actrow{display:flex;gap:7px;flex-wrap:wrap}
+  .btn.sm{padding:8px 12px;font-size:13px;border-radius:9px}
+  .btn.busy,.btn.warn{opacity:.85;font-weight:600}
+  .btn.warn{color:var(--needs);border-color:var(--needs-edge)}
+  .btn.danger{color:var(--needs)}
+  .parkrow{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--faint)}
   /* ---- detail / drive ---- */
   .detail{margin-top:12px;padding-top:12px;border-top:1px solid var(--hair2);display:none}
   .card.open>.detail{display:block}
@@ -409,25 +419,83 @@ function cardHtml(r){
   if(r.children&&r.children.length){
     h+=`<div class="kids-wrap">`+r.children
       .slice().sort((a,b)=>RANK[a.band]-RANK[b.band])
-      .map(c=>`<div class="kid"><span class="kdot ${c.band}"></span><span class="kname">${esc(c.name)}</span>`+
-        (c.band==='needs_you'&&c.reason?`<span class="kreason">${esc(c.reason)}</span>`:`<span class="ktime">${humanIdle(c.since)}</span>`)+
-        `</div>`).join('')+`</div>`;
+      .map(c=>{
+        const copen=OPEN.has(c.id);
+        let kh=`<div class="kid${copen?' kopen':''}" data-kid="${esc(c.id)}"><span class="kdot ${c.band}"></span>`+
+          `<span class="kname">${esc(c.name)}</span><span class="schip sm ${c.band}">${LABEL[c.band]||c.band}</span>`+
+          (c.band==='needs_you'&&c.reason?`<span class="kreason">${esc(c.reason)}</span>`:`<span class="ktime">${humanIdle(c.since)}</span>`)+
+          `</div>`;
+        if(copen) kh+=`<div class="kid-detail">`+detailHtml(c)+`</div>`;
+        return kh;
+      }).join('')+`</div>`;
   }
-  h+=`<div class="detail">`;
+  h+=`<div class="detail">`+detailHtml(r)+`</div></div>`;
+  return h;
+}
+function detailHtml(r){
+  const i=r.init; const prog=(i.progress||i.summary||'').toString().trim();
+  let h='';
   if(prog) h+=`<div class="prog">${esc(prog)}</div>`;
   const arts=(i.artifacts||[]).filter(a=>a&&a.url);
   if(arts.length){ h+=`<div class="arts">`+arts.slice(0,6).map(a=>
     `<div class="art"><span class="k">${esc((a.kind||a.type||'link').slice(0,6))}</span><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title||a.url)}</a></div>`).join('')+`</div>`; }
-  const sid=(i.sessions||[])[0]||i.origin_session||'';
-  h+=`<div class="acts">`;
+  return h+actionsHtml(r);
+}
+// merge control for a sub-card: status text if a merge job is live, else a
+// 合并 button when it has unmerged commits (mirrors cockpit mergeOrLandBtn).
+function mergeControl(r,sid){
+  const mj=(DATA.merge_jobs||[]).find(j=>j&&j.sub_sid===sid);
+  if(mj){
+    if(mj.state==='queued') return `<span class="btn sm busy">排队中…</span>`;
+    if((mj.land||{}).wip_block) return `<span class="btn sm warn">落地受阻</span>`;
+    return `<span class="btn sm busy">合并中…</span>`;
+  }
+  const ms=r.init.merge_status;
+  if(ms && !(ms.ahead>0)) return '';   // nothing unmerged → no button
+  return `<button class="btn sm go merge-sub" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">合并</button>`;
+}
+function actionsHtml(r){
+  const i=r.init, sid=(i.sessions||[])[0]||i.origin_session||'';
+  const isSub=!!r.parent, parked=!!i.parked_until;
+  let h=`<div class="acts">`;
   if(sid) h+=`<button class="btn chat openchat" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">💬 打开对话</button>`;
-  h+=`<div class="sendrow"><input type="text" class="task" placeholder="或:派个子卡去做…"><button class="btn spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">spawn</button></div>`;
-  h+=`</div></div></div>`;
+  h+=`<div class="actrow">`;
+  h+= parked
+    ? `<button class="btn sm unpark" data-id="${esc(r.id)}">解挂</button>`
+    : `<button class="btn sm park" data-id="${esc(r.id)}">挂起</button>`;
+  if(isSub){
+    h+=mergeControl(r,sid);
+    h+=`<button class="btn sm danger close-sub" data-sid="${esc(sid)}" data-id="${esc(r.id)}">关闭</button>`;
+  }else{
+    h+=`<button class="btn sm archive" data-id="${esc(r.id)}">归档</button>`;
+  }
+  h+=`</div>`;
+  h+=`<div class="parkrow" data-park="${esc(r.id)}" hidden>挂起到:`+
+     `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="1h">1小时</button>`+
+     `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="tonight">今晚</button>`+
+     `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="tomorrow">明早</button>`+
+     `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="week">下周</button></div>`;
+  if(!isSub) h+=`<div class="sendrow"><input type="text" class="task" placeholder="或:派个子卡去做…"><button class="btn spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">spawn</button></div>`;
+  h+=`</div>`;
   return h;
 }
 
 // ===== light drive =====
+function wakeAt(when){
+  const d=new Date();
+  if(when==='1h'){ d.setHours(d.getHours()+1); }
+  else if(when==='tonight'){ if(d.getHours()>=21){ d.setDate(d.getDate()+1); } d.setHours(21,0,0,0); }
+  else if(when==='tomorrow'){ d.setDate(d.getDate()+1); d.setHours(9,0,0,0); }
+  else if(when==='week'){ d.setDate(d.getDate()+7); d.setHours(9,0,0,0); }
+  return d.toISOString();
+}
 function wireActions(root){
+  // P0: tap a sub-card row → expand/collapse its detail (chat / merge / close)
+  root.querySelectorAll('.kid').forEach(el=>el.onclick=(e)=>{
+    if(e.target.closest('button,a,input')) return;   // let inner controls handle their own clicks
+    e.stopPropagation(); const id=el.dataset.kid;
+    if(OPEN.has(id))OPEN.delete(id); else OPEN.add(id); render();
+  });
   root.querySelectorAll('.openchat').forEach(b=>b.onclick=(e)=>{
     e.stopPropagation(); openChat(b.dataset.sid, b.dataset.name);
   });
@@ -439,7 +507,45 @@ function wireActions(root){
     b.disabled=true; const r=await post('/api/new-session',{cwd,worktree:true,parent,prompt}); b.disabled=false;
     if(r.ok!==false&&!r.error){ inp.value=''; toast('子卡已起 ✓'); setTimeout(refresh,1200); } else toast(r.hint||r.error||'spawn 失败');
   });
+  // P1: 挂起 → reveal preset row; preset → park with computed wake_at
+  root.querySelectorAll('.park').forEach(b=>b.onclick=(e)=>{ e.stopPropagation();
+    const row=root.querySelector(`.parkrow[data-park="${cssEsc(b.dataset.id)}"]`); if(row) row.hidden=!row.hidden; });
+  root.querySelectorAll('.pk').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation();
+    b.disabled=true; const r=await post('/api/park',{id:b.dataset.id,wake_at:wakeAt(b.dataset.when),note:'(from phone)'}); b.disabled=false;
+    if(r.ok!==false&&!r.error){ toast('已挂起 ✓'); setTimeout(refresh,500); } else toast(r.error||'挂起失败'); });
+  root.querySelectorAll('.unpark').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation();
+    b.disabled=true; const r=await post('/api/unpark',{id:b.dataset.id}); b.disabled=false;
+    if(r.ok!==false&&!r.error){ toast('已解挂 ✓'); setTimeout(refresh,500); } else toast(r.error||'解挂失败'); });
+  root.querySelectorAll('.archive').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation();
+    if(!confirm('归档这张卡?(从看板移走,可在桌面归档区找回)')) return;
+    b.disabled=true; const r=await post('/api/archive',{id:b.dataset.id}); b.disabled=false;
+    if(r.ok!==false&&!r.error){ toast('已归档 ✓'); setTimeout(refresh,500); } else toast(r.error||'归档失败'); });
+  root.querySelectorAll('.merge-sub').forEach(b=>b.onclick=(e)=>{ e.stopPropagation();
+    mergeSub(b.dataset.sid, b.dataset.name, false); });
+  root.querySelectorAll('.close-sub').forEach(b=>b.onclick=(e)=>{ e.stopPropagation();
+    closeSub(b.dataset.sid, b.dataset.id, false); });
   root.querySelectorAll('.detail input').forEach(inp=>inp.onclick=e=>e.stopPropagation());
+}
+function cssEsc(s){ return (window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&'); }
+async function mergeSub(sid,name,force){
+  toast('正在通知子卡合并…');
+  const r=await post('/api/subcard-merge',{sid,target:'',force});   // target blank = main card's branch
+  if(r&&r.needs_confirm){
+    if(confirm('⚠️ '+(r.warn||'有未提交改动')+'\n仍要合并(只合已提交的部分)?')) return mergeSub(sid,name,true);
+    toast('已取消'); return;
+  }
+  if(r&&r.ok){ toast(r.queued?'已排队,等前一个合并落地…':('已通知子卡合并 '+(r.target||'')+';解完冲突自动落地')); setTimeout(refresh,800); }
+  else toast((r&&(r.error||r.hint))||'合并失败');
+}
+async function closeSub(sid,id,force){
+  toast(force?'强制关闭子卡 + 删 worktree…':'正在关闭子卡…');
+  const r=await post('/api/subcard-close',{sid,id,force});
+  if(r&&r.needs_confirm){
+    if(confirm('⚠️ 该子卡还不该删:\n  '+(r.hint||'还在使用中')+'\n\n仍要强制删 worktree + 分支吗?未提交改动会永久丢失。')) return closeSub(sid,id,true);
+    toast('已取消'); return;
+  }
+  if(r&&r.ok){ toast(r.removed_worktree?'✓ 已关闭 + 删 worktree':'✓ 已关闭'); setTimeout(refresh,600); }
+  else toast((r&&(r.error||r.hint))||'关闭失败');
 }
 function post(path,body){ const m=curM();
   return fetch(m.base+path+'?k='+encodeURIComponent(m.token||''),
