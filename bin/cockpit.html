@@ -737,8 +737,8 @@
             </div>
             <div style="font-size:11px;color:var(--ink-faint);line-height:1.5" id="happyDesc">开后,终端里跑的是 happy 接管的 claude —— 同一个进程,stray 终端和 Happy 手机 App 都能驱动(一进程多端、E2E、推送)。按机器、默认关。下次开终端生效。</div>
             <div style="font-size:11px;color:var(--needs);line-height:1.5;margin-top:4px;display:none" id="happyErr"></div>
-            <div class="lanurl" style="margin-top:8px"><button id="happyRegBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">📲 注册活跃卡片到 Happy</button></div>
-            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">逐张起一次 happy → 注册让手机看到 → 优雅停省内存;只动没开过的闲置卡。</div>
+            <div class="lanurl" style="margin-top:8px"><button id="happyRegBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">📲 注册活跃卡片到 Happy(同步历史)</button></div>
+            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">逐张起一次 happy → 把历史同步给手机 → 优雅停省内存;只动没开过的闲置卡。<b>注意:注册≠手机可唤醒</b> —— 停掉后 daemon 不再跟踪,手机点 resume 会失败。要在手机上驱动,先在驾驶舱终端打开那张卡(起一个在跑的会话),手机即可加入。</div>
           </div>
           <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
             <div class="lab">预热终端 · 为活跃卡片建立终端(开了 Happy 就走 happy claude)</div>

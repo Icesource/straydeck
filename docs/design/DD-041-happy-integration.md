@@ -49,9 +49,20 @@ stray = 看板 + 窗口 + 入口,happy = 驱动底座。
    - **唤醒**:stray 重开 = `happy --resume <claude-sid>`(实测可,claude 从 jsonl 起+重新注册);
      手机 = daemon spawn(用户实测可)。注:裸 `happy resume <hid>` 需 `agent.key`,我们两条
      真实路径都不走它,无关。
-4. **注册 pass ✅ 已实现**:对活跃卡逐张 `happy --resume <sid>`(注册)→ 映射 hid → `stop-session`
-   优雅停;覆盖「电脑没点开过」的卡,让手机也能看到/唤起。新建卡自动纳入。
+4. **注册 pass ✅ 已实现(范围已修正)**:对活跃卡逐张 `happy --resume <sid>`(注册)→ 映射 hid →
+   `stop-session` 优雅停;覆盖「电脑没点开过」的卡。新建卡自动纳入。
    注:**关掉 stray 终端 ≠ 停会话**(daemon 会让它继续后台跑),省内存必须显式 `stop-session`。
+
+   > **⚠ 实测修正(2026-06-21,daemon 日志铁证)**:注册 pass **只能同步历史(手机可读),不能让手机冷唤醒**。
+   > 手机 resume 走 daemon `resume-happy-session` RPC,要求 session 仍被 daemon **跟踪**;而 `stop-session`
+   > 把它移出跟踪 → 注册完(`ok+stopped`)再点手机 resume,daemon 报 `Session <hid> is not tracked by
+   > this daemon`(失败 hid 正是注册表里 stopped 的那批)。grill 期「优雅停→手机按需唤」的假设**不成立**。
+   > Happy daemon API:RPC `resume-/spawn-/stop-happy-session`;httpPort 路由 `/list /session-started
+   > /spawn-session /stop /stop-session`。推断只有 **daemon 自己 spawn 的会话**停掉后仍可远程重唤,
+   > `happy --resume` 直起的(本 pass 用的)一旦 stop 即唤不醒。
+   > **当前决议(用户选)**:保持现状 —— 注册=同步历史;要在手机上**驱动**,先从驾驶舱终端打开那张卡
+   > (起一个 running/tracked 的会话),手机即可 resume 加入。UI 文案已据此更正(注册按钮标「同步历史」)。
+   > **未来若要真冷唤醒**:注册改走 daemon `/spawn-session`(session daemon-owned)或不 stop 保持常驻(费内存、限张数)。
    - **pid→hid 映射**:sessions.json 是 E2E 加密的,本地唯一链路是运行进程的 cmdline
      (`--resume <sid>`);`happy daemon list` 给 `{hid,pid}`,按 pid 的 `ps -o command` 反查 sid →
      `_happy_hid_for_sid`(对 LIVE daemon 实测 3/3 round-trip)。
