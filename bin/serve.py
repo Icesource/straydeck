@@ -2454,6 +2454,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
+        "/api/prewarm": "_handle_prewarm",
         "/api/send": "_handle_send",
         "/api/suggest": "_handle_suggest",
         "/api/resource-refresh": "_handle_resource_refresh",
@@ -2641,6 +2642,50 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         the terminal modal) so claude/ttyd processes don't pile up."""
         self._close_terminal((body.get("sid") or "").strip())
         return self._reply(200, {"ok": True})
+
+    def _handle_prewarm(self, body: dict):
+        """DD-040: eagerly open terminals for the live-board cards so they show
+        up in Happy and resume instantly (no lazy wait on first open). SAFE:
+        only ADDS terminals — never kills a live one. Skips: filed cards
+        (done/archived/paused/sealed), cards already holding a healthy terminal,
+        and cards whose session is CURRENTLY generating (protects the session
+        you're driving, incl. this one). Capped. Each spawn reuses /api/terminal
+        via a loopback self-call, so it honors the Happy toggle automatically."""
+        import urllib.request
+        try:
+            d = json.loads(DASHBOARD_JSON.read_text())
+        except Exception:
+            return self._reply(500, {"error": "no dashboard"})
+        live = live_snapshot()
+        try:
+            cap = max(1, min(30, int(body.get("cap") or 10)))
+        except Exception:
+            cap = 10
+        started, skip = [], {"filed": 0, "running": 0, "has_term": 0, "cap": 0, "no_sid": 0, "error": 0}
+        for ws in (d.get("workspaces") or []):
+            for i in (ws.get("initiatives") or []):
+                sid = (i.get("sessions") or [None])[0]
+                if not sid:
+                    skip["no_sid"] += 1; continue
+                if i.get("sealed") or i.get("status") in ("done", "archived", "paused"):
+                    skip["filed"] += 1; continue
+                ex = _TERMINALS.get(sid)
+                if ex and _pid_alive(ex.get("pid")) and _holder_session_alive(ex):
+                    skip["has_term"] += 1; continue        # healthy terminal — leave it
+                if (live.get(sid) or {}).get("status") == "running":
+                    skip["running"] += 1; continue          # mid-generation — never disturb
+                if len(started) >= cap:
+                    skip["cap"] += 1; continue
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{_BOUND_PORT}/api/terminal",
+                        data=json.dumps({"sid": sid, "force": True}).encode(),
+                        headers={"Content-Type": "application/json"})
+                    urllib.request.urlopen(req, timeout=30).read()
+                    started.append(sid)
+                except Exception:
+                    skip["error"] += 1
+        return self._reply(200, {"ok": True, "started": len(started), "skipped": skip, "cap": cap})
 
     def _handle_terminal(self, body: dict):
         """DD-015 Stage 3: spawn a localhost ttyd running `claude --resume <sid>`

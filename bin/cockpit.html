@@ -731,6 +731,11 @@
           </div>
           <div class="err" id="lanErr" style="display:none"></div>
           <div class="warn">仅局域网直连,绝不内网穿透。带 token 的链接别外发。</div>
+          <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
+            <div class="lab">预热终端 · 为活跃卡片建立终端(开了 Happy 就走 happy claude)</div>
+            <div class="lanurl"><button id="prewarmBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">🔥 预热活跃卡片终端</button></div>
+            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">只新建、不动正在跑的;跳过已完成/归档/挂起。</div>
+          </div>
         </div>
       </div>
       <div class="viewtog" id="viewtog"><button data-v="project" title="按项目 · 快捷键 1">按项目</button><button data-v="attention" title="按注意力 · 快捷键 2">按注意力</button><button data-v="archive" title="归档 · 快捷键 3">归档</button></div>
@@ -2298,6 +2303,13 @@
     panel.addEventListener('click',e=>e.stopPropagation());
     document.addEventListener('click',()=>panel.classList.remove('on'));
     tog.addEventListener('change',()=>set(tog.checked));
+    const pw=document.getElementById('prewarmBtn');
+    if(pw) pw.addEventListener('click',async()=>{
+      pw.disabled=true; const o=pw.textContent; pw.textContent='预热中…(每张约 1 秒)';
+      try{ const r=await fetch(ORIGIN+'/api/prewarm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cap:12})}).then(x=>x.json());
+        pw.textContent=`✓ 已建 ${r.started} 张` ; setTimeout(()=>{pw.textContent=o;pw.disabled=false;},2500);
+      }catch(e){ pw.textContent='失败'; setTimeout(()=>{pw.textContent=o;pw.disabled=false;},2000); }
+    });
     panel.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
       const txt=document.getElementById(b.dataset.copy).textContent;
       navigator.clipboard.writeText(txt).then(()=>{const o=b.textContent;b.textContent='已复制';setTimeout(()=>b.textContent=o,1200);});
