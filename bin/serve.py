@@ -606,6 +606,48 @@ def _happy_enabled() -> bool:
     return on and _has_happy()
 
 
+def _happy_config_on() -> bool:
+    """Just the cache/config.json {"happy_terminal"} bit (ignores env + install
+    state). The UI needs the raw config value so the toggle reflects what the
+    user pressed, separate from whether it's actually EFFECTIVE."""
+    try:
+        return bool(json.loads((CACHE_DIR / "config.json").read_text()).get("happy_terminal"))
+    except Exception:
+        return False
+
+
+def _set_happy_config(enabled: bool) -> None:
+    """DD-041 slice 2: persist the global Happy-bridge toggle into
+    cache/config.json {"happy_terminal": bool}, preserving every other key.
+    Read fresh by _happy_enabled() at each terminal spawn, so flipping it takes
+    effect on the NEXT terminal open — no serve restart."""
+    cfg_path = CACHE_DIR / "config.json"
+    with _cache_lock("config"):
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except Exception:
+            cfg = {}
+        cfg["happy_terminal"] = bool(enabled)
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+
+
+def _happy_state() -> dict:
+    """State for the cockpit's global Happy toggle (DD-041 slice 2). `enabled` is
+    the EFFECTIVE state (config-or-env AND happy installed); `config` is the raw
+    persisted bit; `env_forced` flags STRAY_HAPPY=1 (can't be turned off from the
+    UI); `installed` gates the switch (no happy → bare claude regardless)."""
+    return {
+        "enabled": _happy_enabled(),
+        "installed": _has_happy(),
+        "config": _happy_config_on(),
+        "env_forced": (os.environ.get("STRAY_HAPPY", "").strip().lower()
+                       in ("1", "true", "yes", "on")),
+    }
+
+
 def _claude_launch() -> str:
     """Launcher for the interactive session. With the Happy bridge ON, it's
     `happy` (which IS Claude under Happy — `happy --resume`/`--session-id …`,
@@ -2053,6 +2095,24 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, _lan_enable())
         return self._reply(200, _lan_disable())
 
+    def _handle_happy_get(self):
+        """DD-041 slice 2: current global Happy-bridge state for the cockpit
+        toggle."""
+        return self._reply(200, _happy_state())
+
+    def _handle_happy(self, body: dict):
+        """DD-041 slice 2: flip the global Happy bridge at runtime. {enable:true}
+        writes config.happy_terminal=true → the NEXT terminal opens under happy
+        (one process, drivable from stray's terminal AND the Happy phone app);
+        {enable:false} → bare claude. Per-machine, local-trust (same model as the
+        LAN toggle). No-op-with-hint when happy isn't installed."""
+        enable = bool(body.get("enable"))
+        if enable and not _has_happy():
+            return self._reply(200, {**_happy_state(),
+                "error": "happy 未安装(`bash -lc 'command -v happy'` 找不到)。装好再开。"})
+        _set_happy_config(enable)
+        return self._reply(200, _happy_state())
+
     def _handle_live(self):
         return self._reply(200, {"live": live_snapshot()})
 
@@ -2283,6 +2343,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
         "/api/lan": "_handle_lan_get",
+        "/api/happy": "_handle_happy_get",
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
@@ -2472,6 +2533,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/resource-ack": "_handle_resource_ack",
         "/api/set-anchor": "_handle_set_anchor",
         "/api/lan": "_handle_lan",
+        "/api/happy": "_handle_happy",
     }
 
     def do_POST(self):
