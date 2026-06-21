@@ -636,6 +636,13 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
     enhancement, not required)."""
     h = _terminal_holder()
     name = "stray-" + sid[:8]
+    if _happy_enabled():
+        # DD-040: happy refuses / misbehaves when it sees it's inside tmux ($TMUX
+        # set). Unset it so happy runs claude DIRECTLY in this one stray tmux
+        # holder (it does NOT spawn its own tmux interactively — useTmux is gated
+        # on TMUX_SESSION_NAME, unset here). Result: single tmux, so scroll/copy/
+        # send-keys behave exactly like a normal stray terminal.
+        inner = "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
         # Mouse ON so the WHEEL scrolls tmux scrollback. Two copy gestures coexist so
         # the user is never stuck (mouse on / mouse off can't both have ⌘C AND scroll,

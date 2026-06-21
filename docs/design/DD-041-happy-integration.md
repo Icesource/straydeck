@@ -1,0 +1,47 @@
+# DD-041:Happy 接入 —— stray 终端内嵌 happy(多端驱动)
+
+**Status**: Design 定稿(grill 收敛 2026-06-21,实现中)
+**Author**: Claude (with user)
+**相关**: DD-018(webterminal 底座)、DD-040(多端 LAN)、外部 [Happy](https://github.com/slopus/happy)
+
+## Why / 定位
+多端的「驱动」交给 Happy(它一进程多客户端,手机/桌面无缝切、E2E、推送),
+stray 保留它的价值层:**注意力看板 + webterminal 这个形态**。所以定位是
+**「stray 里内嵌 happy」**:stray 的 ttyd 窗口里跑的就是 happy 接管的 claude。
+stray = 看板 + 窗口 + 入口,happy = 驱动底座。
+
+## 关键事实(grill 期实测得到)
+1. **happy 不在交互态叠自己的 tmux**:`useTmux` 仅当 `TMUX_SESSION_NAME` 设置时才真;
+   普通 `happy --resume` 直接起 claude。→ 只要 stray 起 happy 前 **`unset $TMUX`**,
+   就是 **stray 单层 tmux → happy → claude**,没有嵌套。实测输入/滚动/复制/输出全正常。
+2. **用法是 `happy <claude flags>`**(happy 本身即 Claude),不是 `happy claude …`。
+   resume:`happy --resume <sid>`;新建:`happy --session-id <sid>`。
+3. **按需唤起成立**:happy daemon 有 `spawn-happy-session / resumeSession / stopSession`
+   RPC,定位就是「spawn sessions away from your computer」。**用户手机实测:优雅关闭的
+   会话能从手机 resume**(硬杀的不行)。→ 不必全量常驻。
+4. **内存**:单个**在跑**的 happy 会话 ≈ claude(~60-90MB)+ happy 运行时(~40-60MB,
+   做 E2E+中继同步,每会话一个)+ CLI 壳(~13MB)+ 全局 daemon ~25MB(共享)。
+   **优雅停掉 = 本地 ~0**(只剩中继侧历史)。所以开销由**并发在跑数**封顶,不是注册数。
+
+## 设计决议(grill)
+- **机制**:stray holder 内 `unset TMUX TMUX_PANE` 后起 `happy <flags>`(单层 tmux)。
+- **范围**:**一个全局「全开 / 全关」开关**(默认关,按机器)。
+  - 砍掉 per-卡开关 + 父子级联 —— happy 的风险是 per-机器(开不开外联),per-卡抠粒度无意义。
+- **常驻策略**:**不全量常驻**。注册(各起一次进 happy)→ **优雅停省内存** → 手机/stray 按需唤。
+  内存只花在「此刻真在跑的几个」。
+- **硬约束**:停 happy 会话**必须优雅**(daemon stopSession / 善后信号),**绝不 kill -9**,
+  否则会变成「唤不醒」的死会话。
+- **合并不受影响**:子卡合并是独立 merge-agent + 纯 git(`_merge.py`),不依赖驱动终端的 tmux。
+
+## 实现切片
+1. **基础(已实测)**:`_wrap_in_holder` 在 happy 模式下 `unset $TMUX`;`_claude_launch="happy"`。
+2. **全局开关 UI**:cockpit 一个 switch 写 `config.happy_terminal`(已有读取逻辑)。默认关。
+3. **优雅停止机制**(唯一待定螺丝):确定 stray 怎么优雅停一个 happy 会话(daemon RPC?
+   SIGTERM 给 happy 进程让它善后?)—— 实测决定。
+4. **注册 pass**:对活跃卡逐张起一次 happy(注册)→ 优雅停;覆盖「电脑没点开过」的卡,
+   让手机也能看到/唤起。新建卡自动纳入。
+
+## 非目标
+- per-卡开关 / 父子级联(已砍)。
+- 全量常驻在线(用按需唤起替代)。
+- happy 会话命名(happy 现按路径标;命名要改 happy 源码,后话)。
