@@ -144,6 +144,30 @@ def test_subtask_metadata():
     assert m["worktree"] == "/w/a" and m["jsonl"] == "/j/c1.jsonl"
 
 
+def test_root_parent_flattens_grandchildren():
+    """子卡启动的子卡也算主卡的子卡: a grandchild's attribution walks up to the
+    top-level main card, never nesting under its spawner."""
+    # M (organic main, NOT in registry) ← A (child of M) ← B (child of A)
+    by_sid = {
+        "A": {"sid": "A", "parent": "M"},
+        "B": {"sid": "B", "parent": "A"},
+    }
+    assert _created.root_parent(by_sid, "A") == "M"
+    assert _created.root_parent(by_sid, "B") == "M"   # grandchild → root, not A
+    assert _created.root_parent(by_sid, "M") == "M"   # organic main → itself
+
+
+def test_root_parent_direct_child_and_unknown():
+    by_sid = {"A": {"sid": "A", "parent": "M"}}
+    assert _created.root_parent(by_sid, "A") == "M"   # one hop, no over-walk
+    assert _created.root_parent(by_sid, "Z") == "Z"   # spawner not registered → as-is
+
+
+def test_root_parent_cycle_guard():
+    by_sid = {"A": {"sid": "A", "parent": "B"}, "B": {"sid": "B", "parent": "A"}}
+    assert _created.root_parent(by_sid, "A") in ("A", "B")   # terminates, no hang
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

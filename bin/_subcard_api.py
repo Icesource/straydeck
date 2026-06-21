@@ -123,6 +123,24 @@ class SubcardAPI:
         return S._resume_cwd_for(sid)
 
     @staticmethod
+    def _resolve_root_parent(parent_sid: str) -> str:
+        """Flatten grandchildren: a sub-card spawned BY a sub-card attaches to the
+        TOP-LEVEL card (the main session), not its spawner — '子卡启动的子卡也算主卡
+        的子卡', no 2-level nesting. Walk the created-cards parent chain up to the
+        root (the first ancestor with no recorded parent, i.e. the organic main
+        session, or one not in the registry). Because the flatten is applied at
+        every creation, stored chains are already ≤1 deep, but we walk fully (with
+        cycle guard) to be safe. ATTRIBUTION only — the caller keeps the immediate
+        spawner for the git fork/merge base and the identity injection."""
+        if S._created is None or not parent_sid:
+            return parent_sid
+        try:
+            by_sid = S._created.by_sid(S._created.load(str(S.CREATED_JSON)))
+            return S._created.root_parent(by_sid, parent_sid)
+        except Exception:
+            return parent_sid
+
+    @staticmethod
     def _recorded_base_branch(sid: str) -> str:
         """The branch this sub-card was forked from at spawn (recorded in the
         created-cards registry) — the branch it should merge BACK to. Empty for
@@ -196,6 +214,13 @@ class SubcardAPI:
         if not cl0:
             return (400, {"error": "not a git repo",
                                      "hint": "子卡要在一个 git 仓库目录里 spawn"})
+        # Flatten grandchildren (用户 2026-06-18): when a sub-card spawns a sub-card,
+        # the new card attaches to the TOP-LEVEL main card, NOT its spawner — no
+        # 2-level nesting ('子卡启动的子卡也算主卡的子卡'). ATTRIBUTION only: the git
+        # fork/merge base stays the immediate spawner's branch (work flows
+        # child→spawner→main, via fork_base below), and the identity injection still
+        # names the immediate spawner so '合并到主卡' isn't misread as merge-to-main.
+        attribution_parent = self._resolve_root_parent(parent)
         # 空任务允许(grilled 2026-06-12 Q1=A):照常建 worktree+分支,起裸 claude;
         # 用户进终端说的第一句话就是它的任务。卡照常注册为公民(待开工)。
         claude = shutil.which("claude")
@@ -326,7 +351,7 @@ class SubcardAPI:
             try:
                 S._created.register(str(S.CREATED_JSON), token, name=name, cwd=cwd,
                                   worktree_path=wt_path, worktree_name=wt_name,
-                                  parent=parent or None, initial_task=prompt or "",
+                                  parent=attribution_parent or None, initial_task=prompt or "",
                                   base_branch=fork_base or None)
                 S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
             except Exception:
@@ -366,7 +391,7 @@ class SubcardAPI:
         threading.Thread(target=_probe_trust_dialog, daemon=True).start()
         url = ("http://127.0.0.1:" + str(port) + "/") if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
-                   "parent": parent, "url": url, "token": token, "sid": child_sid}
+                   "parent": attribution_parent, "url": url, "token": token, "sid": child_sid}
         if not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")

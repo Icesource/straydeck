@@ -222,7 +222,10 @@ def kickstart() -> tuple[bool, str]:
     return True, "kickstarted"
 
 
-def _wait_ping(port: int = 9876, timeout: float = 15.0) -> bool:
+def _wait_ping(port: int = 9876, timeout: float = 45.0) -> bool:
+    # 45s, not 15: the PRODUCTION instance runs full background init (first-sync,
+    # schedulers, resource poll) and boots slower than the STRAY_NO_BG smoke — a
+    # tighter window false-negatives a restart that actually succeeded.
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
