@@ -571,22 +571,61 @@ def live_snapshot() -> dict:
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
 
 
-_HAS_HAPPY = None
-def _has_happy() -> bool:
-    """Is `happy` runnable? Checked the way the terminal runs it — a LOGIN shell
-    (`bash -lc`) — because happy often lives under nvm, which the launchd-managed
-    serve's minimal PATH lacks (shutil.which would wrongly say no). Cached."""
-    global _HAS_HAPPY
-    if _HAS_HAPPY is None:
-        if shutil.which("happy"):
-            _HAS_HAPPY = True
-        else:
+_UNSET = object()
+_HAPPY_BIN_DIR = _UNSET
+def _happy_bin_dir() -> str | None:
+    """Directory that holds the `happy` binary — AND its sibling `node`, since
+    happy is a `#!/usr/bin/env node` script that needs node on PATH too. Resolved
+    once (cached) because the launchd-managed serve has a minimal PATH and nvm is
+    typically loaded only in an INTERACTIVE rc (~/.zshrc), so neither
+    `shutil.which` nor `bash -lc` can see happy. Probe order: serve PATH → bash
+    login → the user's interactive login shell (loads nvm) → newest nvm node bin.
+    None when happy genuinely isn't installed."""
+    global _HAPPY_BIN_DIR
+    if _HAPPY_BIN_DIR is not _UNSET:
+        return _HAPPY_BIN_DIR
+    cand = shutil.which("happy")
+    if not cand:
+        # bash login, then the user's real login shell INTERACTIVELY (nvm lives in
+        # ~/.zshrc, which only an interactive shell sources).
+        probes = [["bash", "-lc", "command -v happy"]]
+        ush = os.environ.get("SHELL") or ""
+        if ush:
+            probes.append([ush, "-ic", "command -v happy"])
+        for p in probes:
             try:
-                _HAS_HAPPY = subprocess.run(["bash", "-lc", "command -v happy"],
-                    capture_output=True, timeout=8).returncode == 0
+                r = subprocess.run(p, capture_output=True, text=True, timeout=10)
             except Exception:
-                _HAS_HAPPY = False
-    return _HAS_HAPPY
+                continue
+            for ln in reversed((r.stdout or "").splitlines()):
+                ln = ln.strip()
+                if ln and os.path.isfile(ln) and os.path.basename(ln) == "happy":
+                    cand = ln; break
+            if cand:
+                break
+    if not cand:
+        import glob
+        hits = glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/happy"))
+        # newest install wins; require node alongside (happy's interpreter)
+        hits = [h for h in hits if os.path.exists(os.path.join(os.path.dirname(h), "node"))]
+        if hits:
+            cand = max(hits, key=lambda h: os.path.getmtime(h))
+    _HAPPY_BIN_DIR = os.path.dirname(cand) if cand else None
+    return _HAPPY_BIN_DIR
+
+
+def _happy_path_prefix() -> str:
+    """A `export PATH=<happy-bin-dir>:"$PATH"; ` snippet to prepend to any shell
+    command that runs `happy`, so happy AND node resolve even under launchd's
+    minimal PATH. Empty when happy isn't installed."""
+    d = _happy_bin_dir()
+    return ('export PATH=' + shlex.quote(d) + ':"$PATH"; ') if d else ""
+
+
+def _has_happy() -> bool:
+    """Is `happy` runnable? True iff we resolved a happy bin dir (see
+    _happy_bin_dir — covers nvm/launchd where shutil.which & `bash -lc` miss)."""
+    return _happy_bin_dir() is not None
 
 
 def _happy_enabled() -> bool:
@@ -665,10 +704,11 @@ _HAPPY_PASS_LOCK = threading.Lock()
 
 
 def _happy_cli(args: list[str], timeout: float = 20.0) -> tuple[int, str, str]:
-    """Run `happy <args>` the way terminals do — a LOGIN shell (`bash -lc`) — so
-    nvm-managed happy is on PATH even under launchd's minimal env."""
+    """Run `happy <args>` via `bash -lc`, prepending the resolved happy bin dir to
+    PATH (see _happy_path_prefix) so happy AND its node interpreter resolve even
+    under launchd's minimal PATH / nvm-in-.zshrc."""
     try:
-        cmd = "happy " + " ".join(shlex.quote(a) for a in args)
+        cmd = _happy_path_prefix() + "happy " + " ".join(shlex.quote(a) for a in args)
         p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout)
         return p.returncode, p.stdout, p.stderr
     except Exception as e:
@@ -745,7 +785,10 @@ def _happy_register_one(sid: str, timeout: float = 30.0) -> dict:
     if not sid:
         return {"sid": sid, "ok": False, "reason": "no_sid"}
     cwd = _resume_cwd_for(sid)
-    inner = "unset TMUX TMUX_PANE; "
+    # PATH prefix so happy + node resolve under launchd's minimal PATH (same
+    # reason as the interactive terminal holder; the registration tmux is a
+    # detached `bash -lc` with the same stripped PATH).
+    inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; "
     if cwd:
         inner += "cd " + shlex.quote(cwd) + " && "
     inner += "exec happy --dangerously-skip-permissions --resume " + shlex.quote(sid)
@@ -902,7 +945,11 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         # holder (it does NOT spawn its own tmux interactively — useTmux is gated
         # on TMUX_SESSION_NAME, unset here). Result: single tmux, so scroll/copy/
         # send-keys behave exactly like a normal stray terminal.
-        inner = "unset TMUX TMUX_PANE; " + inner
+        # Prepend the resolved happy bin dir to PATH too: the ttyd shell is a
+        # `bash -lc` whose PATH (inherited from the launchd-managed serve) lacks
+        # nvm, so a bare `happy` would be 'command not found'. _happy_path_prefix
+        # puts happy + node back on PATH; empty string when happy isn't installed.
+        inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
         # Mouse ON so the WHEEL scrolls tmux scrollback. Two copy gestures coexist so
         # the user is never stuck (mouse on / mouse off can't both have ⌘C AND scroll,
