@@ -571,6 +571,46 @@ def live_snapshot() -> dict:
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
 
 
+_HAS_HAPPY = None
+def _has_happy() -> bool:
+    """Is `happy` runnable? Checked the way the terminal runs it — a LOGIN shell
+    (`bash -lc`) — because happy often lives under nvm, which the launchd-managed
+    serve's minimal PATH lacks (shutil.which would wrongly say no). Cached."""
+    global _HAS_HAPPY
+    if _HAS_HAPPY is None:
+        if shutil.which("happy"):
+            _HAS_HAPPY = True
+        else:
+            try:
+                _HAS_HAPPY = subprocess.run(["bash", "-lc", "command -v happy"],
+                    capture_output=True, timeout=8).returncode == 0
+            except Exception:
+                _HAS_HAPPY = False
+    return _HAS_HAPPY
+
+
+def _happy_enabled() -> bool:
+    """DD-040 Happy bridge (opt-in, per machine). When ON, interactive
+    webterminals launch `happy claude …` instead of bare `claude` — so the SAME
+    one process is drivable both in stray's terminal (local) and the Happy phone
+    app (remote): one process, many clients, no jsonl fork. OFF by default.
+    Enabled via env STRAY_HAPPY=1 or cache/config.json {"happy_terminal":true};
+    read fresh at every terminal spawn, so flipping it needs no restart. Falls
+    back to bare claude if `happy` isn't installed."""
+    on = (os.environ.get("STRAY_HAPPY", "").strip().lower() in ("1", "true", "yes", "on"))
+    if not on:
+        try:
+            on = bool(json.loads((CACHE_DIR / "config.json").read_text()).get("happy_terminal"))
+        except Exception:
+            on = False
+    return on and _has_happy()
+
+
+def _claude_launch() -> str:
+    """'happy claude' when the Happy bridge is on + installed, else 'claude'."""
+    return "happy claude" if _happy_enabled() else "claude"
+
+
 def _terminal_holder() -> str | None:
     """The detach/reattach session holder to run claude inside, so the session
     survives ttyd WS drops (page refresh). MUST replay the screen on reattach
@@ -2651,7 +2691,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # the converged local path (observe/inject/jump). We never `zellij
         # attach` a local session — that resizes the user's real terminal.
         mode = "resume"
-        inner = "claude --dangerously-skip-permissions --resume " + shlex.quote(sid)
+        inner = _claude_launch() + " --dangerously-skip-permissions --resume " + shlex.quote(sid)
         if cwd:
             inner = "cd " + shlex.quote(cwd) + " && " + inner
         # Run inside a holder (abduco/tmux) if available, so a page refresh
@@ -2731,11 +2771,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 _TERMINALS.pop(sid, None)
                 _save_terminals()
         if fresh:
-            inner = ("cd " + shlex.quote(cwd) + " && claude --session-id "
+            inner = ("cd " + shlex.quote(cwd) + " && " + _claude_launch() + " --session-id "
                      + shlex.quote(sid) + " --dangerously-skip-permissions")
         else:
-            inner = ("cd " + shlex.quote(cwd) + " && claude --dangerously-skip-permissions"
-                     " --resume " + shlex.quote(sid))
+            inner = ("cd " + shlex.quote(cwd) + " && " + _claude_launch()
+                     + " --dangerously-skip-permissions --resume " + shlex.quote(sid))
         inner, holder_name = _wrap_in_holder(sid, inner)
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
@@ -2820,12 +2860,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                   + shlex.quote(branch) + " " + shlex.quote(wt_path)
                   + " || git -C " + shlex.quote(main_repo) + " worktree add "
                   + shlex.quote(wt_path))
-            parts = (["claude", "--session-id", child_sid, "--dangerously-skip-permissions"]
+            parts = (_claude_launch().split() + ["--session-id", child_sid, "--dangerously-skip-permissions"]
                      + ([prompt] if prompt else []))
             inner = (mk + " ; cd " + shlex.quote(wt_path) + " && "
                      + " ".join(shlex.quote(p) for p in parts))
         else:
-            parts = (["claude", "--session-id", child_sid, "--dangerously-skip-permissions"]
+            parts = (_claude_launch().split() + ["--session-id", child_sid, "--dangerously-skip-permissions"]
                      + ([prompt] if prompt else []))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
         inner, holder_name = _wrap_in_holder(token, inner)
