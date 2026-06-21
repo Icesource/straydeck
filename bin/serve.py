@@ -607,8 +607,12 @@ def _happy_enabled() -> bool:
 
 
 def _claude_launch() -> str:
-    """'happy claude' when the Happy bridge is on + installed, else 'claude'."""
-    return "happy claude" if _happy_enabled() else "claude"
+    """Launcher for the interactive session. With the Happy bridge ON, it's
+    `happy` (which IS Claude under Happy — `happy --resume`/`--session-id …`,
+    all claude flags pass straight through; NOTE: it's `happy <claude flags>`,
+    NOT `happy claude <flags>` — `claude` is not a happy subcommand). Else bare
+    `claude`."""
+    return "happy" if _happy_enabled() else "claude"
 
 
 def _terminal_holder() -> str | None:
