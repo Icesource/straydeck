@@ -2662,24 +2662,35 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": "no dashboard"})
         live = live_snapshot()
         try:
-            cap = max(1, min(30, int(body.get("cap") or 10)))
+            cap = max(1, min(60, int(body.get("cap") or 10)))
         except Exception:
             cap = 10
-        started, skip = [], {"filed": 0, "running": 0, "has_term": 0, "cap": 0, "no_sid": 0, "error": 0}
+        convert = bool(body.get("convert"))        # also restart BARE terminals under happy
+        exclude = set(body.get("exclude") or [])   # sids never to touch (e.g. the driving session)
+        started, converted = [], 0
+        skip = {"filed": 0, "running": 0, "has_term": 0, "already_happy": 0,
+                "excluded": 0, "cap": 0, "no_sid": 0, "error": 0}
         for ws in (d.get("workspaces") or []):
             for i in (ws.get("initiatives") or []):
                 sid = (i.get("sessions") or [None])[0]
                 if not sid:
                     skip["no_sid"] += 1; continue
+                if sid in exclude:
+                    skip["excluded"] += 1; continue
                 if i.get("sealed") or i.get("status") in ("done", "archived", "paused"):
                     skip["filed"] += 1; continue
-                ex = _TERMINALS.get(sid)
-                if ex and _pid_alive(ex.get("pid")) and _holder_session_alive(ex):
-                    skip["has_term"] += 1; continue        # healthy terminal — leave it
                 if (live.get(sid) or {}).get("status") == "running":
                     skip["running"] += 1; continue          # mid-generation — never disturb
+                ex = _TERMINALS.get(sid)
+                healthy = bool(ex and _pid_alive(ex.get("pid")) and _holder_session_alive(ex))
+                if healthy and ex.get("happy"):
+                    skip["already_happy"] += 1; continue     # already in Happy
+                if healthy and not convert:
+                    skip["has_term"] += 1; continue          # bare, but convert not requested
                 if len(started) >= cap:
                     skip["cap"] += 1; continue
+                if healthy and convert:
+                    self._close_terminal(sid); converted += 1   # restart it under happy
                 try:
                     req = urllib.request.Request(
                         f"http://127.0.0.1:{_BOUND_PORT}/api/terminal",
@@ -2689,7 +2700,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     started.append(sid)
                 except Exception:
                     skip["error"] += 1
-        return self._reply(200, {"ok": True, "started": len(started), "skipped": skip, "cap": cap})
+        return self._reply(200, {"ok": True, "started": len(started),
+                                 "converted": converted, "skipped": skip, "cap": cap})
 
     def _handle_terminal(self, body: dict):
         """DD-015 Stage 3: spawn a localhost ttyd running `claude --resume <sid>`
@@ -2776,7 +2788,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "name": "stray-" + sid[:8], "based": True}
+                           "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "mode": mode})
@@ -2843,7 +2855,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "name": "stray-" + sid[:8], "based": True}
+                           "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "sid": sid, "fresh": fresh})
@@ -2935,7 +2947,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                             "name": "stray-" + token[:8], "based": True}
+                             "name": "stray-" + token[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         if _created is not None:
             try:
