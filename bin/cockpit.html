@@ -1068,7 +1068,7 @@
     mid_running:'In flight', activity_running:'AI working', mid_preparing:'Preparing…',
     mid_preparing_title:'Card created; the AI summary (progress / resources / name) fills in shortly.',
     sec_blockers:'Blockers / waiting', sec_resources:'External resources',
-    res_recheck:'⟳ Re-check', res_recheck_title:'Re-check live status with a1/gh',
+    res_recheck:'⟳ Re-check', res_recheck_title:'Re-check the live status of these resources',
     next_prefix:'▸ Next:', next_title:'The next action, inferred by the AI', sd_next:'Next',
     tl_progress:'Progress', no_progress:'(no progress summary yet)', fresh_tag:'● Live · this round',
     es_noclaude_t:'⚠ claude CLI not found',
@@ -1276,7 +1276,7 @@
   function fmtAgo(iso){const tp=Date.parse(iso);if(isNaN(tp))return '';const s=(Date.now()-tp)/1000;
     if(LANG==='en')return s<90?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';
     return s<90?'刚刚':s<3600?Math.floor(s/60)+'分钟前':s<86400?Math.floor(s/3600)+'小时前':Math.floor(s/86400)+'天前';}
-  // freshness for the chip tooltip: live-queried (a1/gh) vs session-text vs error.
+  // freshness for the chip tooltip: live-queried via a provider CLI vs session-text vs error.
   function resFreshTip(a){const src=a&&a.status_source;
     if(src&&src!=='session')return LANG==='en'?`${src} live-checked · ${fmtAgo(a.status_fetched_at)||'just now'}`:`${src} 实查 · ${fmtAgo(a.status_fetched_at)||'刚刚'}`;
     if(a&&a.status_error)return LANG==='en'?`live-check failed (${a.status_error}) · showing session state`:`实查失败(${a.status_error})· 显示会话态`;
@@ -1987,7 +1987,7 @@
     const active=sorted.filter(a=>!isResTerminal(a)), done=sorted.filter(a=>isResTerminal(a));
     const both=active.length&&done.length;
     let h=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${ea.length}</span>`+
-      (rid?`<button class="res-refresh" title="${esc(t('res_recheck_title','用 a1/gh 实查这些资源的最新状态'))}" onclick="refreshResources(event,'${rid}')">${t('res_recheck','⟳ 实查')}</button>`:'')+`</div>`;
+      (rid?`<button class="res-refresh" title="${esc(t('res_recheck_title','实查这些资源的最新状态'))}" onclick="refreshResources(event,'${rid}')">${t('res_recheck','⟳ 实查')}</button>`:'')+`</div>`;
     if(active.length) h+=(both?`<div class="tr-sub">${t('tr_active','待你处理')}</div>`:'')+active.map(resChip).join('');
     if(done.length) h+=(both?`<div class="tr-sub">${t('tr_done','已完成')}</div>`:'')+done.map(resChip).join('');
     return h;}
@@ -2240,7 +2240,7 @@
   // and lives in the terminal sidebar.)
   let tt;function toast(m,ms){const el=document.getElementById('toast');el.textContent=m;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),ms||1800);}
   // DD-035 S3: manual ⟳ — ask the server to live-query one card's resources via
-  // a1/gh, then reload so the refreshed statuses + any transition events show.
+  // the provider CLI, then reload so the refreshed statuses + any transition events show.
   async function refreshResources(ev,id){ if(ev)ev.stopPropagation(); if(!id)return;
     const btn=ev&&ev.currentTarget; if(btn){btn.disabled=true;btn.textContent='⟳ 实查中…';}
     try{

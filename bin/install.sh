@@ -241,7 +241,7 @@ path = sys.argv[1]
 START = "<!-- claude-stray:resource-prompt START -->"
 END = "<!-- claude-stray:resource-prompt END -->"
 body = ("When you create or reference an external resource through a CLI/skill "
-        "(`gh`, `a1`/aone, etc.) — an MR/PR, CR, ISSUE, deployment, or release — "
+        "(e.g. `gh`, or your platform's own CLI) — an MR/PR, CR, ISSUE, deployment, or release — "
         "print its **full URL** in your reply. When you create or substantially "
         "edit a document, print its **full path**. One short line is enough. "
         "(This lets claude-stray collect the resources a session produced and "
