@@ -8,11 +8,12 @@
 [![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](../LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#安装)
 [![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
 
 **别让自己迷失在海量的 Claude Code 会话和上下文里。**<br />
 claude-stray 把它们放进同一块看板，按"谁在等你"排序——每条会话都有 AI 总结。
 
-[**安装**](#安装) &nbsp;&bull;&nbsp; [工作原理](#工作原理) &nbsp;&bull;&nbsp; [Changelog](../CHANGELOG.md) &nbsp;&bull;&nbsp; [English](../README.md)
+[**安装**](#安装) &nbsp;&bull;&nbsp; [工作原理](#工作原理) &nbsp;&bull;&nbsp; [Discord](https://discord.gg/RcfCabvy2K) &nbsp;&bull;&nbsp; [Changelog](../CHANGELOG.md) &nbsp;&bull;&nbsp; [English](../README.md)
 
 </div>
 

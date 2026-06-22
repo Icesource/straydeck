@@ -8,11 +8,12 @@
 [![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#install)
 [![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
 
 **Don't stray in a sea of Claude Code sessions and context.**<br />
 claude-stray puts them all on one board, sorted by who's waiting — every session summarized by AI.
 
-[**Install**](#install) &nbsp;&bull;&nbsp; [How it works](#how-it-works) &nbsp;&bull;&nbsp; [Changelog](CHANGELOG.md) &nbsp;&bull;&nbsp; [中文文档](docs/README.zh-CN.md)
+[**Install**](#install) &nbsp;&bull;&nbsp; [How it works](#how-it-works) &nbsp;&bull;&nbsp; [Discord](https://discord.gg/RcfCabvy2K) &nbsp;&bull;&nbsp; [Changelog](CHANGELOG.md) &nbsp;&bull;&nbsp; [中文文档](docs/README.zh-CN.md)
 
 </div>
 

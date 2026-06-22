@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>claude-stray — an attention cockpit for parallel Claude Code sessions</title>
+<meta name="description" content="Run a bunch of Claude Code agents at once? claude-stray puts them on one board, sorted by who's waiting — every session summarized by AI, resume any of them in place." />
+<meta property="og:title" content="claude-stray" />
+<meta property="og:description" content="Don't stray in a sea of Claude Code sessions and context. One board, sorted by who's waiting on you." />
+<meta property="og:image" content="https://raw.githubusercontent.com/Icesource/claude-stray/main/docs/assets/social-preview.png" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary_large_image" />
+<style>
+  :root{
+    --bg:#0b0c0f; --panel:#15161b; --panel2:#1b1d23; --ink:#e9eaee; --dim:#9aa1ab;
+    --faint:#6b7280; --accent:#ff8a3d; --accent-soft:rgba(255,138,61,.13); --hair:#262931;
+    --green:#4ec98f; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.6;
+    -webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:980px;margin:0 auto;padding:0 22px}
+  /* hero */
+  header.hero{text-align:center;padding:64px 22px 30px}
+  .brand{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.5px}
+  .brand b{color:var(--accent)}
+  .thesis{font-size:25px;font-weight:700;margin:22px auto 6px;max-width:640px;line-height:1.32}
+  .thesis .em{color:var(--accent)}
+  .sub{color:var(--dim);font-size:15.5px;max-width:600px;margin:0 auto 26px}
+  /* install box */
+  .cmd{display:inline-flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--hair);
+    border-radius:10px;padding:11px 14px;font-family:var(--mono);font-size:13.5px;color:var(--ink);max-width:100%}
+  .cmd code{white-space:nowrap;overflow:auto}
+  .cmd button{flex:none;font:inherit;font-size:12px;background:var(--accent-soft);color:var(--accent);
+    border:1px solid transparent;border-radius:6px;padding:4px 9px;cursor:pointer}
+  .cmd button:hover{border-color:var(--accent)}
+  .runline{color:var(--faint);font-size:13px;margin-top:11px;font-family:var(--mono)}
+  .runline b{color:var(--dim);font-weight:500}
+  .ctas{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:26px 0 34px}
+  .btn{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding:10px 18px;
+    border-radius:9px;border:1px solid var(--hair);background:var(--panel);color:var(--ink)}
+  .btn:hover{text-decoration:none;border-color:#3a3d45}
+  .btn.primary{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--accent)}
+  .btn.discord{background:#5865f2;border-color:#5865f2;color:#fff}
+  .shot{display:block;width:100%;max-width:880px;margin:8px auto 0;border:1px solid var(--hair);
+    border-radius:12px;box-shadow:0 16px 50px rgba(0,0,0,.5)}
+  /* sections */
+  section{padding:46px 0 6px}
+  h2{font-size:21px;font-weight:700;margin:0 0 6px}
+  .lead{color:var(--dim);font-size:14.5px;margin:0 0 26px}
+  /* steps */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .step{background:var(--panel);border:1px solid var(--hair);border-radius:12px;padding:18px}
+  .step .n{font-family:var(--mono);color:var(--accent);font-size:13px;font-weight:700}
+  .step h3{font-size:15px;margin:8px 0 6px}
+  .step p{color:var(--dim);font-size:13.5px;margin:0}
+  .step code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--hair);
+    border-radius:5px;padding:1px 6px;color:var(--ink)}
+  /* features */
+  .feats{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .feat{background:var(--panel);border:1px solid var(--hair);border-radius:12px;padding:18px 20px}
+  .feat h3{font-size:15.5px;margin:0 0 7px;display:flex;align-items:center;gap:9px}
+  .feat h3 .ic{font-size:17px}
+  .feat p{color:var(--dim);font-size:13.5px;margin:0 0 9px}
+  .feat .how{font-size:13px;color:var(--ink)}
+  .feat .how b{color:var(--accent);font-weight:600}
+  .feat code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--hair);
+    border-radius:5px;padding:1px 6px;color:var(--ink);white-space:nowrap}
+  /* costs/req strip */
+  .strip{background:var(--panel);border:1px solid var(--hair);border-radius:12px;padding:18px 22px;color:var(--dim);font-size:14px}
+  .strip b{color:var(--ink)}
+  footer{text-align:center;color:var(--faint);font-size:13px;padding:40px 22px 56px;margin-top:30px;border-top:1px solid var(--hair)}
+  footer a{margin:0 8px}
+  @media (max-width:720px){
+    .steps,.feats{grid-template-columns:1fr}
+    .thesis{font-size:21px}
+    header.hero{padding-top:42px}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="brand">claude<b>-stray</b></div>
+    <div class="thesis">Don't <span class="em">stray</span> in a sea of Claude Code sessions and context.</div>
+    <p class="sub">An attention cockpit for parallel Claude Code sessions — one local board, sorted by who's waiting on you, every session summarized by AI.</p>
+
+    <div class="cmd">
+      <code id="cmd">curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash</code>
+      <button onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);this.textContent='copied'">copy</button>
+    </div>
+    <div class="runline">then <b>stray --serve</b> and open <b>http://127.0.0.1:9876/</b></div>
+
+    <div class="ctas">
+      <a class="btn primary" href="https://github.com/Icesource/claude-stray">★ GitHub</a>
+      <a class="btn discord" href="https://discord.gg/RcfCabvy2K">Join the Discord</a>
+      <a class="btn" href="https://github.com/Icesource/claude-stray#install">Docs</a>
+    </div>
+
+    <img class="shot" src="assets/hero.gif" alt="claude-stray board: Claude Code sessions sorted by who's waiting on you, opening a card to its summary and resources, then resuming a session in an embedded terminal" />
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section>
+    <h2>Up and running in 30 seconds</h2>
+    <p class="lead">No config, no login. macOS + the Claude Code CLI is all you need.</p>
+    <div class="steps">
+      <div class="step"><div class="n">1 · install</div><h3>Run the one-liner</h3><p>Plain shell, Claude isn't involved. Clones to <code>~/.claude-stray</code> and wires up the hooks. It offers to install <code>tmux</code>/<code>ttyd</code> if missing.</p></div>
+      <div class="step"><div class="n">2 · serve</div><h3>Start the board</h3><p>Just one command: <code>stray --serve</code>. It keeps itself fresh in the background as you finish sessions.</p></div>
+      <div class="step"><div class="n">3 · open</div><h3>Look at one board</h3><p>Open <code>127.0.0.1:9876</code>. Your last 10 days of sessions become cards, sorted by who's waiting on you.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What you actually do with it</h2>
+    <p class="lead">Each feature, and how you use it.</p>
+    <div class="feats">
+
+      <div class="feat">
+        <h3><span class="ic">🎯</span> Triage, not a list</h3>
+        <p>Sessions sort into attention bands in real time, from Claude Code's own hooks.</p>
+        <div class="how"><b>How:</b> just look at the top. The <b>Waiting on you</b> band is what needs a decision — with the question right on the card. Nothing to configure.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">🧠</span> AI keeps the progress</h3>
+        <p>Every session gets an AI summary on its card: progress, blocker, next step.</p>
+        <div class="how"><b>How:</b> read the card instead of re-reading a transcript. Close the terminal — the context is still there when you come back.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">⌨️</span> Resume in place</h3>
+        <p>Jump back into any session without leaving the board.</p>
+        <div class="how"><b>How:</b> click a card → <b>Terminal</b>. You're back in that session (<code>claude --resume</code>) right in the browser — or keep using your own terminal.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">🌿</span> Split into sub-cards</h3>
+        <p>Lean parent/child agent collaboration, each in its own git worktree so they never collide.</p>
+        <div class="how"><b>How:</b> from a session run <code>stray spawn "fix the auth timeout"</code>. It shows up nested under the card; merge it back with one click.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">🔗</span> Resources, collected</h3>
+        <p>The MRs, PRs, issues, and releases a session touched, gathered onto its card with live status.</p>
+        <div class="how"><b>How:</b> nothing — they appear automatically (open / merged / closed). The whole footprint of a task in one place.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">📱</span> From your phone or PC</h3>
+        <p>See who's waiting and reply from any device on the same wifi.</p>
+        <div class="how"><b>How:</b> <code>stray --serve --lan</code>, then open the printed URL on your phone (touch view at <code>/m</code>) or another computer. Same-LAN only, token-gated.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">☾</span> Snooze what isn't now</h3>
+        <p>A card blocked on something external (a review, a freeze) shouldn't grab attention.</p>
+        <div class="how"><b>How:</b> park it — it leaves <b>Waiting on you</b> and auto-wakes at the time you set.</div>
+      </div>
+
+      <div class="feat">
+        <h3><span class="ic">🐈‍⬛</span> A cat that recites poetry</h3>
+        <p>A little pixel cat naps in the corner.</p>
+        <div class="how"><b>How:</b> nothing to do — its bubble rotates AI tips and the odd line of verse. Tools are allowed some personality.</div>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>What it costs</h2>
+    <div class="strip">
+      Everything runs on the cheap <b>Haiku</b> model, and only when a session ends — never on every keystroke.
+      <b>On a Pro/Max plan</b> it's a small slice of your subscription's Haiku quota — nothing to think about.
+      <b>On an API key</b> it's real but small; <code style="font-family:var(--mono)">stray --cost</code> prints a live, itemized breakdown so you stay in control.
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  MIT · built on top of Claude Code, not affiliated with Anthropic
+  <div style="margin-top:10px">
+    <a href="https://github.com/Icesource/claude-stray">GitHub</a> ·
+    <a href="https://discord.gg/RcfCabvy2K">Discord</a> ·
+    <a href="https://github.com/Icesource/claude-stray/blob/main/docs/README.zh-CN.md">中文</a>
+  </div>
+</footer>
+
+</body>
+</html>
