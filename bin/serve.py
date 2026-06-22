@@ -571,22 +571,61 @@ def live_snapshot() -> dict:
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
 
 
-_HAS_HAPPY = None
-def _has_happy() -> bool:
-    """Is `happy` runnable? Checked the way the terminal runs it — a LOGIN shell
-    (`bash -lc`) — because happy often lives under nvm, which the launchd-managed
-    serve's minimal PATH lacks (shutil.which would wrongly say no). Cached."""
-    global _HAS_HAPPY
-    if _HAS_HAPPY is None:
-        if shutil.which("happy"):
-            _HAS_HAPPY = True
-        else:
+_UNSET = object()
+_HAPPY_BIN_DIR = _UNSET
+def _happy_bin_dir() -> str | None:
+    """Directory that holds the `happy` binary — AND its sibling `node`, since
+    happy is a `#!/usr/bin/env node` script that needs node on PATH too. Resolved
+    once (cached) because the launchd-managed serve has a minimal PATH and nvm is
+    typically loaded only in an INTERACTIVE rc (~/.zshrc), so neither
+    `shutil.which` nor `bash -lc` can see happy. Probe order: serve PATH → bash
+    login → the user's interactive login shell (loads nvm) → newest nvm node bin.
+    None when happy genuinely isn't installed."""
+    global _HAPPY_BIN_DIR
+    if _HAPPY_BIN_DIR is not _UNSET:
+        return _HAPPY_BIN_DIR
+    cand = shutil.which("happy")
+    if not cand:
+        # bash login, then the user's real login shell INTERACTIVELY (nvm lives in
+        # ~/.zshrc, which only an interactive shell sources).
+        probes = [["bash", "-lc", "command -v happy"]]
+        ush = os.environ.get("SHELL") or ""
+        if ush:
+            probes.append([ush, "-ic", "command -v happy"])
+        for p in probes:
             try:
-                _HAS_HAPPY = subprocess.run(["bash", "-lc", "command -v happy"],
-                    capture_output=True, timeout=8).returncode == 0
+                r = subprocess.run(p, capture_output=True, text=True, timeout=10)
             except Exception:
-                _HAS_HAPPY = False
-    return _HAS_HAPPY
+                continue
+            for ln in reversed((r.stdout or "").splitlines()):
+                ln = ln.strip()
+                if ln and os.path.isfile(ln) and os.path.basename(ln) == "happy":
+                    cand = ln; break
+            if cand:
+                break
+    if not cand:
+        import glob
+        hits = glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/happy"))
+        # newest install wins; require node alongside (happy's interpreter)
+        hits = [h for h in hits if os.path.exists(os.path.join(os.path.dirname(h), "node"))]
+        if hits:
+            cand = max(hits, key=lambda h: os.path.getmtime(h))
+    _HAPPY_BIN_DIR = os.path.dirname(cand) if cand else None
+    return _HAPPY_BIN_DIR
+
+
+def _happy_path_prefix() -> str:
+    """A `export PATH=<happy-bin-dir>:"$PATH"; ` snippet to prepend to any shell
+    command that runs `happy`, so happy AND node resolve even under launchd's
+    minimal PATH. Empty when happy isn't installed."""
+    d = _happy_bin_dir()
+    return ('export PATH=' + shlex.quote(d) + ':"$PATH"; ') if d else ""
+
+
+def _has_happy() -> bool:
+    """Is `happy` runnable? True iff we resolved a happy bin dir (see
+    _happy_bin_dir — covers nvm/launchd where shutil.which & `bash -lc` miss)."""
+    return _happy_bin_dir() is not None
 
 
 def _happy_enabled() -> bool:
@@ -604,6 +643,270 @@ def _happy_enabled() -> bool:
         except Exception:
             on = False
     return on and _has_happy()
+
+
+def _happy_config_on() -> bool:
+    """Just the cache/config.json {"happy_terminal"} bit (ignores env + install
+    state). The UI needs the raw config value so the toggle reflects what the
+    user pressed, separate from whether it's actually EFFECTIVE."""
+    try:
+        return bool(json.loads((CACHE_DIR / "config.json").read_text()).get("happy_terminal"))
+    except Exception:
+        return False
+
+
+def _set_happy_config(enabled: bool) -> None:
+    """DD-041 slice 2: persist the global Happy-bridge toggle into
+    cache/config.json {"happy_terminal": bool}, preserving every other key.
+    Read fresh by _happy_enabled() at each terminal spawn, so flipping it takes
+    effect on the NEXT terminal open — no serve restart."""
+    cfg_path = CACHE_DIR / "config.json"
+    with _cache_lock("config"):
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except Exception:
+            cfg = {}
+        cfg["happy_terminal"] = bool(enabled)
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+
+
+def _happy_state() -> dict:
+    """State for the cockpit's global Happy toggle (DD-041 slice 2). `enabled` is
+    the EFFECTIVE state (config-or-env AND happy installed); `config` is the raw
+    persisted bit; `env_forced` flags STRAY_HAPPY=1 (can't be turned off from the
+    UI); `installed` gates the switch (no happy → bare claude regardless)."""
+    return {
+        "enabled": _happy_enabled(),
+        "installed": _has_happy(),
+        "config": _happy_config_on(),
+        "env_forced": (os.environ.get("STRAY_HAPPY", "").strip().lower()
+                       in ("1", "true", "yes", "on")),
+    }
+
+
+# ── DD-041 slice 4: Happy register pass ───────────────────────────────────────
+# Register idle active cards with the Happy daemon (so the phone app sees/wakes
+# them) then GRACEFUL-stop to free memory. Lifecycle per card:
+#   spawn `happy --resume <sid>` (detached, ttyd-less tmux, unset $TMUX → single
+#   layer) → poll `happy daemon list` for the new session (matched by the spawned
+#   process's `--resume <sid>` cmdline → its happySessionId/hid) → `happy daemon
+#   stop-session <hid>` (NEVER kill -9; a hard kill makes a registered session
+#   un-wakeable) → tear down the now-idle holder. Serial + capped, so peak extra
+#   memory is one session at a time. Idempotent via the registry.
+HAPPY_REGISTRY_JSON = CACHE_DIR / "happy_registry.json"
+_HAPPY_REG_SOCKET = (_TMUX_SOCKET or "stray") + "-hreg"   # isolated from real terminals
+_HAPPY_PASS = {"running": False, "started": 0, "done": 0, "total": 0,
+               "ok": 0, "at": None, "last": None}
+_HAPPY_PASS_LOCK = threading.Lock()
+
+
+def _happy_cli(args: list[str], timeout: float = 20.0) -> tuple[int, str, str]:
+    """Run `happy <args>` via `bash -lc`, prepending the resolved happy bin dir to
+    PATH (see _happy_path_prefix) so happy AND its node interpreter resolve even
+    under launchd's minimal PATH / nvm-in-.zshrc."""
+    try:
+        cmd = _happy_path_prefix() + "happy " + " ".join(shlex.quote(a) for a in args)
+        p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except Exception as e:
+        return 1, "", str(e)
+
+
+def _happy_daemon_sessions() -> list:
+    """Parse `happy daemon list` → [{happySessionId, pid, startedBy}, …]. The
+    command prints a human header then a JSON array; slice from the first '['."""
+    rc, out, _ = _happy_cli(["daemon", "list"], timeout=15)
+    if rc != 0:
+        return []
+    i = out.find("[")
+    if i < 0:
+        return []
+    try:
+        arr = json.loads(out[i:])
+        return arr if isinstance(arr, list) else []
+    except Exception:
+        return []
+
+
+def _pid_cmdline(pid) -> str:
+    try:
+        p = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
+                           capture_output=True, text=True, timeout=5)
+        return p.stdout.strip()
+    except Exception:
+        return ""
+
+
+def _happy_hid_for_sid(sid: str) -> str | None:
+    """Map a claude session id → its LIVE happySessionId (hid). sessions.json is
+    E2E-encrypted, so the only local link is the running process: `happy --resume
+    <sid>` carries the sid on its command line, and `happy daemon list` reports
+    that process's pid. Match cmdline → hid. None when no live happy runs it
+    (exactly the case once we've stop-session'd it)."""
+    if not sid:
+        return None
+    for ent in _happy_daemon_sessions():
+        pid = ent.get("pid")
+        if pid and sid in _pid_cmdline(pid):
+            return ent.get("happySessionId")
+    return None
+
+
+def _load_happy_registry() -> dict:
+    try:
+        d = json.loads(HAPPY_REGISTRY_JSON.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _record_happy_registry(sid: str, entry: dict) -> None:
+    """Merge one card's outcome into cache/happy_registry.json under lock."""
+    with _cache_lock("happy-registry"):
+        reg = _load_happy_registry()
+        reg[sid] = {**(reg.get(sid) or {}), **entry}
+        HAPPY_REGISTRY_JSON.parent.mkdir(parents=True, exist_ok=True)
+        HAPPY_REGISTRY_JSON.write_text(json.dumps(reg, indent=2, ensure_ascii=False))
+
+
+def _kill_reg_holder(sess: str) -> None:
+    """Tear down a registration holder. ONLY call after the happy session inside
+    has already exited (stop-session succeeded) or never registered — this is
+    tmux bookkeeping cleanup, NOT a kill -9 of a live happy session."""
+    run_cmd(["tmux", "-L", _HAPPY_REG_SOCKET, "kill-session", "-t", sess])
+
+
+def _happy_register_one(sid: str, timeout: float = 30.0) -> dict:
+    """Register ONE claude session with Happy, then graceful-stop it. Returns
+    {sid, ok, hid, stopped, reason}. Never kill -9s a registered session."""
+    if not sid:
+        return {"sid": sid, "ok": False, "reason": "no_sid"}
+    cwd = _resume_cwd_for(sid)
+    # PATH prefix so happy + node resolve under launchd's minimal PATH (same
+    # reason as the interactive terminal holder; the registration tmux is a
+    # detached `bash -lc` with the same stripped PATH).
+    inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; "
+    if cwd:
+        inner += "cd " + shlex.quote(cwd) + " && "
+    inner += "exec happy --dangerously-skip-permissions --resume " + shlex.quote(sid)
+    sess = "hreg-" + sid[:8]
+    # Fresh holder each pass — drop any stale one first (it can't be a live happy
+    # we care about; registrations are stopped, not left running).
+    _kill_reg_holder(sess)
+    rc, _, err = run_cmd(["tmux", "-L", _HAPPY_REG_SOCKET, "new-session", "-d",
+                          "-s", sess, "bash", "-lc", inner])
+    if rc != 0:
+        return {"sid": sid, "ok": False, "reason": "spawn_failed:" + (err or "")[:80]}
+    # Poll until the new happy session registers with the daemon (claude has to
+    # boot + connect to the relay first — a few seconds).
+    deadline = time.monotonic() + timeout
+    hid = None
+    while time.monotonic() < deadline:
+        time.sleep(1.5)
+        hid = _happy_hid_for_sid(sid)
+        if hid:
+            break
+    if not hid:
+        # Never registered (happy failed to start / not logged in / no claude).
+        # No relay session was created, so tearing down the holder is safe.
+        _kill_reg_holder(sess)
+        return {"sid": sid, "ok": False, "reason": "register_timeout"}
+    # Graceful stop (frees local memory; the session stays wakeable from phone).
+    stopped = False
+    for _ in range(2):
+        rc, out, _ = _happy_cli(["daemon", "stop-session", hid], timeout=20)
+        if rc == 0 and "Session stopped" in out:
+            stopped = True
+            break
+        time.sleep(1.0)
+    if stopped:
+        time.sleep(0.5)
+        _kill_reg_holder(sess)          # happy already exited → just clean tmux
+    # If stop failed we DELIBERATELY leave the holder running rather than kill -9
+    # (a hard kill would orphan an un-wakeable session). It's registered + alive;
+    # the user can stop it from the phone and the next pass will retry.
+    return {"sid": sid, "ok": True, "hid": hid, "stopped": stopped,
+            "reason": "registered" if stopped else "registered_stop_failed"}
+
+
+def _happy_register_candidates(exclude=None, force: bool = False) -> list:
+    """Idle active cards that need registering: a real sid, not filed, not
+    generating, NO live terminal (i.e. not already open/driven on this machine —
+    those are either already-registered-under-happy or bare-and-must-not-fork),
+    and not already registered (unless force). Targets exactly the design's
+    'cards the computer never opened'."""
+    exclude = set(exclude or [])
+    try:
+        d = json.loads(DASHBOARD_JSON.read_text())
+    except Exception:
+        return []
+    live = live_snapshot()
+    reg = _load_happy_registry()
+    out = []
+    seen = set()
+    for ws in (d.get("workspaces") or []):
+        for i in (ws.get("initiatives") or []):
+            sid = (i.get("sessions") or [None])[0]
+            if not sid or sid in seen or sid in exclude:
+                continue
+            if i.get("sealed") or i.get("status") in ("done", "archived", "paused"):
+                continue
+            if (live.get(sid) or {}).get("status") == "running":
+                continue                                   # mid-generation — never disturb
+            ex = _TERMINALS.get(sid)
+            if ex and _pid_alive(ex.get("pid")) and _holder_session_alive(ex):
+                continue                                   # already open/driven here
+            if not force and (reg.get(sid) or {}).get("ok"):
+                continue                                   # already registered
+            seen.add(sid)
+            out.append(sid)
+    return out
+
+
+def _happy_register_pass(cap: int = 12, exclude=None, force: bool = False) -> dict:
+    """Run a register pass over the idle active cards. Serial + capped (peak +1
+    session). No-op when Happy is off. Updates _HAPPY_PASS for the UI. Safe to
+    call from the manual endpoint AND the background loop — guarded so two never
+    overlap."""
+    if not _happy_enabled():
+        return {"ok": False, "reason": "happy_off"}
+    with _HAPPY_PASS_LOCK:
+        if _HAPPY_PASS["running"]:
+            return {"ok": False, "reason": "already_running"}
+        _HAPPY_PASS["running"] = True
+    started = ok = 0
+    try:
+        cands = _happy_register_candidates(exclude=exclude, force=force)[:max(1, cap)]
+        _HAPPY_PASS.update({"total": len(cands), "started": 0, "done": 0, "ok": 0})
+        for sid in cands:
+            _HAPPY_PASS["started"] = (started := started + 1)
+            res = _happy_register_one(sid)
+            _record_happy_registry(sid, {**res, "at": _now_iso()})
+            _HAPPY_PASS["done"] += 1
+            if res.get("ok"):
+                _HAPPY_PASS["ok"] = (ok := ok + 1)
+        _HAPPY_PASS["last"] = {"total": len(cands), "ok": ok}
+        return {"ok": True, "total": len(cands), "registered": ok}
+    finally:
+        _HAPPY_PASS["at"] = _now_iso()
+        _HAPPY_PASS["running"] = False
+
+
+def _happy_register_loop(stop_event) -> None:
+    """DD-041 slice 4: auto-include new active cards. Periodically register the
+    idle ones the user hasn't opened, then graceful-stop — INERT unless the
+    global Happy toggle is ON (so it does nothing by default). Idempotent via the
+    registry; serial + capped, so it's housekeeping, not a session supervisor."""
+    while not stop_event.wait(240.0):
+        if not _happy_enabled():
+            continue
+        try:
+            _happy_register_pass(cap=8)
+        except Exception:
+            pass
 
 
 def _claude_launch() -> str:
@@ -642,7 +945,11 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         # holder (it does NOT spawn its own tmux interactively — useTmux is gated
         # on TMUX_SESSION_NAME, unset here). Result: single tmux, so scroll/copy/
         # send-keys behave exactly like a normal stray terminal.
-        inner = "unset TMUX TMUX_PANE; " + inner
+        # Prepend the resolved happy bin dir to PATH too: the ttyd shell is a
+        # `bash -lc` whose PATH (inherited from the launchd-managed serve) lacks
+        # nvm, so a bare `happy` would be 'command not found'. _happy_path_prefix
+        # puts happy + node back on PATH; empty string when happy isn't installed.
+        inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
         # Mouse ON so the WHEEL scrolls tmux scrollback. Two copy gestures coexist so
         # the user is never stuck (mouse on / mouse off can't both have ⌘C AND scroll,
@@ -2053,6 +2360,47 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, _lan_enable())
         return self._reply(200, _lan_disable())
 
+    def _handle_happy_get(self):
+        """DD-041 slice 2: current global Happy-bridge state for the cockpit
+        toggle. Adds the register-pass status so the panel can show progress."""
+        return self._reply(200, {**_happy_state(), "register": dict(_HAPPY_PASS)})
+
+    def _handle_happy(self, body: dict):
+        """DD-041 slice 2: flip the global Happy bridge at runtime. {enable:true}
+        writes config.happy_terminal=true → the NEXT terminal opens under happy
+        (one process, drivable from stray's terminal AND the Happy phone app);
+        {enable:false} → bare claude. Per-machine, local-trust (same model as the
+        LAN toggle). No-op-with-hint when happy isn't installed."""
+        enable = bool(body.get("enable"))
+        if enable and not _has_happy():
+            return self._reply(200, {**_happy_state(),
+                "error": "happy 未安装(`bash -lc 'command -v happy'` 找不到)。装好再开。"})
+        _set_happy_config(enable)
+        return self._reply(200, _happy_state())
+
+    def _handle_happy_register(self, body: dict):
+        """DD-041 slice 4: kick a register pass — for each idle active card with no
+        live terminal, briefly `happy --resume <sid>` to register it with the
+        Happy daemon (so the phone can see/wake it) then graceful-stop to free
+        memory. Runs in the BACKGROUND (each card can take ~tens of seconds);
+        poll /api/happy for progress. Returns 202 if it kicked, 200 if one's
+        already running or Happy is off."""
+        if not _happy_enabled():
+            return self._reply(200, {"ok": False, "reason": "Happy 未开启(先打开全局开关)",
+                                     "register": dict(_HAPPY_PASS)})
+        if _HAPPY_PASS.get("running"):
+            return self._reply(200, {"ok": True, "already": True, "register": dict(_HAPPY_PASS)})
+        try:
+            cap = max(1, min(40, int(body.get("cap") or 12)))
+        except Exception:
+            cap = 12
+        force = bool(body.get("force"))
+        exclude = body.get("exclude") or []
+        threading.Thread(target=_happy_register_pass,
+                         kwargs={"cap": cap, "force": force, "exclude": exclude},
+                         daemon=True, name="ccw-happy-register").start()
+        return self._reply(202, {"ok": True, "started": True, "register": dict(_HAPPY_PASS)})
+
     def _handle_live(self):
         return self._reply(200, {"live": live_snapshot()})
 
@@ -2283,6 +2631,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
         "/api/lan": "_handle_lan_get",
+        "/api/happy": "_handle_happy_get",
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
@@ -2472,6 +2821,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/resource-ack": "_handle_resource_ack",
         "/api/set-anchor": "_handle_set_anchor",
         "/api/lan": "_handle_lan",
+        "/api/happy": "_handle_happy",
+        "/api/happy-register": "_handle_happy_register",
     }
 
     def do_POST(self):
@@ -4146,6 +4497,13 @@ def serve(open_browser: bool = True, lan: bool = False):
         if not _NO_BG:
             threading.Thread(target=_terminal_reaper_loop, args=(stop_scheduler,),
                              daemon=True, name="ccw-terminal-reaper").start()
+
+        # DD-041 slice 4: auto-register new active cards with Happy (then
+        # graceful-stop). Always started, but INERT until the global Happy toggle
+        # is ON — the loop short-circuits on _happy_enabled() each tick.
+        if not _NO_BG:
+            threading.Thread(target=_happy_register_loop, args=(stop_scheduler,),
+                             daemon=True, name="ccw-happy-register").start()
 
         # (DD-040: the wifi-follow rebind loop is started by _lan_enable() when
         # LAN access turns on — at boot via --lan or later via the cockpit

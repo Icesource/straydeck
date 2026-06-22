@@ -731,6 +731,20 @@
           </div>
           <div class="err" id="lanErr" style="display:none"></div>
           <div class="warn">仅局域网直连,绝不内网穿透。带 token 的链接别外发。</div>
+          <!-- DD-041 Happy 入口暂时隐藏(集成未打磨好,后续在开发分支继续探索)。
+               后端(/api/happy、/api/happy-register、注册 loop)保留且默认关/INERT;
+               这里只藏 UI 入口。要恢复:删掉本注释包裹即可。 -->
+          <!--
+          <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
+            <div class="lh" style="margin-bottom:2px"><b style="font-size:13px">🍵 Happy 驱动(全局)</b>
+              <label class="switch"><input type="checkbox" id="happyToggle"><span class="sl"></span></label>
+            </div>
+            <div style="font-size:11px;color:var(--ink-faint);line-height:1.5" id="happyDesc">开后,终端里跑的是 happy 接管的 claude —— 同一个进程,stray 终端和 Happy 手机 App 都能驱动(一进程多端、E2E、推送)。按机器、默认关。下次开终端生效。</div>
+            <div style="font-size:11px;color:var(--needs);line-height:1.5;margin-top:4px;display:none" id="happyErr"></div>
+            <div class="lanurl" style="margin-top:8px"><button id="happyRegBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">📲 注册活跃卡片到 Happy(同步历史)</button></div>
+            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">逐张起一次 happy → 把历史同步给手机 → 优雅停省内存;只动没开过的闲置卡。<b>注意:注册≠手机可唤醒</b> —— 停掉后 daemon 不再跟踪,手机点 resume 会失败。要在手机上驱动,先在驾驶舱终端打开那张卡(起一个在跑的会话),手机即可加入。</div>
+          </div>
+          -->
           <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
             <div class="lab">预热终端 · 为活跃卡片建立终端(开了 Happy 就走 happy claude)</div>
             <div class="lanurl"><button id="prewarmBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">🔥 预热活跃卡片终端</button></div>
@@ -2298,8 +2312,42 @@
       catch(e){ err.style.display='block'; err.textContent='操作失败:'+e; }
       tog.disabled=false;
     }
+    // DD-041 slice 2/4: global Happy bridge toggle + register pass
+    const htog=document.getElementById('happyToggle'), hdesc=document.getElementById('happyDesc'),
+          herr=document.getElementById('happyErr'), hreg=document.getElementById('happyRegBtn');
+    const HAPPY_BASE='开后,终端里跑的是 happy 接管的 claude —— 同一个进程,stray 终端和 Happy 手机 App 都能驱动(一进程多端、E2E、推送)。按机器、默认关。下次开终端生效。';
+    function paintHappy(s){
+      if(!htog||!s)return;
+      htog.checked=!!s.config; htog.disabled=!s.installed||!!s.env_forced;
+      herr.style.display=s.error?'block':'none'; if(s.error)herr.textContent=s.error;
+      let note='';
+      if(!s.installed) note=' · ⚠ 本机未装 happy,开关无效';
+      else if(s.env_forced) note=' · 环境变量 STRAY_HAPPY 已强制开启';
+      else if(s.config&&!s.enabled) note=' · ⚠ 配置已开但未生效';
+      const r=s.register||{};
+      if(r.running) note+=` · 注册中 ${r.done||0}/${r.total||0}`;
+      else if(r.last) note+=` · 上次注册 ${r.last.ok||0}/${r.last.total||0}`;
+      hdesc.textContent=HAPPY_BASE+note;
+      if(hreg) hreg.disabled=!s.enabled||r.running;
+    }
+    async function loadHappy(){ try{paintHappy(await fetch(ORIGIN+'/api/happy').then(r=>r.json()));}catch(e){} }
+    if(htog) htog.addEventListener('change',async()=>{
+      htog.disabled=true;
+      try{ paintHappy(await fetch(ORIGIN+'/api/happy',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({enable:htog.checked})}).then(r=>r.json())); }
+      catch(e){ herr.style.display='block'; herr.textContent='操作失败:'+e; }
+    });
+    if(hreg) hreg.addEventListener('click',async()=>{
+      hreg.disabled=true; const o=hreg.textContent; hreg.textContent='注册中…(每张几十秒,后台跑)';
+      try{ await fetch(ORIGIN+'/api/happy-register',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}); }
+      catch(e){}
+      setTimeout(()=>{hreg.textContent=o;loadHappy();},2500);
+      const iv=setInterval(async()=>{ await loadHappy();
+        const r=(await fetch(ORIGIN+'/api/happy').then(x=>x.json()).catch(()=>({}))).register||{};
+        if(!r.running){clearInterval(iv);} },4000);
+    });
     btn.addEventListener('click',e=>{ e.stopPropagation();
-      const show=!panel.classList.contains('on'); panel.classList.toggle('on',show); if(show)load(); });
+      const show=!panel.classList.contains('on'); panel.classList.toggle('on',show); if(show)load(); });  /* DD-041: loadHappy() 暂不调(Happy 入口已隐藏);JS 保留,删注释即恢复 */
     panel.addEventListener('click',e=>e.stopPropagation());
     document.addEventListener('click',()=>panel.classList.remove('on'));
     tog.addEventListener('change',()=>set(tog.checked));
