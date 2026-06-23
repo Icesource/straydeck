@@ -165,12 +165,15 @@ except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
   fi
   pkill -f "ttyd.*ttyd-index.html" 2>/dev/null || true
 
-  # 3) stop the dashboard server on stray's port(s)
+  # 3) stop the dashboard server. Match the process directly with pkill (portable —
+  #    `lsof` isn't on every machine); on macOS/where lsof exists, also sweep the
+  #    bound port(s) as a belt-and-braces.
+  serve_n=$(pgrep -f "$REPO_ROOT/bin/serve.py" 2>/dev/null | grep -c . || true)
+  pkill -f "$REPO_ROOT/bin/serve.py" 2>/dev/null || true
   PORTS="${STRAY_PORTS:-9876 9877 9878}"; PORTS="$(printf '%s' "$PORTS" | tr ',' ' ')"
-  serve_n=0
   for p in $PORTS; do
     for pid in $(lsof -ti tcp:"$p" -sTCP:LISTEN 2>/dev/null || true); do
-      if kill "$pid" 2>/dev/null; then serve_n=$((serve_n + 1)); fi
+      kill "$pid" 2>/dev/null || true
     done
   done
 
@@ -179,15 +182,11 @@ except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
   echo "   · 终端/子卡/闲聊：关闭 $tmux_n 个 tmux 会话、$ttyd_n 个 ttyd 进程"
   echo "   · AI 自动总结：已暂停"
 
-  # decoupled relaunch check — a returning port means YOUR OS supervisor, not us
+  # decoupled relaunch check — if serve comes back, that's YOUR OS supervisor, not us
   sleep 1
-  back=""
-  for p in $PORTS; do
-    if lsof -ti tcp:"$p" -sTCP:LISTEN >/dev/null 2>&1; then back="$p"; fi
-  done
-  if [ -n "$back" ]; then
+  if pgrep -f "$REPO_ROOT/bin/serve.py" >/dev/null 2>&1; then
     echo
-    echo "⚠ 端口 $back 又被占用 —— 应该是你本机的开机自启/守护（launchd 等）把 serve 拉回去了。"
+    echo "⚠ serve 又起来了 —— 应该是你本机的开机自启/守护（launchd 等）把它拉回去了。"
     echo "   那是本机配置，stray stop 不碰它；要彻底停，请停掉那个守护进程。"
   fi
   echo
