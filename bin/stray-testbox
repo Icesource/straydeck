@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# claude-stray test-box — spin up a throwaway Docker container running stray
+# against a chosen worktree's code, with a real `claude` CLI + your credentials,
+# so you can test a sub-card's change end-to-end (incl. AI: summaries,
+# re-translation) and tear it all down when you Ctrl-C.
+#
+# The code is MOUNTED (not copied): edit cockpit.html → just refresh; edit
+# serve.py → re-run this. Switching branches = point --code elsewhere.
+#
+#   stray-testbox                 # test the current worktree, seeded mock cards
+#   stray-testbox --code <path>   # test a specific worktree
+#   stray-testbox --port 9898     # use a different port (default 9899)
+#   stray-testbox --no-seed       # start with an empty cache (no mock cards)
+#   stray-testbox --rebuild       # force-rebuild the env image
+#   stray-testbox --stop          # stop & remove the test-box
+#
+# macOS-oriented (pulls your OAuth from the login Keychain; routes through your
+# local proxy via --network host). Starts detached and returns — your terminal
+# stays free. Credentials + seed are copied INTO the container (no host file
+# mounts), so a `--stop` (docker rm) leaves nothing behind. Only the code is
+# bind-mounted read-only.
+set -euo pipefail
+
+# --- locate self (for the test/testbox build context) + code under test ------
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+SELF_REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
+TESTBOX="$SELF_REPO/test/testbox"
+
+CODE=""
+PORT=9899
+SEED=1
+REBUILD=0
+STOP=0
+NAME="stray-testbox"
+IMAGE="stray-testbox"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --code) CODE="$2"; shift 2 ;;
+    --port) PORT="$2"; shift 2 ;;
+    --no-seed) SEED=0; shift ;;
+    --seed) SEED=1; shift ;;
+    --rebuild) REBUILD=1; shift ;;
+    --stop) STOP=1; shift ;;
+    -h|--help) sed -n '2,22p' "$SELF"; exit 0 ;;
+    *) echo "stray-testbox: unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [ "$STOP" -eq 1 ]; then
+  if docker rm -f "$NAME" >/dev/null 2>&1; then
+    echo "✓ test-box stopped & removed (credentials went with it)."
+  else
+    echo "no test-box running."
+  fi
+  exit 0
+fi
+
+# Code under test = explicit --code, else the current git worktree, else cwd.
+if [ -z "$CODE" ]; then
+  CODE="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+fi
+CODE="$(cd "$CODE" && pwd)"
+if [ ! -f "$CODE/bin/serve.py" ] || [ ! -f "$CODE/bin/cockpit.html" ]; then
+  echo "stray-testbox: $CODE doesn't look like a stray repo (no bin/serve.py)." >&2
+  exit 1
+fi
+
+command -v docker >/dev/null || { echo "stray-testbox: docker not found." >&2; exit 1; }
+docker info >/dev/null 2>&1 || { echo "stray-testbox: docker daemon not reachable." >&2; exit 1; }
+
+# --- 1. ensure the Linux claude binary for this arch (build context) ---------
+case "$(uname -m)" in
+  arm64|aarch64) PLAT="linux-arm64" ;;
+  x86_64|amd64)  PLAT="linux-x64" ;;
+  *) echo "stray-testbox: unsupported arch $(uname -m)" >&2; exit 1 ;;
+esac
+BIN="$TESTBOX/claude"
+if [ ! -x "$BIN" ] || [ "$REBUILD" -eq 1 ]; then
+  echo "→ fetching Linux claude binary ($PLAT) …"
+  VER="$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest)"
+  curl -fsSL "https://downloads.claude.ai/claude-code-releases/$VER/$PLAT/claude" -o "$BIN"
+  chmod +x "$BIN"
+  echo "  got claude $VER"
+fi
+
+# --- 2. build the env image (reused across runs; code is mounted, not baked) -
+if [ "$REBUILD" -eq 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "→ building $IMAGE image …"
+  docker build -t "$IMAGE" "$TESTBOX" >/dev/null
+fi
+
+# --- 3. export OAuth credentials (macOS Keychain) to a temp file -------------
+CREDS="$(mktemp -t stray-testbox-creds)"
+HAVE_CREDS=0
+if [ "$(uname)" = "Darwin" ] && command -v security >/dev/null; then
+  if security find-generic-password -s "Claude Code-credentials" -w > "$CREDS" 2>/dev/null \
+     && [ -s "$CREDS" ]; then
+    chmod 600 "$CREDS"; HAVE_CREDS=1
+  fi
+fi
+[ "$HAVE_CREDS" -eq 1 ] || echo "⚠ no claude credentials found — AI features (summaries / translation) won't work; UI only."
+
+# --- 4. seed a temp cache ----------------------------------------------------
+CACHE="$(mktemp -d -t stray-testbox-cache)"
+if [ "$SEED" -eq 1 ]; then
+  python3 "$TESTBOX/seed.py" "$CACHE" >/dev/null
+else
+  printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
+fi
+
+# --- 5. proxy passthrough (so claude reaches the API through your VPN/proxy) --
+PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
+PROXY_ARGS=()
+if [ -n "$PROXY" ]; then
+  PROXY_ARGS=(-e "HTTPS_PROXY=$PROXY" -e "HTTP_PROXY=$PROXY"
+              -e "NO_PROXY=localhost,127.0.0.1,::1,downloads.claude.ai")
+fi
+
+# Clean up the host-side temp files (creds + seed) on exit — they get copied
+# INTO the container below, so the host copies aren't needed after that.
+trap 'rm -f "$CREDS"; rm -rf "$CACHE"' EXIT
+
+# --- 6. run detached (only the code is bind-mounted) -------------------------
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+docker run -d --name "$NAME" --network host \
+  "${PROXY_ARGS[@]}" \
+  -e "STRAY_PORTS=$PORT" -e "STRAY_BIND=" \
+  -v "$CODE/bin:/app/bin:ro" \
+  "$IMAGE" >/dev/null
+
+# --- 7. copy seed + credentials INTO the container (no host mounts to leak) ---
+docker cp "$CACHE/." "$NAME:/app/cache/" >/dev/null
+[ "$HAVE_CREDS" -eq 1 ] && docker cp "$CREDS" "$NAME:/root/.claude/.credentials.json" >/dev/null
+
+# --- 8. wait for health, then report -----------------------------------------
+for _ in $(seq 1 20); do
+  curl -s -o /dev/null --max-time 1 "http://localhost:$PORT/" 2>/dev/null && break
+  sleep 1
+done
+echo
+echo "  ✅ test-box up:  http://localhost:$PORT"
+echo "  code under test: $CODE/bin  (mounted read-only)"
+echo "                   • edit cockpit.html → just refresh the page"
+echo "                   • edit serve.py     → re-run stray-testbox"
+[ "$SEED" -eq 1 ] && echo "  cache: seeded mock cards"
+[ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credentials loaded (AI features work)" \
+  || echo "  claude: no credentials (UI only)"
+echo
+echo "  stop & clean up:  stray-testbox --stop"
