@@ -129,6 +129,72 @@ if [ "${1:-}" = "milestone" ]; then
   exit $?
 fi
 
+# --- Subcommand: stop ---------------------------------------------------------
+# Full local shutdown — the inverse of `--serve`:
+#   1. pause the background AI summarizer (the Stop hook respects this even when
+#      serve is down, so summaries don't keep firing on every session end),
+#   2. close every terminal stray opened (webterminals, sub-cards, the chat
+#      session — all on the dedicated `stray` tmux socket, plus their ttyd procs),
+#   3. stop the dashboard server on stray's port(s).
+# It deliberately does NOT touch any OS-level auto-restart you set up yourself
+# (e.g. a launchd / systemd KeepAlive). If the port comes back, that's yours.
+if [ "${1:-}" = "stop" ]; then
+  CACHE="$REPO_ROOT/cache"
+
+  # 1) pause the AI pipeline
+  python3 "$REPO_ROOT/bin/_lifecycle.py" pause "stray stop" >/dev/null 2>&1 \
+    || touch "$CACHE/.refresh-disabled"
+
+  # 2) close stray's terminals — tmux server (sub-cards / webterminals / chat)
+  SOCK="${STRAY_TMUX_SOCKET:-stray}"
+  tmux_n=0
+  if command -v tmux >/dev/null 2>&1 && tmux -L "$SOCK" has-session 2>/dev/null; then
+    tmux_n=$(tmux -L "$SOCK" list-sessions 2>/dev/null | wc -l | tr -d ' ')
+    tmux -L "$SOCK" kill-server 2>/dev/null || true
+  fi
+  # ...and the ttyd web-terminal procs (recorded pids + stray's patched index)
+  ttyd_n=0
+  if [ -f "$CACHE/terminals.json" ]; then
+    for pid in $(python3 -c 'import json,sys
+try:
+ d=json.load(open(sys.argv[1]))
+ print(" ".join(str(e["pid"]) for e in d.values() if isinstance(e,dict) and e.get("pid")))
+except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
+      if kill "$pid" 2>/dev/null; then ttyd_n=$((ttyd_n + 1)); fi
+    done
+  fi
+  pkill -f "ttyd.*ttyd-index.html" 2>/dev/null || true
+
+  # 3) stop the dashboard server on stray's port(s)
+  PORTS="${STRAY_PORTS:-9876 9877 9878}"; PORTS="$(printf '%s' "$PORTS" | tr ',' ' ')"
+  serve_n=0
+  for p in $PORTS; do
+    for pid in $(lsof -ti tcp:"$p" -sTCP:LISTEN 2>/dev/null || true); do
+      if kill "$pid" 2>/dev/null; then serve_n=$((serve_n + 1)); fi
+    done
+  done
+
+  echo "✓ claude-stray 已关闭："
+  echo "   · 看板 serve（端口 $PORTS）：停掉 $serve_n 个"
+  echo "   · 终端/子卡/闲聊：关闭 $tmux_n 个 tmux 会话、$ttyd_n 个 ttyd 进程"
+  echo "   · AI 自动总结：已暂停"
+
+  # decoupled relaunch check — a returning port means YOUR OS supervisor, not us
+  sleep 1
+  back=""
+  for p in $PORTS; do
+    if lsof -ti tcp:"$p" -sTCP:LISTEN >/dev/null 2>&1; then back="$p"; fi
+  done
+  if [ -n "$back" ]; then
+    echo
+    echo "⚠ 端口 $back 又被占用 —— 应该是你本机的开机自启/守护（launchd 等）把 serve 拉回去了。"
+    echo "   那是本机配置，stray stop 不碰它；要彻底停，请停掉那个守护进程。"
+  fi
+  echo
+  echo "恢复：stray --serve（重开看板） · stray --resume（恢复 AI 总结）"
+  exit 0
+fi
+
 DO_REFRESH=0
 DO_TREE=0
 DO_SERVE=0
@@ -224,6 +290,10 @@ Without flags: render the cached stray to stdout as an ANSI tree.
                       phone/iPad on the SAME wifi can open /m (token-gated).
                       Loopback stays open & token-free. Never tunnels — same-LAN
                       only (safe for a company-managed mac). See docs/MULTI-DEVICE.md.
+  stop                Full local shutdown (inverse of --serve): stop the server
+                      on 9876, close every terminal / sub-card stray opened, and
+                      pause the background AI summarizer. Does NOT touch your own
+                      OS auto-restart. Re-open: 'stray --serve' + 'stray --resume'.
   --diagnose [SID]    Show why a session may not appear in the dashboard.
                       Without SID, picks the most recently active session.
   --cost [PERIOD]     Show AI call counts and costs.
