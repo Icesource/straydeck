@@ -45,10 +45,17 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from _repo_root import repo_root
+    REPO_ROOT = repo_root()
+except Exception:
+    REPO_ROOT = Path(__file__).resolve().parent.parent
 
-CACHE_DIR = REPO_ROOT / "cache"
+# Honor the same env knobs as serve.py so a re-translate always operates on the
+# exact cache the server reads (matters for isolated test instances; in normal
+# installs both default to REPO_ROOT/cache).
+CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
 SUMMARIES_DIR = CACHE_DIR / "summaries"
 CONFIG_FILE = CACHE_DIR / "config.json"
 DASHBOARD_JSON = CACHE_DIR / "dashboard.json"
