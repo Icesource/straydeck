@@ -807,6 +807,7 @@
   let CHAT_SID = (()=>{ try{return localStorage.getItem('strayChatSid')||null}catch(_){return null} })();
   let MJOBS=[];
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
+  let RETRANS = null;       // card re-translation progress {running,done,total} — drives #syncbar, same as first-sync
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let CLAUDE_OK = true;     // is the `claude` CLI available (precondition for sync)
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
@@ -1091,7 +1092,7 @@
     es_noclaude_b:'Background analysis can’t run. Make sure Claude Code is installed, <code>claude</code> is on PATH and logged in (try <code>claude -p hi</code>), then refresh.',
     es_loading:'Loading cards…', es_loading_b:'First load can take a few seconds',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
-    es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions',
+    es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions', sb_retrans:'Translating cards',
     es_cost_api:'~$0.3–0.5 of API usage', es_cost_sub:'Runs on your Claude plan’s Haiku quota — no extra bill',
     es_newtask:'＋ New task', es_look:'Look further back (30 days)', to_extend_fail:'Couldn’t start',
     es_fail_t:'⚠ Background sync hit a problem', es_fail_b:'Sync failed.',
@@ -1525,6 +1526,15 @@
   // (refreshUI early-returns on an unchanged card signature; `done` isn't in it).
   function applySyncBar(){
     const el=document.getElementById('syncbar'); if(!el) return;
+    // Card re-translation reuses the same one-line progress bar as first-sync.
+    // It takes precedence so the periodic /api/data poll can't clear it mid-run.
+    if(RETRANS&&RETRANS.running){
+      const tot=+RETRANS.total||0, dn=Math.min(+RETRANS.done||0,tot||1e9);
+      const pct=tot>0?Math.round(dn/tot*100):0;
+      const cnt=tot>0?`<b>${dn}/${tot}</b>`:'';
+      el.innerHTML=`<span class="sb-spin"></span><span class="sb-lbl">${t('sb_retrans','正在翻译卡片')}</span><span class="sb-bar"><span class="sb-fill" style="width:${pct}%"></span></span>${cnt}`;
+      el.className='on'; return;
+    }
     const total=+SYNC.total||0, hasCards=(MINDMAP.workspaces||[]).some(w=>(w.initiatives||[]).length);
     if(!(SYNC.state==='running' && total>0 && hasCards)){ el.className=''; return; }
     const done=Math.min(+SYNC.done||0,total), pct=Math.round(done/total*100);
@@ -2362,16 +2372,18 @@
     document.addEventListener('keydown',function esc(ev){ if(ev.key==='Escape'){close();document.removeEventListener('keydown',esc);} });
   }
   function pollRetranslate(){
-    let tries=0;
+    let tries=0, misses=0;
+    RETRANS={running:true,done:0,total:0}; applySyncBar();   // show the bar at once (indeterminate until first poll)
     const tick=async()=>{
       tries++;
-      try{ const r=await fetch(ORIGIN+'/api/retranslate'); const s=await r.json();
-        if(s&&s.running){ if(tries<600)setTimeout(tick,2000); return; }
-        // finished — pull fresh dashboard so translated cards show
-        loadData(); toast(LANG==='en'?'Cards translated':'卡片已翻译');
-      }catch(_){ if(tries<10)setTimeout(tick,3000); }
+      try{ const r=await fetch(ORIGIN+'/api/retranslate'); const s=await r.json(); misses=0;
+        if(s&&s.running){ RETRANS={running:true,done:+s.done||0,total:+s.total||0}; applySyncBar();
+          if(tries<900)setTimeout(tick,1500); return; }
+        // finished — clear the bar, pull fresh dashboard so translated cards show
+        RETRANS=null; applySyncBar(); loadData(); toast(LANG==='en'?'Cards translated':'卡片已翻译');
+      }catch(_){ if(++misses<10)setTimeout(tick,3000); else { RETRANS=null; applySyncBar(); } }
     };
-    setTimeout(tick,2000);
+    setTimeout(tick,1200);
   }
   (function(){const b=document.getElementById('langtog');
     if(b)b.addEventListener('click',()=>switchLang(LANG==='en'?'zh-CN':'en'));})();
