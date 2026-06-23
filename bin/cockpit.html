@@ -716,6 +716,7 @@
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
       <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
+      <button class="iconbtn" id="langtog" title="切换界面语言 / Switch language">中</button>
       <div class="lanwrap">
         <button class="iconbtn" id="lanBtn" title="手机访问:在同一 wifi 用手机看『谁在等我』">📱</button>
         <div id="lanPanel">
@@ -1074,6 +1075,7 @@
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
     btn_refresh_title:'Refresh (incremental): pick up new + recently-updated sessions and re-classify · shortcut r',
     btn_theme_title:'Toggle light / dark · shortcut t',
+    btn_lang_title:'Switch language / 切换界面语言',
     v_project:'By project', v_attention:'By attention', v_archive:'Archive',
     v_project_title:'By project · shortcut 1', v_attention_title:'By attention · shortcut 2', v_archive_title:'Archive · shortcut 3',
     clock_live:'Live',
@@ -1189,6 +1191,7 @@
     set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
     set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
+    set('#langtog', LANG==='en'?'EN':'中', t('btn_lang_title','切换界面语言 / Switch language'));
     set('#connbar', t('conn_lost','⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。'));
     set('#tt-chat', t('chat_label','闲聊'), t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)'));
     const vt=document.getElementById('viewtog');
@@ -2320,6 +2323,58 @@
   (function(){const b=document.getElementById('themetog');if(b)b.addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='light'?'dark':'light'));
     let it='dark';try{it=localStorage.getItem('cockpit-theme')||'dark'}catch(e){}
     if(location.hash.indexOf('light')>=0)it='light'; setTheme(it);})();
+
+  // 语言切换:点一下翻转 UI 语言(固定文案即时切,STR.en 是人工预置表)+ 落盘 config.lang,
+  // 然后提示是否用 AI 把已有卡片内容也翻译一遍(走 /api/retranslate)。
+  async function switchLang(next){
+    try{
+      const r=await fetch(ORIGIN+'/api/lang',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang:next})});
+      if(!r.ok)throw 0; const j=await r.json(); next=j.lang||next;
+    }catch(_){ toast(LANG==='en'?'Language save failed':'语言保存失败'); return; }
+    CFG.lang=next; LANG=(next.toLowerCase().slice(0,2)==='en')?'en':'zh';
+    document.documentElement.lang=(LANG==='en')?'en':'zh-CN';
+    applyChromeLang(); refreshUI(true);
+    retranslateDialog();
+  }
+  function retranslateDialog(){
+    if(document.getElementById('rtDlg'))return;
+    const en=LANG==='en';
+    const n=(DATA&&DATA.rows&&DATA.rows.length)||0;
+    const oldName=en?'Chinese':'英文', curName=en?'English':'中文';
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>${en?'Translate existing cards?':'要翻译已有卡片吗?'}</h3>`+
+      `<div class="nssub">${en
+        ? `The interface is now <b>English</b>. Card content (titles, summaries, tasks) was written by the AI in ${oldName} and won’t change on its own. Re-translate the existing ${n} card(s) now with Haiku? This pauses the pipeline and makes one AI call per card — it can take a while and costs a little. New summaries from now on already follow the UI language. You can also skip and do it later.`
+        : `界面已切换为<b>中文</b>。卡片内容(标题、摘要、任务)是 AI 当初用${oldName}写的,不会自己变。现在用 Haiku 把已有的 ${n} 张卡片重新翻译一遍?这会暂停流水线、每张卡调用一次 AI —— 需要点时间、有少量花费。从现在起新生成的总结已经跟随界面语言。也可以先跳过、以后再说。`}</div>`+
+      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtSkip">${en?'Skip':'暂不'}</button><button class="btn primary" id="rtGo">${en?'Translate now':'立即翻译'}</button></div></div>`;
+    document.body.appendChild(dlg);
+    const close=()=>dlg.remove();
+    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
+    dlg.querySelector('#rtSkip').addEventListener('click',close);
+    dlg.querySelector('#rtGo').addEventListener('click',async()=>{ close();
+      try{
+        const r=await fetch(ORIGIN+'/api/retranslate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+        if(!r.ok&&r.status!==202)throw 0;
+        toast(LANG==='en'?'Translating cards… (updates as it runs)':'正在翻译卡片…(完成后自动更新)');
+        pollRetranslate();
+      }catch(_){ toast(LANG==='en'?'Could not start translation':'启动翻译失败'); }
+    });
+    document.addEventListener('keydown',function esc(ev){ if(ev.key==='Escape'){close();document.removeEventListener('keydown',esc);} });
+  }
+  function pollRetranslate(){
+    let tries=0;
+    const tick=async()=>{
+      tries++;
+      try{ const r=await fetch(ORIGIN+'/api/retranslate'); const s=await r.json();
+        if(s&&s.running){ if(tries<600)setTimeout(tick,2000); return; }
+        // finished — pull fresh dashboard so translated cards show
+        loadData(); toast(LANG==='en'?'Cards translated':'卡片已翻译');
+      }catch(_){ if(tries<10)setTimeout(tick,3000); }
+    };
+    setTimeout(tick,2000);
+  }
+  (function(){const b=document.getElementById('langtog');
+    if(b)b.addEventListener('click',()=>switchLang(LANG==='en'?'zh-CN':'en'));})();
   // DD-040 手机访问开关 + URL
   (function(){
     const btn=document.getElementById('lanBtn'), panel=document.getElementById('lanPanel');
