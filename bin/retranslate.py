@@ -93,7 +93,12 @@ def lang_name(code: str) -> str:
 
 
 def write_status(**kw) -> None:
-    """Best-effort progress file the cockpit can poll via GET /api/retranslate."""
+    """Best-effort progress file the cockpit polls via GET /api/retranslate.
+    Always stamps pid + ts so the reader can detect a dead/stuck run (an
+    interrupted process can otherwise leave running:true forever, blocking new
+    runs and showing a phantom bar)."""
+    kw.setdefault("pid", os.getpid())
+    kw["ts"] = time.time()
     try:
         STATUS_FILE.write_text(json.dumps(kw, ensure_ascii=False))
     except Exception:
@@ -383,6 +388,18 @@ def main(argv: list[str]) -> int:
                 resume()
             except Exception as e:
                 log(f"resume failed: {e}")
+        # Never leave a stuck running:true behind (e.g. _run threw). A hard
+        # SIGKILL still can't run this — the reader's pid-liveness check covers
+        # that — but graceful exits always finalize.
+        try:
+            d = json.loads(STATUS_FILE.read_text())
+            if d.get("running"):
+                d["running"] = False
+                d["aborted"] = True
+                d["ts"] = time.time()
+                STATUS_FILE.write_text(json.dumps(d, ensure_ascii=False))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

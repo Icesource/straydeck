@@ -3417,10 +3417,31 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {"lang": lang})
 
     def _retranslate_status(self) -> dict:
+        """Read the re-translate progress file, but treat a 'running' status as
+        FALSE if the worker is actually gone — an interrupted run (container
+        restart, kill, crash) would otherwise leave running:true forever, which
+        blocks new runs and shows a phantom progress bar. Liveness = the stamped
+        pid is still alive AND the status was updated recently."""
         try:
-            return json.loads(RETRANSLATE_STATUS.read_text())
+            d = json.loads(RETRANSLATE_STATUS.read_text())
         except Exception:
             return {"running": False}
+        if not isinstance(d, dict) or not d.get("running"):
+            return d if isinstance(d, dict) else {"running": False}
+        pid, ts = d.get("pid"), d.get("ts") or 0
+        alive = False
+        if isinstance(pid, int):
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except PermissionError:
+                alive = True            # exists, just not signnable by us
+            except Exception:
+                alive = False           # ProcessLookupError → gone
+        fresh = (time.time() - ts) < 300 if ts else False
+        if not (alive and fresh):
+            d = {**d, "running": False, "stale": True}
+        return d
 
     def _handle_retranslate_get(self):
         """Poll progress of an in-flight card re-translation."""
