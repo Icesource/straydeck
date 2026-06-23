@@ -312,6 +312,12 @@
   .iconbtn{font-size:14px;line-height:1;padding:5px 9px;border:1px solid var(--hair);border-radius:6px;background:transparent;color:var(--ink-dim);cursor:pointer}
   .iconbtn.spinning{animation:spin 1s linear infinite;color:var(--run);border-color:var(--run)}
   .iconbtn:hover{border-color:var(--ink-faint);color:var(--ink)}
+  /* language switch — a compact 中|EN segmented toggle (active half highlighted) */
+  .langseg{display:inline-flex;align-items:stretch;border:1px solid var(--hair);border-radius:7px;overflow:hidden;cursor:pointer;user-select:none;font-family:var(--sans);font-size:11.5px;line-height:1;height:27px}
+  .langseg span{display:flex;align-items:center;padding:0 8px;color:var(--ink-faint);transition:background .15s,color .15s;font-weight:600;letter-spacing:.2px}
+  .langseg span+span{border-left:1px solid var(--hair)}
+  .langseg span.on{background:var(--run-bg);color:var(--run)}
+  .langseg span:not(.on):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent)}
   .newbtn{font-family:var(--sans);font-size:12.5px;font-weight:600;line-height:1;padding:7px 13px;border:1px solid color-mix(in srgb,var(--run) 55%,transparent);border-radius:7px;background:var(--run-bg);color:var(--run);cursor:pointer;white-space:nowrap}
   .newbtn:hover{border-color:var(--run);background:color-mix(in srgb,var(--run) 14%,transparent)}
   /* new-session dialog */
@@ -716,7 +722,7 @@
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
       <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
-      <button class="iconbtn" id="langtog" title="切换界面语言 / Switch language">中</button>
+      <div class="langseg" id="langseg" title="切换界面语言 / Switch language"><span data-l="zh">中</span><span data-l="en">EN</span></div>
       <div class="lanwrap">
         <button class="iconbtn" id="lanBtn" title="手机访问:在同一 wifi 用手机看『谁在等我』">📱</button>
         <div id="lanPanel">
@@ -1194,7 +1200,9 @@
     set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
     set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
-    set('#langtog', LANG==='en'?'EN':'中', t('btn_lang_title','切换界面语言 / Switch language'));
+    const seg=document.getElementById('langseg');
+    if(seg){ seg.title=t('btn_lang_title','切换界面语言 / Switch language');
+      seg.querySelectorAll('span').forEach(s=>s.classList.toggle('on', s.dataset.l===(LANG==='en'?'en':'zh'))); }
     set('#connbar', t('conn_lost','⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。'));
     set('#tt-chat', t('chat_label','闲聊'), t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)'));
     const vt=document.getElementById('viewtog');
@@ -2350,9 +2358,29 @@
     let it='dark';try{it=localStorage.getItem('cockpit-theme')||'dark'}catch(e){}
     if(location.hash.indexOf('light')>=0)it='light'; setTheme(it);})();
 
-  // 语言切换:点一下翻转 UI 语言(固定文案即时切,STR.en 是人工预置表)+ 落盘 config.lang,
-  // 然后提示是否用 AI 把已有卡片内容也翻译一遍(走 /api/retranslate)。
-  async function switchLang(next){
+  // 语言切换:点控件 → 先弹一个用「目标语言」写的确认框(不立刻改界面),让用户选
+  // 「仅界面」还是「连卡片一起翻」;选完才落盘 config.lang + 切界面,卡片翻译可选(走 /api/retranslate)。
+  function openLangDialog(next){
+    if(document.getElementById('langDlg'))return;
+    const en=(next==='en');   // 弹框用 next(目标语言)书写,等于一个预览
+    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='langDlg';
+    dlg.innerHTML=`<div class="nsbox"><h3>${en?'Switch to English':'切换到中文'}</h3>`+
+      `<div class="nssub">${en
+        ? `The interface and all future AI summaries switch to <b>English</b>. Your existing cards stay as they are — choose <b>Translate cards too</b> to also re-translate the cards on screen now (one AI pass per card, takes a moment).`
+        : `界面和之后新生成的 AI 总结都切换为<b>中文</b>。已有卡片保持原样 —— 选<b>连卡片一起翻</b>会立刻把当前看到的卡片也重新翻一遍(每张卡跑一次 AI,需要一会儿)。`}</div>`+
+      `<div class="nsacts"><button class="btn" id="langCancel">${en?'Cancel':'取消'}</button><span style="flex:1"></span>`+
+        `<button class="btn" id="langUiOnly">${en?'Interface only':'仅界面'}</button>`+
+        `<button class="btn primary" id="langBoth">${en?'Translate cards too':'连卡片一起翻'}</button></div></div>`;
+    document.body.appendChild(dlg);
+    const close=()=>{dlg.remove();document.removeEventListener('keydown',esc);};
+    function esc(ev){ if(ev.key==='Escape')close(); }
+    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
+    document.addEventListener('keydown',esc);
+    dlg.querySelector('#langCancel').addEventListener('click',close);
+    dlg.querySelector('#langUiOnly').addEventListener('click',()=>{ close(); applyLang(next,false); });
+    dlg.querySelector('#langBoth').addEventListener('click',()=>{ close(); applyLang(next,true); });
+  }
+  async function applyLang(next, translateCards){
     try{
       const r=await fetch(ORIGIN+'/api/lang',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lang:next})});
       if(!r.ok)throw 0; const j=await r.json(); next=j.lang||next;
@@ -2360,32 +2388,12 @@
     CFG.lang=next; LANG=(next.toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang=(LANG==='en')?'en':'zh-CN';
     applyChromeLang(); refreshUI(true);
-    retranslateDialog();
-  }
-  function retranslateDialog(){
-    if(document.getElementById('rtDlg'))return;
-    const en=LANG==='en';
-    const n=(DATA&&DATA.rows&&DATA.rows.length)||0;
-    const oldName=en?'Chinese':'英文', curName=en?'English':'中文';
-    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>${en?'Translate existing cards?':'要翻译已有卡片吗?'}</h3>`+
-      `<div class="nssub">${en
-        ? `The interface is now <b>English</b>. Card content (titles, summaries, tasks) was written by the AI in ${oldName} and won’t change on its own. Re-translate the existing ${n} card(s) now with Haiku? This pauses the pipeline and makes one AI call per card — it can take a while and costs a little. New summaries from now on already follow the UI language. You can also skip and do it later.`
-        : `界面已切换为<b>中文</b>。卡片内容(标题、摘要、任务)是 AI 当初用${oldName}写的,不会自己变。现在用 Haiku 把已有的 ${n} 张卡片重新翻译一遍?这会暂停流水线、每张卡调用一次 AI —— 需要点时间、有少量花费。从现在起新生成的总结已经跟随界面语言。也可以先跳过、以后再说。`}</div>`+
-      `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtSkip">${en?'Skip':'暂不'}</button><button class="btn primary" id="rtGo">${en?'Translate now':'立即翻译'}</button></div></div>`;
-    document.body.appendChild(dlg);
-    const close=()=>dlg.remove();
-    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
-    dlg.querySelector('#rtSkip').addEventListener('click',close);
-    dlg.querySelector('#rtGo').addEventListener('click',async()=>{ close();
-      try{
-        const r=await fetch(ORIGIN+'/api/retranslate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
-        if(!r.ok&&r.status!==202)throw 0;
-        toast(LANG==='en'?'Translating cards… (updates as it runs)':'正在翻译卡片…(完成后自动更新)');
-        pollRetranslate();
-      }catch(_){ toast(LANG==='en'?'Could not start translation':'启动翻译失败'); }
-    });
-    document.addEventListener('keydown',function esc(ev){ if(ev.key==='Escape'){close();document.removeEventListener('keydown',esc);} });
+    if(!translateCards) return;
+    try{
+      const r=await fetch(ORIGIN+'/api/retranslate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+      if(!r.ok&&r.status!==202)throw 0;
+      pollRetranslate();
+    }catch(_){ toast(LANG==='en'?'Could not start card translation':'启动卡片翻译失败'); }
   }
   let _retransPolling=false;   // guard so refresh-resume + click don't double-poll
   function pollRetranslate(){
@@ -2418,8 +2426,12 @@
       if(s&&s.running) pollRetranslate();
     }).catch(()=>{});
   }
-  (function(){const b=document.getElementById('langtog');
-    if(b)b.addEventListener('click',()=>switchLang(LANG==='en'?'zh-CN':'en'));
+  (function(){const seg=document.getElementById('langseg');
+    if(seg)seg.addEventListener('click',ev=>{ const s=ev.target.closest('span'); if(!s)return;
+      const next=s.dataset.l==='en'?'en':'zh-CN';
+      const cur=LANG==='en'?'en':'zh-CN';
+      if(next===cur)return;           // clicking the active side is a no-op
+      openLangDialog(next); });
     resumeRetranslateIfRunning();})();
   // DD-040 手机访问开关 + URL
   (function(){
