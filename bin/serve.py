@@ -673,6 +673,27 @@ def _set_happy_config(enabled: bool) -> None:
         cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
 
 
+def _set_lang_config(lang: str) -> str:
+    """Persist the UI + dashboard-content language into cache/config.json
+    {"lang": "zh-CN"|"en"}, preserving every other key. Same locked merge-write
+    as _set_happy_config. Returned to the caller so the UI can confirm what
+    landed. The cockpit reads it on the next /api/data poll; new AI summaries
+    read it (via summarize.get_lang) on their next run — no serve restart."""
+    norm = "en" if (lang or "").strip().lower()[:2] == "en" else "zh-CN"
+    cfg_path = CACHE_DIR / "config.json"
+    with _cache_lock("config"):
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except Exception:
+            cfg = {}
+        cfg["lang"] = norm
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    return norm
+
+
 def _happy_state() -> dict:
     """State for the cockpit's global Happy toggle (DD-041 slice 2). `enabled` is
     the EFFECTIVE state (config-or-env AND happy installed); `config` is the raw
@@ -2829,6 +2850,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/refresh": "_handle_refresh",
         "/api/extend-window": "_handle_extend",
         "/api/lifecycle": "_handle_lifecycle",
+        "/api/lang": "_handle_lang",
         "/api/consolidate-tasks": "_handle_consolidate",
         "/api/update": "_handle_update",
         "/api/delete": "_handle_delete",
@@ -3381,6 +3403,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             state = resume()
             return self._reply(200, state)
         return self._reply(400, {"error": "action must be 'pause' or 'resume'"})
+
+    def _handle_lang(self, body: dict):
+        """Persist the UI / content language. Body: {"lang": "zh-CN"|"en"}.
+        Returns {"lang": <normalized>}. Takes effect immediately for the UI
+        (next /api/data poll) and for future AI summaries; existing cards are
+        re-translated only if the user separately calls /api/retranslate."""
+        lang = _set_lang_config(body.get("lang") or "")
+        return self._reply(200, {"lang": lang})
 
     # ---- Zellij actions ----------------------------------------------------
 
