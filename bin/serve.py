@@ -66,6 +66,8 @@ COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real 
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
+RETRANSLATE_PY = REPO_ROOT / "bin" / "retranslate.py"
+RETRANSLATE_STATUS = CACHE_DIR / "retranslate_status.json"
 DERIVED_DIR = CACHE_DIR / "derived"
 SUMMARIES_DIR = CACHE_DIR / "summaries"  # Layer-1 per-session summaries
 MILESTONES_DIR = CACHE_DIR / "milestones"  # DD-037 per-session milestone contracts
@@ -2681,6 +2683,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/data": "_handle_data",
         "/api/lan": "_handle_lan_get",
         "/api/happy": "_handle_happy_get",
+        "/api/retranslate": "_handle_retranslate_get",
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
@@ -2851,6 +2854,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/extend-window": "_handle_extend",
         "/api/lifecycle": "_handle_lifecycle",
         "/api/lang": "_handle_lang",
+        "/api/retranslate": "_handle_retranslate",
         "/api/consolidate-tasks": "_handle_consolidate",
         "/api/update": "_handle_update",
         "/api/delete": "_handle_delete",
@@ -3411,6 +3415,38 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         re-translated only if the user separately calls /api/retranslate."""
         lang = _set_lang_config(body.get("lang") or "")
         return self._reply(200, {"lang": lang})
+
+    def _retranslate_status(self) -> dict:
+        try:
+            return json.loads(RETRANSLATE_STATUS.read_text())
+        except Exception:
+            return {"running": False}
+
+    def _handle_retranslate_get(self):
+        """Poll progress of an in-flight card re-translation."""
+        return self._reply(200, self._retranslate_status())
+
+    def _handle_retranslate(self, body: dict):
+        """Re-translate every already-summarized card into the current (or
+        given) language — Haiku-translates cache/summaries/*.md + dashboard.json
+        card fields in place. Runs in the BACKGROUND and brackets itself with a
+        pipeline pause/resume (--manage-lifecycle). Poll GET /api/retranslate.
+        Returns 202 on kick, 200 if one's already running."""
+        if not RETRANSLATE_PY.exists():
+            return self._reply(503, {"error": "retranslate.py missing"})
+        st = self._retranslate_status()
+        if st.get("running"):
+            return self._reply(200, {"ok": True, "already": True, "status": st})
+        argv = ["python3", str(RETRANSLATE_PY), "--manage-lifecycle"]
+        lang = (body.get("lang") or "").strip()
+        if lang:
+            argv += ["--lang", lang]
+        try:
+            subprocess.Popen(argv, env=os.environ.copy(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return self._reply(202, {"ok": True, "note": "retranslate started"})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
 
     # ---- Zellij actions ----------------------------------------------------
 
