@@ -191,7 +191,7 @@ except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
     echo "   那是本机配置，stray stop 不碰它；要彻底停，请停掉那个守护进程。"
   fi
   echo
-  echo "恢复：stray --serve（重开看板） · stray --resume（恢复 AI 总结）"
+  echo "恢复：stray --serve（重开看板，并自动恢复 AI 总结）"
   exit 0
 fi
 
@@ -293,7 +293,8 @@ Without flags: render the cached stray to stdout as an ANSI tree.
   stop                Full local shutdown (inverse of --serve): stop the server
                       on 9876, close every terminal / sub-card stray opened, and
                       pause the background AI summarizer. Does NOT touch your own
-                      OS auto-restart. Re-open: 'stray --serve' + 'stray --resume'.
+                      OS auto-restart. Re-open with 'stray --serve' (which also
+                      resumes the AI it paused).
   --diagnose [SID]    Show why a session may not appear in the dashboard.
                       Without SID, picks the most recently active session.
   --cost [PERIOD]     Show AI call counts and costs.
@@ -392,6 +393,17 @@ if [ "$DO_SERVE" -eq 1 ]; then
   SERVE_ARGS=""
   [ "$NO_OPEN" -eq 1 ] && SERVE_ARGS="$SERVE_ARGS --no-open"
   [ "$LAN" -eq 1 ] && SERVE_ARGS="$SERVE_ARGS --lan"
+  # If a `stray stop` paused the AI as part of shutting down, bringing the
+  # server back up here also brings the AI back — but ONLY when the pause came
+  # from `stray stop`, never from a deliberate `stray --pause` (that kill-switch
+  # must survive). The launchd relaunch runs serve.py directly, not this path,
+  # so a deliberate pause is never silently undone.
+  if [ -f "$REPO_ROOT/cache/.refresh-disabled" ] && \
+     python3 -c 'import json,sys
+try: sys.exit(0 if json.load(open(sys.argv[1])).get("reason")=="stray stop" else 1)
+except Exception: sys.exit(1)' "$REPO_ROOT/cache/.refresh-disabled.reason" 2>/dev/null; then
+    python3 "$REPO_ROOT/bin/_lifecycle.py" resume >/dev/null 2>&1 || true
+  fi
   exec python3 "$REPO_ROOT/bin/serve.py" $SERVE_ARGS
 fi
 
