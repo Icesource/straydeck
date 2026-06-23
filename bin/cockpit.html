@@ -79,8 +79,20 @@
   .viewtog button:last-child{border-right:none}
   .viewtog button.on{background:var(--bg-elev);color:var(--ink)}
   .clock{font-family:var(--mono);font-size:12px;color:var(--ink-faint);white-space:nowrap}
-  /* laptop widths: shed the lowest-info chrome so the one row never wraps */
-  @media (max-width:1380px){ .brand .sub{display:none} .topbar{gap:20px} }
+  /* secondary tools (refresh / theme / language): inline on a wide screen,
+     folded behind a ⚙ menu on laptop widths. One DOM, CSS swaps the shape. */
+  .toolswrap{position:relative;display:flex;align-items:center;gap:9px}
+  #toolsMenuBtn{display:none}
+  .tools{display:flex;align-items:center;gap:9px}
+  @media (max-width:1600px){
+    .brand .sub{display:none}
+    #toolsMenuBtn{display:inline-flex}
+    .tools{position:absolute;top:calc(100% + 9px);right:0;z-index:30;flex-direction:column;
+      align-items:stretch;gap:8px;padding:9px;background:var(--bg-elev);border:1px solid var(--hair);
+      border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.32);display:none}
+    .tools.open{display:flex}
+    .tools .iconbtn,.tools .langseg{height:30px}
+  }
   @media (max-width:1180px){ .clock{display:none} .hud{gap:11px} .hud .lbl{font-size:11.5px} }
   .mocktag{font-size:11px;color:var(--ink-faint);border:1px dashed var(--hair);border-radius:4px;padding:3px 8px;white-space:nowrap}
 
@@ -723,9 +735,14 @@
     <div class="right">
       <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
-      <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
-      <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
-      <div class="langseg" id="langseg" title="切换界面语言 / Switch language"><span data-l="zh">中</span><span data-l="en">EN</span></div>
+      <div class="toolswrap">
+        <button class="iconbtn" id="toolsMenuBtn" title="更多(刷新 / 昼夜 / 语言)" aria-label="更多">⚙</button>
+        <div class="tools" id="toolsGroup">
+          <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
+          <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
+          <div class="langseg" id="langseg" title="切换界面语言 / Switch language"><span data-l="zh">中</span><span data-l="en">EN</span></div>
+        </div>
+      </div>
       <div class="lanwrap">
         <button class="iconbtn" id="lanBtn" title="手机访问:在同一 wifi 用手机看『谁在等我』">📱</button>
         <div id="lanPanel">
@@ -2435,6 +2452,13 @@
       const cur=LANG==='en'?'en':'zh-CN';
       if(next===cur)return;           // clicking the active side is a no-op
       openLangDialog(next); });
+    // ⚙ overflow menu (only visible on laptop widths via CSS): toggle the tool group
+    const tb=document.getElementById('toolsMenuBtn'), tg=document.getElementById('toolsGroup');
+    if(tb&&tg){
+      tb.addEventListener('click',e=>{ e.stopPropagation(); tg.classList.toggle('open'); });
+      document.addEventListener('click',e=>{ if(!tg.contains(e.target)&&e.target!==tb) tg.classList.remove('open'); });
+      document.addEventListener('keydown',e=>{ if(e.key==='Escape') tg.classList.remove('open'); });
+    }
     resumeRetranslateIfRunning();})();
   // DD-040 手机访问开关 + URL
   (function(){
