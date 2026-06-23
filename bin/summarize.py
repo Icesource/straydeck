@@ -60,7 +60,7 @@ MAX_CHARS_PER_TURN = 8000   # one turn text cap
 MAX_TOTAL_TURNS_CHARS = 30000  # total budget for <turns> block
 
 # Haiku invocation defaults
-CLAUDE_TIMEOUT_SECS = int(os.environ.get("CLAUDE_WORKTREE_TIMEOUT", "120"))
+CLAUDE_TIMEOUT_SECS = int(os.environ.get("CLAUDE_WORKTREE_TIMEOUT", "180"))
 CLAUDE_MODEL = os.environ.get("CLAUDE_WORKTREE_MODEL", "claude-haiku-4-5-20251001")
 
 
