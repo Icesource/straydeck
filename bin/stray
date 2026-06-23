@@ -194,6 +194,31 @@ except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
   exit 0
 fi
 
+# --- Subcommand aliases ------------------------------------------------------
+# The real subcommands above (spawn/subtasks/send/restart/doctor/milestone/stop)
+# already handled & exited. Everything else a user types as `stray <verb>` is a
+# thin alias for the legacy `--<verb>` flag, so the CLI reads as subcommands
+# (`stray serve`, `stray update`) instead of flags. The --flags stay fully
+# supported, just unadvertised. Extra args pass through (e.g. `stray serve --lan`,
+# `stray cost week`, `stray update --force`).
+case "${1:-}" in
+  serve)                       shift; set -- --serve "$@" ;;
+  update|upgrade)              shift; set -- --update "$@" ;;
+  check-updates|check-update)  shift; set -- --check-updates "$@" ;;
+  refresh)                     shift; set -- --refresh "$@" ;;
+  open)                        shift; set -- --open "$@" ;;
+  tree)                        shift; set -- --tree "$@" ;;
+  diagnose)                    shift; set -- --diagnose "$@" ;;
+  cost)                        shift; set -- --cost "$@" ;;
+  status)                      shift; set -- --status "$@" ;;
+  pause)                       shift; set -- --pause "$@" ;;
+  resume)                      shift; set -- --resume "$@" ;;
+  weekly-report)               shift; set -- --weekly-report "$@" ;;
+  next-steps)                  shift; set -- --next-steps "$@" ;;
+  tips)                        shift; set -- --tips "$@" ;;
+  wellness)                    shift; set -- --wellness "$@" ;;
+esac
+
 DO_REFRESH=0
 DO_TREE=0
 DO_SERVE=0
@@ -208,6 +233,7 @@ DO_TIPS=0
 DO_WELLNESS=0
 DO_CHECK_UPDATES=0
 DO_UPDATE=0
+UPDATE_FORCE=0
 NO_OPEN=0
 LAN=0
 DIAG_ARG=""
@@ -271,11 +297,24 @@ while [ $# -gt 0 ]; do
       DO_CHECK_UPDATES=1; shift ;;
     --update|--upgrade)
       DO_UPDATE=1; shift ;;
+    --force)
+      UPDATE_FORCE=1; shift ;;  # only meaningful with update: reset --hard to the tag
     -h|--help)
       cat <<EOF
-Usage: stray [--refresh] [--serve | --open | --tree | --diagnose]
+Usage: stray <command> [args]     (or the equivalent --flag; both work)
 
-Without flags: render the cached stray to stdout as an ANSI tree.
+Without a command: render the cached stray to stdout as an ANSI tree.
+
+Common commands:
+  stray serve [--lan] [--no-open]   Start the local dashboard server (recommended).
+  stray update [--force]            Update to the latest released tag. --force
+                                    discards local changes / resets to the tag.
+  stray check-updates               Show whether a newer tag is available.
+  stray refresh                     Refresh the cache (calls Claude) then render.
+  stray restart                     Restart the supervised server (after a serve.py change).
+  stray stop                        Full local shutdown.
+Also: open · tree · diagnose · cost · status · pause · resume · weekly-report ·
+next-steps · tips · wellness  (each has a matching --flag below).
 
   --refresh, -r       Refresh cache (calls Claude) before rendering.
   --serve, -s         RECOMMENDED. Start a local server on 127.0.0.1:9876,
@@ -385,6 +424,11 @@ if [ "$DO_CHECK_UPDATES" -eq 1 ]; then
 fi
 
 if [ "$DO_UPDATE" -eq 1 ]; then
+  # exec replaces this process, so the running stray script file (which the
+  # update just rewrote) is never re-read mid-flight — self-update is safe.
+  if [ "$UPDATE_FORCE" -eq 1 ]; then
+    exec python3 "$REPO_ROOT/bin/_updates.py" update --force
+  fi
   exec python3 "$REPO_ROOT/bin/_updates.py" update
 fi
 
@@ -402,6 +446,31 @@ if [ "$DO_SERVE" -eq 1 ]; then
 try: sys.exit(0 if json.load(open(sys.argv[1])).get("reason")=="stray stop" else 1)
 except Exception: sys.exit(1)' "$REPO_ROOT/cache/.refresh-disabled.reason" 2>/dev/null; then
     python3 "$REPO_ROOT/bin/_lifecycle.py" resume >/dev/null 2>&1 || true
+  fi
+  # Startup update self-check — interactive TTY only (never blocks launchd /
+  # backgrounded startup). _updates.py serve-check prints "<local> <remote>"
+  # ONLY when a fresh check (past the 24h throttle, not dismissed) finds a newer
+  # tag; silent otherwise. On 'yes' we update then re-exec the (now-new) script
+  # — bash reads the whole `if` block before running it, so the in-place rewrite
+  # never corrupts this block, and the success path leaves via exec.
+  if [ -t 0 ] && [ -t 1 ]; then
+    UPD="$(python3 "$REPO_ROOT/bin/_updates.py" serve-check 2>/dev/null || true)"
+    if [ -n "$UPD" ]; then
+      UPD_REMOTE="$(printf '%s' "$UPD" | awk '{print $2}')"
+      printf '发现新版本 %s,现在更新?[y/N] ' "$UPD_REMOTE"
+      read -r ANS </dev/tty || ANS=""
+      case "$ANS" in
+        y|Y|yes|YES)
+          if python3 "$REPO_ROOT/bin/_updates.py" update; then
+            echo "已更新,以新版本启动…"
+            exec "$0" serve $SERVE_ARGS    # re-exec new script (now up-to-date → starts serve)
+          else
+            echo "更新失败,继续用当前版本启动。" >&2
+          fi ;;
+        *)
+          python3 "$REPO_ROOT/bin/_updates.py" dismiss >/dev/null 2>&1 || true ;;
+      esac
+    fi
   fi
   exec python3 "$REPO_ROOT/bin/serve.py" $SERVE_ARGS
 fi

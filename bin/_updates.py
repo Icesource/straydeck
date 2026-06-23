@@ -21,6 +21,7 @@ serve startup + the background thread can both use the same policy.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -222,26 +223,44 @@ def check(*, force: bool = False, offline_ok: bool = True) -> dict:
     return snap
 
 
-def pull_latest() -> dict:
-    """Run `git pull --ff-only origin main`. Refuses if the working
-    tree has uncommitted changes (avoids tripping on user edits to a
-    SKILL or commands/ override)."""
+def pull_latest(*, force: bool = False) -> dict:
+    """Bring the working tree to the latest semver TAG — NOT main HEAD.
+    fetch --tags, then fast-forward the current branch to that tag's commit,
+    so we never pull unreleased commits sitting on main past the tag (the
+    user's mental model: a new version = a new tag).
+
+    force=True hard-resets to the tag, discarding any local changes (for
+    throwaway / test machines that should always sit cleanly on the tag).
+    Without force, a dirty tree or a non-fast-forward divergence is refused
+    with a message that says exactly what to do."""
     if not is_git_repo():
         return {"ok": False, "error": "not a git repo"}
-    if is_dirty():
-        return {"ok": False, "error":
-                "local has uncommitted changes — not pulling. Commit/stash first."}
-
-    before = local_version() or _git("rev-parse", "--short", "HEAD")[1]
-    # --ff-only is the safe default: if remote diverged we want a loud
-    # failure, not a merge commit nobody asked for.
-    rc, out, err = _git("pull", "--ff-only", "--tags", "origin", "main",
-                         timeout=60)
-    after = local_version() or _git("rev-parse", "--short", "HEAD")[1]
+    fetch_remote_tags()
+    target = remote_version()
+    if not target:
+        return {"ok": False, "error": "no version tag found on origin"}
+    before = local_version() or _git("rev-parse", "--short", "HEAD")[1].strip()
+    if force:
+        rc, out, err = _git("reset", "--hard", target, timeout=60)
+    elif is_dirty():
+        return {"ok": False, "before": before, "dirty": True,
+                "error": ("local has uncommitted changes — not updating. Commit/stash "
+                          "them, or run `stray update --force` to discard and align to "
+                          + target + ".")}
+    else:
+        # --ff-only: if the local branch has diverged we want a loud failure,
+        # not a merge commit nobody asked for.
+        rc, out, err = _git("merge", "--ff-only", target, timeout=60)
+        if rc != 0:
+            return {"ok": False, "before": before,
+                    "output": (out + "\n" + err).strip(),
+                    "error": ("can't fast-forward to " + target + " — your local branch "
+                              "has diverged. Inspect with `git status` / `git log`, or run "
+                              "`stray update --force` to reset to " + target + ".")}
+    after = local_version() or _git("rev-parse", "--short", "HEAD")[1].strip()
     if rc != 0:
         return {"ok": False, "before": before, "after": after,
-                "output": (out + "\n" + err).strip(),
-                "error": err or "git pull --ff-only failed"}
+                "output": (out + "\n" + err).strip(), "error": err or "git failed"}
     # Refresh state so the dashboard reflects the new local immediately.
     snap = read_state()
     snap["local"] = after
@@ -292,52 +311,110 @@ def summarize_changes(before_ref: str, after_ref: str) -> list[str]:
     return lines
 
 
-# ---------- CLI for `stray --check-updates` / `--update` --------------------
+# ---------- serve-running probe (for the post-update hint) ------------------
+
+
+def serve_running() -> bool:
+    """True if a dashboard server is listening on a stray port. Used only to
+    tailor the post-update hint (restart vs. just start) — never load-bearing."""
+    import socket
+    env = os.environ.get("STRAY_PORTS", "")
+    ports = [int(p) for p in env.replace(",", " ").split()] if env else [9876, 9877, 9878]
+    for p in ports:
+        try:
+            with socket.create_connection(("127.0.0.1", p), timeout=0.3):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+# ---------- CLI for `stray check-updates` / `update` / serve self-check -----
+
+
+def _report_no_version(snap: dict) -> int:
+    """Honest, cause-specific message when we can't determine a version —
+    never the misleading 'up to date'."""
+    if not is_git_repo():
+        print("不是 git 安装,无法检查更新(stray 需通过 git clone 安装才能自更新)。")
+        return 1
+    if not snap.get("online"):
+        print("无法检查更新:连不上 origin(离线?内网 / SSH 鉴权不通?)。")
+        print(f"  本地版本: {snap.get('local') or '(未知)'}")
+        return 1
+    # online, but no tags anywhere
+    print("未发现版本标签 —— 无法判断更新。请确认安装完整:`git fetch --tags origin`。")
+    return 1
 
 
 def cli_check(*, force: bool = True) -> int:
     snap = check(force=force)
     local = snap.get("local") or "(none)"
-    remote = snap.get("remote") or "(unknown)"
-    if not snap.get("online"):
-        print("claude-stray update check: offline (couldn't reach origin).")
-        print(f"  installed: {local}")
-        return 1
+    remote = snap.get("remote")
+    if not snap.get("online") or not remote:
+        return _report_no_version(snap)
     if snap.get("behind"):
-        print(f"claude-stray update available:  {local} → {remote}")
-        changes = summarize_changes(local, "origin/main")
-        if changes:
-            print("\nRecent changes since your version:")
-            for c in changes:
-                print(f"  · {c}")
-        print("\nRun `stray --update` to install.")
+        print(f"有可用更新:  {local} → {remote}")
+        for c in summarize_changes(local, remote):
+            print(f"  · {c}")
+        print("\n运行 `stray update` 安装。")
         return 0
-    print(f"claude-stray is up to date  ({local})")
+    print(f"已是最新  ({local})")
     return 0
 
 
-def cli_update() -> int:
+def cli_update(*, force: bool = False) -> int:
     snap = check(force=True)
-    if not snap.get("online"):
-        print(f"Can't reach origin — aborting. ({snap.get('error') or 'offline'})")
-        return 1
+    remote = snap.get("remote")
+    if not snap.get("online") or not remote:
+        return _report_no_version(snap)
+    local = snap.get("local") or "(none)"
     if not snap.get("behind"):
-        print(f"Already up to date  ({snap.get('local') or '?'})")
+        print(f"已是最新  ({local})")
         return 0
-    print(f"Updating  {snap.get('local')} → {snap.get('remote')} …")
-    result = pull_latest()
+    print(f"更新中  {local} → {remote} …")
+    for c in summarize_changes(local, remote):
+        print(f"  · {c}")
+    result = pull_latest(force=force)
     if not result.get("ok"):
-        print(f"Update failed: {result.get('error')}")
+        print(f"更新失败:{result.get('error')}")
         if result.get("output"):
             print(result["output"])
         return 1
-    print(f"Updated  {result.get('before')} → {result.get('after')}.")
-    print("Restart `stray --serve` to pick up the new version.")
+    print(f"已更新  {result.get('before')} → {result.get('after')}。")
+    # Per the design: update never restarts; it tells the user what to do,
+    # and the hint depends on whether a server is actually running.
+    if serve_running():
+        print("后端改动需重启生效:`stray restart`(cockpit.html 刷新即新)。")
+    else:
+        print("`stray serve` 启动即新版本。")
+    return 0
+
+
+def cli_serve_check() -> int:
+    """Called by `stray serve` on startup (interactive TTY only). Prints
+    `<local> <remote>` and exits 0 ONLY when a fresh check (past the 24h
+    throttle, not dismissed) finds the local behind — the bash wrapper then
+    prompts [y/N]. Stays silent (no output) otherwise, so frequent restarts
+    never re-fetch or re-nag."""
+    if user_dismissed_recently():
+        return 0
+    snap = check(force=False)          # 24h throttle: skipped → cached snapshot
+    if snap.get("skipped"):            # already checked within 24h → don't nag
+        return 0
+    if snap.get("behind") and snap.get("remote"):
+        print(f"{snap.get('local')} {snap.get('remote')}")
     return 0
 
 
 if __name__ == "__main__":
     import sys
-    if len(sys.argv) > 1 and sys.argv[1] == "update":
-        sys.exit(cli_update())
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "update":
+        sys.exit(cli_update(force=("--force" in sys.argv[2:])))
+    if cmd == "serve-check":
+        sys.exit(cli_serve_check())
+    if cmd == "dismiss":
+        mark_user_dismissed()
+        sys.exit(0)
     sys.exit(cli_check())
