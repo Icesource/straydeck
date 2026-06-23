@@ -285,38 +285,39 @@ def _run(argv: list[str]) -> int:
             cli_lang = argv[i + 1]
 
     tgt = target_lang(cli_lang)
-    mds = sorted(SUMMARIES_DIR.glob("*.md")) if SUMMARIES_DIR.exists() else []
     try:
         dash = json.loads(DASHBOARD_JSON.read_text()) if DASHBOARD_JSON.exists() else {}
     except Exception:
         dash = {}
     cards = list(iter_cards(dash))
 
-    total = len(mds) + len(cards)
-    log(f"target={tgt}  summaries={len(mds)}  cards={len(cards)}  dry={dry}")
+    # Progress is counted in CARDS — the unit the user actually sees. Each card
+    # is one step = translate its durable .md (matched by session id) AND its
+    # in-place dashboard fields. (Earlier this counted .md files and cards
+    # separately, which double-counted every card and made the bar jump to
+    # "half done" the instant the fast .md pass finished.)
     if len(cards) > MAX_CARDS:
-        log(f"! {len(cards)} cards exceeds cap {MAX_CARDS}; only the first "
-            f"{MAX_CARDS} dashboard cards will be translated (summaries still all run). "
-            f"Raise STRAY_RETRANSLATE_MAX_CARDS to widen.")
+        log(f"! {len(cards)} cards exceeds cap {MAX_CARDS}; translating the first "
+            f"{MAX_CARDS}. Raise STRAY_RETRANSLATE_MAX_CARDS to widen.")
         cards = cards[:MAX_CARDS]
+    total = len(cards)
+    log(f"target={tgt}  cards={total}  dry={dry}")
 
     done = 0
-    write_status(running=True, lang=tgt, done=0, total=total, dry=dry)
-
-    # 1) durable source: the .md files
-    for p in mds:
-        translate_md(p, tgt, dry=dry)
-        done += 1
-        if done % 5 == 0 or done == len(mds):
-            log(f"summaries {done}/{len(mds)}")
-        write_status(running=True, lang=tgt, done=done, total=total, dry=dry)
-
-    # 2) what the cockpit renders right now: dashboard.json cards (in place)
     changed = False
+    write_status(running=True, lang=tgt, done=0, total=total, dry=dry)
     for card in cards:
+        sid = (card.get("sessions") or [""])[0]
+        # 1) durable source: this card's .md (keeps future rebuilds translated)
+        if sid:
+            md = SUMMARIES_DIR / f"{sid}.md"
+            if md.exists():
+                translate_md(md, tgt, dry=dry)
+        # 2) what the cockpit renders now: the card's fields, in place
         if translate_card(card, tgt, dry=dry):
             changed = True
         done += 1
+        log(f"card {done}/{total}: {sid}")
         write_status(running=True, lang=tgt, done=done, total=total, dry=dry)
 
     if changed and not dry:
