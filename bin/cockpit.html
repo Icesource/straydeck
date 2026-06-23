@@ -1164,8 +1164,8 @@
     btn_retime:'Reschedule', btn_retime_title:'Change the wake time / snooze a bit longer',
     btn_unpark:'Unsnooze', btn_park:'Snooze…',
     btn_park_title:'Snooze: when a card is stuck on something external (review / freeze) and can’t move, take it out of “Waiting on you”, stop it grabbing attention, and auto-wake it at a set time.',
-    btn_dim:'Mark unimportant', btn_undim:'Un-idle',
-    btn_dim_title:'This card isn’t important right now: move it out of “Waiting on you / To review” into “Idle”. Not a snooze — no wake time; it returns to its real band on its own the next time you work on it.',
+    btn_dim:'Idle', btn_undim:'Un-idle',
+    btn_dim_title:'This card isn’t important right now: move it out of “Waiting on you / To review” into “Idle”. Not a snooze — no wake time; one message to it flips it back to active on its own.',
     btn_undim_title:'Clear “unimportant” and let it return to its normal band',
     to_dimmed:'Moved to Idle', to_undimmed:'Restored', to_dim_fail:'Action failed',
     btn_terminal:'Terminal ▸', btn_resume_src:'Back to source session', btn_history:'View chat',
@@ -1428,7 +1428,7 @@
     const _isDimmed=_dAt>0 && !(_laD>_dAt);
     const dimBtn=(r.sealed||r.archived)?'':(_isDimmed
       ? `<button class="btn" title="${esc(t('btn_undim_title','取消『不重要』,让它回到正常分带'))}" onclick="dimInit(event,'${_pid}','${_pn}',false)">${t('btn_undim','取消闲置')}</button>`
-      : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不重要:从『等你/待看』请到『闲置』,不抢注意力。不是挂起——没有唤醒时间,下次你再动它会自动恢复。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','降为闲置')}</button>`);
+      : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不重要:从『等你/待看』请到『闲置』,不抢注意力。不是挂起——没有唤醒时间,你对它对话一次就自动变回活跃。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','闲置')}</button>`);
     h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">${t('btn_history','查看对话')}</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
