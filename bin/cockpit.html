@@ -1524,6 +1524,16 @@
   // disappears as soon as the first card lands, so this keeps progress visible
   // as cards stream in below it). Updated every poll from loadData, not refreshUI
   // (refreshUI early-returns on an unchanged card signature; `done` isn't in it).
+  // Build the bar's DOM ONCE per mode; later calls only patch text/width. This
+  // keeps the .sb-spin element alive so its CSS spin animation runs continuously
+  // — rebuilding innerHTML every poll restarted the animation (visible "jump").
+  function _ensureBar(el, mode, label){
+    if(el.dataset.barMode!==mode){
+      el.innerHTML=`<span class="sb-spin"></span><span class="sb-lbl"></span><span class="sb-bar"><span class="sb-fill"></span></span><b></b><span class="sb-cur"></span>`;
+      el.dataset.barMode=mode;
+    }
+    el.querySelector('.sb-lbl').textContent=label;
+  }
   function applySyncBar(){
     const el=document.getElementById('syncbar'); if(!el) return;
     // Card re-translation reuses the same one-line progress bar as first-sync.
@@ -1531,15 +1541,19 @@
     if(RETRANS&&RETRANS.running){
       const tot=+RETRANS.total||0, dn=Math.min(+RETRANS.done||0,tot||1e9);
       const pct=tot>0?Math.round(dn/tot*100):0;
-      const cnt=tot>0?`<b>${dn}/${tot}</b>`:'';
-      el.innerHTML=`<span class="sb-spin"></span><span class="sb-lbl">${t('sb_retrans','正在翻译卡片')}</span><span class="sb-bar"><span class="sb-fill" style="width:${pct}%"></span></span>${cnt}`;
+      _ensureBar(el,'retrans',t('sb_retrans','正在翻译卡片'));
+      el.querySelector('.sb-fill').style.width=pct+'%';
+      el.querySelector('b').textContent=tot>0?`${dn}/${tot}`:'';
+      el.querySelector('.sb-cur').textContent='';
       el.className='on'; return;
     }
     const total=+SYNC.total||0, hasCards=(MINDMAP.workspaces||[]).some(w=>(w.initiatives||[]).length);
-    if(!(SYNC.state==='running' && total>0 && hasCards)){ el.className=''; return; }
+    if(!(SYNC.state==='running' && total>0 && hasCards)){ el.className=''; el.dataset.barMode=''; return; }
     const done=Math.min(+SYNC.done||0,total), pct=Math.round(done/total*100);
-    const cur=SYNC.current?`<span class="sb-cur">${esc(SYNC.current)}</span>`:'';
-    el.innerHTML=`<span class="sb-spin"></span><span class="sb-lbl">${t('sb_label','正在总结你最近的会话')}</span><span class="sb-bar"><span class="sb-fill" style="width:${pct}%"></span></span><b>${done}/${total}</b>${cur}`;
+    _ensureBar(el,'sync',t('sb_label','正在总结你最近的会话'));
+    el.querySelector('.sb-fill').style.width=pct+'%';
+    el.querySelector('b').textContent=`${done}/${total}`;
+    el.querySelector('.sb-cur').textContent=SYNC.current||'';
     el.className='on';
   }
   function costHint(){
