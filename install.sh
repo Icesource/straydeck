@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-line installer for claude-stray.
 #
-# Standard usage (curl-pipe-bash):
+# Standard usage — clone the repo, then run this script in place:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
+#   git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 #
 # What it does:
 #   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
@@ -20,8 +20,8 @@
 #   LANG_CHOICE    zh-CN | en               (default: en)
 #   NO_SKILL=1     skip SKILL install
 #
-# Read me before piping: source is at
-#   https://github.com/Icesource/claude-stray/blob/main/install.sh
+# Source / docs:
+#   https://code.alibaba-inc.com/gonghuajian.ghj/claude-stray/blob/main/install.sh
 
 set -euo pipefail
 
@@ -30,7 +30,7 @@ INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
 INSTALL_REF="${INSTALL_REF:-stable}"
 LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
-REPO_URL="${REPO_URL:-https://github.com/Icesource/claude-stray.git}"
+REPO_URL="${REPO_URL:-git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git}"
 
 # --- pretty print -------------------------------------------------------------
 red()    { printf "\033[31m%s\033[0m\n" "$*"; }

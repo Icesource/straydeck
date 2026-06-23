@@ -4,8 +4,7 @@
 
 ### 并行 Claude Code 会话的注意力驾驶舱
 
-[![Stars](https://img.shields.io/github/stars/Icesource/claude-stray?style=flat&logo=github&color=ff8a3d)](https://github.com/Icesource/claude-stray/stargazers)
-[![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](../LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-555?style=flat)](../LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#安装)
 [![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
@@ -20,7 +19,7 @@ claude-stray 把它们放进同一块看板，按"谁在等你"排序——每�
 ## 安装
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
 然后运行 `stray --serve`，打开 `http://127.0.0.1:9876/`。无需登录。除了写总结时调用 Anthropic，数据都不出你的电脑。
@@ -116,7 +115,7 @@ stray --help               # 全部参数
 
 ```bash
 # 手动安装
-git clone https://github.com/Icesource/claude-stray.git ~/.claude-stray
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray
 cd ~/.claude-stray && bash bin/install.sh
 bash bin/install-skill.sh    # 可选:让 Claude Code 能直接回答"我这周在做什么"
 ```

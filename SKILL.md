@@ -60,13 +60,13 @@ in the chat as a prompt — that triggers prompt-injection protection
 and is the wrong shape anyway):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
 Or, for users who want to inspect first:
 
 ```bash
-git clone https://github.com/Icesource/claude-stray.git ~/.claude-stray
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray
 cd ~/.claude-stray
 bash bin/install.sh
 bash bin/install-skill.sh    # makes this SKILL active locally
@@ -128,7 +128,7 @@ deleting the matching Claude Code session transcripts under
 
 ## Repository
 
-<https://github.com/Icesource/claude-stray>
+<https://code.alibaba-inc.com/gonghuajian.ghj/claude-stray>
 
 For deeper docs (architecture, design decisions, troubleshooting),
 read the repo's `docs/` tree on demand. Don't preload that context

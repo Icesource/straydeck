@@ -4,8 +4,7 @@
 
 ### An attention cockpit for parallel Claude Code sessions
 
-[![Stars](https://img.shields.io/github/stars/Icesource/claude-stray?style=flat&logo=github&color=ff8a3d)](https://github.com/Icesource/claude-stray/stargazers)
-[![License](https://img.shields.io/github/license/Icesource/claude-stray?style=flat)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-555?style=flat)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#install)
 [![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
@@ -20,7 +19,7 @@ claude-stray puts them all on one board, sorted by who's waiting — every sessi
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Icesource/claude-stray/main/install.sh | bash
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
 Then run `stray --serve` and open `http://127.0.0.1:9876/`. No login. Nothing leaves your machine except the calls that write the summaries.
@@ -116,7 +115,7 @@ There's a cooldown on classify, unchanged sessions are skipped, and every call s
 
 ```bash
 # manual install
-git clone https://github.com/Icesource/claude-stray.git ~/.claude-stray
+git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray
 cd ~/.claude-stray && bash bin/install.sh
 bash bin/install-skill.sh    # optional: lets Claude Code answer "what am I working on?"
 ```
