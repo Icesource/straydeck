@@ -38,7 +38,9 @@ while [ $# -gt 0 ]; do
       ;;
     -h|--help)
       echo "Usage: bash bin/install.sh [--lang zh-CN|en]"
-      echo "  --lang   UI + dashboard-content language: en | zh-CN (default: en)"
+      echo "  --lang   UI + dashboard-content language: en | zh-CN"
+      echo "           (default: auto-detected from your system locale;"
+      echo "            switchable any time from the dashboard's 中/EN button)"
       exit 0
       ;;
     *)
@@ -48,14 +50,35 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "${LANG_CHOICE:-en}" in
+# Detect the system UI language when --lang wasn't given. We read the usual
+# POSIX locale env vars (precedence LC_ALL > LC_MESSAGES > LANG), and on macOS
+# fall back to AppleLocale (Terminal sessions often don't export LANG). Any
+# locale that begins with "zh" → Chinese; everything else → English. This is
+# only a default — the dashboard's 中/EN button flips it later, so a wrong
+# guess costs one click, not a reinstall.
+detect_lang() {
+  loc="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+  if [ -z "$loc" ] && [ "$OS" = "Darwin" ]; then
+    loc="$(defaults read -g AppleLocale 2>/dev/null || true)"
+  fi
+  case "$(printf '%s' "$loc" | tr '[:upper:]' '[:lower:]')" in
+    zh*) echo "zh-CN" ;;
+    *)   echo "en" ;;
+  esac
+}
+
+if [ -z "$LANG_CHOICE" ]; then
+  LANG_CHOICE="$(detect_lang)"
+  echo "No --lang given; detected system language → $LANG_CHOICE"
+fi
+
+case "$LANG_CHOICE" in
   zh-CN|en) ;;
   *)
     echo "Unsupported --lang: $LANG_CHOICE (use zh-CN or en)" >&2
     exit 1
     ;;
 esac
-LANG_CHOICE="${LANG_CHOICE:-en}"
 
 echo "Installing claude-stray (lang=$LANG_CHOICE)..."
 echo
