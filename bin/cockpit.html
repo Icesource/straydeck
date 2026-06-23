@@ -849,7 +849,19 @@
     // 让位于一个真正还活着的 live needs_you(原 need>run 优先级对非挂起卡保持不变)。
     // 顺序:need(非挂起)→ run → parked → 其余级联,这样:挂起+陈旧need→挂起;
     // 挂起+live running→running;非挂起的 need+run→need(原行为不变)。
-    if(need && !init.parked_until) return {band:'needs_you', reason:reason||init.awaiting_user||t('reason_needs','等你确认下一步'), since};
+    // 手动「降为闲置」(用户 2026-06-22)+ 陈旧「等你」自动沉。两者都落闲置、都让位于
+    // live running(你又动手 = 重要了)。
+    //  • dimmed:你按下「降为闲置」标记此卡现在不重要 → 覆盖 等你/待看/awaiting。标记后
+    //    若有更新的会话活动则自动失效(la>dimmed_at),你重新在意它就自动回到真实带。
+    //  • stale:awaiting_user / live needs_you 本身不随时间衰减,会让 7+ 天没碰的卡一直
+    //    霸占「等你」。超过 7 天没真实会话活动 → 这两类对话型「等你」判为陈旧,沉到闲置
+    //    (你事实上已搁置)。仅衰减这两类;挂起/资源事件/running 不受影响。
+    const _la=init.last_activity_at?Date.parse(init.last_activity_at):0;
+    const _dimAt=init.dimmed_at?Date.parse(init.dimmed_at):0;
+    const _dimmed=_dimAt>0 && !(_la>_dimAt);
+    const _staleNeeds=_la>0 && (Date.now()-_la)>7*864e5;
+    if(_dimmed && !run) return {band:'idle'};
+    if(need && !init.parked_until) return _staleNeeds ? {band:'idle'} : {band:'needs_you', reason:reason||init.awaiting_user||t('reason_needs','等你确认下一步'), since};
     if(run) return {band:'running', activity:t('activity_running','AI 进行中'), since};
     // 到点(now>=wake)不跳带、不弹等你:始终留挂起带,只标记 woke 给暖色高亮。
     // since=wake_at:未到点→idleSecs=0 排在后;已到点→idleSecs>0 排在前(woke 优先)。
@@ -865,7 +877,7 @@
     // DD-020: awaiting_user is the strongest non-live signal — the last turn
     // ended blocked on you. It outranks done_unread ("待查看") and the old
     // blocker-text regex.
-    if(init.awaiting_user) return {band:'needs_you', reason:init.awaiting_user, since};
+    if(init.awaiting_user) return _staleNeeds ? {band:'idle'} : {band:'needs_you', reason:init.awaiting_user, since};
     // DD-035 S4: a resource transition that needs YOU (CR approved → 可合并;
     // 发布回滚 → 出事了) raises the card. Only these two; merged/closed are info,
     // shown as event rows but they do NOT promote the band (avoid 狼来了).
@@ -909,6 +921,8 @@
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
         subtitle:init.subtitle||null,   // DD-037 (subtitle 卡;与本卡里程碑 DD-037 编号撞车)
         parked_until:b.parked_until||null, parked_note:b.parked_note||'', woke:!!b.woke,  // DD-038
+        dimmed_at:init.dimmed_at||null,   // 手动「降为闲置」overlay
+        last_activity_at:init.last_activity_at||null,
         progress:init.progress, summary:init.summary });
     }}
     // Archiving a card = "done & filed away". Surface THIS WEEK's archived ones in
@@ -1150,6 +1164,10 @@
     btn_retime:'Reschedule', btn_retime_title:'Change the wake time / snooze a bit longer',
     btn_unpark:'Unsnooze', btn_park:'Snooze…',
     btn_park_title:'Snooze: when a card is stuck on something external (review / freeze) and can’t move, take it out of “Waiting on you”, stop it grabbing attention, and auto-wake it at a set time.',
+    btn_dim:'Mark unimportant', btn_undim:'Un-idle',
+    btn_dim_title:'This card isn’t important right now: move it out of “Waiting on you / To review” into “Idle”. Not a snooze — no wake time; it returns to its real band on its own the next time you work on it.',
+    btn_undim_title:'Clear “unimportant” and let it return to its normal band',
+    to_dimmed:'Moved to Idle', to_undimmed:'Restored', to_dim_fail:'Action failed',
     btn_terminal:'Terminal ▸', btn_resume_src:'Back to source session', btn_history:'View chat',
     btn_archive:'Archive', btn_delete:'Delete',
     sec_codeloc:'Code locations',
@@ -1404,7 +1422,14 @@
     const parkBtn=(r.sealed||r.archived)?'':(r.parked_until
       ? `<button class="btn" title="${esc(t('btn_retime_title','改唤醒时间 / 再挂久一点'))}" onclick="parkDialog(event,'${_pid}','${_pn}','${esc(r.parked_until||'')}')">${t('btn_retime','改时间')}</button><button class="btn" onclick="unparkInit(event,'${_pid}','${_pn}')">${t('btn_unpark','解挂')}</button>`
       : `<button class="btn" title="${esc(t('btn_park_title','挂起:卡在外部限制(等评审 / 封网)现在做不了时,把它从『等你』请走、不抢注意力,到设定时间自动醒。'))}" onclick="parkDialog(event,'${_pid}','${_pn}','')">${t('btn_park','挂起…')}</button>`);
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">${t('btn_history','查看对话')}</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
+    // 手动「降为闲置」:这张卡现在不重要 → 从『等你/待看』请到『闲置』。不是挂起(无唤醒时间),
+    // 下次动它(会话再 running)会自动恢复。已降级 → 「取消闲置」。
+    const _laD=r.last_activity_at?Date.parse(r.last_activity_at):0, _dAt=r.dimmed_at?Date.parse(r.dimmed_at):0;
+    const _isDimmed=_dAt>0 && !(_laD>_dAt);
+    const dimBtn=(r.sealed||r.archived)?'':(_isDimmed
+      ? `<button class="btn" title="${esc(t('btn_undim_title','取消『不重要』,让它回到正常分带'))}" onclick="dimInit(event,'${_pid}','${_pn}',false)">${t('btn_undim','取消闲置')}</button>`
+      : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不重要:从『等你/待看』请到『闲置』,不抢注意力。不是挂起——没有唤醒时间,下次你再动它会自动恢复。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','降为闲置')}</button>`);
+    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">${t('btn_history','查看对话')}</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
@@ -1700,6 +1725,12 @@
   async function unparkInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
     try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
       if(!r.ok)throw 0; toast(t('to_unparked','已解挂')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_unpark_fail','解挂失败'));}
+  }
+  // 手动「降为闲置」/「取消闲置」:把不重要的卡请到闲置带(不是挂起)。
+  async function dimInit(e,id,name,on){ if(e)e.stopPropagation(); if(!id)return;
+    try{ const r=await fetch(ORIGIN+'/api/dim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,on})});
+      if(!r.ok)throw 0; toast(on?t('to_dimmed','已降为闲置'):t('to_undimmed','已恢复'));
+      setTimeout(()=>loadData(),400);}catch(_){toast(t('to_dim_fail','操作失败'));}
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;

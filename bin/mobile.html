@@ -300,7 +300,14 @@ function bandFor(init){
   // DD-038 挂起:用户主动按下,压过所有「等你」类信号(挂起的目的就是把卡请出等你),
   // 但让位于 live running。镜像 cockpit:need(非挂起)→ run → parked → 级联。
   // 到点(now>=wake)不跳带,只标记 woke;parked_until 是否设置 = 是否挂起(不论是否到点)。
-  if(need && !init.parked_until) return {band:'needs_you',reason:reason||init.awaiting_user||'等你确认下一步',since};
+  // 镜像 cockpit:手动「降为闲置」(dimmed)+ 陈旧「等你」自动沉(7天)→ 都落闲置,
+  // 都让位于 live running;dimmed 在标记后有新活动时自动失效。
+  const _la=init.last_activity_at?Date.parse(init.last_activity_at):0;
+  const _dAt=init.dimmed_at?Date.parse(init.dimmed_at):0;
+  const _dimmed=_dAt>0 && !(_la>_dAt);
+  const _staleNeeds=_la>0 && (Date.now()-_la)>7*864e5;
+  if(_dimmed && !run) return {band:'idle'};
+  if(need && !init.parked_until) return _staleNeeds?{band:'idle'}:{band:'needs_you',reason:reason||init.awaiting_user||'等你确认下一步',since};
   if(run) return {band:'running',since};
   if(init.parked_until){
     const wt=Date.parse(init.parked_until);
@@ -308,7 +315,7 @@ function bandFor(init){
             woke:!isNaN(wt)&&Date.now()>=wt};
   }
   if(init._not_started) return {band:'needs_you',reason:'新卡 · 等你开工(进终端说第一句)',since};
-  if(init.awaiting_user) return {band:'needs_you',reason:init.awaiting_user,since};
+  if(init.awaiting_user) return _staleNeeds?{band:'idle'}:{band:'needs_you',reason:init.awaiting_user,since};
   const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
   if(rev) return {band:'needs_you',reason:(rev.msg||rev.text||'资源状态变化,需要你'),since};
   if(dun) return {band:'done_unread',reason:'AI 已完成,待你查看',since};

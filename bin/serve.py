@@ -1421,6 +1421,33 @@ def _attach_parked(mindmap: dict) -> int:
     return n
 
 
+def _attach_dimmed(mindmap: dict) -> int:
+    """Manual '降为闲置' overlay (用户 2026-06-22): stamp init['dimmed_at'] from
+    cache/parked.json's `dimmed` list onto matching cards. Distinct from 挂起 — no
+    wake time; it just means '这张卡现在不重要', so bandFor drops it to 闲置 (overriding
+    等你/待看/awaiting). It AUTO-EXPIRES on re-engagement: bandFor ignores it once the
+    card has activity newer than dimmed_at, so a card you pick back up returns to its
+    real band on its own. Same override file/lock as parked → survives every rebuild."""
+    if not mindmap:
+        return 0
+    entries = _load_parked().get("dimmed") or []
+    if not entries:
+        return 0
+    n = 0
+    for ws in mindmap.get("workspaces", []) or []:
+        for init in (ws.get("initiatives") or []):
+            iid = init.get("id")
+            sids = set(init.get("sessions") or [])
+            for e in entries:
+                if not isinstance(e, dict):
+                    continue
+                if e.get("id") == iid or (sids & set(e.get("sessions") or [])):
+                    init["dimmed_at"] = e.get("dimmed_at")
+                    n += 1
+                    break
+    return n
+
+
 def _resource_poll_loop() -> None:
     """DD-035: the background resource poll. Every interval, refresh non-terminal
     resources across recently-active cards — so a CR/MR coming back for review
@@ -2501,6 +2528,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _attach_resource_events(data.get("mindmap"))   # DD-035 S4: transition events
             _attach_milestones(data.get("mindmap"))         # DD-037: active milestone per card
             _attach_parked(data.get("mindmap"))            # DD-038: 挂起 overlay
+            _attach_dimmed(data.get("mindmap"))            # 手动「降为闲置」overlay
             _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
@@ -2810,6 +2838,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/archive": "_handle_archive",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
+        "/api/dim": "_handle_dim",
         "/api/terminal": "_handle_terminal",
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
@@ -3426,15 +3455,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         _created.remove_by_sid(str(CREATED_JSON), s)
                     except Exception:
                         pass
-            # DD-038: a deleted card must also leave parked.json, else a re-minted
-            # card with the same id would resurface as 挂起.
+            # DD-038: a deleted card must also leave parked.json (parked + dimmed),
+            # else a re-minted card with the same id would resurface 挂起/降级.
             try:
                 with _cache_lock("overrides"):
                     pdoc = _load_parked()
-                    orig = pdoc.get("parked") or []
-                    kept = [e for e in orig if isinstance(e, dict) and e.get("id") != iid]
-                    if len(kept) != len(orig):
-                        pdoc["version"] = 1; pdoc["parked"] = kept; pdoc["updated_at"] = now
+                    changed = False
+                    for key in ("parked", "dimmed"):
+                        orig = pdoc.get(key) or []
+                        kept = [e for e in orig if isinstance(e, dict) and e.get("id") != iid]
+                        if len(kept) != len(orig):
+                            pdoc[key] = kept; changed = True
+                    if changed:
+                        pdoc["version"] = 1; pdoc["updated_at"] = now
                         _atomic_write_json(PARKED_JSON, pdoc)
             except Exception:
                 pass
@@ -3531,6 +3564,34 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
             return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_dim(self, body: dict):
+        """降为闲置 / 取消 (用户 2026-06-22): {id, on}. on=True → mark the card
+        'not important now' so bandFor drops it to 闲置 (overriding 等你/待看/awaiting,
+        but yielding to a live running session). NOT 挂起 — no wake time. Stored in
+        the same overrides file as parked, under `dimmed`. Auto-expires client-side
+        once the card has newer activity than dimmed_at; on=False clears it now."""
+        iid = (body.get("id") or "").strip()
+        on = bool(body.get("on", True))
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sessions = self._sessions_for_init_id(iid)
+        try:
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                entries = [e for e in (doc.get("dimmed") or [])
+                           if isinstance(e, dict) and e.get("id") != iid]
+                if on:
+                    entries.append({"id": iid, "sessions": sessions, "dimmed_at": now})
+                doc["version"] = 1
+                doc["dimmed"] = entries
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+            return self._reply(200, {"ok": True, "dimmed": on})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
