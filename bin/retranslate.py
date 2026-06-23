@@ -216,15 +216,16 @@ def _collect_card_strings(card: dict) -> dict:
     return bundle
 
 
-def translate_card(card: dict, tgt: str, *, dry: bool) -> bool:
-    """Translate the narrative strings of one dashboard card IN PLACE. Returns
-    True if anything was (or would be) translated."""
+def translate_card(card: dict, tgt: str, *, dry: bool) -> str:
+    """Translate the narrative strings of one dashboard card IN PLACE.
+    Returns 'empty' (nothing to translate), 'ok' (translated), or 'fail'
+    (the AI call errored / returned unparseable JSON — caller may retry)."""
     import classify as c
     bundle = _collect_card_strings(card)
     if not bundle:
-        return False
+        return "empty"
     if dry:
-        return True
+        return "ok"
     sid = (card.get("sessions") or [""])[0]
     prompt = (
         f"Translate the string VALUES of this JSON object into {lang_name(tgt)}.\n"
@@ -245,8 +246,8 @@ def translate_card(card: dict, tgt: str, *, dry: bool) -> bool:
         tr = None
     _log_cost(env, dur, sid, ok)
     if not ok:
-        log(f"  ! card {card.get('id')}: bad JSON back — leaving untranslated")
-        return False
+        log(f"  ! card {card.get('id')}: bad JSON back")
+        return "fail"
     for k in NARRATIVE_FIELDS:
         v = tr.get(k)
         if isinstance(v, str) and v.strip():
@@ -264,13 +265,22 @@ def translate_card(card: dict, tgt: str, *, dry: bool) -> bool:
     if isinstance(new_blk, list) and len(new_blk) == len(card.get("blockers") or []):
         card["blockers"] = [b if isinstance(b, str) else card["blockers"][i]
                             for i, b in enumerate(new_blk)]
-    return True
+    return "ok"
 
 
 def iter_cards(dash: dict):
     for ws in dash.get("workspaces", []):
         for card in ws.get("initiatives", []):
             yield card
+
+
+def _write_dash(dash: dict) -> None:
+    """Atomic rewrite of dashboard.json. Called after EACH card so translated
+    cards flip in the cockpit one-by-one (and the on-disk state always matches
+    the progress count), not all-at-once at the end."""
+    tmp = DASHBOARD_JSON.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(dash, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(DASHBOARD_JSON)
 
 
 # ---------- main ------------------------------------------------------------
@@ -303,30 +313,49 @@ def _run(argv: list[str]) -> int:
     total = len(cards)
     log(f"target={tgt}  cards={total}  dry={dry}")
 
-    done = 0
-    changed = False
-    write_status(running=True, lang=tgt, done=0, total=total, dry=dry)
+    ATTEMPTS = 3        # per-card: 1 try + 2 retries (Haiku occasionally errors)
+    done = 0            # cards SUCCESSFULLY translated AND written (never inflated)
+    failed = []         # display names of cards that failed after retries
+    write_status(running=True, lang=tgt, done=0, total=total, failed=0,
+                 current="", dry=dry)
     for card in cards:
         sid = (card.get("sessions") or [""])[0]
-        # 1) durable source: this card's .md (keeps future rebuilds translated)
+        name = card.get("name") or sid
+        # announce which card we're on (drives the bar's current-item label)
+        write_status(running=True, lang=tgt, done=done, total=total,
+                     failed=len(failed), current=name, dry=dry)
+        # 1) durable source: this card's .md (keeps future rebuilds translated).
+        #    Best-effort — a .md miss doesn't fail the card; the display is the
+        #    dashboard fields below.
         if sid:
             md = SUMMARIES_DIR / f"{sid}.md"
             if md.exists():
-                translate_md(md, tgt, dry=dry)
-        # 2) what the cockpit renders now: the card's fields, in place
-        if translate_card(card, tgt, dry=dry):
-            changed = True
-        done += 1
-        log(f"card {done}/{total}: {sid}")
-        write_status(running=True, lang=tgt, done=done, total=total, dry=dry)
+                for _ in range(ATTEMPTS):
+                    if translate_md(md, tgt, dry=dry):
+                        break
+        # 2) what the cockpit renders now: the card's fields, in place (retry)
+        status = "fail"
+        for _ in range(ATTEMPTS):
+            status = translate_card(card, tgt, dry=dry)
+            if status in ("ok", "empty"):
+                break
+        if status == "fail":
+            card["retrans_failed"] = True
+            failed.append(name)
+            log(f"card FAILED after {ATTEMPTS} tries: {sid}")
+        else:
+            card.pop("retrans_failed", None)
+            done += 1
+            log(f"card {done}/{total} done: {sid}")
+        # Persist after EVERY card (success → it flips live; failure → its red
+        # flag shows). On-disk state and the count stay in lockstep.
+        if not dry:
+            _write_dash(dash)
+        write_status(running=True, lang=tgt, done=done, total=total,
+                     failed=len(failed), current="", dry=dry)
 
-    if changed and not dry:
-        tmp = DASHBOARD_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(dash, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(DASHBOARD_JSON)
-        log("dashboard.json rewritten")
-
-    write_status(running=False, lang=tgt, done=done, total=total, dry=dry,
+    write_status(running=False, lang=tgt, done=done, total=total,
+                 failed=len(failed), failed_names=failed[:8], dry=dry,
                  finished_at=time.time())
     log(f"done ({done}/{total})")
     return 0

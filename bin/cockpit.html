@@ -919,6 +919,7 @@
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
+        retrans_failed:!!init.retrans_failed,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
         subtitle:init.subtitle||null,   // DD-037 (subtitle 卡;与本卡里程碑 DD-037 编号撞车)
@@ -1093,6 +1094,7 @@
     es_loading:'Loading cards…', es_loading_b:'First load can take a few seconds',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
     es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions', sb_retrans:'Translating cards',
+    rt_fail:'translation failed', rt_fail_tip:'This card failed to translate last time and is still in the original language; click the language button again to retry.',
     es_cost_api:'~$0.3–0.5 of API usage', es_cost_sub:'Runs on your Claude plan’s Haiku quota — no extra bill',
     es_newtask:'＋ New task', es_look:'Look further back (30 days)', to_extend_fail:'Couldn’t start',
     es_fail_t:'⚠ Background sync hit a problem', es_fail_b:'Sync failed.',
@@ -1504,7 +1506,7 @@
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
     return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
-      `<div class="name"><div class="t">${esc(r.name)}</div><div class="ws">${esc(r.ws)} ${lv}${seal}${roll}</div></div>`+
+      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${lv}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
@@ -1544,7 +1546,7 @@
       _ensureBar(el,'retrans',t('sb_retrans','正在翻译卡片'));
       el.querySelector('.sb-fill').style.width=pct+'%';
       el.querySelector('b').textContent=tot>0?`${dn}/${tot}`:'';
-      el.querySelector('.sb-cur').textContent='';
+      el.querySelector('.sb-cur').textContent=RETRANS.current||'';
       el.className='on'; return;
     }
     const total=+SYNC.total||0, hasCards=(MINDMAP.workspaces||[]).some(w=>(w.initiatives||[]).length);
@@ -2385,22 +2387,40 @@
     });
     document.addEventListener('keydown',function esc(ev){ if(ev.key==='Escape'){close();document.removeEventListener('keydown',esc);} });
   }
+  let _retransPolling=false;   // guard so refresh-resume + click don't double-poll
   function pollRetranslate(){
-    let tries=0, misses=0;
-    RETRANS={running:true,done:0,total:0}; applySyncBar();   // show the bar at once (indeterminate until first poll)
+    if(_retransPolling) return; _retransPolling=true;
+    let tries=0, misses=0, lastDone=-1;
+    if(!RETRANS) RETRANS={running:true,done:0,total:0,current:''};
+    applySyncBar();   // show the bar at once (indeterminate until first poll)
+    const finish=(s)=>{ _retransPolling=false; RETRANS=null; applySyncBar(); loadData();
+      const f=(s&&+s.failed)||0, names=(s&&s.failed_names)||[];
+      if(f>0) toast((LANG==='en'?`${f} card(s) couldn't be translated: `:`${f} 张未能翻译:`)+names.join(', '),4500);
+      else toast(LANG==='en'?'Cards translated':'卡片已翻译'); };
     const tick=async()=>{
       tries++;
       try{ const r=await fetch(ORIGIN+'/api/retranslate'); const s=await r.json(); misses=0;
-        if(s&&s.running){ RETRANS={running:true,done:+s.done||0,total:+s.total||0}; applySyncBar();
-          if(tries<900)setTimeout(tick,1500); return; }
-        // finished — clear the bar, pull fresh dashboard so translated cards show
-        RETRANS=null; applySyncBar(); loadData(); toast(LANG==='en'?'Cards translated':'卡片已翻译');
-      }catch(_){ if(++misses<10)setTimeout(tick,3000); else { RETRANS=null; applySyncBar(); } }
+        if(s&&s.running){
+          RETRANS={running:true,done:+s.done||0,total:+s.total||0,current:s.current||'',failed:+s.failed||0};
+          applySyncBar();
+          if(RETRANS.done!==lastDone){ lastDone=RETRANS.done; loadData(); }  // pull each card as it flips
+          if(tries<1200)setTimeout(tick,1500); return; }
+        finish(s);   // running:false → done
+      }catch(_){ if(++misses<10)setTimeout(tick,3000); else { _retransPolling=false; RETRANS=null; applySyncBar(); } }
     };
-    setTimeout(tick,1200);
+    setTimeout(tick,1000);
+  }
+  // Refresh-survival: if a re-translate is running server-side, re-attach the
+  // progress bar on page load (the bar state itself lives only in JS memory).
+  function resumeRetranslateIfRunning(){
+    if(_retransPolling) return;
+    fetch(ORIGIN+'/api/retranslate').then(r=>r.json()).then(s=>{
+      if(s&&s.running) pollRetranslate();
+    }).catch(()=>{});
   }
   (function(){const b=document.getElementById('langtog');
-    if(b)b.addEventListener('click',()=>switchLang(LANG==='en'?'zh-CN':'en'));})();
+    if(b)b.addEventListener('click',()=>switchLang(LANG==='en'?'zh-CN':'en'));
+    resumeRetranslateIfRunning();})();
   // DD-040 手机访问开关 + URL
   (function(){
     const btn=document.getElementById('lanBtn'), panel=document.getElementById('lanPanel');
