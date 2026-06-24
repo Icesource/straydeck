@@ -1316,7 +1316,12 @@
   const RES_ST_EN={pending:'In review',open:'Open',active:'Active',approved:'Approved',
     live:'Live',merged:'Merged',released:'Released',closed:'Closed',wontfix:'Won’t fix',
     stale:'Stale','rolled-back':'Rolled back',unknown:''};
-  const resStLabel=s=>{const m=RES_ST[s]; if(!m)return ['','unk']; return [LANG==='en'?(RES_ST_EN[s]??m[0]):m[0], m[1]];};
+  // 状态标签按资源类型给词:`pending` 对评审/变更=待评审,但对**发布单**=发布中
+  // (DP 不可能"待评审" —— 用户 2026-06-24)。其余枚举与类型无关。
+  const resStLabel=(s,ty)=>{
+    if(s==='pending'){const tl=(ty||'').toLowerCase();
+      if(tl==='deployment'||tl==='publish'||tl==='deploy') return [LANG==='en'?'Deploying':'发布中','open'];}
+    const m=RES_ST[s]; if(!m)return ['','unk']; return [LANG==='en'?(RES_ST_EN[s]??m[0]):m[0], m[1]];};
   const RES_TERMINAL=new Set(['merged','closed','wontfix','released','rolled-back','stale','live']);
   const resStatus=a=>(a&&a.status||'').toLowerCase();
   // actionable-first: 已通过(等你合并)/已回滚(出事)on top, open in the middle,
@@ -1324,7 +1329,7 @@
   const resRank=a=>{const s=resStatus(a);return (s==='approved'||s==='rolled-back')?0:(RES_TERMINAL.has(s)?2:1);};
   const _recencyMs=a=>Date.parse(a&&a.last_mentioned_at||'')||0;
   const sortRes=arts=>(arts||[]).slice().sort((x,y)=>resRank(x)-resRank(y)||_recencyMs(y)-_recencyMs(x));
-  function resBadge(a){const m=resStLabel(resStatus(a));return m[0]?`<span class="stbadge st-${m[1]}">${m[0]}</span>`:'';}
+  function resBadge(a){const m=resStLabel(resStatus(a),a&&a.type);return m[0]?`<span class="stbadge st-${m[1]}">${m[0]}</span>`:'';}
   function fmtAgo(iso){const tp=Date.parse(iso);if(isNaN(tp))return '';const s=(Date.now()-tp)/1000;
     if(LANG==='en')return s<90?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';
     return s<90?'刚刚':s<3600?Math.floor(s/60)+'分钟前':s<86400?Math.floor(s/3600)+'小时前':Math.floor(s/86400)+'天前';}
@@ -2058,7 +2063,7 @@
     // 编号(!142)进 tooltip;无标题时回落显示编号。
     const head=esc(hasTitle?a.title:(a.ref_id||resLbl(t)));
     const ty=esc(resLbl2(t));
-    const stm=resStLabel(resStatus(a));              // [label(lang-aware), bucket]
+    const stm=resStLabel(resStatus(a),t);            // [label(lang-aware), bucket] · type-aware pending
     const stHtml=(stm&&stm[0])?`<span class="rc-st b-${stm[1]}">${esc(stm[0])}</span>`:'';
     const age=fmtAgo(a.last_mentioned_at);
     const ageHtml=age?`<span class="rc-age">${esc(age)}</span>`:'';

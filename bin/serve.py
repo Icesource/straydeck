@@ -1261,14 +1261,24 @@ def _attach_resource_urls(mindmap: dict) -> int:
             cwd = _resume_cwd_for(sids[0])
             n += _resources.resolve_urls(arts, _jsonl_text_cached(sids[0]),
                                          _remote_for_cwd(cwd))
-            # 丢掉解析后仍无真 URL 的 codereview 条目(mr/cr/pr 有 ref 却拼不出链接
-            # = 可疑小号,既点进去 404 又常与真 CR 重复)。harvest 到完整 URL 或大号
-            # 重构成功的都保留;只清这种拼不出的噪声。render-time,不动 summary。
-            kept = [a for a in arts if not (
-                isinstance(a, dict)
-                and (a.get("type") or "").lower() in ("mr", "cr", "pr")
-                and a.get("ref_id")
-                and not str(a.get("url") or "").startswith("http"))]
+            # 丢掉解析后仍无真 URL 的 codereview 噪声(mr/pr 有 ref 却拼不出链接 =
+            # 可疑小号,点进去 404 又常与真 CR 重复)。但**变更单 cr 是例外**:它本就
+            # 不靠 URL(走 `a1 app cr get <id>`,id 是 8 位大号),实查会回填可点链接 ——
+            # 只清掉小号 cr iid,真号 cr 保留(否则刚移除的 cr→codereview 重构会让真
+            # 变更单整条被误删,用户 2026-06-24)。render-time,不动 summary。
+            def _urlless_noise(a):
+                if not isinstance(a, dict):
+                    return False
+                t = (a.get("type") or "").lower()
+                ref = str(a.get("ref_id") or "").strip()
+                if not ref or str(a.get("url") or "").startswith("http"):
+                    return False
+                if t in ("mr", "pr"):
+                    return True
+                if t == "cr":                       # 变更单:留真号(≥7 位),清小号 iid
+                    return not (ref.isdigit() and len(ref) >= 7)
+                return False
+            kept = [a for a in arts if not _urlless_noise(a)]
             if len(kept) != len(arts):
                 init["artifacts"] = kept
     return n

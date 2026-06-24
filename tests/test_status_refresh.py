@@ -93,8 +93,10 @@ def test_aone_plan_change_and_workitem():
         ["a1", "app", "cr", "get", "34600001", "--format", "json"]
     assert p.plan(_art("workitem:83100001", "issue")) == \
         ["a1", "project", "workitem", "get", "83100001", "--format", "json"]
-    # publish/deploy not handled by Aone provider in v1
-    assert p.match(_art("publish:12345:1", "deployment")) is False
+    # publish IS handled now (用户 2026-06-24): live-checked via its ref_id as a
+    # deploy-order. It matches, but needs a ref_id to build the query.
+    assert p.match(_art("publish:12345:1", "deployment")) is True
+    assert p.plan(_art("publish:12345:1", "deployment")) is None   # no ref_id → skip
 
 
 def test_aone_parse_real_shapes():
@@ -304,6 +306,45 @@ def test_attach_events_skips_acked():
     mm = {"workspaces": [{"initiatives": [
         {"id": "c1", "artifacts": [_art("codereview:1", "mr")]}]}]}
     assert S.attach_events(mm, ledger) == 0
+
+
+# --- 用户 2026-06-24: CR/DP status bugs -------------------------------------
+
+def test_norm_change_finish_is_done():
+    # a1 returns terminal-done as FINISH (NOT FINISHED). The off-by-the-ED gap
+    # defaulted completed CRs to 'pending' → mislabeled '待评审'.
+    assert S._norm_change("FINISH") == "merged"
+    assert S._norm_change("FINISHED") == "merged"
+    assert S._norm_change("PUBLISHED") == "merged"
+    assert S._norm_change("CLOSED") == "closed"
+    assert S._norm_change("CANCEL") == "closed"
+    assert S._norm_change("APPROVED") == "approved"
+    assert S._norm_change("REVIEWING") == "pending"      # genuinely still pending
+
+
+def test_change_parse_falls_back_to_chinese_label():
+    # an unrecognised CODE must still resolve off the 中文 statusLabel
+    out = S.AoneProvider().parse(_art("change:34600099", "cr"),
+                                 json.dumps({"status": "WEIRD", "statusLabel": "已完成"}))
+    assert out["status"] == "merged"
+
+
+def test_publish_class_is_live_checkable():
+    # publish:<app>:<flow> deploys were never live-checked (class not in CLASSES)
+    # → stuck 'pending' → mislabeled '待评审'. Now queried via ref_id as a
+    # deploy-order; SUCCESS → 'live' (已发布).
+    p = S.AoneProvider()
+    art = {"type": "deployment", "ref_id": "34533466",
+           "identity": "publish:23182:53131", "res_ctx": {"app_id": "23182"}}
+    assert p.match(art) is True
+    assert p.plan(art) == ["a1", "app", "deploy-order", "get", "34533466",
+                           "--app", "23182", "--format", "json"]
+    assert p.parse(art, json.dumps({"status": "SUCCESS"}))["status"] == "live"
+
+
+def test_publish_without_ref_id_is_skipped():
+    art = {"type": "deployment", "ref_id": "", "identity": "publish:23182:53131"}
+    assert S.AoneProvider().plan(art) is None
 
 
 if __name__ == "__main__":

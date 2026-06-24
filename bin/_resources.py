@@ -24,7 +24,11 @@ _URL_REF_PATTERNS = [
     re.compile(r"https?://[^\s\"'<>)\]]+/issues?/(\d+)"),
 ]
 
-_CODEREVIEW_TYPES = {"mr", "cr", "pr"}
+# 代码评审/codereview = mr/pr. NOT `cr`: "CR" is ambiguous — Code Review (git) vs
+# 变更单/Change Request (Aone). Here `cr` ALWAYS means 变更单 (a1 app cr), so it must
+# NOT get a reconstructed /codereview/ URL (that mis-typed a finished 变更单 as an
+# mw-cli code review → queried wrong → stuck '待评审'). 用户 2026-06-24.
+_CODEREVIEW_TYPES = {"mr", "pr"}
 
 
 def build_url_index(text):
@@ -177,6 +181,14 @@ def canonicalize(artifact):
         if t == "deployment" and ref.isdigit() and len(ref) >= 5:
             if artifact.get("identity") != f"deploy:{ref}":
                 artifact["identity"] = f"deploy:{ref}"
+                return True
+        # a bare 变更单 (type `cr`, no URL): identity `change:<ref>` so S2 queries
+        # `a1 app cr get <ref>` (needs no URL / app_id). Without this it fell through
+        # to a reconstructed /codereview/ URL and was queried as a code review.
+        # 8-digit global CR ids; guard ≥7 to skip small in-repo iids.
+        if t == "cr" and ref.isdigit() and len(ref) >= 7:
+            if artifact.get("identity") != f"change:{ref}":
+                artifact["identity"] = f"change:{ref}"
                 return True
         return False
     pclass, ctype, cid, ctx = parsed

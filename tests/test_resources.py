@@ -61,10 +61,21 @@ def test_resolve_urls_backfill_beats_reconstruct():
 
 
 def test_resolve_urls_reconstruct_fallback():
-    arts = [{"type": "cr", "ref_id": "27819999"}]                         # 真号(大),url nowhere in text
+    arts = [{"type": "mr", "ref_id": "27819999"}]                         # 真号(大),url nowhere in text
     n = _resources.resolve_urls(arts, jsonl_text="no url here", remote="git@h:g/r.git")
     assert n == 1 and arts[0]["url"] == "https://h/g/r/codereview/27819999"
     assert arts[0]["url_source"] == "reconstructed"
+
+
+def test_cr_is_change_not_codereview():
+    # 用户 2026-06-24: `cr` = 变更单 (a1 app cr), NOT a code review. A bare cr must
+    # NOT get a reconstructed /codereview/ URL; canonicalize gives it change:<ref>
+    # so it's live-checked via `a1 app cr get` (no URL/app_id needed).
+    arts = [{"type": "cr", "ref_id": "34619972"}]
+    assert _resources.resolve_urls(arts, jsonl_text="no url", remote="git@h:g/r.git") == 0
+    assert not arts[0].get("url")
+    _resources.canonicalize(arts[0])
+    assert arts[0]["identity"] == "change:34619972"
 
 
 def test_resolve_urls_skips_small_iid():

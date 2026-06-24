@@ -56,13 +56,17 @@ def _norm_mr(raw: str) -> str:
 
 
 def _norm_change(raw: str) -> str:
-    """变更单 (a1 app cr) status → cr enum. Raw values are upper-case codes."""
+    """变更单 (a1 app cr) status → cr enum. Raw values are upper-case codes.
+    NOTE: a1 returns terminal-done as `FINISH` (实测 2026-06-24,statusLabel 已完成),
+    NOT `FINISHED` — an earlier off-by-the-ED gap defaulted completed CRs back to
+    `pending`('待评审'). Keep both spellings + the obvious done/closed synonyms."""
     r = (raw or "").strip().upper()
     if not r:
         return "unknown"
-    if r == "CLOSED":
+    if r in ("CLOSED", "CLOSE", "CANCEL", "CANCELED", "CANCELLED", "ABANDONED", "INVALID"):
         return "closed"
-    if r in ("PUBLISHED", "FINISHED", "DONE", "COMPLETED", "ONLINE", "RELEASED"):
+    if r in ("PUBLISHED", "PUBLISH", "FINISH", "FINISHED", "DONE", "COMPLETE",
+             "COMPLETED", "ONLINE", "RELEASED", "SUCCESS", "SUCCEED", "SUCCEEDED"):
         return "merged"
     if r in ("APPROVED", "PASS", "PASSED"):
         return "approved"
@@ -121,7 +125,11 @@ class AoneProvider:
     publish/deploy-order status is deferred (no clean single-id query)."""
     name = "aone"
     cli = "a1"
-    CLASSES = frozenset({"codereview", "change", "workitem", "deploy"})
+    # `publish` (发布单, identity publish:<app>:<flow>) is also queryable: its
+    # deploy-order id is the artifact ref_id, app from the identity — verified
+    # 2026-06-24 `a1 app deploy-order get <ref_id> --app <app>` → SUCCESS. Without
+    # this it was never live-checked → stuck at session-text 'pending' → mislabeled.
+    CLASSES = frozenset({"codereview", "change", "workitem", "deploy", "publish"})
 
     def match(self, artifact: dict) -> bool:
         return _identity_class(artifact) in self.CLASSES
@@ -147,6 +155,15 @@ class AoneProvider:
                 return None               # no app_id → can't query; chip unchanged
             return ["a1", "app", "deploy-order", "get", cid,
                     "--app", str(app), "--format", "json"]
+        if cls == "publish":
+            # identity = publish:<app>:<flow>; the deploy-order id is the ref_id.
+            parts = (artifact.get("identity") or "").split(":")
+            app = (parts[1] if len(parts) > 1 else "") or ctx.get("app_id")
+            order = str(artifact.get("ref_id") or "").strip()
+            if not (app and order.isdigit()):
+                return None
+            return ["a1", "app", "deploy-order", "get", order,
+                    "--app", str(app), "--format", "json"]
         return None
 
     def parse(self, artifact: dict, stdout: str) -> dict:
@@ -160,12 +177,21 @@ class AoneProvider:
                            title=mr.get("title"))
         if cls == "change":
             raw = data.get("status") or ""
-            return _result(_norm_change(raw), data.get("statusLabel") or raw)
+            label = data.get("statusLabel") or ""
+            norm = _norm_change(raw)
+            # belt-and-suspenders: an unknown CODE still maps right off the human
+            # 中文 statusLabel (a1's CR status codes aren't fully enumerable).
+            if norm == "pending" and label:
+                if any(k in label for k in ("已完成", "完成", "已上线", "上线", "已发布", "发布成功")):
+                    norm = "merged"
+                elif any(k in label for k in ("已关闭", "关闭", "已取消", "取消", "作废", "失效")):
+                    norm = "closed"
+            return _result(norm, label or raw)
         if cls == "workitem":
             raw = _workitem_status_field(data)
             return _result(_norm_workitem(raw), raw,
                            url=data.get("url"), title=data.get("title"))
-        if cls == "deploy":
+        if cls in ("deploy", "publish"):
             raw = data.get("status") or data.get("finalStatus") or data.get("briefStatus") or ""
             # a1 hands back a ready clickable deploy-order URL — store it verbatim,
             # so the dead grey chip becomes a real link (no hard-coded host in our code).
