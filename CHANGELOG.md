@@ -8,6 +8,50 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **外部资源状态映射 4 处修正**(`60a3c2b`):`a1` 完成态 `FINISH` 现归一为已完成
+  (此前只认 `FINISHED` → 漏档落 `pending` → 误显「待评审」);发布单 DP 的
+  `pending` 标签按类型显示「发布中」而非「待评审」;`publish:<app>:<flow>` 发布单
+  纳入实查(用 ref_id 走 `a1 app deploy-order get`);`cr`=变更单(`a1 app cr`)与
+  代码评审 codereview 解耦 —— 裸变更单直接给 `change:<id>` 身份,不再被误重构成
+  代码评审链接、也不再被 url-less 噪声清理规则误删。
+
+## [v0.10.0] — 2026-06-24
+
+### Added
+
+- **i18n 运行时语言切换**:驾驶舱内中/英一键切换(确认先行),安装时按系统语言
+  自动探测,并对已有卡片做 AI 重新翻译(逐卡实时翻转、真实进度条、可重试、刷新安全)。
+- **`stray` 子命令式 CLI**:`stray serve / update / check-updates …`(旧 `--flag` 仍兼容);
+  更新对齐到最新 semver tag(而非 main HEAD),带 `--force`、脏树/分叉拒绝、离线诚实
+  提示、启动 24h 自检。
+- **`bin/stray-testbox`**:一次性 Docker 测试盒,在任意 worktree 上以真 `claude` CLI
+  端到端跑 stray(不碰本机 launchd 托管的 serve、不污染真实 cache)。
+- **手动「闲置」+ 7 天陈旧自动沉**(`8505032`):卡片可手动降为「闲置」(对话一次自动
+  复活,区别于「挂起」需手动解);超 7 天无真实活动的 `awaiting_user`/`needs_you`
+  自动落「闲置」。
+
+### Changed
+
+- 笔记本窄屏精简表头,次要工具收进 ⚙ 菜单。
+
+## [v0.9.1] — 2026-06-23
+
+### Changed
+
+- summarize 默认超时 120s → 180s:大会话(~30KB 提示词)在慢/代理网络下可能超
+  120s 被 SIGALRM 杀(rc=-14)→ 首次同步静默丢卡。180s 给慢网约 50% 余量,快网
+  不受影响(Haiku 秒级返回)。仍可经 `CLAUDE_WORKTREE_TIMEOUT` 覆盖。
+
+## [v0.9.0] — 2026-06-21
+
+### Fixed
+
+- **`stray restart` 等就绪窗口 15s → 45s**:生产实例做全量后台初始化
+  (first-sync/调度器/资源轮询)比 `STRAY_NO_BG` 冒烟慢,原 15s 窗口会把「慢启动
+  但实际成功」误报为失败。
+
 ### Changed
 
 - **DD-033: Layer-2 机械化——classify 从「作者」降为「装订工」**。
@@ -189,6 +233,28 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
   (the existing layout) until the next pipeline run produces real
   AI-assigned levels. `level: "card"` is the default for every
   v2 initiative.
+
+## [v0.8.0] — 2026-06-06
+
+自 v0.7.0 起 105 个提交。「外部资源采集 + 终端硬化 + 并行子卡设计」。
+
+### Added
+
+- **DD-021 外部资源采集**:源头收紧 artifact(砍 commit / 本地文件路径、doc 仅外链、
+  新增 worktree),终端右侧资源面板(MR/CR/ISSUE 一键直达 + 去重 + 语义标题),
+  安装时全局提示词让 claude 打印全 URL,识别 Aone 需求/CR/MR 链接。
+- **DD-020 注意力模型**:`awaiting_user` / `next_step` / 机械进展。
+- **DD-019 会话内分段(sealed)**:一条会话可浮出活卡 + 封存卡。
+- **终端硬化**:holder(tmux)跨 serve 重启/页面刷新存活、DOM 渲染器修复复制、
+  `-I` 注入抑制浏览器右键菜单、打开有加载态、「＋新建任务」(`/api/new-session`)。
+- 卡片行:右钮一键直开终端、卡名可框选复制、收起全部、终端 tab 用语义名;
+  笔记本窄屏资源面板停靠在终端旁;归档 = 完成进「今天完成」。
+
+### Changed
+
+- README(中英)、ARCHITECTURE、TROUBLESHOOTING 改为「注意力驾驶舱」形态。
+- 设计文档 DD-022(worktree 一等公民)/ 023(环境式下一句)/ 024(测试体系 + 清理)
+  / 025(并行子卡)落档。
 
 ## [v0.7.0] — 2026-05-26
 
@@ -465,7 +531,12 @@ commits weren't grouped under a tag.
   suppression on `window.confirm` — replaced with a custom in-page
   modal.
 
-[Unreleased]: https://github.com/Icesource/claude-stray/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/Icesource/claude-stray/compare/v0.10.0...HEAD
+[v0.10.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.10.0
+[v0.9.1]: https://github.com/Icesource/claude-stray/releases/tag/v0.9.1
+[v0.9.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.9.0
+[v0.8.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.8.0
+[v0.7.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.7.0
 [v0.6.1]: https://github.com/Icesource/claude-stray/releases/tag/v0.6.1
 [v0.6.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.6.0
 [v0.5.0]: https://github.com/Icesource/claude-stray/releases/tag/v0.5.0
