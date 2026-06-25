@@ -89,6 +89,18 @@ pub fn run() {
             // take key focus in the background, so we can't rely on blur alone).
             platform::install_outside_click_dismiss(handle.clone());
 
+            // DEV ONLY (gated by env): auto-show the popover at a fixed spot on the
+            // main display at launch, so it can be screenshotted/verified without
+            // simulating a status-item click (unreliable across scaled multi-display
+            // setups). Never set in production.
+            if std::env::var("STRAY_DESKTOP_DEV_POPOVER").is_ok() {
+                // fixed top-left of the main display in LOGICAL points — unambiguous
+                // and always on-screen regardless of scaled/physical resolution.
+                let _ = popover.set_position(tauri::LogicalPosition { x: 80.0, y: 60.0 });
+                let _ = popover.show();
+                platform::show_over_fullscreen(&popover);
+            }
+
             // dismiss the popover when it loses focus (classic menu-bar behavior).
             let popover_for_blur = popover.clone();
             popover.on_window_event(move |event| {
