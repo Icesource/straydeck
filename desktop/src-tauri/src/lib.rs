@@ -85,6 +85,9 @@ pub fn run() {
             // make the popover a non-activating NSPanel so it can float over
             // fullscreen apps / all Spaces (a plain background-app window can't).
             platform::make_panel(&popover);
+            // dismiss it when you click anywhere outside (the panel won't reliably
+            // take key focus in the background, so we can't rely on blur alone).
+            platform::install_outside_click_dismiss(handle.clone());
 
             // dismiss the popover when it loses focus (classic menu-bar behavior).
             let popover_for_blur = popover.clone();

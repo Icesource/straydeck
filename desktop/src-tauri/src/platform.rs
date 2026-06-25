@@ -70,11 +70,46 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
         let _: () = msg_send![ns, orderFrontRegardless];
-        // make the panel key WITHOUT activating the app: a non-activating NSPanel
-        // can be key on its own, so no Space switch — and resigning key (you click
-        // away / switch app) fires Focused(false) → the blur handler hides it.
-        let _: () = msg_send![ns, makeKeyWindow];
     }
+}
+
+/// Dismiss-on-outside-click for the popover — the menu-bar-app standard.
+///
+/// A non-activating NSPanel doesn't reliably take key focus while our app is in
+/// the background, so we can't lean on Focused(false). Instead we install a
+/// persistent GLOBAL mouse-down monitor: it fires for clicks in OTHER apps / the
+/// desktop (never for our own status item or the popover's own content), and we
+/// just hide the popover if it's open. Installed once; lives for the app's life.
+#[cfg(target_os = "macos")]
+pub fn install_outside_click_dismiss(app: tauri::AppHandle) {
+    use block::ConcreteBlock;
+    use objc::class;
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use tauri::Manager;
+
+    // NSEventMaskLeftMouseDown (1<<1) | NSEventMaskRightMouseDown (1<<3)
+    const MASK: u64 = (1 << 1) | (1 << 3);
+
+    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+        if let Some(w) = app.get_webview_window(crate::tray::POPOVER_LABEL) {
+            if w.is_visible().unwrap_or(false) {
+                let _ = w.hide();
+            }
+        }
+    });
+    let handler = handler.copy();
+    unsafe {
+        // AppKit copies + retains the handler; the returned monitor is kept for
+        // the whole app lifetime (we never removeMonitor:).
+        let _monitor: *mut Object = msg_send![
+            class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    // keep the block alive regardless of AppKit's own retain.
+    std::mem::forget(handler);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -82,3 +117,6 @@ pub fn make_panel(_win: &tauri::WebviewWindow) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn show_over_fullscreen(_win: &tauri::WebviewWindow) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_outside_click_dismiss(_app: tauri::AppHandle) {}
