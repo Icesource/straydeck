@@ -275,12 +275,22 @@ def _parse_iso(s: str) -> float:
 
 def effective_status(artifact: dict, sidecar: dict) -> str:
     """The status we'd SHOW: the live sidecar value if present, else the
-    artifact's own (session-text) status."""
+    artifact's own (session-text) status.
+
+    BUT a STALE non-terminal live reading must not hide a TERMINAL session-text
+    status: merged/closed are sticky (an MR doesn't un-merge), so a sidecar
+    'pending' captured just BEFORE the merge would otherwise freeze the chip at
+    待评审 forever. In that one conflict the terminal session-text wins.
+    (用户 2026-06-25:MR 已合并但外部资源状态不更新。)"""
     ident = artifact.get("identity") or ""
     ent = sidecar.get(ident) if ident else None
-    if ent and not ent.get("error") and ent.get("status"):
-        return ent["status"]
-    return (artifact.get("status") or "").strip().lower()
+    live = ent.get("status") if (ent and not ent.get("error") and ent.get("status")) else None
+    own = (artifact.get("status") or "").strip().lower()
+    if live:
+        if own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL:
+            return own
+        return live
+    return own
 
 
 def _has_http_url(artifact: dict) -> bool:
@@ -488,9 +498,17 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                     a["status_error"] = ent["error"]
                     continue
                 if ent.get("status"):
-                    a["status"] = ent["status"]
-                    a["status_source"] = ent.get("provider") or "live"
-                    if ent.get("fetched_at"):
+                    own = (a.get("status") or "").strip().lower()
+                    live = ent["status"]
+                    # sticky-terminal precedence (mirror effective_status): a stale
+                    # non-terminal live reading must NOT overwrite a terminal
+                    # session-text status — merged/closed don't revert, so a
+                    # 'pending' captured before the merge would freeze the chip.
+                    # (用户 2026-06-25:MR 已合并但状态不更新。)
+                    keep_own = own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL
+                    a["status"] = own if keep_own else live
+                    a["status_source"] = "session" if keep_own else (ent.get("provider") or "live")
+                    if not keep_own and ent.get("fetched_at"):
                         a["status_fetched_at"] = ent["fetched_at"]
                     if ent.get("prev_status"):
                         a["status_prev"] = ent["prev_status"]

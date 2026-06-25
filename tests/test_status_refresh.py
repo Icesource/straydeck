@@ -124,6 +124,30 @@ def test_github_provider():
     assert p.plan(_art("gh-pr:42", "pr")) is None        # needs repo
 
 
+# --- effective_status precedence (用户 2026-06-25) -------------------------
+
+def test_stale_pending_does_not_hide_a_merge():
+    # MR really merged; session-text caught it (merged) but the live sidecar has a
+    # stale 'pending' from a check BEFORE the merge. merged is sticky → must win.
+    art = {"identity": "codereview:1", "status": "merged"}
+    side = {"codereview:1": {"status": "pending"}}
+    assert S.effective_status(art, side) == "merged"
+
+
+def test_live_still_wins_when_it_advances_the_status():
+    # session-text stale 'pending', live caught the merge → live (merged) wins.
+    art = {"identity": "codereview:1", "status": "pending"}
+    side = {"codereview:1": {"status": "merged"}}
+    assert S.effective_status(art, side) == "merged"
+
+
+def test_terminal_regression_is_respected():
+    # a deploy that was 'live' then rolled back: live sidecar terminal wins.
+    art = {"identity": "deploy:1", "status": "live"}
+    side = {"deploy:1": {"status": "rolled-back"}}
+    assert S.effective_status(art, side) == "rolled-back"
+
+
 # --- due logic --------------------------------------------------------------
 
 def test_artifact_due_terminal_and_ttl():
