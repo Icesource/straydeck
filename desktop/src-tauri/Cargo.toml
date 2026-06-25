@@ -24,6 +24,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
 
+# macOS-only: set the popover NSWindow's collection behavior so it can float
+# over fullscreen Spaces (the menu bar is global, but a plain window can't).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
 [features]
 # enables Tauri's custom-protocol asset loading in release builds
 custom-protocol = ["tauri/custom-protocol"]
+
+[lints.rust]
+# objc 0.2's msg_send! macro expands a legacy `cfg(cargo-clippy)` check that the
+# newer compiler flags as unexpected. It's third-party macro noise, not our code.
+unexpected_cfgs = { level = "allow" }

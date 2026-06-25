@@ -39,14 +39,19 @@ else
   printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
 fi
 
-# Job control so the dev child gets its OWN process group; on teardown we signal
-# the whole group (npx → cargo → the binary → serve.py) so the managed serve
-# never orphans when you Ctrl-C dev. (⌘Q in the app itself stops serve via the
-# Rust ExitRequested handler; this covers the dev-runner path.)
-set -m
-DEV_PGID=""
+# Teardown: kill the WHOLE descendant tree (npx → node → cargo → the binary →
+# serve.py) so the managed serve never orphans when you Ctrl-C dev. We walk the
+# tree by parent-pid (recursive) rather than by process group — npm/cargo
+# reparent children into fresh groups, so a single `kill -PGID` misses them.
+# (⌘Q inside the app stops serve via the Rust ExitRequested handler; this is the
+# dev-runner path.)
+DEV_CHILD=""
+kill_tree(){
+  for k in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$k"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
 cleanup(){
-  [ -n "$DEV_PGID" ] && kill -TERM -"$DEV_PGID" 2>/dev/null || true
+  [ -n "$DEV_CHILD" ] && kill_tree "$DEV_CHILD"
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
@@ -70,5 +75,5 @@ export STRAY_PYTHON="${STRAY_PYTHON:-python3}"
 
 cd "$DESKTOP_DIR"
 npx tauri dev "$@" &
-DEV_PGID=$!            # with `set -m`, the job's PID is its process-group id
-wait "$DEV_PGID"
+DEV_CHILD=$!
+wait "$DEV_CHILD"

@@ -91,6 +91,9 @@ pub struct BandState {
 }
 
 impl BandState {
+    /// The visual tone the tray adopts. Presentation (which colored icon + the
+    /// count title) lives in [`crate::tray::apply_state`]; this stays the single
+    /// source of the needs > running > quiet precedence.
     pub fn tone(&self) -> Tone {
         if self.needs > 0 {
             Tone::Needs
@@ -98,18 +101,6 @@ impl BandState {
             Tone::Running
         } else {
             Tone::Quiet
-        }
-    }
-
-    /// The adaptive tray title.
-    /// * `needs_you > 0`            → `⚠N`  (warm, loud)
-    /// * `needs == 0 && running>0`  → `◐M`  (dim, soft)
-    /// * all quiet                  → `None` (icon only — the "素字形")
-    pub fn title(&self) -> Option<String> {
-        match self.tone() {
-            Tone::Needs => Some(format!("⚠{}", self.needs)),
-            Tone::Running => Some(format!("◐{}", self.running)),
-            Tone::Quiet => None,
         }
     }
 }
@@ -260,7 +251,6 @@ mod tests {
         assert_eq!(st.needs, 0);
         assert_eq!(st.running, 0);
         assert_eq!(st.idle, 1);
-        assert_eq!(st.title(), None);
         assert_eq!(st.tone(), Tone::Quiet);
     }
 
@@ -275,7 +265,6 @@ mod tests {
         let st = aggregate(&d, &l);
         assert_eq!(st.running, 2);
         assert_eq!(st.needs, 0);
-        assert_eq!(st.title().as_deref(), Some("◐2"));
         assert_eq!(st.tone(), Tone::Running);
     }
 
@@ -289,8 +278,7 @@ mod tests {
         let st = aggregate(&d, &l);
         assert_eq!(st.needs, 1);
         assert_eq!(st.running, 1);
-        // needs dominates the title even though something is running.
-        assert_eq!(st.title().as_deref(), Some("⚠1"));
+        // needs dominates the tone even though something is running.
         assert_eq!(st.tone(), Tone::Needs);
         assert_eq!(st.needs_cards.len(), 1);
         assert_eq!(st.needs_cards[0].sid, "s1");
@@ -323,7 +311,7 @@ mod tests {
         let l = live(&[]);
         let st = aggregate(&d, &l);
         assert_eq!(st.idle, 1);
-        assert_eq!(st.title(), None);
+        assert_eq!(st.tone(), Tone::Quiet);
     }
 
     #[test]

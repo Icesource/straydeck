@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Generate the desktop icons with zero deps (stdlib zlib/struct only).
 
-Produces two source PNGs under desktop/icons/:
-  * icon_src.png — 1024² colored app/Dock icon: a dark rounded tile with the
+Produces under desktop/src-tauri/icons/:
+  * icon_src.png   — 1024² colored app/Dock icon: a dark rounded tile with the
     warm attention "orb" (cockpit's --needs #ffb454). `npx tauri icon` expands
     this into the full .icns/.ico/png set.
-  * tray.png     — 44² monochrome glyph (a ring) on transparency, loaded as a
-    macOS template so it adapts to light/dark menu bars.
+  * tray.png       — 44² monochrome ring on transparency, a macOS TEMPLATE that
+    adapts to light/dark menu bars. Used for the QUIET state.
+  * tray-needs.png — 44² warm filled disc (#ff9f43). Color is the urgency cue,
+    rendered NON-template so it stays orange (macOS won't color title text).
+  * tray-run.png   — 44² teal ring (#56d3b6), non-template, the "running" cue.
 
 Anti-aliasing via 4× supersampling + box downscale. Kept intentionally tiny —
 the visual identity reuses the cockpit palette so the desktop "doesn't regress".
@@ -14,6 +17,7 @@ the visual identity reuses the cockpit palette so the desktop "doesn't regress".
 import math
 import os
 import struct
+import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -114,35 +118,47 @@ def make_app_icon(size):
     return downscale(hi, W, H, SS)
 
 
-def make_tray(size):
-    """A thin ring glyph, opaque white on transparency (template uses alpha)."""
+def make_glyph(size, color, filled, alpha=255):
+    """A disc (filled) or ring (outline) of `color`. color=None → white (for the
+    template ring). alpha scales overall opacity."""
     W = H = size
     hiw = W * SS
     hih = H * SS
     hi = bytearray(hiw * hih * 4)
     cx, cy = hiw / 2, hih / 2
     R = hiw * 0.34
-    thick = hiw * 0.11
+    thick = hiw * 0.12
+    r, g, b = color if color else (255, 255, 255)
     for y in range(hih):
         for x in range(hiw):
             d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
-            edge = thick / 2 - abs(d - R)
-            a = max(0.0, min(1.0, edge + 0.5))
+            if filled:
+                a = max(0.0, min(1.0, R - d + 0.5))
+            else:
+                a = max(0.0, min(1.0, thick / 2 - abs(d - R) + 0.5))
             if a <= 0:
                 continue
             i = (y * hiw + x) * 4
-            hi[i] = hi[i + 1] = hi[i + 2] = 255
-            hi[i + 3] = int(255 * a)
+            hi[i] = r; hi[i + 1] = g; hi[i + 2] = b
+            hi[i + 3] = int(255 * a * (alpha / 255))
     return downscale(hi, W, H, SS)
 
 
 def main():
-    app = make_app_icon(1024)
-    write_png(os.path.join(ICONS, "icon_src.png"), 1024, 1024, app)
-    tray = make_tray(44)
-    write_png(os.path.join(ICONS, "tray.png"), 44, 44, tray)
-    print("wrote", os.path.join(ICONS, "icon_src.png"))
-    print("wrote", os.path.join(ICONS, "tray.png"))
+    if "--icons-only" not in sys.argv or not os.path.exists(
+            os.path.join(ICONS, "icon_src.png")):
+        app = make_app_icon(1024)
+        write_png(os.path.join(ICONS, "icon_src.png"), 1024, 1024, app)
+        print("wrote", os.path.join(ICONS, "icon_src.png"))
+    # quiet = template ring (white, adapts to light/dark); needs/run = colored.
+    write_png(os.path.join(ICONS, "tray.png"), 44, 44,
+              make_glyph(44, None, filled=False))
+    write_png(os.path.join(ICONS, "tray-needs.png"), 44, 44,
+              make_glyph(44, (0xff, 0x9f, 0x43), filled=True))
+    write_png(os.path.join(ICONS, "tray-run.png"), 44, 44,
+              make_glyph(44, (0x56, 0xd3, 0xb6), filled=False))
+    for n in ("tray.png", "tray-needs.png", "tray-run.png"):
+        print("wrote", os.path.join(ICONS, n))
 
 
 if __name__ == "__main__":

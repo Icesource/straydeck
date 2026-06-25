@@ -44,7 +44,18 @@ npm install            # 装 @tauri-apps/cli（一次）
 钉在**本 worktree**（否则 `repo_root()` 会顺着共享 `.git` 走到主 checkout、载错
 cockpit）。Ctrl-C 会按进程组把整棵树（含 serve 子进程）收干净。
 
-图标可重生成：`python3 dev/gen_icons.py && npx tauri icon src-tauri/icons/icon_src.png -o src-tauri/icons`。
+图标可重生成：`python3 dev/gen_icons.py --icons-only`（只重画菜单栏三态图标，秒级）；
+要连 app/Dock 图标一起重出：`python3 dev/gen_icons.py && npx tauri icon src-tauri/icons/icon_src.png -o src-tauri/icons`。
+
+### 对真实 9876「只读」验收（验 ttyd 终端 / ⌘C，mock 验不了）
+
+```bash
+STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
+```
+
+`MANAGE_SERVE=0` → 壳**不托管** serve（不 spawn / 不 kill），等同浏览器开一个指向你
+生产看板的 tab：⌘Q 只关壳、**绝不停**你 launchd 的生产 serve。它会显示你真实的卡，
+所以**别在里面点会真改东西的操作**（挂起/归档/删除/合并）。
 
 ## 测试
 
@@ -69,13 +80,16 @@ python3 desktop/tests/test_desktop_feed.py
 
 跑 `./dev/run-dev.sh`，然后：
 
-- [ ] 菜单栏出现一个环形图标，标题随数据变 `⚠2`（暖/有人等你）→ 改 seed 看是否变。
+- [ ] 菜单栏图标随数据**变色**：有人等你=暖橙实心点 + 数字；只在跑=青色环 + 数字；
+      全静=淡色环、无数字（颜色由图标承载——macOS 状态栏标题文字不吃自定义色）。
 - [ ] 左键图标弹出 popover：列出「等你」卡（DD-031 / CR 两张）+ 计数 chips。
+- [ ] **切到全屏应用**后再左键图标，popover 仍能浮出来（不再「点了没反应」）。
 - [ ] popover 点一张卡 → 主窗到前台并滚到该卡、展开、橙色高亮（`#focus`）。
 - [ ] popover 失焦自动收起；右键图标出 App 菜单（打开驾驶舱 / 退出）。
 - [ ] 关主窗（红灯/⌘W）= 窗口隐藏，菜单栏图标仍在、serve 仍活。
 - [ ] ⌘Q = 真退出，且 serve 子进程一起停（`pgrep -f bin/serve.py` 不再有本 worktree 的）。
-- [ ] day-0 冒烟：cockpit 在 WKWebView 里 SSE 实时刷新、ttyd 终端能开、⌘C 复制可用。
+- [ ] day-0 冒烟（建议用「指向真实 9876」模式，mock 没有真会话）：cockpit 在
+      WKWebView 里 SSE 实时刷新、ttyd 终端能开、⌘C 复制可用。
 
 ## 切片边界（DD-044 切片1）
 

@@ -55,18 +55,45 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Push the current band state onto the tray (title + tooltip). Called by the
-/// feed whenever the aggregate changes.
+/// Push the current band state onto the tray. Called by the feed whenever the
+/// aggregate changes.
+///
+/// Color comes from the ICON, not the title: macOS renders status-item title
+/// text in the fixed system menu-bar color and ignores attributed colors set
+/// via the title API, so urgency rides a colored, non-template icon (warm disc
+/// for needs, teal ring for running) while the count stays in the title. Quiet
+/// falls back to a monochrome template ring that adapts to light/dark bars.
 pub fn apply_state(app: &AppHandle, state: &BandState) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_title(state.title());
-        let tip = match state.tone() {
-            crate::bands::Tone::Needs => format!("{} 张卡等你", state.needs),
-            crate::bands::Tone::Running => format!("{} 张卡在跑", state.running),
-            crate::bands::Tone::Quiet => "全部平静".to_string(),
-        };
-        let _ = tray.set_tooltip(Some(&tip));
+    use crate::bands::Tone;
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let tone = state.tone();
+
+    let icon_bytes: &[u8] = match tone {
+        Tone::Needs => include_bytes!("../icons/tray-needs.png"),
+        Tone::Running => include_bytes!("../icons/tray-run.png"),
+        Tone::Quiet => include_bytes!("../icons/tray.png"),
+    };
+    if let Ok(img) = tauri::image::Image::from_bytes(icon_bytes) {
+        let _ = tray.set_icon(Some(img));
+        // only the quiet ring is a template; colored cues must keep their color.
+        let _ = tray.set_icon_as_template(matches!(tone, Tone::Quiet));
     }
+
+    let title = match tone {
+        Tone::Needs => Some(state.needs.to_string()),
+        Tone::Running => Some(state.running.to_string()),
+        Tone::Quiet => None,
+    };
+    let _ = tray.set_title(title.as_deref());
+
+    let tip = match tone {
+        Tone::Needs => format!("{} 张卡等你", state.needs),
+        Tone::Running => format!("{} 张卡在跑", state.running),
+        Tone::Quiet => "全部平静".to_string(),
+    };
+    let _ = tray.set_tooltip(Some(&tip));
 }
 
 /// Reveal + focus the main dashboard window.

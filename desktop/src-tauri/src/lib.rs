@@ -11,6 +11,7 @@
 pub mod bands;
 pub mod feed;
 pub mod host;
+pub mod platform;
 pub mod tray;
 
 use std::sync::Mutex;
@@ -80,6 +81,10 @@ pub fn run() {
             .skip_taskbar(true)
             .visible(false)
             .build()?;
+
+            // let the popover float over fullscreen apps / all Spaces, so clicking
+            // the tray from inside a fullscreen app actually shows it.
+            platform::float_over_fullscreen(&popover);
 
             // dismiss the popover when it loses focus (classic menu-bar behavior).
             let popover_for_blur = popover.clone();
