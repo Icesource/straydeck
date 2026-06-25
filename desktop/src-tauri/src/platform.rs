@@ -70,6 +70,10 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
         let _: () = msg_send![ns, orderFrontRegardless];
+        // make the panel key WITHOUT activating the app: a non-activating NSPanel
+        // can be key on its own, so no Space switch — and resigning key (you click
+        // away / switch app) fires Focused(false) → the blur handler hides it.
+        let _: () = msg_send![ns, makeKeyWindow];
     }
 }
 

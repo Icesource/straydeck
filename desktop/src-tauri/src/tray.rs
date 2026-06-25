@@ -120,9 +120,11 @@ fn toggle_popover(
     }
     position_under_icon(&win, icon_pos, icon_size);
     let _ = win.show();
-    let _ = win.set_focus();
-    // crucial for the "clicked the tray from inside a fullscreen app" case:
-    // order the window front on the CURRENT Space without activating our app.
+    // NB: do NOT call win.set_focus() — Tauri's set_focus activates the whole
+    // app, which drags the main window's (desktop) Space to the front and yanks
+    // you out of the fullscreen app. Instead show_over_fullscreen orders the
+    // panel front + makes it key WITHOUT activating the app (so no Space jump,
+    // and key state still drives blur-to-dismiss).
     crate::platform::show_over_fullscreen(&win);
 }
 
