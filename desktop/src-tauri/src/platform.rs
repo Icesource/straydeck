@@ -43,13 +43,21 @@ pub fn float_over_fullscreen(win: &tauri::WebviewWindow) {
 /// in case it was reset while hidden.
 #[cfg(target_os = "macos")]
 pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
-    use objc::runtime::Object;
+    use objc::runtime::{Object, NO};
     use objc::{msg_send, sel, sel_impl};
     if let Ok(ptr) = win.ns_window() {
         if !ptr.is_null() {
             let ns = ptr as *mut Object;
             unsafe {
+                // Re-assert EVERY show: Tauri can reset these on its show/position
+                // path, dropping FullScreenAuxiliary so the window only tries to
+                // appear on its home Space (invisible from a fullscreen Space).
+                let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
                 let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
+                // our app is NOT active while a fullscreen app is — don't let the
+                // window auto-hide on deactivate, and order it front without
+                // activating us (so we don't yank you out of the fullscreen Space).
+                let _: () = msg_send![ns, setHidesOnDeactivate: NO];
                 let _: () = msg_send![ns, orderFrontRegardless];
             }
         }
