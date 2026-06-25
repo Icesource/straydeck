@@ -82,9 +82,9 @@ pub fn run() {
             .visible(false)
             .build()?;
 
-            // let the popover float over fullscreen apps / all Spaces, so clicking
-            // the tray from inside a fullscreen app actually shows it.
-            platform::float_over_fullscreen(&popover);
+            // make the popover a non-activating NSPanel so it can float over
+            // fullscreen apps / all Spaces (a plain background-app window can't).
+            platform::make_panel(&popover);
 
             // dismiss the popover when it loses focus (classic menu-bar behavior).
             let popover_for_blur = popover.clone();
