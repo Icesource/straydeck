@@ -12,6 +12,16 @@ DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 SERVE_PY="$REPO_ROOT/bin/serve.py"
 
+# Rust toolchain: rustup installs to ~/.cargo, but a shell opened BEFORE the
+# install won't have it on PATH yet (cargo/tauri then fail). Bootstrap it.
+if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+  . "$HOME/.cargo/env"
+fi
+command -v cargo >/dev/null 2>&1 || {
+  echo "run-dev: cargo not found. Install Rust: https://rustup.rs  (or: source ~/.cargo/env)" >&2
+  exit 1
+}
+
 [ -f "$SERVE_PY" ] || { echo "run-dev: serve.py not found at $SERVE_PY" >&2; exit 1; }
 
 SEED=1
