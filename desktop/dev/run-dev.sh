@@ -46,12 +46,18 @@ fi
 # (⌘Q inside the app stops serve via the Rust ExitRequested handler; this is the
 # dev-runner path.)
 DEV_CHILD=""
-kill_tree(){
-  for k in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$k"; done
-  kill -TERM "$1" 2>/dev/null || true
+descendants(){            # echo all descendant pids of $1 (depth-first)
+  for k in $(pgrep -P "$1" 2>/dev/null); do echo "$k"; descendants "$k"; done
 }
 cleanup(){
-  [ -n "$DEV_CHILD" ] && kill_tree "$DEV_CHILD"
+  if [ -n "$DEV_CHILD" ]; then
+    PIDS="$DEV_CHILD $(descendants "$DEV_CHILD")"
+    # serve.py traps SIGTERM for a graceful shutdown (closes SSE/ttyd), so TERM
+    # first; then KILL any straggler so teardown is deterministic (no orphans).
+    kill -TERM $PIDS 2>/dev/null || true
+    sleep 1
+    kill -KILL $PIDS 2>/dev/null || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM

@@ -9,27 +9,55 @@
 /// Sets `NSWindowCollectionBehaviorCanJoinAllSpaces | FullScreenAuxiliary` and
 /// raises the level to `NSStatusWindowLevel`, the standard combo for a menu-bar
 /// extra panel. No-op off macOS.
+// NSWindowCollectionBehaviorCanJoinAllSpaces (1<<0) | FullScreenAuxiliary (1<<8)
+#[cfg(target_os = "macos")]
+const COLLECTION_BEHAVIOR: u64 = (1 << 0) | (1 << 8);
+// NSPopUpMenuWindowLevel — above app windows AND another app's fullscreen content
+// (NSStatusWindowLevel=25 wasn't always enough to sit over a fullscreen app).
+#[cfg(target_os = "macos")]
+const POPUP_WINDOW_LEVEL: i64 = 101;
+
+/// Set the popover's collection behavior + level so it CAN live over fullscreen
+/// Spaces. Applied once at creation. Necessary but not sufficient — the window
+/// also has to be ordered front from a background app: see [`show_over_fullscreen`].
 #[cfg(target_os = "macos")]
 pub fn float_over_fullscreen(win: &tauri::WebviewWindow) {
     use objc::runtime::Object;
     use objc::{msg_send, sel, sel_impl};
-
-    // NSWindowCollectionBehaviorCanJoinAllSpaces (1<<0) | FullScreenAuxiliary (1<<8)
-    const COLLECTION_BEHAVIOR: u64 = (1 << 0) | (1 << 8);
-    // NSStatusWindowLevel — above app windows + fullscreen content.
-    const STATUS_WINDOW_LEVEL: i64 = 25;
-
-    match win.ns_window() {
-        Ok(ptr) if !ptr.is_null() => {
+    if let Ok(ptr) = win.ns_window() {
+        if !ptr.is_null() {
             let ns = ptr as *mut Object;
             unsafe {
                 let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
-                let _: () = msg_send![ns, setLevel: STATUS_WINDOW_LEVEL];
+                let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
             }
         }
-        _ => {}
+    }
+}
+
+/// Order the popover to the front of the CURRENT Space — even when another app
+/// (in fullscreen) is active and ours is in the background. `orderFrontRegardless`
+/// shows the window WITHOUT activating our app (so it won't yank you out of the
+/// fullscreen Space); combined with FullScreenAuxiliary the window lands on the
+/// fullscreen Space instead of the one it was created on. Re-asserts the level
+/// in case it was reset while hidden.
+#[cfg(target_os = "macos")]
+pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    if let Ok(ptr) = win.ns_window() {
+        if !ptr.is_null() {
+            let ns = ptr as *mut Object;
+            unsafe {
+                let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
+                let _: () = msg_send![ns, orderFrontRegardless];
+            }
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn float_over_fullscreen(_win: &tauri::WebviewWindow) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_over_fullscreen(_win: &tauri::WebviewWindow) {}

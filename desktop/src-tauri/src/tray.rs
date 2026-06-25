@@ -121,6 +121,9 @@ fn toggle_popover(
     position_under_icon(&win, icon_pos, icon_size);
     let _ = win.show();
     let _ = win.set_focus();
+    // crucial for the "clicked the tray from inside a fullscreen app" case:
+    // order the window front on the CURRENT Space without activating our app.
+    crate::platform::show_over_fullscreen(&win);
 }
 
 /// Place the popover's top edge under the menu-bar icon, right-aligned to it,
