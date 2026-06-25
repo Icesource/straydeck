@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Launch the desktop shell against a fully ISOLATED serve — never the production
+# 9876 / real cache / launchd-managed serve. Spins a throwaway cache (seeded
+# mock cards), a random port, and an isolated tmux socket, points the shell at
+# them, and tears the temp dirs down on exit.
+#
+#   ./dev/run-dev.sh              # seeded mock board
+#   ./dev/run-dev.sh --no-seed    # empty cache
+set -euo pipefail
+
+DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
+SERVE_PY="$REPO_ROOT/bin/serve.py"
+
+[ -f "$SERVE_PY" ] || { echo "run-dev: serve.py not found at $SERVE_PY" >&2; exit 1; }
+
+SEED=1
+[ "${1:-}" = "--no-seed" ] && SEED=0
+
+# random free-ish high port (isolated; NOT 9876)
+PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+
+WORK="$(mktemp -d -t stray-desktop-dev)"
+CACHE="$WORK/cache"; PROJECTS="$WORK/projects"
+mkdir -p "$CACHE" "$PROJECTS"
+if [ "$SEED" -eq 1 ]; then
+  python3 "$DESKTOP_DIR/dev/seed_mock.py" "$CACHE"
+else
+  printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
+fi
+
+# Job control so the dev child gets its OWN process group; on teardown we signal
+# the whole group (npx → cargo → the binary → serve.py) so the managed serve
+# never orphans when you Ctrl-C dev. (⌘Q in the app itself stops serve via the
+# Rust ExitRequested handler; this covers the dev-runner path.)
+set -m
+DEV_PGID=""
+cleanup(){
+  [ -n "$DEV_PGID" ] && kill -TERM -"$DEV_PGID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+echo "→ isolated serve: port $PORT  cache $CACHE"
+echo "  (production 9876 / real cache untouched)"
+
+# Isolation knobs (mirror tests/test_merge_e2e.py Harness). The host (host.rs)
+# spawns serve.py inheriting THIS environment.
+# Pin serve to THIS worktree's code + UI. Without it, repo_root() walks the
+# shared .git up to the MAIN checkout (git worktrees share .git), so serve would
+# load the main repo's cockpit.html and ignore edits made here.
+export STRAY_REPO_ROOT="$REPO_ROOT"
+export STRAY_PORTS="$PORT"
+export STRAY_CACHE_DIR="$CACHE"
+export STRAY_PROJECTS_DIR="$PROJECTS"
+export STRAY_TMUX_SOCKET="st-desktop-dev-$$"
+export STRAY_NO_BG=1
+export STRAY_SERVE_PY="$SERVE_PY"
+export STRAY_PYTHON="${STRAY_PYTHON:-python3}"
+
+cd "$DESKTOP_DIR"
+npx tauri dev "$@" &
+DEV_PGID=$!            # with `set -m`, the job's PID is its process-group id
+wait "$DEV_PGID"

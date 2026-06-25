@@ -256,6 +256,9 @@
   .row[data-band="parked"] .timer{color:var(--parked)}
   .row[data-band="parked"].woke{opacity:1;background:var(--parked-wake-bg);box-shadow:inset 3px 0 0 var(--parked-wake)}
   .row[data-band="parked"].woke .timer{color:var(--parked-wake);font-weight:600}
+  /* DD-044 桌面壳:菜单栏 popover「一键跳进」时短暂高亮被聚焦的卡(outline 不挤压布局) */
+  @keyframes focusPulse{0%,100%{outline-color:transparent}25%,55%{outline-color:var(--needs-edge)}}
+  .row.focus-pulse{outline:2px solid transparent;outline-offset:-2px;border-radius:8px;animation:focusPulse 1.9s ease-in-out 1}
 
   /* expand */
   .detail{display:none;grid-column:1/-1;margin:2px 6px 10px 6px;padding:14px 16px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:8px;border-left:3px solid var(--hair)}
@@ -1687,6 +1690,26 @@
     board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
 
   // wiring
+  // DD-044 桌面壳:菜单栏 popover 点「等你」卡 → 壳设 location.hash='focus=<sid>' →
+  // 这里把对应卡滚进视野、展开、并短暂高亮。和点击行打开走同一套 OPEN 状态,纯增量。
+  let _pendingFocus=null;
+  function applyFocus(){
+    if(!_pendingFocus)return;
+    const sid=_pendingFocus;
+    const sel=(window.CSS&&CSS.escape)?CSS.escape(sid):sid;
+    const row=board.querySelector('.row[data-sid="'+sel+'"]');
+    if(!row)return;  // 该卡当前没渲染(视图/未加载)——保留 _pendingFocus,下次 wire() 再试
+    const bandSec=row.closest('.band'); if(bandSec)bandSec.classList.remove('collapsed');
+    const proj=row.closest('.proj'); if(proj)proj.classList.remove('collapsed');
+    const id=row.getAttribute('data-id'); if(id)OPEN.add(id);
+    row.classList.add('open');
+    row.scrollIntoView({behavior:'smooth',block:'center'});
+    row.classList.remove('focus-pulse'); void row.offsetWidth; row.classList.add('focus-pulse');
+    _pendingFocus=null;
+  }
+  function focusCard(sid){ if(!sid)return; _pendingFocus=sid; applyFocus(); }
+  window.addEventListener('hashchange',()=>{const m=location.hash.match(/focus=([\w-]+)/); if(m)focusCard(m[1]);});
+  (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
     board.querySelectorAll('.band-head.clickable').forEach(h=>h.addEventListener('click',()=>h.closest('.band').classList.toggle('collapsed')));
     board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
@@ -1704,6 +1727,7 @@
     // re-apply preserved UI state so a background refresh never collapses your view
     board.querySelectorAll('.proj').forEach(sec=>{const v=PCOLLAPSE[sec.dataset.ws];if(v==='o')sec.classList.remove('collapsed');else if(v==='c')sec.classList.add('collapsed');});
     board.querySelectorAll('.row[data-id]').forEach(row=>{if(OPEN.has(row.getAttribute('data-id')))row.classList.add('open');});
+    if(_pendingFocus)applyFocus();   // DD-044: 桌面壳深链聚焦,渲染后兜底再试一次
   }
   let dragEl=null;
   function bindDnD(){

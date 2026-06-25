@@ -1,0 +1,14 @@
+{
+  "name": "stray-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "claude-stray Mac 桌面壳 (DD-044) — Tauri 2 host + 现有 cockpit",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "./dev/run-dev.sh",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

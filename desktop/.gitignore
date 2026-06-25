@@ -1,0 +1,9 @@
+# Rust build output
+/src-tauri/target/
+/src-tauri/gen/
+
+# npm
+/node_modules/
+
+# logs
+*.log

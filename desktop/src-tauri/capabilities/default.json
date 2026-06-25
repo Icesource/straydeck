@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Core capabilities for the main dashboard window and the menu-bar popover. Custom app commands (get_bands / focus_card / open_dashboard) are permitted by default; this grants the core event/window APIs the popover script uses.",
+  "windows": ["main", "popover"],
+  "permissions": ["core:default"]
+}

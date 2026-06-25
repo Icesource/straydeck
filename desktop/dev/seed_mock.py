@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Seed an ISOLATED cache dir with mock cards + live records so the desktop shell
+has a realistic board (and a non-empty menu bar) in dev/CI.
+
+Usage: seed_mock.py <cache_dir>
+
+Pure mock data, no AI, no real sessions. Unlike test/testbox/seed.py this also
+writes cache/live/<sid>.json so live_snapshot reports needs_you / running and
+the tray shows ⚠N / ◐M. Timestamps are "now"-relative so freshness checks pass.
+"""
+import datetime
+import json
+import os
+import sys
+
+cache = sys.argv[1]
+os.makedirs(os.path.join(cache, "summaries"), exist_ok=True)
+os.makedirs(os.path.join(cache, "live"), exist_ok=True)
+
+now = datetime.datetime.now(datetime.timezone.utc)
+iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+json.dump({"lang": "zh-CN", "version": 1},
+          open(os.path.join(cache, "config.json"), "w"),
+          ensure_ascii=False, indent=2)
+
+# (sid, name, summary, progress, live_status, reason)
+cards = [
+    ("sid-merge", "DD-031 子卡合并闭环", "把子卡的提交合并回主卡。",
+     "合并 agent 跑完，等你确认落地。", "needs_you", "等你确认合并到主卡"),
+    ("sid-cr", "CR 评论自动评审", "给 CR 评论加自动评审管线。",
+     "评审脚本写好，等你拍板触发词。", "needs_you", "等你拍板触发词"),
+    ("sid-serve", "拆分 serve.py", "把 serve.py 按职责拆模块。",
+     "正在迁移 handler。", "running", None),
+    ("sid-cache", "重构缓存层", "换成分层缓存。",
+     "正在写分层缓存接口。", "running", None),
+    ("sid-i18n", "i18n 语言切换", "驾驶舱语言切换按钮。",
+     "已验证通过，收尾。", "idle", None),
+]
+
+inits = []
+for sid, name, summ, prog, _st, _r in cards:
+    inits.append({
+        "id": "card::" + sid, "name": name, "anchor_auto": name,
+        "status": "active", "summary": summ, "progress": prog,
+        "sessions": [sid], "linked_cwds": ["/work/demo"],
+        "last_activity_at": iso, "level": "card", "level_set_at": iso,
+        "tasks": [],
+    })
+
+json.dump({"generated_at": iso,
+           "workspaces": [{"name": "demo", "cwd": "/work/demo",
+                           "initiatives": inits}]},
+          open(os.path.join(cache, "dashboard.json"), "w"),
+          ensure_ascii=False, indent=2)
+
+for sid, name, summ, prog, status, reason in cards:
+    rec = {"session_id": sid, "status": status, "status_since": iso,
+           "cwd": "/work/demo", "title": name}
+    if reason:
+        rec["reason"] = reason
+    json.dump(rec, open(os.path.join(cache, "live", sid + ".json"), "w"),
+              ensure_ascii=False)
+    open(os.path.join(cache, "summaries", sid + ".md"), "w").write(
+        f"---\nsession_id: {sid}\ncwd: /work/demo\nlast_activity_at: {iso}\n"
+        f"title: {name}\nstatus_guess: active\n---\n\n# 目标\n\n{summ}\n\n"
+        f"# 当前状态\n\n{prog}\n")
+
+needs = sum(1 for c in cards if c[4] == "needs_you")
+running = sum(1 for c in cards if c[4] == "running")
+print(f"seeded {len(cards)} cards ({needs} needs_you, {running} running) into {cache}")

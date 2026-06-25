@@ -1,0 +1,143 @@
+//! claude-stray Mac 桌面壳 (DD-044 · 切片 1).
+//!
+//! Module map (clean seams, no cross-talk):
+//!   * [`bands`] — pure aggregation: server truth → menu-bar [`BandState`]. Tested.
+//!   * [`host`]  — owns `serve.py` as a managed loopback child.
+//!   * [`feed`]  — always-on SSE + poll subscription that drives the tray.
+//!   * [`tray`]  — the menu-bar status item + popover toggle + app menu.
+//! The webview just loads the existing cockpit over `127.0.0.1` HTTP; the shell
+//! adds OS presence (window model, tray) and nothing of the dashboard's logic.
+
+pub mod bands;
+pub mod feed;
+pub mod host;
+pub mod tray;
+
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+/// Tauri-managed wrapper so the exit handler can reach the host and stop serve.
+struct HostState(Mutex<host::Host>);
+
+/// Popover dimensions (logical px).
+const POPOVER_W: f64 = 320.0;
+const POPOVER_H: f64 = 420.0;
+
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            feed::get_bands,
+            focus_card,
+            open_dashboard
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+
+            // 1. Start the managed serve and wait until it answers /ping.
+            let host = host::Host::start()?;
+            let base_url = host.base_url().to_string();
+            if !host.wait_healthy(Duration::from_secs(20)) {
+                eprintln!(
+                    "[shell] serve at {base_url} did not become healthy in 20s — \
+                     the window will load but may show a connection error."
+                );
+            }
+            app.manage(HostState(Mutex::new(host)));
+
+            // 2. Main window = the existing cockpit, over loopback HTTP.
+            //    Built at runtime so the (possibly dynamic) serve port is honored.
+            let main = WebviewWindowBuilder::new(
+                app,
+                tray::MAIN_LABEL,
+                WebviewUrl::External(base_url.parse().expect("valid serve url")),
+            )
+            .title("claude-stray")
+            .inner_size(1180.0, 800.0)
+            .min_inner_size(720.0, 480.0)
+            .build()?;
+
+            // 关主窗 = 隐藏（宿主 + 菜单栏继续）；⌘Q 才真退出。
+            let main_for_close = main.clone();
+            main.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = main_for_close.hide();
+                }
+            });
+
+            // 3. Popover window (hidden until the tray icon is clicked).
+            let popover = WebviewWindowBuilder::new(
+                app,
+                tray::POPOVER_LABEL,
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("等你")
+            .inner_size(POPOVER_W, POPOVER_H)
+            .decorations(false)
+            .always_on_top(true)
+            .resizable(false)
+            .skip_taskbar(true)
+            .visible(false)
+            .build()?;
+
+            // dismiss the popover when it loses focus (classic menu-bar behavior).
+            let popover_for_blur = popover.clone();
+            popover.on_window_event(move |event| {
+                if let WindowEvent::Focused(false) = event {
+                    let _ = popover_for_blur.hide();
+                }
+            });
+
+            // 4. Tray icon + 5. live feed (registers SharedBands managed state).
+            tray::build(&handle)?;
+            let bands = feed::Feed::spawn(handle.clone(), base_url);
+            app.manage(feed::SharedBands(bands));
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building stray-desktop")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { .. } = event {
+                // ⌘Q / tray-quit → stop the managed serve before we go.
+                if let Some(state) = app.try_state::<HostState>() {
+                    if let Ok(mut h) = state.0.lock() {
+                        h.shutdown();
+                    }
+                }
+            }
+        });
+}
+
+/// Popover → "一键跳进": reveal the dashboard and deep-link to a specific card.
+/// Mirrors cockpit's hash convention by setting `#focus=<sid>`, which cockpit
+/// listens for (scrolls the card into view + opens it).
+#[tauri::command]
+fn focus_card(app: tauri::AppHandle, sid: String) {
+    tray::show_main(&app);
+    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
+        // sid is a session id (no quotes/backslashes in practice); guard anyway.
+        let safe: String = sid
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let js = format!(
+            "location.hash = 'focus={safe}'; \
+             window.dispatchEvent(new HashChangeEvent('hashchange'));"
+        );
+        let _ = w.eval(&js);
+    }
+    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
+        let _ = p.hide();
+    }
+}
+
+/// Popover footer → just reveal the dashboard (no specific card).
+#[tauri::command]
+fn open_dashboard(app: tauri::AppHandle) {
+    tray::show_main(&app);
+    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
+        let _ = p.hide();
+    }
+}
