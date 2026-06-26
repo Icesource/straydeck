@@ -9,10 +9,9 @@
 use crate::bands::BandState;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const TRAY_ID: &str = "stray-main";
-pub const POPOVER_LABEL: &str = "popover";
 pub const MAIN_LABEL: &str = "main";
 
 /// Build the tray icon, its right-click menu, and click handling.
@@ -31,7 +30,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         // light/dark menu bars (matches native status items).
         .icon_as_template(true)
         .menu(&menu)
-        // left-click is OURS (popover); the menu only opens on right-click.
+        // left-click is OURS (toggle the island L3 mindmap); menu on right-click.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
@@ -42,12 +41,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
-                rect,
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                toggle_popover(app, rect.position, rect.size);
+                // 左键托盘 = 切灵动岛 L3 脑图(岛常驻,无需弹/收 popover)。
+                let _ = tray
+                    .app_handle()
+                    .emit_to(crate::ISLAND_LABEL, "island-toggle-l3", ());
             }
         })
         .build(app)?;
@@ -96,77 +96,11 @@ pub fn apply_state(app: &AppHandle, state: &BandState) {
     let _ = tray.set_tooltip(Some(&tip));
 }
 
-/// Toggle the popover anchored at the current mouse position. Used by the dev
-/// global hotkey (and a natural fit for a future quick-switch hotkey): triggering
-/// by keyboard sidesteps simulating a status-item click on scaled/multi-display
-/// setups, and the popover lands on the ACTIVE Space (so it's visible + capturable).
-pub fn toggle_popover_at_cursor(app: &AppHandle) {
-    let Some(win) = app.get_webview_window(POPOVER_LABEL) else {
-        return;
-    };
-    if win.is_visible().unwrap_or(false) {
-        let _ = win.hide();
-        return;
-    }
-    if let Ok(pos) = app.cursor_position() {
-        let _ = win.set_position(PhysicalPosition { x: pos.x, y: pos.y });
-    }
-    let _ = win.show();
-    crate::platform::show_over_fullscreen(&win);
-}
-
-/// Reveal + focus the main dashboard window.
+/// Reveal + focus the main dashboard window (托盘菜单「打开驾驶舱」).
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN_LABEL) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
-}
-
-/// Show/hide the popover, anchored just below the clicked tray icon.
-fn toggle_popover(
-    app: &AppHandle,
-    icon_pos: tauri::Position,
-    icon_size: tauri::Size,
-) {
-    let Some(win) = app.get_webview_window(POPOVER_LABEL) else {
-        return;
-    };
-    if win.is_visible().unwrap_or(false) {
-        let _ = win.hide();
-        return;
-    }
-    position_under_icon(&win, icon_pos, icon_size);
-    let _ = win.show();
-    // NB: do NOT call win.set_focus() — Tauri's set_focus activates the whole
-    // app, which drags the main window's (desktop) Space to the front and yanks
-    // you out of the fullscreen app. Instead show_over_fullscreen orders the
-    // panel front + makes it key WITHOUT activating the app (so no Space jump,
-    // and key state still drives blur-to-dismiss).
-    crate::platform::show_over_fullscreen(&win);
-}
-
-/// Place the popover's top edge under the menu-bar icon, right-aligned to it,
-/// clamped to stay on-screen.
-fn position_under_icon(
-    win: &tauri::WebviewWindow,
-    icon_pos: tauri::Position,
-    icon_size: tauri::Size,
-) {
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let icon = icon_pos.to_physical::<f64>(scale);
-    let isize = icon_size.to_physical::<f64>(scale);
-    let win_w = win
-        .outer_size()
-        .map(|s| s.width as f64)
-        .unwrap_or(340.0 * scale);
-
-    // right-align the popover to the icon, then nudge left so it isn't clipped.
-    let mut x = icon.x + isize.width - win_w;
-    if x < 8.0 {
-        x = 8.0;
-    }
-    let y = icon.y + isize.height + 2.0;
-    let _ = win.set_position(PhysicalPosition { x, y });
 }

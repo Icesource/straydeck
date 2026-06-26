@@ -116,7 +116,8 @@
   const TAURI = window.__TAURI__;
   const invoke = (cmd, args) => TAURI ? TAURI.core.invoke(cmd, args) : Promise.resolve(window.__MOCK_INVOKE && window.__MOCK_INVOKE(cmd, args));
   const listen = (ev, cb) => TAURI ? TAURI.event.listen(ev, cb) : (window.__MOCK_LISTEN && window.__MOCK_LISTEN(ev, cb));
-  const ORIGIN = location.origin && location.origin.startsWith('http') ? location.origin : '';
+  // 岛作为 Tauri App 页加载,location.origin=tauri://;真实 serve 地址向 Rust 要。
+  let ORIGIN = location.origin && location.origin.startsWith('http') ? location.origin : '';
 
   // ───────── 数据:顶层卡 + 子卡上卷(镜像 cockpit bandFor 的本质) ─────────
   // band 优先级 needs > running > done > idle
@@ -252,38 +253,45 @@
   // 来自热键的层级事件
   listen && listen('island-set-level', e=> setLevel(e.payload));
   listen && listen('island-toggle-l3', ()=> setLevel(level===3?1:3));
+  // ⌥T:召唤「最该处理那张卡」(置顶等你卡,无则第一张)的工作面
+  listen && listen('island-open-top', ()=>{
+    const t = CARDS.top.find(c=>c._band==='needs') || CARDS.top.find(c=>c._band==='running') || CARDS.top[0];
+    if(t) invoke('open_work_surface', {sid: sid0(t), view:'card'});
+  });
 
-  // ───────── 数据加载 ─────────
+  // ───────── 数据加载(data 周期拉,live 走 SSE 实时,缓存 data 避免每条 SSE 重拉)──
+  let _lastData = null, _lastLive = {};
   async function load(){
     try{
       const [d,l] = await Promise.all([
         fetch(ORIGIN+'/api/data').then(r=>r.json()),
         fetch(ORIGIN+'/api/live').then(r=>r.json()),
       ]);
-      CARDS = computeCards(d, l.live||{});
-      render(); apply();
+      _lastData = d; _lastLive = l.live||{};
+      CARDS = computeCards(_lastData, _lastLive); render(); apply();
     }catch(e){ /* 起始无服务时静默 */ }
   }
   function subscribe(){
     try{
       const es = new EventSource(ORIGIN+'/api/events');
-      es.onmessage = async ev=>{
-        try{ const live = JSON.parse(ev.data);
-          // SSE 只给 live;data 用最近一次(轻量起见这里重拉 data 较少变)
-          const d = await fetch(ORIGIN+'/api/data').then(r=>r.json());
-          CARDS = computeCards(d, live); render(); apply();
+      es.onmessage = ev=>{
+        try{ _lastLive = JSON.parse(ev.data);
+          if(_lastData){ CARDS = computeCards(_lastData, _lastLive); render(); apply(); }
         }catch(_){}
       };
-      es.onerror = ()=>{ /* 自动重连 */ };
+      es.onerror = ()=>{ /* EventSource 自动重连 */ };
     }catch(e){}
   }
 
-  // 沙箱注入(Playwright)
+  // 沙箱注入(Playwright)/ 真实运行
   if(window.__ISLAND_MOCK){
     CARDS = computeCards(window.__ISLAND_MOCK.data, window.__ISLAND_MOCK.live);
     render(); apply();
   } else {
-    load(); subscribe(); setInterval(load, 8000); // 兜底轮询
+    (async()=>{
+      if(TAURI){ try{ ORIGIN = await invoke('get_base_url') || ORIGIN; }catch(_){}}
+      load(); subscribe(); setInterval(load, 8000); // 兜底轮询
+    })();
   }
 </script>
 </body>

@@ -1,12 +1,10 @@
-//! claude-stray Mac 桌面壳 (DD-044 · 切片 1).
+//! claude-stray Mac 桌面壳 (DD-044 · 切片 2 · 注意力优先).
 //!
-//! Module map (clean seams, no cross-talk):
-//!   * [`bands`] — pure aggregation: server truth → menu-bar [`BandState`]. Tested.
-//!   * [`host`]  — owns `serve.py` as a managed loopback child.
-//!   * [`feed`]  — always-on SSE + poll subscription that drives the tray.
-//!   * [`tray`]  — the menu-bar status item + popover toggle + app menu.
-//! The webview just loads the existing cockpit over `127.0.0.1` HTTP; the shell
-//! adds OS presence (window model, tray) and nothing of the dashboard's logic.
+//! 三层模型(见 docs/design/DD-044-desktop-interaction.md):
+//!   ① 灵动岛 [`island`]  —— 常驻雷达,透明非激活 NSPanel,顶部居中,浮全屏。
+//!   ② 工作面            —— 点击召唤,复用 cockpit 聚焦单卡(主窗)。
+//!   ③ cockpit 大看板    —— 按需召唤(主窗 board 态)。
+//! 模块:[`bands`] 纯聚合 · [`host`] 托管 serve · [`feed`] 驱动托盘 · [`tray`] 菜单栏 · [`platform`] objc。
 
 pub mod bands;
 pub mod feed;
@@ -16,90 +14,73 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// Tauri-managed wrapper so the exit handler can reach the host and stop serve.
 struct HostState(Mutex<host::Host>);
-
-/// The loopback base URL of the managed serve, for commands that talk to it.
+/// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
 
-/// Popover dimensions (logical px).
-const POPOVER_W: f64 = 320.0;
-const POPOVER_H: f64 = 420.0;
+pub const ISLAND_LABEL: &str = "island";
+/// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
+const ISLAND_W0: f64 = 240.0;
+const ISLAND_H0: f64 = 54.0;
 
-/// Dev global hotkey (Ctrl+Alt+Shift+P) that toggles the popover. Gated by env so
-/// it's dev-only — lets the popover be driven by keyboard (osascript), which both
-/// dodges the unreliable status-item click on scaled/multi-display rigs and avoids
-/// a custom synthetic-click binary that corporate EDR flags.
-const DEV_HOTKEY: &str = "Control+Alt+Shift+KeyP";
+/// 全局热键(常驻):⌃⌥Space 切 L3 脑图;⌃⌥T 召唤置顶等你卡工作面。
+/// 用 Ctrl+Alt 而非裸 ⌥Space,避免和文本输入的不间断空格冲突。
+const HK_L3: &str = "Control+Alt+Space";
+const HK_TOP: &str = "Control+Alt+KeyT";
 
 pub fn run() {
-    let dev_hotkey = std::env::var("STRAY_DESKTOP_DEV_HOTKEY").is_ok();
+    use tauri_plugin_global_shortcut::ShortcutState;
+    let hk_l3: tauri_plugin_global_shortcut::Shortcut = HK_L3.parse().expect("valid HK_L3");
+    let hk_top: tauri_plugin_global_shortcut::Shortcut = HK_TOP.parse().expect("valid HK_TOP");
 
-    let mut builder = tauri::Builder::default();
-    if dev_hotkey {
-        use tauri_plugin_global_shortcut::ShortcutState;
-        builder = builder.plugin(
+    tauri::Builder::default()
+        .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        tray::toggle_popover_at_cursor(app);
+                .with_handler(move |app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if shortcut == &hk_l3 {
+                        let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
+                    } else if shortcut == &hk_top {
+                        let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
                     }
                 })
                 .build(),
-        );
-    }
-
-    builder
+        )
         .invoke_handler(tauri::generate_handler![
+            get_base_url,
+            island_resize,
+            open_work_surface,
+            open_dashboard,
             feed::get_bands,
-            focus_card,
-            open_terminal,
-            open_dashboard
         ])
         .setup(move |app| {
-            if dev_hotkey {
-                use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                if let Err(e) = app.global_shortcut().register(DEV_HOTKEY) {
-                    eprintln!("[shell] dev hotkey register failed: {e}");
-                } else {
-                    eprintln!("[shell] dev hotkey active: {DEV_HOTKEY}");
-                }
-            }
             let handle = app.handle().clone();
 
-            // 1. Start the managed serve and wait until it answers /ping.
+            // 1. 托管 serve,等健康。
             let host = host::Host::start()?;
             let base_url = host.base_url().to_string();
             if !host.wait_healthy(Duration::from_secs(20)) {
-                eprintln!(
-                    "[shell] serve at {base_url} did not become healthy in 20s — \
-                     the window will load but may show a connection error."
-                );
+                eprintln!("[shell] serve at {base_url} not healthy in 20s — UI may show errors.");
             }
             app.manage(HostState(Mutex::new(host)));
             app.manage(BaseUrl(base_url.clone()));
 
-            // 2. Main window = the existing cockpit, over loopback HTTP.
-            //    Built at runtime so the (possibly dynamic) serve port is honored.
-            //    DEV: STRAY_DESKTOP_DEV_TERM=<sid> deep-links straight into that
-            //    card's webterminal on load (used to smoke-test ttyd in WKWebView).
-            let main_url = match std::env::var("STRAY_DESKTOP_DEV_TERM") {
-                Ok(sid) if !sid.is_empty() => format!("{}/#term={}", base_url, sid),
-                _ => base_url.clone(),
-            };
+            // 2. 主窗 = cockpit(工作面 ② + 大看板 ③ 共用),模型 A 下**启动即隐**,按需召唤。
             let main = WebviewWindowBuilder::new(
                 app,
                 tray::MAIN_LABEL,
-                WebviewUrl::External(main_url.parse().expect("valid serve url")),
+                WebviewUrl::External(base_url.parse().expect("valid serve url")),
             )
             .title("claude-stray")
             .inner_size(1180.0, 800.0)
             .min_inner_size(720.0, 480.0)
+            .visible(false)
             .build()?;
-
-            // 关主窗 = 隐藏（宿主 + 菜单栏继续）；⌘Q 才真退出。
+            // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。
             let main_for_close = main.clone();
             main.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -108,52 +89,38 @@ pub fn run() {
                 }
             });
 
-            // 3. Popover window (hidden until the tray icon is clicked).
-            let popover = WebviewWindowBuilder::new(
+            // 3. 灵动岛 —— 常驻透明非激活 NSPanel,顶部居中,浮全屏。
+            let island = WebviewWindowBuilder::new(
                 app,
-                tray::POPOVER_LABEL,
+                ISLAND_LABEL,
                 WebviewUrl::App("index.html".into()),
             )
-            .title("等你")
-            .inner_size(POPOVER_W, POPOVER_H)
+            .title("stray 灵动岛")
+            .inner_size(ISLAND_W0, ISLAND_H0)
             .decorations(false)
+            .transparent(true)
+            .shadow(false)
             .always_on_top(true)
             .resizable(false)
             .skip_taskbar(true)
-            .visible(false)
             .build()?;
+            platform::make_panel(&island); // 非激活面板 + 浮全屏集合行为
+            center_island_top(&island, ISLAND_W0);
+            platform::show_over_fullscreen(&island);
 
-            // make the popover a non-activating NSPanel so it can float over
-            // fullscreen apps / all Spaces (a plain background-app window can't).
-            platform::make_panel(&popover);
-            // dismiss it when you click anywhere outside (the panel won't reliably
-            // take key focus in the background, so we can't rely on blur alone).
-            platform::install_outside_click_dismiss(handle.clone());
-
-            // DEV ONLY (gated by env): auto-show the popover at a fixed spot on the
-            // main display at launch, so it can be screenshotted/verified without
-            // simulating a status-item click (unreliable across scaled multi-display
-            // setups). Never set in production.
-            if std::env::var("STRAY_DESKTOP_DEV_POPOVER").is_ok() {
-                // fixed top-left of the main display in LOGICAL points — unambiguous
-                // and always on-screen regardless of scaled/physical resolution.
-                let _ = popover.set_position(tauri::LogicalPosition { x: 80.0, y: 60.0 });
-                let _ = popover.show();
-                platform::show_over_fullscreen(&popover);
-            }
-
-            // dismiss the popover when it loses focus (classic menu-bar behavior).
-            let popover_for_blur = popover.clone();
-            popover.on_window_event(move |event| {
-                if let WindowEvent::Focused(false) = event {
-                    let _ = popover_for_blur.hide();
-                }
-            });
-
-            // 4. Tray icon + 5. live feed (registers SharedBands managed state).
+            // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle)?;
             let bands = feed::Feed::spawn(handle.clone(), base_url);
             app.manage(feed::SharedBands(bands));
+
+            // 5. 注册常驻热键。
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let gs = app.global_shortcut();
+                let _ = gs.register(HK_L3);
+                let _ = gs.register(HK_TOP);
+                eprintln!("[shell] hotkeys: {HK_L3} → L3 脑图, {HK_TOP} → 置顶卡工作面");
+            }
 
             Ok(())
         })
@@ -161,7 +128,6 @@ pub fn run() {
         .expect("error while building stray-desktop")
         .run(|app, event| {
             if let RunEvent::ExitRequested { .. } = event {
-                // ⌘Q / tray-quit → stop the managed serve before we go.
                 if let Some(state) = app.try_state::<HostState>() {
                     if let Ok(mut h) = state.0.lock() {
                         h.shutdown();
@@ -171,94 +137,75 @@ pub fn run() {
         });
 }
 
-/// Popover → "一键跳进": reveal the dashboard and deep-link to a specific card.
-/// Mirrors cockpit's hash convention by setting `#focus=<sid>`, which cockpit
-/// listens for (scrolls the card into view + opens it).
-#[tauri::command]
-fn focus_card(app: tauri::AppHandle, sid: String) {
-    tray::show_main(&app);
-    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
-        // sid is a session id (no quotes/backslashes in practice); guard anyway.
-        let safe: String = sid
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        let js = format!(
-            "location.hash = 'focus={safe}'; \
-             window.dispatchEvent(new HashChangeEvent('hashchange'));"
-        );
-        let _ = w.eval(&js);
-    }
-    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
-        let _ = p.hide();
+/// 把灵动岛水平居中、贴主显示器顶部(逻辑坐标,避开缩放/多屏歧义)。
+fn center_island_top(win: &tauri::WebviewWindow, w_logical: f64) {
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let scale = mon.scale_factor();
+        let mon_w = mon.size().width as f64 / scale;
+        let mon_x = mon.position().x as f64 / scale;
+        let mon_y = mon.position().y as f64 / scale;
+        let x = mon_x + (mon_w - w_logical) / 2.0;
+        let _ = win.set_position(LogicalPosition { x, y: mon_y + 1.0 });
     }
 }
 
-/// Popover card → "开终端": open JUST that card's webterminal as a floating window
-/// centered on screen — the main dashboard stays closed. Asks serve to spawn the
-/// ttyd for the session, then loads its proxied `/term/<sid>/` page directly (the
-/// stray-customized ttyd, with the copy gestures). Reuses an already-open terminal
-/// window for the same session.
+/// 岛把它当前层级的内容尺寸报告上来 → 调窗大小并重新居中(只覆盖可见内容,
+/// 避免大透明窗挡住下面 app 的点击)。
 #[tauri::command]
-fn open_terminal(app: tauri::AppHandle, base: tauri::State<'_, BaseUrl>, sid: String, title: Option<String>) {
-    // dismiss the popover right away
-    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
-        let _ = p.hide();
+fn island_resize(app: tauri::AppHandle, w: f64, h: f64) {
+    if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+        let w = w.max(120.0);
+        let h = h.max(40.0);
+        let _ = win.set_size(LogicalSize { width: w, height: h });
+        center_island_top(&win, w);
+        platform::show_over_fullscreen(&win); // 保持排到当前 Space 最前
     }
-    let safe: String = sid
-        .chars()
+}
+
+/// 岛向 Rust 要真实 serve 基址(岛是 Tauri App 页,location.origin=tauri://)。
+#[tauri::command]
+fn get_base_url(base: tauri::State<'_, BaseUrl>) -> String {
+    base.0.clone()
+}
+
+fn sanitize(sid: &str) -> String {
+    sid.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
+        .collect()
+}
+
+/// 点岛上的卡 → 召唤工作面:复用主窗 cockpit 聚焦单卡。
+/// view=card → #focus(卡面);view=terminal → #term(终端)。单实例(就是主窗)。
+#[tauri::command]
+fn open_work_surface(app: tauri::AppHandle, sid: String, view: Option<String>) {
+    let Some(w) = app.get_webview_window(tray::MAIN_LABEL) else {
+        return;
+    };
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+    let safe = sanitize(&sid);
     if safe.is_empty() {
         return;
     }
-    let label = format!("term-{safe}");
-    // already open → just reveal it (no re-resume)
-    if let Some(w) = app.get_webview_window(&label) {
+    let hash = match view.as_deref() {
+        Some("terminal") => format!("term={safe}"),
+        _ => format!("focus={safe}"),
+    };
+    let js = format!(
+        "location.hash='{hash}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+    );
+    let _ = w.eval(&js);
+}
+
+/// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。
+#[tauri::command]
+fn open_dashboard(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        return;
-    }
-
-    // POST /api/terminal can take a few seconds (claude resume + tmux), so do it
-    // off the main thread; build the window back on the main thread when it returns.
-    let app2 = app.clone();
-    let api = format!("{}/api/terminal", base.0);
-    let full_base = base.0.clone();
-    let ttl = title.unwrap_or_else(|| "终端".to_string());
-    std::thread::spawn(move || {
-        let url = ureq::post(&api)
-            .send_json(serde_json::json!({ "sid": safe }))
-            .ok()
-            .and_then(|r| r.into_json::<serde_json::Value>().ok())
-            .and_then(|j| j.get("url").and_then(|u| u.as_str().map(str::to_string)));
-        let Some(path) = url else {
-            eprintln!("[shell] open_terminal: no terminal url for {safe}");
-            return;
-        };
-        let full = format!("{}{}", full_base, path);
-        let app3 = app2.clone();
-        let _ = app2.run_on_main_thread(move || {
-            let _ = WebviewWindowBuilder::new(
-                &app3,
-                &label,
-                WebviewUrl::External(full.parse().expect("valid term url")),
-            )
-            .title(format!("终端 · {}", ttl))
-            .inner_size(960.0, 620.0)
-            .min_inner_size(480.0, 300.0)
-            .center()
-            .build();
-        });
-    });
-}
-
-/// Popover footer → just reveal the dashboard (no specific card).
-#[tauri::command]
-fn open_dashboard(app: tauri::AppHandle) {
-    tray::show_main(&app);
-    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
-        let _ = p.hide();
+        // 清掉聚焦 hash → 回到全局看板
+        let _ = w.eval("if(location.hash){location.hash='';}");
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core capabilities for the main dashboard window and the menu-bar popover. Custom app commands (get_bands / focus_card / open_dashboard) are permitted by default; this grants the core event/window APIs the popover script uses.",
-  "windows": ["main", "popover"],
+  "description": "Core capabilities for the always-on island + main cockpit window. Custom app commands (island_resize / open_work_surface / open_dashboard / get_base_url) are permitted by default; this grants the core event/window APIs the island script uses.",
+  "windows": ["main", "island", "term-*"],
   "permissions": ["core:default"]
 }
