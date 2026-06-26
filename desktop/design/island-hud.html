@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>claude-stray · 灵动岛 HUD 原型</title>
+<style>
+  :root{
+    --bg:#141417; --bg-elev:#1b1b21; --bg-row:#191920;
+    --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
+    --hair:#2a2a32; --hair-soft:#232329;
+    --needs:#ffb454; --needs-edge:#ff9f43; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --spring:cubic-bezier(.34,1.56,.64,1);
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#000;font-family:var(--sans);overflow:hidden}
+  .stage{position:fixed;inset:0;display:flex;align-items:flex-start;justify-content:center}
+
+  /* ── 底图:彩色 macOS 桌面(你的壁纸+你在干的活),让半透明 HUD 透出颜色 ── */
+  .desk{position:absolute;inset:0;overflow:hidden;
+      background:linear-gradient(150deg,#ff9d5c 0%,#ff5e87 24%,#b15bf0 50%,#5b6ef5 74%,#22c3d6 100%);}
+  .blob{position:absolute;border-radius:50%;filter:blur(60px);opacity:.7;mix-blend-mode:screen}
+  .blob.a{width:520px;height:520px;left:8%;top:-180px;background:#ffd16b}
+  .blob.b{width:460px;height:460px;left:46%;top:-140px;background:#ff5e87}
+  .blob.c{width:480px;height:480px;right:6%;top:-120px;background:#54e0ff}
+  .deskdim{position:absolute;top:0;left:0;right:0;height:120px;
+      background:linear-gradient(rgba(0,0,0,.28),transparent);z-index:1}
+  .menubar{position:absolute;top:0;left:0;right:0;height:30px;display:flex;align-items:center;
+    gap:18px;padding:0 14px;font-size:13px;color:#d6d6dc;
+    background:rgba(22,22,26,.72);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+    border-bottom:.5px solid rgba(255,255,255,.06);z-index:5}
+  .menubar .logo{width:13px;height:15px;opacity:.92}
+  .menubar .app{font-weight:600}
+  .menubar .mi{color:#c8c8d0;opacity:.82}
+  .menubar .right{margin-left:auto;display:flex;align-items:center;gap:14px;color:#c8c8d0}
+  .menubar .right .sysglyph{opacity:.75;font-size:13px}
+  .menubar .clock{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  /* 刘海 */
+  .notch{position:absolute;top:0;left:50%;transform:translateX(-50%);
+    width:180px;height:30px;background:#000;border-radius:0 0 14px 14px;z-index:7}
+
+  /* L0:菜单栏里的状态字形 */
+  .l0{display:inline-flex;align-items:center;gap:3px;font-weight:600;font-size:13px;
+    transition:opacity .3s, color .3s; color:var(--needs);}
+  .l0 .ico{filter:drop-shadow(0 0 5px rgba(255,168,64,.5))}
+
+  /* 编辑器窗口 —— 一个浮在彩色壁纸上的窗口(代表「你正在干的活」,不是 stray) */
+  .ide{position:absolute;left:72px;right:72px;top:150px;bottom:48px;border-radius:12px;
+    overflow:hidden;border:.5px solid rgba(255,255,255,.14);
+    box-shadow:0 40px 100px rgba(0,0,0,.5);background:#16171c;display:flex;flex-direction:column;z-index:2}
+  .ide .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;
+    background:#1c1d23;border-bottom:.5px solid rgba(255,255,255,.05)}
+  .tl{width:12px;height:12px;border-radius:50%}
+  .tl.r{background:#ff5f57}.tl.y{background:#febc2e}.tl.g{background:#28c840}
+  .ide .barttl{margin-left:10px;color:#8b8b95;font-size:12.5px}
+  .ide .body{flex:1;display:flex;min-height:0}
+  .tree{width:200px;background:#191a1f;border-right:.5px solid rgba(255,255,255,.05);
+    padding:12px 8px;font-size:12.5px;color:#7e7e88;overflow:hidden}
+  .tree .grp{color:#9a9aa6;margin:8px 6px 4px;font-size:11px;letter-spacing:.04em}
+  .tree .f{padding:3px 8px;border-radius:6px;color:#8b8b95}
+  .tree .f.on{background:rgba(255,255,255,.05);color:#d0d0d6}
+  .edit{flex:1;display:flex;flex-direction:column;min-width:0}
+  .tabs{height:34px;display:flex;align-items:stretch;background:#15161b;
+    border-bottom:.5px solid rgba(255,255,255,.05)}
+  .tab{display:flex;align-items:center;padding:0 14px;font-size:12.5px;color:#7e7e88;
+    border-right:.5px solid rgba(255,255,255,.04)}
+  .tab.on{background:#1b1c22;color:#cfcfd6}
+  .code{flex:1;padding:14px 18px;font-family:var(--mono);font-size:12.5px;line-height:1.7;
+    color:#a9b0c0;overflow:hidden;white-space:pre}
+  .code .ln{display:block}
+  .k{color:#c792ea}.s{color:#ecc48d}.c{color:#5c6370}.fn{color:#82aaff}.t{color:#7fdbca}.n{color:#f78c6c}
+  .term{height:140px;background:#121317;border-top:.5px solid rgba(255,255,255,.06);
+    padding:10px 16px;font-family:var(--mono);font-size:12px;color:#8b94a3;line-height:1.65;overflow:hidden}
+  .term .p{color:var(--run)}
+  /* 让 HUD 更跳:底图压一层柔暗 */
+  .dim{position:absolute;inset:0;background:rgba(8,8,11,.28);z-index:8;pointer-events:none}
+
+  /* ───────────────────── 灵动岛 HUD ───────────────────── */
+  .hud-wrap{position:absolute;top:0;left:0;right:0;height:0;z-index:20;display:flex;
+    justify-content:center;align-items:flex-start;pointer-events:none}
+  .hud-wrap.sides{justify-content:space-between;padding:0 calc(50% - 190px)}
+  .hud{pointer-events:auto;position:relative;margin-top:36px;
+    --glass-bg:rgba(20,20,24,.82); --glass-blur:26px; --glass-bd:rgba(255,255,255,.10);
+    background:var(--glass-bg);backdrop-filter:blur(var(--glass-blur)) saturate(1.3);
+    -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.3);
+    border:.5px solid var(--glass-bd);border-radius:18px;
+    box-shadow:0 12px 40px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06);
+    overflow:hidden;color:var(--ink);
+    transition:width .5s var(--spring), height .5s var(--spring),
+               border-radius .4s var(--ease), margin-top .4s var(--ease);}
+  .hud.glass{--glass-bg:rgba(18,18,22,.55);--glass-blur:42px;--glass-bd:rgba(255,255,255,.14)}
+  /* 变体:通栏 */
+  .hud-wrap.bar{justify-content:stretch}
+  .hud-wrap.bar .hud{margin-top:30px;border-radius:0 0 16px 16px;width:100%!important}
+
+  /* 三个层级的内容容器:同时存在,靠 opacity/scale 交叉淡入,容器尺寸用 hud 控制 */
+  .layer{position:absolute;inset:0;opacity:0;transform:scale(.96);pointer-events:none;
+    transition:opacity .32s var(--ease), transform .42s var(--spring);}
+  .hud[data-level="1"] .L1,.hud[data-level="2"] .L2,.hud[data-level="3"] .L3{
+    opacity:1;transform:none;pointer-events:auto;position:relative}
+
+  /* L1 · 注意力光谱条(极简) */
+  .L1{display:flex;align-items:center;gap:12px;padding:9px 15px;white-space:nowrap}
+  .spectrum{display:flex;align-items:center;gap:3px}
+  .ws-grp{display:flex;gap:2px;padding:0 3px;position:relative}
+  .ws-grp + .ws-grp{border-left:1px solid rgba(255,255,255,.07)}
+  .seg{width:13px;height:5px;border-radius:3px;opacity:.9}
+  .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
+  .seg.running{background:var(--run)}
+  .seg.idle{background:#3a3a44}
+  .seg.done{background:var(--done)}
+  .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+    font-variant-numeric:tabular-nums;padding-left:4px;border-left:1px solid rgba(255,255,255,.08)}
+  .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
+  .head .runc{color:var(--run);font-weight:600}
+  .head .runc .g{opacity:.85}
+  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+
+  /* L2 · 抬眼:活跃项(两行卡片,带当前步骤/卡点) */
+  .L2{padding:11px 12px 12px;width:412px}
+  .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 8px;
+    display:flex;align-items:center;gap:8px}
+  .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
+  .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;
+    background:rgba(255,255,255,.05);color:var(--ink-faint)}
+  .chip.n{color:var(--needs)} .chip.r{color:var(--run)}
+  .arow{display:flex;align-items:flex-start;gap:10px;padding:8px;border-radius:9px}
+  .arow + .arow{margin-top:1px}
+  .arow:hover{background:rgba(255,255,255,.04)}
+  .arow .dot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:4px}
+  .arow.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
+  .arow.running .dot{background:var(--run)}
+  .arow .abody{min-width:0;flex:1}
+  .arow .nm{font-size:13px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .arow .note{font-size:11.5px;color:var(--ink-dim);margin-top:2px;line-height:1.4;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .arow.needs .note{color:var(--needs-edge);opacity:.92}
+  .arow .tm{margin-left:auto;font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none;margin-top:3px}
+  .L2 .more{font-size:11px;color:var(--ink-faint);padding:8px 8px 1px;border-top:.5px solid var(--hair-soft);margin-top:6px}
+
+  /* L3 · 完整脑图(最全:每个任务带当前步骤/卡点) */
+  .L3{padding:14px 16px 15px;width:520px}
+  .L3 .h{display:flex;align-items:center;gap:10px;padding-bottom:11px;margin-bottom:5px;
+    border-bottom:.5px solid var(--hair-soft)}
+  .L3 .h .all{font-size:13px;font-weight:600;color:var(--ink)}
+  .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
+  .L3 .h .sum b{font-variant-numeric:tabular-nums}
+  .mind{display:flex;flex-direction:column;gap:2px}
+  .ws{padding:4px 2px}
+  .ws .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
+  .ws .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none}
+  .ws .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
+  .leaf{display:flex;align-items:flex-start;gap:9px;padding:6px 8px 6px 18px;border-radius:8px;position:relative}
+  .leaf::before{content:'';position:absolute;left:7px;top:15px;width:7px;height:1px;background:var(--hair)}
+  .leaf:hover{background:rgba(255,255,255,.04)}
+  .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none;margin-top:5px}
+  .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
+  .leaf.running .ld{background:var(--run)}
+  .leaf.idle .ld{background:var(--idle)}
+  .leaf.done .ld{background:var(--done)}
+  .leaf .lbody{min-width:0;flex:1}
+  .leaf .ln{font-size:12.5px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .leaf.idle .ln{color:var(--ink-dim);font-weight:500}
+  .leaf .lnote{font-size:11px;color:var(--ink-dim);margin-top:2px;line-height:1.4;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .leaf.needs .lnote{color:var(--needs-edge);opacity:.9}
+  .leaf .lt{margin-left:auto;font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none;margin-top:4px}
+
+  /* 变体:刘海两侧时 L1 拆成左右两块 */
+  .hud.side-left .spectrum{}
+  .hud.side-right .L1{padding:9px 14px}
+
+  /* ── 原型控制台(明显是 demo 控件,不属于产品) ── */
+  .dock{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:40;
+    display:flex;align-items:center;gap:14px;padding:10px 16px;border-radius:14px;
+    background:rgba(24,24,28,.9);backdrop-filter:blur(20px);border:.5px solid rgba(255,255,255,.1);
+    box-shadow:0 14px 40px rgba(0,0,0,.5);color:var(--ink-dim);font-size:12.5px}
+  .dock .seg-ctl{display:flex;background:rgba(255,255,255,.05);border-radius:9px;padding:2px}
+  .dock .seg-ctl button{border:0;background:transparent;color:var(--ink-dim);font:inherit;
+    padding:5px 11px;border-radius:7px;cursor:pointer;transition:.15s;font-family:var(--sans)}
+  .dock .seg-ctl button.on{background:var(--bg-elev);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.3)}
+  .dock .lbl{color:var(--ink-faint);font-size:11px}
+  .dock .sep{width:1px;height:24px;background:rgba(255,255,255,.08)}
+  .dock .hint{color:var(--ink-faint);font-size:11px;max-width:200px;line-height:1.4}
+  .dock kbd{font-family:var(--mono);background:rgba(255,255,255,.08);border-radius:4px;padding:1px 5px;font-size:10.5px;color:var(--ink-dim)}
+  .caption{position:absolute;bottom:80px;left:50%;transform:translateX(-50%);z-index:21;
+    font-size:11.5px;color:var(--ink-dim);background:rgba(20,20,24,.7);padding:4px 12px;
+    border-radius:999px;backdrop-filter:blur(10px);border:.5px solid var(--hair-soft);
+    opacity:0;transition:.3s;pointer-events:none}
+  .caption.show{opacity:1}
+  .worknote{position:absolute;left:80px;bottom:92px;z-index:3;font-size:11px;color:rgba(255,255,255,.62);
+    background:rgba(0,0,0,.32);padding:4px 11px;border-radius:8px;backdrop-filter:blur(8px);
+    border:.5px solid rgba(255,255,255,.12)}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="desk">
+    <div class="blob a"></div><div class="blob b"></div><div class="blob c"></div>
+    <div class="deskdim"></div>
+    <!-- 菜单栏 + 刘海 + L0 -->
+    <div class="menubar">
+      <svg class="logo" viewBox="0 0 14 17" fill="#d6d6dc"><path d="M11 9c0-2 1.6-2.6 1.7-2.7-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7C2 4.7.8 5.4.2 6.6c-1.3 2.3-.3 5.7 1 7.6.6.9 1.3 1.9 2.3 1.9.9 0 1.3-.6 2.4-.6s1.4.6 2.4.6 1.6-.9 2.2-1.8c.7-1 1-2 1-2.1-.1 0-1.9-.8-1.9-2.8zM9.3 3.3C9.8 2.6 10.2 1.7 10.1.8 9.3.8 8.3 1.3 7.8 2c-.5.6-.9 1.5-.8 2.4.9.1 1.8-.4 2.3-1.1z"/></svg>
+      <span class="app">Cursor</span>
+      <span class="mi">文件</span><span class="mi">编辑</span><span class="mi">视图</span><span class="mi">运行</span>
+      <span class="right">
+        <span class="l0" id="l0"><span class="ico">⚠</span><span id="l0n">3</span></span>
+        <span class="sysglyph">􀙇</span><span class="sysglyph">􀛨</span><span class="sysglyph">􀋲</span>
+        <span class="clock">周四 14:32</span>
+      </span>
+    </div>
+    <div class="notch"></div>
+
+    <!-- IDE -->
+    <div class="ide">
+      <div class="bar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+        <span class="barttl">serve.py — claude-stray</span></div>
+      <div class="body">
+        <div class="tree">
+          <div class="grp">CLAUDE-STRAY</div>
+          <div class="f">▸ bin</div>
+          <div class="f on">　serve.py</div>
+          <div class="f">　cockpit.html</div>
+          <div class="f">▸ desktop</div>
+          <div class="f">　src-tauri</div>
+          <div class="grp">打开的编辑器</div>
+          <div class="f">serve.py</div>
+          <div class="f">lib.rs</div>
+        </div>
+        <div class="edit">
+          <div class="tabs"><div class="tab on">serve.py</div><div class="tab">lib.rs</div><div class="tab">cockpit.html</div></div>
+          <div class="code"><span class="ln"><span class="k">def</span> <span class="fn">live_snapshot</span>() -> <span class="t">dict</span>:</span>
+<span class="ln">    <span class="c"># 每个会话的实时分带状态,菜单栏 / 灵动岛同源</span></span>
+<span class="ln">    out = {}</span>
+<span class="ln">    <span class="k">for</span> f <span class="k">in</span> LIVE_DIR.<span class="fn">glob</span>(<span class="s">"*.json"</span>):</span>
+<span class="ln">        rec = json.<span class="fn">loads</span>(f.<span class="fn">read_text</span>())</span>
+<span class="ln">        sid = rec[<span class="s">"session_id"</span>]</span>
+<span class="ln">        <span class="k">if</span> rec[<span class="s">"status"</span>] == <span class="s">"needs_you"</span>:</span>
+<span class="ln">            out[sid] = {<span class="s">"band"</span>: <span class="s">"needs"</span>, <span class="s">"reason"</span>: rec.<span class="fn">get</span>(<span class="s">"reason"</span>)}</span>
+<span class="ln">    <span class="k">return</span> out</span>
+</div>
+          <div class="term"><span class="p">➜  claude-stray</span> git:(<span class="t">main</span>) python bin/serve.py
+<span class="c">[serve] 127.0.0.1 "GET /api/live HTTP/1.1" 200 -</span>
+<span class="c">[serve] 127.0.0.1 "GET /api/events HTTP/1.1" 200 -</span>
+<span class="p">➜</span> <span style="opacity:.6">▋</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="worknote">↑ 背景 = 你的桌面 / 你正在干的活(不是 stray)·　灵动岛悬浮在它之上</div>
+  </div>
+
+  <!-- 灵动岛 -->
+  <div class="hud-wrap" id="wrap">
+    <div class="hud" id="hud" data-level="1">
+      <!-- L1 -->
+      <div class="layer L1">
+        <div class="spectrum" id="spectrum"></div>
+        <div class="head">
+          <span class="warn">⚠3</span>
+          <span class="runc"><span class="g">◐</span>2</span>
+        </div>
+      </div>
+      <!-- L2 -->
+      <div class="layer L2">
+        <div class="ttl">注意力 · 此刻在飞
+          <span class="chips"><span class="chip n">⚠ 3 等你</span><span class="chip r">◐ 2 在跑</span></span>
+        </div>
+        <div id="activeList"></div>
+        <div class="more">＋2 闲置 · ⌥Space 看完整脑图</div>
+      </div>
+      <!-- L3 -->
+      <div class="layer L3">
+        <div class="h"><span class="all">脑图总览 · 全部 7</span>
+          <span class="sum"><b style="color:var(--needs)">等你 3</b><b style="color:var(--run)">在跑 2</b><b style="color:var(--idle)">闲置 2</b></span>
+        </div>
+        <div class="mind" id="mind"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="caption" id="caption"></div>
+
+  <!-- 控制台 -->
+  <div class="dock">
+    <div>
+      <div class="lbl">层级</div>
+      <div class="seg-ctl" id="levelCtl">
+        <button data-lv="0">L0 菜单栏</button>
+        <button data-lv="1" class="on">L1 光谱</button>
+        <button data-lv="2">L2 抬眼</button>
+        <button data-lv="3">L3 脑图</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div>
+      <div class="lbl">刘海位置</div>
+      <div class="seg-ctl" id="posCtl">
+        <button data-pos="center" class="on">居中</button>
+        <button data-pos="sides">两侧</button>
+        <button data-pos="bar">通栏</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div>
+      <div class="lbl">透明度</div>
+      <div class="seg-ctl" id="glassCtl">
+        <button data-glass="solid" class="on">实</button>
+        <button data-glass="glass">玻璃</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div class="hint">hover 灵动岛 = L2 预览　·　按 <kbd>⌥Space</kbd> = 呼出 L3</div>
+  </div>
+</div>
+
+<script>
+  // ── 数据(自洽:等你3 / 在跑2 / 闲置2,共 7)──────────────────────────
+  const WS = [
+    { name:'hsf-workspace', tasks:[
+      { name:'HSF E2E 仓库规范梳理', band:'needs',   note:'确认是否落地 CI 性能分析文档', t:'5天' },
+      { name:'HSF RPC 方向 OKR 梳理', band:'needs',   note:'确认是否合并 KR4 进 O1', t:'1h' },
+      { name:'HSF 机器人人格库建设', band:'running',  note:'AI 进行中 · 整理 23 个任务', t:'2m' },
+      { name:'新卡 · hsf-workspace', band:'idle',     note:'准备中…', t:'2天' },
+    ]},
+    { name:'claude-stray', tasks:[
+      { name:'claude-stray 驾驶舱', band:'needs', note:'等你确认下一步', t:'6h' },
+    ]},
+    { name:'ai-study', tasks:[
+      { name:'第 0 课地图制作', band:'running', note:'AI 进行中', t:'30天' },
+    ]},
+    { name:'fitness', tasks:[
+      { name:'健身计划完整协商与执行', band:'idle', note:'闲置', t:'6天' },
+    ]},
+  ];
+  const ALL = WS.flatMap(w => w.tasks.map(t => ({...t, ws:w.name})));
+  const bandColor = { needs:'var(--needs)', running:'var(--run)', idle:'var(--idle)', done:'var(--done)' };
+  // 工作区主色 = 它最「响」的分带
+  const order = ['needs','running','done','idle'];
+  function wsBand(w){ return order.find(b => w.tasks.some(t=>t.band===b)) || 'idle'; }
+
+  // ── L1 光谱条:按工作区分组,每段一个任务,按分带上色 ──
+  const spectrum = document.getElementById('spectrum');
+  spectrum.innerHTML = WS.map(w =>
+    '<div class="ws-grp" title="'+w.name+'">'+
+      w.tasks.map(t=>'<span class="seg '+t.band+'" title="'+t.name+'"></span>').join('')+
+    '</div>').join('');
+
+  // ── L2 活跃列表(只看等你+在跑)──
+  const active = ALL.filter(t => t.band==='needs' || t.band==='running')
+    .sort((a,b)=> (a.band==='needs'?0:1)-(b.band==='needs'?0:1));
+  document.getElementById('activeList').innerHTML = active.map(t =>
+    '<div class="arow '+t.band+'"><span class="dot"></span>'+
+      '<div class="abody"><div class="nm">'+t.name+'</div><div class="note">'+t.note+'</div></div>'+
+      '<span class="tm">'+t.t+'</span></div>').join('');
+
+  // ── L3 脑图 ──
+  document.getElementById('mind').innerHTML = WS.map(w =>
+    '<div class="ws"><div class="wsh"><span class="wb" style="background:'+bandColor[wsBand(w)]+'"></span>'+
+      w.name+'<span class="cnt">'+w.tasks.length+'</span></div>'+
+      w.tasks.map(t=>'<div class="leaf '+t.band+'"><span class="ld"></span>'+
+        '<div class="lbody"><div class="ln">'+t.name+'</div><div class="lnote">'+t.note+'</div></div>'+
+        '<span class="lt">'+t.t+'</span></div>').join('')+
+    '</div>').join('');
+
+  // ── 状态机 ──
+  const hud = document.getElementById('hud');
+  const wrap = document.getElementById('wrap');
+  const l0 = document.getElementById('l0');
+  const caption = document.getElementById('caption');
+  const CAPS = {
+    0:'L0 · 菜单栏字形 —— 最小存在,⚠N 暖色(已实现)',
+    1:'L1 · 注意力光谱条 —— 余光一眼看全部任务配比',
+    2:'L2 · hover 抬眼 —— 只露此刻在飞的活',
+    3:'L3 · ⌥Space —— 完整脑图总览浮出',
+  };
+  let level = 1, hovering = false;
+
+  function effLevel(){ // hover 在 L1 时预览 L2
+    if(level===1 && hovering) return 2;
+    return level;
+  }
+  function render(){
+    const e = effLevel();
+    if(e===0){ wrap.style.opacity=0; }
+    else { wrap.style.opacity=1; hud.dataset.level = e; }
+    // L0 字形常驻(基线),被 L1+ 接管时淡一点
+    l0.style.opacity = (e===0) ? 1 : .55;
+    caption.textContent = CAPS[level];
+    caption.classList.add('show');
+    clearTimeout(render._t); render._t=setTimeout(()=>caption.classList.remove('show'),2200);
+  }
+  function setLevel(lv){ level=lv; sync('levelCtl','lv',lv); render(); }
+
+  // hover 预览
+  hud.addEventListener('mouseenter',()=>{ hovering=true; render(); });
+  hud.addEventListener('mouseleave',()=>{ hovering=false; render(); });
+
+  // 控制台
+  function sync(id, attr, val){ document.querySelectorAll('#'+id+' button').forEach(b=>
+    b.classList.toggle('on', b.dataset[attr]==String(val))); }
+  document.querySelectorAll('#levelCtl button').forEach(b=>
+    b.onclick=()=>setLevel(+b.dataset.lv));
+  document.querySelectorAll('#posCtl button').forEach(b=>b.onclick=()=>{
+    wrap.className='hud-wrap '+(b.dataset.pos==='center'?'':b.dataset.pos);
+    hud.classList.toggle('side-right', b.dataset.pos==='sides');
+    sync('posCtl','pos',b.dataset.pos);
+  });
+  document.querySelectorAll('#glassCtl button').forEach(b=>b.onclick=()=>{
+    hud.classList.toggle('glass', b.dataset.glass==='glass');
+    sync('glassCtl','glass',b.dataset.glass);
+  });
+
+  // ⌥Space → L3 (toggle)
+  window.addEventListener('keydown',e=>{
+    if(e.altKey && e.code==='Space'){ e.preventDefault(); setLevel(level===3?1:3); }
+  });
+
+  // 一点「活着」的演示:每隔几秒让一个在跑任务的段闪一下(状态变化脉冲)
+  setInterval(()=>{
+    const segs=[...document.querySelectorAll('.seg.running')];
+    if(!segs.length)return; const s=segs[Math.floor(Math.random()*segs.length)];
+    s.animate([{opacity:.7,transform:'scaleX(1)'},{opacity:1,transform:'scaleX(1.25)'},{opacity:.9,transform:'scaleX(1)'}],{duration:900,easing:'cubic-bezier(.22,.61,.36,1)'});
+  }, 2600);
+
+  render();
+</script>
+</body>
+</html>
