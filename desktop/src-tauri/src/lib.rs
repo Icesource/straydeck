@@ -21,6 +21,9 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 /// Tauri-managed wrapper so the exit handler can reach the host and stop serve.
 struct HostState(Mutex<host::Host>);
 
+/// The loopback base URL of the managed serve, for commands that talk to it.
+struct BaseUrl(String);
+
 /// Popover dimensions (logical px).
 const POPOVER_W: f64 = 320.0;
 const POPOVER_H: f64 = 420.0;
@@ -76,6 +79,7 @@ pub fn run() {
                 );
             }
             app.manage(HostState(Mutex::new(host)));
+            app.manage(BaseUrl(base_url.clone()));
 
             // 2. Main window = the existing cockpit, over loopback HTTP.
             //    Built at runtime so the (possibly dynamic) serve port is honored.
@@ -190,25 +194,64 @@ fn focus_card(app: tauri::AppHandle, sid: String) {
     }
 }
 
-/// Popover card → "开终端": reveal the dashboard and open that card's webterminal
-/// via cockpit's `#term=<sid>` deep-link (same path as the card's 终端 ▸ button).
+/// Popover card → "开终端": open JUST that card's webterminal as a floating window
+/// centered on screen — the main dashboard stays closed. Asks serve to spawn the
+/// ttyd for the session, then loads its proxied `/term/<sid>/` page directly (the
+/// stray-customized ttyd, with the copy gestures). Reuses an already-open terminal
+/// window for the same session.
 #[tauri::command]
-fn open_terminal(app: tauri::AppHandle, sid: String) {
-    tray::show_main(&app);
-    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
-        let safe: String = sid
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        let js = format!(
-            "location.hash = 'term={safe}'; \
-             window.dispatchEvent(new HashChangeEvent('hashchange'));"
-        );
-        let _ = w.eval(&js);
-    }
+fn open_terminal(app: tauri::AppHandle, base: tauri::State<'_, BaseUrl>, sid: String, title: Option<String>) {
+    // dismiss the popover right away
     if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
         let _ = p.hide();
     }
+    let safe: String = sid
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if safe.is_empty() {
+        return;
+    }
+    let label = format!("term-{safe}");
+    // already open → just reveal it (no re-resume)
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+
+    // POST /api/terminal can take a few seconds (claude resume + tmux), so do it
+    // off the main thread; build the window back on the main thread when it returns.
+    let app2 = app.clone();
+    let api = format!("{}/api/terminal", base.0);
+    let full_base = base.0.clone();
+    let ttl = title.unwrap_or_else(|| "终端".to_string());
+    std::thread::spawn(move || {
+        let url = ureq::post(&api)
+            .send_json(serde_json::json!({ "sid": safe }))
+            .ok()
+            .and_then(|r| r.into_json::<serde_json::Value>().ok())
+            .and_then(|j| j.get("url").and_then(|u| u.as_str().map(str::to_string)));
+        let Some(path) = url else {
+            eprintln!("[shell] open_terminal: no terminal url for {safe}");
+            return;
+        };
+        let full = format!("{}{}", full_base, path);
+        let app3 = app2.clone();
+        let _ = app2.run_on_main_thread(move || {
+            let _ = WebviewWindowBuilder::new(
+                &app3,
+                &label,
+                WebviewUrl::External(full.parse().expect("valid term url")),
+            )
+            .title(format!("终端 · {}", ttl))
+            .inner_size(960.0, 620.0)
+            .min_inner_size(480.0, 300.0)
+            .center()
+            .build();
+        });
+    });
 }
 
 /// Popover footer → just reveal the dashboard (no specific card).

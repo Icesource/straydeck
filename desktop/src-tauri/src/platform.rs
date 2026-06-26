@@ -91,8 +91,9 @@ pub fn install_outside_click_dismiss(app: tauri::AppHandle) {
     // NSEventMaskLeftMouseDown (1<<1) | NSEventMaskRightMouseDown (1<<3)
     const MASK: u64 = (1 << 1) | (1 << 3);
 
+    let app_g = app.clone();
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
-        if let Some(w) = app.get_webview_window(crate::tray::POPOVER_LABEL) {
+        if let Some(w) = app_g.get_webview_window(crate::tray::POPOVER_LABEL) {
             if w.is_visible().unwrap_or(false) {
                 let _ = w.hide();
             }
@@ -110,6 +111,38 @@ pub fn install_outside_click_dismiss(app: tauri::AppHandle) {
     }
     // keep the block alive regardless of AppKit's own retain.
     std::mem::forget(handler);
+
+    // LOCAL monitor: the global one only fires for OTHER apps. Clicking one of our
+    // OWN windows (e.g. the main dashboard) must also dismiss the popover — but a
+    // non-activating panel never steals focus, so we can't rely on focus events.
+    // Catch the mouse-down here; if it's not on the popover window itself, hide it.
+    let app2 = app.clone();
+    let local = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
+        if let Some(p) = app2.get_webview_window(crate::tray::POPOVER_LABEL) {
+            if p.is_visible().unwrap_or(false) {
+                let on_popover = match p.ns_window() {
+                    Ok(ptr) if !ptr.is_null() => unsafe {
+                        let ev_win: *mut Object = msg_send![event, window];
+                        ev_win == ptr as *mut Object
+                    },
+                    _ => false,
+                };
+                if !on_popover {
+                    let _ = p.hide();
+                }
+            }
+        }
+        event // pass the event through untouched
+    });
+    let local = local.copy();
+    unsafe {
+        let _m: *mut Object = msg_send![
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: MASK
+            handler: &*local
+        ];
+    }
+    std::mem::forget(local);
 }
 
 #[cfg(not(target_os = "macos"))]

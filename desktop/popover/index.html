@@ -135,7 +135,8 @@
       r.addEventListener('click', () => invoke('focus_card', {sid: r.dataset.sid})));
     elList.querySelectorAll('.row .term').forEach(b =>
       b.addEventListener('click', e => { e.stopPropagation();
-        invoke('open_terminal', {sid: b.closest('.row').dataset.sid}); }));
+        const row=b.closest('.row');
+        invoke('open_terminal', {sid: row.dataset.sid, title: row.querySelector('.name').textContent}); }));
   }
 
   document.getElementById('openBtn').addEventListener('click', () => invoke('open_dashboard'));
