@@ -43,6 +43,12 @@
   .seg{width:13px;height:5px;border-radius:3px}
   .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
   .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
+  /* 状态实时跳变:某卡刚变「等你」→ 它的段闪一下 + 岛轻 bump(余光实时的体感) */
+  .seg.justneeds{animation:justneeds 1s var(--ease)}
+  @keyframes justneeds{0%{transform:scaleY(1)}22%{transform:scaleY(2.6) scaleX(1.25);filter:brightness(1.7)}100%{transform:scaleY(1);filter:none}}
+  .island.bump{animation:bump .55s var(--spring)}
+  @keyframes bump{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.06)}
+    45%{box-shadow:0 14px 44px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.06),0 0 0 2px rgba(255,168,64,.55)}}
   .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
     font-variant-numeric:tabular-nums;padding-left:5px;border-left:1px solid rgba(255,255,255,.08)}
   .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
@@ -170,15 +176,22 @@
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
   function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
 
+  let _prevBands = {};
   function render(){
     const c = counts();
     const island = document.getElementById('island');
     island.classList.toggle('warm', c.needs>0);
+    // 检测「刚变等你」的卡(余光实时跳变 → 段闪 + 岛 bump)
+    const newlyNeeds = new Set();
+    for(const it of CARDS.top){ const id=sid0(it);
+      if(_prevBands[id] && _prevBands[id]!=='needs' && it._band==='needs') newlyNeeds.add(id);
+      _prevBands[id]=it._band; }
     // L1 光谱(顶层卡按工作区分组)
     document.getElementById('spectrum').innerHTML = CARDS.ws.map(w =>
       '<div class="ws-grp" title="'+esc(w.name)+'">'+
-      w.tasks.map(t=>'<span class="seg '+t._band+'" title="'+esc(t.name)+'"></span>').join('')+'</div>').join('')
+      w.tasks.map(t=>'<span class="seg '+t._band+(newlyNeeds.has(sid0(t))?' justneeds':'')+'" title="'+esc(t.name)+'"></span>').join('')+'</div>').join('')
       || '<span style="color:var(--ink-faint);font-size:12px">无活动卡</span>';
+    if(newlyNeeds.size){ island.classList.remove('bump'); void island.offsetWidth; island.classList.add('bump'); }
     document.getElementById('head').innerHTML =
       (c.needs>0?'<span class="warn">⚠'+c.needs+'</span>':'') +
       (c.running>0?'<span class="runc">◐'+c.running+'</span>':'') +
