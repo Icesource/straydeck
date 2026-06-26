@@ -96,6 +96,25 @@ pub fn apply_state(app: &AppHandle, state: &BandState) {
     let _ = tray.set_tooltip(Some(&tip));
 }
 
+/// Toggle the popover anchored at the current mouse position. Used by the dev
+/// global hotkey (and a natural fit for a future quick-switch hotkey): triggering
+/// by keyboard sidesteps simulating a status-item click on scaled/multi-display
+/// setups, and the popover lands on the ACTIVE Space (so it's visible + capturable).
+pub fn toggle_popover_at_cursor(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(POPOVER_LABEL) else {
+        return;
+    };
+    if win.is_visible().unwrap_or(false) {
+        let _ = win.hide();
+        return;
+    }
+    if let Ok(pos) = app.cursor_position() {
+        let _ = win.set_position(PhysicalPosition { x: pos.x, y: pos.y });
+    }
+    let _ = win.show();
+    crate::platform::show_over_fullscreen(&win);
+}
+
 /// Reveal + focus the main dashboard window.
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN_LABEL) {

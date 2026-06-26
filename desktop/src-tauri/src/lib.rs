@@ -25,14 +25,44 @@ struct HostState(Mutex<host::Host>);
 const POPOVER_W: f64 = 320.0;
 const POPOVER_H: f64 = 420.0;
 
+/// Dev global hotkey (Ctrl+Alt+Shift+P) that toggles the popover. Gated by env so
+/// it's dev-only — lets the popover be driven by keyboard (osascript), which both
+/// dodges the unreliable status-item click on scaled/multi-display rigs and avoids
+/// a custom synthetic-click binary that corporate EDR flags.
+const DEV_HOTKEY: &str = "Control+Alt+Shift+KeyP";
+
 pub fn run() {
-    tauri::Builder::default()
+    let dev_hotkey = std::env::var("STRAY_DESKTOP_DEV_HOTKEY").is_ok();
+
+    let mut builder = tauri::Builder::default();
+    if dev_hotkey {
+        use tauri_plugin_global_shortcut::ShortcutState;
+        builder = builder.plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        tray::toggle_popover_at_cursor(app);
+                    }
+                })
+                .build(),
+        );
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
             feed::get_bands,
             focus_card,
             open_dashboard
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if dev_hotkey {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                if let Err(e) = app.global_shortcut().register(DEV_HOTKEY) {
+                    eprintln!("[shell] dev hotkey register failed: {e}");
+                } else {
+                    eprintln!("[shell] dev hotkey active: {DEV_HOTKEY}");
+                }
+            }
             let handle = app.handle().clone();
 
             // 1. Start the managed serve and wait until it answers /ping.

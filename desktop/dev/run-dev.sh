@@ -78,6 +78,8 @@ export STRAY_TMUX_SOCKET="st-desktop-dev-$$"
 export STRAY_NO_BG=1
 export STRAY_SERVE_PY="$SERVE_PY"
 export STRAY_PYTHON="${STRAY_PYTHON:-python3}"
+# dev-only global hotkey (Ctrl+Alt+Shift+P) to toggle the popover by keyboard.
+export STRAY_DESKTOP_DEV_HOTKEY=1
 
 cd "$DESKTOP_DIR"
 npx tauri dev "$@" &
