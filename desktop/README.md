@@ -57,22 +57,40 @@ STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
 生产看板的 tab：⌘Q 只关壳、**绝不停**你 launchd 的生产 serve。它会显示你真实的卡，
 所以**别在里面点会真改东西的操作**（挂起/归档/删除/合并）。
 
-## 测试
+## 测试（三层模型）
+
+桌面壳大部分是 web，所以测试分三层、各归各位:
 
 ```bash
-# Rust：纯聚合单测 + 宿主生命周期(真起 serve→健康→kill 无泄漏)集成测试
+# ① UI 行为(沙箱·不抢鼠标·可进 CI):popover 当纯 web 在 headless Chromium 里跑,
+#    mock window.__TAURI__(invoke/listen)→ 测渲染/点卡→focus_card/页脚/空态/实时
+#    事件/转义。这就是浏览器那套 Playwright 闭环搬到桌面端。
+cd desktop && npm install && npm run test:popover
+
+# ② Rust 纯逻辑 + 宿主生命周期(真起 serve→健康→kill 无泄漏)
 cd desktop/src-tauri && cargo test
-# Python：桌面壳消费的 serve 端点「数据契约」e2e（隔离 serve）
+
+# ③ serve 端点「数据契约」e2e(隔离 serve,断言 bands.rs 依赖的形状/语义)
 python3 desktop/tests/test_desktop_feed.py
 ```
 
-## headless 截图的可行性与限制（如实）
+**为什么 popover 能纯沙箱测**:它只通过 `window.__TAURI__.core.invoke` +
+`event.listen` 跟原生层说话;mock 掉这俩,整个渲染+交互就能在浏览器里闭环,
+无需真屏、不碰鼠标(见 `tests/popover/popover.spec.js`)。
 
-- ✅ **cockpit 网页**：playwright 对隔离 serve 全自动截图（已覆盖看板 + `#focus`
-  深链）。
-- ⚠️ **原生件**（菜单栏 `⚠N` 图标、popover、Tauri 主窗）：本仓的自动化 agent 进程
-  **没有 Screen Recording 权限**，`screencapture` 取不到实时画面；菜单栏 popover 又
-  是点击触发的瞬态层、无法纯程序化截。**这部分留给你本机肉眼验收**（下面清单）。
+## 原生壳的验证（少数逃不掉真屏的部分）
+
+托盘图标像素、NSPanel 浮全屏、OS 级失焦关闭这些是 macOS 专有 OS 行为,
+WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
+
+- **自动**(本机已授 Ghostty 屏幕录制 + 辅助功能时):用 `osascript` 发 dev 全局热键
+  `Ctrl+Alt+Shift+P` 弹/收 popover + `screencapture` 截图判读——**不抢鼠标**。需要
+  真点击(如「点外面→关闭」复核)时用 `dev/tools/devclick`(CGEvent 合成点击,会
+  短暂占用鼠标;ad-hoc 签名,EDR 若拦按 cdhash 加白)。
+- **手动**:`./dev/run-dev.sh` 后照下面清单肉眼过一遍。
+
+> 多 Space/缩放双屏会让 `screencapture` 只截当前 Space、坐标错位;真要全自动核对
+> 原生件,最省事是临时单屏跑(见下文清单注)。
   注：壳本身能起、能渲染已被功能性验证（serve 日志里 `GET /` 200 + feed 三个端点
   200）。
 

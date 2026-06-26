@@ -7,3 +7,11 @@
 
 # logs
 *.log
+
+# dev test tool binary (source devclick.swift IS tracked)
+/dev/tools/devclick
+
+# playwright test artifacts
+/tests/popover/__screens__/
+/test-results/
+/playwright-report/
