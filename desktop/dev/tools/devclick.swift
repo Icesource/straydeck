@@ -11,14 +11,17 @@
 // production and makes NO attempt to hide from or defeat any security software.
 // If corporate EDR flags it, allowlist it by its code signature (cdhash).
 //
-//   devclick pos                 -> print current cursor "x,y"
-//   devclick move  <x> <y>       -> warp cursor (no click) — for calibration
-//   devclick click <x> <y>       -> left click at global point (x,y)
+//   devclick pos                       -> print current cursor "x,y"
+//   devclick move  <x> <y>             -> warp cursor (no click) — for calibration
+//   devclick click <x> <y>             -> left click at global point (x,y)
+//   devclick shiftdrag <x1> <y1> <x2> <y2>
+//                                      -> Shift+drag select (the stray terminal's
+//                                         copy gesture: bypasses tmux mouse mode)
 import CoreGraphics
 import Foundation
 
 func die() -> Never {
-    FileHandle.standardError.write("usage: devclick pos|move|click [x y]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: devclick pos|move|click|shiftdrag [coords]\n".data(using: .utf8)!)
     exit(2)
 }
 let a = CommandLine.arguments
@@ -39,6 +42,24 @@ case "click":
     CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
     usleep(60_000)
     CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+case "shiftdrag":
+    guard a.count >= 6, let x1 = Double(a[2]), let y1 = Double(a[3]),
+          let x2 = Double(a[4]), let y2 = Double(a[5]) else { die() }
+    let p1 = CGPoint(x: x1, y: y1), p2 = CGPoint(x: x2, y: y2)
+    func ev(_ t: CGEventType, _ p: CGPoint) -> CGEvent? {
+        let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
+        e?.flags = .maskShift
+        return e
+    }
+    CGWarpMouseCursorPosition(p1); usleep(40_000)
+    ev(.leftMouseDown, p1)?.post(tap: .cghidEventTap); usleep(30_000)
+    // a few intermediate drag points so the selection registers
+    for i in 1...6 {
+        let f = Double(i) / 6.0
+        let pi = CGPoint(x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f)
+        ev(.leftMouseDragged, pi)?.post(tap: .cghidEventTap); usleep(15_000)
+    }
+    ev(.leftMouseUp, p2)?.post(tap: .cghidEventTap)
 default:
     die()
 }
