@@ -107,6 +107,8 @@ pub fn run() {
             platform::make_panel(&island); // 非激活面板 + 浮全屏集合行为
             center_island_top(&island, ISLAND_W0);
             platform::show_over_fullscreen(&island);
+            // 点岛外任意处 → 岛收回 L1(岛是后台面板,无 focus/blur,靠全局监听)。
+            platform::install_island_collapse(handle.clone());
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle)?;

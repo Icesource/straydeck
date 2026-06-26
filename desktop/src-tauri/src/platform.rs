@@ -73,6 +73,36 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
     }
 }
 
+/// Collapse the always-on island back to L1 when the user clicks ANYWHERE outside
+/// it (in any other app / the desktop). The island is a background non-activating
+/// panel so it never gets focus/blur events; a persistent global mouse-down
+/// monitor is the reliable signal. Emits `island-collapse` to the island window.
+#[cfg(target_os = "macos")]
+pub fn install_island_collapse(app: tauri::AppHandle) {
+    use block::ConcreteBlock;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use tauri::Emitter;
+
+    // NSEventMaskLeftMouseDown (1<<1) | NSEventMaskRightMouseDown (1<<3)
+    const MASK: u64 = (1 << 1) | (1 << 3);
+    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+        let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+    });
+    let handler = handler.copy();
+    unsafe {
+        let _m: *mut Object = msg_send![
+            class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler); // app-lifetime monitor
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_island_collapse(_app: tauri::AppHandle) {}
+
 #[cfg(not(target_os = "macos"))]
 pub fn make_panel(_win: &tauri::WebviewWindow) {}
 

@@ -34,6 +34,14 @@ case "pos":
 case "move":
     guard a.count >= 4, let x = Double(a[2]), let y = Double(a[3]) else { die() }
     CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+case "hover":
+    // post real mouseMoved events (not just warp) so tracking areas / CSS :hover fire
+    guard a.count >= 4, let x = Double(a[2]), let y = Double(a[3]) else { die() }
+    let p = CGPoint(x: x, y: y)
+    for _ in 0..<4 {
+        CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
 case "click":
     guard a.count >= 4, let x = Double(a[2]), let y = Double(a[3]) else { die() }
     let p = CGPoint(x: x, y: y)
