@@ -5,7 +5,7 @@
 const { defineConfig } = require('@playwright/test');
 
 module.exports = defineConfig({
-  testDir: './tests/popover',
+  testDir: './tests',
   fullyParallel: true,
   reporter: 'list',
   use: {

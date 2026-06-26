@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stray 灵动岛</title>
+<style>
+  /* DD-044 切片2 · 注意力灵动岛(常驻雷达层)。延续 cockpit 暗色暖橙气质。
+     窗体由 Rust 按层级 resize+居中(只覆盖可见内容,避免透明区挡点击)。*/
+  :root{
+    --bg-elev:#1b1b21; --bg-row:#191920;
+    --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
+    --hair:#2a2a32; --hair-soft:#232329;
+    --needs:#ffb454; --needs-edge:#ff9f43; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --spring:cubic-bezier(.34,1.56,.64,1); --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:transparent;font-family:var(--sans);overflow:hidden;
+    -webkit-user-select:none;user-select:none;cursor:default}
+  /* 岛壳:毛玻璃 + 暖橙边脉冲(等你时) */
+  .island{position:fixed;top:0;left:0;right:0;
+    --glass-bg:rgba(20,20,24,.72);--glass-blur:34px;--glass-bd:rgba(255,255,255,.12);
+    background:var(--glass-bg);backdrop-filter:blur(var(--glass-blur)) saturate(1.35);
+    -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.35);
+    border:.5px solid var(--glass-bd);border-radius:0 0 18px 18px;
+    box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06);
+    overflow:hidden;color:var(--ink)}
+  .island.warm{box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06),
+    0 0 0 .5px rgba(255,168,64,.35)}
+
+  .layer{opacity:0;transform:scale(.97);transition:opacity .28s var(--ease),transform .4s var(--spring);
+    position:absolute;inset:0;pointer-events:none}
+  .island[data-level="1"] .L1,.island[data-level="2"] .L2,.island[data-level="3"] .L3{
+    opacity:1;transform:none;pointer-events:auto;position:relative}
+
+  /* L1 · 注意力光谱条 */
+  .L1{display:flex;align-items:center;gap:11px;padding:9px 15px;white-space:nowrap;justify-content:center}
+  .spectrum{display:flex;align-items:center;gap:3px}
+  .ws-grp{display:flex;gap:2px;padding:0 3px}
+  .ws-grp + .ws-grp{border-left:1px solid rgba(255,255,255,.07)}
+  .seg{width:13px;height:5px;border-radius:3px}
+  .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
+  .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
+  .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+    font-variant-numeric:tabular-nums;padding-left:5px;border-left:1px solid rgba(255,255,255,.08)}
+  .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
+  .head .runc{color:var(--run)} .head .quiet{color:var(--ink-faint);font-weight:500}
+  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+
+  /* L2 · 抬眼(单行) */
+  .L2{padding:10px 12px 11px}
+  .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 7px;display:flex;align-items:center;gap:8px}
+  .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
+  .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
+  .chip.n{color:var(--needs)} .chip.r{color:var(--run)}
+  .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer}
+  .row + .row{margin-top:1px}
+  .row:hover{background:rgba(255,255,255,.05)}
+  .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
+  .row.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
+  .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
+  .row .nm{font-size:13px;font-weight:600;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .note{font-size:11.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+  .row.needs .note{color:var(--needs-edge);opacity:.92}
+  .row .sub{font-size:10px;color:var(--ink-faint);background:rgba(255,255,255,.06);border-radius:5px;padding:1px 5px;flex:none}
+  .row .tm{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
+  .row .term{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
+  .row .term:hover{color:var(--run);border-color:var(--run)}
+  .L2 .more{font-size:11px;color:var(--ink-faint);padding:8px 8px 1px;border-top:.5px solid var(--hair-soft);margin-top:5px}
+
+  /* L3 · 完整脑图(单行,最全) */
+  .L3{padding:13px 15px 14px}
+  .L3 .h{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
+  .L3 .h .all{font-size:13px;font-weight:600}
+  .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
+  .L3 .h .sum b{font-variant-numeric:tabular-nums}
+  .wsblk{padding:3px 0}
+  .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
+  .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
+  .leaf{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 18px;border-radius:8px;position:relative;cursor:pointer}
+  .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
+  .leaf:hover{background:rgba(255,255,255,.05)}
+  .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
+  .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
+  .leaf.running .ld{background:var(--run)} .leaf.idle .ld{background:var(--idle)} .leaf.done .ld{background:var(--done)}
+  .leaf .ln{font-size:12.5px;font-weight:600;color:var(--ink);flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .leaf.idle .ln{color:var(--ink-dim);font-weight:500}
+  .leaf .lnote{font-size:11px;color:var(--ink-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .leaf.needs .lnote{color:var(--needs-edge);opacity:.9}
+  .leaf .lsub{font-size:10px;color:var(--ink-faint);background:rgba(255,255,255,.06);border-radius:5px;padding:1px 5px;flex:none}
+  .leaf .lt{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
+  .empty{padding:14px;text-align:center;color:var(--ink-faint);font-size:12px}
+</style>
+</head>
+<body>
+  <div class="island" id="island" data-level="1">
+    <div class="layer L1">
+      <div class="spectrum" id="spectrum"></div>
+      <div class="head" id="head"></div>
+    </div>
+    <div class="layer L2">
+      <div class="ttl">注意力 · 此刻在飞 <span class="chips" id="l2chips"></span></div>
+      <div id="l2list"></div>
+      <div class="more" id="l2more"></div>
+    </div>
+    <div class="layer L3">
+      <div class="h"><span class="all" id="l3all">脑图总览</span><span class="sum" id="l3sum"></span></div>
+      <div id="mind"></div>
+    </div>
+  </div>
+
+<script>
+  // ───────── Tauri / 沙箱 桥 ─────────
+  const TAURI = window.__TAURI__;
+  const invoke = (cmd, args) => TAURI ? TAURI.core.invoke(cmd, args) : Promise.resolve(window.__MOCK_INVOKE && window.__MOCK_INVOKE(cmd, args));
+  const listen = (ev, cb) => TAURI ? TAURI.event.listen(ev, cb) : (window.__MOCK_LISTEN && window.__MOCK_LISTEN(ev, cb));
+  const ORIGIN = location.origin && location.origin.startsWith('http') ? location.origin : '';
+
+  // ───────── 数据:顶层卡 + 子卡上卷(镜像 cockpit bandFor 的本质) ─────────
+  // band 优先级 needs > running > done > idle
+  function liveBand(status){
+    if(status==='needs_you') return 'needs';
+    if(status==='running') return 'running';
+    if(status==='done_unread'||status==='done') return 'done';
+    return 'idle';
+  }
+  const BAND_RANK = {needs:0,running:1,done:2,idle:3};
+  function mostBand(bands){ return bands.sort((a,b)=>BAND_RANK[a]-BAND_RANK[b])[0]||'idle'; }
+
+  // 把 /api/data + /api/live 算成顶层卡列表
+  function computeCards(data, live){
+    const inits = [];
+    for(const ws of ((data&&data.mindmap&&data.mindmap.workspaces)||[]))
+      for(const it of (ws.initiatives||[])) inits.push({...it, _ws: ws.name});
+    // 每张卡自身 band(取它会话里最响的)
+    const sidBand = sid => liveBand((live[sid]||{}).status);
+    const sidReason = sid => (live[sid]||{}).reason;
+    for(const it of inits){
+      const bands = (it.sessions||[]).map(sidBand);
+      it._band = mostBand(bands.length?bands:['idle']);
+      it._reason = it.reason || it.progress || (it.sessions||[]).map(sidReason).find(Boolean) || '';
+      it._time = it.t || '';
+    }
+    // 链接子卡:parent_session_id 指向某卡的 session
+    const bySid = new Map();
+    for(const it of inits) for(const s of (it.sessions||[])) if(s) bySid.set(s, it);
+    const childIds = new Set();
+    for(const it of inits){ const p = it.parent_session_id;
+      if(p && bySid.has(p) && bySid.get(p)!==it){ const par=bySid.get(p);
+        (par._children=par._children||[]).push(it); childIds.add(it.id); } }
+    // 子卡 needs_you 上卷到平静父卡(only needs,running/done 不上卷)
+    for(const it of inits){ if(it._children && it._children.length){
+      if(it._band==='running'||it._band==='needs'||it._band==='parked') continue;
+      const cn = it._children.find(c=>c._band==='needs');
+      if(cn){ it._band='needs'; if(!it._reason) it._reason=cn._reason||'子卡等你确认'; } } }
+    // 顶层卡(过滤子卡),按工作区分组
+    const top = inits.filter(it=>!childIds.has(it.id));
+    const wsMap = new Map();
+    for(const it of top){ if(!wsMap.has(it._ws)) wsMap.set(it._ws, []); wsMap.get(it._ws).push(it); }
+    return { top, ws: [...wsMap.entries()].map(([name,tasks])=>({name,tasks})) };
+  }
+
+  // ───────── 渲染 ─────────
+  let CARDS = { top:[], ws:[] };
+  function counts(){ const c={needs:0,running:0,idle:0,done:0};
+    for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
+  function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
+  function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
+
+  function render(){
+    const c = counts();
+    const island = document.getElementById('island');
+    island.classList.toggle('warm', c.needs>0);
+    // L1 光谱(顶层卡按工作区分组)
+    document.getElementById('spectrum').innerHTML = CARDS.ws.map(w =>
+      '<div class="ws-grp" title="'+esc(w.name)+'">'+
+      w.tasks.map(t=>'<span class="seg '+t._band+'" title="'+esc(t.name)+'"></span>').join('')+'</div>').join('')
+      || '<span style="color:var(--ink-faint);font-size:12px">无活动卡</span>';
+    document.getElementById('head').innerHTML =
+      (c.needs>0?'<span class="warn">⚠'+c.needs+'</span>':'') +
+      (c.running>0?'<span class="runc">◐'+c.running+'</span>':'') +
+      (c.needs===0&&c.running===0?'<span class="quiet">·</span>':'');
+    // L2 活跃(等你+在跑)单行
+    const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='running')
+      .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
+    document.getElementById('l2chips').innerHTML =
+      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 等你</span>':'')+(c.running>0?'<span class="chip r">◐ '+c.running+' 在跑</span>':'');
+    document.getElementById('l2list').innerHTML = active.length ? active.map(rowHTML).join('')
+      : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
+    const idleN = c.idle, doneN = c.done;
+    document.getElementById('l2more').innerHTML =
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'⌥Space 看完整脑图';
+    // L3 脑图
+    document.getElementById('l3all').textContent = '脑图总览 · 全部 '+CARDS.top.length;
+    document.getElementById('l3sum').innerHTML =
+      '<b style="color:var(--needs)">等你 '+c.needs+'</b><b style="color:var(--run)">在跑 '+c.running+'</b><b style="color:var(--idle)">闲置 '+c.idle+'</b>';
+    document.getElementById('mind').innerHTML = CARDS.ws.length ? CARDS.ws.map(w =>
+      '<div class="wsblk"><div class="wsh"><span class="wb" style="background:'+segColor(mostBand(w.tasks.map(t=>t._band)))+'"></span>'+
+      esc(w.name)+'<span class="cnt">'+w.tasks.length+'</span></div>'+
+      w.tasks.map(leafHTML).join('')+'</div>').join('')
+      : '<div class="empty">无活动卡</div>';
+    bindRows();
+  }
+  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',done:'var(--done)',idle:'var(--idle)'}[b]||'var(--idle)'; }
+  function rowHTML(t){ const sn=nSubNeeds(t);
+    return '<div class="row '+t._band+'" data-sid="'+esc(sid0(t))+'">'+
+      '<span class="dot"></span><span class="nm">'+esc(t.name)+'</span>'+
+      '<span class="note">'+esc(t._reason||'')+'</span>'+
+      (sn?'<span class="sub">⑃'+sn+'</span>':'')+
+      '<span class="tm">'+esc(t._time)+'</span>'+
+      '<button class="term" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>'; }
+  function leafHTML(t){ const sn=nSubNeeds(t);
+    return '<div class="leaf '+t._band+'" data-sid="'+esc(sid0(t))+'"><span class="ld"></span>'+
+      '<span class="ln">'+esc(t.name)+'</span><span class="lnote">'+esc(t._reason||'')+'</span>'+
+      (sn?'<span class="lsub">⑃'+sn+'</span>':'')+'<span class="lt">'+esc(t._time)+'</span></div>'; }
+  function sid0(t){ return (t.sessions||[])[0]||t.origin_session||t.id||''; }
+
+  function bindRows(){
+    document.querySelectorAll('.row,.leaf').forEach(r=>{
+      r.addEventListener('click', e=>{
+        if(e.target.closest('.term')) return;
+        const sid=r.dataset.sid; if(sid) invoke('open_work_surface', {sid, view:'card'});
+      });
+    });
+    document.querySelectorAll('.term').forEach(b=>b.addEventListener('click', e=>{
+      e.stopPropagation(); const sid=b.dataset.term; if(sid) invoke('open_work_surface', {sid, view:'terminal'});
+    }));
+  }
+
+  // ───────── 层级状态机(窗体 resize 交给 Rust) ─────────
+  let level=1, hovering=false, collapseT=null;
+  const SIZES = {1:[null,52],2:[420,'auto'],3:[548,'auto']}; // 宽度提示给 Rust;高度 auto=按内容
+  function effLevel(){ return (level===1 && hovering) ? 2 : level; }
+  function apply(){
+    const e=effLevel();
+    document.getElementById('island').dataset.level=e;
+    // 报告期望尺寸给 Rust(它据此 resize+居中)
+    requestAnimationFrame(()=>{
+      const isl=document.getElementById('island');
+      const w = e===1 ? isl.scrollWidth : (e===2?420:548);
+      const h = isl.scrollHeight;
+      invoke('island_resize', {w: Math.ceil(w), h: Math.ceil(h)});
+    });
+  }
+  function setLevel(lv){ level=lv; apply(); }
+  window.__island = { setLevel, getLevel: () => level }; // 测试钩子(无害)
+
+  document.getElementById('island').addEventListener('mouseenter',()=>{ clearTimeout(collapseT); hovering=true; apply(); });
+  document.getElementById('island').addEventListener('mouseleave',()=>{ collapseT=setTimeout(()=>{ hovering=false; apply(); },250); });
+  // 来自热键的层级事件
+  listen && listen('island-set-level', e=> setLevel(e.payload));
+  listen && listen('island-toggle-l3', ()=> setLevel(level===3?1:3));
+
+  // ───────── 数据加载 ─────────
+  async function load(){
+    try{
+      const [d,l] = await Promise.all([
+        fetch(ORIGIN+'/api/data').then(r=>r.json()),
+        fetch(ORIGIN+'/api/live').then(r=>r.json()),
+      ]);
+      CARDS = computeCards(d, l.live||{});
+      render(); apply();
+    }catch(e){ /* 起始无服务时静默 */ }
+  }
+  function subscribe(){
+    try{
+      const es = new EventSource(ORIGIN+'/api/events');
+      es.onmessage = async ev=>{
+        try{ const live = JSON.parse(ev.data);
+          // SSE 只给 live;data 用最近一次(轻量起见这里重拉 data 较少变)
+          const d = await fetch(ORIGIN+'/api/data').then(r=>r.json());
+          CARDS = computeCards(d, live); render(); apply();
+        }catch(_){}
+      };
+      es.onerror = ()=>{ /* 自动重连 */ };
+    }catch(e){}
+  }
+
+  // 沙箱注入(Playwright)
+  if(window.__ISLAND_MOCK){
+    CARDS = computeCards(window.__ISLAND_MOCK.data, window.__ISLAND_MOCK.live);
+    render(); apply();
+  } else {
+    load(); subscribe(); setInterval(load, 8000); // 兜底轮询
+  }
+</script>
+</body>
+</html>
