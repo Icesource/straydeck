@@ -1,8 +1,32 @@
-# claude-stray 桌面壳（DD-044 · 切片 1）
+# claude-stray 桌面壳（DD-044）
 
-Mac 桌面端：一个薄 **Tauri 2** 壳，把现有 `serve.py` 当托管子进程拉起、用系统
-WKWebView 载现有 cockpit，并挂一个**菜单栏注意力件**（自适应 `⚠N`/`◐M` 图标 +
-popover 快切）。设计见 `../docs/design/DD-044-desktop-shell.md`。
+Mac 桌面端：薄 **Tauri 2** 壳，把现有 `serve.py` 当托管子进程拉起，桌面端以
+**注意力**为核心的三层模型(切片2,见 `../docs/design/DD-044-desktop-interaction.md`)。
+
+## 切片2 · 注意力优先三层模型(当前形态)
+
+| 层 | 是什么 | 怎么用 |
+|---|---|---|
+| **① 灵动岛** | 常驻顶部、透明、浮全屏的注意力雷达 | L1 光谱条(余光实时)；**点岛→L2** 抬眼活跃卡；**⌃⌥Space→L3** 完整脑图；点岛外收回 |
+| **② 工作面** | 点卡召唤的单实例工作窗(cockpit 聚焦单卡) | 点卡名→卡面 / 点终端图标→终端；**⌃⌥T** 召唤置顶等你卡 |
+| **③ 大看板** | 全局管理(归档/历史/拖拽) | 右键托盘菜单 → 打开 |
+| L0 | 菜单栏 `⚠N`/`◐M` 字形 | 最小常驻；左键托盘→切 L3 |
+
+岛以**顶层卡**为单位,子卡 `needs_you` 上卷(⑃N 徽章),子卡舰队在工作面里。
+
+### 跑(隔离 mock)
+```bash
+cd desktop && ./dev/run-dev.sh     # 岛出现在屏幕顶部中央(mock 5 卡)
+```
+### 对真实 9876 只读跑(看你真实任务)
+```bash
+cd desktop
+STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
+```
+`MANAGE_SERVE=0` → 壳不托管/不重启 serve,等同浏览器只读连你生产看板;⌘Q 只关壳。
+
+---
+以下为切片1(壳/宿主/菜单栏)文档,仍有效。设计另见 `../docs/design/DD-044-desktop-shell.md`。
 
 ## 架构（清晰分层，互不搅）
 

@@ -96,6 +96,21 @@
 
 ---
 
+## 五·补 实现记录(2026-06-27 通宵)
+
+**已实现并真机验证(隔离 mock)**:
+- 灵动岛常驻顶部、透明非激活 NSPanel、浮全屏、SSE 实时(`island/index.html` + `lib.rs`/`platform.rs`);顶层卡 + 子卡上卷(⑃N 徽章);状态跳变脉冲。
+- 工作面召唤(`open_work_surface`,主窗 cockpit 聚焦单卡 #focus/#term)、单实例、主窗启动即隐。
+- 三层热键:`⌃⌥Space`→L3、`⌃⌥T`→置顶卡工作面;左键托盘→L3、右键托盘→大看板。
+- 测试:Playwright 沙箱 5 用例(上卷/计数/光谱/点卡召唤)+ cockpit 沙箱 + cargo。
+
+**关键实现决策修正(真机暴露)**:
+- **L2 由 hover 改为点击**:岛是后台非激活面板,app 永不激活 → WKWebView 的 hover 追踪区在 app 非激活时不触发,真实场景 hover 根本不会触发。改为「点岛身体→L1↔L2、点岛外→收回 L1(全局鼠标监听)」。点击在非激活面板上可用,已验证。
+
+**今晚 deferred(明早可议)**:
+- **P0 spike 键盘浮全屏 + P4 裸终端**:工作面终端(cockpit #term,主窗内)已可用,覆盖终端需求;「裸终端·半透·浮全屏·可打字」是 stretch,需先验「非激活面板 webview 能否在全屏 Space 上收键盘」(非激活面板能成 key 收键盘,理论可行,未实测)。不阻塞核心交付。
+- full `bandFor` 奇偶(parked/stale/7天)→ 后续把 bandFor 抽成共享 JS,岛/cockpit 同源。
+
 ## 六、铁律(通宵恪守)
 
 - **绝不碰生产 9876 / 真实 cache / 真实会话 / launchd**;开发测试全用隔离 mock(随机端口+临时 cache+隔离 tmux socket+NO_BG;假 claude 用于终端冒烟)。
