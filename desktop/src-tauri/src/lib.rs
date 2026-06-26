@@ -52,6 +52,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             feed::get_bands,
             focus_card,
+            open_terminal,
             open_dashboard
         ])
         .setup(move |app| {
@@ -78,10 +79,16 @@ pub fn run() {
 
             // 2. Main window = the existing cockpit, over loopback HTTP.
             //    Built at runtime so the (possibly dynamic) serve port is honored.
+            //    DEV: STRAY_DESKTOP_DEV_TERM=<sid> deep-links straight into that
+            //    card's webterminal on load (used to smoke-test ttyd in WKWebView).
+            let main_url = match std::env::var("STRAY_DESKTOP_DEV_TERM") {
+                Ok(sid) if !sid.is_empty() => format!("{}/#term={}", base_url, sid),
+                _ => base_url.clone(),
+            };
             let main = WebviewWindowBuilder::new(
                 app,
                 tray::MAIN_LABEL,
-                WebviewUrl::External(base_url.parse().expect("valid serve url")),
+                WebviewUrl::External(main_url.parse().expect("valid serve url")),
             )
             .title("claude-stray")
             .inner_size(1180.0, 800.0)
@@ -174,6 +181,27 @@ fn focus_card(app: tauri::AppHandle, sid: String) {
             .collect();
         let js = format!(
             "location.hash = 'focus={safe}'; \
+             window.dispatchEvent(new HashChangeEvent('hashchange'));"
+        );
+        let _ = w.eval(&js);
+    }
+    if let Some(p) = app.get_webview_window(tray::POPOVER_LABEL) {
+        let _ = p.hide();
+    }
+}
+
+/// Popover card → "开终端": reveal the dashboard and open that card's webterminal
+/// via cockpit's `#term=<sid>` deep-link (same path as the card's 终端 ▸ button).
+#[tauri::command]
+fn open_terminal(app: tauri::AppHandle, sid: String) {
+    tray::show_main(&app);
+    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
+        let safe: String = sid
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let js = format!(
+            "location.hash = 'term={safe}'; \
              window.dispatchEvent(new HashChangeEvent('hashchange'));"
         );
         let _ = w.eval(&js);

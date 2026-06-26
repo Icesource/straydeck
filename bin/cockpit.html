@@ -1708,7 +1708,10 @@
     _pendingFocus=null;
   }
   function focusCard(sid){ if(!sid)return; _pendingFocus=sid; applyFocus(); }
-  window.addEventListener('hashchange',()=>{const m=location.hash.match(/focus=([\w-]+)/); if(m)focusCard(m[1]);});
+  // DD-044 桌面壳:popover 的「终端」按钮 → 壳设 location.hash='term=<sid>' → 这里直接
+  // 开那张卡的终端(复用 cockpit 既有 openTerminal,和点卡片「终端 ▸」同一条路)。
+  function termFromHash(){const m=location.hash.match(/term=([\w-]+)/); if(m&&typeof openTerminal==='function')openTerminal(null,m[1]);}
+  window.addEventListener('hashchange',()=>{const m=location.hash.match(/focus=([\w-]+)/); if(m)focusCard(m[1]); termFromHash();});
   (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
     board.querySelectorAll('.band-head.clickable').forEach(h=>h.addEventListener('click',()=>h.closest('.band').classList.toggle('collapsed')));
@@ -2662,6 +2665,8 @@
     }
   });
   if(location.hash.indexOf('hist=')>=0){ const s=decodeURIComponent(location.hash.split('hist=')[1]); setTimeout(()=>viewHistory({stopPropagation(){}}, s), 900); }
+  // DD-044 桌面壳:冷加载就带 #term=<sid>(壳深链/dev 直开)→ 进来即开那张卡终端
+  if(location.hash.indexOf('term=')>=0){ const m=location.hash.match(/term=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900); }
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
   // 走动的像素猫 + 轮播 AI tips。数据来自 /api/derived 的 tips 字段(serve.py

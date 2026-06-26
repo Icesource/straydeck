@@ -74,6 +74,15 @@ test('clicking a card invokes focus_card with that card sid', async ({ page }) =
   expect(calls).toContainEqual({ cmd: 'focus_card', args: { sid: 'sid-cr' } });
 });
 
+test('card terminal button invokes open_terminal, not focus_card', async ({ page }) => {
+  await mount(page, BANDS);
+  await page.locator('.row', { hasText: 'DD-031 子卡合并闭环' }).locator('.term').click();
+  const calls = await page.evaluate(() => window.__mockCalls);
+  expect(calls).toContainEqual({ cmd: 'open_terminal', args: { sid: 'sid-merge' } });
+  // stopPropagation: clicking the terminal button must NOT also jump into the card
+  expect(calls.some((c) => c.cmd === 'focus_card')).toBeFalsy();
+});
+
 test('footer button invokes open_dashboard', async ({ page }) => {
   await mount(page, BANDS);
   await page.locator('#openBtn').click();
