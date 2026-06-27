@@ -322,8 +322,11 @@
   });
 
   // ───────── 数据加载(data 周期拉,live 走 SSE 实时,缓存 data 避免每条 SSE 重拉)──
-  let _lastData = null, _lastLive = {};
+  // /api/data 在真 9876 上 2.3MB、慢(几秒~十几秒);不并发拉(否则自相竞争更慢),
+  // 结构变化少,30s 一拉就够,实时性靠 SSE。
+  let _lastData = null, _lastLive = {}, _loading = false;
   async function load(){
+    if(_loading) return; _loading = true;
     try{
       const [d,l] = await Promise.all([
         fetch(ORIGIN+'/api/data').then(r=>r.json()),
@@ -332,6 +335,7 @@
       _lastData = d; _lastLive = l.live||{};
       CARDS = computeCards(_lastData, _lastLive); render(); apply();
     }catch(e){ /* 起始无服务时静默 */ }
+    finally{ _loading = false; }
   }
   function subscribe(){
     try{
@@ -350,9 +354,11 @@
     CARDS = computeCards(window.__ISLAND_MOCK.data, window.__ISLAND_MOCK.live);
     render(); apply();
   } else {
+    // 首屏给个加载态,别让用户看到空岛以为坏了(/api/data 慢)。
+    document.getElementById('spectrum').innerHTML='<span style="color:var(--ink-faint);font-size:11px">加载中…</span>';
     (async()=>{
       if(TAURI){ try{ ORIGIN = await invoke('get_base_url') || ORIGIN; }catch(_){}}
-      load(); subscribe(); setInterval(load, 8000); // 兜底轮询
+      load(); subscribe(); setInterval(load, 30000); // 结构变化兜底轮询(实时性靠 SSE)
     })();
   }
 </script>
