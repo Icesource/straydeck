@@ -103,6 +103,123 @@ pub fn install_island_collapse(app: tauri::AppHandle) {
 #[cfg(not(target_os = "macos"))]
 pub fn install_island_collapse(_app: tauri::AppHandle) {}
 
+/// Hover-to-expand for the island: a global mouseMoved monitor (fires regardless
+/// of which app is active — a background non-activating panel's own webview can't
+/// track hover) detects the cursor entering/leaving the island's window rect and
+/// emits `island-hover` (true/false). The island expands L1→L2 on enter, collapses
+/// on leave — the silky prototype behaviour, restored via global tracking.
+#[cfg(target_os = "macos")]
+pub fn install_island_hover(app: tauri::AppHandle) {
+    use block::ConcreteBlock;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tauri::{Emitter, Manager};
+
+    const MASK: u64 = 1 << 5; // NSEventMaskMouseMoved
+    let prev = Arc::new(AtomicBool::new(false));
+    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+        let inside = (|| {
+            let cur = app.cursor_position().ok()?;
+            let win = app.get_webview_window(crate::ISLAND_LABEL)?;
+            let p = win.outer_position().ok()?;
+            let s = win.outer_size().ok()?;
+            let (x, y) = (cur.x, cur.y);
+            Some(
+                x >= p.x as f64
+                    && x <= (p.x as f64 + s.width as f64)
+                    && y >= p.y as f64
+                    && y <= (p.y as f64 + s.height as f64),
+            )
+        })()
+        .unwrap_or(false);
+        if prev.swap(inside, Ordering::Relaxed) != inside {
+            let _ = app.emit_to(crate::ISLAND_LABEL, "island-hover", inside);
+        }
+    });
+    let handler = handler.copy();
+    unsafe {
+        let _m: *mut Object = msg_send![
+            class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_island_hover(_app: tauri::AppHandle) {}
+
+// Cocoa geometry (points, bottom-left origin) for animated frame setting.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSPoint {
+    x: f64,
+    y: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSSize {
+    width: f64,
+    height: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSRect {
+    origin: NSPoint,
+    size: NSSize,
+}
+
+/// Smoothly resize+recenter the island to (w,h) logical points, anchored at the
+/// top-center of its screen, using NSWindow's native animated `setFrame:`. This
+/// is what makes the L1↔L2↔L3 morph feel silky instead of a hard snap. Also makes
+/// the panel key while expanded so WKWebView mouse-tracking (row :hover) works —
+/// a background non-activating panel otherwise gets no hover.
+#[cfg(target_os = "macos")]
+pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bool) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    // Compute the centered-top frame from Tauri's monitor (logical points = Cocoa
+    // points), so we only pass an NSRect ARGUMENT to setFrame: (struct return from
+    // objc is unreliable on arm64; struct args are fine). Cocoa y is bottom-left
+    // origin, so the window's bottom = screenHeight - height - top margin.
+    let Ok(Some(mon)) = win.primary_monitor() else { return };
+    let scale = mon.scale_factor();
+    let screen_w = mon.size().width as f64 / scale;
+    let screen_h = mon.size().height as f64 / scale;
+    let x = (screen_w - w) / 2.0;
+    let y = screen_h - h - 1.0;
+    let target = NSRect {
+        origin: NSPoint { x, y },
+        size: NSSize { width: w, height: h },
+    };
+    let ns = ptr as *mut Object;
+    unsafe {
+        // Use the ASYNC animator proxy (not setFrame:animate:YES which blocks the
+        // main thread and freezes the webview). Async lets WKWebView keep painting,
+        // so the CSS content spring plays in sync with the window growing — silky.
+        let animator: *mut Object = msg_send![ns, animator];
+        let _: () = msg_send![animator, setFrame: target display: true];
+        if expanded {
+            // become key (without activating the app) so tracking areas fire → row :hover.
+            let _: () = msg_send![ns, makeKeyWindow];
+        }
+        let _: () = msg_send![ns, orderFrontRegardless];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn island_set_frame(_win: &tauri::WebviewWindow, _w: f64, _h: f64, _expanded: bool) {}
+
 #[cfg(not(target_os = "macos"))]
 pub fn make_panel(_win: &tauri::WebviewWindow) {}
 

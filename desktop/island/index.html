@@ -259,12 +259,20 @@
   function setLevel(lv){ level=lv; apply(); }
   window.__island = { setLevel, getLevel: () => level }; // 测试钩子(无害)
 
-  // 点岛「身体」(非卡行)→ L1↔L2 切换;点卡行 → 召唤工作面(下方 bindRows)。
+  // 鼠标移上岛 → 展开 L2;移开 → 收回 L1(全局 mouseMoved 追踪,经 Rust island-hover)。
+  // L3 是热键钉住的,不受 hover-leave 影响。点岛身体也能切(hover 兜底)。
+  let _collapseT=null;
+  function onHover(inside){
+    clearTimeout(_collapseT);
+    if(inside){ if(level===1) setLevel(2); }
+    else { if(level===2) _collapseT=setTimeout(()=>{ if(level===2) setLevel(1); }, 260); }
+  }
   document.getElementById('island').addEventListener('click', e=>{
     if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')) return;
-    setLevel(level===1?2:1);
+    if(level===1) setLevel(2); // 点击兜底(万一 hover 监听没覆盖)
   });
-  // 热键/外部点击 事件
+  // 热键/外部 事件
+  listen && listen('island-hover', e=> onHover(!!e.payload));
   listen && listen('island-set-level', e=> setLevel(e.payload));
   listen && listen('island-toggle-l3', ()=> setLevel(level===3?1:3));
   listen && listen('island-collapse', ()=> { if(level!==1) setLevel(1); });

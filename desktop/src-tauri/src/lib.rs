@@ -14,7 +14,7 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -109,6 +109,8 @@ pub fn run() {
             platform::show_over_fullscreen(&island);
             // 点岛外任意处 → 岛收回 L1(岛是后台面板,无 focus/blur,靠全局监听)。
             platform::install_island_collapse(handle.clone());
+            // 鼠标移上岛 → 展开 L2(全局 mouseMoved 追踪,后台面板自身 webview 追不到)。
+            platform::install_island_hover(handle.clone());
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle)?;
@@ -158,9 +160,8 @@ fn island_resize(app: tauri::AppHandle, w: f64, h: f64) {
     if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
         let w = w.max(120.0);
         let h = h.max(40.0);
-        let _ = win.set_size(LogicalSize { width: w, height: h });
-        center_island_top(&win, w);
-        platform::show_over_fullscreen(&win); // 保持排到当前 Space 最前
+        // 原生动画 resize+居中(丝滑);展开时成 key 让行 :hover 生效。
+        platform::island_set_frame(&win, w, h, h > 70.0);
     }
 }
 
