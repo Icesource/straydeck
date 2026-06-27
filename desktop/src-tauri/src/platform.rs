@@ -103,6 +103,26 @@ pub fn install_island_collapse(app: tauri::AppHandle) {
     std::mem::forget(handler); // app-lifetime monitor
 }
 
+/// Make a non-activating panel the key window (so its webview receives keyboard —
+/// needed for the work-surface terminal) WITHOUT activating the app (no Space jump).
+#[cfg(target_os = "macos")]
+pub fn make_key(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _: () = msg_send![ns, makeKeyWindow];
+        let _: () = msg_send![ns, orderFrontRegardless];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn make_key(_win: &tauri::WebviewWindow) {}
+
 #[cfg(not(target_os = "macos"))]
 pub fn install_island_collapse(_app: tauri::AppHandle) {}
 

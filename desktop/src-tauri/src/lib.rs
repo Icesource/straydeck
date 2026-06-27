@@ -54,6 +54,7 @@ pub fn run() {
             get_base_url,
             island_resize,
             open_work_surface,
+            close_work_surface,
             open_dashboard,
             feed::get_bands,
         ])
@@ -177,28 +178,90 @@ fn sanitize(sid: &str) -> String {
         .collect()
 }
 
-/// 点岛上的卡 → 召唤工作面:复用主窗 cockpit 聚焦单卡。
-/// view=card → #focus(卡面);view=terminal → #term(终端)。单实例(就是主窗)。
+pub const WS_LABEL: &str = "worksurface";
+
+/// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
+/// `cockpit#surface=<sid>`(surface 模式藏掉大看板,只留终端浮层 → 和 main 一模一样:
+/// 浮动子卡家族[含合并按钮+git徽章]/中央终端/浮动资源+代码位置/底部缩略条)。单实例:
+/// 已开则切卡。card/terminal 都进同一面(卡面信息在 cockpit 内)。
 #[tauri::command]
-fn open_work_surface(app: tauri::AppHandle, sid: String, view: Option<String>) {
-    let Some(w) = app.get_webview_window(tray::MAIN_LABEL) else {
-        return;
-    };
-    let _ = w.show();
-    let _ = w.unminimize();
-    let _ = w.set_focus();
+fn open_work_surface(
+    app: tauri::AppHandle,
+    base: tauri::State<'_, BaseUrl>,
+    sid: String,
+    view: Option<String>,
+) {
+    let _ = view;
     let safe = sanitize(&sid);
     if safe.is_empty() {
         return;
     }
-    let hash = match view.as_deref() {
-        Some("terminal") => format!("term={safe}"),
-        _ => format!("focus={safe}"),
+    // 已存在 → 切卡 + 召回(单实例)
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.eval(&format!(
+            "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+        ));
+        let _ = w.show();
+        platform::show_over_fullscreen(&w);
+        platform::make_key(&w);
+        return;
+    }
+    // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
+    // 从已显示的灵动岛窗拿主显示器尺寸(刚建的隐藏窗 primary_monitor 可能为 None),
+    // builder 里定好 inner_size+position(set_size 对借壳 NSPanel 的窗无效)。
+    let (sw, sh, px, py) = app
+        .get_webview_window(ISLAND_LABEL)
+        .and_then(|w| w.primary_monitor().ok().flatten())
+        .map(|m| {
+            let s = m.scale_factor();
+            (
+                m.size().width as f64 / s,
+                m.size().height as f64 / s,
+                m.position().x as f64 / s,
+                m.position().y as f64 / s,
+            )
+        })
+        .unwrap_or((1440.0, 900.0, 0.0, 0.0));
+    // 大但不铺满(铺满会触发透明/全屏 webview 1x 缩放 bug;留边后正常 2x,且正好给
+    // Q5「轻变暗背景 + 四周露出 IDE」)。
+    let (ww, wh) = (sw - 64.0, sh - 64.0);
+    let url = format!("{}/#surface={}", base.0, safe);
+    let Ok(win) = WebviewWindowBuilder::new(
+        &app,
+        WS_LABEL,
+        WebviewUrl::External(url.parse().expect("valid surface url")),
+    )
+    .title("工作面")
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .skip_taskbar(true)
+    .inner_size(ww, wh)
+    .position(px + 32.0, py + 32.0)
+    .visible(false)
+    .build() else {
+        return;
     };
-    let js = format!(
-        "location.hash='{hash}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
-    );
-    let _ = w.eval(&js);
+    platform::make_panel(&win); // 非激活面板 + 浮全屏
+    let _ = win.show();
+    platform::show_over_fullscreen(&win);
+    platform::make_key(&win); // 成 key → 终端可打字
+    // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)
+    let wfc = win.clone();
+    win.on_window_event(move |e| {
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = wfc.hide();
+        }
+    });
+}
+
+/// surface 模式里点「关闭」→ 隐藏工作面面板(壳命令)。
+#[tauri::command]
+fn close_work_surface(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.hide();
+    }
 }
 
 /// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。

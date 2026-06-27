@@ -2680,7 +2680,13 @@
   // DD-044 桌面壳:冷加载就带 #term=<sid>(壳深链/dev 直开)→ 进来即开那张卡终端
   if(location.hash.indexOf('term=')>=0){ const m=location.hash.match(/term=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900); }
   // DD-044 工作面:#surface=<sid> → 藏大看板,只留终端浮层(壳的工作面浮窗载这个)
-  if(location.hash.indexOf('surface=')>=0){ document.body.classList.add('surface-mode'); const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900); }
+  if(location.hash.indexOf('surface=')>=0){
+    document.body.classList.add('surface-mode');
+    const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
+    // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
+    if(window.__TAURI__){ const _ht=window.hideTerm;
+      window.hideTerm=function(){ try{window.__TAURI__.core.invoke('close_work_surface');}catch(_){ if(_ht)_ht(); } }; }
+  }
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
   // 走动的像素猫 + 轮播 AI tips。数据来自 /api/derived 的 tips 字段(serve.py
