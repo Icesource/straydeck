@@ -407,7 +407,23 @@
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
   body.surface-mode .termmask{background:transparent}
-  body.surface-mode .termbox{box-shadow:0 30px 90px rgba(0,0,0,.7),0 0 0 1px rgba(0,0,0,.4)}
+  /* 三件套统一做成灵动岛那种毛玻璃:精致、和桌面之间有层次、不硬冲。 */
+  body.surface-mode .termbox{
+    background:rgba(23,23,29,.82);
+    backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
+    border:1px solid rgba(255,255,255,.10);border-radius:17px;
+    box-shadow:0 34px 90px rgba(0,0,0,.62),inset 0 .5px 0 rgba(255,255,255,.08)}
+  body.surface-mode .termside,body.surface-mode .termres{
+    background:rgba(21,21,27,.60);
+    backdrop-filter:blur(32px) saturate(1.4);-webkit-backdrop-filter:blur(32px) saturate(1.4);
+    border:1px solid rgba(255,255,255,.09);border-radius:16px;
+    box-shadow:0 24px 64px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.07);padding:12px 11px}
+  /* 毛玻璃面板上的子卡 pill 减轻自身底色,让玻璃是主、pill 是其上的轻质条目。 */
+  body.surface-mode .tside-item{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08);
+    box-shadow:none;backdrop-filter:blur(6px)}
+  body.surface-mode .tside-item:hover{background:rgba(255,255,255,.09);border-color:var(--run)}
+  body.surface-mode .reschip{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08)}
+  body.surface-mode .reschip:hover{background:rgba(255,255,255,.09)}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}

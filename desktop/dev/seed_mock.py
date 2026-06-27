@@ -57,6 +57,17 @@ for sid, name, summ, prog, _st, _r, parent in cards:
     }
     if parent:
         it["parent_session_id"] = parent
+    if sid == "sid-merge":  # 给打开的这张卡塞外部资源 + 代码位置,让右侧悬浮面板有内容
+        it["artifacts"] = [
+            {"type": "cr", "ref_id": "142", "title": "桌面壳切片2 灵动岛+工作面",
+             "status": "open", "last_mentioned_at": iso, "url": "https://example.test/cr/142"},
+            {"type": "mr", "ref_id": "88", "title": "desktop: 工作面浮窗",
+             "status": "open", "last_mentioned_at": iso, "url": "https://example.test/mr/88"},
+            {"type": "issue", "ref_id": "31", "title": "hover 跨行不跟手已修",
+             "status": "closed", "last_mentioned_at": iso, "url": "https://example.test/issue/31"},
+        ]
+        it["code_location"] = {"branch": "worktree-dd044-desktop-s1",
+                               "worktree": ".claude/worktrees/dd044-desktop-s1"}
     inits.append(it)
 
 json.dump({"generated_at": iso,
