@@ -39,6 +39,26 @@ else
   printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
 fi
 
+# Fake `claude` shim + resumable cwd so clicking a card's TERMINAL actually opens
+# (real claude would try to --resume a non-existent mock session and fail). The
+# whole point of the demo is to walk the interaction flow on mock data. DEV ONLY.
+SHIM="$WORK/shim"; mkdir -p "$SHIM" "$PROJECTS/p"
+cat > "$SHIM/claude" <<'CLAUDE'
+#!/bin/bash
+clear
+printf '\033[36m  stray mock 终端\033[0m   (假 claude · 真实端这里是你的真会话)\n\n'
+printf '\033[32mclaude\033[0m \033[33m合并 agent 已跑完:3 个 commit,FF 落地无冲突。\n'
+printf '等你确认 → 我就把它合并到主卡并清理 worktree。\033[0m\n\n确认合并吗?(y/n) '
+exec bash --norc -i
+CLAUDE
+chmod +x "$SHIM/claude"
+export PATH="$SHIM:$PATH"
+if [ "$SEED" -eq 1 ]; then
+  for s in sid-merge sid-cr sid-serve sid-cache sid-i18n; do
+    printf '{"cwd":"%s"}\n' "$CACHE" > "$PROJECTS/p/$s.jsonl"
+  done
+fi
+
 # Teardown: kill the WHOLE descendant tree (npx → node → cargo → the binary →
 # serve.py) so the managed serve never orphans when you Ctrl-C dev. We walk the
 # tree by parent-pid (recursive) rather than by process group — npm/cargo
