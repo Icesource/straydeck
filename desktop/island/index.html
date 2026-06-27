@@ -43,6 +43,7 @@
   .seg{width:13px;height:5px;border-radius:3px}
   .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
   .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
+  .seg.parked{background:#8a7bc8} .seg.review{background:#8fc9a0;box-shadow:0 0 6px rgba(143,201,160,.5)}
   /* 状态实时跳变:某卡刚变「等你」→ 它的段闪一下 + 岛轻 bump(余光实时的体感) */
   .seg.justneeds{animation:justneeds 1s var(--ease)}
   @keyframes justneeds{0%{transform:scaleY(1)}22%{transform:scaleY(2.6) scaleX(1.25);filter:brightness(1.7)}100%{transform:scaleY(1);filter:none}}
@@ -132,29 +133,51 @@
   let ORIGIN = location.origin && location.origin.startsWith('http') ? location.origin : '';
 
   // ───────── 数据:顶层卡 + 子卡上卷(镜像 cockpit bandFor 的本质) ─────────
-  // band 优先级 needs > running > done > idle
-  function liveBand(status){
-    if(status==='needs_you') return 'needs';
-    if(status==='running') return 'running';
-    if(status==='done_unread'||status==='done') return 'done';
-    return 'idle';
+  const BAND_RANK = {needs:0,review:1,running:2,parked:3,idle:4,done:5};
+  function mostBand(bands){ return bands.slice().sort((a,b)=>(BAND_RANK[a]??9)-(BAND_RANK[b]??9))[0]||'idle'; }
+  // 卡的 band —— 忠实移植 cockpit 的 bandFor:band 多来自卡字段(awaiting_user /
+  // resource_events / parked_until / dimmed / 7天陈旧 / status),不只是 live 状态。
+  // (之前岛只看 live[session] → 真数据里多数卡 session 不在 live 或 band 来自字段 → 全 idle。)
+  function bandForCard(init, LIVE){
+    if(init.sealed) return {band:'done'};
+    const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,reason=null;
+    for(const s of sids){ const r=LIVE[s]; if(!r)continue;
+      if(r.status==='needs_you'){need=true; reason=r.reason;}
+      else if(r.status==='running'){run=true;}
+      else if(r.status==='done_unread'){dun=true;}
+      else if(r.status==='idle'){ const u=Date.parse(r.status_since||''); if(!isNaN(u)&&(Date.now()-u)<864e5)idle=true; } }
+    const la=init.last_activity_at?Date.parse(init.last_activity_at):0;
+    const dimAt=init.dimmed_at?Date.parse(init.dimmed_at):0;
+    const dimmed=dimAt>0 && !(la>dimAt);
+    const stale=la>0 && (Date.now()-la)>7*864e5;
+    if(dimmed && !run) return {band:'idle'};
+    if(need && !init.parked_until) return stale?{band:'idle'}:{band:'needs', reason:reason||init.awaiting_user||'等你确认下一步'};
+    if(run) return {band:'running'};
+    if(init.parked_until) return {band:'parked'};
+    if(init._not_started||init.not_started) return {band:'needs', reason:'新卡 · 等你开工'};
+    if(init.awaiting_user) return stale?{band:'idle'}:{band:'needs', reason:init.awaiting_user};
+    const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
+    if(rev) return {band:'needs', reason:'外部资源待你处理'};
+    if(dun) return {band:'review', reason:'AI 已完成,待你查看'};
+    if(!idle && init.status==='done') return {band:'done'};
+    const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
+    const blk=(init.blockers||[]).find(b=>NEEDS_RE.test(b));
+    if(blk) return {band:'needs', reason:blk};
+    return {band:'idle'};
   }
-  const BAND_RANK = {needs:0,running:1,done:2,idle:3};
-  function mostBand(bands){ return bands.sort((a,b)=>BAND_RANK[a]-BAND_RANK[b])[0]||'idle'; }
+  function relTime(iso){ if(!iso)return ''; const d=(Date.now()-Date.parse(iso))/1000; if(isNaN(d))return '';
+    if(d<3600)return Math.max(1,Math.round(d/60))+'分'; if(d<864e2)return Math.round(d/3600)+'时'; return Math.round(d/864e2)+'天'; }
 
   // 把 /api/data + /api/live 算成顶层卡列表
   function computeCards(data, live){
     const inits = [];
     for(const ws of ((data&&data.mindmap&&data.mindmap.workspaces)||[]))
       for(const it of (ws.initiatives||[])) inits.push({...it, _ws: ws.name});
-    // 每张卡自身 band(取它会话里最响的)
-    const sidBand = sid => liveBand((live[sid]||{}).status);
-    const sidReason = sid => (live[sid]||{}).reason;
     for(const it of inits){
-      const bands = (it.sessions||[]).map(sidBand);
-      it._band = mostBand(bands.length?bands:['idle']);
-      it._reason = it.reason || it.progress || (it.sessions||[]).map(sidReason).find(Boolean) || '';
-      it._time = it.t || '';
+      const bf = bandForCard(it, live);
+      it._band = bf.band;
+      it._reason = bf.reason || it.next_step || (it.progress||'').split('\n')[0] || it.awaiting_user || '';
+      it._time = relTime(it.last_activity_at) || it.t || '';
     }
     // 链接子卡:parent_session_id 指向某卡的 session
     const bySid = new Map();
@@ -168,8 +191,8 @@
       if(it._band==='running'||it._band==='needs'||it._band==='parked') continue;
       const cn = it._children.find(c=>c._band==='needs');
       if(cn){ it._band='needs'; if(!it._reason) it._reason=cn._reason||'子卡等你确认'; } } }
-    // 顶层卡(过滤子卡),按工作区分组
-    const top = inits.filter(it=>!childIds.has(it.id));
+    // 顶层卡:过滤子卡 + 过滤「已完成/已归档」(雷达只看在飞的活,done/archived 去大看板看)
+    const top = inits.filter(it=>!childIds.has(it.id) && it._band!=='done' && it.status!=='archived');
     const wsMap = new Map();
     for(const it of top){ if(!wsMap.has(it._ws)) wsMap.set(it._ws, []); wsMap.get(it._ws).push(it); }
     return { top, ws: [...wsMap.entries()].map(([name,tasks])=>({name,tasks})) };
@@ -223,7 +246,7 @@
       : '<div class="empty">无活动卡</div>';
     bindRows();
   }
-  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',done:'var(--done)',idle:'var(--idle)'}[b]||'var(--idle)'; }
+  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'#8fc9a0',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
   function rowHTML(t){ const sn=nSubNeeds(t);
     return '<div class="row '+t._band+'" data-sid="'+esc(sid0(t))+'">'+
       '<span class="dot"></span><span class="nm">'+esc(t.name)+'</span>'+
