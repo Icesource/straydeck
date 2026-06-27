@@ -67,8 +67,8 @@
   .ws.peek{opacity:.5;pointer-events:auto;filter:saturate(.7);cursor:pointer;
     transform:translate(calc(50vw - 50% - 20px),calc(50vh - 50% - 20px)) scale(.32);transform-origin:bottom right}
   /* 轻变暗背景(Q5);peek 时退掉 */
-  .ws .dim{position:absolute;inset:0;background:rgba(0,0,0,.34);transition:opacity .4s}
-  .ws.peek .dim{opacity:0}
+  /* 不要全屏变暗背景:工作面 = 只有终端盒+两侧悬浮面板浮在 IDE 上。dim 透明,只做点击区(点空白→失焦半隐)。 */
+  .ws .dim{position:absolute;inset:0;background:transparent}
 
   /* 中央终端盒 */
   .termbox{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
