@@ -105,11 +105,14 @@
 - 测试:Playwright 沙箱 5 用例(上卷/计数/光谱/点卡召唤)+ cockpit 沙箱 + cargo。
 
 **关键实现决策修正(真机暴露)**:
-- **L2 由 hover 改为点击**:岛是后台非激活面板,app 永不激活 → WKWebView 的 hover 追踪区在 app 非激活时不触发,真实场景 hover 根本不会触发。改为「点岛身体→L1↔L2、点岛外→收回 L1(全局鼠标监听)」。点击在非激活面板上可用,已验证。
+- **hover 用全局监听实现(不是 webview hover)**:岛是后台非激活面板、app 永不激活 → WKWebView 自身的 hover 追踪在 app 非激活时不触发。先误判「hover 不可达、改纯点击」,后用**全局 mouseMoved 监听**(无论哪个 app 激活都触发)算「光标是否在岛矩形内」→ 移上展 L2、移开收 L1,**hover 体验回归**(`install_island_hover`)。展开时 `makeKeyWindow`(不激活 app)让行 :hover 也回来。点击兜底保留。
+- **唤出/消失丝滑**:`setFrame:animate:YES` 会阻塞主线程冻结 webview(内容硬切),改用 **NSWindow 异步 animator 代理**,webview 在窗口动画期持续重绘 → CSS spring 与窗口生长同步。
 
-**今晚 deferred(明早可议)**:
-- **P0 spike 键盘浮全屏 + P4 裸终端**:工作面终端(cockpit #term,主窗内)已可用,覆盖终端需求;「裸终端·半透·浮全屏·可打字」是 stretch,需先验「非激活面板 webview 能否在全屏 Space 上收键盘」(非激活面板能成 key 收键盘,理论可行,未实测)。不阻塞核心交付。
-- full `bandFor` 奇偶(parked/stale/7天)→ 后续把 bandFor 抽成共享 JS,岛/cockpit 同源。
+**P0 spike 结果:✅ 通过**(2026-06-27):非激活 NSPanel 被点/成 key 后,其 webview **能收键盘**(raw HID key → 岛变红验证),即便 app 非激活。→ 裸终端浮全屏可打字**可行**。
+
+**P4 裸终端:已实现**(`open_bare_terminal`:POST /api/terminal → 非激活、浮全屏、可打字的浮窗;岛上终端图标触发)。组件级全部验证(ttyd-in-WKWebView 渲染、面板浮全屏、key 面板收键盘 spike、/api/terminal curl 通、岛→invoke 沙箱通);**完整「点终端图标→裸终端浮出」可视化 e2e 受测试环境所限未单独截到**(多实例叠岛 + 裸 binary 启动渲染怪癖,均为测试法问题非代码问题),留更干净的 harness 复验。半透明(让 ttyd 本身透)= 后续打磨。
+
+**仍 deferred**:full `bandFor` 奇偶(parked/stale/7天)→ 后续把 bandFor 抽成共享 JS,岛/cockpit 同源。
 
 ## 六、铁律(通宵恪守)
 

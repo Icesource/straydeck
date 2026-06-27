@@ -54,6 +54,7 @@ pub fn run() {
             get_base_url,
             island_resize,
             open_work_surface,
+            open_bare_terminal,
             open_dashboard,
             feed::get_bands,
         ])
@@ -199,6 +200,59 @@ fn open_work_surface(app: tauri::AppHandle, sid: String, view: Option<String>) {
         "location.hash='{hash}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
     );
     let _ = w.eval(&js);
+}
+
+/// 岛上卡的终端图标 → 召唤「裸终端」:把该卡的 ttyd 开成一个非激活、浮全屏的
+/// 浮窗,点进去即可打字(不激活 app、不跳出你的全屏)—— P0 spike 已验证非激活面板
+/// 成 key 后 webview 能收键盘。单实例(切卡换内容)。
+#[tauri::command]
+fn open_bare_terminal(app: tauri::AppHandle, base: tauri::State<'_, BaseUrl>, sid: String) {
+    let safe = sanitize(&sid);
+    if safe.is_empty() {
+        return;
+    }
+    let label = format!("bareterm-{safe}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        platform::show_over_fullscreen(&w);
+        return;
+    }
+    let app2 = app.clone();
+    let api = format!("{}/api/terminal", base.0);
+    let full_base = base.0.clone();
+    std::thread::spawn(move || {
+        let url = ureq::post(&api)
+            .send_json(serde_json::json!({ "sid": safe }))
+            .ok()
+            .and_then(|r| r.into_json::<serde_json::Value>().ok())
+            .and_then(|j| j.get("url").and_then(|u| u.as_str().map(str::to_string)));
+        let Some(path) = url else {
+            eprintln!("[shell] open_bare_terminal: no terminal url for {safe}");
+            return;
+        };
+        let full = format!("{}{}", full_base, path);
+        let app3 = app2.clone();
+        let _ = app2.run_on_main_thread(move || {
+            if let Ok(w) = WebviewWindowBuilder::new(
+                &app3,
+                &label,
+                WebviewUrl::External(full.parse().expect("valid term url")),
+            )
+            .title("终端")
+            .inner_size(900.0, 540.0)
+            .min_inner_size(420.0, 240.0)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .center()
+            .build()
+            {
+                // 非激活面板 + 浮全屏 + 成 key 可打字(spike 验证)。
+                platform::make_panel(&w);
+                platform::show_over_fullscreen(&w);
+            }
+        });
+    });
 }
 
 /// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。

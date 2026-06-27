@@ -239,7 +239,7 @@
       });
     });
     document.querySelectorAll('.term').forEach(b=>b.addEventListener('click', e=>{
-      e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_work_surface', {sid, view:'terminal'}); setLevel(1); }
+      e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_bare_terminal', {sid}); setLevel(1); }
     }));
   }
 

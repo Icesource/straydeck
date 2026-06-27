@@ -50,6 +50,13 @@ case "click":
     CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
     usleep(60_000)
     CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+case "key":
+    // raw HID keyDown/Up → routes to the system KEY window (whatever has keyboard
+    // focus), unlike osascript keystroke which targets the frontmost app.
+    guard a.count >= 3, let kc = UInt16(a[2]) else { die() }
+    CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: true)?.post(tap: .cghidEventTap)
+    usleep(30_000)
+    CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: false)?.post(tap: .cghidEventTap)
 case "shiftdrag":
     guard a.count >= 6, let x1 = Double(a[2]), let y1 = Double(a[3]),
           let x2 = Double(a[4]), let y2 = Double(a[5]) else { die() }
