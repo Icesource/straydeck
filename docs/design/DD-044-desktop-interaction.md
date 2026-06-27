@@ -132,6 +132,15 @@
 
 **仍 deferred**:full `bandFor` 奇偶(parked/stale/7天)→ 后续把 bandFor 抽成共享 JS,岛/cockpit 同源。
 
+**美术打磨轮(2026-06-27 夜,用户反馈驱动)**:
+- **去大黑底**:`html,body` 都是 `var(--bg)` 深色,surface 只透明化 `body` → `html` 那层透不过去成大黑块。给 `html` 加 `.surface-host` 类一起透明 → 真露出 IDE/桌面。
+- **三件套统一毛玻璃(灵动岛语言)**:中央终端盒 `rgba(23,23,29,.82)`+blur24、左右面板 `rgba(21,21,27,.60)`+blur32,细描边+顶部高光+柔阴影;子卡 pill/资源 chip 减轻自身底色(玻璃为主、条目为轻)。原 `.tside-item` 本就自带底色,之前多加的整块 `.termside` 面板底是画蛇添足,已去。
+- **终端居中**:84% 窗在宽屏恰好掉进 cockpit 窄版 docked(<1640)→ 终端被侧栏挤偏。改回**留 32 边的 sw-64 大窗** → 够宽走浮动布局,终端真居中、两侧悬浮、构图平衡。
+- **召唤反馈**:加 `wsIn` 淡入(blur→clear)+ 首屏「⟳ 召唤工作面…」毛玻璃占位(终端浮层一出现就撤,接 cockpit 自己的 resume spinner)→ 召唤全程不空白。
+- **demo 完善**:`seed_mock` 加 3 张子卡(parent=DD-031)+ 外部资源(CR/MR/IS)+ 代码位置 + 自写可 resume 的 cwd jsonl;`run-dev.sh` 塞假 claude shim → **一条 `./dev/run-dev.sh` 走通完整交互**(随机端口、和老 9876 互不影响)。
+- **回滚锚点**:`dd044-rollback-floating-pills`(用户验过的「悬浮 pill + 无大黑底」那版)。
+- **测试**:cargo 10 + playwright 12 全绿;生产 9876 全程未碰。
+
 ## 六、铁律(通宵恪守)
 
 - **绝不碰生产 9876 / 真实 cache / 真实会话 / launchd**;开发测试全用隔离 mock(随机端口+临时 cache+隔离 tmux socket+NO_BG;假 claude 用于终端冒烟)。
