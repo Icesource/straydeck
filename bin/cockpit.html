@@ -2704,6 +2704,18 @@
   if(location.hash.indexOf('surface=')>=0){
     document.body.classList.add('surface-mode');
     document.documentElement.classList.add('surface-host'); // 让 html 那层底也透明(否则大黑底)
+    // 首屏召唤态:cockpit 加载 + 终端 resume 有 2~3s,先放个毛玻璃「召唤中」占位,别让用户
+    // 看到一片空透明以为坏了。终端浮层(.termmask)一出现就撤掉(之后是 cockpit 自己的终端 spinner)。
+    (function(){ var l=document.createElement('div'); l.id='ws-summoning';
+      l.style.cssText='position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;pointer-events:none';
+      l.innerHTML='<div style="display:flex;align-items:center;gap:10px;padding:14px 22px;border-radius:15px;'
+        +'background:rgba(23,23,29,.78);backdrop-filter:blur(28px) saturate(1.4);-webkit-backdrop-filter:blur(28px) saturate(1.4);'
+        +'border:1px solid rgba(255,255,255,.1);box-shadow:0 24px 64px rgba(0,0,0,.5);color:#d6d6de;font-size:13.5px">'
+        +'<span style="display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.25);border-top-color:#56d3b6;border-radius:50%;animation:wsSpin .8s linear infinite"></span>召唤工作面…</div>';
+      document.body.appendChild(l);
+      var st=document.createElement('style'); st.textContent='@keyframes wsSpin{to{transform:rotate(360deg)}}'; document.head.appendChild(st);
+      var iv=setInterval(function(){ if(document.querySelector('.termmask')){ l.remove(); clearInterval(iv); } },150);
+      setTimeout(function(){ l.remove(); clearInterval(iv); },8000); })();
     const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
     if(window.__TAURI__){
