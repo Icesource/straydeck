@@ -55,6 +55,8 @@ pub fn run() {
             island_resize,
             open_work_surface,
             close_work_surface,
+            peek_work_surface,
+            restore_work_surface,
             open_dashboard,
             feed::get_bands,
         ])
@@ -112,6 +114,8 @@ pub fn run() {
             platform::install_island_collapse(handle.clone());
             // 鼠标移上岛 → 展开 L2(全局 mouseMoved 追踪,后台面板自身 webview 追不到)。
             platform::install_island_hover(handle.clone());
+            // 工作面失焦半隐:点工作面外(你的 IDE)→ 缩右下角半隐。
+            platform::install_ws_peek_monitor(handle.clone());
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle)?;
@@ -196,12 +200,14 @@ fn open_work_surface(
     if safe.is_empty() {
         return;
     }
-    // 已存在 → 切卡 + 召回(单实例)
+    // 已存在 → 切卡 + 复位(从半隐恢复)+ 召回(单实例)
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.eval(&format!(
-            "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+            "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
+             document.body&&document.body.classList.remove('ws-peeked');"
         ));
         let _ = w.show();
+        ws_active_frame(&app); // 复位铺大 + 不透明
         platform::show_over_fullscreen(&w);
         platform::make_key(&w);
         return;
@@ -222,9 +228,9 @@ fn open_work_surface(
             )
         })
         .unwrap_or((1440.0, 900.0, 0.0, 0.0));
-    // 大但不铺满(铺满会触发透明/全屏 webview 1x 缩放 bug;留边后正常 2x,且正好给
-    // Q5「轻变暗背景 + 四周露出 IDE」)。
-    let (ww, wh) = (sw - 64.0, sh - 64.0);
+    // 84%×86% 居中(不铺满——铺满会触发透明/全屏 webview 1x 缩放 bug;留边正常 2x,
+    // 且正好给 Q5「轻变暗背景 + 四周露出 IDE」可点击失焦)。
+    let (ww, wh) = (sw * 0.84, sh * 0.86);
     let url = format!("{}/#surface={}", base.0, safe);
     let Ok(win) = WebviewWindowBuilder::new(
         &app,
@@ -237,7 +243,7 @@ fn open_work_surface(
     .shadow(false)
     .skip_taskbar(true)
     .inner_size(ww, wh)
-    .position(px + 32.0, py + 32.0)
+    .position(px + (sw - ww) / 2.0, py + (sh - wh) / 2.0)
     .visible(false)
     .build() else {
         return;
@@ -262,6 +268,40 @@ fn close_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.hide();
     }
+}
+
+/// 主显示器逻辑尺寸(从已显示的灵动岛窗拿,= Cocoa 点)。
+fn ws_screen(app: &tauri::AppHandle) -> (f64, f64) {
+    app.get_webview_window(ISLAND_LABEL)
+        .and_then(|w| w.primary_monitor().ok().flatten())
+        .map(|m| {
+            let s = m.scale_factor();
+            (m.size().width as f64 / s, m.size().height as f64 / s)
+        })
+        .unwrap_or((1440.0, 900.0))
+}
+
+/// 工作面聚焦态:84%×86% 居中 + 不透明。
+fn ws_active_frame(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let (sw, sh) = ws_screen(app);
+        platform::ws_set_mode(&w, sw, sh, false);
+    }
+}
+
+/// 失焦 → 工作面半隐:缩到右下角 + 半透(点回恢复)。
+#[tauri::command]
+fn peek_work_surface(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let (sw, sh) = ws_screen(&app);
+        platform::ws_set_mode(&w, sw, sh, true);
+    }
+}
+
+/// 点半隐的工作面 → 恢复聚焦态。
+#[tauri::command]
+fn restore_work_surface(app: tauri::AppHandle) {
+    ws_active_frame(&app);
 }
 
 /// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。

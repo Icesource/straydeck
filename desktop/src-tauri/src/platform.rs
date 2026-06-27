@@ -260,6 +260,116 @@ pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bo
 #[cfg(not(target_os = "macos"))]
 pub fn island_set_frame(_win: &tauri::WebviewWindow, _w: f64, _h: f64, _expanded: bool) {}
 
+/// Set a window's frame (Cocoa points, bottom-left origin) + alpha in one go.
+/// Used for the work-surface 失焦半隐:聚焦态铺大 alpha 1,半隐态缩到右下角 alpha .5。
+/// Tauri's set_size/opacity don't reliably hit our reclassed NSPanel, so objc.
+#[cfg(target_os = "macos")]
+pub fn set_frame_alpha(win: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64, alpha: f64) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let target = NSRect {
+        origin: NSPoint { x, y },
+        size: NSSize { width: w, height: h },
+    };
+    let ns = ptr as *mut Object;
+    unsafe {
+        let animator: *mut Object = msg_send![ns, animator];
+        let _: () = msg_send![animator, setFrame: target display: true];
+        let _: () = msg_send![animator, setAlphaValue: alpha];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_frame_alpha(_win: &tauri::WebviewWindow, _x: f64, _y: f64, _w: f64, _h: f64, _a: f64) {}
+
+/// 工作面两态几何(sw/sh = 主显示器逻辑尺寸 = Cocoa 点):
+/// 聚焦态 = 84%×86% 居中、不透明(四周露出 IDE);半隐态 = 缩到右下角 ~34%、半透。
+#[cfg(target_os = "macos")]
+pub fn ws_set_mode(win: &tauri::WebviewWindow, sw: f64, sh: f64, peek: bool) {
+    if peek {
+        let w = sw * 0.84 * 0.40;
+        let h = sh * 0.86 * 0.40;
+        set_frame_alpha(win, sw - 24.0 - w, 24.0, w, h, 0.5);
+    } else {
+        let w = sw * 0.84;
+        let h = sh * 0.86;
+        set_frame_alpha(win, (sw - w) / 2.0, (sh - h) / 2.0, w, h, 1.0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ws_set_mode(_win: &tauri::WebviewWindow, _sw: f64, _sh: f64, _peek: bool) {}
+
+/// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
+/// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
+#[cfg(target_os = "macos")]
+pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
+    use block::ConcreteBlock;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use tauri::{Emitter, Manager};
+
+    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
+    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+        let Some(win) = app.get_webview_window(crate::WS_LABEL) else {
+            return;
+        };
+        if !win.is_visible().unwrap_or(false) {
+            return;
+        }
+        let p = match win.outer_position() {
+            Ok(v) => v,
+            _ => return,
+        };
+        let s = match win.outer_size() {
+            Ok(v) => v,
+            _ => return,
+        };
+        let cur = match app.cursor_position() {
+            Ok(v) => v,
+            _ => return,
+        };
+        let mon = match app
+            .get_webview_window(crate::ISLAND_LABEL)
+            .and_then(|w| w.primary_monitor().ok().flatten())
+        {
+            Some(m) => m,
+            None => return,
+        };
+        let scale = mon.scale_factor();
+        let sw_phys = mon.size().width as f64;
+        // 已是半隐(小窗)→ 不重复;只在聚焦态(大窗)响应。
+        if (s.width as f64) <= sw_phys * 0.5 {
+            return;
+        }
+        let inside = cur.x >= p.x as f64
+            && cur.x <= (p.x as f64 + s.width as f64)
+            && cur.y >= p.y as f64
+            && cur.y <= (p.y as f64 + s.height as f64);
+        if inside {
+            return; // 点在工作面内 → 不是失焦
+        }
+        ws_set_mode(&win, sw_phys / scale, mon.size().height as f64 / scale, true);
+        let _ = app.emit_to(crate::WS_LABEL, "ws-peeked", ());
+    });
+    let handler = handler.copy();
+    unsafe {
+        let _m: *mut Object = msg_send![
+            class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_ws_peek_monitor(_app: tauri::AppHandle) {}
+
 #[cfg(not(target_os = "macos"))]
 pub fn make_panel(_win: &tauri::WebviewWindow) {}
 

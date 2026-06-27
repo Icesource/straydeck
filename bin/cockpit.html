@@ -409,6 +409,9 @@
   body.surface-mode .termside{background:color-mix(in srgb,var(--bg) 92%,transparent);
     border:1px solid var(--hair-soft);border-radius:13px;box-shadow:0 14px 40px rgba(0,0,0,.5);
     backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:9px 8px}
+  /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
+  body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
+  body.surface-mode.ws-peeked .termmask{background:transparent}
   .termbox{background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
@@ -2684,8 +2687,19 @@
     document.body.classList.add('surface-mode');
     const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
-    if(window.__TAURI__){ const _ht=window.hideTerm;
-      window.hideTerm=function(){ try{window.__TAURI__.core.invoke('close_work_surface');}catch(_){ if(_ht)_ht(); } }; }
+    if(window.__TAURI__){
+      const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};
+      window.hideTerm=function(){ inv('close_work_surface'); };
+      // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 这里加类。
+      try{ window.__TAURI__.event.listen('ws-peeked', ()=>document.body.classList.add('ws-peeked')); }catch(_){}
+      // 半隐态点任意处(= 点那个右下角小窗)→ 恢复聚焦。
+      document.addEventListener('mousedown', e=>{
+        if(document.body.classList.contains('ws-peeked')){
+          e.stopPropagation(); e.preventDefault();
+          document.body.classList.remove('ws-peeked'); inv('restore_work_surface');
+        }
+      }, true);
+    }
   }
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
