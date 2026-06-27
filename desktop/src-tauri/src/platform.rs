@@ -123,22 +123,39 @@ pub fn install_island_hover(app: tauri::AppHandle) {
     const MASK: u64 = 1 << 5; // NSEventMaskMouseMoved
     let prev = Arc::new(AtomicBool::new(false));
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
-        let inside = (|| {
+        // compute (inside, cursor-relative-to-island in CSS px). A background
+        // panel's webview never receives mouseMoved, so its own :hover can't track
+        // between rows — instead we report the cursor position to the island JS,
+        // which does elementFromPoint + a manual highlight class.
+        let info = (|| {
             let cur = app.cursor_position().ok()?;
             let win = app.get_webview_window(crate::ISLAND_LABEL)?;
             let p = win.outer_position().ok()?;
             let s = win.outer_size().ok()?;
-            let (x, y) = (cur.x, cur.y);
-            Some(
-                x >= p.x as f64
-                    && x <= (p.x as f64 + s.width as f64)
-                    && y >= p.y as f64
-                    && y <= (p.y as f64 + s.height as f64),
-            )
-        })()
-        .unwrap_or(false);
-        if prev.swap(inside, Ordering::Relaxed) != inside {
-            let _ = app.emit_to(crate::ISLAND_LABEL, "island-hover", inside);
+            let scale = win.scale_factor().unwrap_or(2.0);
+            let inside = cur.x >= p.x as f64
+                && cur.x <= (p.x as f64 + s.width as f64)
+                && cur.y >= p.y as f64
+                && cur.y <= (p.y as f64 + s.height as f64);
+            let rx = (cur.x - p.x as f64) / scale;
+            let ry = (cur.y - p.y as f64) / scale;
+            Some((inside, rx, ry))
+        })();
+        let Some((inside, rx, ry)) = info else { return };
+        let was = prev.swap(inside, Ordering::Relaxed);
+        if inside {
+            // emit continuously while inside so the JS can track the row under the cursor
+            let _ = app.emit_to(
+                crate::ISLAND_LABEL,
+                "island-hover",
+                serde_json::json!({ "inside": true, "x": rx, "y": ry }),
+            );
+        } else if was {
+            let _ = app.emit_to(
+                crate::ISLAND_LABEL,
+                "island-hover",
+                serde_json::json!({ "inside": false }),
+            );
         }
     });
     let handler = handler.copy();
