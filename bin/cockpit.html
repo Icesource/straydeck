@@ -403,7 +403,12 @@
   body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  body.surface-mode .termmask{background:rgba(0,0,0,.34)}
+  body.surface-mode .termmask{background:rgba(0,0,0,.45)}
+  /* 浮在透明窗+全屏 IDE 之上时,左侧子卡面板必须有自己的背景,否则 IDE 代码透上来糊住
+     文字(右侧 .termres 本就有背景)。给 .termside 同款半透磨砂面板底。 */
+  body.surface-mode .termside{background:color-mix(in srgb,var(--bg) 92%,transparent);
+    border:1px solid var(--hair-soft);border-radius:13px;box-shadow:0 14px 40px rgba(0,0,0,.5);
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:9px 8px}
   .termbox{background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
