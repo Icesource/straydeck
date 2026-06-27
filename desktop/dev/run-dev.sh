@@ -34,15 +34,15 @@ WORK="$(mktemp -d -t stray-desktop-dev)"
 CACHE="$WORK/cache"; PROJECTS="$WORK/projects"
 mkdir -p "$CACHE" "$PROJECTS"
 if [ "$SEED" -eq 1 ]; then
-  python3 "$DESKTOP_DIR/dev/seed_mock.py" "$CACHE"
+  # seed_mock writes the resumable cwd jsonl into PROJECTS too (so terminals open)
+  python3 "$DESKTOP_DIR/dev/seed_mock.py" "$CACHE" "$PROJECTS"
 else
   printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
 fi
 
-# Fake `claude` shim + resumable cwd so clicking a card's TERMINAL actually opens
-# (real claude would try to --resume a non-existent mock session and fail). The
-# whole point of the demo is to walk the interaction flow on mock data. DEV ONLY.
-SHIM="$WORK/shim"; mkdir -p "$SHIM" "$PROJECTS/p"
+# Fake `claude` shim so clicking a card's TERMINAL actually opens content (real
+# claude would try to --resume a non-existent mock session and fail). DEV ONLY.
+SHIM="$WORK/shim"; mkdir -p "$SHIM"
 cat > "$SHIM/claude" <<'CLAUDE'
 #!/bin/bash
 clear
@@ -53,11 +53,6 @@ exec bash --norc -i
 CLAUDE
 chmod +x "$SHIM/claude"
 export PATH="$SHIM:$PATH"
-if [ "$SEED" -eq 1 ]; then
-  for s in sid-merge sid-cr sid-serve sid-cache sid-i18n; do
-    printf '{"cwd":"%s"}\n' "$CACHE" > "$PROJECTS/p/$s.jsonl"
-  done
-fi
 
 # Teardown: kill the WHOLE descendant tree (npx → node → cargo → the binary →
 # serve.py) so the managed serve never orphans when you Ctrl-C dev. We walk the
