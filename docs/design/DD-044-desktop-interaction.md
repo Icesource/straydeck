@@ -126,6 +126,10 @@
 
 **P4 裸终端:已实现**(`open_bare_terminal`:POST /api/terminal → 非激活、浮全屏、可打字的浮窗;岛上终端图标触发)。组件级全部验证(ttyd-in-WKWebView 渲染、面板浮全屏、key 面板收键盘 spike、/api/terminal curl 通、岛→invoke 沙箱通);**完整「点终端图标→裸终端浮出」可视化 e2e 受测试环境所限未单独截到**(多实例叠岛 + 裸 binary 启动渲染怪癖,均为测试法问题非代码问题),留更干净的 harness 复验。半透明(让 ttyd 本身透)= 后续打磨。
 
+**工作面浮窗:已实现**(2026-06-27,grill 定稿 + 用户验原型):专用面板载 `cockpit#surface=<sid>`(cockpit 加 surface 模式藏大看板、只留终端浮层 → 样式=main:浮动子卡家族[git 徽章 ✎未提交/⎌N未合并/✓已合并 + 合并按钮]/中央终端/浮动资源+代码位置/底部缩略条)。84%×86% 居中(四周露 IDE)、非激活浮全屏、不主动 makeKey(不跳出全屏,点终端自然成 key 收键盘)、单实例切卡、关闭联动。**失焦半隐**:全局鼠标监听点工作面外 → 缩右下角 ~34% 半透(animator 丝滑)藏两侧面板只留终端 glance,点回/再召唤复位。
+- **坑**:① 工作面浮窗**铺满全屏**时透明 webview 按 1x 渲染(只画左上 1/4)→ 改 84% 居中即正常 2x;② 左侧 `.termside` 子卡面板原无背景,浮在 IDE 上透字 → surface 模式补磨砂面板底;③ Tauri set_size 对借壳 NSPanel 无效 → 用 objc setFrame。
+- **待用户真机验**:① 真 9876 上子卡/git徽章/资源的丰富度;② 真全屏 IDE 上召唤不跳出全屏 + 终端打字;③ 点半隐小窗复位手感。
+
 **仍 deferred**:full `bandFor` 奇偶(parked/stale/7天)→ 后续把 bandFor 抽成共享 JS,岛/cockpit 同源。
 
 ## 六、铁律(通宵恪守)
