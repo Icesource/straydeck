@@ -49,6 +49,9 @@ pub fn make_panel(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
+        // deliver mouseMoved to the webview while key, so CSS :hover updates as the
+        // cursor moves BETWEEN rows (default is NO → :hover sticks on the first row).
+        let _: () = msg_send![ns, setAcceptsMouseMovedEvents: YES];
     }
 }
 

@@ -61,9 +61,12 @@
   .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
   .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
   .chip.n{color:var(--needs)} .chip.r{color:var(--run)}
-  .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer}
+  .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
   .row + .row{margin-top:1px}
-  .row:hover{background:rgba(255,255,255,.05)}
+  /* 明显的、按分带上色的 hover(挪到哪一行哪一行亮) */
+  .row:hover{background:rgba(255,255,255,.09);box-shadow:inset 2px 0 0 var(--idle)}
+  .row.needs:hover{background:rgba(255,168,64,.13);box-shadow:inset 2px 0 0 var(--needs)}
+  .row.running:hover{background:rgba(86,211,182,.11);box-shadow:inset 2px 0 0 var(--run)}
   .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
   .row.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
   .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
@@ -87,7 +90,10 @@
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
   .leaf{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 18px;border-radius:8px;position:relative;cursor:pointer}
   .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
-  .leaf:hover{background:rgba(255,255,255,.05)}
+  .leaf{transition:background .12s ease,box-shadow .12s ease}
+  .leaf:hover{background:rgba(255,255,255,.08);box-shadow:inset 2px 0 0 var(--idle)}
+  .leaf.needs:hover{background:rgba(255,168,64,.12);box-shadow:inset 2px 0 0 var(--needs)}
+  .leaf.running:hover{background:rgba(86,211,182,.10);box-shadow:inset 2px 0 0 var(--run)}
   .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
   .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
   .leaf.running .ld{background:var(--run)} .leaf.idle .ld{background:var(--idle)} .leaf.done .ld{background:var(--done)}
@@ -239,7 +245,7 @@
       });
     });
     document.querySelectorAll('.term').forEach(b=>b.addEventListener('click', e=>{
-      e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_bare_terminal', {sid}); setLevel(1); }
+      e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_work_surface', {sid, view:'terminal'}); setLevel(1); }
     }));
   }
 

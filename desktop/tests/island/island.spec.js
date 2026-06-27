@@ -82,7 +82,7 @@ test('L1 spectrum has one segment per top-level card (7), grouped by workspace (
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(4);
 });
 
-test('clicking a card → open_work_surface(card); terminal button → open_bare_terminal', async ({ page }) => {
+test('clicking a card → open_work_surface(card); terminal button → open_work_surface(terminal)', async ({ page }) => {
   await mount(page);
   // expand to L3 so its leaves are the active (clickable) layer
   await page.evaluate(() => window.__island.setLevel(3));
@@ -90,11 +90,11 @@ test('clicking a card → open_work_surface(card); terminal button → open_bare
   let calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
   expect(calls.find(c => c.args.sid === 's1' && c.args.view === 'card')).toBeTruthy();
 
-  // terminal button on the L2 row → bare terminal panel
+  // terminal button on the L2 row → work surface focused on its terminal tab
   await page.evaluate(() => window.__island.setLevel(2));
   await page.locator('#l2list .row', { hasText: 'HSF E2E 仓库规范梳理' }).locator('.term').click();
-  calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_bare_terminal'));
-  expect(calls.find(c => c.args.sid === 's1')).toBeTruthy();
+  calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
+  expect(calls.find(c => c.args.sid === 's1' && c.args.view === 'terminal')).toBeTruthy();
 });
 
 test('L2 active list shows only needs+running (5), idle collapsed', async ({ page }) => {
