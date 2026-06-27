@@ -397,6 +397,13 @@
   .sugg-opt:hover{border-color:var(--run);background:var(--bg-row-hover)}
   /* embedded ttyd terminal panel (DD-018 §B) — resume a session IN the cockpit */
   .termmask{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:70;display:flex;align-items:center;justify-content:center;padding:26px}
+  /* DD-044 桌面工作面:#surface=<sid> 模式 —— 藏掉大看板,只留终端浮层(复用 cockpit
+     渲染:浮动子卡/终端/资源/缩略条全保持 main 样式)。body 透明 → 桌面浮窗(透明非激活
+     面板)直接浮在全屏 IDE 之上,termmask 背景就是 Q5 的「轻变暗」。 */
+  body.surface-mode{background:transparent!important}
+  body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
+  body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
+  body.surface-mode .termmask{background:rgba(0,0,0,.34)}
   .termbox{background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
@@ -1710,7 +1717,7 @@
   function focusCard(sid){ if(!sid)return; _pendingFocus=sid; applyFocus(); }
   // DD-044 桌面壳:popover 的「终端」按钮 → 壳设 location.hash='term=<sid>' → 这里直接
   // 开那张卡的终端(复用 cockpit 既有 openTerminal,和点卡片「终端 ▸」同一条路)。
-  function termFromHash(){const m=location.hash.match(/term=([\w-]+)/); if(m&&typeof openTerminal==='function')openTerminal(null,m[1]);}
+  function termFromHash(){const m=location.hash.match(/(?:term|surface)=([\w-]+)/); if(m&&typeof openTerminal==='function')openTerminal(null,m[1]);}
   window.addEventListener('hashchange',()=>{const m=location.hash.match(/focus=([\w-]+)/); if(m)focusCard(m[1]); termFromHash();});
   (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
@@ -2667,6 +2674,8 @@
   if(location.hash.indexOf('hist=')>=0){ const s=decodeURIComponent(location.hash.split('hist=')[1]); setTimeout(()=>viewHistory({stopPropagation(){}}, s), 900); }
   // DD-044 桌面壳:冷加载就带 #term=<sid>(壳深链/dev 直开)→ 进来即开那张卡终端
   if(location.hash.indexOf('term=')>=0){ const m=location.hash.match(/term=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900); }
+  // DD-044 工作面:#surface=<sid> → 藏大看板,只留终端浮层(壳的工作面浮窗载这个)
+  if(location.hash.indexOf('surface=')>=0){ document.body.classList.add('surface-mode'); const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900); }
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
   // 走动的像素猫 + 轮播 AI tips。数据来自 /api/derived 的 tips 字段(serve.py
