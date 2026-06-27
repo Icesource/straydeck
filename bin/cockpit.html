@@ -407,6 +407,9 @@
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
   body.surface-mode .termmask{background:transparent}
+  /* 召唤时柔和淡入(别硬弹出来)——灵动岛同款 spring 气质。 */
+  @keyframes wsIn{from{opacity:0;filter:blur(7px)}to{opacity:1;filter:none}}
+  body.surface-mode .termmask{animation:wsIn .36s cubic-bezier(.4,0,.2,1)}
   /* 三件套统一做成灵动岛那种毛玻璃:精致、和桌面之间有层次、不硬冲。 */
   body.surface-mode .termbox{
     background:rgba(23,23,29,.82);

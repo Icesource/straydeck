@@ -227,9 +227,9 @@ fn open_work_surface(
             )
         })
         .unwrap_or((1440.0, 900.0, 0.0, 0.0));
-    // 84%×86% 居中(不铺满——铺满会触发透明/全屏 webview 1x 缩放 bug;留边正常 2x,
-    // 且正好给 Q5「轻变暗背景 + 四周露出 IDE」可点击失焦)。
-    let (ww, wh) = (sw * 0.84, sh * 0.86);
+    // 留 32 边的大窗(不铺满——铺满触发透明/全屏 webview 1x 缩放 bug;留边正常 2x)。
+    // 够宽 → cockpit 走「浮动」布局(>1640),终端居中、两侧悬浮;84% 会掉窄版没居中。
+    let (ww, wh) = (sw - 64.0, sh - 64.0);
     let url = format!("{}/#surface={}", base.0, safe);
     let Ok(win) = WebviewWindowBuilder::new(
         &app,
