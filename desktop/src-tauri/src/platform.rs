@@ -365,7 +365,7 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
         use tauri::Emitter;
         if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
             if win.is_visible().unwrap_or(false) {
-                let _ = win.hide(); // 失焦 → 收起(点灵动岛卡再召回)
+                let _ = win.hide(); // 失焦(点到别的 app)→ 收起;点灵动岛卡再召回
                 let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
             }
         }

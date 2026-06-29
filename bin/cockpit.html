@@ -2783,7 +2783,12 @@
       // 只要不在 终端盒/子卡栏/资源栏 这三块里,就算空白。
       document.addEventListener('mousedown', e=>{
         const t=e.target;
-        if(t && t.closest && (t.closest('.termbox')||t.closest('.termside')||t.closest('.termres'))) return;
+        // 只在【可交互元素】上不收(让它正常交互):终端盒 / 子卡 pill / 资源 chip /
+        // 标题行 / 按钮 / 链接 / 输入框。其余任何地方(两翼空白、gap、termmask)→ 收起。
+        // 之前排除整块 .termside/.termres 容器,容器盖住了大片侧边 → 只有终端正下方那条
+        // 露出的 termmask 能收(用户实测正是如此),改成只排可交互元素。
+        if(t && t.closest && t.closest(
+          '.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
         inv('peek_work_surface');
       }, true);
     }
