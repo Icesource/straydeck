@@ -57,6 +57,14 @@ for sid, name, summ, prog, _st, _r, parent in cards:
     }
     if parent:
         it["parent_session_id"] = parent
+    # 子卡 git 状态(merge_status){merged, ahead, dirty}→ pill 上渲染 ✎未提交/⎌N未合并/✓已合并
+    git = {
+        "sid-sub-a": {"merged": False, "ahead": 0, "dirty": True},    # ✎ 未提交
+        "sid-sub-b": {"merged": False, "ahead": 3, "dirty": False},   # ⎌3 未合并 + 合并按钮
+        "sid-sub-c": {"merged": True, "ahead": 0, "dirty": False},    # ✓ 已合并
+    }.get(sid)
+    if git:
+        it["merge_status"] = git
     if sid == "sid-merge":  # 给打开的这张卡塞外部资源 + 代码位置,让右侧悬浮面板有内容
         it["artifacts"] = [
             {"type": "cr", "ref_id": "142", "title": "桌面壳切片2 灵动岛+工作面",

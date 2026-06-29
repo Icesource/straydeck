@@ -417,16 +417,23 @@
     border:1px solid rgba(255,255,255,.10);border-radius:17px;
     box-shadow:0 34px 90px rgba(0,0,0,.62),inset 0 .5px 0 rgba(255,255,255,.08)}
   body.surface-mode .termside,body.surface-mode .termres{
-    background:rgba(21,21,27,.60);
+    background:rgba(19,19,25,.74);  /* 略提实底:玻璃感还在,但字不再被花壁纸糊住 */
     backdrop-filter:blur(32px) saturate(1.4);-webkit-backdrop-filter:blur(32px) saturate(1.4);
     border:1px solid rgba(255,255,255,.09);border-radius:16px;
     box-shadow:0 24px 64px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.07);padding:12px 11px}
-  /* 毛玻璃面板上的子卡 pill 减轻自身底色,让玻璃是主、pill 是其上的轻质条目。 */
-  body.surface-mode .tside-item{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08);
+  /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
+  body.surface-mode .termside{right:calc(50% + 566px)}
+  body.surface-mode .termres{left:calc(50% + 566px)}
+  /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
+  body.surface-mode .tside-item{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.10);
     box-shadow:none;backdrop-filter:blur(6px)}
-  body.surface-mode .tside-item:hover{background:rgba(255,255,255,.09);border-color:var(--run)}
-  body.surface-mode .reschip{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08)}
-  body.surface-mode .reschip:hover{background:rgba(255,255,255,.09)}
+  body.surface-mode .tside-item:hover{background:rgba(255,255,255,.12);border-color:var(--run)}
+  body.surface-mode .tside-item .ts-name{color:var(--ink);text-shadow:0 1px 3px rgba(0,0,0,.6)}
+  body.surface-mode .tside-item .ts-sub{color:var(--ink-dim);opacity:.95}
+  body.surface-mode .tside-sub-h{color:var(--ink-dim)}  /* faint→dim:二级·子卡 标签看得清 */
+  body.surface-mode .reschip{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.10)}
+  body.surface-mode .reschip:hover{background:rgba(255,255,255,.12)}
+  body.surface-mode .reschip .rc-l{color:var(--ink);text-shadow:0 1px 3px rgba(0,0,0,.55)}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
