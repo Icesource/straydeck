@@ -406,7 +406,10 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  body.surface-mode .termmask{background:transparent}
+  /* termmask 不能用 background:transparent —— macOS 透明窗在【全透明像素】上会把点击穿透
+     到后面的 IDE,这块就收不到点击、cockpit 判定永远不触发(点空白没反应的真因)。给一点
+     点不透明度(肉眼几乎看不出、IDE 照样透出来),它就接得住点击 → 点空白能收起。 */
+  body.surface-mode .termmask{background:rgba(0,0,0,.025)}
   /* 召唤时柔和淡入(别硬弹出来)——灵动岛同款 spring 气质。 */
   @keyframes wsIn{from{opacity:0;filter:blur(7px)}to{opacity:1;filter:none}}
   body.surface-mode .termmask{animation:wsIn .36s cubic-bezier(.4,0,.2,1)}
