@@ -406,13 +406,15 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  /* termmask 保持全透明 → 点击穿透到后面的 IDE/浏览器(你能正常用后面的 app)。
-     「点空白处收起工作面」不靠 cockpit 接这一下(接了反而挡住穿透),靠壳的全局失焦监听:
-     点到别的 app 那一下 → 自动隐藏工作面(见 install_ws_peek_monitor)。 */
-  body.surface-mode .termmask{background:transparent}
-  /* 召唤时柔和淡入(别硬弹出来)——灵动岛同款 spring 气质。 */
+  /* termmask 给极低不透明度(肉眼几乎看不出),让它【稳定接住所有点击】→ cockpit 判定生效、
+     点空白处可靠收起。不能用 background:transparent —— 全透明像素的点击会不会穿透到后面,
+     取决于后面恰好是什么窗(实测:后面有 IDE 就穿透、收不起来;没窗才被接住),行为不一致。
+     代价:点空白那一下会先把工作面收起(而非直接点到后面的 app);收起后后面 app 即可点。 */
+  body.surface-mode .termmask{background:rgba(0,0,0,.06)}
+  /* 召唤淡入放在终端盒上(不放 termmask —— 放 termmask 上 opacity 动画会让它整层一度
+     opacity:0、变全透明 → 边缘点击穿透、收不起来)。termmask 自身始终不透明(catch 点击)。 */
   @keyframes wsIn{from{opacity:0;filter:blur(7px)}to{opacity:1;filter:none}}
-  body.surface-mode .termmask{animation:wsIn .36s cubic-bezier(.4,0,.2,1)}
+  body.surface-mode .termbox{animation:wsIn .36s cubic-bezier(.4,0,.2,1)}
   /* 三件套统一做成灵动岛那种毛玻璃:精致、和桌面之间有层次、不硬冲。 */
   body.surface-mode .termbox{
     background:rgba(23,23,29,.82);

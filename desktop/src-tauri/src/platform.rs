@@ -338,8 +338,11 @@ pub fn ws_set_mode(win: &tauri::WebviewWindow, peek: bool) {
         let _ = win.set_size(LogicalSize::new(cw, ch));
         let _ = win.set_position(LogicalPosition::new(mx + mw - cw - m, my + mh - ch - m));
     } else {
-        let _ = win.set_size(LogicalSize::new(mw - 64.0, mh - 64.0));
-        let _ = win.set_position(LogicalPosition::new(mx + 32.0, my + 32.0));
+        // 中等居中窗(刚好放下 终端+两翼);窗外是 IDE → 点窗外失焦自动收起。
+        let w = 1760.0_f64.min(mw - 80.0);
+        let h = 1000.0_f64.min(mh - 120.0);
+        let _ = win.set_size(LogicalSize::new(w, h));
+        let _ = win.set_position(LogicalPosition::new(mx + (mw - w) / 2.0, my + (mh - h) / 2.0));
     }
 }
 

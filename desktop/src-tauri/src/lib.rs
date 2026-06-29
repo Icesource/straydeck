@@ -228,9 +228,12 @@ fn open_work_surface(
             )
         })
         .unwrap_or((1440.0, 900.0, 0.0, 0.0));
-    // 留 32 边的大窗(不铺满——铺满触发透明/全屏 webview 1x 缩放 bug;留边正常 2x)。
-    // 够宽 → cockpit 走「浮动」布局(>1640),终端居中、两侧悬浮;84% 会掉窄版没居中。
-    let (ww, wh) = (sw - 64.0, sh - 64.0);
+    // 不铺满:做成【居中的中等窗】(刚好放下 终端+两侧面板 这一簇)。两个好处:① 满屏透明
+    // webview 在某些屏边缘不渲染/不接点击(termmask 盖不住边),中等窗 webview 渲染正常、
+    // termmask 真盖住整窗;② 窗外四周就是你的 IDE → 点窗外空白 = 点到别的 app → 工作面失焦
+    // 自动收起(可靠)。宽度 ≥1640 才走 cockpit 浮动布局(终端居中、两翼悬浮)。
+    let ww = 1760.0_f64.min(sw - 80.0);
+    let wh = 1000.0_f64.min(sh - 120.0);
     let url = format!("{}/#surface={}", base.0, safe);
     let Ok(win) = WebviewWindowBuilder::new(
         &app,
