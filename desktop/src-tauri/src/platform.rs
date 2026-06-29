@@ -357,37 +357,18 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
     use tauri::Manager;
 
     const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
+    // 全局监听只对【发给别的 app 的鼠标按下】触发(点工作面自己的面板 = 本 app 事件,
+    // 不会触发)。所以它一响 = 你点到了工作面之外(别的 app / 桌面 / 穿透到后面的 IDE)
+    // = 失焦 → 直接收起。不再判断「在不在窗内」—— 那个判断会把「点穿透到后面那一下」
+    // (鼠标坐标确实落在工作面透明窗内)误判成「点在窗内」而不收。
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
-        let Some(win) = app.get_webview_window(crate::WS_LABEL) else {
-            return;
-        };
-        if !win.is_visible().unwrap_or(false) {
-            return;
+        use tauri::Emitter;
+        if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.hide(); // 失焦 → 收起(点灵动岛卡再召回)
+                let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+            }
         }
-        let p = match win.outer_position() {
-            Ok(v) => v,
-            _ => return,
-        };
-        let s = match win.outer_size() {
-            Ok(v) => v,
-            _ => return,
-        };
-        let cur = match app.cursor_position() {
-            Ok(v) => v,
-            _ => return,
-        };
-        // 已是半隐(小窗,胶囊 264 逻辑 ≈ 528 物理)→ 不重复;只在聚焦态(大窗)响应。
-        if (s.width as f64) < 700.0 {
-            return;
-        }
-        let inside = cur.x >= p.x as f64
-            && cur.x <= (p.x as f64 + s.width as f64)
-            && cur.y >= p.y as f64
-            && cur.y <= (p.y as f64 + s.height as f64);
-        if inside {
-            return; // 点在工作面内 → 不是失焦
-        }
-        let _ = win.hide(); // 失焦 → 收起(隐藏,不缩窗;点灵动岛卡再召回)
     });
     let handler = handler.copy();
     unsafe {
