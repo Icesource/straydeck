@@ -7,6 +7,10 @@ const COLLECTION_BEHAVIOR: u64 = (1 << 0) | (1 << 8);
 // NSPopUpMenuWindowLevel — above app windows AND another app's fullscreen content.
 #[cfg(target_os = "macos")]
 const POPUP_WINDOW_LEVEL: i64 = 101;
+// NSFloatingWindowLevel — 浮在普通窗(IDE)之上,但【低于输入法候选框层(约 25)】,
+// 所以输入法弹得出来。工作面用这个(放弃浮在别人全屏之上 = 跳桌面再唤),岛仍用 101。
+#[cfg(target_os = "macos")]
+const WS_WINDOW_LEVEL: i64 = 3;
 // NSWindowStyleMaskNonactivatingPanel — lets the panel show/become-key without
 // activating our app (so it floats over another app's fullscreen Space).
 #[cfg(target_os = "macos")]
@@ -104,14 +108,11 @@ pub fn make_key(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_key(_win: &tauri::WebviewWindow) {}
 
-/// Float the work surface over everything (incl. another app's fullscreen Space)
-/// but as a NORMAL, activatable window — NOT a non-activating panel. The float
-/// comes purely from collectionBehavior (canJoinAllSpaces | fullScreenAuxiliary)
-/// + the popup window level; it has nothing to do with activation. The island
-/// uses the non-activating mask because it only ever displays/tracks the mouse and
-/// must never steal focus — but the work surface must accept the keyboard, and
-/// WKWebView only processes keystrokes when its app is active. So: same float,
-/// activatable window → you can type in the terminal.
+/// 工作面 = NORMAL、可激活的窗(不是非激活面板)。WKWebView 只在 app 激活时收键盘,
+/// 所以工作面必须能激活(点它/显示时激活)才能在终端打字 —— 这跟灵动岛(只显示、永不抢
+/// 焦点 → 非激活面板)相反。窗用 floating 层(WS_WINDOW_LEVEL),浮在 IDE 之上但低于输入法
+/// 候选框层(101 会盖住输入法)。**不再追求浮在别人 app 的全屏之上**(那需要非激活面板,
+/// 和打字冲突);要在全屏里用就跳桌面再唤。
 #[cfg(target_os = "macos")]
 pub fn make_float(win: &tauri::WebviewWindow) {
     use objc::runtime::{Object, NO};
@@ -123,12 +124,33 @@ pub fn make_float(win: &tauri::WebviewWindow) {
     let ns = ptr as *mut Object;
     unsafe {
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
-        let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
+        let _: () = msg_send![ns, setLevel: WS_WINDOW_LEVEL];
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
     }
 }
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
+
+/// 工作面专用的「显示到当前 Space 前面」—— 同 show_over_fullscreen,但用 WS_WINDOW_LEVEL
+/// (floating 3)而非 POPUP(101)。101 会盖住输入法候选框,工作面用低层让 IME 弹得出来。
+#[cfg(target_os = "macos")]
+pub fn ws_show(win: &tauri::WebviewWindow) {
+    use objc::runtime::{Object, NO};
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
+        let _: () = msg_send![ns, setLevel: WS_WINDOW_LEVEL];
+        let _: () = msg_send![ns, setHidesOnDeactivate: NO];
+        let _: () = msg_send![ns, orderFrontRegardless];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn ws_show(_win: &tauri::WebviewWindow) {}
 
 /// Collapse the always-on island back to L1 when the user clicks ANYWHERE outside
 /// it (in any other app / the desktop). The island is a background non-activating

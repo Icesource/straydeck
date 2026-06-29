@@ -208,8 +208,8 @@ fn open_work_surface(
         ));
         let _ = w.show();
         ws_active_frame(&app); // 复位铺大 + 不透明
-        platform::show_over_fullscreen(&w);
-        platform::make_key(&w); // 成 key → 终端能收键盘打字(不激活 app/不跳出全屏)
+        platform::ws_show(&w); // floating 层(低于输入法层),浮在 IDE 上 + 输入法弹得出
+        platform::make_key(&w); // 激活 app + 成 key → 终端可打字
         return;
     }
     // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
@@ -248,9 +248,9 @@ fn open_work_surface(
     .build() else {
         return;
     };
-    platform::make_float(&win); // 普通可激活窗 + 浮全屏(float 来自集合行为,非 nonactivating)
+    platform::make_float(&win); // 普通可激活窗 + floating 层(低于输入法层 → IME 弹得出)
     let _ = win.show();
-    platform::show_over_fullscreen(&win);
+    platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)
     let wfc = win.clone();
