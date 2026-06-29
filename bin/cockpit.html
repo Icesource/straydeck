@@ -854,6 +854,7 @@
     return Math.round(s/86400)+'天后唤醒'; }
   // ms-timestamp of this week's Monday 00:00 (local) — the 本周完成 cutoff.
   function weekStartTs(){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-((d.getDay()+6)%7)); return d.getTime(); }
+  const DONE_GRACE_DAYS=7;   // 完成的卡在看板上停留几天后退到「归档」周视图(滚动窗,非刀切)
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -933,11 +934,12 @@
     const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
       const b=bandFor(init);
-      // 完成的卡不再因"过了本周"就从看板消失(用户 2026-06-29:完成了但还想继续的卡,
-      // 这周发现去了「上周归档」—— 看板里找不到、也打不开)。status=done 的卡(非显式
-      // 归档)留在「完成」带(折叠、可开,随手 resume 继续),由用户【显式归档】来收走;
-      // 只有 sealed(会话内沉淀的冻结成果)按周归入「归档」周视图。
-      if(b.band==='done' && init.sealed && Date.parse(init.last_activity_at)<weekStart) continue;
+      // 完成的卡用「滚动 N 天宽限窗」从看板退场,而非过去那刀切的【本周一】边界(刀切=
+      // 周五完成的卡周一就消失,用户 2026-06-29 第一次抱怨;而"永不退场"又让一堆 11~32 天
+      // 前完成的旧卡堆满看板,第二次抱怨)。折中:完成的卡在看板停留 DONE_GRACE_DAYS 天(自
+      // 最后活动起),之后退到「归档」周视图(不打墓碑、仍可找回,≠ 显式归档)。recent 完成
+      // 可续、old 完成自动清场,两头都不刺。
+      if(b.band==='done' && Date.parse(init.last_activity_at) < Date.now()-DONE_GRACE_DAYS*864e5) continue;
       const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
