@@ -2775,13 +2775,10 @@
       // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 缩胶囊。
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
       // 半隐态点任意处 → 恢复聚焦;聚焦态点空白(termmask 透明区,非终端/面板)→ 失焦半隐。
+      // 点终端外的空白(termmask 透明区)→ 收起工作面(隐藏;点灵动岛卡再召回)。
       document.addEventListener('mousedown', e=>{
-        if(document.body.classList.contains('ws-peeked')){
-          e.stopPropagation(); e.preventDefault();
-          document.body.classList.remove('ws-peeked'); inv('restore_work_surface'); return;
-        }
         if(e.target && e.target.classList && e.target.classList.contains('termmask')){
-          wsPeekShow(); inv('peek_work_surface');
+          inv('peek_work_surface');
         }
       }, true);
     }

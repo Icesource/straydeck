@@ -354,7 +354,7 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    use tauri::{Emitter, Manager};
+    use tauri::Manager;
 
     const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
@@ -387,8 +387,7 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
         if inside {
             return; // 点在工作面内 → 不是失焦
         }
-        ws_set_mode(&win, true);
-        let _ = app.emit_to(crate::WS_LABEL, "ws-peeked", ());
+        let _ = win.hide(); // 失焦 → 收起(隐藏,不缩窗;点灵动岛卡再召回)
     });
     let handler = handler.copy();
     unsafe {
