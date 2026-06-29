@@ -209,7 +209,7 @@ fn open_work_surface(
         let _ = w.show();
         ws_active_frame(&app); // 复位铺大 + 不透明
         platform::show_over_fullscreen(&w);
-        platform::make_key(&w); // 成 key → 终端能收键盘打字(不激活 app/不跳出全屏)
+        // 不在显示时激活(否则别人全屏下会被切走/挡住);点终端时激活面板自然激活 app 打字。
         return;
     }
     // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
@@ -248,10 +248,10 @@ fn open_work_surface(
     .build() else {
         return;
     };
-    platform::make_float(&win); // 普通可激活窗 + 浮全屏(float 来自集合行为,非 nonactivating)
+    platform::make_float(&win); // 会激活的 NSPanel + 浮全屏(全屏辅助浮层,非 nonactivating)
     let _ = win.show();
     platform::show_over_fullscreen(&win);
-    platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
+    // 不在显示时激活(别人全屏下会被切走);点终端 → 激活面板自然激活 app → 打字 + 输入法
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)
     let wfc = win.clone();
     win.on_window_event(move |e| {

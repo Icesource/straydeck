@@ -76,34 +76,6 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
     }
 }
 
-/// Make the panel the key window WITHOUT activating our app (same call the island
-/// uses on expand). A non-activating panel can be the system key window while its
-/// app stays inactive — so the work surface receives the user's keystrokes (→ you
-/// can type in the terminal) without stealing the active app or jumping out of its
-/// fullscreen Space. The grill's "点终端自然成 key" never fired because nothing ever
-/// made the work surface key; this does it explicitly.
-#[cfg(target_os = "macos")]
-pub fn make_key(win: &tauri::WebviewWindow) {
-    use objc::runtime::{Object, YES};
-    use objc::{class, msg_send, sel, sel_impl};
-    let Ok(ptr) = win.ns_window() else { return };
-    if ptr.is_null() {
-        return;
-    }
-    let ns = ptr as *mut Object;
-    unsafe {
-        // WKWebView 只在 app 激活时才处理键盘事件 —— 非激活面板光 makeKey 不够(P0 spike
-        // 用 raw CGEvent「验证可打字」是假象:真键盘走的是 active-app 路由)。所以工作面
-        // 显示时激活 app + 成 key window,终端才真能打字。面板的 canJoinAllSpaces + 浮全屏
-        // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
-        let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-        let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
-        let _: () = msg_send![ns, makeKeyWindow];
-    }
-}
-#[cfg(not(target_os = "macos"))]
-pub fn make_key(_win: &tauri::WebviewWindow) {}
-
 /// Float the work surface over everything (incl. another app's fullscreen Space)
 /// but as a NORMAL, activatable window — NOT a non-activating panel. The float
 /// comes purely from collectionBehavior (canJoinAllSpaces | fullScreenAuxiliary)
@@ -114,17 +86,26 @@ pub fn make_key(_win: &tauri::WebviewWindow) {}
 /// activatable window → you can type in the terminal.
 #[cfg(target_os = "macos")]
 pub fn make_float(win: &tauri::WebviewWindow) {
-    use objc::runtime::{Object, NO};
-    use objc::{msg_send, sel, sel_impl};
+    use objc::runtime::{Class, Object, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
     let Ok(ptr) = win.ns_window() else { return };
     if ptr.is_null() {
         return;
     }
     let ns = ptr as *mut Object;
     unsafe {
+        // reclass NSPanel —— 普通窗在【别人 app 的全屏 Space】下召不出来;要 NSPanel +
+        // fullScreenAuxiliary 才能浮上去。但【不设 nonactivating】(那是给只显示的灵动岛
+        // 的,会堵死 WKWebView 键盘/输入法)→ 点它能正常激活 app → 终端可打字、输入法可弹。
+        let _ = object_setClass(ns, class!(NSPanel) as *const Class);
+        let _: () = msg_send![ns, setFloatingPanel: YES];
+        // NO:别在 app 失活时自动隐藏(失焦走 peek 缩胶囊,不是消失)。
+        let _: () = msg_send![ns, setHidesOnDeactivate: objc::runtime::NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: POPUP_WINDOW_LEVEL];
-        let _: () = msg_send![ns, setHidesOnDeactivate: NO];
     }
 }
 #[cfg(not(target_os = "macos"))]
