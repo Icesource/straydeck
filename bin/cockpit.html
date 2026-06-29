@@ -2775,11 +2775,13 @@
       // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 缩胶囊。
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
       // 半隐态点任意处 → 恢复聚焦;聚焦态点空白(termmask 透明区,非终端/面板)→ 失焦半隐。
-      // 点终端外的空白(termmask 透明区)→ 收起工作面(隐藏;点灵动岛卡再召回)。
+      // 点【终端/两翼以外的任何空白】→ 收起工作面(隐藏;点灵动岛卡再召回)。
+      // 之前只认 e.target===termmask,但空白处 target 常是别的容器 → 点了没反应。改成:
+      // 只要不在 终端盒/子卡栏/资源栏 这三块里,就算空白。
       document.addEventListener('mousedown', e=>{
-        if(e.target && e.target.classList && e.target.classList.contains('termmask')){
-          inv('peek_work_surface');
-        }
+        const t=e.target;
+        if(t && t.closest && (t.closest('.termbox')||t.closest('.termside')||t.closest('.termres'))) return;
+        inv('peek_work_surface');
       }, true);
     }
   }

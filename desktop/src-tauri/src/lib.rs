@@ -285,6 +285,9 @@ fn peek_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.hide();
     }
+    // 点工作面收起时,顺手把灵动岛收回 L1(点工作面是【本 app 内】事件,岛的 collapse
+    // 全局监听只对【别的 app】触发 → 不会自己收,这里显式通知)。
+    let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
 }
 
 /// 点半隐的工作面 → 恢复聚焦态。
