@@ -58,7 +58,6 @@ pub fn run() {
             peek_work_surface,
             restore_work_surface,
             open_dashboard,
-            ws_log,
             feed::get_bands,
         ])
         .setup(move |app| {
@@ -253,12 +252,28 @@ fn open_work_surface(
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
-    // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)
+    // 关窗 = 隐藏(下次召唤复用,不重载 cockpit);失焦(点到别处/穿透到后面 IDE)= 收起。
+    // 透明 gap 的点击会穿透到后面的 app,webview 收不到 → 没法靠 cockpit 判定收起;但那一下
+    // 会激活后面的 app、让工作面失去 key → 用 Focused(false) 收起,和点哪、布局都无关,最稳。
+    // armed:首次成 key(make_key 激活)后才武装,避免显示过程中的瞬时 false 把它秒收。
     let wfc = win.clone();
+    let app_ev = app.clone();
+    let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     win.on_window_event(move |e| {
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = wfc.hide();
+        use std::sync::atomic::Ordering;
+        match e {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = wfc.hide();
+            }
+            WindowEvent::Focused(true) => armed.store(true, Ordering::Relaxed),
+            WindowEvent::Focused(false) => {
+                if armed.swap(false, Ordering::Relaxed) {
+                    let _ = wfc.hide();
+                    let _ = app_ev.emit_to(ISLAND_LABEL, "island-collapse", ());
+                }
+            }
+            _ => {}
         }
     });
 }
@@ -281,15 +296,8 @@ fn ws_active_frame(app: &tauri::AppHandle) {
 /// 失焦 → 工作面收起:直接隐藏(不缩窗)。原本想缩成右下角胶囊,但这种透明无边框窗在
 /// 多屏下死活不肯 resize(objc setFrame / Tauri set_size 都缩不动),会变成一大片暗块。
 /// 隐藏不需要 resize、绝对可靠;点灵动岛的卡再召回(窗保持原尺寸,show 即复位)。
-/// 临时调试:cockpit 把点击目标打到 run-dev 日志(我能读到,webview console 读不到)。
-#[tauri::command]
-fn ws_log(msg: String) {
-    eprintln!("[WSLOG] {msg}");
-}
-
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
-    eprintln!("[WSLOG] peek_work_surface invoked (IPC works)");
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.hide();
     }

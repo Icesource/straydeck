@@ -2760,16 +2760,12 @@
       var iv=setInterval(function(){ if(document.querySelector('.termmask')){ l.remove(); clearInterval(iv); } },150);
       setTimeout(function(){ l.remove(); clearInterval(iv); },8000); })();
     const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
-    // 诊断:经 fetch(serve 会记日志,不需要 __TAURI__)上报 __TAURI__ 是否注入。
-    try{ fetch('/ping?wsdbg=' + encodeURIComponent('TAURI=' + (!!window.__TAURI__))); }catch(_){}
-    // mousedown 监听【移到 __TAURI__ 判断之外】,无条件运行 + 经 fetch 上报点击目标,
-    // 这样即使 __TAURI__ 没注入也能看到点击到底落在哪、有没有进 webview。peek 仍需 __TAURI__。
+    // 点【被 webview 接住的空白】(如终端下方缩略条区等不透明区,非可交互元素)→ 收起工作面。
+    // 注意:透明 gap 的点击会穿透到后面的 IDE、webview 根本收不到,那条由壳的【失焦收起】兜底
+    // (穿透那一下激活后面 app → 工作面失焦 → 隐藏)。所以这里只管接得住的空白。
     document.addEventListener('mousedown', e=>{
       const t=e.target;
-      const cl=(t&&(t.className&&t.className.baseVal!==undefined?t.className.baseVal:t.className)||t&&t.tagName)||'?';
-      const inter=!!(t&&t.closest&&t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select'));
-      try{ fetch('/ping?wsdbg=' + encodeURIComponent('md x='+e.clientX+' y='+e.clientY+' tgt='+cl+' inter='+inter)); }catch(_){}
-      if(inter) return;
+      if(t && t.closest && t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
