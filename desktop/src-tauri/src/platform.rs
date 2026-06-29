@@ -325,9 +325,10 @@ pub fn set_frame_alpha(_win: &tauri::WebviewWindow, _x: f64, _y: f64, _w: f64, _
 #[cfg(target_os = "macos")]
 pub fn ws_set_mode(win: &tauri::WebviewWindow, sw: f64, sh: f64, peek: bool) {
     if peek {
-        let w = (sw - 64.0) * 0.38;
-        let h = (sh - 64.0) * 0.38;
-        set_frame_alpha(win, sw - 22.0 - w, 22.0, w, h, 0.5);
+        // 半隐 = 屏幕右下角一根细胶囊(只显当前卡名),不挡屏;之前缩 38% 还是盖掉一大片。
+        let w = 264.0_f64.min(sw - 40.0);
+        let h = 46.0;
+        set_frame_alpha(win, sw - 18.0 - w, 18.0, w, h, 1.0);
     } else {
         // 留 32 边的大窗(不铺满,避开全屏 1x 缩放 bug):足够宽 → cockpit 走「浮动」
         // 布局(>1640),终端真居中、两侧面板悬浮;84% 在某些屏会掉进窄版 docked → 没居中。

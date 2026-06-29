@@ -437,6 +437,18 @@
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
+  /* 半隐 = 缩成右下角一根细胶囊:只显当前卡名 + 字形,不挡屏;点它复位。 */
+  body.surface-mode.ws-peeked .termbox{display:none}
+  .ws-cap{display:none}
+  body.surface-mode.ws-peeked .ws-cap{display:flex;position:fixed;inset:0;align-items:center;gap:9px;
+    padding:0 15px;border-radius:14px;cursor:pointer;box-sizing:border-box;
+    background:rgba(23,23,29,.92);backdrop-filter:blur(28px) saturate(1.4);-webkit-backdrop-filter:blur(28px) saturate(1.4);
+    border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55);
+    font-family:var(--sans);font-size:12.5px;color:var(--ink);white-space:nowrap;overflow:hidden}
+  .ws-cap .wsc-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--run)}
+  .ws-cap .wsc-dot.needs{background:var(--needs)} .ws-cap .wsc-dot.idle{background:#3a3a44}
+  .ws-cap .wsc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .ws-cap .wsc-hint{flex:none;font-size:14px;color:var(--ink-dim);line-height:1}
   .termbox{background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
@@ -2747,8 +2759,19 @@
     if(window.__TAURI__){
       const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};
       window.hideTerm=function(){ inv('close_work_surface'); };
-      // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 这里加类。
-      try{ window.__TAURI__.event.listen('ws-peeked', ()=>document.body.classList.add('ws-peeked')); }catch(_){}
+      // 半隐胶囊:右下角细条,显当前卡名 + 字形,点它复位。
+      var cap=document.createElement('div'); cap.className='ws-cap';
+      cap.innerHTML='<span class="wsc-dot"></span><span class="wsc-name"></span><span class="wsc-hint">⤢</span>';
+      document.body.appendChild(cap);
+      function wsPeekShow(){
+        var sid=getTermModal()&&getTermModal().dataset.sid, nm=sid||'', band='running';
+        try{ var fam=termFamily(sid); if(fam&&fam.root){ nm=fam.root.name||nm; band=fam.root.band||band; } }catch(_){}
+        cap.querySelector('.wsc-name').textContent=nm;
+        cap.querySelector('.wsc-dot').className='wsc-dot '+(band==='needs'?'needs':(band==='idle'||band==='done'?'idle':''));
+        document.body.classList.add('ws-peeked');
+      }
+      // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 缩胶囊。
+      try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
       // 半隐态点任意处 → 恢复聚焦;聚焦态点空白(termmask 透明区,非终端/面板)→ 失焦半隐。
       document.addEventListener('mousedown', e=>{
         if(document.body.classList.contains('ws-peeked')){
@@ -2756,7 +2779,7 @@
           document.body.classList.remove('ws-peeked'); inv('restore_work_surface'); return;
         }
         if(e.target && e.target.classList && e.target.classList.contains('termmask')){
-          document.body.classList.add('ws-peeked'); inv('peek_work_surface');
+          wsPeekShow(); inv('peek_work_surface');
         }
       }, true);
     }

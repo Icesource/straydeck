@@ -306,12 +306,22 @@ fn restore_work_surface(app: tauri::AppHandle) {
 
 /// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。
 #[tauri::command]
-fn open_dashboard(app: tauri::AppHandle) {
+fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        // 清掉聚焦 hash → 回到全局看板
-        let _ = w.eval("if(location.hash){location.hash='';}");
+        // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮);
+        // 无 sid(托盘菜单)→ 回全局看板。
+        match sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
+            Some(safe) => {
+                let _ = w.eval(&format!(
+                    "location.hash='focus={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+                ));
+            }
+            None => {
+                let _ = w.eval("if(location.hash){location.hash='';}");
+            }
+        }
     }
 }

@@ -82,19 +82,19 @@ test('L1 spectrum has one segment per top-level card (7), grouped by workspace (
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(4);
 });
 
-test('clicking a card → open_work_surface(card); terminal button → open_work_surface(terminal)', async ({ page }) => {
+test('三视图闭环:点卡名 → open_dashboard(大看板·定位卡);点终端图标 → open_work_surface(terminal)', async ({ page }) => {
   await mount(page);
-  // expand to L3 so its leaves are the active (clickable) layer
+  // 点卡名(leaf 行)→ 大看板,定位到该卡(不再直接弹终端工作面)
   await page.evaluate(() => window.__island.setLevel(3));
   await page.locator('#mind .leaf', { hasText: 'HSF E2E 仓库规范梳理' }).click();
-  let calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
-  expect(calls.find(c => c.args.sid === 's1' && c.args.view === 'card')).toBeTruthy();
+  let dash = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
+  expect(dash.find(c => c.args.sid === 's1')).toBeTruthy();
 
-  // terminal button on the L2 row → work surface focused on its terminal tab
+  // 终端图标 → 终端工作面(view:terminal)
   await page.evaluate(() => window.__island.setLevel(2));
   await page.locator('#l2list .row', { hasText: 'HSF E2E 仓库规范梳理' }).locator('.term').click();
-  calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
-  expect(calls.find(c => c.args.sid === 's1' && c.args.view === 'terminal')).toBeTruthy();
+  const ws = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
+  expect(ws.find(c => c.args.sid === 's1' && c.args.view === 'terminal')).toBeTruthy();
 });
 
 test('L2 active list shows only needs+running (5), idle collapsed', async ({ page }) => {

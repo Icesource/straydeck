@@ -264,7 +264,8 @@
     document.querySelectorAll('.row,.leaf').forEach(r=>{
       r.addEventListener('click', e=>{
         if(e.target.closest('.term')) return;
-        const sid=r.dataset.sid; if(sid){ invoke('open_work_surface', {sid, view:'card'}); setLevel(1); }
+        // 三视图闭环:点卡名 → 大看板(定位到该卡);点终端图标(.term)→ 终端工作面。
+        const sid=r.dataset.sid; if(sid){ invoke('open_dashboard', {sid}); setLevel(1); }
       });
     });
     document.querySelectorAll('.term').forEach(b=>b.addEventListener('click', e=>{
@@ -280,8 +281,12 @@
     document.getElementById('island').dataset.level=level;
     requestAnimationFrame(()=>{
       const isl=document.getElementById('island');
-      const w = level===1 ? isl.scrollWidth : (level===2?420:548);
-      const h = isl.scrollHeight;
+      // 用【当前层】的实际尺寸,别用 isl.scrollHeight:隐藏的 L2/L3 层是 absolute+内容溢出,
+      // #island overflow:hidden 下 scrollHeight 仍会算上那溢出 → L1 窗口被撑到展开态大小,
+      // hover 命中区比可见光谱条大一圈(没碰到岛就弹)。量当前层 = 命中区贴合可见内容。
+      const a = isl.querySelector('.L'+level);
+      const w = level===1 ? (a?a.scrollWidth:isl.scrollWidth) : (level===2?420:548);
+      const h = (level===1 && a) ? a.scrollHeight : isl.scrollHeight;
       invoke('island_resize', {w: Math.ceil(w), h: Math.ceil(h)});
     });
   }
