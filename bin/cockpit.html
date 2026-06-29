@@ -2346,7 +2346,26 @@
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     if(nt&&act) nt.href=act.src;
+    // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动聚焦它,
+    // 面板成 key 后键盘才直达 xterm(否则键盘打进 webview 文档,终端收不到字)。
+    if(act && document.body.classList.contains('surface-mode')) wsFocusTerm(act);
     _termsSave();
+  }
+  // 反复聚焦活动终端(iframe 可能还在加载,多打几拍兜底)。光 iframe.focus() 只聚焦
+  // iframe 元素、不聚焦里面的 xterm → 键盘还是进不去;/term/ 是同源反代,直接伸进去
+  // 聚焦 xterm 的 helper-textarea(并触发一次 xterm.focus()),键盘才真落到终端。
+  function wsFocusTerm(f){
+    const foc=()=>{
+      try{ f.contentWindow && f.contentWindow.focus(); }catch(_){}
+      try{ f.focus(); }catch(_){}
+      try{
+        const d=f.contentDocument; if(!d) return;
+        const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
+        if(ta) ta.focus();
+        const t=f.contentWindow&&f.contentWindow.term; if(t&&t.focus) t.focus();
+      }catch(_){}
+    };
+    foc(); [80,250,600,1200].forEach(d=>setTimeout(foc, d));
   }
   // Header tabs (one per 一级卡片 family). Split out of setActiveTerm so the data
   // refresh loop can re-run it — otherwise the tab's status icon froze at whatever
