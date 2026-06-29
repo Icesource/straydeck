@@ -270,31 +270,18 @@ fn close_work_surface(app: tauri::AppHandle) {
     }
 }
 
-/// 主显示器逻辑尺寸(从已显示的灵动岛窗拿,= Cocoa 点)。
-fn ws_screen(app: &tauri::AppHandle) -> (f64, f64) {
-    app.get_webview_window(ISLAND_LABEL)
-        .and_then(|w| w.primary_monitor().ok().flatten())
-        .map(|m| {
-            let s = m.scale_factor();
-            (m.size().width as f64 / s, m.size().height as f64 / s)
-        })
-        .unwrap_or((1440.0, 900.0))
-}
-
-/// 工作面聚焦态:84%×86% 居中 + 不透明。
+/// 工作面聚焦态:留 32 边的大窗(几何相对窗口当前所在显示器,多屏安全)。
 fn ws_active_frame(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let (sw, sh) = ws_screen(app);
-        platform::ws_set_mode(&w, sw, sh, false);
+        platform::ws_set_mode(&w, false);
     }
 }
 
-/// 失焦 → 工作面半隐:缩到右下角 + 半透(点回恢复)。
+/// 失焦 → 工作面半隐:缩到【当前屏】右下角一根细胶囊(点回恢复)。
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let (sw, sh) = ws_screen(&app);
-        platform::ws_set_mode(&w, sw, sh, true);
+        platform::ws_set_mode(&w, true);
     }
 }
 

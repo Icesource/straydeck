@@ -416,11 +416,13 @@
     backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
     border:1px solid rgba(255,255,255,.10);border-radius:17px;
     box-shadow:0 34px 90px rgba(0,0,0,.62),inset 0 .5px 0 rgba(255,255,255,.08)}
+  /* 两翼和中央终端盒用【同一种材质】(不再是另做一块发灰的毛玻璃)→ 三件套像一块连续的
+     表面,更自然、更干净。同 bg/blur/描边/顶部高光,只是更小的圆角和阴影(辅助件不抢主)。*/
   body.surface-mode .termside,body.surface-mode .termres{
-    background:rgba(19,19,25,.74);  /* 略提实底:玻璃感还在,但字不再被花壁纸糊住 */
-    backdrop-filter:blur(32px) saturate(1.4);-webkit-backdrop-filter:blur(32px) saturate(1.4);
-    border:1px solid rgba(255,255,255,.09);border-radius:16px;
-    box-shadow:0 24px 64px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.07);padding:12px 11px}
+    background:rgba(23,23,29,.82);
+    backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
+    border:1px solid rgba(255,255,255,.10);border-radius:14px;
+    box-shadow:0 22px 60px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.08);padding:12px 11px}
   /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
   body.surface-mode .termside{right:calc(50% + 566px)}
   body.surface-mode .termres{left:calc(50% + 566px)}

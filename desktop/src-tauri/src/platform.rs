@@ -316,50 +316,36 @@ pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bo
 #[cfg(not(target_os = "macos"))]
 pub fn island_set_frame(_win: &tauri::WebviewWindow, _w: f64, _h: f64, _expanded: bool) {}
 
-/// Set a window's frame (Cocoa points, bottom-left origin) + alpha in one go.
-/// Used for the work-surface 失焦半隐:聚焦态铺大 alpha 1,半隐态缩到右下角 alpha .5。
-/// Tauri's set_size/opacity don't reliably hit our reclassed NSPanel, so objc.
+/// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
+/// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片
+/// 暗块)。工作面现在是普通窗(非借壳 NSPanel),Tauri set_size/set_position 可用。
+/// 聚焦态 = 留 32 边的大窗;半隐态 = 该屏右下角一根细胶囊。
 #[cfg(target_os = "macos")]
-pub fn set_frame_alpha(win: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64, alpha: f64) {
-    use objc::runtime::Object;
-    use objc::{msg_send, sel, sel_impl};
-    let Ok(ptr) = win.ns_window() else { return };
-    if ptr.is_null() {
+pub fn ws_set_mode(win: &tauri::WebviewWindow, peek: bool) {
+    use tauri::{LogicalPosition, LogicalSize};
+    let Some(mon) = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+    else {
         return;
-    }
-    let target = NSRect {
-        origin: NSPoint { x, y },
-        size: NSSize { width: w, height: h },
     };
-    let ns = ptr as *mut Object;
-    unsafe {
-        let animator: *mut Object = msg_send![ns, animator];
-        let _: () = msg_send![animator, setFrame: target display: true];
-        let _: () = msg_send![animator, setAlphaValue: alpha];
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_frame_alpha(_win: &tauri::WebviewWindow, _x: f64, _y: f64, _w: f64, _h: f64, _a: f64) {}
-
-/// 工作面两态几何(sw/sh = 主显示器逻辑尺寸 = Cocoa 点):
-/// 聚焦态 = 84%×86% 居中、不透明(四周露出 IDE);半隐态 = 缩到右下角 ~34%、半透。
-#[cfg(target_os = "macos")]
-pub fn ws_set_mode(win: &tauri::WebviewWindow, sw: f64, sh: f64, peek: bool) {
+    let s = mon.scale_factor();
+    let (mx, my) = (mon.position().x as f64 / s, mon.position().y as f64 / s);
+    let (mw, mh) = (mon.size().width as f64 / s, mon.size().height as f64 / s);
     if peek {
-        // 半隐 = 屏幕右下角一根细胶囊(只显当前卡名),不挡屏;之前缩 38% 还是盖掉一大片。
-        let w = 264.0_f64.min(sw - 40.0);
-        let h = 46.0;
-        set_frame_alpha(win, sw - 18.0 - w, 18.0, w, h, 1.0);
+        let (cw, ch, m) = (264.0_f64.min(mw - 40.0), 46.0, 18.0);
+        let _ = win.set_size(LogicalSize::new(cw, ch));
+        let _ = win.set_position(LogicalPosition::new(mx + mw - cw - m, my + mh - ch - m));
     } else {
-        // 留 32 边的大窗(不铺满,避开全屏 1x 缩放 bug):足够宽 → cockpit 走「浮动」
-        // 布局(>1640),终端真居中、两侧面板悬浮;84% 在某些屏会掉进窄版 docked → 没居中。
-        set_frame_alpha(win, 32.0, 32.0, sw - 64.0, sh - 64.0, 1.0);
+        let _ = win.set_size(LogicalSize::new(mw - 64.0, mh - 64.0));
+        let _ = win.set_position(LogicalPosition::new(mx + 32.0, my + 32.0));
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn ws_set_mode(_win: &tauri::WebviewWindow, _sw: f64, _sh: f64, _peek: bool) {}
+pub fn ws_set_mode(_win: &tauri::WebviewWindow, _peek: bool) {}
 
 /// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
 /// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
@@ -390,17 +376,8 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
             Ok(v) => v,
             _ => return,
         };
-        let mon = match app
-            .get_webview_window(crate::ISLAND_LABEL)
-            .and_then(|w| w.primary_monitor().ok().flatten())
-        {
-            Some(m) => m,
-            None => return,
-        };
-        let scale = mon.scale_factor();
-        let sw_phys = mon.size().width as f64;
-        // 已是半隐(小窗)→ 不重复;只在聚焦态(大窗)响应。
-        if (s.width as f64) <= sw_phys * 0.5 {
+        // 已是半隐(小窗,胶囊 264 逻辑 ≈ 528 物理)→ 不重复;只在聚焦态(大窗)响应。
+        if (s.width as f64) < 700.0 {
             return;
         }
         let inside = cur.x >= p.x as f64
@@ -410,7 +387,7 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
         if inside {
             return; // 点在工作面内 → 不是失焦
         }
-        ws_set_mode(&win, sw_phys / scale, mon.size().height as f64 / scale, true);
+        ws_set_mode(&win, true);
         let _ = app.emit_to(crate::WS_LABEL, "ws-peeked", ());
     });
     let handler = handler.copy();
