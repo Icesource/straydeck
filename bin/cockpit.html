@@ -143,6 +143,7 @@
   .band[data-band="running"] .band-head .glyph,.band[data-band="running"] .band-head .htxt{color:var(--run)}
   .band[data-band="idle"] .band-head .glyph,.band[data-band="idle"] .band-head .htxt{color:var(--idle)}
   .band[data-band="done"] .band-head .glyph,.band[data-band="done"] .band-head .htxt{color:var(--done)}
+  .band[data-band="archived"] .band-head .glyph,.band[data-band="archived"] .band-head .htxt{color:var(--ink-faint)}
   .band[data-band="paused"] .band-head .glyph,.band[data-band="paused"] .band-head .htxt{color:var(--paused)}
   .band[data-band="parked"] .band-head .glyph,.band[data-band="parked"] .band-head .htxt{color:var(--parked)}
   .band[data-band="parked"] .band-head .woke{color:var(--parked-wake);font-weight:600;margin-left:7px}
@@ -250,7 +251,7 @@
   .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
   .row[data-band="running"]{background:var(--run-bg)}
   .row[data-band="idle"] .name .t{color:var(--ink-dim)}
-  .row[data-band="done"],.row[data-band="paused"]{opacity:.72}
+  .row[data-band="done"],.row[data-band="paused"],.row[data-band="archived"]{opacity:.72}
   /* DD-038 挂起:挂起中=冷灰淡出(像搁置);到点=暖色高亮提醒(不跳带,不抢顶) */
   .row[data-band="parked"]{opacity:.74}
   .row[data-band="parked"] .timer{color:var(--parked)}
@@ -963,7 +964,7 @@
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
-        band:'done', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
+        band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
@@ -1098,7 +1099,7 @@
     sub:'· attention cockpit',
     hud_inflight:'In flight', hud_needs:'Waiting on you', hud_review:'To review', hud_airun:'AI running', hud_idle:'Idle',
     band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
-    band_idle:'Idle', band_done:'Done', band_parked:'Snoozed', band_paused:'Paused',
+    band_idle:'Idle', band_done:'Done', band_archived:'Archived', band_parked:'Snoozed', band_paused:'Paused',
     btn_new:'＋ New task',
     btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
@@ -1232,13 +1233,14 @@
   }
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
     {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'完成',collapse:true},
+    {key:'archived',glyph:'📦',label:'归档',collapse:true},
     {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
   // DD-038: 挂起(主动按下,到点自动醒)排在「本周完成」之后、「搁置」之前;两者都折叠
   // 但语义不同——挂起=主动+有唤醒时间,搁置=被动衰减。
-  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,parked:5,paused:6};
+  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,archived:5,parked:6,paused:7};
   // family roll-up rank: like RANK but running OUTRANKS done_unread — if anything
   // in the card family is still running, the whole card is 进行中, not 待查看.
-  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,parked:5,paused:6};
+  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,archived:5,parked:6,paused:7};
   const LV={card:'卡',chip:'片'};  // DD-033: thread level removed (card = session)
   // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
   // main/side tier split comes from cache/config.json `main_workspaces`
