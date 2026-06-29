@@ -2760,6 +2760,18 @@
       var iv=setInterval(function(){ if(document.querySelector('.termmask')){ l.remove(); clearInterval(iv); } },150);
       setTimeout(function(){ l.remove(); clearInterval(iv); },8000); })();
     const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
+    // 诊断:经 fetch(serve 会记日志,不需要 __TAURI__)上报 __TAURI__ 是否注入。
+    try{ fetch('/ping?wsdbg=' + encodeURIComponent('TAURI=' + (!!window.__TAURI__))); }catch(_){}
+    // mousedown 监听【移到 __TAURI__ 判断之外】,无条件运行 + 经 fetch 上报点击目标,
+    // 这样即使 __TAURI__ 没注入也能看到点击到底落在哪、有没有进 webview。peek 仍需 __TAURI__。
+    document.addEventListener('mousedown', e=>{
+      const t=e.target;
+      const cl=(t&&(t.className&&t.className.baseVal!==undefined?t.className.baseVal:t.className)||t&&t.tagName)||'?';
+      const inter=!!(t&&t.closest&&t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select'));
+      try{ fetch('/ping?wsdbg=' + encodeURIComponent('md x='+e.clientX+' y='+e.clientY+' tgt='+cl+' inter='+inter)); }catch(_){}
+      if(inter) return;
+      try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
+    }, true);
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
     if(window.__TAURI__){
       const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};
@@ -2775,22 +2787,7 @@
         cap.querySelector('.wsc-dot').className='wsc-dot '+(band==='needs'?'needs':(band==='idle'||band==='done'?'idle':''));
         document.body.classList.add('ws-peeked');
       }
-      // 失焦半隐由壳的全局监听触发(点工作面外的 IDE)→ 发 ws-peeked 事件 → 缩胶囊。
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
-      // 半隐态点任意处 → 恢复聚焦;聚焦态点空白(termmask 透明区,非终端/面板)→ 失焦半隐。
-      // 点【终端/两翼以外的任何空白】→ 收起工作面(隐藏;点灵动岛卡再召回)。
-      // 之前只认 e.target===termmask,但空白处 target 常是别的容器 → 点了没反应。改成:
-      // 只要不在 终端盒/子卡栏/资源栏 这三块里,就算空白。
-      const invA=(c,a)=>{try{window.__TAURI__.core.invoke(c,a);}catch(_){}};
-      document.addEventListener('mousedown', e=>{
-        const t=e.target;
-        const cl=(t&&(t.className&&t.className.baseVal!==undefined?t.className.baseVal:t.className)||t&&t.tagName)||'?';
-        const inter=!!(t&&t.closest&&t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select'));
-        const rect=t&&t.getBoundingClientRect&&t.getBoundingClientRect();
-        invA('ws_log',{msg:'[md] x='+e.clientX+' y='+e.clientY+' target='+cl+' inter='+inter+(rect?' tgtsize='+Math.round(rect.width)+'x'+Math.round(rect.height):'')});
-        if(inter) return;
-        inv('peek_work_surface');
-      }, true);
     }
   }
 

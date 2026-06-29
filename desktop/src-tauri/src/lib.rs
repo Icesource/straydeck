@@ -289,6 +289,7 @@ fn ws_log(msg: String) {
 
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
+    eprintln!("[WSLOG] peek_work_surface invoked (IPC works)");
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.hide();
     }
