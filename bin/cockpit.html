@@ -930,10 +930,11 @@
     const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
       const b=bandFor(init);
-      // 「本周完成」只收本周完成的:历史的 done/sealed 卡归入「归档」周视图(serve.py
-      // 已把 status==done 喂给 /api/archive-weeks),不在实时看板里长期堆积 —— 否则
-      // 周一啥也没干也会显示一堆"本周完成"。与下方归档卡同一把 weekStart 尺子。
-      if(b.band==='done' && Date.parse(init.last_activity_at)<weekStart) continue;
+      // 完成的卡不再因"过了本周"就从看板消失(用户 2026-06-29:完成了但还想继续的卡,
+      // 这周发现去了「上周归档」—— 看板里找不到、也打不开)。status=done 的卡(非显式
+      // 归档)留在「完成」带(折叠、可开,随手 resume 继续),由用户【显式归档】来收走;
+      // 只有 sealed(会话内沉淀的冻结成果)按周归入「归档」周视图。
+      if(b.band==='done' && init.sealed && Date.parse(init.last_activity_at)<weekStart) continue;
       const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
@@ -1097,7 +1098,7 @@
     sub:'· attention cockpit',
     hud_inflight:'In flight', hud_needs:'Waiting on you', hud_review:'To review', hud_airun:'AI running', hud_idle:'Idle',
     band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
-    band_idle:'Idle', band_done:'Done this week', band_parked:'Snoozed', band_paused:'Paused',
+    band_idle:'Idle', band_done:'Done', band_parked:'Snoozed', band_paused:'Paused',
     btn_new:'＋ New task',
     btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
@@ -1230,7 +1231,7 @@
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
   }
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
-    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'本周完成',collapse:true},
+    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'完成',collapse:true},
     {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
   // DD-038: 挂起(主动按下,到点自动醒)排在「本周完成」之后、「搁置」之前;两者都折叠
   // 但语义不同——挂起=主动+有唤醒时间,搁置=被动衰减。
