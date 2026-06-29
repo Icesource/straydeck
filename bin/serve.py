@@ -2335,6 +2335,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     items.append({"name": init.get("name") or init.get("id"),
                                   "ws": rec.get("from_workspace") or ws_dir.name,
                                   "kind": "archived",
+                                  "id": init.get("id"),       # for 恢复 (unarchive)
                                   "when": rec.get("archived_at") or init.get("last_activity_at")})
         try:
             d = json.loads(DASHBOARD_JSON.read_text())
@@ -2872,6 +2873,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-merge": "_handle_subcard_merge",
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
+        "/api/unarchive": "_handle_unarchive",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
         "/api/dim": "_handle_dim",
@@ -3725,6 +3727,55 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     except Exception:
                         pass
             self._remove_from_dashboard(iid)
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_unarchive(self, body: dict):
+        """恢复 (用户 2026-06-29): bring a previously-archived card back to the
+        board. Deletes its archive tombstone (cache/archive/<ws>/<id>.json) so the
+        next pipeline run keeps it, AND re-inserts the stored card into
+        dashboard.json so it reappears immediately (status=done → 完成 band,
+        openable). The session still exists, so a later assemble refreshes it."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            rec = None
+            with _cache_lock("overrides"):
+                if ARCHIVE_DIR.is_dir():
+                    for ws_dir in ARCHIVE_DIR.iterdir():
+                        f = ws_dir / f"{iid}.json"
+                        if f.is_file():
+                            try:
+                                rec = json.loads(f.read_text())
+                            except Exception:
+                                rec = {}
+                            f.unlink()
+                            break
+            if rec is None:
+                return self._reply(404, {"error": "not archived", "id": iid})
+            init = rec.get("initiative") or {}
+            ws_name = rec.get("from_workspace") or "unknown"
+            if init.get("id"):
+                try:
+                    d = json.loads(DASHBOARD_JSON.read_text())
+                    present = any(i.get("id") == iid
+                                  for w in d.get("workspaces", [])
+                                  for i in (w.get("initiatives") or []))
+                    if not present:
+                        tgt = next((w for w in d.get("workspaces", [])
+                                    if w.get("name") == ws_name), None)
+                        if tgt is None:
+                            tgt = {"name": ws_name, "initiatives": []}
+                            d.setdefault("workspaces", []).append(tgt)
+                        tgt.setdefault("initiatives", []).append(init)
+                        sys.path.insert(0, str(REPO_ROOT / "bin"))
+                        import classify
+                        classify.atomic_write_json(DASHBOARD_JSON, d)
+                        threading.Thread(target=regenerate_html, daemon=True).start()
+                except Exception:
+                    pass
             return self._reply(200, {"ok": True})
         except Exception as e:
             return self._reply(500, {"error": str(e)})

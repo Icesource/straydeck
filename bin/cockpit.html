@@ -627,8 +627,10 @@
   .aw-proj{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--hair-soft)}
   .aw-ws{font-family:var(--mono);font-size:11px;color:var(--ink-faint);min-width:130px;padding-top:3px}
   .aw-items{display:flex;flex-direction:column;gap:3px;flex:1}
-  .aw-item{font-size:12px;color:var(--ink-dim);border:1px solid var(--hair);border-radius:6px;padding:3px 9px;background:var(--bg)}
+  .aw-item{font-size:12px;color:var(--ink-dim);border:1px solid var(--hair);border-radius:6px;padding:3px 9px;background:var(--bg);display:inline-flex;align-items:center;gap:7px}
   .aw-item.done{color:var(--done)}
+  .aw-restore{font-size:11px;color:var(--ink-faint);background:transparent;border:1px solid var(--hair);border-radius:5px;padding:1px 7px;cursor:pointer}
+  .aw-restore:hover{color:var(--needs);border-color:var(--needs-edge);background:rgba(255,168,64,.08)}
 
   /* ── 桌宠 + tips 气泡 (DD-006, 从 classic 页迁移) ──────────────────
      一只走动的像素猫蹲在驾驶舱右下角,旁边的气泡轮播 AI 生成的提示
@@ -1013,12 +1015,19 @@
       if(!weeks.length){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_empty','还没有完成 / 归档的工作')}</div>`; return; }
       board.innerHTML=weeks.map(w=>{
         const byWs={}; (w.items||[]).forEach(it=>{(byWs[it.ws]=byWs[it.ws]||[]).push(it);});
-        const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}</span>`).join('')+`</div></div>`).join('');
+        const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}${(it.kind==='archived'&&it.id)?`<button class="aw-restore" title="${esc(t('btn_restore_t','恢复到看板,继续用'))}" onclick="unarchiveInit(event,'${esc(it.id)}','${esc((it.name||'').replace(/'/g,'’'))}')">♻ ${t('btn_restore','恢复')}</button>`:''}</span>`).join('')+`</div></div>`).join('');
         const rep=w.has_report?`<span class="aw-rep" title="${esc(t('arch_report_t','基于 DD-006 周报提炼'))}">${t('arch_report','周报')}</span>`:'';
         const hl=(w.highlights&&w.highlights.length)?`<ul class="aw-hl">`+w.highlights.map(h=>`<li>${esc(h)}</li>`).join('')+`</ul>`:'';
         return `<section class="aw-week"><div class="aw-head"><span class="aw-label">${esc(w.label)}</span><span class="aw-wk">${esc(w.week)}</span>${rep}<span class="aw-cnt">${w.count}${LANG==='en'?'':' 项'}</span></div><div class="aw-summary">${esc(w.summary)}</div>${hl}${groups}</section>`;
       }).join('');
     }catch(_){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_load_fail','加载失败')}</div>`; }
+  }
+  // 恢复(解除归档):把卡从归档拿回看板继续用。删墓碑 + 重插 dashboard,刷新归档视图 + 看板。
+  async function unarchiveInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
+    try{ const r=await fetch(ORIGIN+'/api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+      if(!r.ok)throw 0; toast(t('to_restored','已恢复:')+name);
+      setTimeout(()=>{renderArchive(); loadData();},400);
+    }catch(_){ toast(t('to_restore_fail','恢复失败')); }
   }
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
@@ -1175,6 +1184,7 @@
     // action toasts + new-task dialog
     to_no_id:'No card id', to_working:'Working…', to_action_fail:'Action failed',
     to_archived:'Archived', to_archive_fail:'Archive failed', to_deleted:'Deleted', to_delete_fail:'Delete failed',
+    btn_restore:'Restore', btn_restore_t:'Restore to the board and keep working', to_restored:'Restored: ', to_restore_fail:'Restore failed',
     to_bad_time:'Invalid time', to_parking:'Snoozing…', to_parked:'☾ Snoozed', to_park_fail:'Snooze failed',
     to_unparked:'Unsnoozed', to_unpark_fail:'Unsnooze failed', to_cancelled:'Cancelled', to_close_fail:'Close failed',
     to_merge_notify:'Notifying the sub-card to merge…', to_merge_fail:'Merge failed',
