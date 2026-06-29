@@ -58,6 +58,7 @@ pub fn run() {
             peek_work_surface,
             restore_work_surface,
             open_dashboard,
+            ws_log,
             feed::get_bands,
         ])
         .setup(move |app| {
@@ -280,6 +281,12 @@ fn ws_active_frame(app: &tauri::AppHandle) {
 /// 失焦 → 工作面收起:直接隐藏(不缩窗)。原本想缩成右下角胶囊,但这种透明无边框窗在
 /// 多屏下死活不肯 resize(objc setFrame / Tauri set_size 都缩不动),会变成一大片暗块。
 /// 隐藏不需要 resize、绝对可靠;点灵动岛的卡再召回(窗保持原尺寸,show 即复位)。
+/// 临时调试:cockpit 把点击目标打到 run-dev 日志(我能读到,webview console 读不到)。
+#[tauri::command]
+fn ws_log(msg: String) {
+    eprintln!("[WSLOG] {msg}");
+}
+
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {

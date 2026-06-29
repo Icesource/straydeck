@@ -8,6 +8,9 @@
 #   ./dev/run-dev.sh --no-seed    # empty cache
 set -euo pipefail
 
+# 调试期:把全部输出 tee 到固定文件,方便远程读 [WSLOG]/[ws-peek] 等日志(你的终端照常显示)。
+exec > >(tee /tmp/stray-desktop-dev.log) 2>&1
+
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 SERVE_PY="$REPO_ROOT/bin/serve.py"
