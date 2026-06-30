@@ -855,6 +855,10 @@
   // ms-timestamp of this week's Monday 00:00 (local) — the 本周完成 cutoff.
   function weekStartTs(){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-((d.getDay()+6)%7)); return d.getTime(); }
   const DONE_GRACE_DAYS=7;   // 完成的卡在看板上停留几天后退到「归档」周视图(滚动窗,非刀切)
+  // serve 的 parent_session_id 挂载偶尔漏(_created.link 时挂时不挂)→ 子卡时而不归
+  // 父卡、单独冒出顶部 tab(用户 2026-06-30)。客户端记住每张卡见过的 parent,缺失就回填,
+  // grouping/tab 归属从此稳定、不再闪。
+  const _PARENT_MEM={};
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -934,6 +938,10 @@
     const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
       const b=bandFor(init);
+      // 回填/记住 parent_session_id(治 serve 漏挂导致的子卡归属闪烁)
+      (init.sessions||[]).forEach(s=>{ if(!s)return;
+        if(init.parent_session_id) _PARENT_MEM[s]=init.parent_session_id;
+        else if(_PARENT_MEM[s]) init.parent_session_id=_PARENT_MEM[s]; });
       // 完成的卡用「滚动 N 天宽限窗」从看板退场,而非过去那刀切的【本周一】边界(刀切=
       // 周五完成的卡周一就消失,用户 2026-06-29 第一次抱怨;而"永不退场"又让一堆 11~32 天
       // 前完成的旧卡堆满看板,第二次抱怨)。折中:完成的卡在看板停留 DONE_GRACE_DAYS 天(自
@@ -2280,7 +2288,19 @@
     ta.addEventListener('keydown',ev=>{ if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))go(); if(ev.key==='Escape')close(); });
   }
   // the 一级卡片 (top-level parent) session id for any session in its family.
-  function familyRootSid(sid){ const fam=termFamily(sid); if(!fam) return sid;
+  function familyRootSid(sid){
+    // A sub-card's family root = its parent_session_id (flatten keeps chains ≤1
+    // deep). Check the persistent _PARENT_MEM FIRST (keyed by sid) — authoritative
+    // and robust against the parent link flickering / a sealed-segment row of the
+    // same session shadowing the real card. Otherwise an ungrouped sub-card resolves
+    // to itself (termFamily branch A) and breaks out into its own header tab.
+    // (用户 2026-06-30:点子卡它跳成顶部独立 tab。)
+    if(_PARENT_MEM[sid]) return _PARENT_MEM[sid];
+    const rows=DATA.rows||[];
+    let row=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));
+    if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>c.session===sid||(c.sessions||[]).includes(sid)); if(c){ row=c; break; } }
+    if(row&&row.parent_session_id) return row.parent_session_id;
+    const fam=termFamily(sid); if(!fam) return sid;
     return fam.root.session||(fam.root.sessions||[])[0]||sid; }
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
