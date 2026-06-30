@@ -59,6 +59,7 @@ pub fn run() {
             peek_work_surface,
             restore_work_surface,
             open_dashboard,
+            get_widget_mode,
             feed::get_bands,
         ])
         .setup(move |app| {
@@ -73,6 +74,11 @@ pub fn run() {
             app.manage(HostState(Mutex::new(host)));
             app.manage(BaseUrl(base_url.clone()));
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
+            let widget_on = load_widget_mode(&handle);
+            app.manage(WidgetMode {
+                on: std::sync::atomic::AtomicBool::new(widget_on),
+                anchor: Mutex::new((18.0, 18.0)),
+            });
 
             // 2. 主窗 = cockpit(工作面 ② + 大看板 ③ 共用),模型 A 下**启动即隐**,按需召唤。
             let main = WebviewWindowBuilder::new(
@@ -110,8 +116,32 @@ pub fn run() {
             .skip_taskbar(true)
             .build()?;
             platform::make_panel(&island); // 非激活面板 + 浮全屏集合行为
-            center_island_top(&island, ISLAND_W0);
             platform::show_over_fullscreen(&island);
+            // 持久化的小组件模式:开则左上角 + 可拖(CSS 更透由岛页 load 时读 get_widget_mode 加);
+            // 否则顶部居中。
+            if widget_on {
+                position_island_widget(&handle, &island);
+                platform::set_island_movable(&island, true);
+            } else {
+                center_island_top(&island, ISLAND_W0);
+            }
+            // 小组件模式下拖动岛 → Moved 更新 anchor,这样后续 hover resize 还锚在拖到的位置。
+            let isl_app = handle.clone();
+            island.on_window_event(move |e| {
+                if let WindowEvent::Moved(pos) = e {
+                    if let Some(st) = isl_app.try_state::<WidgetMode>() {
+                        if st.on.load(std::sync::atomic::Ordering::Relaxed) {
+                            let scale = isl_app
+                                .get_webview_window(ISLAND_LABEL)
+                                .and_then(|w| w.scale_factor().ok())
+                                .unwrap_or(2.0);
+                            if let Ok(mut g) = st.anchor.lock() {
+                                *g = (pos.x as f64 / scale, pos.y as f64 / scale);
+                            }
+                        }
+                    }
+                }
+            });
             // 点岛外任意处 → 岛收回 L1(岛是后台面板,无 focus/blur,靠全局监听)。
             platform::install_island_collapse(handle.clone());
             // 鼠标移上岛 → 展开 L2(全局 mouseMoved 追踪,后台面板自身 webview 追不到)。
@@ -135,7 +165,7 @@ pub fn run() {
             position_dock(&dock);
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
-            tray::build(&handle)?;
+            tray::build(&handle, widget_on)?;
             let bands = feed::Feed::spawn(handle.clone(), base_url);
             app.manage(feed::SharedBands(bands));
 
@@ -182,8 +212,15 @@ fn island_resize(app: tauri::AppHandle, w: f64, h: f64) {
     if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
         let w = w.max(120.0);
         let h = h.max(40.0);
-        // 原生动画 resize+居中(丝滑);展开时成 key 让行 :hover 生效。
-        platform::island_set_frame(&win, w, h, h > 70.0);
+        // 原生动画 resize(丝滑);默认顶部居中,小组件模式锚定 anchor 左上角。
+        let anchor = app.try_state::<WidgetMode>().and_then(|s| {
+            if s.on.load(std::sync::atomic::Ordering::Relaxed) {
+                s.anchor.lock().ok().map(|g| *g)
+            } else {
+                None
+            }
+        });
+        platform::island_set_frame(&win, w, h, h > 70.0, anchor);
     }
 }
 
@@ -235,6 +272,69 @@ fn hide_dock(app: &tauri::AppHandle) {
     if let Some(d) = app.get_webview_window(DOCK_LABEL) {
         let _ = d.hide();
     }
+}
+
+/// 灵动岛「左上角小组件模式」开关(配置,持久化到 app 配置目录的 desktop.json)。
+/// anchor = 小组件左上角(逻辑坐标);resize 锚定它(不读窗口实时位置——借壳 NSPanel 的
+/// set_position 是异步的,实时读会拿到旧值导致位置乱飘),拖动时由 Moved 监听更新它。
+pub struct WidgetMode {
+    pub on: std::sync::atomic::AtomicBool,
+    pub anchor: Mutex<(f64, f64)>,
+}
+
+fn widget_cfg_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("desktop.json"))
+}
+fn load_widget_mode(app: &tauri::AppHandle) -> bool {
+    widget_cfg_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("widget").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+fn save_widget_mode(app: &tauri::AppHandle, on: bool) {
+    if let Some(p) = widget_cfg_path(app) {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(p, format!("{{\"widget\": {on}}}"));
+    }
+}
+/// 把小组件锚到当前显示器左上角(留 18 边):重置 anchor + set_position。
+fn position_island_widget(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let s = mon.scale_factor();
+        let (ax, ay) = (mon.position().x as f64 / s + 18.0, mon.position().y as f64 / s + 18.0);
+        if let Some(st) = app.try_state::<WidgetMode>() {
+            if let Ok(mut g) = st.anchor.lock() {
+                *g = (ax, ay);
+            }
+        }
+        let _ = win.set_position(LogicalPosition { x: ax, y: ay });
+    }
+}
+/// 应用/切换小组件模式:CSS 更透(body.widget)+ 可拖背景 + 左上角(关则回顶部居中)。
+pub fn set_widget_mode(app: &tauri::AppHandle, on: bool) {
+    if let Some(st) = app.try_state::<WidgetMode>() {
+        st.on.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+    save_widget_mode(app, on);
+    if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+        let _ = win.eval(&format!("document.body&&document.body.classList.toggle('widget',{on})"));
+        platform::set_island_movable(&win, on);
+        if on {
+            position_island_widget(app, &win);
+        } else {
+            center_island_top(&win, ISLAND_W0);
+        }
+    }
+}
+/// 岛页加载时读它,决定要不要加 body.widget(避免 setup 期 eval 早于 body 就绪)。
+#[tauri::command]
+fn get_widget_mode(app: tauri::AppHandle) -> bool {
+    app.try_state::<WidgetMode>()
+        .map(|s| s.on.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(false)
 }
 
 /// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载

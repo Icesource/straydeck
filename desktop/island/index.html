@@ -29,6 +29,10 @@
     overflow:hidden;color:var(--ink)}
   .island.warm{box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06),
     0 0 0 .5px rgba(255,168,64,.35)}
+  /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。 */
+  body.widget{cursor:move}
+  body.widget .island{--glass-bg:rgba(20,20,24,.46);border-radius:18px}
+  body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
      —— 过冲会被窗口 overflow:hidden 裁掉、看着顿。三者同步 = 丝滑。 */
@@ -399,7 +403,11 @@
     // 首屏给个加载态,别让用户看到空岛以为坏了(/api/data 慢)。
     document.getElementById('spectrum').innerHTML='<span style="color:var(--ink-faint);font-size:11px">加载中…</span>';
     (async()=>{
-      if(TAURI){ try{ ORIGIN = await invoke('get_base_url') || ORIGIN; }catch(_){}}
+      if(TAURI){
+        try{ ORIGIN = await invoke('get_base_url') || ORIGIN; }catch(_){}
+        // 持久化的小组件模式:加载时读它决定要不要加 body.widget(更透 + 圆角)。
+        try{ if(await invoke('get_widget_mode')) document.body.classList.add('widget'); }catch(_){}
+      }
       load(); subscribe(); setInterval(load, 30000); // 结构变化兜底轮询(实时性靠 SSE)
     })();
   }

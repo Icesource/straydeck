@@ -277,23 +277,32 @@ struct NSRect {
 /// the panel key while expanded so WKWebView mouse-tracking (row :hover) works —
 /// a background non-activating panel otherwise gets no hover.
 #[cfg(target_os = "macos")]
-pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bool) {
+pub fn island_set_frame(
+    win: &tauri::WebviewWindow,
+    w: f64,
+    h: f64,
+    expanded: bool,
+    anchor: Option<(f64, f64)>,
+) {
     use objc::runtime::Object;
     use objc::{msg_send, sel, sel_impl};
     let Ok(ptr) = win.ns_window() else { return };
     if ptr.is_null() {
         return;
     }
-    // Compute the centered-top frame from Tauri's monitor (logical points = Cocoa
-    // points), so we only pass an NSRect ARGUMENT to setFrame: (struct return from
-    // objc is unreliable on arm64; struct args are fine). Cocoa y is bottom-left
-    // origin, so the window's bottom = screenHeight - height - top margin.
+    // Compute the target frame from Tauri's monitor (logical points = Cocoa points),
+    // so we only pass an NSRect ARGUMENT to setFrame: (struct return from objc is
+    // unreliable on arm64; struct args are fine). Cocoa y is bottom-left origin.
     let Ok(Some(mon)) = win.primary_monitor() else { return };
     let scale = mon.scale_factor();
     let screen_w = mon.size().width as f64 / scale;
     let screen_h = mon.size().height as f64 / scale;
-    let x = (screen_w - w) / 2.0;
-    let y = screen_h - h - 1.0;
+    // 小组件模式:锚定 anchor 左上角(逻辑坐标,顶固定、往右下长 → 拖到哪停哪)。
+    // 默认(顶部居中)模式:水平居中、贴顶。Cocoa 原点在左下,故 y = 屏高 - 高 - 顶距。
+    let (x, y) = match anchor {
+        Some((ax, atop)) => (ax, screen_h - h - atop),
+        None => ((screen_w - w) / 2.0, screen_h - h - 1.0),
+    };
     let target = NSRect {
         origin: NSPoint { x, y },
         size: NSSize { width: w, height: h },
@@ -319,7 +328,31 @@ pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bo
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn island_set_frame(_win: &tauri::WebviewWindow, _w: f64, _h: f64, _expanded: bool) {}
+pub fn island_set_frame(
+    _win: &tauri::WebviewWindow,
+    _w: f64,
+    _h: f64,
+    _expanded: bool,
+    _anchor: Option<(f64, f64)>,
+) {
+}
+
+/// 小组件模式:让灵动岛可以拖背景移动(setMovableByWindowBackground)。
+#[cfg(target_os = "macos")]
+pub fn set_island_movable(win: &tauri::WebviewWindow, movable: bool) {
+    use objc::runtime::{Object, NO, YES};
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _: () = msg_send![ns, setMovableByWindowBackground: if movable { YES } else { NO }];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn set_island_movable(_win: &tauri::WebviewWindow, _movable: bool) {}
 
 /// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
 /// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片

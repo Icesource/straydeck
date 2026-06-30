@@ -7,7 +7,7 @@
 //! * Right-click → the app menu (open dashboard / quit).
 
 use crate::bands::BandState;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -15,10 +15,17 @@ pub const TRAY_ID: &str = "stray-main";
 pub const MAIN_LABEL: &str = "main";
 
 /// Build the tray icon, its right-click menu, and click handling.
-pub fn build(app: &AppHandle) -> tauri::Result<()> {
+/// `widget_on` = 持久化的「灵动岛左上角小组件模式」初值,用来勾上对应菜单项。
+pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "打开驾驶舱", true, None::<&str>)?;
+    let widget_item = CheckMenuItem::with_id(
+        app, "widget", "灵动岛 · 左上角小组件", true, widget_on, None::<&str>,
+    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 claude-stray", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open_item, &widget_item, &sep, &quit_item])?;
+    // 切换小组件模式时回写勾选态(tauri 不自动翻)。
+    let wi = widget_item.clone();
 
     // A dedicated monochrome ring glyph (not the colored Dock icon): rendered as
     // a macOS template so it adapts to light/dark menu bars like a native item.
@@ -32,8 +39,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // left-click is OURS (toggle the island L3 mindmap); menu on right-click.
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_main(app),
+            "widget" => {
+                let on = !wi.is_checked().unwrap_or(false);
+                let _ = wi.set_checked(on);
+                crate::set_widget_mode(app, on);
+            }
             "quit" => app.exit(0),
             _ => {}
         })
