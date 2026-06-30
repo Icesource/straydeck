@@ -2161,8 +2161,13 @@
   // parent card + its sub-cards (groupSubcards already nested them as r.children).
   function termFamily(sid){
     const top=DATA.rows||[];
-    let root=top.find(r=>r.session===sid||(r.sessions||[]).includes(sid));
-    if(!root) root=top.find(r=>(r.children||[]).some(c=>c.session===sid||(c.sessions||[]).includes(sid)));
+    // Resolve the family ROOT robustly (familyRootSid uses _PARENT_MEM + prefers the
+    // live card), then take the root's row — preferring the non-sealed card so a
+    // sealed segment of the same session can't masquerade as the root (用户 2026-06-30:
+    // 点子卡开出来变成「灵动岛分带分诊实现」独立主终端、子卡 0)。
+    const rootSid=familyRootSid(sid);
+    let root=top.find(r=>!r.sealed&&(r.session===rootSid||(r.sessions||[]).includes(rootSid)))
+           ||top.find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
     if(!root) return null;
     return {root, kids:root.children||[]};
   }
@@ -2290,18 +2295,19 @@
   // the 一级卡片 (top-level parent) session id for any session in its family.
   function familyRootSid(sid){
     // A sub-card's family root = its parent_session_id (flatten keeps chains ≤1
-    // deep). Check the persistent _PARENT_MEM FIRST (keyed by sid) — authoritative
-    // and robust against the parent link flickering / a sealed-segment row of the
-    // same session shadowing the real card. Otherwise an ungrouped sub-card resolves
-    // to itself (termFamily branch A) and breaks out into its own header tab.
-    // (用户 2026-06-30:点子卡它跳成顶部独立 tab。)
+    // deep). Check the persistent _PARENT_MEM FIRST (keyed by sid). Then prefer the
+    // LIVE (non-sealed) card for this sid — a DD-019 sealed segment of the SAME
+    // session (sessions:[], r.session falls back to origin_session===sid) would
+    // otherwise shadow the real card, has no parent, and breaks the sub-card out
+    // into its own header tab / standalone family. (用户 2026-06-30.) No termFamily
+    // call here — termFamily calls us, so keep it acyclic.
     if(_PARENT_MEM[sid]) return _PARENT_MEM[sid];
     const rows=DATA.rows||[];
-    let row=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));
-    if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>c.session===sid||(c.sessions||[]).includes(sid)); if(c){ row=c; break; } }
-    if(row&&row.parent_session_id) return row.parent_session_id;
-    const fam=termFamily(sid); if(!fam) return sid;
-    return fam.root.session||(fam.root.sessions||[])[0]||sid; }
+    let row=rows.find(r=>!r.sealed&&(r.session===sid||(r.sessions||[]).includes(sid)));
+    if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>!c.sealed&&(c.session===sid||(c.sessions||[]).includes(sid))); if(c){ row=c; break; } }
+    if(!row) row=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));   // last resort, incl sealed
+    if(!row) return sid;
+    return row.parent_session_id||row.session||(row.sessions||[])[0]||sid; }
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];
