@@ -50,16 +50,18 @@ async function mount(page) {
   await page.waitForSelector('.L3 .leaf, .mind .leaf', { timeout: 8000 }).catch(() => {});
 }
 
-test('top-level rollup: calm parent with needs_you subcard shows needs + subcard badge', async ({ page }) => {
+test('L3 主卡-子卡:顶层只列主卡(7),子卡嵌套为 .sub;父卡上卷 needs + ⑃1', async ({ page }) => {
   await mount(page);
-  // c5a (subcard) must NOT appear as a top-level leaf
-  const names = await page.$$eval('#mind .leaf .ln', els => els.map(e => e.textContent));
-  expect(names).toContain('claude-stray 驾驶舱');
-  expect(names).not.toContain('DD-044 桌面壳'); // subcard filtered out of top level
-  // exactly 7 top-level cards
-  expect(names.length).toBe(7);
-  // c5 leaf rolled up to needs + shows ⑃1 subcard-needs badge
-  const c5 = page.locator('#mind .leaf', { hasText: 'claude-stray 驾驶舱' });
+  // 顶层 leaf(非 .sub)= 主卡;子卡不在顶层
+  const topNames = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
+  expect(topNames).toContain('claude-stray 驾驶舱');
+  expect(topNames).not.toContain('DD-044 桌面壳');
+  expect(topNames.length).toBe(7);
+  // 子卡现在嵌套渲染成 .sub leaf(L3 重定义的核心)
+  const subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
+  expect(subNames).toContain('DD-044 桌面壳');
+  // 父卡上卷 needs + ⑃1 子卡-等你徽章
+  const c5 = page.locator('#mind .leaf:not(.sub)', { hasText: 'claude-stray 驾驶舱' });
   await expect(c5).toHaveClass(/needs/);
   await expect(c5.locator('.lsub')).toHaveText('⑃1');
 });
