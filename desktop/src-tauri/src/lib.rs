@@ -72,6 +72,7 @@ pub fn run() {
             }
             app.manage(HostState(Mutex::new(host)));
             app.manage(BaseUrl(base_url.clone()));
+            app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
 
             // 2. 主窗 = cockpit(工作面 ② + 大看板 ③ 共用),模型 A 下**启动即隐**,按需召唤。
             let main = WebviewWindowBuilder::new(
@@ -117,6 +118,21 @@ pub fn run() {
             platform::install_island_hover(handle.clone());
             // 工作面失焦半隐:点工作面外(你的 IDE)→ 缩右下角半隐。
             platform::install_ws_peek_monitor(handle.clone());
+
+            // 3.5 恢复胶囊 —— 常隐的小面板;工作面一收起(失焦)就浮到底部中央,点它召回。
+            let dock = WebviewWindowBuilder::new(app, DOCK_LABEL, WebviewUrl::App("dock.html".into()))
+                .title("stray dock")
+                .inner_size(248.0, 46.0)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .resizable(false)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()?;
+            platform::make_panel(&dock); // 非激活面板(点它只 invoke,不抢焦)+ 浮全屏
+            position_dock(&dock);
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle)?;
@@ -184,6 +200,42 @@ fn sanitize(sid: &str) -> String {
 }
 
 pub const WS_LABEL: &str = "worksurface";
+pub const DOCK_LABEL: &str = "dock";
+
+/// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
+pub struct DockLabel(pub Mutex<(String, String)>);
+
+/// 恢复胶囊定位:贴当前显示器底部中央。
+fn position_dock(win: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let s = mon.scale_factor();
+        let (mw, mh) = (mon.size().width as f64 / s, mon.size().height as f64 / s);
+        let (mx, my) = (mon.position().x as f64 / s, mon.position().y as f64 / s);
+        let (dw, dh) = (248.0, 46.0);
+        let _ = win.set_position(LogicalPosition { x: mx + (mw - dw) / 2.0, y: my + mh - dh - 26.0 });
+    }
+}
+/// 工作面收起 → 浮出胶囊(重定位以防显示器变了 + 浮全屏,和灵动岛同款集合行为)。
+/// 显示前把当前卡名/分带 eval 进胶囊。
+fn show_dock(app: &tauri::AppHandle) {
+    if let Some(d) = app.get_webview_window(DOCK_LABEL) {
+        if let Some(st) = app.try_state::<DockLabel>() {
+            if let Ok(g) = st.0.lock() {
+                let name = serde_json::to_string(&g.0).unwrap_or_else(|_| "\"工作面\"".into());
+                let band = serde_json::to_string(&g.1).unwrap_or_else(|_| "\"\"".into());
+                let _ = d.eval(&format!("window.dockSet&&window.dockSet({name},{band})"));
+            }
+        }
+        position_dock(&d);
+        let _ = d.show();
+        platform::show_over_fullscreen(&d);
+    }
+}
+fn hide_dock(app: &tauri::AppHandle) {
+    if let Some(d) = app.get_webview_window(DOCK_LABEL) {
+        let _ = d.hide();
+    }
+}
 
 /// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
 /// `cockpit#surface=<sid>`(surface 模式藏掉大看板,只留终端浮层 → 和 main 一模一样:
@@ -195,11 +247,22 @@ fn open_work_surface(
     base: tauri::State<'_, BaseUrl>,
     sid: String,
     view: Option<String>,
+    name: Option<String>,
+    band: Option<String>,
 ) {
     let _ = view;
     let safe = sanitize(&sid);
     if safe.is_empty() {
         return;
+    }
+    // 记下卡名/分带,收起时给恢复胶囊显示。
+    if let Some(st) = app.try_state::<DockLabel>() {
+        if let Ok(mut g) = st.0.lock() {
+            *g = (
+                name.filter(|s| !s.is_empty()).unwrap_or_else(|| "工作面".into()),
+                band.unwrap_or_default(),
+            );
+        }
     }
     // 已存在 → 切卡 + 复位(从半隐恢复)+ 召回(单实例)
     if let Some(w) = app.get_webview_window(WS_LABEL) {
@@ -211,6 +274,7 @@ fn open_work_surface(
         ws_active_frame(&app); // 复位铺大 + 不透明
         platform::ws_show(&w); // floating 层(低于输入法层),浮在 IDE 上 + 输入法弹得出
         platform::make_key(&w); // 激活 app + 成 key → 终端可打字
+        hide_dock(&app); // 工作面起来了,收掉恢复胶囊
         return;
     }
     // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
@@ -256,6 +320,7 @@ fn open_work_surface(
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
+    hide_dock(&app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit);失焦(点到别处/穿透到后面 IDE)= 收起。
     // 透明 gap 的点击会穿透到后面的 app,webview 收不到 → 没法靠 cockpit 判定收起;但那一下
     // 会激活后面的 app、让工作面失去 key → 用 Focused(false) 收起,和点哪、布局都无关,最稳。
@@ -272,9 +337,12 @@ fn open_work_surface(
             }
             WindowEvent::Focused(true) => armed.store(true, Ordering::Relaxed),
             WindowEvent::Focused(false) => {
+                // 失焦 = 所有收起路径的汇合点(点别处/穿透 IDE/peek/关闭/全局监听 都让窗失 key)。
+                // 在这一处隐藏 + 浮出恢复胶囊,就覆盖了全部收起场景。
                 if armed.swap(false, Ordering::Relaxed) {
                     let _ = wfc.hide();
                     let _ = app_ev.emit_to(ISLAND_LABEL, "island-collapse", ());
+                    show_dock(&app_ev);
                 }
             }
             _ => {}
@@ -310,10 +378,16 @@ fn peek_work_surface(app: tauri::AppHandle) {
     let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
 }
 
-/// 点半隐的工作面 → 恢复聚焦态。
+/// 点恢复胶囊 → 把收起的工作面召回(显示 + 复位 + 成 key 可打字)+ 收掉胶囊。
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
-    ws_active_frame(&app);
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.show();
+        ws_active_frame(&app);
+        platform::ws_show(&w);
+        platform::make_key(&w);
+    }
+    hide_dock(&app);
 }
 
 /// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。

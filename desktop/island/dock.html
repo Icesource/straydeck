@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>stray dock</title>
+  <style>
+    :root{ --run:#56d3b6; --needs:#ffa840; }
+    html,body{ margin:0; height:100%; background:transparent; overflow:hidden;
+      font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+      -webkit-user-select:none; user-select:none; cursor:pointer; }
+    /* 工作面收起后的恢复胶囊:点它把工作面召回。 */
+    #cap{ display:flex; align-items:center; gap:9px; height:100%; box-sizing:border-box;
+      padding:0 13px; border-radius:13px;
+      background:rgba(23,23,29,.9);
+      -webkit-backdrop-filter:blur(28px) saturate(1.4); backdrop-filter:blur(28px) saturate(1.4);
+      border:1px solid rgba(255,255,255,.12); box-shadow:0 14px 40px rgba(0,0,0,.5);
+      color:#e7e7ef; font-size:12.5px;
+      transition:transform .12s ease, box-shadow .12s ease; }
+    #cap:hover{ transform:translateY(-1px); box-shadow:0 18px 48px rgba(0,0,0,.58); }
+    #cap:active{ transform:translateY(0); }
+    #dot{ width:8px; height:8px; border-radius:50%; background:var(--run); flex:none;
+      box-shadow:0 0 7px rgba(86,211,182,.5); }
+    #dot.needs{ background:var(--needs); box-shadow:0 0 7px rgba(255,168,64,.55); }
+    #nm{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+    #ic{ flex:none; font-size:15px; line-height:1; color:#9a9aab; }
+  </style>
+</head>
+<body>
+  <div id="cap" title="点击恢复工作面">
+    <span id="dot"></span><span id="nm">工作面</span><span id="ic">⤢</span>
+  </div>
+  <script>
+    const inv = (c) => { try { window.__TAURI__.core.invoke(c); } catch (_) {} };
+    document.getElementById('cap').addEventListener('click', () => inv('restore_work_surface'));
+    // 壳 eval 调它设卡名/分带:window.dockSet('卡名', 'needs'|'running'|...)
+    window.dockSet = (name, band) => {
+      document.getElementById('nm').textContent = name || '工作面';
+      document.getElementById('dot').className = (band === 'needs') ? 'needs' : '';
+    };
+  </script>
+</body>
+</html>

@@ -301,7 +301,11 @@
       });
     });
     document.querySelectorAll('.term,.lterm').forEach(b=>b.addEventListener('click', e=>{
-      e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_work_surface', {sid, view:'terminal'}); setLevel(1); }
+      e.stopPropagation(); const sid=b.dataset.term; if(!sid) return;
+      const row=b.closest('.row,.leaf');
+      const name=row?((row.querySelector('.nm,.ln')||{}).textContent||''):'';
+      const band=row?(['needs','running','review','parked','idle'].find(c=>row.classList.contains(c))||''):'';
+      invoke('open_work_surface', {sid, view:'terminal', name, band}); setLevel(1);
     }));
   }
 
@@ -356,7 +360,7 @@
   // ⌥T:召唤「最该处理那张卡」(置顶等你卡,无则第一张)的工作面
   listen && listen('island-open-top', ()=>{
     const t = CARDS.top.find(c=>c._band==='needs') || CARDS.top.find(c=>c._band==='running') || CARDS.top[0];
-    if(t) invoke('open_work_surface', {sid: sid0(t), view:'card'});
+    if(t) invoke('open_work_surface', {sid: sid0(t), view:'card', name:t.name||'', band:t._band||''});
   });
 
   // ───────── 数据加载(data 周期拉,live 走 SSE 实时,缓存 data 避免每条 SSE 重拉)──
