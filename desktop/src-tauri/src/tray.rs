@@ -42,7 +42,13 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_main(app),
             "widget" => {
-                let on = !wi.is_checked().unwrap_or(false);
+                // 读 WidgetMode 真状态翻转(不读菜单 checked —— muda 在 macOS 上点击会自动翻它,
+                // 再 !is_checked() 就翻回去了 = 净零没反应)。
+                let cur = app
+                    .try_state::<crate::WidgetMode>()
+                    .map(|s| s.on.load(std::sync::atomic::Ordering::Relaxed))
+                    .unwrap_or(false);
+                let on = !cur;
                 let _ = wi.set_checked(on);
                 crate::set_widget_mode(app, on);
             }

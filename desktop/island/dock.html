@@ -9,14 +9,17 @@
       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
       -webkit-user-select:none; user-select:none; cursor:pointer; }
     /* 工作面收起后的恢复胶囊:点它把工作面召回。 */
+    /* 和工作面三件套同款精修毛玻璃:暗度微降更通透、两层阴影(近实+远柔)、顶部 inner 高光 +
+       一抹顶部高光渐变。 */
     #cap{ display:flex; align-items:center; gap:9px; height:100%; box-sizing:border-box;
-      padding:0 13px; border-radius:13px;
-      background:rgba(23,23,29,.9);
-      -webkit-backdrop-filter:blur(28px) saturate(1.4); backdrop-filter:blur(28px) saturate(1.4);
-      border:1px solid rgba(255,255,255,.12); box-shadow:0 14px 40px rgba(0,0,0,.5);
+      padding:0 14px; border-radius:14px;
+      background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0) 60%),rgba(24,24,30,.82);
+      -webkit-backdrop-filter:blur(26px) saturate(1.6); backdrop-filter:blur(26px) saturate(1.6);
+      border:1px solid rgba(255,255,255,.10);
+      box-shadow:0 2px 6px rgba(0,0,0,.34),0 16px 44px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.10);
       color:#e7e7ef; font-size:12.5px;
-      transition:transform .12s ease, box-shadow .12s ease; }
-    #cap:hover{ transform:translateY(-1px); box-shadow:0 18px 48px rgba(0,0,0,.58); }
+      transition:transform .14s cubic-bezier(.34,1.4,.64,1), box-shadow .14s ease; }
+    #cap:hover{ transform:translateY(-2px); box-shadow:0 4px 10px rgba(0,0,0,.36),0 22px 56px rgba(0,0,0,.56),inset 0 1px 0 rgba(255,255,255,.12); }
     #cap:active{ transform:translateY(0); }
     #dot{ width:8px; height:8px; border-radius:50%; background:var(--run); flex:none;
       box-shadow:0 0 7px rgba(86,211,182,.5); }

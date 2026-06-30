@@ -370,8 +370,7 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        let _ = w.show();
-        ws_active_frame(&app); // 复位铺大 + 不透明
+        let _ = w.show(); // 在上次位置显示(拖过就停在拖到的地方;不复位居中——否则拖动白拖)
         platform::ws_show(&w); // floating 层(低于输入法层),浮在 IDE 上 + 输入法弹得出
         platform::make_key(&w); // 激活 app + 成 key → 终端可打字
         hide_dock(&app); // 工作面起来了,收掉恢复胶囊
@@ -458,7 +457,9 @@ fn close_work_surface(app: tauri::AppHandle) {
     }
 }
 
-/// 工作面聚焦态:留 32 边的大窗(几何相对窗口当前所在显示器,多屏安全)。
+/// 工作面聚焦态:中等居中窗(几何相对窗口当前所在显示器,多屏安全)。
+/// 现在只在「需要把窗强制摆回居中」时用(拖动后不再调它,以保留拖到的位置)。
+#[allow(dead_code)]
 fn ws_active_frame(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         platform::ws_set_mode(&w, false);
@@ -482,8 +483,7 @@ fn peek_work_surface(app: tauri::AppHandle) {
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.show();
-        ws_active_frame(&app);
+        let _ = w.show(); // 在上次位置召回(拖过就停在拖到的地方)
         platform::ws_show(&w);
         platform::make_key(&w);
     }
