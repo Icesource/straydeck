@@ -25,9 +25,10 @@ pub const ISLAND_LABEL: &str = "island";
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
 
-/// 全局热键(常驻):⌃⌥Space 切 L3 脑图;⌃⌥T 召唤置顶等你卡工作面。
-/// 用 Ctrl+Alt 而非裸 ⌥Space,避免和文本输入的不间断空格冲突。
-const HK_L3: &str = "Control+Alt+Space";
+/// 全局热键(常驻):⌃⌥G 切 L3 完整任务结构;⌃⌥T 召唤置顶等你卡工作面。
+/// 不用 ⌃⌥Space —— 那常被中文输入法/系统的「切换输入源」占用,按了没反应。
+/// (L3 也可点 L2 底部「看全部」展开,不依赖热键。)
+const HK_L3: &str = "Control+Alt+KeyG";
 const HK_TOP: &str = "Control+Alt+KeyT";
 
 pub fn run() {

@@ -106,6 +106,19 @@
   .leaf.needs .lnote{color:var(--needs-edge);opacity:.9}
   .leaf .lsub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
   .leaf .lt{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
+  .leaf .lterm{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
+  .leaf:hover .lterm,.leaf.jshover .lterm{opacity:1}
+  .leaf .lterm:hover{color:var(--run);border-color:var(--run)}
+  /* L3 子卡:更深缩进 + 连接线;名字稍弱(从属主卡) */
+  .leaf.sub{padding-left:36px}
+  .leaf.sub::before{left:25px;width:8px}
+  .leaf.sub .ln{font-weight:500;color:var(--ink-dim);max-width:150px}
+  .leaf.sub.needs .ln,.leaf.sub.running .ln{color:var(--ink)}
+  .gb{font-size:9px;font-weight:700;border-radius:4px;padding:1px 4px;flex:none}
+  .gb.a{color:var(--needs);background:rgba(255,168,64,.16)}
+  .gb.m{color:var(--done);background:rgba(86,211,182,.14)}
+  .l3link{color:var(--ink-dim);cursor:pointer;transition:color .12s}
+  .l3link:hover{color:var(--run)}
   .empty{padding:14px;text-align:center;color:var(--ink-faint);font-size:12px}
 </style>
 </head>
@@ -121,7 +134,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">脑图总览</span><span class="sum" id="l3sum"></span></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span></div>
       <div id="mind"></div>
     </div>
   </div>
@@ -236,9 +249,9 @@
       : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
     const idleN = c.idle, doneN = c.done;
     document.getElementById('l2more').innerHTML =
-      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'⌥Space 看完整脑图';
-    // L3 脑图
-    document.getElementById('l3all').textContent = '脑图总览 · 全部 '+CARDS.top.length;
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'<span class="l3link">⌃⌥G 看全部 ⌄</span>';
+    // L3 完整任务结构(主卡 + 子卡)
+    document.getElementById('l3all').textContent = '全部任务 · '+CARDS.top.length+' 张主卡';
     document.getElementById('l3sum').innerHTML =
       '<b style="color:var(--needs)">等你 '+c.needs+'</b><b style="color:var(--run)">在跑 '+c.running+'</b><b style="color:var(--idle)">闲置 '+c.idle+'</b>';
     document.getElementById('mind').innerHTML = CARDS.ws.length ? CARDS.ws.map(w =>
@@ -256,21 +269,34 @@
       (sn?'<span class="sub">⑃'+sn+'</span>':'')+
       '<span class="tm">'+esc(t._time)+'</span>'+
       '<button class="term" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>'; }
+  // L3 = 主卡-子卡任务结构:主卡一行,其下嵌套它的子卡(缩进 + 连接线 + git 状态)。
   function leafHTML(t){ const sn=nSubNeeds(t);
-    return '<div class="leaf '+t._band+'" data-sid="'+esc(sid0(t))+'"><span class="ld"></span>'+
+    const main='<div class="leaf '+t._band+'" data-sid="'+esc(sid0(t))+'"><span class="ld"></span>'+
       '<span class="ln">'+esc(t.name)+'</span><span class="lnote">'+esc(t._reason||'')+'</span>'+
-      (sn?'<span class="lsub">⑃'+sn+'</span>':'')+'<span class="lt">'+esc(t._time)+'</span></div>'; }
+      (sn?'<span class="lsub">⑃'+sn+'</span>':'')+'<span class="lt">'+esc(t._time)+'</span>'+
+      '<button class="lterm" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>';
+    const kids=(t._children||[]).slice().sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
+    return main + kids.map(subLeafHTML).join(''); }
+  function subLeafHTML(c){
+    return '<div class="leaf sub '+c._band+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
+      '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c._reason||'')+'</span>'+
+      gitBadge(c)+'<span class="lt">'+esc(c._time)+'</span>'+
+      '<button class="lterm" title="开终端" data-term="'+esc(sid0(c))+'">›_</button></div>'; }
+  function gitBadge(c){ const m=c.merge_status; if(!m) return '';
+    if(m.dirty) return '<span class="gb a" title="未提交">✎</span>';
+    if(m.ahead>0) return '<span class="gb a" title="'+m.ahead+' 个未合并提交">⎌'+m.ahead+'</span>';
+    if(m.merged) return '<span class="gb m" title="已合并">✓</span>'; return ''; }
   function sid0(t){ return (t.sessions||[])[0]||t.origin_session||t.id||''; }
 
   function bindRows(){
     document.querySelectorAll('.row,.leaf').forEach(r=>{
       r.addEventListener('click', e=>{
-        if(e.target.closest('.term')) return;
-        // 三视图闭环:点卡名 → 大看板(定位到该卡);点终端图标(.term)→ 终端工作面。
+        if(e.target.closest('.term')||e.target.closest('.lterm')) return;
+        // 三视图闭环:点卡名 → 大看板(定位到该卡);点终端图标 → 终端工作面。
         const sid=r.dataset.sid; if(sid){ invoke('open_dashboard', {sid}); setLevel(1); }
       });
     });
-    document.querySelectorAll('.term').forEach(b=>b.addEventListener('click', e=>{
+    document.querySelectorAll('.term,.lterm').forEach(b=>b.addEventListener('click', e=>{
       e.stopPropagation(); const sid=b.dataset.term; if(sid){ invoke('open_work_surface', {sid, view:'terminal'}); setLevel(1); }
     }));
   }
@@ -314,7 +340,8 @@
     }
   }
   document.getElementById('island').addEventListener('click', e=>{
-    if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')) return;
+    if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; } // 点「看全部」展开/收 L3(热键兜底)
+    if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')||e.target.closest('.lterm')) return;
     if(level===1) setLevel(2); // 点击兜底(万一 hover 监听没覆盖)
   });
   // 热键/外部 事件
