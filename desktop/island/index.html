@@ -92,6 +92,11 @@
   .L3 .h .all{font-size:13px;font-weight:600}
   .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
   .L3 .h .sum b{font-variant-numeric:tabular-nums}
+  /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
+  .L3 .h .pin{flex:none;margin-left:4px;border:none;background:none;cursor:pointer;font-size:12px;line-height:1;
+    padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
+  .L3 .h .pin:hover{opacity:.85;background:rgba(255,255,255,.08)}
+  .L3 .h .pin.on{opacity:1;filter:none;background:rgba(255,168,64,.18);box-shadow:0 0 0 1px rgba(255,168,64,.3)}
   .wsblk{padding:3px 0}
   .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
@@ -138,7 +143,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
       <div id="mind"></div>
     </div>
   </div>
@@ -335,7 +340,7 @@
 
   // 鼠标移上岛 → 展开 L2;移开 → 收回 L1(全局 mouseMoved 追踪,经 Rust island-hover)。
   // L3 是热键钉住的,不受 hover-leave 影响。点岛身体也能切(hover 兜底)。
-  let _collapseT=null, _hoverEl=null, _dragging=false;
+  let _collapseT=null, _hoverEl=null, _dragging=false, _pinned=false;
   function clearJsHover(){ if(_hoverEl){ _hoverEl.classList.remove('jshover'); _hoverEl=null; } }
   // payload = {inside, x, y}(光标相对岛的 CSS 坐标)。后台面板 webview 收不到
   // mouseMoved,所以用 elementFromPoint 自己算「在哪一行」并手动高亮(不靠 :hover)。
@@ -343,19 +348,27 @@
     if(_dragging) return; // 拖动中:不展开/收起,免得 island_set_frame 把窗按回锚点、和拖动打架
     if(p && p.inside){
       clearTimeout(_collapseT);
-      if(level===1) setLevel(2);
+      if(level===1) setLevel(3); // 展开即主子卡:hover 直接到 L3(按分带的主卡+子卡),跳过扁平活跃列表
       const el = document.elementFromPoint(p.x, p.y);
       const row = el && el.closest && el.closest('.row,.leaf');
       if(row !== _hoverEl){ clearJsHover(); if(row){ row.classList.add('jshover'); _hoverEl=row; } }
     } else {
       clearJsHover();
-      if(level===2) _collapseT=setTimeout(()=>{ if(level===2) setLevel(1); }, 110);
+      if(level>=2 && !_pinned) _collapseT=setTimeout(()=>{ if(level>=2 && !_pinned) setLevel(1); }, 110);
     }
   }
   document.getElementById('island').addEventListener('click', e=>{
-    if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; } // 点「看全部」展开/收 L3(热键兜底)
+    if(e.target.closest('.pin')) return; // 图钉自己处理
+    if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; }
     if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')||e.target.closest('.lterm')) return;
-    if(level===1) setLevel(2); // 点击兜底(万一 hover 监听没覆盖)
+    if(level===1) setLevel(3); // 点击兜底:展开即主子卡
+  });
+  // 图钉:钉住 = 展开后不收起(hover 移开 / 点别处都不收),再点解除。
+  document.getElementById('l3pin').addEventListener('click', e=>{
+    e.stopPropagation(); _pinned=!_pinned;
+    e.currentTarget.classList.toggle('on', _pinned);
+    document.getElementById('island').classList.toggle('pinned', _pinned);
+    if(_pinned && level!==3) setLevel(3);
   });
   // 小组件模式:拖岛身体空白处 → 整体拖动。两段式 set_position(drag_begin 记起点,pointermove
   // 报位移);借壳非激活 NSPanel 的 setMovableByWindowBackground / start_dragging 都不灵,这招稳。
@@ -378,7 +391,7 @@
   listen && listen('island-hover', e=> onHover(e.payload));
   listen && listen('island-set-level', e=> setLevel(e.payload));
   listen && listen('island-toggle-l3', ()=> setLevel(level===3?1:3));
-  listen && listen('island-collapse', ()=> { if(level!==1) setLevel(1); });
+  listen && listen('island-collapse', ()=> { if(level!==1 && !_pinned) setLevel(1); }); // 钉住时不收
   // ⌥T:召唤「最该处理那张卡」(置顶等你卡,无则第一张)的工作面
   listen && listen('island-open-top', ()=>{
     const t = CARDS.top.find(c=>c._band==='needs') || CARDS.top.find(c=>c._band==='running') || CARDS.top[0];
