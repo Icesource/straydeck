@@ -406,41 +406,61 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  /* termmask 给极低不透明度(肉眼几乎看不出),让它【稳定接住所有点击】→ cockpit 判定生效、
-     点空白处可靠收起。不能用 background:transparent —— 全透明像素的点击会不会穿透到后面,
-     取决于后面恰好是什么窗(实测:后面有 IDE 就穿透、收不起来;没窗才被接住),行为不一致。
-     代价:点空白那一下会先把工作面收起(而非直接点到后面的 app);收起后后面 app 即可点。 */
-  body.surface-mode .termmask{background:rgba(0,0,0,.06)}
-  /* 召唤淡入放在终端盒上(不放 termmask —— 放 termmask 上 opacity 动画会让它整层一度
-     opacity:0、变全透明 → 边缘点击穿透、收不起来)。termmask 自身始终不透明(catch 点击)。 */
-  @keyframes wsIn{from{opacity:0;filter:blur(7px)}to{opacity:1;filter:none}}
-  body.surface-mode .termbox{animation:wsIn .36s cubic-bezier(.4,0,.2,1)}
-  /* 三件套统一做成灵动岛那种毛玻璃:精致、和桌面之间有层次、不硬冲。 */
+  /* 背景贴合元素:termmask 透明 → 三件套(终端/两翼)各自悬浮,不再有整窗半透暗矩形。
+     收起靠「点窗外 → 工作面失焦」+「关闭」兜底(中等居中窗这点很稳,窗外即 IDE)。 */
+  body.surface-mode .termmask{background:transparent}
+  /* 入场只首开放一次(窗复用隐藏,再召唤不重渲染 DOM → CSS 动画不重放):终端先淡入上浮,
+     两翼错落跟上淡入。termres 用 translateY(-50%) 居中,入场只动 opacity/filter 不碰 transform。 */
+  @keyframes wsRise{from{opacity:0;transform:translateY(11px) scale(.992);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+  @keyframes wsFade{from{opacity:0;filter:blur(6px)}to{opacity:1;filter:none}}
+  @keyframes termSwap{from{opacity:0}to{opacity:1}}  /* 切卡:活动终端 iframe 淡入 */
+  body.surface-mode .termbox{animation:wsRise .44s cubic-bezier(.22,.61,.36,1) both}
+  body.surface-mode .termside{animation:wsFade .44s cubic-bezier(.22,.61,.36,1) .07s both}
+  body.surface-mode .termres{animation:wsFade .44s cubic-bezier(.22,.61,.36,1) .12s both}
+  /* 深色精修毛玻璃(和灵动岛一脉):三件套同材质 —— 暗度微降一档更通透、描边顶部 inner 高光更亮、
+     阴影分两层(近实接触影 + 远柔环境影)→ 更有浮起感、层次更干净。主盒大圆角大阴影,两翼小一档不抢主。 */
   body.surface-mode .termbox{
-    background:rgba(23,23,29,.82);
-    backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
-    border:1px solid rgba(255,255,255,.10);border-radius:17px;
-    box-shadow:0 34px 90px rgba(0,0,0,.62),inset 0 .5px 0 rgba(255,255,255,.08)}
-  /* 两翼和中央终端盒用【同一种材质】(不再是另做一块发灰的毛玻璃)→ 三件套像一块连续的
-     表面,更自然、更干净。同 bg/blur/描边/顶部高光,只是更小的圆角和阴影(辅助件不抢主)。*/
+    background:rgba(24,24,30,.80);
+    backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6);
+    border:1px solid rgba(255,255,255,.085);border-radius:17px;
+    box-shadow:0 2px 6px rgba(0,0,0,.34),0 30px 78px rgba(0,0,0,.54),inset 0 1px 0 rgba(255,255,255,.10)}
   body.surface-mode .termside,body.surface-mode .termres{
-    background:rgba(23,23,29,.82);
-    backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
-    border:1px solid rgba(255,255,255,.10);border-radius:14px;
-    box-shadow:0 22px 60px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.08);padding:12px 11px}
+    background:rgba(24,24,30,.78);
+    backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6);
+    border:1px solid rgba(255,255,255,.08);border-radius:14px;
+    box-shadow:0 2px 5px rgba(0,0,0,.30),0 18px 48px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.09);padding:12px 11px}
+  /* 终端头部/分隔精修:顶部一抹高光渐变让头部"亮起来",所有分隔线改更柔的白色细线(不再是
+     发灰的 hair),和精修毛玻璃成一套。按钮:更细描边 + run 色 hover。 */
+  body.surface-mode .termhead{border-bottom:1px solid rgba(255,255,255,.06);
+    background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 70%)}
+  body.surface-mode .termtl{border-bottom:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
+  body.surface-mode .termshots{border-top:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.012)}
+  body.surface-mode .termhead .btn{border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.045);
+    border-radius:7px;transition:background .14s,border-color .14s,color .14s,transform .14s cubic-bezier(.34,1.4,.64,1)}
+  body.surface-mode .termhead .btn:hover{background:rgba(255,255,255,.11);border-color:color-mix(in srgb,var(--run) 60%,transparent);color:var(--ink);transform:translateY(-1px)}
+  /* 终端头部那颗主状态点:外圈柔光更通透一点。 */
+  body.surface-mode .termhead .tdot{box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 18%,transparent),0 0 9px 1px color-mix(in srgb,var(--run) 45%,transparent)}
   /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
   body.surface-mode .termside{right:calc(50% + 566px)}
   body.surface-mode .termres{left:calc(50% + 566px)}
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
-  body.surface-mode .tside-item{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.10);
-    box-shadow:none;backdrop-filter:blur(6px)}
-  body.surface-mode .tside-item:hover{background:rgba(255,255,255,.12);border-color:var(--run)}
-  body.surface-mode .tside-item .ts-name{color:var(--ink);text-shadow:0 1px 3px rgba(0,0,0,.6)}
+  /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
+     的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
+     线索(右翼资源平铺无层级故不需要)。两边同行高/圆角/内距/hover → 像配对的两块。 */
+  body.surface-mode .tside-item{background:none;border:0;border-radius:7px;backdrop-filter:none;
+    box-shadow:inset 2px 0 0 color-mix(in srgb,var(--connector) 62%,transparent);
+    min-height:30px;padding:5px 9px;transition:background .14s,box-shadow .15s,transform .15s cubic-bezier(.34,1.4,.64,1)}
+  body.surface-mode .tside-item:hover{background:rgba(255,255,255,.08);transform:translateX(2px);
+    box-shadow:inset 2.5px 0 0 var(--run)}
+  body.surface-mode .tside-item.on{background:color-mix(in srgb,var(--run) 13%,transparent);
+    box-shadow:inset 2.5px 0 0 var(--run)}
+  body.surface-mode .tside-item .ts-name{color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.5)}
   body.surface-mode .tside-item .ts-sub{color:var(--ink-dim);opacity:.95}
-  body.surface-mode .tside-sub-h{color:var(--ink-dim)}  /* faint→dim:二级·子卡 标签看得清 */
-  body.surface-mode .reschip{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.10)}
-  body.surface-mode .reschip:hover{background:rgba(255,255,255,.12)}
-  body.surface-mode .reschip .rc-l{color:var(--ink);text-shadow:0 1px 3px rgba(0,0,0,.55)}
+  body.surface-mode .tside-sub-h{color:var(--ink-dim)}
+  body.surface-mode .reschip{background:none;border-radius:7px;
+    transition:background .14s,transform .15s cubic-bezier(.34,1.4,.64,1)}
+  body.surface-mode .reschip:hover{background:rgba(255,255,255,.08);transform:translateX(2px)}
+  body.surface-mode .reschip .rc-l{color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.5)}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
@@ -2367,7 +2387,11 @@
     if(nt&&act) nt.href=act.src;
     // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动聚焦它,
     // 面板成 key 后键盘才直达 xterm(否则键盘打进 webview 文档,终端收不到字)。
-    if(act && document.body.classList.contains('surface-mode')) wsFocusTerm(act);
+    if(act && document.body.classList.contains('surface-mode')){
+      wsFocusTerm(act);
+      // 切卡淡入:重放一次 termSwap(先清 animation 再强制回流,确保每次切换都触发)。
+      act.style.animation='none'; void act.offsetWidth; act.style.animation='termSwap .24s cubic-bezier(.22,.61,.36,1)';
+    }
     _termsSave();
   }
   // 反复聚焦活动终端(iframe 可能还在加载,多打几拍兜底)。光 iframe.focus() 只聚焦
