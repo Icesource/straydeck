@@ -78,10 +78,11 @@ test('counts: 等你3 在跑2 闲置2', async ({ page }) => {
   expect(head).toContain('◐2');
 });
 
-test('L1 spectrum has one segment per top-level card (7), grouped by workspace (4 groups)', async ({ page }) => {
+test('L1 光谱:每张顶层卡一段(7),按分带分组(等你/在跑/闲置 = 3 组,不按工作区)', async ({ page }) => {
   await mount(page);
   expect(await page.locator('#spectrum .seg').count()).toBe(7);
-  expect(await page.locator('#spectrum .ws-grp').count()).toBe(4);
+  // 注意力一等公民:按分带分组,不按目录 → 3 个分带组(needs/running/idle)
+  expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
 });
 
 test('三视图闭环:点卡名 → open_dashboard(大看板·定位卡);点终端图标 → open_work_surface(terminal)', async ({ page }) => {
