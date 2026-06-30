@@ -30,7 +30,9 @@
   .island.warm{box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06),
     0 0 0 .5px rgba(255,168,64,.35)}
 
-  .layer{opacity:0;transform:scale(.97);transition:opacity .28s var(--ease),transform .4s var(--spring);
+  /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
+     —— 过冲会被窗口 overflow:hidden 裁掉、看着顿。三者同步 = 丝滑。 */
+  .layer{opacity:0;transform:scale(.985);transition:opacity .22s var(--ease),transform .3s var(--ease);
     position:absolute;inset:0;pointer-events:none}
   .island[data-level="1"] .L1,.island[data-level="2"] .L2,.island[data-level="3"] .L3{
     opacity:1;transform:none;pointer-events:auto;position:relative}
@@ -308,7 +310,7 @@
       if(row !== _hoverEl){ clearJsHover(); if(row){ row.classList.add('jshover'); _hoverEl=row; } }
     } else {
       clearJsHover();
-      if(level===2) _collapseT=setTimeout(()=>{ if(level===2) setLevel(1); }, 260);
+      if(level===2) _collapseT=setTimeout(()=>{ if(level===2) setLevel(1); }, 110);
     }
   }
   document.getElementById('island').addEventListener('click', e=>{

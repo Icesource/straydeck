@@ -300,11 +300,17 @@ pub fn island_set_frame(win: &tauri::WebviewWindow, w: f64, h: f64, expanded: bo
     };
     let ns = ptr as *mut Object;
     unsafe {
-        // Use the ASYNC animator proxy (not setFrame:animate:YES which blocks the
-        // main thread and freezes the webview). Async lets WKWebView keep painting,
-        // so the CSS content spring plays in sync with the window growing — silky.
+        use objc::class;
+        // ASYNC animator(不是 setFrame:animate:YES——那会阻塞主线程冻结 webview)。显式
+        // 包一层 NSAnimationContext 把窗口 resize 时长定到 0.3s,和 CSS 内容过渡(.3s)同步,
+        // webview 持续重绘 → 窗口和内容一起长,丝滑。
+        let ctx_cls = class!(NSAnimationContext);
+        let _: () = msg_send![ctx_cls, beginGrouping];
+        let ctx: *mut Object = msg_send![ctx_cls, currentContext];
+        let _: () = msg_send![ctx, setDuration: 0.3_f64];
         let animator: *mut Object = msg_send![ns, animator];
         let _: () = msg_send![animator, setFrame: target display: true];
+        let _: () = msg_send![ctx_cls, endGrouping];
         // 不再 makeKeyWindow:行高亮已用 JS .jshover(全局 mouseMoved + elementFromPoint)实现,
         // 不靠 :hover;而岛抢 key 会让工作面失焦 → 触发失焦收起。岛保持永不抢焦点。
         let _ = expanded;
