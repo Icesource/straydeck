@@ -60,6 +60,8 @@ pub fn run() {
             restore_work_surface,
             open_dashboard,
             get_widget_mode,
+            drag_begin,
+            drag_to,
             feed::get_bands,
         ])
         .setup(move |app| {
@@ -74,6 +76,7 @@ pub fn run() {
             app.manage(HostState(Mutex::new(host)));
             app.manage(BaseUrl(base_url.clone()));
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
+            app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
                 on: std::sync::atomic::AtomicBool::new(widget_on),
@@ -477,6 +480,35 @@ fn peek_work_surface(app: tauri::AppHandle) {
     // 点工作面收起时,顺手把灵动岛收回 L1(点工作面是【本 app 内】事件,岛的 collapse
     // 全局监听只对【别的 app】触发 → 不会自己收,这里显式通知)。
     let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
+}
+
+/// 手动窗口拖动 —— External URL 下 Tauri 不注入 data-tauri-drag-region,且 start_dragging() 异步调用
+/// 在借壳非激活 NSPanel 上不灵。改成最稳的两段式:页面 pointerdown 调 drag_begin 记下窗当前左上角,
+/// pointermove 把累计位移传进 drag_to → set_position(起点 + 位移)。set_position 在岛/工作面都验过可用。
+pub struct DragOrigin(pub Mutex<(f64, f64)>);
+
+#[tauri::command]
+fn drag_begin(app: tauri::AppHandle, label: String) {
+    if let Some(w) = app.get_webview_window(&label) {
+        if let Ok(pos) = w.outer_position() {
+            let s = w.scale_factor().unwrap_or(2.0);
+            if let Some(st) = app.try_state::<DragOrigin>() {
+                if let Ok(mut g) = st.0.lock() {
+                    *g = (pos.x as f64 / s, pos.y as f64 / s);
+                }
+            }
+        }
+    }
+}
+#[tauri::command]
+fn drag_to(app: tauri::AppHandle, label: String, dx: f64, dy: f64) {
+    if let Some(w) = app.get_webview_window(&label) {
+        let (ox, oy) = app
+            .try_state::<DragOrigin>()
+            .and_then(|s| s.0.lock().ok().map(|g| *g))
+            .unwrap_or((0.0, 0.0));
+        let _ = w.set_position(LogicalPosition { x: ox + dx, y: oy + dy });
+    }
 }
 
 /// 点恢复胶囊 → 把收起的工作面召回(显示 + 复位 + 成 key 可打字)+ 收掉胶囊。

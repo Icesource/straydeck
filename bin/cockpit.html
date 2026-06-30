@@ -2798,6 +2798,23 @@
       if(t && t.closest && t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
+    // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。
+    // External URL 下 Tauri 不注入 data-tauri-drag-region,故自己接 pointer 事件。
+    (function(){
+      const inv=(c,a)=>{ try{ window.__TAURI__ && window.__TAURI__.core.invoke(c,a); }catch(_){} };
+      let on=false,sx=0,sy=0,raf=0,pend=null;
+      document.addEventListener('pointerdown', e=>{
+        if(e.button!==0) return; const t=e.target;
+        if(!(t.closest&&t.closest('.termhead'))||t.closest('.btn,.ttab,.termtabs,a,button,input')) return;
+        on=true; sx=e.screenX; sy=e.screenY; inv('drag_begin',{label:'worksurface'});
+        try{ t.setPointerCapture(e.pointerId); }catch(_){}
+      }, true);
+      document.addEventListener('pointermove', e=>{
+        if(!on) return; pend={dx:Math.round(e.screenX-sx),dy:Math.round(e.screenY-sy)};
+        if(!raf) raf=requestAnimationFrame(()=>{ raf=0; if(pend) inv('drag_to',{label:'worksurface',dx:pend.dx,dy:pend.dy}); });
+      });
+      document.addEventListener('pointerup', ()=>{ on=false; });
+    })();
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
     if(window.__TAURI__){
       const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};

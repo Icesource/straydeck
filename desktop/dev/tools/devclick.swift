@@ -57,6 +57,22 @@ case "key":
     CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: true)?.post(tap: .cghidEventTap)
     usleep(30_000)
     CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: false)?.post(tap: .cghidEventTap)
+case "drag":
+    // plain left-drag (no modifier) — to test window dragging (title-bar drag region)
+    guard a.count >= 6, let x1 = Double(a[2]), let y1 = Double(a[3]),
+          let x2 = Double(a[4]), let y2 = Double(a[5]) else { die() }
+    let q1 = CGPoint(x: x1, y: y1), q2 = CGPoint(x: x2, y: y2)
+    func dev(_ t: CGEventType, _ p: CGPoint) -> CGEvent? {
+        CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
+    }
+    CGWarpMouseCursorPosition(q1); usleep(60_000)
+    dev(.leftMouseDown, q1)?.post(tap: .cghidEventTap); usleep(80_000)
+    for i in 1...16 {
+        let f = Double(i) / 16.0
+        let pi = CGPoint(x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f)
+        dev(.leftMouseDragged, pi)?.post(tap: .cghidEventTap); usleep(22_000)
+    }
+    dev(.leftMouseUp, q2)?.post(tap: .cghidEventTap)
 case "shiftdrag":
     guard a.count >= 6, let x1 = Double(a[2]), let y1 = Double(a[3]),
           let x2 = Double(a[4]), let y2 = Double(a[5]) else { die() }

@@ -31,7 +31,7 @@
     0 0 0 .5px rgba(255,168,64,.35)}
   /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。 */
   body.widget{cursor:move}
-  body.widget .island{--glass-bg:rgba(20,20,24,.46);border-radius:18px}
+  body.widget .island{--glass-bg:rgba(20,20,24,.30);--glass-blur:40px;border-radius:18px}
   body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
@@ -335,11 +335,12 @@
 
   // 鼠标移上岛 → 展开 L2;移开 → 收回 L1(全局 mouseMoved 追踪,经 Rust island-hover)。
   // L3 是热键钉住的,不受 hover-leave 影响。点岛身体也能切(hover 兜底)。
-  let _collapseT=null, _hoverEl=null;
+  let _collapseT=null, _hoverEl=null, _dragging=false;
   function clearJsHover(){ if(_hoverEl){ _hoverEl.classList.remove('jshover'); _hoverEl=null; } }
   // payload = {inside, x, y}(光标相对岛的 CSS 坐标)。后台面板 webview 收不到
   // mouseMoved,所以用 elementFromPoint 自己算「在哪一行」并手动高亮(不靠 :hover)。
   function onHover(p){
+    if(_dragging) return; // 拖动中:不展开/收起,免得 island_set_frame 把窗按回锚点、和拖动打架
     if(p && p.inside){
       clearTimeout(_collapseT);
       if(level===1) setLevel(2);
@@ -356,6 +357,23 @@
     if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')||e.target.closest('.lterm')) return;
     if(level===1) setLevel(2); // 点击兜底(万一 hover 监听没覆盖)
   });
+  // 小组件模式:拖岛身体空白处 → 整体拖动。两段式 set_position(drag_begin 记起点,pointermove
+  // 报位移);借壳非激活 NSPanel 的 setMovableByWindowBackground / start_dragging 都不灵,这招稳。
+  // 行/段/按钮排除掉,保持可点。
+  (function(){
+    let sx=0,sy=0,raf=0,pend=null;
+    document.getElementById('island').addEventListener('pointerdown', e=>{
+      if(e.button!==0 || !document.body.classList.contains('widget')) return;
+      if(e.target.closest('.row,.leaf,.term,.lterm,.l3link,.pin,button,a')) return;
+      _dragging=true; sx=e.screenX; sy=e.screenY; invoke('drag_begin',{label:'island'});
+      try{ e.target.setPointerCapture(e.pointerId); }catch(_){}
+    }, true);
+    document.addEventListener('pointermove', e=>{
+      if(!_dragging) return; pend={dx:Math.round(e.screenX-sx),dy:Math.round(e.screenY-sy)};
+      if(!raf) raf=requestAnimationFrame(()=>{ raf=0; if(pend) invoke('drag_to',{label:'island',dx:pend.dx,dy:pend.dy}); });
+    });
+    document.addEventListener('pointerup', ()=>{ _dragging=false; });
+  })();
   // 热键/外部 事件
   listen && listen('island-hover', e=> onHover(e.payload));
   listen && listen('island-set-level', e=> setLevel(e.payload));
