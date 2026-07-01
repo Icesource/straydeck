@@ -440,6 +440,10 @@ fn open_work_surface(
     let wfc = win.clone();
     let app_ev = app.clone();
     let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // 失焦收起【去抖】代:通知/瞬时抢焦会让窗闪一下失焦又立刻回来,不该收。失焦时记一个代号 +
+    // 400ms 后仍是这个代(没被 Focused(true) 或新的失焦作废)才真收 → 通知不再把工作面弹掉。
+    // 点空白收起已由毛玻璃底即时 peek 处理,不靠这条;这条只兜「真的切走别的 app」。
+    let gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     win.on_window_event(move |e| {
         use std::sync::atomic::Ordering;
         match e {
@@ -447,14 +451,27 @@ fn open_work_surface(
                 api.prevent_close();
                 let _ = wfc.hide();
             }
-            WindowEvent::Focused(true) => armed.store(true, Ordering::Relaxed),
+            WindowEvent::Focused(true) => {
+                armed.store(true, Ordering::Relaxed);
+                gen.fetch_add(1, Ordering::Relaxed); // 作废任何待执行的失焦收起
+            }
             WindowEvent::Focused(false) => {
-                // 失焦 = 所有收起路径的汇合点(点别处/穿透 IDE/peek/关闭/全局监听 都让窗失 key)。
-                // 在这一处隐藏 + 浮出恢复胶囊,就覆盖了全部收起场景。
                 if armed.swap(false, Ordering::Relaxed) {
-                    let _ = wfc.hide();
-                    let _ = app_ev.emit_to(ISLAND_LABEL, "island-collapse", ());
-                    show_dock(&app_ev);
+                    let g = gen.fetch_add(1, Ordering::Relaxed) + 1;
+                    let (app2, gen2) = (app_ev.clone(), gen.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(400));
+                        if gen2.load(Ordering::Relaxed) == g {
+                            let app3 = app2.clone();
+                            let _ = app2.run_on_main_thread(move || {
+                                if let Some(w) = app3.get_webview_window(WS_LABEL) {
+                                    let _ = w.hide();
+                                }
+                                let _ = app3.emit_to(ISLAND_LABEL, "island-collapse", ());
+                                show_dock(&app3);
+                            });
+                        }
+                    });
                 }
             }
             _ => {}
