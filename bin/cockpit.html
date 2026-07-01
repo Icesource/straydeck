@@ -406,10 +406,8 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  /* 背景贴合元素:三件套(终端/两翼)各自悬浮,不再有整窗半透暗矩形。termmask 给 2% 极淡底
-     (肉眼近乎看不出)—— 不能全透明:全透明像素那一下会被 macOS 吞掉(既不穿透到后面 app、
-     也不进本 webview),导致点缝隙收不起;2% 让那一下被 webview 接住 → peek 收起。 */
-  body.surface-mode .termmask{background:rgba(0,0,0,.02)}
+  /* 背景贴合元素:三件套(终端/两翼)各自悬浮。收起模型见 JS(待与用户敲定透明缝隙的取舍)。 */
+  body.surface-mode .termmask{background:transparent}
   /* 入场只首开放一次(窗复用隐藏,再召唤不重渲染 DOM → CSS 动画不重放):终端先淡入上浮,
      两翼错落跟上淡入。termres 用 translateY(-50%) 居中,入场只动 opacity/filter 不碰 transform。 */
   @keyframes wsRise{from{opacity:0;transform:translateY(11px) scale(.992);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}

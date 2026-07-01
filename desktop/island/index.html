@@ -32,10 +32,12 @@
   /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
      背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
   body.widget{cursor:move}
-  body.widget .island{--glass-bg:rgba(20,20,24,.30);--glass-blur:40px;--ink-dim:#cbcbd4;--ink-faint:#a6a6b4;border-radius:18px}
-  body.widget .leaf .ln,body.widget .leaf .lnote,body.widget .wsh,body.widget .tside-sub-h,
-  body.widget .L3 .h .all,body.widget .L3 .h .sum,body.widget .row .nm,body.widget .row .note,
-  body.widget .leaf .lt{text-shadow:0 1px 3px rgba(0,0,0,.7)}
+  body.widget .island{--glass-bg:rgba(18,18,22,.40);--glass-blur:44px;--ink-dim:#d4d4dc;--ink-faint:#b0b0be;border-radius:18px}
+  /* 关键:所有文字加【暗色双光晕】(紧贴的实影 + 外扩的柔晕)→ 无论背后是浅是深都读得清。 */
+  body.widget .island .ln,body.widget .island .lnote,body.widget .island .wsh,body.widget .island .tside-sub-h,
+  body.widget .island .all,body.widget .island .sum,body.widget .island .nm,body.widget .island .note,
+  body.widget .island .lt,body.widget .island .cnt,body.widget .island .empty{
+    text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 7px rgba(0,0,0,.75)}
   body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
@@ -101,6 +103,10 @@
     padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
   .L3 .h .pin:hover{opacity:.85;background:rgba(255,255,255,.08)}
   .L3 .h .pin.on{opacity:1;filter:none;background:rgba(255,168,64,.18);box-shadow:0 0 0 1px rgba(255,168,64,.3)}
+  /* 位置切换按钮:顶部模式显「去左上角」图标、浮动模式显「回顶部」图标(随 body.widget 变)。 */
+  .L3 .h .swm{filter:none;font-size:13px}
+  .L3 .h .swm::before{content:'◰'}
+  body.widget .L3 .h .swm::before{content:'▔'}
   .wsblk{padding:3px 0}
   .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
@@ -147,7 +153,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
       <div id="mind"></div>
     </div>
   </div>
@@ -374,6 +380,8 @@
     document.getElementById('island').classList.toggle('pinned', _pinned);
     if(_pinned && level!==3) setLevel(3);
   });
+  // 位置切换:顶部居中 ↔ 左上角浮动小组件(壳里 set_widget_mode 会移动窗 + 切 body.widget)。
+  document.getElementById('l3swm').addEventListener('click', e=>{ e.stopPropagation(); invoke('toggle_widget_mode'); });
   // 毛玻璃背景刷新:macOS 的 backdrop-filter 只在【自身重绘】时才重采样背后内容 → 背后 app 换页
   // (黑→白)时不会自动更新、要切屏才触发。每 ~220ms 极微调 blur(±0.4px 肉眼无感)强制重采样。
   let _bd=0; setInterval(()=>{ const el=document.getElementById('island');

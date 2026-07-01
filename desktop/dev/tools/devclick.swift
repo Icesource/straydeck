@@ -57,6 +57,22 @@ case "key":
     CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: true)?.post(tap: .cghidEventTap)
     usleep(30_000)
     CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: false)?.post(tap: .cghidEventTap)
+case "windows":
+    // 列出窗口(id / owner / bounds / title)—— 配合 `screencapture -o -l<id>` 可【只截某个窗】,
+    // 不截整屏、不碰光标、不需要窗在当前空间可见 → 非侵入式测试。可选 arg 过滤 owner 子串。
+    let filter = a.count >= 3 ? a[2].lowercased() : ""
+    let opts = CGWindowListOption(rawValue: 0) // all windows incl. off-screen / other spaces
+    guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { exit(1) }
+    for w in list {
+        let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
+        if !filter.isEmpty && !owner.lowercased().contains(filter) { continue }
+        let id = (w[kCGWindowNumber as String] as? Int) ?? 0
+        let title = (w[kCGWindowName as String] as? String) ?? ""
+        let b = (w[kCGWindowBounds as String] as? [String: Any]) ?? [:]
+        let x = (b["X"] as? Double) ?? 0, y = (b["Y"] as? Double) ?? 0
+        let ww = (b["Width"] as? Double) ?? 0, hh = (b["Height"] as? Double) ?? 0
+        print("\(id)\t\(owner)\t\(Int(x)),\(Int(y)),\(Int(ww))x\(Int(hh))\t\(title)")
+    }
 case "drag":
     // plain left-drag (no modifier) — to test window dragging (title-bar drag region)
     guard a.count >= 6, let x1 = Double(a[2]), let y1 = Double(a[3]),

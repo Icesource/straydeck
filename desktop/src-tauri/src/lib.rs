@@ -60,6 +60,7 @@ pub fn run() {
             restore_work_surface,
             open_dashboard,
             get_widget_mode,
+            toggle_widget_mode,
             drag_begin,
             drag_to,
             feed::get_bands,
@@ -338,6 +339,15 @@ fn get_widget_mode(app: tauri::AppHandle) -> bool {
     app.try_state::<WidgetMode>()
         .map(|s| s.on.load(std::sync::atomic::Ordering::Relaxed))
         .unwrap_or(false)
+}
+/// 岛上的切换按钮:顶部居中 ↔ 左上角浮动小组件 互切(和托盘勾选同一个 set_widget_mode)。
+#[tauri::command]
+fn toggle_widget_mode(app: tauri::AppHandle) {
+    let cur = app
+        .try_state::<WidgetMode>()
+        .map(|s| s.on.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(false);
+    set_widget_mode(&app, !cur);
 }
 
 /// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
