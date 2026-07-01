@@ -553,10 +553,17 @@ fn summon_work_surface(
     band: Option<String>,
 ) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.show(); // 保持上次位置/卡/状态
-        platform::ws_show(&w);
-        platform::make_key(&w);
-        hide_dock(&app);
+        if w.is_visible().unwrap_or(false) {
+            // 再按一次 = 隐藏(收起 → 收灵动岛 + 浮出恢复胶囊)
+            let _ = w.hide();
+            let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
+            show_dock(&app);
+        } else {
+            let _ = w.show(); // 保持上次位置/卡/状态
+            platform::ws_show(&w);
+            platform::make_key(&w);
+            hide_dock(&app);
+        }
     } else if !sanitize(&sid).is_empty() {
         open_work_surface(app, base, sid, None, name, band);
     }
