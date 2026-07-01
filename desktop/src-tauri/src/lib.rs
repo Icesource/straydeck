@@ -30,11 +30,13 @@ const ISLAND_H0: f64 = 54.0;
 /// (L3 也可点 L2 底部「看全部」展开,不依赖热键。)
 const HK_L3: &str = "Control+Alt+KeyG";
 const HK_TOP: &str = "Control+Alt+KeyT";
+const HK_WS: &str = "Super+Backquote"; // ⌘~ 呼出工作面(原是 Ghostty quick terminal,需在 Ghostty 里解绑)
 
 pub fn run() {
     use tauri_plugin_global_shortcut::ShortcutState;
     let hk_l3: tauri_plugin_global_shortcut::Shortcut = HK_L3.parse().expect("valid HK_L3");
     let hk_top: tauri_plugin_global_shortcut::Shortcut = HK_TOP.parse().expect("valid HK_TOP");
+    let hk_ws: tauri_plugin_global_shortcut::Shortcut = HK_WS.parse().expect("valid HK_WS");
 
     tauri::Builder::default()
         .plugin(
@@ -45,7 +47,7 @@ pub fn run() {
                     }
                     if shortcut == &hk_l3 {
                         let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
-                    } else if shortcut == &hk_top {
+                    } else if shortcut == &hk_top || shortcut == &hk_ws {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
                     }
                 })
@@ -55,6 +57,7 @@ pub fn run() {
             get_base_url,
             island_resize,
             open_work_surface,
+            summon_work_surface,
             close_work_surface,
             peek_work_surface,
             restore_work_surface,
@@ -179,6 +182,7 @@ pub fn run() {
                 let gs = app.global_shortcut();
                 let _ = gs.register(HK_L3);
                 let _ = gs.register(HK_TOP);
+                let _ = gs.register(HK_WS);
                 eprintln!("[shell] hotkeys: {HK_L3} → L3 脑图, {HK_TOP} → 置顶卡工作面");
             }
 
@@ -535,6 +539,26 @@ fn drag_to(app: tauri::AppHandle, label: String, dx: f64, dy: f64) {
             .and_then(|s| s.0.lock().ok().map(|g| *g))
             .unwrap_or((0.0, 0.0));
         let _ = w.set_position(LogicalPosition { x: ox + dx, y: oy + dy });
+    }
+}
+
+/// 呼出工作面(⌃⌥T / ⌘~ / L3 头部 ›_ 按钮):已存在就【原样召回】(保持上次的卡/位置/状态,不切卡);
+/// 从没开过才用兜底卡(岛报上来的最该处理那张)开一次。
+#[tauri::command]
+fn summon_work_surface(
+    app: tauri::AppHandle,
+    base: tauri::State<'_, BaseUrl>,
+    sid: String,
+    name: Option<String>,
+    band: Option<String>,
+) {
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.show(); // 保持上次位置/卡/状态
+        platform::ws_show(&w);
+        platform::make_key(&w);
+        hide_dock(&app);
+    } else if !sanitize(&sid).is_empty() {
+        open_work_surface(app, base, sid, None, name, band);
     }
 }
 
