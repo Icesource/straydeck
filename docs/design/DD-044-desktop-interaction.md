@@ -141,6 +141,18 @@
 - **回滚锚点**:`dd044-rollback-floating-pills`(用户验过的「悬浮 pill + 无大黑底」那版)。
 - **测试**:cargo 10 + playwright 12 全绿;生产 9876 全程未碰。
 
+## 五·补2 全屏浮层 + 两个不能动的窗口常量(2026-07-01,spike 成功)
+
+**问题**:全屏 app 各占独立 Space,普通「会激活」窗抢激活(`activateIgnoringOtherApps`)会把你甩回桌面 Space、盖不到别的 app 的全屏之上。切片 1/2 搁置。
+
+**解法(改动极小,`lib.rs` setup 一行)**:把 app 设为 **Accessory 激活策略**(`app.set_activation_policy(ActivationPolicy::Accessory)`)。accessory app「激活」时**不切 Space**,而工作面本就带 `fullScreenAuxiliary` 集合行为 → 直接浮到别的 app 全屏之上;app 仍 active、终端(WKWebView)照常收键盘,输入法也出得来。自测全屏 TextEdit 之上成功浮出 + 用户实测打字/输入法均正常。
+
+**代价 / 副作用(可接受)**:去 Dock 图标 + 不进 Cmd+Tab —— 对一个托盘+灵动岛常驻的工具反而更合适;大看板照旧从托盘「打开驾驶舱」进。
+
+**⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
+1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
+2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
+
 ## 六、铁律(通宵恪守)
 
 - **绝不碰生产 9876 / 真实 cache / 真实会话 / launchd**;开发测试全用隔离 mock(随机端口+临时 cache+隔离 tmux socket+NO_BG;假 claude 用于终端冒烟)。
@@ -149,3 +161,4 @@
 - **测试不能少**;每逻辑切片真跑、真截图自检。
 - **每逻辑切片一提交**,走驾驶舱「合并」落地(别 cd 回主仓、别 push main)。
 - spike 不成就**降级交付**,绝不卡死在一个未知上。
+- **工作面 window level 恒为 floating(3)、靠 Accessory 策略浮全屏**(见五·补2):抬高层级会挡输入法候选窗(Ghostty quick terminal 之鉴),绝不为「更靠上」去动它。
