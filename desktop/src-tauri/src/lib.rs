@@ -71,6 +71,12 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
+            // 0. SPIKE(全屏浮层):设 Accessory 激活策略(去 Dock 图标 + Cmd+Tab)。accessory app
+            //    「激活」时不切 Space → 工作面(带 fullScreenAuxiliary)有望盖到别的 app 的全屏之上,
+            //    且 app 仍 active、终端照常收键盘。这是 Raycast/Alfred 能浮在全屏上的关键。
+            #[cfg(target_os = "macos")]
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             // 1. 托管 serve,等健康。
             let host = host::Host::start()?;
             let base_url = host.base_url().to_string();
