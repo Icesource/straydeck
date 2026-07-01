@@ -32,9 +32,12 @@
   /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
      背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
   body.widget{cursor:move}
-  /* 干净透明(用户定案:之前的加深/光晕处理太丑且没用,去掉)。只降不透明度 + 大模糊,不动配色、
-     不加文字光晕。 */
-  body.widget .island{--glass-bg:rgba(20,20,24,.34);--glass-blur:42px;border-radius:18px}
+  /* 干净透明 + 可读:主要靠【提一档不透明度(底更实)+ 提亮灰字】拉对比,灰字再补一道【紧贴的
+     细投影】(1px,不是发散光晕,干净)。不动主文字配色。 */
+  body.widget .island{--glass-bg:rgba(17,17,21,.62);--glass-blur:38px;--ink-dim:#dcdce4;--ink-faint:#c8c8d4;border-radius:18px}
+  body.widget .island .lnote,body.widget .island .lt,body.widget .island .wsh,body.widget .island .cnt,
+  body.widget .island .tside-sub-h,body.widget .island .note,body.widget .island .empty{
+    text-shadow:0 1px 1.5px rgba(0,0,0,.5)}
   body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
@@ -100,10 +103,14 @@
     padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
   .L3 .h .pin:hover{opacity:.85;background:rgba(255,255,255,.08)}
   .L3 .h .pin.on{opacity:1;filter:none;background:rgba(255,168,64,.18);box-shadow:0 0 0 1px rgba(255,168,64,.3)}
-  /* 位置切换按钮:顶部模式显「去左上角」图标、浮动模式显「回顶部」图标(随 body.widget 变)。 */
-  .L3 .h .swm{filter:none;font-size:13px}
-  .L3 .h .swm::before{content:'◰'}
-  body.widget .L3 .h .swm::before{content:'▔'}
+  /* 位置切换按钮:一块「迷你屏 + 位置指示」的干净 SVG —— 顶部模式指示在顶部居中(顶栏),
+     浮动模式指示跳到左上角(小方块)。随 body.widget 变。 */
+  .L3 .h .swm{filter:none;display:inline-flex;align-items:center;padding:3px 5px;color:var(--ink-dim)}
+  .L3 .h .swm:hover{color:var(--ink)}
+  .L3 .h .swm svg{display:block}
+  .swm-wid{display:none}                 /* 顶部模式:显顶栏(swm-top) */
+  body.widget .swm-top{display:none}     /* 浮动模式:显左上角小方块(swm-wid) */
+  body.widget .swm-wid{display:inline}
   .wsblk{padding:3px 0}
   .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
@@ -150,7 +157,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"><svg viewBox="0 0 16 12" width="15" height="11" fill="none"><rect x="1" y="1.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.3" opacity=".6"/><rect class="swm-top" x="4.5" y="3" width="7" height="2.2" rx="1.1" fill="currentColor"/><rect class="swm-wid" x="2.7" y="3" width="3" height="3" rx="1" fill="currentColor"/></svg></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
       <div id="mind"></div>
     </div>
   </div>
