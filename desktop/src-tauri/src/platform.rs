@@ -187,62 +187,66 @@ pub fn install_island_collapse(_app: tauri::AppHandle) {}
 /// track hover) detects the cursor entering/leaving the island's window rect and
 /// emits `island-hover` (true/false). The island expands L1→L2 on enter, collapses
 /// on leave — the silky prototype behaviour, restored via global tracking.
+/// 算光标相对灵动岛的位置,发 island-hover(inside/outside)。背景非激活面板的 webview 收不到
+/// mouseMoved,所以由壳把光标位置报给岛 JS,岛用 elementFromPoint + 手动高亮类追踪当前行。
+#[cfg(target_os = "macos")]
+fn emit_island_hover(app: &tauri::AppHandle, prev: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering;
+    use tauri::{Emitter, Manager};
+    let info = (|| {
+        let cur = app.cursor_position().ok()?;
+        let win = app.get_webview_window(crate::ISLAND_LABEL)?;
+        let p = win.outer_position().ok()?;
+        let s = win.outer_size().ok()?;
+        let scale = win.scale_factor().unwrap_or(2.0);
+        let inside = cur.x >= p.x as f64
+            && cur.x <= (p.x as f64 + s.width as f64)
+            && cur.y >= p.y as f64
+            && cur.y <= (p.y as f64 + s.height as f64);
+        Some((inside, (cur.x - p.x as f64) / scale, (cur.y - p.y as f64) / scale))
+    })();
+    let Some((inside, rx, ry)) = info else { return };
+    let was = prev.swap(inside, Ordering::Relaxed);
+    if inside {
+        let _ = app.emit_to(crate::ISLAND_LABEL, "island-hover",
+            serde_json::json!({ "inside": true, "x": rx, "y": ry }));
+    } else if was {
+        let _ = app.emit_to(crate::ISLAND_LABEL, "island-hover",
+            serde_json::json!({ "inside": false }));
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn install_island_hover(app: tauri::AppHandle) {
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
-    use tauri::{Emitter, Manager};
 
     const MASK: u64 = 1 << 5; // NSEventMaskMouseMoved
-    let prev = Arc::new(AtomicBool::new(false));
-    let handler = ConcreteBlock::new(move |_event: *mut Object| {
-        // compute (inside, cursor-relative-to-island in CSS px). A background
-        // panel's webview never receives mouseMoved, so its own :hover can't track
-        // between rows — instead we report the cursor position to the island JS,
-        // which does elementFromPoint + a manual highlight class.
-        let info = (|| {
-            let cur = app.cursor_position().ok()?;
-            let win = app.get_webview_window(crate::ISLAND_LABEL)?;
-            let p = win.outer_position().ok()?;
-            let s = win.outer_size().ok()?;
-            let scale = win.scale_factor().unwrap_or(2.0);
-            let inside = cur.x >= p.x as f64
-                && cur.x <= (p.x as f64 + s.width as f64)
-                && cur.y >= p.y as f64
-                && cur.y <= (p.y as f64 + s.height as f64);
-            let rx = (cur.x - p.x as f64) / scale;
-            let ry = (cur.y - p.y as f64) / scale;
-            Some((inside, rx, ry))
-        })();
-        let Some((inside, rx, ry)) = info else { return };
-        let was = prev.swap(inside, Ordering::Relaxed);
-        if inside {
-            // emit continuously while inside so the JS can track the row under the cursor
-            let _ = app.emit_to(
-                crate::ISLAND_LABEL,
-                "island-hover",
-                serde_json::json!({ "inside": true, "x": rx, "y": ry }),
-            );
-        } else if was {
-            let _ = app.emit_to(
-                crate::ISLAND_LABEL,
-                "island-hover",
-                serde_json::json!({ "inside": false }),
-            );
-        }
+    let prev = Arc::new(AtomicBool::new(false)); // 全局/本地共用同一 inside 状态,过渡一致
+
+    // 全局:发给【别的 app】的鼠标移动(点在桌面/IDE 上时)。
+    let (app_g, prev_g) = (app.clone(), prev.clone());
+    let gh = ConcreteBlock::new(move |_e: *mut Object| emit_island_hover(&app_g, &prev_g));
+    let gh = gh.copy();
+    // 本地:发给【本 app】的鼠标移动(工作面/大看板/dock)。补全「光标从岛移到本 app 别的窗」
+    // 这种全局监听收不到、导致岛 hover 高亮残留的情况。本地 handler 必须原样返回事件(否则吞掉)。
+    let (app_l, prev_l) = (app.clone(), prev.clone());
+    let lh = ConcreteBlock::new(move |e: *mut Object| -> *mut Object {
+        emit_island_hover(&app_l, &prev_l);
+        e
     });
-    let handler = handler.copy();
+    let lh = lh.copy();
     unsafe {
-        let _m: *mut Object = msg_send![
-            class!(NSEvent),
-            addGlobalMonitorForEventsMatchingMask: MASK
-            handler: &*handler
-        ];
+        let _: *mut Object = msg_send![class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: MASK handler: &*gh];
+        let _: *mut Object = msg_send![class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: MASK handler: &*lh];
     }
-    std::mem::forget(handler);
+    std::mem::forget(gh);
+    std::mem::forget(lh);
 }
 
 #[cfg(not(target_os = "macos"))]

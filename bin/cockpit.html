@@ -406,9 +406,10 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  /* 背景贴合元素:termmask 透明 → 三件套(终端/两翼)各自悬浮,不再有整窗半透暗矩形。
-     收起靠「点窗外 → 工作面失焦」+「关闭」兜底(中等居中窗这点很稳,窗外即 IDE)。 */
-  body.surface-mode .termmask{background:transparent}
+  /* 背景贴合元素:三件套(终端/两翼)各自悬浮,不再有整窗半透暗矩形。termmask 给 2% 极淡底
+     (肉眼近乎看不出)—— 不能全透明:全透明像素那一下会被 macOS 吞掉(既不穿透到后面 app、
+     也不进本 webview),导致点缝隙收不起;2% 让那一下被 webview 接住 → peek 收起。 */
+  body.surface-mode .termmask{background:rgba(0,0,0,.02)}
   /* 入场只首开放一次(窗复用隐藏,再召唤不重渲染 DOM → CSS 动画不重放):终端先淡入上浮,
      两翼错落跟上淡入。termres 用 translateY(-50%) 居中,入场只动 opacity/filter 不碰 transform。 */
   @keyframes wsRise{from{opacity:0;transform:translateY(11px) scale(.992);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
@@ -421,12 +422,12 @@
      阴影分两层(近实接触影 + 远柔环境影)→ 更有浮起感、层次更干净。主盒大圆角大阴影,两翼小一档不抢主。 */
   body.surface-mode .termbox{
     background:rgba(24,24,30,.80);
-    backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6);
+    backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);-webkit-backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);
     border:1px solid rgba(255,255,255,.085);border-radius:17px;
     box-shadow:0 2px 6px rgba(0,0,0,.34),0 30px 78px rgba(0,0,0,.54),inset 0 1px 0 rgba(255,255,255,.10)}
   body.surface-mode .termside,body.surface-mode .termres{
     background:rgba(24,24,30,.78);
-    backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6);
+    backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);-webkit-backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);
     border:1px solid rgba(255,255,255,.08);border-radius:14px;
     box-shadow:0 2px 5px rgba(0,0,0,.30),0 18px 48px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.09);padding:12px 11px}
   /* 终端头部/分隔精修:顶部一抹高光渐变让头部"亮起来",所有分隔线改更柔的白色细线(不再是
@@ -2815,6 +2816,10 @@
       });
       document.addEventListener('pointerup', ()=>{ on=false; });
     })();
+    // 毛玻璃背景刷新(同灵动岛):macOS backdrop-filter 只在自身重绘时才重采样背后内容 → 后面
+    // IDE 换页不会自动更新。每 ~220ms 极微调 blur(±0.4px 肉眼无感)强制重采样。
+    (function(){ let n=0; setInterval(()=>{ if(document.visibilityState!=='hidden')
+      document.documentElement.style.setProperty('--ws-nudge',(n=n?0:1)?'0.4px':'0px'); }, 220); })();
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
     if(window.__TAURI__){
       const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};

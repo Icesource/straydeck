@@ -22,16 +22,20 @@
   /* 岛壳:毛玻璃 + 暖橙边脉冲(等你时) */
   .island{position:fixed;top:0;left:0;right:0;
     --glass-bg:rgba(20,20,24,.72);--glass-blur:34px;--glass-bd:rgba(255,255,255,.12);
-    background:var(--glass-bg);backdrop-filter:blur(var(--glass-blur)) saturate(1.35);
-    -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.35);
+    background:var(--glass-bg);backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
+    -webkit-backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
     border:.5px solid var(--glass-bd);border-radius:0 0 18px 18px;
     box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06);
     overflow:hidden;color:var(--ink)}
   .island.warm{box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06),
     0 0 0 .5px rgba(255,168,64,.35)}
-  /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。 */
+  /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
+     背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
   body.widget{cursor:move}
-  body.widget .island{--glass-bg:rgba(20,20,24,.30);--glass-blur:40px;border-radius:18px}
+  body.widget .island{--glass-bg:rgba(20,20,24,.30);--glass-blur:40px;--ink-dim:#cbcbd4;--ink-faint:#a6a6b4;border-radius:18px}
+  body.widget .leaf .ln,body.widget .leaf .lnote,body.widget .wsh,body.widget .tside-sub-h,
+  body.widget .L3 .h .all,body.widget .L3 .h .sum,body.widget .row .nm,body.widget .row .note,
+  body.widget .leaf .lt{text-shadow:0 1px 3px rgba(0,0,0,.7)}
   body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
@@ -370,6 +374,10 @@
     document.getElementById('island').classList.toggle('pinned', _pinned);
     if(_pinned && level!==3) setLevel(3);
   });
+  // 毛玻璃背景刷新:macOS 的 backdrop-filter 只在【自身重绘】时才重采样背后内容 → 背后 app 换页
+  // (黑→白)时不会自动更新、要切屏才触发。每 ~220ms 极微调 blur(±0.4px 肉眼无感)强制重采样。
+  let _bd=0; setInterval(()=>{ const el=document.getElementById('island');
+    if(el && document.visibilityState!=='hidden') el.style.setProperty('--glass-nudge',(_bd=_bd?0:1)?'0.4px':'0px'); }, 220);
   // 小组件模式:拖岛身体空白处 → 整体拖动。两段式 set_position(drag_begin 记起点,pointermove
   // 报位移);借壳非激活 NSPanel 的 setMovableByWindowBackground / start_dragging 都不灵,这招稳。
   // 行/段/按钮排除掉,保持可点。
