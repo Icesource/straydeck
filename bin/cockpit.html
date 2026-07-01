@@ -406,13 +406,10 @@
   html.surface-host,body.surface-mode{background:transparent!important}
   body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
   body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
-  /* 工作面整块一层【朴素毛玻璃底】(用户定案 A):IDE 在后面朦胧可见(blur + 轻暗),不是死黑
-     矩形。关键:backdrop-filter 让像素变【不透明】→ 系统不再吞掉透明缝隙的点击 → 点任意空白
-     被 webview 接住 → 可靠收起;也不再需要靠脆弱的失焦兜底。三件套(更实的毛玻璃)浮在其上。 */
-  body.surface-mode .termmask{
-    background:rgba(12,12,16,.20);
-    backdrop-filter:blur(calc(11px + var(--ws-nudge,0px))) saturate(1.05);
-    -webkit-backdrop-filter:blur(calc(11px + var(--ws-nudge,0px))) saturate(1.05)}
+  /* 背景贴合元素:termmask 透明 → 三件套各自悬浮、边界贴合实际元素(用户定案:毛玻璃底太丑,
+     回到透明)。代价:点透明缝隙(如子卡下方)收不起(macOS 吞掉透明像素的点击)—— 用户接受,
+     收起靠「点窗外别的 app 失焦(去抖)」+「关闭按钮」。 */
+  body.surface-mode .termmask{background:transparent}
   /* 入场只首开放一次(窗复用隐藏,再召唤不重渲染 DOM → CSS 动画不重放):终端先淡入上浮,
      两翼错落跟上淡入。termres 用 translateY(-50%) 居中,入场只动 opacity/filter 不碰 transform。 */
   @keyframes wsRise{from{opacity:0;transform:translateY(11px) scale(.992);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}

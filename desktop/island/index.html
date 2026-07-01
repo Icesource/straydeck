@@ -32,12 +32,9 @@
   /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
      背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
   body.widget{cursor:move}
-  body.widget .island{--glass-bg:rgba(18,18,22,.40);--glass-blur:44px;--ink-dim:#d4d4dc;--ink-faint:#b0b0be;border-radius:18px}
-  /* 关键:所有文字加【暗色双光晕】(紧贴的实影 + 外扩的柔晕)→ 无论背后是浅是深都读得清。 */
-  body.widget .island .ln,body.widget .island .lnote,body.widget .island .wsh,body.widget .island .tside-sub-h,
-  body.widget .island .all,body.widget .island .sum,body.widget .island .nm,body.widget .island .note,
-  body.widget .island .lt,body.widget .island .cnt,body.widget .island .empty{
-    text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 7px rgba(0,0,0,.75)}
+  /* 干净透明(用户定案:之前的加深/光晕处理太丑且没用,去掉)。只降不透明度 + 大模糊,不动配色、
+     不加文字光晕。 */
+  body.widget .island{--glass-bg:rgba(20,20,24,.34);--glass-blur:42px;border-radius:18px}
   body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
