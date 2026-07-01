@@ -124,14 +124,17 @@ def test_github_provider():
     assert p.plan(_art("gh-pr:42", "pr")) is None        # needs repo
 
 
-# --- effective_status precedence (用户 2026-06-25) -------------------------
+# --- effective_status precedence: a1 CLI is the single source of truth ------
+# (用户 2026-07-01:有了 a1 CLI 就完全以 CLI 为准,不要 AI 猜测 MR 状态。)
 
-def test_stale_pending_does_not_hide_a_merge():
-    # MR really merged; session-text caught it (merged) but the live sidecar has a
-    # stale 'pending' from a check BEFORE the merge. merged is sticky → must win.
+def test_cli_reading_always_wins_over_session_text():
+    # The live CLI reading wins over the AI-inferred session text, ALWAYS — even
+    # when the CLI says non-terminal and the session guessed 'merged'. An MR can't
+    # un-merge, so a live 'pending' means the session guess was wrong; a stale CLI
+    # reading self-corrects on the next refresh (never overridden by AI text).
     art = {"identity": "codereview:1", "status": "merged"}
-    side = {"codereview:1": {"status": "pending"}}
-    assert S.effective_status(art, side) == "merged"
+    side = {"codereview:1": {"status": "pending", "provider": "aone"}}
+    assert S.effective_status(art, side) == "pending"
 
 
 def test_live_still_wins_when_it_advances_the_status():
@@ -148,20 +151,17 @@ def test_terminal_regression_is_respected():
     assert S.effective_status(art, side) == "rolled-back"
 
 
-def test_fresh_live_opened_beats_wrong_session_merged():
-    # 用户 2026-07-01: session-text 'merged' was WRONG (AI inferred it); a FRESH live
-    # 'pending'/'opened' is a direct current observation and wins (an MR can't
-    # un-merge). Only a STALE live reading yields to terminal session-text.
-    from datetime import datetime, timezone
-    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def test_apply_status_uses_cli_not_session_text():
+    # 用户 2026-07-01: session-text guessed 'merged' but the CLI says 'pending';
+    # apply_status must render the CLI value with a non-session source.
     art = {"identity": "codereview:2", "status": "merged"}
-    side = {"codereview:2": {"status": "pending", "fetched_at": fresh}}
-    assert S.effective_status(art, side) == "pending"
+    side = {"codereview:2": {"status": "pending", "provider": "aone",
+                             "fetched_at": "2026-07-01T07:02:24Z"}}
     mm = {"workspaces": [{"initiatives": [{"artifacts": [dict(art)]}]}]}
     S.apply_status(mm, side)
     a = mm["workspaces"][0]["initiatives"][0]["artifacts"][0]
     assert a["status"] == "pending"
-    assert a["status_source"] != "session"
+    assert a["status_source"] == "aone"
 
 
 # --- due logic --------------------------------------------------------------

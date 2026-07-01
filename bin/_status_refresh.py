@@ -273,42 +273,20 @@ def _parse_iso(s: str) -> float:
     return 0.0
 
 
-# A live reading older than this is treated as stale — only then may a terminal
-# session-text status override a non-terminal live reading (see effective_status).
-LIVE_STALE_SEC = 2 * 86400.0
-
-
-def _live_is_stale(ent: dict) -> bool:
-    """True if the sidecar reading is old enough that we'd rather trust a terminal
-    session-text claim than this (possibly pre-merge) live value."""
-    from datetime import datetime, timezone
-    try:
-        age = datetime.now(timezone.utc).timestamp() - _parse_iso(ent.get("fetched_at") or "")
-    except Exception:
-        return False
-    return age > LIVE_STALE_SEC
-
-
 def effective_status(artifact: dict, sidecar: dict) -> str:
-    """The status we'd SHOW: the live sidecar value if present, else the
-    artifact's own (session-text) status.
-
-    Conflict rule (own=terminal vs live=non-terminal): a FRESH live 'opened'/
-    'pending' is a direct current observation and WINS — an MR can't un-merge, so
-    a fresh 'opened' means the session-text 'merged' was wrong/inferred (用户
-    2026-07-01:MR 明明没合并却显示已合并,来源=session)。Only when the live reading is
-    STALE do we let the terminal session-text win — that guards the original case
-    of a 'pending' captured just BEFORE a real merge, when a1 has since gone quiet
-    (用户 2026-06-25:MR 已合并但状态不更新)。"""
+    """The status we'd SHOW. The a1/gh CLI is the SINGLE SOURCE OF TRUTH for a
+    resource's status — it queries the real MR/CR/发布单. So whenever we have a live
+    CLI reading (no error), it wins, full stop; the artifact's own (session-text)
+    status is ONLY a fallback for resources the CLI hasn't/can't check. We never let
+    an AI-inferred session status override a real CLI reading — even a terminal one:
+    if the session guessed 'merged' but the CLI says 'opened', the CLI is right (an
+    MR can't un-merge). A stale CLI reading self-corrects on the next refresh (a
+    non-terminal effective status keeps it in the refresh rotation). (用户 2026-07-01:
+    有了 a1 CLI 就完全以 CLI 为准,不要 AI 猜测 MR 状态。)"""
     ident = artifact.get("identity") or ""
     ent = sidecar.get(ident) if ident else None
     live = ent.get("status") if (ent and not ent.get("error") and ent.get("status")) else None
-    own = (artifact.get("status") or "").strip().lower()
-    if live:
-        if own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL and _live_is_stale(ent):
-            return own
-        return live
-    return own
+    return live or (artifact.get("status") or "").strip().lower()
 
 
 def _has_http_url(artifact: dict) -> bool:
@@ -516,19 +494,12 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                     a["status_error"] = ent["error"]
                     continue
                 if ent.get("status"):
-                    own = (a.get("status") or "").strip().lower()
-                    live = ent["status"]
-                    # sticky-terminal precedence (mirror effective_status): a
-                    # terminal session-text status keeps over a non-terminal live
-                    # reading ONLY when that live reading is STALE. A FRESH live
-                    # 'opened' wins — an MR can't un-merge, so it means the
-                    # session-text 'merged' was wrong (用户 2026-07-01)。The stale
-                    # guard preserves the pre-merge case (用户 2026-06-25)。
-                    keep_own = (own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL
-                                and _live_is_stale(ent))
-                    a["status"] = own if keep_own else live
-                    a["status_source"] = "session" if keep_own else (ent.get("provider") or "live")
-                    if not keep_own and ent.get("fetched_at"):
+                    # a1/gh CLI is the single source of truth — the live reading
+                    # always wins over AI-inferred session text (mirror
+                    # effective_status). (用户 2026-07-01:完全以 CLI 为准。)
+                    a["status"] = ent["status"]
+                    a["status_source"] = ent.get("provider") or "live"
+                    if ent.get("fetched_at"):
                         a["status_fetched_at"] = ent["fetched_at"]
                     if ent.get("prev_status"):
                         a["status_prev"] = ent["prev_status"]
