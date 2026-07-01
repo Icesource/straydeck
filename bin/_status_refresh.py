@@ -273,21 +273,39 @@ def _parse_iso(s: str) -> float:
     return 0.0
 
 
+# A live reading older than this is treated as stale — only then may a terminal
+# session-text status override a non-terminal live reading (see effective_status).
+LIVE_STALE_SEC = 2 * 86400.0
+
+
+def _live_is_stale(ent: dict) -> bool:
+    """True if the sidecar reading is old enough that we'd rather trust a terminal
+    session-text claim than this (possibly pre-merge) live value."""
+    from datetime import datetime, timezone
+    try:
+        age = datetime.now(timezone.utc).timestamp() - _parse_iso(ent.get("fetched_at") or "")
+    except Exception:
+        return False
+    return age > LIVE_STALE_SEC
+
+
 def effective_status(artifact: dict, sidecar: dict) -> str:
     """The status we'd SHOW: the live sidecar value if present, else the
     artifact's own (session-text) status.
 
-    BUT a STALE non-terminal live reading must not hide a TERMINAL session-text
-    status: merged/closed are sticky (an MR doesn't un-merge), so a sidecar
-    'pending' captured just BEFORE the merge would otherwise freeze the chip at
-    待评审 forever. In that one conflict the terminal session-text wins.
-    (用户 2026-06-25:MR 已合并但外部资源状态不更新。)"""
+    Conflict rule (own=terminal vs live=non-terminal): a FRESH live 'opened'/
+    'pending' is a direct current observation and WINS — an MR can't un-merge, so
+    a fresh 'opened' means the session-text 'merged' was wrong/inferred (用户
+    2026-07-01:MR 明明没合并却显示已合并,来源=session)。Only when the live reading is
+    STALE do we let the terminal session-text win — that guards the original case
+    of a 'pending' captured just BEFORE a real merge, when a1 has since gone quiet
+    (用户 2026-06-25:MR 已合并但状态不更新)。"""
     ident = artifact.get("identity") or ""
     ent = sidecar.get(ident) if ident else None
     live = ent.get("status") if (ent and not ent.get("error") and ent.get("status")) else None
     own = (artifact.get("status") or "").strip().lower()
     if live:
-        if own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL:
+        if own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL and _live_is_stale(ent):
             return own
         return live
     return own
@@ -500,12 +518,14 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                 if ent.get("status"):
                     own = (a.get("status") or "").strip().lower()
                     live = ent["status"]
-                    # sticky-terminal precedence (mirror effective_status): a stale
-                    # non-terminal live reading must NOT overwrite a terminal
-                    # session-text status — merged/closed don't revert, so a
-                    # 'pending' captured before the merge would freeze the chip.
-                    # (用户 2026-06-25:MR 已合并但状态不更新。)
-                    keep_own = own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL
+                    # sticky-terminal precedence (mirror effective_status): a
+                    # terminal session-text status keeps over a non-terminal live
+                    # reading ONLY when that live reading is STALE. A FRESH live
+                    # 'opened' wins — an MR can't un-merge, so it means the
+                    # session-text 'merged' was wrong (用户 2026-07-01)。The stale
+                    # guard preserves the pre-merge case (用户 2026-06-25)。
+                    keep_own = (own in REFRESH_TERMINAL and live not in REFRESH_TERMINAL
+                                and _live_is_stale(ent))
                     a["status"] = own if keep_own else live
                     a["status_source"] = "session" if keep_own else (ent.get("provider") or "live")
                     if not keep_own and ent.get("fetched_at"):

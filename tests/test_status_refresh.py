@@ -148,6 +148,22 @@ def test_terminal_regression_is_respected():
     assert S.effective_status(art, side) == "rolled-back"
 
 
+def test_fresh_live_opened_beats_wrong_session_merged():
+    # 用户 2026-07-01: session-text 'merged' was WRONG (AI inferred it); a FRESH live
+    # 'pending'/'opened' is a direct current observation and wins (an MR can't
+    # un-merge). Only a STALE live reading yields to terminal session-text.
+    from datetime import datetime, timezone
+    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    art = {"identity": "codereview:2", "status": "merged"}
+    side = {"codereview:2": {"status": "pending", "fetched_at": fresh}}
+    assert S.effective_status(art, side) == "pending"
+    mm = {"workspaces": [{"initiatives": [{"artifacts": [dict(art)]}]}]}
+    S.apply_status(mm, side)
+    a = mm["workspaces"][0]["initiatives"][0]["artifacts"][0]
+    assert a["status"] == "pending"
+    assert a["status_source"] != "session"
+
+
 # --- due logic --------------------------------------------------------------
 
 def test_artifact_due_terminal_and_ttl():
