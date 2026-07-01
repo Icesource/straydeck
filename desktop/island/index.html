@@ -98,12 +98,10 @@
   .L3 .h .all{font-size:13px;font-weight:600}
   .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
   .L3 .h .sum b{font-variant-numeric:tabular-nums}
-  /* 头部计数呼吸:等你(琥珀)/ 在跑(青)有值时轻轻呼吸(透明度 + 柔光晕),闲置不呼吸。 */
+  /* 头部计数:只有「等你」(琥珀)有值时呼吸(透明度 + 柔光晕)引注意;在跑/闲置 静。 */
   .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
   .L3 .h .sum .s-needs.on{animation:sumbreath-n 2.3s ease-in-out infinite}
-  .L3 .h .sum .s-run.on{animation:sumbreath-r 2.3s ease-in-out infinite}
   @keyframes sumbreath-n{0%,100%{opacity:.74;text-shadow:0 0 0 rgba(255,168,64,0)}50%{opacity:1;text-shadow:0 0 8px rgba(255,168,64,.5)}}
-  @keyframes sumbreath-r{0%,100%{opacity:.78;text-shadow:0 0 0 rgba(86,211,182,0)}50%{opacity:1;text-shadow:0 0 6px rgba(86,211,182,.42)}}
   /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
   .L3 .h .pin{flex:none;margin-left:4px;border:none;background:none;cursor:pointer;font-size:12px;line-height:1;
     padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
