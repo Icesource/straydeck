@@ -247,6 +247,17 @@ pub fn install_island_hover(app: tauri::AppHandle) {
     }
     std::mem::forget(gh);
     std::mem::forget(lh);
+
+    // 兜底轮询:事件监听偶尔漏掉「离开那一下」(光标移出岛后停住、不再有 mouseMoved)→ hover 残留。
+    // 每 150ms 在主线程主动算一次 cursor vs 岛 rect(共享 prev,只在【状态跳变】时发)→ 补上漏掉的离开。
+    let (app_p, prev_p) = (app.clone(), prev.clone());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let (a, p) = (app_p.clone(), prev_p.clone());
+        if app_p.run_on_main_thread(move || emit_island_hover(&a, &p)).is_err() {
+            break; // app 退出
+        }
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
