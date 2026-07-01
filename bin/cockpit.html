@@ -143,6 +143,7 @@
   .band[data-band="running"] .band-head .glyph,.band[data-band="running"] .band-head .htxt{color:var(--run)}
   .band[data-band="idle"] .band-head .glyph,.band[data-band="idle"] .band-head .htxt{color:var(--idle)}
   .band[data-band="done"] .band-head .glyph,.band[data-band="done"] .band-head .htxt{color:var(--done)}
+  .band[data-band="archived"] .band-head .glyph,.band[data-band="archived"] .band-head .htxt{color:var(--ink-faint)}
   .band[data-band="paused"] .band-head .glyph,.band[data-band="paused"] .band-head .htxt{color:var(--paused)}
   .band[data-band="parked"] .band-head .glyph,.band[data-band="parked"] .band-head .htxt{color:var(--parked)}
   .band[data-band="parked"] .band-head .woke{color:var(--parked-wake);font-weight:600;margin-left:7px}
@@ -250,7 +251,7 @@
   .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
   .row[data-band="running"]{background:var(--run-bg)}
   .row[data-band="idle"] .name .t{color:var(--ink-dim)}
-  .row[data-band="done"],.row[data-band="paused"]{opacity:.72}
+  .row[data-band="done"],.row[data-band="paused"],.row[data-band="archived"]{opacity:.72}
   /* DD-038 挂起:挂起中=冷灰淡出(像搁置);到点=暖色高亮提醒(不跳带,不抢顶) */
   .row[data-band="parked"]{opacity:.74}
   .row[data-band="parked"] .timer{color:var(--parked)}
@@ -709,8 +710,10 @@
   .aw-proj{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--hair-soft)}
   .aw-ws{font-family:var(--mono);font-size:11px;color:var(--ink-faint);min-width:130px;padding-top:3px}
   .aw-items{display:flex;flex-direction:column;gap:3px;flex:1}
-  .aw-item{font-size:12px;color:var(--ink-dim);border:1px solid var(--hair);border-radius:6px;padding:3px 9px;background:var(--bg)}
+  .aw-item{font-size:12px;color:var(--ink-dim);border:1px solid var(--hair);border-radius:6px;padding:3px 9px;background:var(--bg);display:inline-flex;align-items:center;gap:7px}
   .aw-item.done{color:var(--done)}
+  .aw-restore{font-size:11px;color:var(--ink-faint);background:transparent;border:1px solid var(--hair);border-radius:5px;padding:1px 7px;cursor:pointer}
+  .aw-restore:hover{color:var(--needs);border-color:var(--needs-edge);background:rgba(255,168,64,.08)}
 
   /* ── 桌宠 + tips 气泡 (DD-006, 从 classic 页迁移) ──────────────────
      一只走动的像素猫蹲在驾驶舱右下角,旁边的气泡轮播 AI 生成的提示
@@ -934,6 +937,11 @@
     return Math.round(s/86400)+'天后唤醒'; }
   // ms-timestamp of this week's Monday 00:00 (local) — the 本周完成 cutoff.
   function weekStartTs(){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-((d.getDay()+6)%7)); return d.getTime(); }
+  const DONE_GRACE_DAYS=7;   // 完成的卡在看板上停留几天后退到「归档」周视图(滚动窗,非刀切)
+  // serve 的 parent_session_id 挂载偶尔漏(_created.link 时挂时不挂)→ 子卡时而不归
+  // 父卡、单独冒出顶部 tab(用户 2026-06-30)。客户端记住每张卡见过的 parent,缺失就回填,
+  // grouping/tab 归属从此稳定、不再闪。
+  const _PARENT_MEM={};
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -1013,10 +1021,16 @@
     const rows=[]; const weekStart=weekStartTs();
     for(const w of (MINDMAP.workspaces||[])){ for(const init of (w.initiatives||[])){
       const b=bandFor(init);
-      // 「本周完成」只收本周完成的:历史的 done/sealed 卡归入「归档」周视图(serve.py
-      // 已把 status==done 喂给 /api/archive-weeks),不在实时看板里长期堆积 —— 否则
-      // 周一啥也没干也会显示一堆"本周完成"。与下方归档卡同一把 weekStart 尺子。
-      if(b.band==='done' && Date.parse(init.last_activity_at)<weekStart) continue;
+      // 回填/记住 parent_session_id(治 serve 漏挂导致的子卡归属闪烁)
+      (init.sessions||[]).forEach(s=>{ if(!s)return;
+        if(init.parent_session_id) _PARENT_MEM[s]=init.parent_session_id;
+        else if(_PARENT_MEM[s]) init.parent_session_id=_PARENT_MEM[s]; });
+      // 完成的卡用「滚动 N 天宽限窗」从看板退场,而非过去那刀切的【本周一】边界(刀切=
+      // 周五完成的卡周一就消失,用户 2026-06-29 第一次抱怨;而"永不退场"又让一堆 11~32 天
+      // 前完成的旧卡堆满看板,第二次抱怨)。折中:完成的卡在看板停留 DONE_GRACE_DAYS 天(自
+      // 最后活动起),之后退到「归档」周视图(不打墓碑、仍可找回,≠ 显式归档)。recent 完成
+      // 可续、old 完成自动清场,两头都不刺。
+      if(b.band==='done' && Date.parse(init.last_activity_at) < Date.now()-DONE_GRACE_DAYS*864e5) continue;
       const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
@@ -1045,7 +1059,7 @@
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
-        band:'done', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
+        band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.origin_session||null,
@@ -1094,12 +1108,19 @@
       if(!weeks.length){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_empty','还没有完成 / 归档的工作')}</div>`; return; }
       board.innerHTML=weeks.map(w=>{
         const byWs={}; (w.items||[]).forEach(it=>{(byWs[it.ws]=byWs[it.ws]||[]).push(it);});
-        const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}</span>`).join('')+`</div></div>`).join('');
+        const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}${(it.kind==='archived'&&it.id)?`<button class="aw-restore" title="${esc(t('btn_restore_t','恢复到看板,继续用'))}" onclick="unarchiveInit(event,'${esc(it.id)}','${esc((it.name||'').replace(/'/g,'’'))}')">♻ ${t('btn_restore','恢复')}</button>`:''}</span>`).join('')+`</div></div>`).join('');
         const rep=w.has_report?`<span class="aw-rep" title="${esc(t('arch_report_t','基于 DD-006 周报提炼'))}">${t('arch_report','周报')}</span>`:'';
         const hl=(w.highlights&&w.highlights.length)?`<ul class="aw-hl">`+w.highlights.map(h=>`<li>${esc(h)}</li>`).join('')+`</ul>`:'';
         return `<section class="aw-week"><div class="aw-head"><span class="aw-label">${esc(w.label)}</span><span class="aw-wk">${esc(w.week)}</span>${rep}<span class="aw-cnt">${w.count}${LANG==='en'?'':' 项'}</span></div><div class="aw-summary">${esc(w.summary)}</div>${hl}${groups}</section>`;
       }).join('');
     }catch(_){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_load_fail','加载失败')}</div>`; }
+  }
+  // 恢复(解除归档):把卡从归档拿回看板继续用。删墓碑 + 重插 dashboard,刷新归档视图 + 看板。
+  async function unarchiveInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
+    try{ const r=await fetch(ORIGIN+'/api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+      if(!r.ok)throw 0; toast(t('to_restored','已恢复:')+name);
+      setTimeout(()=>{renderArchive(); loadData();},400);
+    }catch(_){ toast(t('to_restore_fail','恢复失败')); }
   }
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
@@ -1180,7 +1201,7 @@
     sub:'· attention cockpit',
     hud_inflight:'In flight', hud_needs:'Waiting on you', hud_review:'To review', hud_airun:'AI running', hud_idle:'Idle',
     band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
-    band_idle:'Idle', band_done:'Done this week', band_parked:'Snoozed', band_paused:'Paused',
+    band_idle:'Idle', band_done:'Done', band_archived:'Archived', band_parked:'Snoozed', band_paused:'Paused',
     btn_new:'＋ New task',
     btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
@@ -1256,6 +1277,7 @@
     // action toasts + new-task dialog
     to_no_id:'No card id', to_working:'Working…', to_action_fail:'Action failed',
     to_archived:'Archived', to_archive_fail:'Archive failed', to_deleted:'Deleted', to_delete_fail:'Delete failed',
+    btn_restore:'Restore', btn_restore_t:'Restore to the board and keep working', to_restored:'Restored: ', to_restore_fail:'Restore failed',
     to_bad_time:'Invalid time', to_parking:'Snoozing…', to_parked:'☾ Snoozed', to_park_fail:'Snooze failed',
     to_unparked:'Unsnoozed', to_unpark_fail:'Unsnooze failed', to_cancelled:'Cancelled', to_close_fail:'Close failed',
     to_merge_notify:'Notifying the sub-card to merge…', to_merge_fail:'Merge failed',
@@ -1313,14 +1335,15 @@
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
   }
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
-    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'本周完成',collapse:true},
+    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'完成',collapse:true},
+    {key:'archived',glyph:'📦',label:'归档',collapse:true},
     {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
   // DD-038: 挂起(主动按下,到点自动醒)排在「本周完成」之后、「搁置」之前;两者都折叠
   // 但语义不同——挂起=主动+有唤醒时间,搁置=被动衰减。
-  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,parked:5,paused:6};
+  const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,archived:5,parked:6,paused:7};
   // family roll-up rank: like RANK but running OUTRANKS done_unread — if anything
   // in the card family is still running, the whole card is 进行中, not 待查看.
-  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,parked:5,paused:6};
+  const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,archived:5,parked:6,paused:7};
   const LV={card:'卡',chip:'片'};  // DD-033: thread level removed (card = session)
   // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
   // main/side tier split comes from cache/config.json `main_workspaces`
@@ -2249,8 +2272,13 @@
   // parent card + its sub-cards (groupSubcards already nested them as r.children).
   function termFamily(sid){
     const top=DATA.rows||[];
-    let root=top.find(r=>r.session===sid||(r.sessions||[]).includes(sid));
-    if(!root) root=top.find(r=>(r.children||[]).some(c=>c.session===sid||(c.sessions||[]).includes(sid)));
+    // Resolve the family ROOT robustly (familyRootSid uses _PARENT_MEM + prefers the
+    // live card), then take the root's row — preferring the non-sealed card so a
+    // sealed segment of the same session can't masquerade as the root (用户 2026-06-30:
+    // 点子卡开出来变成「灵动岛分带分诊实现」独立主终端、子卡 0)。
+    const rootSid=familyRootSid(sid);
+    let root=top.find(r=>!r.sealed&&(r.session===rootSid||(r.sessions||[]).includes(rootSid)))
+           ||top.find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
     if(!root) return null;
     return {root, kids:root.children||[]};
   }
@@ -2376,8 +2404,21 @@
     ta.addEventListener('keydown',ev=>{ if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))go(); if(ev.key==='Escape')close(); });
   }
   // the 一级卡片 (top-level parent) session id for any session in its family.
-  function familyRootSid(sid){ const fam=termFamily(sid); if(!fam) return sid;
-    return fam.root.session||(fam.root.sessions||[])[0]||sid; }
+  function familyRootSid(sid){
+    // A sub-card's family root = its parent_session_id (flatten keeps chains ≤1
+    // deep). Check the persistent _PARENT_MEM FIRST (keyed by sid). Then prefer the
+    // LIVE (non-sealed) card for this sid — a DD-019 sealed segment of the SAME
+    // session (sessions:[], r.session falls back to origin_session===sid) would
+    // otherwise shadow the real card, has no parent, and breaks the sub-card out
+    // into its own header tab / standalone family. (用户 2026-06-30.) No termFamily
+    // call here — termFamily calls us, so keep it acyclic.
+    if(_PARENT_MEM[sid]) return _PARENT_MEM[sid];
+    const rows=DATA.rows||[];
+    let row=rows.find(r=>!r.sealed&&(r.session===sid||(r.sessions||[]).includes(sid)));
+    if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>!c.sealed&&(c.session===sid||(c.sessions||[]).includes(sid))); if(c){ row=c; break; } }
+    if(!row) row=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));   // last resort, incl sealed
+    if(!row) return sid;
+    return row.parent_session_id||row.session||(row.sessions||[])[0]||sid; }
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];

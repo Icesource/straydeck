@@ -124,6 +124,46 @@ def test_github_provider():
     assert p.plan(_art("gh-pr:42", "pr")) is None        # needs repo
 
 
+# --- effective_status precedence: a1 CLI is the single source of truth ------
+# (用户 2026-07-01:有了 a1 CLI 就完全以 CLI 为准,不要 AI 猜测 MR 状态。)
+
+def test_cli_reading_always_wins_over_session_text():
+    # The live CLI reading wins over the AI-inferred session text, ALWAYS — even
+    # when the CLI says non-terminal and the session guessed 'merged'. An MR can't
+    # un-merge, so a live 'pending' means the session guess was wrong; a stale CLI
+    # reading self-corrects on the next refresh (never overridden by AI text).
+    art = {"identity": "codereview:1", "status": "merged"}
+    side = {"codereview:1": {"status": "pending", "provider": "aone"}}
+    assert S.effective_status(art, side) == "pending"
+
+
+def test_live_still_wins_when_it_advances_the_status():
+    # session-text stale 'pending', live caught the merge → live (merged) wins.
+    art = {"identity": "codereview:1", "status": "pending"}
+    side = {"codereview:1": {"status": "merged"}}
+    assert S.effective_status(art, side) == "merged"
+
+
+def test_terminal_regression_is_respected():
+    # a deploy that was 'live' then rolled back: live sidecar terminal wins.
+    art = {"identity": "deploy:1", "status": "live"}
+    side = {"deploy:1": {"status": "rolled-back"}}
+    assert S.effective_status(art, side) == "rolled-back"
+
+
+def test_apply_status_uses_cli_not_session_text():
+    # 用户 2026-07-01: session-text guessed 'merged' but the CLI says 'pending';
+    # apply_status must render the CLI value with a non-session source.
+    art = {"identity": "codereview:2", "status": "merged"}
+    side = {"codereview:2": {"status": "pending", "provider": "aone",
+                             "fetched_at": "2026-07-01T07:02:24Z"}}
+    mm = {"workspaces": [{"initiatives": [{"artifacts": [dict(art)]}]}]}
+    S.apply_status(mm, side)
+    a = mm["workspaces"][0]["initiatives"][0]["artifacts"][0]
+    assert a["status"] == "pending"
+    assert a["status_source"] == "aone"
+
+
 # --- due logic --------------------------------------------------------------
 
 def test_artifact_due_terminal_and_ttl():

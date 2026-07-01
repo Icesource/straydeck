@@ -274,13 +274,19 @@ def _parse_iso(s: str) -> float:
 
 
 def effective_status(artifact: dict, sidecar: dict) -> str:
-    """The status we'd SHOW: the live sidecar value if present, else the
-    artifact's own (session-text) status."""
+    """The status we'd SHOW. The a1/gh CLI is the SINGLE SOURCE OF TRUTH for a
+    resource's status — it queries the real MR/CR/发布单. So whenever we have a live
+    CLI reading (no error), it wins, full stop; the artifact's own (session-text)
+    status is ONLY a fallback for resources the CLI hasn't/can't check. We never let
+    an AI-inferred session status override a real CLI reading — even a terminal one:
+    if the session guessed 'merged' but the CLI says 'opened', the CLI is right (an
+    MR can't un-merge). A stale CLI reading self-corrects on the next refresh (a
+    non-terminal effective status keeps it in the refresh rotation). (用户 2026-07-01:
+    有了 a1 CLI 就完全以 CLI 为准,不要 AI 猜测 MR 状态。)"""
     ident = artifact.get("identity") or ""
     ent = sidecar.get(ident) if ident else None
-    if ent and not ent.get("error") and ent.get("status"):
-        return ent["status"]
-    return (artifact.get("status") or "").strip().lower()
+    live = ent.get("status") if (ent and not ent.get("error") and ent.get("status")) else None
+    return live or (artifact.get("status") or "").strip().lower()
 
 
 def _has_http_url(artifact: dict) -> bool:
@@ -488,6 +494,9 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                     a["status_error"] = ent["error"]
                     continue
                 if ent.get("status"):
+                    # a1/gh CLI is the single source of truth — the live reading
+                    # always wins over AI-inferred session text (mirror
+                    # effective_status). (用户 2026-07-01:完全以 CLI 为准。)
                     a["status"] = ent["status"]
                     a["status_source"] = ent.get("provider") or "live"
                     if ent.get("fetched_at"):
