@@ -116,19 +116,27 @@ pub fn run() {
             // 大看板要能进原生全屏(独立 Space):补 FullScreenPrimary 集合行为(见 platform)。
             platform::allow_native_fullscreen(&main);
             // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。
-            // 大看板拿到焦点 → 切 Regular(能原生全屏 + 有菜单栏);失焦 → 切回 Accessory
-            // (岛/工作面继续浮全屏)。焦点驱动、自我纠正 —— 见 platform::set_activation_policy。
+            // 大看板的激活策略 = 「可见 && (全屏 || 有焦点)」→ Regular,否则 Accessory:
+            //  · 全屏时永远 Regular(有菜单栏)——在全屏 Space 间划走(Focused(false))也保持,
+            //    否则降 Accessory 会因「无菜单栏不能持有全屏」被 macOS 踢出全屏、弹回桌面(本 bug);
+            //  · 非全屏且失焦/隐藏 → Accessory(岛/工作面继续浮别的 app 全屏之上)。
+            // 焦点变化 + 进/出全屏(Resized)都重算,自我纠正。见 platform::set_activation_policy。
             let main_for_close = main.clone();
+            let win_p = main.clone();
             let policy_handle = app.handle().clone();
             main.on_window_event(move |event| match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = main_for_close.hide();
+                    refresh_main_policy(&policy_handle, &win_p, false); // 隐藏 → Accessory
                 }
                 WindowEvent::Focused(focused) => {
-                    let regular = *focused;
-                    let _ = policy_handle
-                        .run_on_main_thread(move || platform::set_activation_policy(regular));
+                    refresh_main_policy(&policy_handle, &win_p, *focused);
+                }
+                // 进/出原生全屏会触发 Resized:出全屏后若已失焦要降回 Accessory。
+                WindowEvent::Resized(_) => {
+                    let focused = win_p.is_focused().unwrap_or(false);
+                    refresh_main_policy(&policy_handle, &win_p, focused);
                 }
                 _ => {}
             });
@@ -596,6 +604,18 @@ fn summon_work_surface(
     } else if !sanitize(&sid).is_empty() {
         open_work_surface(app, base, sid, None, name, band);
     }
+}
+
+/// 大看板激活策略的单一判定:可见 && (原生全屏 || 有焦点) → Regular,否则 Accessory。
+/// 全部在主线程上查窗态 + 切策略(objc 要求)。`focused` 由事件给出(Focused 用其 bool,
+/// Resized/隐藏时查 is_focused / 传 false)。见主窗 on_window_event 的注释。
+fn refresh_main_policy(app: &tauri::AppHandle, win: &tauri::WebviewWindow, focused: bool) {
+    let win = win.clone();
+    let _ = app.run_on_main_thread(move || {
+        let fullscreen = win.is_fullscreen().unwrap_or(false);
+        let visible = win.is_visible().unwrap_or(true);
+        platform::set_activation_policy(visible && (fullscreen || focused));
+    });
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
