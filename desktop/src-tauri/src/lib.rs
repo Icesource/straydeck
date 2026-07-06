@@ -104,13 +104,24 @@ pub fn run() {
             .min_inner_size(720.0, 480.0)
             .visible(false)
             .build()?;
+            // 大看板要能进原生全屏(独立 Space):补 FullScreenPrimary 集合行为(见 platform)。
+            platform::allow_native_fullscreen(&main);
             // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。
+            // 大看板拿到焦点 → 切 Regular(能原生全屏 + 有菜单栏);失焦 → 切回 Accessory
+            // (岛/工作面继续浮全屏)。焦点驱动、自我纠正 —— 见 platform::set_activation_policy。
             let main_for_close = main.clone();
-            main.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            let policy_handle = app.handle().clone();
+            main.on_window_event(move |event| match event {
+                WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = main_for_close.hide();
                 }
+                WindowEvent::Focused(focused) => {
+                    let regular = *focused;
+                    let _ = policy_handle
+                        .run_on_main_thread(move || platform::set_activation_policy(regular));
+                }
+                _ => {}
             });
 
             // 3. 灵动岛 —— 常驻透明非激活 NSPanel,顶部居中,浮全屏。

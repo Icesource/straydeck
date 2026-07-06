@@ -149,6 +149,8 @@
 
 **代价 / 副作用(可接受)**:去 Dock 图标 + 不进 Cmd+Tab —— 对一个托盘+灵动岛常驻的工具反而更合适;大看板照旧从托盘「打开驾驶舱」进。
 
+**⚠️ 副作用之二:大看板不能原生全屏 → 焦点驱动动态切策略(2026-07-06)**:accessory app 没菜单栏,macOS 因此**禁掉其窗口的原生全屏**(绿灯变 zoom / 无效)。但大看板(③)和岛/工作面(①②)诉求相反:岛/工作面要「浮在别人全屏之上」→ 需要 Accessory;**大看板是你切进去独占看的目的地,想要的正是成为一个真正的全屏 app(独立 Space)**。解法:**跟着大看板窗的焦点切激活策略** —— 大看板 `Focused(true)` → 切 **Regular**(补回菜单栏 → 原生全屏可用)、`Focused(false)` → 切回 **Accessory**(岛/工作面继续浮全屏)。焦点驱动 = 自我纠正:从大看板全屏 Space 划走 / 划回,策略都跟着对;两用例(全屏浮层 vs 大看板全屏)互不破。另需给主窗补 `FullScreenPrimary` 集合行为(主窗建于 Accessory 期,那时 macOS 不默认给这个位)。`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`,只动**主窗**,不碰岛/工作面。
+
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
 2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。

@@ -108,6 +108,50 @@ pub fn make_key(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_key(_win: &tauri::WebviewWindow) {}
 
+/// 大看板(③)专用:切换 app 的激活策略。
+///
+/// 整个 app 平时是 **Accessory**(见 lib.rs setup)—— 这让灵动岛/工作面能浮在别的
+/// app 的全屏 Space 之上而不把你甩回桌面。但 accessory app 没有菜单栏,macOS 因此
+/// **禁掉它窗口的原生全屏**(绿灯变 zoom / 无效)。大看板是你「切进去」独占看的目的地,
+/// 想要的正是成为一个真正的全屏 app。解法:大看板拿到焦点 → 临时切 **Regular**(补回菜单栏
+/// → 原生全屏可用);它失焦 → 切回 **Accessory**(岛/工作面继续浮全屏)。焦点驱动、自我纠正:
+/// 无论你从大看板的全屏 Space 划走还是划回,策略都跟着对。
+/// NSApplicationActivationPolicy: Regular = 0, Accessory = 1.
+#[cfg(target_os = "macos")]
+pub fn set_activation_policy(regular: bool) {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        let policy: i64 = if regular { 0 } else { 1 };
+        let _: () = msg_send![nsapp, setActivationPolicy: policy];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn set_activation_policy(_regular: bool) {}
+
+/// 大看板专用:给主窗的 collectionBehavior 补上 **FullScreenPrimary**(1<<7),这样绿灯
+/// 稳定提供原生全屏(进独立 Space)。主窗是在 app 还是 Accessory 时建的,那时 macOS 不会
+/// 默认给它这个位;补上后,配合 set_activation_policy(true) 切 Regular,绿灯全屏才真生效。
+/// 只加 FullScreenPrimary,不动其它 —— 岛/工作面的层级/浮全屏行为不受影响(它们是别的窗)。
+#[cfg(target_os = "macos")]
+pub fn allow_native_fullscreen(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        const FULLSCREEN_PRIMARY: u64 = 1 << 7; // NSWindowCollectionBehaviorFullScreenPrimary
+        let cur: u64 = msg_send![ns, collectionBehavior];
+        let _: () = msg_send![ns, setCollectionBehavior: cur | FULLSCREEN_PRIMARY];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn allow_native_fullscreen(_win: &tauri::WebviewWindow) {}
+
 /// 工作面 = NORMAL、可激活的窗(不是非激活面板)。WKWebView 只在 app 激活时收键盘,
 /// 所以工作面必须能激活(点它/显示时激活)才能在终端打字 —— 这跟灵动岛(只显示、永不抢
 /// 焦点 → 非激活面板)相反。窗用 floating 层(WS_WINDOW_LEVEL),浮在 IDE 之上但低于输入法
