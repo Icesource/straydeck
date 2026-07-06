@@ -360,6 +360,8 @@
   .nsacts{display:flex;justify-content:flex-end;gap:9px;margin-top:18px}
   .nsacts .btn{font-family:var(--sans);font-size:12.5px;padding:8px 16px;border:1px solid var(--hair);border-radius:7px;background:transparent;color:var(--ink-dim);cursor:pointer}
   .nsacts .btn.primary{border-color:var(--run);background:var(--run-bg);color:var(--run);font-weight:600}
+  .nsacts .btn.danger{color:#d9694e;border-color:color-mix(in srgb,#d9694e 45%,transparent);font-weight:600}
+  .nsacts .btn.danger:hover{border-color:#d9694e;background:rgba(217,105,78,.08);color:#d9694e}
   .nsacts .btn:hover{color:var(--ink)}
   .disc b{color:var(--idle);font-weight:600}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--bg-elev);border:1px solid var(--hair);border-radius:7px;padding:9px 16px;font-size:12.5px;color:var(--ink);opacity:0;transition:all .2s;z-index:90;pointer-events:none}
@@ -1866,12 +1868,53 @@
   function enter(e){ if(e&&e.stopPropagation)e.stopPropagation(); }  // legacy [→] in row: no-op (use detail buttons)
   // (zellij focus/newpane retired 2026-06-11 — the cockpit is fully web+webterminal
   //  now; 终端 ▸ (openTerminal) covers attach AND resume, single-driver gated.)
+  // In-page confirm / prompt. Native confirm()/prompt() don't present in the desktop
+  // shell's non-activating panel (they silently return false/null), so every
+  // destructive action would no-op there. These reuse the .nsdlg styling and work in
+  // both the browser and the Tauri shell. confirmBox → Promise<bool>; promptBox → Promise<string|null>.
+  function confirmBox({title,sub,ok,cancel,danger}){
+    return new Promise(resolve=>{
+      const prev=document.getElementById('cfDlg'); if(prev)prev.remove();
+      const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='cfDlg';
+      dlg.innerHTML=`<div class="nsbox"><h3>${esc(title||'')}</h3>`+
+        (sub?`<div class="nssub" style="white-space:pre-wrap">${esc(sub)}</div>`:'')+
+        `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="cfNo">${esc(cancel||t('sc_cancel','取消'))}</button>`+
+        `<button class="btn ${danger?'danger':'primary'}" id="cfYes">${esc(ok||(LANG==='en'?'Confirm':'确定'))}</button></div></div>`;
+      document.body.appendChild(dlg);
+      const done=v=>{dlg.remove();document.removeEventListener('keydown',onKey);resolve(v);};
+      const onKey=ev=>{ if(ev.key==='Escape'){ev.preventDefault();done(false);} else if(ev.key==='Enter'){ev.preventDefault();done(true);} };
+      document.addEventListener('keydown',onKey);
+      dlg.addEventListener('click',ev=>{ if(ev.target===dlg)done(false); });
+      dlg.querySelector('#cfNo').addEventListener('click',()=>done(false));
+      dlg.querySelector('#cfYes').addEventListener('click',()=>done(true));
+      dlg.querySelector('#cfYes').focus();
+    });
+  }
+  function promptBox({title,sub,value,placeholder,ok}){
+    return new Promise(resolve=>{
+      const prev=document.getElementById('cfDlg'); if(prev)prev.remove();
+      const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='cfDlg';
+      dlg.innerHTML=`<div class="nsbox"><h3>${esc(title||'')}</h3>`+
+        (sub?`<div class="nssub" style="white-space:pre-wrap">${esc(sub)}</div>`:'')+
+        `<input type="text" id="cfIn" spellcheck="false" placeholder="${esc(placeholder||'')}" value="${esc(value||'')}">`+
+        `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="cfNo">${t('sc_cancel','取消')}</button>`+
+        `<button class="btn primary" id="cfYes">${esc(ok||(LANG==='en'?'OK ▸':'确定 ▸'))}</button></div></div>`;
+      document.body.appendChild(dlg);
+      const inp=dlg.querySelector('#cfIn');
+      const done=v=>{dlg.remove();resolve(v);};
+      inp.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ev.preventDefault();done(null);} else if(ev.key==='Enter'){ev.preventDefault();done(inp.value);} });
+      dlg.addEventListener('click',ev=>{ if(ev.target===dlg)done(null); });
+      dlg.querySelector('#cfNo').addEventListener('click',()=>done(null));
+      dlg.querySelector('#cfYes').addEventListener('click',()=>done(inp.value));
+      inp.focus(); inp.select();
+    });
+  }
   async function archiveInit(e,id,name){ e.stopPropagation(); if(!id)return;
-    if(!confirm(LANG==='en'?`Archive “${name}”? You can recover it from cache/archive.`:'归档「'+name+'」?可在 cache/archive 找回。')) return;
+    if(!await confirmBox({title:LANG==='en'?`Archive “${name}”?`:'归档「'+name+'」?',sub:LANG==='en'?'You can recover it from cache/archive.':'可在 cache/archive 找回。',ok:t('btn_archive','归档')})) return;
     try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_archived','已归档')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_archive_fail','归档失败'));}
   }
   async function deleteInit(e,id,name){ e.stopPropagation(); if(!id)return;
-    if(!confirm(LANG==='en'?`Delete “${name}”? It’s removed from the board (recorded in deleted_ids).`:'删除「'+name+'」?会从看板移除(记录到 deleted_ids)。')) return;
+    if(!await confirmBox({title:LANG==='en'?`Delete “${name}”?`:'删除「'+name+'」?',sub:LANG==='en'?'It’s removed from the board (recorded in deleted_ids).':'会从看板移除(记录到 deleted_ids)。',ok:t('btn_delete','删除'),danger:true})) return;
     try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_deleted','已删除')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_delete_fail','删除失败'));}
   }
   // DD-038 挂起:弹快捷选项(明天上午/周一/3天后/1周后)+ 自定义时间 + 备注。
@@ -1926,7 +1969,9 @@
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
-    if(!confirm(LANG==='en'?`Close sub-card “${name}”?\nThis deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.`:'关闭子卡「'+name+'」?\n会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。')) return;
+    if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
+      sub:LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。',
+      ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
     await _closeSubcardReq(sid,id,false);
   }
   // Two-phase close: the first request is NOT forced. The server live-guard
@@ -1939,7 +1984,9 @@
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
         const why=j.hint||(LANG==='en'?'This sub-card is still in use':'该子卡还在使用中');
-        if(confirm((LANG==='en'?`⚠️ This sub-card isn’t safe to delete yet:\n  ${why}\n\nForce-delete its worktree + branch anyway? Uncommitted changes are lost permanently and any running session is killed.`:'⚠️ 这张子卡还不该删:\n  '+why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。'))){
+        if(await confirmBox({title:LANG==='en'?'⚠️ This sub-card isn’t safe to delete yet':'⚠️ 这张子卡还不该删',
+          sub:(LANG==='en'?`${why}\n\nForce-delete its worktree + branch anyway? Uncommitted changes are lost permanently and any running session is killed.`:why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。'),
+          ok:LANG==='en'?'Force-delete':'强制删除',danger:true})){
           return _closeSubcardReq(sid,id,true);
         }
         toast(t('to_cancelled','已取消')); return;
@@ -1967,7 +2014,9 @@
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
   async function mergeSubcard(e,sid,name){ if(e)e.stopPropagation(); if(!sid)return;
-    const t=prompt(LANG==='en'?`Merge sub-card “${name}” back into which branch?\nBlank = the main card’s branch (default).\nThe sub-card first merges that branch into itself to resolve conflicts (it’ll ask if unsure), then stray auto-lands it back — you only click once.`:'把子卡「'+name+'」合并回哪个分支?\n留空 = 主卡所在分支(默认)。\n子卡会先把该分支合进自己解冲突(拿不准会问你),之后 stray 自动落地回去——你只点这一次。','');
+    const t=await promptBox({title:LANG==='en'?`Merge sub-card “${name}” back`:'把子卡「'+name+'」合并回主干',
+      sub:LANG==='en'?'Which branch? Blank = the main card’s branch (default).\nThe sub-card first merges that branch into itself to resolve conflicts (it’ll ask if unsure), then stray auto-lands it back — you only click once.':'合并回哪个分支?留空 = 主卡所在分支(默认)。\n子卡会先把该分支合进自己解冲突(拿不准会问你),之后 stray 自动落地回去——你只点这一次。',
+      placeholder:LANG==='en'?'(blank = main card’s branch)':'(留空 = 主卡分支)',ok:LANG==='en'?'Merge ▸':'合并 ▸'});
     if(t===null) return;   // cancelled
     await _mergeReq(sid,(t||'').trim(),false);
   }
@@ -1976,7 +2025,7 @@
     try{ const r=await fetch(ORIGIN+'/api/subcard-merge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,target,force})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
-        if(confirm('⚠️ '+(j.warn||(LANG==='en'?'There are uncommitted changes':'有未提交改动'))+(LANG==='en'?'\n\nMerge anyway (only the committed part)?':'\n\n仍要合并(只合已提交的部分)吗?'))) return _mergeReq(sid,target,true);
+        if(await confirmBox({title:'⚠️ '+(j.warn||(LANG==='en'?'There are uncommitted changes':'有未提交改动')),sub:LANG==='en'?'Merge anyway (only the committed part)?':'仍要合并(只合已提交的部分)吗?',ok:LANG==='en'?'Merge anyway':'仍要合并',danger:true})) return _mergeReq(sid,target,true);
         toast(t('to_cancelled','已取消')); return;
       }
       if(r.ok&&j.ok){ toast(j.queued?(LANG==='en'?'Queued — waiting for the previous merge to land…':'已排队,等前一个合并落地…'):(LANG==='en'?`Told the sub-card to merge ${j.target}; it auto-lands back once conflicts resolve — nothing for you to do`:'已通知子卡合并 '+j.target+';解完冲突后会自动落地回去,你不用管'),5000); setTimeout(()=>loadData(),600); }
@@ -1989,7 +2038,7 @@
     try{ const r=await fetch(ORIGIN+'/api/subcard-land',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({merge_sid:sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
-        if(confirm('⚠️ '+(j.reason||(LANG==='en'?'The main card has uncommitted changes':'主卡有未提交改动'))+(LANG==='en'?'\n\nForce-land anyway?':'\n\n仍要强制落地吗?'))) return landSubcard(e,sid,true);
+        if(await confirmBox({title:'⚠️ '+(j.reason||(LANG==='en'?'The main card has uncommitted changes':'主卡有未提交改动')),sub:LANG==='en'?'Force-land anyway?':'仍要强制落地吗?',ok:LANG==='en'?'Force-land':'强制落地',danger:true})) return landSubcard(e,sid,true);
         toast(t('to_cancelled','已取消')); return;
       }
       if(r.status===409&&'catchup_sent' in j){

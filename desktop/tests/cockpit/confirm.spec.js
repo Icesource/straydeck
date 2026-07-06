@@ -1,0 +1,98 @@
+// Regression test for the desktop-shell "archive button does nothing" bug.
+//
+// Root cause: the cockpit used native confirm()/prompt(), which don't present in
+// the desktop shell's non-activating NSPanel (they silently return false/null), so
+// archiveInit / deleteInit / mergeSubcard / … early-returned and no-op'd. Fixed by
+// replacing them with in-page confirmBox()/promptBox() dialogs (reuse .nsdlg).
+//
+// These load the REAL bin/cockpit.html headless, stub fetch/EventSource so nothing
+// hard-fails on load, then exercise the helpers + the archive path end-to-end.
+const { test, expect } = require('@playwright/test');
+const path = require('path');
+
+const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
+
+async function mount(page) {
+  await page.addInitScript(() => {
+    window.__FETCHES = [];
+    const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    const realFetch = window.fetch;
+    window.fetch = (url, opts) => {
+      const u = String(url);
+      window.__FETCHES.push({ url: u, opts });
+      if (u.includes('/api/data'))    return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } });
+      if (u.includes('/api/live'))    return okJson({ live: {} });
+      if (u.includes('/api/archive')) return okJson({ ok: true });
+      if (u.includes('/api/delete'))  return okJson({ ok: true });
+      return okJson({});
+    };
+    // EventSource stub — cockpit opens /api/events on load; keep it inert.
+    window.EventSource = class { constructor() {} close() {} };
+  });
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.confirmBox === 'function', { timeout: 8000 });
+}
+
+test('confirmBox: opens an in-page .nsdlg (not native), resolves true on confirm', async ({ page }) => {
+  await mount(page);
+  const result = page.evaluate(() => window.confirmBox({ title: '归档「X」?', ok: '归档' }));
+  await page.waitForSelector('#cfDlg.nsdlg', { timeout: 3000 });
+  expect(await page.textContent('#cfDlg h3')).toContain('归档');
+  await page.click('#cfDlg #cfYes');
+  expect(await result).toBe(true);
+  expect(await page.$('#cfDlg')).toBeNull(); // dialog removed after resolve
+});
+
+test('confirmBox: resolves false on cancel and on Escape', async ({ page }) => {
+  await mount(page);
+  let r = page.evaluate(() => window.confirmBox({ title: 't' }));
+  await page.waitForSelector('#cfDlg', { timeout: 3000 });
+  await page.click('#cfDlg #cfNo');
+  expect(await r).toBe(false);
+
+  r = page.evaluate(() => window.confirmBox({ title: 't' }));
+  await page.waitForSelector('#cfDlg', { timeout: 3000 });
+  await page.keyboard.press('Escape');
+  expect(await r).toBe(false);
+});
+
+test('confirmBox: danger option styles the confirm button red', async ({ page }) => {
+  await mount(page);
+  // fire-and-forget: don't return the promise (it won't resolve until answered)
+  await page.evaluate(() => { window.confirmBox({ title: 'del', danger: true }); });
+  await page.waitForSelector('#cfDlg #cfYes.danger', { timeout: 3000 });
+  const color = await page.$eval('#cfDlg #cfYes', el => getComputedStyle(el).color);
+  expect(color).toBe('rgb(217, 105, 78)'); // #d9694e
+});
+
+test('promptBox: resolves the typed value on OK, null on cancel', async ({ page }) => {
+  await mount(page);
+  let r = page.evaluate(() => window.promptBox({ title: 'branch?' }));
+  await page.waitForSelector('#cfDlg #cfIn', { timeout: 3000 });
+  await page.fill('#cfDlg #cfIn', 'main');
+  await page.click('#cfDlg #cfYes');
+  expect(await r).toBe('main');
+
+  r = page.evaluate(() => window.promptBox({ title: 'branch?' }));
+  await page.waitForSelector('#cfDlg #cfIn', { timeout: 3000 });
+  await page.click('#cfDlg #cfNo');
+  expect(await r).toBeNull();
+});
+
+test('archiveInit: no POST until confirmed; POSTs /api/archive with the id on confirm', async ({ page }) => {
+  await mount(page);
+  // Cancel path — must NOT hit /api/archive.
+  await page.evaluate(() => { window.archiveInit({ stopPropagation() {} }, 'card-1', '测试卡'); });
+  await page.waitForSelector('#cfDlg', { timeout: 3000 });
+  await page.click('#cfDlg #cfNo');
+  expect(await page.evaluate(() => window.__FETCHES.some(f => f.url.includes('/api/archive')))).toBe(false);
+
+  // Confirm path — fires POST /api/archive with body {id:'card-1'}.
+  await page.evaluate(() => { window.archiveInit({ stopPropagation() {} }, 'card-1', '测试卡'); });
+  await page.waitForSelector('#cfDlg', { timeout: 3000 });
+  await page.click('#cfDlg #cfYes');
+  await page.waitForFunction(() => window.__FETCHES.some(f => f.url.includes('/api/archive')), { timeout: 3000 });
+  const call = await page.evaluate(() => window.__FETCHES.find(f => f.url.includes('/api/archive')));
+  expect(call.opts.method).toBe('POST');
+  expect(JSON.parse(call.opts.body)).toEqual({ id: 'card-1' });
+});
