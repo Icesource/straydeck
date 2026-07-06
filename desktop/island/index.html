@@ -127,6 +127,10 @@
   .wsblk{padding:3px 0}
   .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
+  /* 可收起的分带头(搁置/闲置):点整行展开/收起 */
+  .wsh.bh-toggle{cursor:pointer;border-radius:7px;transition:background .12s,color .12s}
+  .wsh.bh-toggle:hover{background:rgba(255,255,255,.06);color:var(--ink)}
+  .wsh .bh-chev{margin-left:6px;color:var(--ink-faint);font-size:10px;flex:none}
   .leaf{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 18px;border-radius:8px;position:relative;cursor:pointer}
   .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
   .leaf{transition:background .12s ease,box-shadow .12s ease}
@@ -317,10 +321,16 @@
       '<b class="s-needs'+(c.needs?' on':'')+'">等你 '+c.needs+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">在跑 '+c.running+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
-    document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g =>
-      '<div class="wsblk"><div class="wsh"><span class="wb" style="background:'+segColor(g.band)+'"></span>'+
-      g.label+'<span class="cnt">'+g.tasks.length+'</span></div>'+
-      g.tasks.map(leafHTML).join('')+'</div>').join('')
+    document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g => {
+      // 搁置/闲置分带默认收起(不抢注意力):只留带头+数字,点带头展开。等你/待查看/在跑常展开。
+      const collapsible = BAND_QUIET.has(g.band);
+      const open = !collapsible || _bandOpen.has(g.band);
+      return '<div class="wsblk"><div class="wsh'+(collapsible?' bh-toggle':'')+'"'+(collapsible?' data-band="'+g.band+'"':'')+'>'+
+        '<span class="wb" style="background:'+segColor(g.band)+'"></span>'+g.label+
+        '<span class="cnt">'+g.tasks.length+'</span>'+
+        (collapsible?'<span class="bh-chev">'+(open?'▾':'▸')+'</span>':'')+'</div>'+
+        (open?g.tasks.map(leafHTML).join(''):'')+'</div>';
+    }).join('')
       : '<div class="empty">无活动卡</div>';
     bindRows();
   }
@@ -335,6 +345,8 @@
   // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
   // 活跃子卡(等你/在跑/待查看)默认展开;闲置/完成的子卡收进一个可点开的小胶囊(默认隐藏,免碍眼)。
   const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
+  const BAND_QUIET = new Set(['parked','idle']); // 这些分带默认收起(搁置/闲置,不抢注意力)
+  const _bandOpen = new Set(); // 记住用户手动展开了哪些收起的分带(re-render 不丢)
   const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
   function leafHTML(t){ const sn=nSubNeeds(t); const sid=sid0(t);
     const main='<div class="leaf top '+t._band+'" data-sid="'+esc(sid)+'">'+
@@ -385,6 +397,12 @@
     document.querySelectorAll('.submore').forEach(s=>s.addEventListener('click', e=>{
       e.stopPropagation(); const p=s.dataset.parent; if(!p) return;
       if(_subOpen.has(p)) _subOpen.delete(p); else _subOpen.add(p);
+      render(); apply();
+    }));
+    // 展开/收起搁置/闲置分带
+    document.querySelectorAll('.wsh.bh-toggle').forEach(h=>h.addEventListener('click', e=>{
+      e.stopPropagation(); const b=h.dataset.band; if(!b) return;
+      if(_bandOpen.has(b)) _bandOpen.delete(b); else _bandOpen.add(b);
       render(); apply();
     }));
   }

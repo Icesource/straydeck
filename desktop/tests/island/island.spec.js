@@ -58,7 +58,8 @@ test('L3 主卡-子卡:顶层只列主卡(7),子卡嵌套为 .sub;父卡上卷 n
   const topNames = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
   expect(topNames).toContain('claude-stray 驾驶舱');
   expect(topNames).not.toContain('DD-044 桌面壳');
-  expect(topNames.length).toBe(7);
+  // 顶层主卡共 7 张(闲置带默认收起,不都渲染成 leaf,所以看带头计数)
+  expect(await page.$eval('#l3all', e => e.textContent)).toContain('7 张主卡');
   // 子卡现在嵌套渲染成 .sub leaf(L3 重定义的核心)
   const subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
   expect(subNames).toContain('DD-044 桌面壳');
@@ -153,4 +154,23 @@ test('L3 头部 ▦ 按钮 → open_dashboard(全局看板,无 sid)', async ({ p
   const calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
   expect(calls.length).toBeGreaterThan(0);
   expect(calls[calls.length - 1].args.sid).toBeFalsy(); // 无 sid = 回全局看板
+});
+
+test('L3 搁置/闲置分带默认收起,点带头展开', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => window.__island.setLevel(3));
+  // 闲置带的卡默认不渲染(c4 新卡 / c7 健身计划 都是 idle)
+  let names = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
+  expect(names).not.toContain('新卡 · hsf-workspace');
+  expect(names).not.toContain('健身计划完整协商与执行');
+  // 有个可点的闲置带头(带 chevron)
+  const idleHead = page.locator('#mind .wsh.bh-toggle[data-band="idle"]');
+  await expect(idleHead).toBeVisible();
+  await expect(idleHead.locator('.cnt')).toHaveText('2'); // idle 2 张
+  await idleHead.click();
+  // 展开后闲置卡出现
+  names = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
+  expect(names).toContain('健身计划完整协商与执行');
+  // 等你带常展开、不可折叠(无 bh-toggle)
+  expect(await page.locator('#mind .wsh.bh-toggle[data-band="needs"]').count()).toBe(0);
 });
