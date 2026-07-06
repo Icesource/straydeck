@@ -118,30 +118,18 @@ pub fn run() {
             .build()?;
             // 大看板要能进原生全屏(独立 Space):补 FullScreenPrimary 集合行为(见 platform)。
             platform::allow_native_fullscreen(&main);
-            // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。
-            // 大看板的激活策略 = 「可见 && (全屏 || 有焦点)」→ Regular,否则 Accessory:
-            //  · 全屏时永远 Regular(有菜单栏)——在全屏 Space 间划走(Focused(false))也保持,
-            //    否则降 Accessory 会因「无菜单栏不能持有全屏」被 macOS 踢出全屏、弹回桌面(本 bug);
-            //  · 非全屏且失焦/隐藏 → Accessory(岛/工作面继续浮别的 app 全屏之上)。
-            // 焦点变化 + 进/出全屏(Resized)都重算,自我纠正。见 platform::set_activation_policy。
+            // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。隐藏后降 Accessory,岛/工作面继续浮全屏。
+            // 激活策略【只由显式召唤动作驱动】(open_dashboard→Regular / 开工作面→Accessory),
+            // **绝不挂在 Focused/Resized 窗口事件上** —— 那会在全屏 Space 间划动时被误触发、且
+            // is_fullscreen() 切换瞬间会返回错值,把大看板降 Accessory→无菜单栏→被踢出全屏(踩过两版)。
             let main_for_close = main.clone();
-            let win_p = main.clone();
             let policy_handle = app.handle().clone();
-            main.on_window_event(move |event| match event {
-                WindowEvent::CloseRequested { api, .. } => {
+            main.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = main_for_close.hide();
-                    refresh_main_policy(&policy_handle, &win_p, false); // 隐藏 → Accessory
+                    set_policy(&policy_handle, false); // 隐藏 → Accessory
                 }
-                WindowEvent::Focused(focused) => {
-                    refresh_main_policy(&policy_handle, &win_p, *focused);
-                }
-                // 进/出原生全屏会触发 Resized:出全屏后若已失焦要降回 Accessory。
-                WindowEvent::Resized(_) => {
-                    let focused = win_p.is_focused().unwrap_or(false);
-                    refresh_main_policy(&policy_handle, &win_p, focused);
-                }
-                _ => {}
             });
 
             // 3. 灵动岛 —— 常驻透明非激活 NSPanel,顶部居中,浮全屏。
@@ -429,6 +417,8 @@ fn open_work_surface(
     // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
     // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
     prewarm_terminal(&base.0, &safe);
+    // 工作面要浮在别人 app 的全屏之上 + 成 key 打字而不跳桌面 → 需 Accessory 策略。
+    set_policy(&app, false);
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
         if let Ok(mut g) = st.0.lock() {
@@ -616,6 +606,7 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
+            set_policy(&app, false); // Accessory:浮别的 app 全屏之上 + 成 key 不跳桌面
             let _ = w.show(); // 保持上次位置/卡/状态
             platform::ws_show(&w);
             platform::make_key(&w);
@@ -639,16 +630,17 @@ fn open_external(url: String) {
     let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
-/// 大看板激活策略的单一判定:可见 && (原生全屏 || 有焦点) → Regular,否则 Accessory。
-/// 全部在主线程上查窗态 + 切策略(objc 要求)。`focused` 由事件给出(Focused 用其 bool,
-/// Resized/隐藏时查 is_focused / 传 false)。见主窗 on_window_event 的注释。
-fn refresh_main_policy(app: &tauri::AppHandle, win: &tauri::WebviewWindow, focused: bool) {
-    let win = win.clone();
-    let _ = app.run_on_main_thread(move || {
-        let fullscreen = win.is_fullscreen().unwrap_or(false);
-        let visible = win.is_visible().unwrap_or(true);
-        platform::set_activation_policy(visible && (fullscreen || focused));
-    });
+/// 切 app 激活策略(objc 要求主线程)。true=Regular(大看板能进/留原生全屏、有菜单栏);
+/// false=Accessory(岛/工作面浮别的 app 全屏之上不跳桌面)。
+///
+/// 【只由显式召唤动作调用】,不挂窗口事件:
+///  · 召唤大看板(open_dashboard 显示)→ Regular;
+///  · 开/召唤工作面(需在别人全屏上浮 + 成 key 打字)→ Accessory;
+///  · 隐藏大看板 → Accessory。
+/// 这样在全屏 Space 间纯划动时策略不变 → 大看板不会被误降 Accessory 踢出全屏(旧的
+/// Focused/Resized 驱动就栽在这:划动误触发 + is_fullscreen 切换瞬间返回错值)。
+fn set_policy(app: &tauri::AppHandle, regular: bool) {
+    let _ = app.run_on_main_thread(move || platform::set_activation_policy(regular));
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
@@ -681,6 +673,7 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
+        set_policy(&app, false); // Accessory:浮别的 app 全屏之上 + 成 key 不跳桌面
         let _ = w.show(); // 在上次位置召回(拖过就停在拖到的地方)
         platform::ws_show(&w);
         platform::make_key(&w);
@@ -699,6 +692,7 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     };
     // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮)。
     if let Some(safe) = sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
+        set_policy(&app, true); // Regular:能进/留原生全屏 + 有菜单栏
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -710,8 +704,10 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     // 无 sid = toggle:已在前台 → 隐藏返回;否则召唤到前台。
     let front = w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false);
     if front {
-        let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app(失焦事件会把策略降回 Accessory)
+        let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app
+        set_policy(&app, false); // Accessory:岛/工作面继续浮全屏
     } else {
+        set_policy(&app, true); // Regular
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();

@@ -151,10 +151,10 @@
 
 **⚠️ 副作用之二:大看板不能原生全屏 → 动态切策略(2026-07-06,含 07-07 修正)**:accessory app 没菜单栏,macOS 因此**禁掉其窗口的原生全屏**(绿灯变 zoom / 无效)。但大看板(③)和岛/工作面(①②)诉求相反:岛/工作面要「浮在别人全屏之上」→ 需要 Accessory;**大看板是你切进去独占看的目的地,想要的正是成为一个真正的全屏 app(独立 Space)**。解法:**跟着大看板窗动态切激活策略**,补 `FullScreenPrimary` 集合行为(主窗建于 Accessory 期,那时 macOS 不默认给这个位)。只动**主窗**,不碰岛/工作面。
 
-**判定公式(07-07 修正,别退回纯焦点驱动)**:策略 = `可见 && (原生全屏 || 有焦点)` → **Regular**,否则 **Accessory**。
-- **纯焦点驱动是错的**:`Focused(false)` 就降 Accessory 会有致命 bug —— 大看板在自己全屏 Space、你**划到另一个全屏 app** 时它失焦 → 降 Accessory → 「无菜单栏不能持有全屏」→ macOS 把大看板**踢出全屏、弹回桌面**。
-- **正确**:全屏时永远 Regular(即便失焦,因为窗仍在它的全屏 Space)→ 在全屏 Space 间划来划去都不被踢;非全屏且失焦 / 隐藏才降 Accessory(岛/工作面继续浮别的 app 全屏之上)。
-- 实现:`refresh_main_policy(app, win, focused)` 在主线程查 `is_fullscreen`/`is_visible` 后切;主窗 `Focused` / `Resized`(进出全屏)/ 隐藏 都重算,自我纠正。`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`。
+**判定规则(07-07 二次修正 —— 定稿:只由显式动作驱动,绝不挂窗口事件)**:
+- **踩过的两条错路**:① 纯 `Focused(false)→Accessory`;② `可见 && (全屏||焦点)` 公式,在 `Focused`/`Resized` 事件里查 `is_fullscreen` 再切。**两者都会在全屏 Space 间纯划动时把大看板踢出全屏** —— 划动会误触发 Focused/Resized,且 `is_fullscreen()` 在 Space 切换瞬间会返回错值 → 误降 Accessory → 无菜单栏不能持有全屏 → 被踢。
+- **定稿**:激活策略**只由显式召唤动作切**,`set_policy(app, regular)`:召唤大看板(`open_dashboard` 显示)→ **Regular**;开/召唤/恢复工作面 → **Accessory**;隐藏大看板 → **Accessory**。**主窗 on_window_event 只留 CloseRequested→hide+Accessory,不再有 Focused/Resized 策略分支**。→ 纯划动不碰策略,大看板稳在全屏。`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`。
+- **已知取舍(可接受)**:大看板在全屏时若去**召唤工作面**(⌥1),会切 Accessory → 把大看板顶出全屏(你已离开它去用工作面,属于模式切换的代价,不是随机划动被踢)。两个用例本就近乎互斥,一次只用一个。
 
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
