@@ -19,6 +19,7 @@ const DATA = {
     { name: 'claude-stray', initiatives: [
       { id: 'c5', name: 'claude-stray 驾驶舱', sessions: ['s5'], t: '6h' },
       { id: 'c5a', name: 'DD-044 桌面壳', sessions: ['s5a'], parent_session_id: 's5', t: '3h' },
+      { id: 'c5b', name: 'DD-030 归档周视图', sessions: ['s5b'], parent_session_id: 's5', t: '9天' }, // idle 子卡 → 默认收起
     ]},
     { name: 'ai-study', initiatives: [
       { id: 'c6', name: '第 0 课地图制作', sessions: ['s6'], t: '30天' },
@@ -35,6 +36,7 @@ const LIVE = {
   s4: { status: 'idle' },
   s5: { status: 'idle' },              // calm parent
   s5a: { status: 'needs_you', reason: '等你确认合并到主卡' }, // subcard → rolls up to c5
+  s5b: { status: 'idle' },             // idle subcard → collapsed under c5 by default
   s6: { status: 'running' },
   s7: { status: 'idle' },
 };
@@ -108,4 +110,38 @@ test('L2 active list shows only needs+running (5), idle collapsed', async ({ pag
   expect(rows.length).toBe(5); // 3 needs + 2 running
   const more = await page.$eval('#l2more', e => e.textContent);
   expect(more).toContain('闲置');
+});
+
+test('L3 闲置子卡默认收起,点「+N 张闲置子卡」展开', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => window.__island.setLevel(3));
+  // 活跃子卡(needs)默认展开;闲置子卡默认不渲染
+  let subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
+  expect(subNames).toContain('DD-044 桌面壳');        // needs 子卡 → 默认展开
+  expect(subNames).not.toContain('DD-030 归档周视图'); // idle 子卡 → 默认收起
+  // 父卡下有个「+N 张闲置子卡」胶囊
+  const more = page.locator('#mind .submore', { hasText: '闲置子卡' });
+  await expect(more).toBeVisible();
+  await more.click();
+  // 展开后闲置子卡出现
+  subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
+  expect(subNames).toContain('DD-030 归档周视图');
+});
+
+test('L3 主卡两行:下一步一句话单独成行(.lnote2)', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => window.__island.setLevel(3));
+  const c5 = page.locator('#mind .leaf.top', { hasText: 'claude-stray 驾驶舱' });
+  // 名字在标题行、下一步理由在第二行 .lnote2
+  await expect(c5.locator('.lhead .ln')).toHaveText('claude-stray 驾驶舱');
+  await expect(c5.locator('.lnote2')).toBeVisible();
+});
+
+test('L3 头部 ▦ 按钮 → open_dashboard(全局看板,无 sid)', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => window.__island.setLevel(3));
+  await page.click('#l3dash');
+  const calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls[calls.length - 1].args.sid).toBeFalsy(); // 无 sid = 回全局看板
 });

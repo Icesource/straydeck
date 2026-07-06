@@ -115,6 +115,9 @@
   .swm-wid{display:none}                 /* 顶部模式:显顶栏(swm-top) */
   body.widget .swm-top{display:none}     /* 浮动模式:显左上角小方块(swm-wid) */
   body.widget .swm-wid{display:inline}
+  /* 跳大看板按钮(▦ 网格字形) */
+  .L3 .h .l3dash{filter:none;font-size:13px;color:var(--ink-dim)}
+  .L3 .h .l3dash:hover{color:var(--run)}
   /* 呼出工作面按钮(›_ 终端字形) */
   .L3 .h .l3ws{filter:none;font:600 11px/1 var(--mono);letter-spacing:-1px;color:var(--ink-dim)}
   .L3 .h .l3ws:hover{color:var(--run)}
@@ -145,6 +148,19 @@
   .leaf .lterm{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
   .leaf:hover .lterm,.leaf.jshover .lterm{opacity:1}
   .leaf .lterm:hover{color:var(--run);border-color:var(--run)}
+  /* L3 主卡:两行呼吸 —— 标题行(名+徽章+时间+终端)在上,下一步一句话另起一行、缩进弱化 */
+  .leaf.top{flex-direction:column;align-items:stretch;gap:2px;padding:6px 8px 6px 18px}
+  .leaf.top::before{top:15px}
+  .leaf.top .lhead{display:flex;align-items:center;gap:9px;min-width:0}
+  .leaf.top .ln{flex:1;min-width:0;max-width:none}
+  .leaf.top .lnote2{font-size:10.5px;color:var(--ink-dim);padding-left:15px;line-height:1.35;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.1px}
+  .leaf.top.needs .lnote2{color:var(--needs-edge);opacity:.9}
+  /* 闲置/完成的子卡默认收起,父卡下给一个虚线小胶囊,点开才展开(注意力一等公民,静的收起) */
+  .submore{margin:0 0 2px 36px;font-size:10.5px;color:var(--ink-faint);cursor:pointer;width:fit-content;
+    padding:2px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;border:1px dashed var(--hair);
+    transition:color .12s,border-color .12s,background .12s}
+  .submore:hover{color:var(--ink-dim);border-color:var(--hair-soft);background:rgba(255,255,255,.05)}
   /* L3 子卡:更深缩进 + 连接线;名字稍弱(从属主卡) */
   .leaf.sub{padding-left:36px}
   .leaf.sub::before{left:25px;width:8px}
@@ -170,7 +186,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin l3ws" id="l3ws" title="呼出工作面(最该处理的卡)· ⌘~">›_</button><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"><svg viewBox="0 0 16 12" width="15" height="11" fill="none"><rect x="1" y="1.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.3" opacity=".6"/><rect class="swm-top" x="4.5" y="3" width="7" height="2.2" rx="1.1" fill="currentColor"/><rect class="swm-wid" x="2.7" y="3" width="3" height="3" rx="1" fill="currentColor"/></svg></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin l3dash" id="l3dash" title="跳到大看板 · ⌃⌥D">▦</button><button class="pin l3ws" id="l3ws" title="呼出工作面(最该处理的卡)· ⌃⌥T / ⌘~">›_</button><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"><svg viewBox="0 0 16 12" width="15" height="11" fill="none"><rect x="1" y="1.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.3" opacity=".6"/><rect class="swm-top" x="4.5" y="3" width="7" height="2.2" rx="1.1" fill="currentColor"/><rect class="swm-wid" x="2.7" y="3" width="3" height="3" rx="1" fill="currentColor"/></svg></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
       <div id="mind"></div>
     </div>
   </div>
@@ -311,14 +327,29 @@
       (sn?'<span class="sub">⑃'+sn+'</span>':'')+
       '<span class="tm">'+esc(t._time)+'</span>'+
       '<button class="term" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>'; }
-  // L3 = 主卡-子卡任务结构:主卡一行,其下嵌套它的子卡(缩进 + 连接线 + git 状态)。
-  function leafHTML(t){ const sn=nSubNeeds(t);
-    const main='<div class="leaf '+t._band+'" data-sid="'+esc(sid0(t))+'"><span class="ld"></span>'+
-      '<span class="ln">'+esc(t.name)+'</span><span class="lnote">'+esc(t._reason||'')+'</span>'+
-      (sn?'<span class="lsub">⑃'+sn+'</span>':'')+'<span class="lt">'+esc(t._time)+'</span>'+
-      '<button class="lterm" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>';
+  // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
+  // 活跃子卡(等你/在跑/待查看)默认展开;闲置/完成的子卡收进一个可点开的小胶囊(默认隐藏,免碍眼)。
+  const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
+  const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
+  function leafHTML(t){ const sn=nSubNeeds(t); const sid=sid0(t);
+    const main='<div class="leaf top '+t._band+'" data-sid="'+esc(sid)+'">'+
+      '<div class="lhead"><span class="ld"></span>'+
+        '<span class="ln">'+esc(t.name)+'</span>'+
+        (sn?'<span class="lsub">⑃'+sn+'</span>':'')+
+        '<span class="lt">'+esc(t._time)+'</span>'+
+        '<button class="lterm" title="开终端" data-term="'+esc(sid)+'">›_</button></div>'+
+      (t._reason?'<div class="lnote2">'+esc(t._reason)+'</div>':'')+
+      '</div>';
     const kids=(t._children||[]).slice().sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
-    return main + kids.map(subLeafHTML).join(''); }
+    const act=kids.filter(subActive), quiet=kids.filter(c=>!subActive(c));
+    const open=_subOpen.has(sid);
+    let html = main + act.map(subLeafHTML).join('');
+    if(quiet.length){
+      html += '<div class="submore" data-parent="'+esc(sid)+'" title="闲置 / 已完成的子卡默认收起">'+
+        (open?'收起子卡 ▾':('+'+quiet.length+' 张闲置子卡 ▸'))+'</div>';
+      if(open) html += quiet.map(subLeafHTML).join('');
+    }
+    return html; }
   function subLeafHTML(c){
     return '<div class="leaf sub '+c._band+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
       '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c._reason||'')+'</span>'+
@@ -344,6 +375,12 @@
       const name=row?((row.querySelector('.nm,.ln')||{}).textContent||''):'';
       const band=row?(['needs','running','review','parked','idle'].find(c=>row.classList.contains(c))||''):'';
       invoke('open_work_surface', {sid, view:'terminal', name, band}); setLevel(1);
+    }));
+    // 展开/收起某父卡的闲置子卡
+    document.querySelectorAll('.submore').forEach(s=>s.addEventListener('click', e=>{
+      e.stopPropagation(); const p=s.dataset.parent; if(!p) return;
+      if(_subOpen.has(p)) _subOpen.delete(p); else _subOpen.add(p);
+      render(); apply();
     }));
   }
 
@@ -435,6 +472,10 @@
   }
   listen && listen('island-open-top', summonWS);
   document.getElementById('l3ws').addEventListener('click', e=>{ e.stopPropagation(); summonWS(); });
+  // 跳到大看板(全局视图,不定位具体卡):⌃⌥D 热键 + L3 头部 ▦ 按钮。
+  function jumpDashboard(){ invoke('open_dashboard', {}); }
+  listen && listen('island-open-dash', jumpDashboard);
+  document.getElementById('l3dash').addEventListener('click', e=>{ e.stopPropagation(); jumpDashboard(); });
 
   // ───────── 数据加载(data 周期拉,live 走 SSE 实时,缓存 data 避免每条 SSE 重拉)──
   // /api/data 在真 9876 上 2.3MB、慢(几秒~十几秒);不并发拉(否则自相竞争更慢),

@@ -28,14 +28,16 @@ const ISLAND_H0: f64 = 54.0;
 /// 全局热键(常驻):⌃⌥G 切 L3 完整任务结构;⌃⌥T 召唤置顶等你卡工作面。
 /// 不用 ⌃⌥Space —— 那常被中文输入法/系统的「切换输入源」占用,按了没反应。
 /// (L3 也可点 L2 底部「看全部」展开,不依赖热键。)
-const HK_L3: &str = "Control+Alt+KeyG";
-const HK_TOP: &str = "Control+Alt+KeyT";
+const HK_L3: &str = "Control+Alt+KeyG"; // ⌃⌥G 展开/收起灵动岛(L3 脑图)
+const HK_TOP: &str = "Control+Alt+KeyT"; // ⌃⌥T 呼出工作面
+const HK_DASH: &str = "Control+Alt+KeyD"; // ⌃⌥D 跳到 cockpit 大看板
 const HK_WS: &str = "Super+Backquote"; // ⌘~ 呼出工作面(原是 Ghostty quick terminal,需在 Ghostty 里解绑)
 
 pub fn run() {
     use tauri_plugin_global_shortcut::ShortcutState;
     let hk_l3: tauri_plugin_global_shortcut::Shortcut = HK_L3.parse().expect("valid HK_L3");
     let hk_top: tauri_plugin_global_shortcut::Shortcut = HK_TOP.parse().expect("valid HK_TOP");
+    let hk_dash: tauri_plugin_global_shortcut::Shortcut = HK_DASH.parse().expect("valid HK_DASH");
     let hk_ws: tauri_plugin_global_shortcut::Shortcut = HK_WS.parse().expect("valid HK_WS");
 
     tauri::Builder::default()
@@ -49,6 +51,8 @@ pub fn run() {
                         let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
                     } else if shortcut == &hk_top || shortcut == &hk_ws {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
+                    } else if shortcut == &hk_dash {
+                        let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
                     }
                 })
                 .build(),
@@ -199,8 +203,11 @@ pub fn run() {
                 let gs = app.global_shortcut();
                 let _ = gs.register(HK_L3);
                 let _ = gs.register(HK_TOP);
+                let _ = gs.register(HK_DASH);
                 let _ = gs.register(HK_WS);
-                eprintln!("[shell] hotkeys: {HK_L3} → L3 脑图, {HK_TOP} → 置顶卡工作面");
+                eprintln!(
+                    "[shell] hotkeys: {HK_L3} → 展开灵动岛, {HK_TOP}/⌘~ → 工作面, {HK_DASH} → 大看板"
+                );
             }
 
             Ok(())
