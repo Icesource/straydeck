@@ -668,24 +668,33 @@ fn restore_work_surface(app: tauri::AppHandle) {
     hide_dock(&app);
 }
 
-/// 托盘菜单「打开驾驶舱」/⌥? → 召唤 cockpit 大看板(③层,board 态)。
+/// 召唤 cockpit 大看板(③层,board 态)。
+/// - 带 sid(点卡片 ▦ 定位)→ 永远显示 + 滚动高亮那张卡。
+/// - 无 sid(⌥3 / 托盘菜单 / 头部 ▦)→ **toggle**:已在前台(可见且有焦点)就隐藏、
+///   返回上一个界面;否则显示 + 聚焦(回全局看板)。
 #[tauri::command]
 fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
-    if let Some(w) = app.get_webview_window(tray::MAIN_LABEL) {
+    let Some(w) = app.get_webview_window(tray::MAIN_LABEL) else {
+        return;
+    };
+    // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮)。
+    if let Some(safe) = sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮);
-        // 无 sid(托盘菜单)→ 回全局看板。
-        match sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
-            Some(safe) => {
-                let _ = w.eval(&format!(
-                    "location.hash='focus={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
-                ));
-            }
-            None => {
-                let _ = w.eval("if(location.hash){location.hash='';}");
-            }
-        }
+        let _ = w.eval(&format!(
+            "location.hash='focus={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+        ));
+        return;
+    }
+    // 无 sid = toggle:已在前台 → 隐藏返回;否则召唤到前台。
+    let front = w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false);
+    if front {
+        let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app(失焦事件会把策略降回 Accessory)
+    } else {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = w.eval("if(location.hash){location.hash='';}");
     }
 }
