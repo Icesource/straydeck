@@ -2200,13 +2200,15 @@
     stack.appendChild(f);
     _termsSave();
   }
-  // 沉浸感:记住开着的终端(本标签页内),刷新后后台预连,点「终端」秒开。
+  // 记住开着的终端 + 当前活动卡,存 localStorage(**同源跨窗共享**:大看板窗和悬浮工作面
+  // 是同一 serve 源的两个 webview,共用 WKWebsiteDataStore → 一处开的终端组另一处召唤即同步)。
+  // 刷新/换窗后 preWarmTerminals 后台预连(probe,只复活已在跑的),点「终端」/呼工作面秒开同一组。
   function _termsSave(){ try{ const m=document.getElementById('termModal'); if(!m)return;
     const sids=[...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid).filter(s=>s&&s.indexOf('new-')!==0);
-    sessionStorage.setItem('strayOpenTerms', JSON.stringify({sids:sids.slice(0,4), active:m.dataset.sid||''})); }catch(_){} }
+    localStorage.setItem('strayOpenTerms', JSON.stringify({sids:sids.slice(0,8), active:m.dataset.sid||''})); }catch(_){} }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   async function preWarmTerminals(){
-    let saved=null; try{ saved=JSON.parse(sessionStorage.getItem('strayOpenTerms')||'null'); }catch(_){}
+    let saved=null; try{ saved=JSON.parse(localStorage.getItem('strayOpenTerms')||'null'); }catch(_){}
     if(!saved||!saved.sids||!saved.sids.length) return;
     const m=getTermModal();
     if(m.style.display==='flex'&&m.style.visibility!=='hidden') return;   // 用户已经打开了
@@ -2549,7 +2551,7 @@
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
     const rest=[...m.querySelectorAll('.termstack iframe')];
-    if(!rest.length){ try{sessionStorage.removeItem('strayOpenTerms');}catch(_){} m.remove(); return; }
+    if(!rest.length){ try{localStorage.removeItem('strayOpenTerms');}catch(_){} m.remove(); return; }
     setActiveTerm((m.dataset.sid===sid)?rest[0].dataset.sid:m.dataset.sid);
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is
