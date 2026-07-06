@@ -97,19 +97,20 @@ test('L1 光谱:每张顶层卡一段(7),按分带分组(等你/在跑/闲置 = 
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
 });
 
-test('三视图闭环:点卡名 → open_dashboard(大看板·定位卡);点终端图标 → open_work_surface(terminal)', async ({ page }) => {
+test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {
   await mount(page);
-  // 点卡名(leaf 行)→ 大看板,定位到该卡(不再直接弹终端工作面)
   await page.evaluate(() => window.__island.setLevel(3));
+  // 点卡(leaf 主体)→ 工作面(主操作,直接进去干活)
   await page.locator('#mind .leaf', { hasText: 'HSF E2E 仓库规范梳理' }).click();
-  let dash = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
-  expect(dash.find(c => c.args.sid === 's1')).toBeTruthy();
-
-  // 终端图标 → 终端工作面(view:terminal)
-  await page.evaluate(() => window.__island.setLevel(2));
-  await page.locator('#l2list .row', { hasText: 'HSF E2E 仓库规范梳理' }).locator('.term').click();
   const ws = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
   expect(ws.find(c => c.args.sid === 's1' && c.args.view === 'terminal')).toBeTruthy();
+
+  // 点卡后岛收起(setLevel 1),重新展开 L3 再验小按钮
+  await page.evaluate(() => window.__island.setLevel(3));
+  // 点 ▦ 小按钮 → 大看板,定位到该卡
+  await page.locator('#mind .leaf', { hasText: 'HSF E2E 仓库规范梳理' }).locator('.ldash').click();
+  const dash = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
+  expect(dash.find(c => c.args.sid === 's1')).toBeTruthy();
 });
 
 test('L2 active list shows only needs+running (5), idle collapsed', async ({ page }) => {

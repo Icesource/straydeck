@@ -38,7 +38,7 @@
   body.widget .island .lnote,body.widget .island .lt,body.widget .island .wsh,body.widget .island .cnt,
   body.widget .island .tside-sub-h,body.widget .island .note,body.widget .island .empty{
     text-shadow:0 1px 1.5px rgba(0,0,0,.5)}
-  body.widget .row,body.widget .leaf,body.widget .term,body.widget .lterm,body.widget .l3link{cursor:pointer}
+  body.widget .row,body.widget .leaf,body.widget .rdash,body.widget .ldash,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
      —— 过冲会被窗口 overflow:hidden 裁掉、看着顿。三者同步 = 丝滑。 */
@@ -91,8 +91,8 @@
   .row.needs .note{color:var(--needs-edge);opacity:.92}
   .row .sub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
   .row .tm{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
-  .row .term{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
-  .row .term:hover{color:var(--run);border-color:var(--run)}
+  .row .rdash{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
+  .row .rdash:hover{color:var(--run);border-color:var(--run)}
   .L2 .more{font-size:11px;color:var(--ink-faint);padding:8px 8px 1px;border-top:.5px solid var(--hair-soft);margin-top:5px}
 
   /* L3 · 完整脑图(单行,最全) */
@@ -152,9 +152,9 @@
   .leaf.needs .lnote{color:var(--needs-edge);opacity:.9}
   .leaf .lsub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
   .leaf .lt{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
-  .leaf .lterm{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
-  .leaf:hover .lterm,.leaf.jshover .lterm{opacity:1}
-  .leaf .lterm:hover{color:var(--run);border-color:var(--run)}
+  .leaf .ldash{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
+  .leaf:hover .ldash,.leaf.jshover .ldash{opacity:1}
+  .leaf .ldash:hover{color:var(--run);border-color:var(--run)}
   /* L3 主卡:两行呼吸 —— 标题行(名+徽章+时间+终端)在上,下一步一句话另起一行、缩进弱化 */
   .leaf.top{flex-direction:column;align-items:stretch;gap:2px;padding:6px 8px 6px 18px}
   .leaf.top::before{top:15px}
@@ -341,7 +341,7 @@
       '<span class="note">'+esc(t._reason||'')+'</span>'+
       (sn?'<span class="sub">⑃'+sn+'</span>':'')+
       '<span class="tm">'+esc(t._time)+'</span>'+
-      '<button class="term" title="开终端" data-term="'+esc(sid0(t))+'">›_</button></div>'; }
+      '<button class="rdash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(t))+'">▦</button></div>'; }
   // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
   // 活跃子卡(等你/在跑/待查看)默认展开;闲置/完成的子卡收进一个可点开的小胶囊(默认隐藏,免碍眼)。
   const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
@@ -354,7 +354,7 @@
         '<span class="ln">'+esc(t.name)+'</span>'+
         (sn?'<span class="lsub">⑃'+sn+'</span>':'')+
         '<span class="lt">'+esc(t._time)+'</span>'+
-        '<button class="lterm" title="开终端" data-term="'+esc(sid)+'">›_</button></div>'+
+        '<button class="ldash" title="在大看板中定位这张卡" data-dash="'+esc(sid)+'">▦</button></div>'+
       (t._reason?'<div class="lnote2">'+esc(t._reason)+'</div>':'')+
       '</div>';
     const kids=(t._children||[]).slice().sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
@@ -371,7 +371,7 @@
     return '<div class="leaf sub '+c._band+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
       '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c._reason||'')+'</span>'+
       gitBadge(c)+'<span class="lt">'+esc(c._time)+'</span>'+
-      '<button class="lterm" title="开终端" data-term="'+esc(sid0(c))+'">›_</button></div>'; }
+      '<button class="ldash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(c))+'">▦</button></div>'; }
   function gitBadge(c){ const m=c.merge_status; if(!m) return '';
     if(m.dirty) return '<span class="gb a" title="未提交">✎</span>';
     if(m.ahead>0) return '<span class="gb a" title="'+m.ahead+' 个未合并提交">⎌'+m.ahead+'</span>';
@@ -379,19 +379,19 @@
   function sid0(t){ return (t.sessions||[])[0]||t.origin_session||t.id||''; }
 
   function bindRows(){
+    // 三视图闭环(反转):点卡 = 呼出工作面(主操作,直接进去干活);点 ▦ 小按钮 = 在大看板中定位这张卡。
     document.querySelectorAll('.row,.leaf').forEach(r=>{
       r.addEventListener('click', e=>{
-        if(e.target.closest('.term')||e.target.closest('.lterm')) return;
-        // 三视图闭环:点卡名 → 大看板(定位到该卡);点终端图标 → 终端工作面。
-        const sid=r.dataset.sid; if(sid){ invoke('open_dashboard', {sid}); setLevel(1); }
+        if(e.target.closest('.rdash')||e.target.closest('.ldash')) return;
+        const sid=r.dataset.sid; if(!sid) return;
+        const name=(r.querySelector('.nm,.ln')||{}).textContent||'';
+        const band=['needs','running','review','parked','idle'].find(c=>r.classList.contains(c))||'';
+        invoke('open_work_surface', {sid, view:'terminal', name, band}); setLevel(1);
       });
     });
-    document.querySelectorAll('.term,.lterm').forEach(b=>b.addEventListener('click', e=>{
-      e.stopPropagation(); const sid=b.dataset.term; if(!sid) return;
-      const row=b.closest('.row,.leaf');
-      const name=row?((row.querySelector('.nm,.ln')||{}).textContent||''):'';
-      const band=row?(['needs','running','review','parked','idle'].find(c=>row.classList.contains(c))||''):'';
-      invoke('open_work_surface', {sid, view:'terminal', name, band}); setLevel(1);
+    document.querySelectorAll('.rdash,.ldash').forEach(b=>b.addEventListener('click', e=>{
+      e.stopPropagation(); const sid=b.dataset.dash; if(!sid) return;
+      invoke('open_dashboard', {sid}); setLevel(1);
     }));
     // 展开/收起某父卡的闲置子卡
     document.querySelectorAll('.submore').forEach(s=>s.addEventListener('click', e=>{
@@ -449,7 +449,7 @@
   document.getElementById('island').addEventListener('click', e=>{
     if(e.target.closest('.pin')) return; // 图钉自己处理
     if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; }
-    if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.term')||e.target.closest('.lterm')) return;
+    if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.rdash')||e.target.closest('.ldash')) return;
     if(level===1) setLevel(3); // 点击兜底:展开即主子卡
   });
   // 图钉:钉住 = 展开后不收起(hover 移开 / 点别处都不收),再点解除。
@@ -472,7 +472,7 @@
     let sx=0,sy=0,raf=0,pend=null;
     document.getElementById('island').addEventListener('pointerdown', e=>{
       if(e.button!==0 || !document.body.classList.contains('widget')) return;
-      if(e.target.closest('.row,.leaf,.term,.lterm,.l3link,.pin,button,a')) return;
+      if(e.target.closest('.row,.leaf,.rdash,.ldash,.l3link,.pin,button,a')) return;
       _dragging=true; sx=e.screenX; sy=e.screenY; invoke('drag_begin',{label:'island'});
       try{ e.target.setPointerCapture(e.pointerId); }catch(_){}
     }, true);
