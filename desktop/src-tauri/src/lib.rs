@@ -392,6 +392,21 @@ fn toggle_widget_mode(app: tauri::AppHandle) {
 }
 
 /// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
+/// 后台 pre-warm 一张卡的终端:点卡瞬间就 POST /api/terminal,把 `claude --resume` 的冷启
+/// 提前到 webview/cockpit 还在加载时并行进行(fire-and-forget,不阻塞召唤)。serve 端对同一
+/// sid 有复用判定 → 之后 cockpit 自己那次 POST 命中复用、秒回。sid 已 sanitize(仅 [\w-]),
+/// 直接内嵌 JSON 安全。超时给足 claude 冷启时间。
+fn prewarm_terminal(base: &str, sid: &str) {
+    let url = format!("{base}/api/terminal");
+    let body = format!("{{\"sid\":\"{sid}\"}}");
+    std::thread::spawn(move || {
+        let _ = ureq::post(&url)
+            .timeout(Duration::from_secs(30))
+            .set("Content-Type", "application/json")
+            .send_string(&body);
+    });
+}
+
 /// `cockpit#surface=<sid>`(surface 模式藏掉大看板,只留终端浮层 → 和 main 一模一样:
 /// 浮动子卡家族[含合并按钮+git徽章]/中央终端/浮动资源+代码位置/底部缩略条)。单实例:
 /// 已开则切卡。card/terminal 都进同一面(卡面信息在 cockpit 内)。
@@ -409,6 +424,11 @@ fn open_work_surface(
     if safe.is_empty() {
         return;
     }
+    // 性能:点卡瞬间就并行 pre-warm 这张卡的终端(后台 POST /api/terminal),让
+    // ttyd + tmux + `claude --resume` 的冷启和「建 webview + 载 cockpit + JS 延时」重叠,
+    // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
+    // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
+    prewarm_terminal(&base.0, &safe);
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
         if let Ok(mut g) = st.0.lock() {
