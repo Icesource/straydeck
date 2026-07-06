@@ -193,7 +193,7 @@
       <div class="more" id="l2more"></div>
     </div>
     <div class="layer L3">
-      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin l3dash" id="l3dash" title="跳到大看板 · ⌃⌥D">▦</button><button class="pin l3ws" id="l3ws" title="呼出工作面(最该处理的卡)· ⌃⌥T / ⌘~">›_</button><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"><svg viewBox="0 0 16 12" width="15" height="11" fill="none"><rect x="1" y="1.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.3" opacity=".6"/><rect class="swm-top" x="4.5" y="3" width="7" height="2.2" rx="1.1" fill="currentColor"/><rect class="swm-wid" x="2.7" y="3" width="3" height="3" rx="1" fill="currentColor"/></svg></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
+      <div class="h"><span class="all" id="l3all">全部任务</span><span class="sum" id="l3sum"></span><button class="pin l3dash" id="l3dash" title="跳到大看板 · ⌥3">▦</button><button class="pin l3ws" id="l3ws" title="呼出工作面(最该处理的卡)· ⌥1">›_</button><button class="pin swm" id="l3swm" title="切换:顶部居中 ↔ 左上角浮动小组件"><svg viewBox="0 0 16 12" width="15" height="11" fill="none"><rect x="1" y="1.5" width="14" height="9" rx="2.2" stroke="currentColor" stroke-width="1.3" opacity=".6"/><rect class="swm-top" x="4.5" y="3" width="7" height="2.2" rx="1.1" fill="currentColor"/><rect class="swm-wid" x="2.7" y="3" width="3" height="3" rx="1" fill="currentColor"/></svg></button><button class="pin" id="l3pin" title="钉住:不收起、一直展示">📌</button></div>
       <div id="mind"></div>
     </div>
   </div>
@@ -314,7 +314,7 @@
       : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
     const idleN = c.idle, doneN = c.done;
     document.getElementById('l2more').innerHTML =
-      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'<span class="l3link">⌃⌥G 看全部 ⌄</span>';
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'<span class="l3link">⌥2 看全部 ⌄</span>';
     // L3 完整任务结构(主卡 + 子卡)
     document.getElementById('l3all').textContent = '全部任务 · '+CARDS.top.length+' 张主卡';
     document.getElementById('l3sum').innerHTML =
@@ -488,14 +488,14 @@
   listen && listen('island-toggle-l3', ()=> setLevel(level===3?1:3));
   listen && listen('island-collapse', ()=> { if(level!==1 && !_pinned) setLevel(1); }); // 钉住时不收
   // 呼出工作面:已存在就原样召回(保持上次的卡/状态);从没开过才用兜底卡(最该处理那张)开一次。
-  // ⌃⌥T / ⌘~ 热键 + L3 头部 ›_ 按钮 都走这里。
+  // ⌥1 热键 + L3 头部 ›_ 按钮 都走这里。
   function summonWS(){
     const t = CARDS.top.find(c=>c._band==='needs') || CARDS.top.find(c=>c._band==='running') || CARDS.top[0];
     invoke('summon_work_surface', {sid: t?sid0(t):'', name: t?(t.name||''):'', band: t?(t._band||''):''});
   }
   listen && listen('island-open-top', summonWS);
   document.getElementById('l3ws').addEventListener('click', e=>{ e.stopPropagation(); summonWS(); });
-  // 跳到大看板(全局视图,不定位具体卡):⌃⌥D 热键 + L3 头部 ▦ 按钮。
+  // 跳到大看板(全局视图,不定位具体卡):⌥3 热键 + L3 头部 ▦ 按钮。
   function jumpDashboard(){ invoke('open_dashboard', {}); }
   listen && listen('island-open-dash', jumpDashboard);
   document.getElementById('l3dash').addEventListener('click', e=>{ e.stopPropagation(); jumpDashboard(); });

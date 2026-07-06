@@ -31,17 +31,19 @@ const ISLAND_H0: f64 = 54.0;
 /// 全局热键(常驻):⌃⌥G 切 L3 完整任务结构;⌃⌥T 召唤置顶等你卡工作面。
 /// 不用 ⌃⌥Space —— 那常被中文输入法/系统的「切换输入源」占用,按了没反应。
 /// (L3 也可点 L2 底部「看全部」展开,不依赖热键。)
-const HK_L3: &str = "Control+Alt+KeyG"; // ⌃⌥G 展开/收起灵动岛(L3 脑图)
-const HK_TOP: &str = "Control+Alt+KeyT"; // ⌃⌥T 呼出工作面
-const HK_DASH: &str = "Control+Alt+KeyD"; // ⌃⌥D 跳到 cockpit 大看板
-const HK_WS: &str = "Super+Backquote"; // ⌘~ 呼出工作面(原是 Ghostty quick terminal,需在 Ghostty 里解绑)
+// 全局热键 = 单 ⌥ + 数字(单手、不组合、不占 ⌘/⌃):⌥+数字在 macOS 只是打特殊字符
+// (¡™£),不是任何 app 的命令键,注册成全局只让掉这几个基本不打的符号,其余零冲突。
+// 按使用频率编号:⌥1 工作面(最常用)/ ⌥2 灵动岛 / ⌥3 大看板。
+const HK_WORK: &str = "Alt+Digit1"; // ⌥1 呼出/收起工作面
+const HK_ISLAND: &str = "Alt+Digit2"; // ⌥2 展开/收起灵动岛
+const HK_DASH: &str = "Alt+Digit3"; // ⌥3 跳到 cockpit 大看板
 
 pub fn run() {
     use tauri_plugin_global_shortcut::ShortcutState;
-    let hk_l3: tauri_plugin_global_shortcut::Shortcut = HK_L3.parse().expect("valid HK_L3");
-    let hk_top: tauri_plugin_global_shortcut::Shortcut = HK_TOP.parse().expect("valid HK_TOP");
+    let hk_work: tauri_plugin_global_shortcut::Shortcut = HK_WORK.parse().expect("valid HK_WORK");
+    let hk_island: tauri_plugin_global_shortcut::Shortcut =
+        HK_ISLAND.parse().expect("valid HK_ISLAND");
     let hk_dash: tauri_plugin_global_shortcut::Shortcut = HK_DASH.parse().expect("valid HK_DASH");
-    let hk_ws: tauri_plugin_global_shortcut::Shortcut = HK_WS.parse().expect("valid HK_WS");
 
     tauri::Builder::default()
         .plugin(
@@ -50,10 +52,10 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if shortcut == &hk_l3 {
-                        let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
-                    } else if shortcut == &hk_top || shortcut == &hk_ws {
+                    if shortcut == &hk_work {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
+                    } else if shortcut == &hk_island {
+                        let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
                     } else if shortcut == &hk_dash {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
                     }
@@ -69,6 +71,7 @@ pub fn run() {
             peek_work_surface,
             restore_work_surface,
             open_dashboard,
+            open_external,
             get_widget_mode,
             toggle_widget_mode,
             sync_tray,
@@ -214,13 +217,10 @@ pub fn run() {
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
                 let gs = app.global_shortcut();
-                let _ = gs.register(HK_L3);
-                let _ = gs.register(HK_TOP);
+                let _ = gs.register(HK_WORK);
+                let _ = gs.register(HK_ISLAND);
                 let _ = gs.register(HK_DASH);
-                let _ = gs.register(HK_WS);
-                eprintln!(
-                    "[shell] hotkeys: {HK_L3} → 展开灵动岛, {HK_TOP}/⌘~ → 工作面, {HK_DASH} → 大看板"
-                );
+                eprintln!("[shell] hotkeys: ⌥1 → 工作面, ⌥2 → 灵动岛, ⌥3 → 大看板");
             }
 
             Ok(())
@@ -604,6 +604,19 @@ fn summon_work_surface(
     } else if !sanitize(&sid).is_empty() {
         open_work_surface(app, base, sid, None, name, band);
     }
+}
+
+/// 用系统默认浏览器打开外部链接。Tauri webview 不会把 `<a target=_blank>` 转交系统浏览器
+/// (点了没反应),cockpit 在壳里时拦截 http(s) 链接的点击走这里。只放行 http/https(挡掉
+/// file:// 或任意 scheme);`open` 把 url 当单参传,无 shell 注入。
+#[tauri::command]
+fn open_external(url: String) {
+    let low = url.to_ascii_lowercase();
+    if !(low.starts_with("http://") || low.starts_with("https://")) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
 /// 大看板激活策略的单一判定:可见 && (原生全屏 || 有焦点) → Regular,否则 Accessory。

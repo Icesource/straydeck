@@ -2928,6 +2928,18 @@
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
     }
   }
+  // 外部资源/链接在桌面壳里点了不跳浏览器:Tauri webview 不把 <a target=_blank> 转交系统
+  // 浏览器。捕获阶段拦截所有 http(s) 链接点击 → 交给壳用系统默认浏览器打开。**大看板窗和
+  // 工作面都是 Tauri webview,所以放在 surface 判定之外的顶层**(两处都要生效);浏览器
+  // (9876)里 window.__TAURI__ 不存在,不装监听,target=_blank 照常开新标签。
+  if(window.__TAURI__){
+    document.addEventListener('click', function(e){
+      var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
+      if(!/^https?:\/\//i.test(a.getAttribute('href')||'')) return;
+      e.preventDefault();
+      try{ window.__TAURI__.core.invoke('open_external',{url:a.href}); }catch(_){}
+    }, true);
+  }
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
   // 走动的像素猫 + 轮播 AI tips。数据来自 /api/derived 的 tips 字段(serve.py
