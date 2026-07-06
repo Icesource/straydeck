@@ -19,6 +19,9 @@ use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWind
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
+/// 灵动岛一旦渲染,就接管托盘计数(岛用富 band 规则 + 子卡上卷,数字才和菜单栏对得上)。
+/// 置位后 feed 的简易 aggregate 不再覆盖托盘,避免两套计数打架(见 sync_tray / feed::recompute)。
+pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
@@ -68,6 +71,7 @@ pub fn run() {
             open_dashboard,
             get_widget_mode,
             toggle_widget_mode,
+            sync_tray,
             drag_begin,
             drag_to,
             feed::get_bands,
@@ -91,6 +95,7 @@ pub fn run() {
             app.manage(BaseUrl(base_url.clone()));
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
+            app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
                 on: std::sync::atomic::AtomicBool::new(widget_on),
@@ -591,6 +596,32 @@ fn summon_work_surface(
     } else if !sanitize(&sid).is_empty() {
         open_work_surface(app, base, sid, None, name, band);
     }
+}
+
+/// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
+/// 和菜单栏、看板对得上。首次调用即接管(置位 TrayFromIsland),feed 的简易 aggregate 让位。
+#[tauri::command]
+fn sync_tray(
+    app: tauri::AppHandle,
+    owner: tauri::State<'_, TrayFromIsland>,
+    shared: tauri::State<'_, feed::SharedBands>,
+    needs: u32,
+    running: u32,
+    idle: u32,
+) {
+    owner.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    // 复用现有 needs_cards(popover 若在用),只更新计数;算好 tone 应用到托盘图标+标题。
+    let state = {
+        let mut g = match shared.0.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        g.needs = needs;
+        g.running = running;
+        g.idle = idle;
+        g.clone()
+    };
+    tray::apply_state(&app, &state);
 }
 
 /// 点恢复胶囊 → 把收起的工作面召回(显示 + 复位 + 成 key 可打字)+ 收掉胶囊。

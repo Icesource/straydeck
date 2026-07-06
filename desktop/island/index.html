@@ -65,7 +65,10 @@
   .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
     font-variant-numeric:tabular-nums;padding-left:5px;border-left:1px solid rgba(255,255,255,.08)}
   .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
-  .head .runc{color:var(--run)} .head .quiet{color:var(--ink-faint);font-weight:500}
+  .head .runc{color:var(--run);display:inline-flex;align-items:center;gap:4px} .head .quiet{color:var(--ink-faint);font-weight:500}
+  /* 在跑 = 转圈动画(和 leaf 的 running spinner 同款),比静态 ◐ 更「活」 */
+  .head .rspin{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(86,211,182,.28);
+    border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite;flex:none}
   @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
 
   /* L2 · 抬眼(单行) */
@@ -294,8 +297,10 @@
     if(newlyNeeds.size){ island.classList.remove('bump'); void island.offsetWidth; island.classList.add('bump'); }
     document.getElementById('head').innerHTML =
       (c.needs>0?'<span class="warn">⚠'+c.needs+'</span>':'') +
-      (c.running>0?'<span class="runc">◐'+c.running+'</span>':'') +
+      (c.running>0?'<span class="runc"><i class="rspin"></i>'+c.running+'</span>':'') +
       (c.needs===0&&c.running===0?'<span class="quiet">·</span>':'');
+    // 托盘计数以岛为准(岛的 band 是富规则 + 子卡上卷的顶层卡计数,和菜单栏对得上)。
+    invoke('sync_tray', {needs:c.needs, running:c.running, idle:c.idle});
     // L2 活跃(等你+在跑)单行
     const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='running')
       .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);

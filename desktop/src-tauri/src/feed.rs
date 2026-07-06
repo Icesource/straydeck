@@ -14,7 +14,7 @@ use crate::bands::{self, BandState, Dashboard, LiveMap};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Tauri-managed handle to the latest [`BandState`], read by the `get_bands`
 /// command the popover calls.
@@ -135,7 +135,16 @@ impl Feed {
             }
         };
         if changed {
-            crate::tray::apply_state(app, &state);
+            // 灵动岛渲染后接管托盘计数(富规则 + 子卡上卷,和菜单栏对得上)——此后 feed 的
+            // 简易 aggregate 不再覆盖托盘图标,只在岛还没起来的启动窗口里兜底。popover 若在用,
+            // bands-changed 仍照发。
+            let island_owns = app
+                .try_state::<crate::TrayFromIsland>()
+                .map(|s| s.0.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap_or(false);
+            if !island_owns {
+                crate::tray::apply_state(app, &state);
+            }
             let _ = app.emit("bands-changed", &state);
         }
     }

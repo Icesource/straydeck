@@ -93,12 +93,17 @@ pub struct BandState {
 impl BandState {
     /// The visual tone the tray adopts. Presentation (which colored icon + the
     /// count title) lives in [`crate::tray::apply_state`]; this stays the single
-    /// source of the needs > running > quiet precedence.
+    /// source of the **running > needs > quiet** precedence.
+    ///
+    /// The menu-bar item is a glanceable *liveness* cue: if anything is actively
+    /// running show that (teal ring + count); else if cards wait on you show that
+    /// (warm disc + count); else go quiet. (Attention triage — 等你 first — lives
+    /// in the island/cockpit, not this one-glyph badge.)
     pub fn tone(&self) -> Tone {
-        if self.needs > 0 {
-            Tone::Needs
-        } else if self.running > 0 {
+        if self.running > 0 {
             Tone::Running
+        } else if self.needs > 0 {
+            Tone::Needs
         } else {
             Tone::Quiet
         }
@@ -269,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn needs_dominates_and_is_warm() {
+    fn running_takes_the_tone_over_needs_but_both_counted() {
         let d = dash(&[("A", &["s1"]), ("B", &["s2"])]);
         let l = live(&[
             ("s1", "needs_you", Some("等你确认合并")),
@@ -278,12 +283,21 @@ mod tests {
         let st = aggregate(&d, &l);
         assert_eq!(st.needs, 1);
         assert_eq!(st.running, 1);
-        // needs dominates the tone even though something is running.
-        assert_eq!(st.tone(), Tone::Needs);
+        // running drives the glanceable tone (liveness) even though a card waits;
+        // the needs count is still tracked (and surfaced in the island/cockpit).
+        assert_eq!(st.tone(), Tone::Running);
         assert_eq!(st.needs_cards.len(), 1);
         assert_eq!(st.needs_cards[0].sid, "s1");
         assert_eq!(st.needs_cards[0].title, "A");
         assert_eq!(st.needs_cards[0].reason, "等你确认合并");
+    }
+
+    #[test]
+    fn needs_tone_only_when_nothing_running() {
+        let d = dash(&[("A", &["s1"])]);
+        let l = live(&[("s1", "needs_you", Some("等你"))]);
+        let st = aggregate(&d, &l);
+        assert_eq!(st.tone(), Tone::Needs);
     }
 
     #[test]

@@ -74,10 +74,19 @@ test('counts: 等你3 在跑2 闲置2', async ({ page }) => {
   expect(sum).toContain('等你 3');
   expect(sum).toContain('在跑 2');
   expect(sum).toContain('闲置 2');
-  // L1 head shows ⚠3 ◐2
+  // L1 head shows ⚠3 + 在跑转圈 spinner + 2(不再是静态 ◐ 字形)
   const head = await page.$eval('#head', e => e.textContent);
   expect(head).toContain('⚠3');
-  expect(head).toContain('◐2');
+  expect(await page.locator('#head .rspin').count()).toBe(1);
+  expect(await page.$eval('#head .runc', e => e.textContent)).toContain('2');
+});
+
+test('岛把顶层卡 band 计数推给托盘(sync_tray),数字与看板一致', async ({ page }) => {
+  await mount(page);
+  const calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'sync_tray'));
+  expect(calls.length).toBeGreaterThan(0);
+  // 与 counts 用例一致:等你3 在跑2 闲置2 —— 托盘计数以岛为准,和菜单栏对得上
+  expect(calls[calls.length - 1].args).toEqual({ needs: 3, running: 2, idle: 2 });
 });
 
 test('L1 光谱:每张顶层卡一段(7),按分带分组(等你/在跑/闲置 = 3 组,不按工作区)', async ({ page }) => {
