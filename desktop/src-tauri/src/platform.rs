@@ -11,6 +11,9 @@ const POPUP_WINDOW_LEVEL: i64 = 101;
 // 所以输入法弹得出来。工作面用这个(放弃浮在别人全屏之上 = 跳桌面再唤),岛仍用 101。
 #[cfg(target_os = "macos")]
 const WS_WINDOW_LEVEL: i64 = 3;
+// 蒙版层:压在工作面(3)正下方、普通窗(IDE,0)之上。浮到全屏 app 之上靠集合行为不靠层级。
+#[cfg(target_os = "macos")]
+const SCRIM_WINDOW_LEVEL: i64 = 2;
 // NSWindowStyleMaskNonactivatingPanel — lets the panel show/become-key without
 // activating our app (so it floats over another app's fullscreen Space).
 #[cfg(target_os = "macos")]
@@ -174,6 +177,32 @@ pub fn make_float(win: &tauri::WebviewWindow) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
+
+/// 蒙版窗 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
+/// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。扁平纯色,盖住 IDE 压暗背景。
+#[cfg(target_os = "macos")]
+pub fn make_scrim(win: &tauri::WebviewWindow) {
+    use objc::runtime::{Class, Object, NO};
+    use objc::{class, msg_send, sel, sel_impl};
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _ = object_setClass(ns, class!(NSPanel) as *const Class);
+        let mask: u64 = msg_send![ns, styleMask];
+        let _: () = msg_send![ns, setStyleMask: mask | NS_NONACTIVATING_PANEL];
+        let _: () = msg_send![ns, setHidesOnDeactivate: NO];
+        let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
+        let _: () = msg_send![ns, setLevel: SCRIM_WINDOW_LEVEL];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn make_scrim(_win: &tauri::WebviewWindow) {}
 
 /// 工作面专用的「显示到当前 Space 前面」—— 同 show_over_fullscreen,但用 WS_WINDOW_LEVEL
 /// (floating 3)而非 POPUP(101)。101 会盖住输入法候选框,工作面用低层让 IME 弹得出来。

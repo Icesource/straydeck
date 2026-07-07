@@ -196,6 +196,58 @@ pub fn run() {
             platform::make_panel(&dock); // 非激活面板(点它只 invoke,不抢焦)+ 浮全屏
             position_dock(&dock);
 
+            // 3.6 蒙版 —— 工作面召唤时铺在它正下方的全屏暗层:压暗亮背景(深色工作面不再扎眼)+
+            //     聚焦注意力 + 接住「点工作面外 / 穿透工作面透明缝隙」的点击来收起。扁平纯色、
+            //     不含终端 → 不踩视网膜渲染坑。铺满主显示器。
+            let (mw, mh, mx, my) = app
+                .get_webview_window(ISLAND_LABEL)
+                .and_then(|w| w.primary_monitor().ok().flatten())
+                .map(|m| {
+                    let s = m.scale_factor();
+                    (
+                        m.size().width as f64 / s,
+                        m.size().height as f64 / s,
+                        m.position().x as f64 / s,
+                        m.position().y as f64 / s,
+                    )
+                })
+                .unwrap_or((1440.0, 900.0, 0.0, 0.0));
+            let scrim = WebviewWindowBuilder::new(app, SCRIM_LABEL, WebviewUrl::App("scrim.html".into()))
+                .title("stray scrim")
+                .inner_size(mw, mh)
+                .position(mx, my)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .resizable(false)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()?;
+            platform::make_scrim(&scrim);
+            // 蒙版显隐【镜像工作面可见性】的轮询:工作面从很多路径隐藏(关闭/失焦/peek/全局监听),
+            // 挂事件容易漏,轮询自愈(同灵动岛 hover 轮询套路)。工作面显→蒙版显;隐→蒙版隐。
+            let scrim_app = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(120));
+                let app = scrim_app.clone();
+                let app2 = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let ws_vis = app2
+                        .get_webview_window(WS_LABEL)
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    if let Some(s) = app2.get_webview_window(SCRIM_LABEL) {
+                        let s_vis = s.is_visible().unwrap_or(false);
+                        if ws_vis && !s_vis {
+                            let _ = s.show();
+                            platform::make_scrim(&s); // show 后重贴层级/浮全屏
+                        } else if !ws_vis && s_vis {
+                            let _ = s.hide();
+                        }
+                    }
+                });
+            });
+
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle, widget_on)?;
             let bands = feed::Feed::spawn(handle.clone(), base_url);
@@ -271,6 +323,7 @@ fn sanitize(sid: &str) -> String {
 
 pub const WS_LABEL: &str = "worksurface";
 pub const DOCK_LABEL: &str = "dock";
+pub const SCRIM_LABEL: &str = "scrim";
 
 /// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
 pub struct DockLabel(pub Mutex<(String, String)>);

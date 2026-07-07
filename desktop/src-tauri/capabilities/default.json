@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Core capabilities for the always-on island + main cockpit window. Custom app commands (island_resize / open_work_surface / open_dashboard / get_base_url) are permitted by default; this grants the core event/window APIs the island script uses.",
-  "windows": ["main", "island", "worksurface", "dock"],
+  "windows": ["main", "island", "worksurface", "dock", "scrim"],
   "permissions": ["core:default", "core:window:allow-start-dragging"]
 }
