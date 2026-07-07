@@ -151,10 +151,17 @@
 
 **⚠️ 副作用之二:大看板不能原生全屏 → 动态切策略(2026-07-06,含 07-07 修正)**:accessory app 没菜单栏,macOS 因此**禁掉其窗口的原生全屏**(绿灯变 zoom / 无效)。但大看板(③)和岛/工作面(①②)诉求相反:岛/工作面要「浮在别人全屏之上」→ 需要 Accessory;**大看板是你切进去独占看的目的地,想要的正是成为一个真正的全屏 app(独立 Space)**。解法:**跟着大看板窗动态切激活策略**,补 `FullScreenPrimary` 集合行为(主窗建于 Accessory 期,那时 macOS 不默认给这个位)。只动**主窗**,不碰岛/工作面。
 
-**判定规则(07-07 二次修正 —— 定稿:只由显式动作驱动,绝不挂窗口事件)**:
-- **踩过的两条错路**:① 纯 `Focused(false)→Accessory`;② `可见 && (全屏||焦点)` 公式,在 `Focused`/`Resized` 事件里查 `is_fullscreen` 再切。**两者都会在全屏 Space 间纯划动时把大看板踢出全屏** —— 划动会误触发 Focused/Resized,且 `is_fullscreen()` 在 Space 切换瞬间会返回错值 → 误降 Accessory → 无菜单栏不能持有全屏 → 被踢。
-- **定稿**:激活策略**只由显式召唤动作切**,`set_policy(app, regular)`:召唤大看板(`open_dashboard` 显示)→ **Regular**;开/召唤/恢复工作面 → **Accessory**;隐藏大看板 → **Accessory**。**主窗 on_window_event 只留 CloseRequested→hide+Accessory,不再有 Focused/Resized 策略分支**。→ 纯划动不碰策略,大看板稳在全屏。`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`。
-- **已知取舍(可接受)**:大看板在全屏时若去**召唤工作面**(⌥1),会切 Accessory → 把大看板顶出全屏(你已离开它去用工作面,属于模式切换的代价,不是随机划动被踢)。两个用例本就近乎互斥,一次只用一个。
+**判定规则(07-07 三次修正 —— 用户 grill 定稿。心智:看板=普通主应用窗[Chrome 式],只有岛+工作面浮)**:
+- **踩过的两条错路**(别再回去):① 纯 `Focused(false)→Accessory`;② `可见 && (全屏||焦点)` 公式在 `Focused`/`Resized` 事件里查 `is_fullscreen` 再切。**两者都在全屏 Space 间纯划动时把看板踢出全屏** —— 划动误触发窗口事件 + `is_fullscreen()` 切换瞬间返回错值 → 误降 Accessory → 无菜单栏不能持有全屏 → 被踢。**根因是把整个 app 默认设成 Accessory,看板被迫跟着反复横跳。**
+- **定稿模型**:
+  - **默认策略**:启动 Accessory(此刻只有岛,免多余 Dock 图标)。
+  - **灵动岛**:非激活面板 + `canJoinAllSpaces`(见 `make_panel`),**浮全屏与 app 策略无关**,Regular/Accessory 两态都常驻浮全屏 → 岛永远不需要为策略操心。
+  - **看板 = 普通 Regular 主应用窗**:召唤看板(`open_dashboard` 显示)→ 同步切 **Regular**(Dock 图标 + Cmd+Tab + 绿灯原生全屏),只有 `FullScreenPrimary` 集合行为、**不加浮全屏行为 → 不浮在别人全屏上**。隐藏看板 → Accessory。
+  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **看板是当前前台窗 → 保持 Regular**(工作面作为普通浮窗盖在看板上,同 app 同 Space,看板不掉全屏);**否则(你在别的 app / 全屏 IDE)→ Accessory**(浮到那个外部全屏之上、成 key 打字不跳桌面)。只在按召唤键那一刻查一次 `is_focused`(状态已稳,不像划动期的 `is_fullscreen`)。
+- **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程,和 `make_key` 一样),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
+- **主窗 `on_window_event` 只留 `CloseRequested→hide+Accessory`,无 Focused/Resized 策略分支** → 纯划动完全不碰策略,看板稳在全屏。
+- **仅剩的窄取舍**:看板在全屏、你**划走到别的 app 后**再 ⌥1 叫工作面 → 那时看板非前台 → 切 Accessory 会把看板顶出全屏。但你已离开看板,属模式切换代价;**在看板里直接 ⌥1 则保持 Regular、看板不掉全屏**(用户确认的核心诉求)。
+- API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_regular(app)`。
 
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。

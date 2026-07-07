@@ -82,9 +82,10 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // 0. SPIKE(全屏浮层):设 Accessory 激活策略(去 Dock 图标 + Cmd+Tab)。accessory app
-            //    「激活」时不切 Space → 工作面(带 fullScreenAuxiliary)有望盖到别的 app 的全屏之上,
-            //    且 app 仍 active、终端照常收键盘。这是 Raycast/Alfred 能浮在全屏上的关键。
+            // 0. 启动默认 Accessory:此刻只有灵动岛在(看板/工作面都隐藏),Accessory 免去多余的
+            //    Dock 图标。之后策略只由显式召唤切:召唤看板→Regular(普通主应用窗+原生全屏),
+            //    召唤工作面按「看板是否前台」切(见 set_policy / work_surface_regular)。灵动岛是
+            //    非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
             #[cfg(target_os = "macos")]
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
@@ -123,12 +124,11 @@ pub fn run() {
             // **绝不挂在 Focused/Resized 窗口事件上** —— 那会在全屏 Space 间划动时被误触发、且
             // is_fullscreen() 切换瞬间会返回错值,把大看板降 Accessory→无菜单栏→被踢出全屏(踩过两版)。
             let main_for_close = main.clone();
-            let policy_handle = app.handle().clone();
             main.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = main_for_close.hide();
-                    set_policy(&policy_handle, false); // 隐藏 → Accessory
+                    set_policy(false); // 隐藏看板 → Accessory(岛/工作面继续浮全屏)
                 }
             });
 
@@ -417,8 +417,8 @@ fn open_work_surface(
     // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
     // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
     prewarm_terminal(&base.0, &safe);
-    // 工作面要浮在别人 app 的全屏之上 + 成 key 打字而不跳桌面 → 需 Accessory 策略。
-    set_policy(&app, false);
+    // 看板在前台 → 保持 Regular(工作面盖看板,看板不掉全屏);否则 → Accessory(浮外部全屏)。
+    set_policy(work_surface_regular(&app));
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
         if let Ok(mut g) = st.0.lock() {
@@ -606,7 +606,7 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
-            set_policy(&app, false); // Accessory:浮别的 app 全屏之上 + 成 key 不跳桌面
+            set_policy(work_surface_regular(&app)); // 看板前台→Regular(盖看板);否则→Accessory(浮外部全屏)
             let _ = w.show(); // 保持上次位置/卡/状态
             platform::ws_show(&w);
             platform::make_key(&w);
@@ -630,17 +630,26 @@ fn open_external(url: String) {
     let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
-/// 切 app 激活策略(objc 要求主线程)。true=Regular(大看板能进/留原生全屏、有菜单栏);
-/// false=Accessory(岛/工作面浮别的 app 全屏之上不跳桌面)。
+/// 切 app 激活策略。true=Regular(大看板 = 普通主应用窗:Dock 图标 + Cmd+Tab + 原生全屏,
+/// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
+/// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
 ///
-/// 【只由显式召唤动作调用】,不挂窗口事件:
-///  · 召唤大看板(open_dashboard 显示)→ Regular;
-///  · 开/召唤工作面(需在别人全屏上浮 + 成 key 打字)→ Accessory;
-///  · 隐藏大看板 → Accessory。
-/// 这样在全屏 Space 间纯划动时策略不变 → 大看板不会被误降 Accessory 踢出全屏(旧的
-/// Focused/Resized 驱动就栽在这:划动误触发 + is_fullscreen 切换瞬间返回错值)。
-fn set_policy(app: &tauri::AppHandle, regular: bool) {
-    let _ = app.run_on_main_thread(move || platform::set_activation_policy(regular));
+/// **同步执行**(命令上下文在主线程,和 make_key 一样):必须在 show/focus 前切,否则 show
+/// 那刻策略还没变、看板拉不到前台(⌥3 切不过去的旧 bug)。
+///
+/// 【只由显式召唤动作调用,绝不挂 Focused/Resized 窗口事件】—— 那会在全屏 Space 间纯划动时
+/// 被误触发、且 is_fullscreen() 切换瞬间返回错值,把看板误降 Accessory 踢出全屏(踩过两版)。
+fn set_policy(regular: bool) {
+    platform::set_activation_policy(regular);
+}
+
+/// 召唤工作面时该用哪种策略:**看板是当前前台窗 → 保持 Regular**(工作面作为普通浮窗盖在
+/// 看板上,同 app 同 Space,看板不掉全屏);**否则(你在别的 app,可能是全屏 IDE)→ Accessory**
+/// (工作面浮到那个外部全屏之上、不把你甩回桌面)。只在按召唤键那一刻查一次 is_focused,状态已稳。
+fn work_surface_regular(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window(tray::MAIN_LABEL)
+        .map(|b| b.is_focused().unwrap_or(false))
+        .unwrap_or(false)
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
@@ -673,7 +682,7 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        set_policy(&app, false); // Accessory:浮别的 app 全屏之上 + 成 key 不跳桌面
+        set_policy(work_surface_regular(&app)); // 看板前台→Regular(盖看板);否则→Accessory(浮外部全屏)
         let _ = w.show(); // 在上次位置召回(拖过就停在拖到的地方)
         platform::ws_show(&w);
         platform::make_key(&w);
@@ -692,7 +701,7 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     };
     // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮)。
     if let Some(safe) = sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
-        set_policy(&app, true); // Regular:能进/留原生全屏 + 有菜单栏
+        set_policy(true); // Regular:能进/留原生全屏 + 有菜单栏
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -705,9 +714,9 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     let front = w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false);
     if front {
         let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app
-        set_policy(&app, false); // Accessory:岛/工作面继续浮全屏
+        set_policy(false); // Accessory:岛/工作面继续浮全屏
     } else {
-        set_policy(&app, true); // Regular
+        set_policy(true); // Regular
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
