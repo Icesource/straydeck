@@ -954,19 +954,18 @@ def _terminal_holder() -> str | None:
 
 
 def _build_tmux_conf() -> str:
-    """stray webterminal 的 tmux 配置。mouse ON 让滚轮可滚;**wheel-up 强制进 copy-mode
-    翻历史**,即便前台是抢鼠标的全屏 TUI(claude 对话界面)—— 否则 tmux 把滚轮转发给
-    claude、claude 不处理 → 「滚不动」(webterminal 滚轮失灵的真凶)。复制:裸拖→copy-mode
-    copy-pipe 到系统剪贴板;Shift+拖→浏览器原生选区(patched ttyd 复制)。无剪贴板工具→OSC52。
-    history-limit 50000 防长 TUI 重绘把历史顶掉;window-size largest 防多客户端宽度抖动/回流。"""
+    """stray webterminal 的 tmux 配置。mouse ON 让滚轮可滚(**滚轮去向交给 tmux 默认绑定**:
+    claude 的 TUI 跑在备用屏[alternate screen]、备用屏没有 scrollback,tmux 默认会把滚轮
+    转发给 claude 让它自己滚;shell 提示符才进 copy-mode 翻 tmux 历史。别自己覆盖 WheelUpPane
+    强制 copy-mode —— 在备用屏上就是空的 `0/0`,更糟)。复制:裸拖→copy-mode copy-pipe 到系统
+    剪贴板;Shift+拖→浏览器原生选区(patched ttyd 复制)。无剪贴板工具→OSC52。history-limit
+    50000 防长 TUI 重绘把历史顶掉;window-size largest 防多客户端宽度抖动/回流。"""
     clip = ("pbcopy" if sys.platform == "darwin"
             else "wl-copy" if shutil.which("wl-copy")
             else "xclip -selection clipboard" if shutil.which("xclip")
             else "")
     lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
-             "set -g history-limit 50000", "set -g window-size largest",
-             'bind -n WheelUpPane if-shell -F -t = "#{pane_in_mode}" "send-keys -M" "copy-mode -e"',
-             "bind -n WheelDownPane send-keys -M"]
+             "set -g history-limit 50000", "set -g window-size largest"]
     if clip:
         for tbl in ("copy-mode", "copy-mode-vi"):
             lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -976,22 +975,17 @@ def _build_tmux_conf() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _ensure_tmux_conf(force_source: bool = False) -> None:
-    """写 tmux 配置(变了才写),并 source 进【正在跑的】tmux 服务器,让已 attach 的会话
-    也拿到绑定。新会话经 `-f` 自动加载;但 ttyd/tmux 会活过 serve 重启,复用路径不 spawn
-    新终端 → 那些幸存会话只能靠显式 source-file 拿到新绑定 —— 这正是「重启 run-real 也没用」
-    的根因(复用跳过了 spawn)。启动时(force_source)+ 每次 spawn 都调。"""
+def _ensure_tmux_conf() -> None:
+    """写 tmux 配置文件(变了才写),供 `tmux -f` 在【新建会话】时加载。
+    **绝不 source 进正在跑的 tmux 服务器** —— run-real 用的是真实 socket "stray",和生产
+    9876 共享同一个 tmux server,dev 侧改服务器全局绑定会污染生产(踩过:滚轮 override 泄漏到
+    9876 → 0/0)。要改绑定就改这里的文件、让【新会话】带,别碰活着的会话。"""
     conf = _build_tmux_conf()
     try:
-        changed = (not _TMUX_CONF.exists()) or _TMUX_CONF.read_text() != conf
-        if changed:
+        if (not _TMUX_CONF.exists()) or _TMUX_CONF.read_text() != conf:
             _TMUX_CONF.write_text(conf)
     except Exception:
-        return
-    if changed or force_source:
-        tmux = shutil.which("tmux")
-        if tmux:
-            run_cmd([tmux, "-L", _TMUX_SOCKET, "source-file", str(_TMUX_CONF)])
+        pass
 
 
 def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
@@ -1015,8 +1009,8 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         # puts happy + node back on PATH; empty string when happy isn't installed.
         inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
-        # tmux 配置(鼠标/滚轮翻历史/历史行数/复制):写 + 变了就 source 进活着的会话。
-        # 见 _build_tmux_conf / _ensure_tmux_conf(启动时也会 force_source 一次)。
+        # 写 tmux 配置文件供 -f 在新会话加载(鼠标/历史/复制;滚轮交给 tmux 默认)。
+        # 只写文件、绝不 source 进共享服务器(见 _ensure_tmux_conf 的告诫)。
         _ensure_tmux_conf()
         return ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
                 + " new-session -A -s " + shlex.quote(name)
@@ -4584,9 +4578,6 @@ def serve(open_browser: bool = True, lan: bool = False):
     # minute or two instead of an empty dashboard.
     if not _NO_BG:
         _maybe_kick_first_sync()
-    # ttyd/tmux 会活过 serve 重启,而复用它们不 spawn 新终端 → 新的 tmux 绑定(滚轮翻历史等)
-    # 不会自动上身。启动时显式写 + source 一次,让【幸存的会话】立刻拿到最新绑定。
-    _ensure_tmux_conf(force_source=True)
     # Recover embedded terminals that survived a previous serve (start_new_session
     # detaches them from our process group, so Ctrl-C restart doesn't kill them).
     _load_terminals()
