@@ -591,15 +591,6 @@ fn close_work_surface(app: tauri::AppHandle) {
     }
 }
 
-/// 工作面聚焦态:中等居中窗(几何相对窗口当前所在显示器,多屏安全)。
-/// 现在只在「需要把窗强制摆回居中」时用(拖动后不再调它,以保留拖到的位置)。
-#[allow(dead_code)]
-fn ws_active_frame(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        platform::ws_set_mode(&w, false);
-    }
-}
-
 /// 失焦 → 工作面收起:直接隐藏(不缩窗)。原本想缩成右下角胶囊,但这种透明无边框窗在
 /// 多屏下死活不肯 resize(objc setFrame / Tauri set_size 都缩不动),会变成一大片暗块。
 /// 隐藏不需要 resize、绝对可靠;点灵动岛的卡再召回(窗保持原尺寸,show 即复位)。

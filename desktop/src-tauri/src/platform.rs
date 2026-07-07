@@ -445,37 +445,6 @@ pub fn set_island_movable(_win: &tauri::WebviewWindow, _movable: bool) {}
 /// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
 /// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片
 /// 暗块)。工作面现在是普通窗(非借壳 NSPanel),Tauri set_size/set_position 可用。
-/// 聚焦态 = 留 32 边的大窗;半隐态 = 该屏右下角一根细胶囊。
-#[cfg(target_os = "macos")]
-pub fn ws_set_mode(win: &tauri::WebviewWindow, peek: bool) {
-    use tauri::{LogicalPosition, LogicalSize};
-    let Some(mon) = win
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.primary_monitor().ok().flatten())
-    else {
-        return;
-    };
-    let s = mon.scale_factor();
-    let (mx, my) = (mon.position().x as f64 / s, mon.position().y as f64 / s);
-    let (mw, mh) = (mon.size().width as f64 / s, mon.size().height as f64 / s);
-    if peek {
-        let (cw, ch, m) = (264.0_f64.min(mw - 40.0), 46.0, 18.0);
-        let _ = win.set_size(LogicalSize::new(cw, ch));
-        let _ = win.set_position(LogicalPosition::new(mx + mw - cw - m, my + mh - ch - m));
-    } else {
-        // 中等居中窗(刚好放下 终端+两翼);窗外是 IDE → 点窗外失焦自动收起。
-        let w = 1760.0_f64.min(mw - 80.0);
-        let h = 1000.0_f64.min(mh - 120.0);
-        let _ = win.set_size(LogicalSize::new(w, h));
-        let _ = win.set_position(LogicalPosition::new(mx + (mw - w) / 2.0, my + (mh - h) / 2.0));
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn ws_set_mode(_win: &tauri::WebviewWindow, _peek: bool) {}
-
 /// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
 /// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
 #[cfg(target_os = "macos")]

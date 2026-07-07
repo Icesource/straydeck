@@ -120,8 +120,10 @@ class DesktopFeedContract(unittest.TestCase):
         self.assertEqual(live.get("sid-cache", {}).get("status"), "running")
 
     def test_band_counts_aggregate_to_expected(self):
-        """Replicate bands.rs's join in Python and assert the menu-bar numbers:
-        2 needs_you, 2 running, 1 idle — the ⚠2 the tray should show."""
+        """Replicate bands.rs's join in Python and assert the band counts for the
+        seed_mock cards: 3 needs_you, 3 running, 2 idle (subcards are flat
+        initiatives in the mindmap, so they count too). These numbers track
+        dev/seed_mock.py — update both together if the seed set changes."""
         _, data = get(self.base + "/api/data")
         _, livej = get(self.base + "/api/live")
         live = livej.get("live", {})
@@ -138,9 +140,9 @@ class DesktopFeedContract(unittest.TestCase):
                     running += 1
                 else:
                     idle += 1
-        self.assertEqual(needs, 2, "tray should show ⚠2")
-        self.assertEqual(running, 2)
-        self.assertEqual(idle, 1)
+        self.assertEqual(needs, 3, "seed_mock has 3 needs_you cards")
+        self.assertEqual(running, 3)
+        self.assertEqual(idle, 2)
         self.assertIn("CR 评论自动评审", needs_titles)
 
     def test_sse_emits_a_live_frame(self):
