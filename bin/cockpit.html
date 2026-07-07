@@ -1978,7 +1978,11 @@
     let m=document.getElementById('termModal');
     if(!m){ m=document.createElement('div'); m.id='termModal'; m.className='termmask';
       m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"><span class="termtabs"></span><span class="tsp"></span><a class="btn ttnew" target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn" onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
-      document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); }; }
+      document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
+      // 安全网:点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点丢了
+      // 一直不收键(iframe 内部的点击不冒泡到这里,天然只兜到 padding/chrome 的误点)。
+      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('button')||ev.target.closest('a'))return;
+        const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`); focusTerm(act); }); }
     return m;
   }
   // One-time note for new users: driving a session in two places at once (this
@@ -2320,8 +2324,14 @@
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     if(nt&&act) nt.href=act.src;
+    focusTerm(act);
     _termsSave();
   }
+  // 把键盘焦点交给活跃终端 iframe —— 否则切 tab / 点子卡族后,Enter/方向键会打进页面而非
+  // 终端,表现为「终端突然不收键」(用户 2026-07-01)。iframe.focus() 跨源也生效;
+  // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
+  function focusTerm(f){ if(!f) return; requestAnimationFrame(()=>{ try{ f.focus();
+    try{ f.contentWindow && f.contentWindow.focus && f.contentWindow.focus(); }catch(_){} }catch(_){} }); }
   // Header tabs (one per 一级卡片 family). Split out of setActiveTerm so the data
   // refresh loop can re-run it — otherwise the tab's status icon froze at whatever
   // band it had when the terminal opened (e.g. stays 进行中 after the card已转「等你」).
