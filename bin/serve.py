@@ -953,6 +953,47 @@ def _terminal_holder() -> str | None:
     return None
 
 
+def _build_tmux_conf() -> str:
+    """stray webterminal 的 tmux 配置。mouse ON 让滚轮可滚;**wheel-up 强制进 copy-mode
+    翻历史**,即便前台是抢鼠标的全屏 TUI(claude 对话界面)—— 否则 tmux 把滚轮转发给
+    claude、claude 不处理 → 「滚不动」(webterminal 滚轮失灵的真凶)。复制:裸拖→copy-mode
+    copy-pipe 到系统剪贴板;Shift+拖→浏览器原生选区(patched ttyd 复制)。无剪贴板工具→OSC52。
+    history-limit 50000 防长 TUI 重绘把历史顶掉;window-size largest 防多客户端宽度抖动/回流。"""
+    clip = ("pbcopy" if sys.platform == "darwin"
+            else "wl-copy" if shutil.which("wl-copy")
+            else "xclip -selection clipboard" if shutil.which("xclip")
+            else "")
+    lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
+             "set -g history-limit 50000", "set -g window-size largest",
+             'bind -n WheelUpPane if-shell -F -t = "#{pane_in_mode}" "send-keys -M" "copy-mode -e"',
+             "bind -n WheelDownPane send-keys -M"]
+    if clip:
+        for tbl in ("copy-mode", "copy-mode-vi"):
+            lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
+                         "copy-pipe-and-cancel " + shlex.quote(clip))
+    else:
+        lines.append("set -g set-clipboard on")
+    return "\n".join(lines) + "\n"
+
+
+def _ensure_tmux_conf(force_source: bool = False) -> None:
+    """写 tmux 配置(变了才写),并 source 进【正在跑的】tmux 服务器,让已 attach 的会话
+    也拿到绑定。新会话经 `-f` 自动加载;但 ttyd/tmux 会活过 serve 重启,复用路径不 spawn
+    新终端 → 那些幸存会话只能靠显式 source-file 拿到新绑定 —— 这正是「重启 run-real 也没用」
+    的根因(复用跳过了 spawn)。启动时(force_source)+ 每次 spawn 都调。"""
+    conf = _build_tmux_conf()
+    try:
+        changed = (not _TMUX_CONF.exists()) or _TMUX_CONF.read_text() != conf
+        if changed:
+            _TMUX_CONF.write_text(conf)
+    except Exception:
+        return
+    if changed or force_source:
+        tmux = shutil.which("tmux")
+        if tmux:
+            run_cmd([tmux, "-L", _TMUX_SOCKET, "source-file", str(_TMUX_CONF)])
+
+
 def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
     """Wrap the resume command in a screen-buffering holder so claude survives a
     page refresh: the holder keeps the session AND repaints on reattach, so a
@@ -974,53 +1015,9 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         # puts happy + node back on PATH; empty string when happy isn't installed.
         inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
-        # Mouse ON so the WHEEL scrolls tmux scrollback. Two copy gestures coexist so
-        # the user is never stuck (mouse on / mouse off can't both have ⌘C AND scroll,
-        # so we give both routes under mouse-on instead):
-        #   • plain drag → tmux copy-mode → copy-pipe-and-cancel to the OS clipboard
-        #     (pbcopy/wl-copy/xclip). Same machine, so the browser ⌘V reads it.
-        #   • Shift+drag → xterm holds it back as a native browser selection (xterm's
-        #     shouldForceSelection on shiftKey), which the patched ttyd index copies to
-        #     the browser clipboard on select AND on ⌘C (see _ttyd_patched_index).
-        # No reliable clipboard tool → fall back to OSC 52 (set-clipboard) for the
-        # plain-drag route.
-        clip = ("pbcopy" if sys.platform == "darwin"
-                else "wl-copy" if shutil.which("wl-copy")
-                else "xclip -selection clipboard" if shutil.which("xclip")
-                else "")
-        # history-limit 50000: the default 2000 lets long Claude-TUI redraws push
-        #   real history out the top of scrollback. window-size largest: with
-        #   several clients (refresh leaves stale ones) tmux otherwise tracks the
-        #   *latest* client's COLUMN count, and every column change reflows the
-        #   scrollback — re-wrapping a wide table's continuation rows so one row
-        #   merges into its neighbor and visually VANISHES. `largest` locks the
-        #   window to the widest client so width stops oscillating on attach churn.
-        #   (We can't pin width outright — Claude is a full-screen TUI whose live
-        #   frame must match the client width, so width has to follow the browser.)
-        lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
-                 "set -g history-limit 50000", "set -g window-size largest",
-                 # 滚轮翻历史:即便前台是抢鼠标的全屏 TUI(claude 的对话界面开了鼠标上报),
-                 # wheel-up 也强制进 tmux copy-mode 看 scrollback —— 否则滚轮被转发给 claude、
-                 # claude 不处理 → 「滚不动」(webterminal 滚不动的真凶)。wheel-down 照常。
-                 'bind -n WheelUpPane if-shell -F -t = "#{pane_in_mode}" "send-keys -M" "copy-mode -e"',
-                 "bind -n WheelDownPane send-keys -M"]
-        if clip:
-            for tbl in ("copy-mode", "copy-mode-vi"):
-                lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
-                             "copy-pipe-and-cancel " + shlex.quote(clip))
-        else:
-            lines.append("set -g set-clipboard on")
-        conf = "\n".join(lines) + "\n"
-        try:
-            if (not _TMUX_CONF.exists()) or _TMUX_CONF.read_text() != conf:
-                _TMUX_CONF.write_text(conf)
-                # 新会话经 -f 自动加载;但已在跑的 claude 会话不会 → 主动 source 一次,
-                # 让滚轮绑定立刻对所有现存会话生效(best-effort,没服务器就忽略)。
-                tmux = shutil.which("tmux")
-                if tmux:
-                    run_cmd([tmux, "-L", _TMUX_SOCKET, "source-file", str(_TMUX_CONF)])
-        except Exception:
-            pass
+        # tmux 配置(鼠标/滚轮翻历史/历史行数/复制):写 + 变了就 source 进活着的会话。
+        # 见 _build_tmux_conf / _ensure_tmux_conf(启动时也会 force_source 一次)。
+        _ensure_tmux_conf()
         return ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
                 + " new-session -A -s " + shlex.quote(name)
                 + " bash -lc " + shlex.quote(inner), h)
@@ -4587,6 +4584,9 @@ def serve(open_browser: bool = True, lan: bool = False):
     # minute or two instead of an empty dashboard.
     if not _NO_BG:
         _maybe_kick_first_sync()
+    # ttyd/tmux 会活过 serve 重启,而复用它们不 spawn 新终端 → 新的 tmux 绑定(滚轮翻历史等)
+    # 不会自动上身。启动时显式写 + source 一次,让【幸存的会话】立刻拿到最新绑定。
+    _ensure_tmux_conf(force_source=True)
     # Recover embedded terminals that survived a previous serve (start_new_session
     # detaches them from our process group, so Ctrl-C restart doesn't kill them).
     _load_terminals()
