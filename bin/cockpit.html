@@ -423,9 +423,12 @@
   body.surface-mode .termres{animation:wsFade .44s cubic-bezier(.22,.61,.36,1) .12s both}
   /* 深色精修毛玻璃(和灵动岛一脉):三件套同材质 —— 暗度微降一档更通透、描边顶部 inner 高光更亮、
      阴影分两层(近实接触影 + 远柔环境影)→ 更有浮起感、层次更干净。主盒大圆角大阴影,两翼小一档不抢主。 */
+  /* 终端盒做成【实心不透明】(和看板的普通终端一致):透明窗 + backdrop-filter 会把里面的
+     iframe 顶进一个每 220ms 抖动的合成层 → 视网膜屏下缩放重影(「分两屏」)+ 丢滚轮事件。
+     终端本就纯黑不透明、毛玻璃根本透不过去,去掉这层纯属消除副作用,视觉几乎无变化。
+     两翼面板(.termside/.termres)仍保留毛玻璃(它们半透、不含 iframe,不受影响)。 */
   body.surface-mode .termbox{
-    background:rgba(24,24,30,.80);
-    backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);-webkit-backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);
+    background:#17171d;
     border:1px solid rgba(255,255,255,.085);border-radius:17px;
     box-shadow:0 2px 6px rgba(0,0,0,.34),0 30px 78px rgba(0,0,0,.54),inset 0 1px 0 rgba(255,255,255,.10)}
   body.surface-mode .termside,body.surface-mode .termres{
