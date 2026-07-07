@@ -998,7 +998,12 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         #   (We can't pin width outright — Claude is a full-screen TUI whose live
         #   frame must match the client width, so width has to follow the browser.)
         lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
-                 "set -g history-limit 50000", "set -g window-size largest"]
+                 "set -g history-limit 50000", "set -g window-size largest",
+                 # 滚轮翻历史:即便前台是抢鼠标的全屏 TUI(claude 的对话界面开了鼠标上报),
+                 # wheel-up 也强制进 tmux copy-mode 看 scrollback —— 否则滚轮被转发给 claude、
+                 # claude 不处理 → 「滚不动」(webterminal 滚不动的真凶)。wheel-down 照常。
+                 'bind -n WheelUpPane if-shell -F -t = "#{pane_in_mode}" "send-keys -M" "copy-mode -e"',
+                 "bind -n WheelDownPane send-keys -M"]
         if clip:
             for tbl in ("copy-mode", "copy-mode-vi"):
                 lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -1009,6 +1014,11 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         try:
             if (not _TMUX_CONF.exists()) or _TMUX_CONF.read_text() != conf:
                 _TMUX_CONF.write_text(conf)
+                # 新会话经 -f 自动加载;但已在跑的 claude 会话不会 → 主动 source 一次,
+                # 让滚轮绑定立刻对所有现存会话生效(best-effort,没服务器就忽略)。
+                tmux = shutil.which("tmux")
+                if tmux:
+                    run_cmd([tmux, "-L", _TMUX_SOCKET, "source-file", str(_TMUX_CONF)])
         except Exception:
             pass
         return ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
