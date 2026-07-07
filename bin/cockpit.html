@@ -2211,20 +2211,23 @@
     localStorage.setItem('strayOpenTerms', JSON.stringify({sids:sids.slice(0,8), active:m.dataset.sid||''})); }catch(_){} }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   async function preWarmTerminals(){
-    let saved=null; try{ saved=JSON.parse(localStorage.getItem('strayOpenTerms')||'null'); }catch(_){}
-    if(!saved||!saved.sids||!saved.sids.length) return;
+    // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
+    // 关=/api/terminal-close 删)。9876 页面 / 桌面看板 / 工作面 三个视图都从这里恢复同一组
+    // tab —— localStorage 跨不过浏览器↔app,服务端跨得过。active(停在上次哪张)仍走 localStorage。
+    let list=[]; try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      const j=await r.json().catch(()=>({})); list=(j&&j.terminals)||[]; }catch(_){}
+    if(!list.length) return;
     const m=getTermModal();
     if(m.style.display==='flex'&&m.style.visibility!=='hidden') return;   // 用户已经打开了
     // display:flex + visibility:hidden:iframe 拿到真实布局尺寸(xterm 不会 0 尺寸),
     // 用户却看不到;首次 reveal 时清掉 visibility。
     m.style.display='flex'; m.style.visibility='hidden'; m.style.pointerEvents='none';
+    // 先读 active(addTerm 会调 _termsSave 覆写 localStorage,循环里读就被冲成空了)。
+    let active=''; try{ active=((JSON.parse(localStorage.getItem('strayOpenTerms')||'{}'))||{}).active||''; }catch(_){}
     let opened=[];
-    for(const sid of saved.sids){
-      try{ const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,probe:true})});
-        const j=await r.json().catch(()=>({}));
-        if(r.ok&&j.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){ addTerm(sid,j.url,true); opened.push(sid); } }catch(_){}
-    }
-    if(opened.length){ setActiveTerm(opened.includes(saved.active)?saved.active:opened[0]); hideTermLoading(); }
+    for(const t of list){ const sid=t&&t.sid; if(!sid) continue;
+      if(t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){ addTerm(sid,t.url,true); opened.push(sid); } }
+    if(opened.length){ setActiveTerm(opened.includes(active)?active:opened[0]); hideTermLoading(); }
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
   }
   window.addEventListener('load',()=>setTimeout(preWarmTerminals,600));

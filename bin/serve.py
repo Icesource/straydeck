@@ -2878,6 +2878,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/unpark": "_handle_unpark",
         "/api/dim": "_handle_dim",
         "/api/terminal": "_handle_terminal",
+        "/api/terminals": "_handle_terminals_list",
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
@@ -3071,6 +3072,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         the terminal modal) so claude/ttyd processes don't pile up."""
         self._close_terminal((body.get("sid") or "").strip())
         return self._reply(200, {"ok": True})
+
+    def _handle_terminals_list(self, body: dict):
+        """DD-044: the single source of truth for 'which webterminals are open'.
+        Every view — the 9876 page, the desktop board, the floating work surface —
+        renders its terminal tabs from THIS list, so all three show the SAME set
+        (localStorage can't cross the browser↔app boundary; the server can).
+        The set = the live ttyds in `_TERMINALS` (open = /api/terminal adds; close
+        = /api/terminal-close removes). We reap the dead first, then return the
+        ones whose ttyd + holder session are genuinely alive — the SAME liveness
+        gate the /api/terminal reuse path uses, so a listed url always reconnects
+        to a real terminal (never a blank one)."""
+        _reap_dead_terminals()
+        holder = _terminal_holder()
+        out = []
+        for sid, ent in list(_TERMINALS.items()):
+            if (_pid_alive(ent.get("pid")) and ent.get("holder") == holder
+                    and ent.get("based") and _holder_session_alive(ent)):
+                out.append({"sid": sid, "url": self._term_url(sid)})
+        return self._reply(200, {"terminals": out})
 
     def _handle_prewarm(self, body: dict):
         """DD-040: eagerly open terminals for the live-board cards so they show
