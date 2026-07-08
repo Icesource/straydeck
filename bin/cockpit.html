@@ -2193,6 +2193,10 @@
   function hideTermLoading(){ const o=document.getElementById('termModal')?.querySelector('.term-loading'); if(o)o.hidden=true; }
   function addTerm(sid,url,reused){
     const stack=getTermModal().querySelector('.termstack');
+    // 幂等:同一个 sid 已有 iframe 就不再追加。多路径并发开同一终端(openTerminal 在 await 前查
+    // 守卫、addTerm 在 await 后追加,期间 preWarmTerminals 也在恢复同组)会绕过各自的守卫 → 追加出
+    // 第二个 iframe → setActiveTerm 两个都 display:block → 并排「分屏」。这里兜底。
+    if(stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`)) return;
     const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid; f.src=url;
     f.setAttribute('allow','clipboard-read; clipboard-write');
     // ttyd's page loads fast. First-resume keeps painting a few more seconds →

@@ -78,3 +78,16 @@ test('no live terminals on the server → nothing restored', async ({ page }) =>
   const n = await page.$$eval('#termModal .termstack iframe', els => els.length);
   expect(n).toBe(0);
 });
+
+test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)', async ({ page }) => {
+  // Regression: concurrent open paths (openTerminal checks the dup-guard BEFORE its
+  // await, preWarmTerminals restores the same set) could both append an iframe for
+  // one sid → setActiveTerm shows both (dataset.sid matches) → side-by-side split.
+  await mount(page);
+  await page.evaluate(() => {
+    window.addTerm('dupe', 'about:blank#dupe', true);
+    window.addTerm('dupe', 'about:blank#dupe', true); // the racing second add
+  });
+  const n = await page.$$eval('#termModal .termstack iframe[data-sid="dupe"]', els => els.length);
+  expect(n).toBe(1);
+});
