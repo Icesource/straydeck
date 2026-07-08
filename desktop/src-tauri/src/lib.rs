@@ -77,7 +77,6 @@ pub fn run() {
             sync_tray,
             drag_begin,
             drag_to,
-            feed::get_bands,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -708,7 +707,7 @@ fn sync_tray(
     idle: u32,
 ) {
     owner.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    // 复用现有 needs_cards(popover 若在用),只更新计数;算好 tone 应用到托盘图标+标题。
+    // 更新共享的托盘计数,算好 tone 应用到托盘图标 + 标题。
     let state = {
         let mut g = match shared.0.lock() {
             Ok(g) => g,

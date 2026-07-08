@@ -5,7 +5,7 @@
 //!   * `/api/data`   → which cards exist + their titles (keyed by session_id)
 //!   * `/api/events` → live per-session status (the `live_snapshot` dict)
 //! — into a [`BandState`]: the counts that drive the tray title (`⚠N` / `◐M` /
-//! quiet) and the "等你" card list the popover shows.
+//! quiet). Just the counts — the "等你" card list lives in the island now.
 //!
 //! ## Why server-status, not a Rust port of cockpit's `bandFor`
 //! The cockpit's `bandFor` (JS) layers richer concerns on top of the live
@@ -56,15 +56,6 @@ pub struct Initiative {
 
 // ---- output -----------------------------------------------------------------
 
-/// One card that is waiting on the user — the popover's row + jump target.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct NeedsCard {
-    /// session_id — also the deep-link target (`#focus=<sid>`).
-    pub sid: String,
-    pub title: String,
-    pub reason: String,
-}
-
 /// The visual tone the tray should adopt. macOS renders the status-item title
 /// in the system menu-bar color and will not honor an arbitrary text color, so
 /// urgency is carried by the GLYPH (`⚠`/`◐`/plain). `tone` is exposed anyway so
@@ -80,14 +71,12 @@ pub enum Tone {
     Quiet,
 }
 
-/// Aggregated menu-bar state. Serializable so the popover can read it verbatim
-/// via a Tauri command.
+/// Aggregated menu-bar state: the counts that drive the tray glyph + title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BandState {
     pub needs: u32,
     pub running: u32,
     pub idle: u32,
-    pub needs_cards: Vec<NeedsCard>,
 }
 
 impl BandState {
@@ -120,49 +109,30 @@ enum CardBand {
     Other,
 }
 
-fn card_band(sessions: &[String], live: &LiveMap) -> (CardBand, Option<String>) {
+fn card_band(sessions: &[String], live: &LiveMap) -> CardBand {
     let mut band = CardBand::Other;
-    let mut reason = None;
     for sid in sessions {
         if let Some(rec) = live.get(sid) {
             match rec.status.as_deref() {
-                Some("needs_you") => {
-                    // needs_you wins outright — capture its reason and stop.
-                    return (CardBand::Needs, rec.reason.clone());
-                }
-                Some("running") => {
-                    band = CardBand::Running;
-                    if reason.is_none() {
-                        reason = rec.reason.clone();
-                    }
-                }
+                Some("needs_you") => return CardBand::Needs, // needs_you wins outright
+                Some("running") => band = CardBand::Running,
                 _ => {}
             }
         }
     }
-    (band, reason)
+    band
 }
 
-/// Fold dashboard cards + live statuses into the menu-bar [`BandState`].
+/// Fold dashboard cards + live statuses into the menu-bar [`BandState`] counts.
 pub fn aggregate(dashboard: &Dashboard, live: &LiveMap) -> BandState {
     let mut needs = 0u32;
     let mut running = 0u32;
     let mut idle = 0u32;
-    let mut needs_cards = Vec::new();
 
     for ws in &dashboard.workspaces {
         for init in &ws.initiatives {
-            let (band, reason) = card_band(&init.sessions, live);
-            match band {
-                CardBand::Needs => {
-                    needs += 1;
-                    let sid = init.sessions.first().cloned().unwrap_or_default();
-                    needs_cards.push(NeedsCard {
-                        sid,
-                        title: init.name.clone(),
-                        reason: reason.unwrap_or_else(|| "等你确认下一步".to_string()),
-                    });
-                }
+            match card_band(&init.sessions, live) {
+                CardBand::Needs => needs += 1,
                 CardBand::Running => running += 1,
                 CardBand::Other => idle += 1,
             }
@@ -173,7 +143,6 @@ pub fn aggregate(dashboard: &Dashboard, live: &LiveMap) -> BandState {
         needs,
         running,
         idle,
-        needs_cards,
     }
 }
 
@@ -286,10 +255,6 @@ mod tests {
         // running drives the glanceable tone (liveness) even though a card waits;
         // the needs count is still tracked (and surfaced in the island/cockpit).
         assert_eq!(st.tone(), Tone::Running);
-        assert_eq!(st.needs_cards.len(), 1);
-        assert_eq!(st.needs_cards[0].sid, "s1");
-        assert_eq!(st.needs_cards[0].title, "A");
-        assert_eq!(st.needs_cards[0].reason, "等你确认合并");
     }
 
     #[test]
@@ -301,14 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn needs_card_falls_back_to_generic_reason() {
-        let d = dash(&[("A", &["s1"])]);
-        let l = live(&[("s1", "needs_you", None)]);
-        let st = aggregate(&d, &l);
-        assert_eq!(st.needs_cards[0].reason, "等你确认下一步");
-    }
-
-    #[test]
     fn needs_within_a_card_beats_its_own_running_session() {
         // a card with two sessions: one running, one waiting → card is needs_you
         let d = dash(&[("multi", &["run", "wait"])]);
@@ -316,7 +273,6 @@ mod tests {
         let st = aggregate(&d, &l);
         assert_eq!(st.needs, 1);
         assert_eq!(st.running, 0);
-        assert_eq!(st.needs_cards[0].title, "multi");
     }
 
     #[test]

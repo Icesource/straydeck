@@ -3,7 +3,7 @@
 //! * Adaptive title driven by [`BandState`]: `⚠N` (warm) / `◐M` (soft) / icon-
 //!   only (quiet). See [`crate::bands`] for why the glyph (not color) carries
 //!   urgency — macOS renders the status-item title in the system menu-bar color.
-//! * Left-click → toggle the popover (the quick-switch triage panel).
+//! * Left-click → toggle the always-on island's L3 mind-map.
 //! * Right-click → the app menu (open dashboard / quit).
 
 use crate::bands::BandState;
@@ -62,7 +62,7 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
                 ..
             } = event
             {
-                // 左键托盘 = 切灵动岛 L3 脑图(岛常驻,无需弹/收 popover)。
+                // 左键托盘 = 切灵动岛 L3 脑图(岛常驻)。
                 let _ = tray
                     .app_handle()
                     .emit_to(crate::ISLAND_LABEL, "island-toggle-l3", ());

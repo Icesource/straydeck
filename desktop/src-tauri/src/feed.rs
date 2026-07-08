@@ -6,18 +6,18 @@
 //! native, throttle-immune subscription on background threads:
 //!   * an SSE reader on `/api/events` (instant on every live-status change), and
 //!   * a slow poll of `/api/data` (refreshes card titles / membership).
-//! Each update folds the two together via [`bands::aggregate`], stores the
-//! result in shared state (so the popover can read it), pushes the tray title,
-//! and emits `bands-changed` so an open popover live-updates.
+//! Each update folds the two together via [`bands::aggregate`] and pushes the
+//! resulting counts onto the tray. The counts live in shared state so the island
+//! (`sync_tray`) can take authoritative ownership once it renders.
 
 use crate::bands::{self, BandState, Dashboard, LiveMap};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
-/// Tauri-managed handle to the latest [`BandState`], read by the `get_bands`
-/// command the popover calls.
+/// Tauri-managed handle to the latest tray [`BandState`] counts. Written by the
+/// feed (fallback before the island loads) and by the island's `sync_tray`.
 #[derive(Clone)]
 pub struct SharedBands(pub Arc<Mutex<BandState>>);
 
@@ -42,7 +42,6 @@ impl Feed {
             needs: 0,
             running: 0,
             idle: 0,
-            needs_cards: Vec::new(),
         }));
         let feed = Arc::new(Feed {
             base_url,
@@ -113,7 +112,7 @@ impl Feed {
     }
 
     /// Recompute bands from the current (dashboard, live) pair, store it, push
-    /// the tray title, and notify any open popover.
+    /// the tray glyph/title (fallback until the island takes ownership).
     fn recompute(&self, app: &AppHandle) {
         let state = {
             let inner = match self.inner.lock() {
@@ -136,8 +135,7 @@ impl Feed {
         };
         if changed {
             // 灵动岛渲染后接管托盘计数(富规则 + 子卡上卷,和菜单栏对得上)——此后 feed 的
-            // 简易 aggregate 不再覆盖托盘图标,只在岛还没起来的启动窗口里兜底。popover 若在用,
-            // bands-changed 仍照发。
+            // 简易 aggregate 不再覆盖托盘图标,只在岛还没起来的启动窗口里兜底。
             let island_owns = app
                 .try_state::<crate::TrayFromIsland>()
                 .map(|s| s.0.load(std::sync::atomic::Ordering::Relaxed))
@@ -145,7 +143,6 @@ impl Feed {
             if !island_owns {
                 crate::tray::apply_state(app, &state);
             }
-            let _ = app.emit("bands-changed", &state);
         }
     }
 
@@ -189,19 +186,4 @@ impl Feed {
             }
         }
     }
-}
-
-/// The `get_bands` command: the popover reads the current band state on open.
-#[tauri::command]
-pub fn get_bands(state: tauri::State<'_, SharedBands>) -> BandState {
-    state
-        .0
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or(BandState {
-            needs: 0,
-            running: 0,
-            idle: 0,
-            needs_cards: Vec::new(),
-        })
 }

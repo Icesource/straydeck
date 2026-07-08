@@ -19,7 +19,7 @@ const SCRIM_WINDOW_LEVEL: i64 = 2;
 #[cfg(target_os = "macos")]
 const NS_NONACTIVATING_PANEL: u64 = 1 << 7;
 
-/// Turn the popover's window into a non-activating **NSPanel**.
+/// Turn a background window into a non-activating **NSPanel** (island/dock/scrim).
 ///
 /// A plain background-app NSWindow simply cannot be shown over *another* app's
 /// fullscreen Space (macOS only grants that to NSPanel / accessory apps — which
