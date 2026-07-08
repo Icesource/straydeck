@@ -2141,7 +2141,13 @@
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
       m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
-      document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); }; }
+      document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
+      // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
+      // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
+      // wsFocusTerm(伸进 xterm textarea),board 用 focusTerm(main 的通用聚焦)。
+      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('button')||ev.target.closest('a'))return;
+        const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);
+        if(act) document.body.classList.contains('surface-mode')?wsFocusTerm(act):focusTerm(act); }); }
     return m;
   }
   // One-time note for new users: driving a session in two places at once (this
@@ -2492,27 +2498,32 @@
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     if(nt&&act) nt.href=act.src;
-    // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动聚焦它,
-    // 面板成 key 后键盘才直达 xterm(否则键盘打进 webview 文档,终端收不到字)。
-    if(act && document.body.classList.contains('surface-mode')){
-      wsFocusTerm(act);
-      // 切卡淡入:重放一次 termSwap(先清 animation 再强制回流,确保每次切换都触发)。
-      act.style.animation='none'; void act.offsetWidth; act.style.animation='termSwap .24s cubic-bezier(.22,.61,.36,1)';
+    if(act){
+      if(document.body.classList.contains('surface-mode')){
+        // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动伸进 xterm 聚焦。
+        wsFocusTerm(act);
+        // 切卡淡入:重放一次 termSwap(先清 animation 再强制回流,确保每次切换都触发)。
+        act.style.animation='none'; void act.offsetWidth; act.style.animation='termSwap .24s cubic-bezier(.22,.61,.36,1)';
+      } else {
+        focusTerm(act);  // main:board 切 tab / 点子卡族后也要把键盘焦点交回终端
+      }
     }
     _termsSave();
   }
-  // 反复聚焦活动终端(iframe 可能还在加载,多打几拍兜底)。光 iframe.focus() 只聚焦
-  // iframe 元素、不聚焦里面的 xterm → 键盘还是进不去;/term/ 是同源反代,直接伸进去
-  // 聚焦 xterm 的 helper-textarea(并触发一次 xterm.focus()),键盘才真落到终端。
+  // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
+  // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
+  // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
+  function focusTerm(f){ if(!f) return; requestAnimationFrame(()=>{ try{ f.focus();
+    try{ f.contentWindow && f.contentWindow.focus && f.contentWindow.focus(); }catch(_){} }catch(_){} }); }
+  // surface 专用:非激活面板需伸进 xterm 的 helper-textarea(并 xterm.focus())键盘才落到终端;
+  // 多打几拍兜底(iframe 可能还在加载)。已聚焦输入区就跳过重复 focus —— 避免在 IME 组合中途
+  // 把焦点挪走打断组合(否则中文全角标点如「（」第一下丢、要连按两次;ASCII 即时提交无组合不犯)。
   function wsFocusTerm(f){
     const foc=()=>{
       try{
         const d=f.contentDocument;
         if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
         const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
-        // 已经聚焦在 xterm 的输入区 → 别再重复 focus。重复聚焦(尤其聚焦 iframe 本体 f.focus())
-        // 会在正进行的 IME 组合中途把焦点挪走、打断组合 → 中文全角标点(如「（」)第一下丢掉、
-        // 必须连按两次(ASCII 即时提交无组合,所以不犯)。首次未聚焦时才正常聚焦落位。
         if(ta && d.activeElement===ta) return;
         try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
         if(ta) ta.focus();
