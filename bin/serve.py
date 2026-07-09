@@ -1549,6 +1549,49 @@ _CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三
                               # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
 
 
+_CODELOC_INFLIGHT: set = set()
+_CODELOC_GUARD = threading.Lock()
+_CODELOC_POOL = None
+
+
+def _codeloc_refresh_async(sid: str) -> None:
+    """Compute one card's code_location/merge_status OFF the request path.
+    Deduped per sid; bounded worker pool so a cold board can't fork 26 gits at once."""
+    global _CODELOC_POOL
+    with _CODELOC_GUARD:
+        if sid in _CODELOC_INFLIGHT:
+            return
+        _CODELOC_INFLIGHT.add(sid)
+        if _CODELOC_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _CODELOC_POOL = ThreadPoolExecutor(max_workers=2,
+                                               thread_name_prefix="codeloc")
+
+    def _work():
+        try:
+            cwd = _resume_cwd_for(sid)
+            cl = _worktree.code_location_for_cwd(cwd) if cwd else None
+            ms = None
+            if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
+                try:
+                    ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
+                                                cl["branch"]) or None
+                except Exception:
+                    ms = None
+            _CODELOC_CACHE[sid] = (time.time(), cl, ms)
+        except Exception:
+            pass
+        finally:
+            with _CODELOC_GUARD:
+                _CODELOC_INFLIGHT.discard(sid)
+
+    try:
+        _CODELOC_POOL.submit(_work)
+    except Exception:
+        with _CODELOC_GUARD:
+            _CODELOC_INFLIGHT.discard(sid)
+
+
 def _attach_code_location(mindmap: dict) -> int:
     """DD-022-A: set init['code_location'] = {worktree, branch, is_worktree, main_repo}
     mechanically from each card's session cwd (git, cached) — replaces AI-guessed
@@ -1571,19 +1614,16 @@ def _attach_code_location(mindmap: dict) -> int:
                 continue
             sid0 = sids[0]
             hit = _CODELOC_CACHE.get(sid0)
-            if hit and now - hit[0] < _CODELOC_TTL:
-                cl, ms = hit[1], hit[2]
-            else:
-                cwd = _resume_cwd_for(sid0)
-                cl = _worktree.code_location_for_cwd(cwd) if cwd else None
-                ms = None
-                if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
-                    try:
-                        ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
-                                                    cl["branch"]) or None
-                    except Exception:
-                        ms = None
-                _CODELOC_CACHE[sid0] = (now, cl, ms)
+            # NEVER block /api/data on git. Serve whatever we have (even if past its
+            # TTL) and refresh in the background. A cold cache used to cost ~0.9s of
+            # git PER CARD → /api/data took 13.5s after every serve restart and the
+            # page just looked hung. (用户 2026-07-09。)
+            if hit is None:
+                _codeloc_refresh_async(sid0)          # first sight → fill in a moment
+                continue
+            if now - hit[0] >= _CODELOC_TTL:
+                _codeloc_refresh_async(sid0)          # stale → serve stale, refresh behind
+            cl, ms = hit[1], hit[2]
             if cl:
                 init["code_location"] = cl
                 n += 1

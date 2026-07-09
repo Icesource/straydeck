@@ -51,12 +51,19 @@ def compute_code_location(cwd: str):
     parent of the common dir (…/.git → …)."""
     if not cwd or not os.path.isdir(cwd):
         return None
-    top = _git(cwd, "rev-parse", "--show-toplevel")
+    # ONE `git rev-parse` instead of four. rev-parse answers several queries in a
+    # single process, printing one line per option, in order. Four separate forks
+    # cost ~4x — and under load a single git fork is ~80ms, so this was ~300ms per
+    # card and /api/data (which does this for EVERY card) cold-started in ~13s.
+    # (用户 2026-07-09:整个页面像挂了一样。实测 303ms → 76ms,输出逐字等价。)
+    out = _git(cwd, "rev-parse", "--show-toplevel", "--absolute-git-dir",
+               "--git-common-dir", "--abbrev-ref", "HEAD")
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    if len(lines) < 4:
+        return None
+    top, git_dir, common, branch = lines[0], lines[1], lines[2], lines[3]
     if not top:
         return None
-    branch = _git(cwd, "rev-parse", "--abbrev-ref", "HEAD") or ""
-    git_dir = _git(cwd, "rev-parse", "--absolute-git-dir") or ""
-    common = _git(cwd, "rev-parse", "--git-common-dir") or ""
     if common and not os.path.isabs(common):
         common = os.path.abspath(os.path.join(cwd, common))
     is_wt = bool(git_dir and common
