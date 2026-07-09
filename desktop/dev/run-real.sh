@@ -39,8 +39,6 @@ trap cleanup EXIT INT TERM
 # 桌面壳代码早已合进 main,没有任何理由再单独 serve 一份 cockpit。
 # → 一个 serve、一份注册表、每个 sid 一个 ttyd;9876 页面 / 大看板 / 工作面天生互为一体。
 PORT=9876
-curl -fsS -m 3 "http://127.0.0.1:$PORT/ping" >/dev/null 2>&1 || {
-  echo "✗ 9876 的 serve 没在跑。先 \`stray restart\`,再跑本脚本。" >&2; exit 1; }
 export STRAY_DESKTOP_MANAGE_SERVE=0   # → 壳不 spawn / 不 kill serve(⌘Q 只关壳)
 export STRAY_PORTS="$PORT"            # → 壳连已有的 9876
 echo "→ 桌面壳连【已有的 9876 serve】(不另起 serve,终端与浏览器页面完全共享)"
@@ -63,24 +61,34 @@ _stale="$(find "$DESKTOP_DIR/src-tauri/src" "$DESKTOP_DIR/src-tauri/Cargo.toml" 
           "$DESKTOP_DIR/src-tauri/tauri.conf.json" -type f -newer "$BIN" 2>/dev/null | head -1)"
 [ -n "$_stale" ] && { echo "✗ rust    : 二进制仍旧于源码($_stale),中止" >&2; exit 1; }
 _h(){ md5 -q "$1" 2>/dev/null || md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-# serve 现在是【复用的 9876 进程】,它可能比磁盘上的 serve.py 旧 —— 必须真的查,不能嘴上说最新。
-_srv_pid="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"   # 精确取【监听 9876 那个】
-_srv_stale="$(python3 - "$_srv_pid" "$WORKTREE_ROOT/bin/serve.py" <<'PY' 2>/dev/null || echo "?"
-import subprocess, sys, os, datetime
-pid, path = sys.argv[1], sys.argv[2]
-out = subprocess.run(["ps","-p",pid,"-o","lstart="],capture_output=True,text=True).stdout.strip()
+# serve 是【复用的 9876 进程】,可能没在跑、或比磁盘上的 bin/*.py 旧。都不该让你分心 ——
+# 自己去 `stray restart`(launchd 托管的正规路径:预检 + 隔离冒烟 + kickstart)。
+_srv_up(){ curl -fsS -m 3 "http://127.0.0.1:$PORT/ping" >/dev/null 2>&1; }
+# 旧不旧:监听 9876 那个进程的启动时刻 vs 任一 bin/*.py 的 mtime(改 _resources.py 之类也算)
+_srv_stale(){ python3 - "$WORKTREE_ROOT" "$PORT" <<'PY' 2>/dev/null || echo "?"
+import subprocess, sys, os, glob, datetime
+root, port = sys.argv[1], sys.argv[2]
+pid = subprocess.run(["lsof","-ti",f"tcp:{port}","-sTCP:LISTEN"],capture_output=True,text=True).stdout.split()
+if not pid: print("1"); sys.exit(0)                       # 没在跑 → 当作要重启
+out = subprocess.run(["ps","-p",pid[0],"-o","lstart="],capture_output=True,text=True).stdout.strip()
 try: started = datetime.datetime.strptime(" ".join(out.split()), "%a %b %d %H:%M:%S %Y").timestamp()
 except Exception: print("?"); sys.exit(0)
-print("1" if os.path.getmtime(path) > started else "0")
+newest = max((os.path.getmtime(f) for f in glob.glob(os.path.join(root,"bin","*.py"))), default=0)
+print("1" if newest > started else "0")
 PY
-)"
-if [ "$_srv_stale" = "1" ]; then
-  echo "✗ serve   : 9876 上跑的 serve 进程【早于】磁盘上的 serve.py —— 先 \`stray restart\` 再来" >&2; exit 1
-elif [ "$_srv_stale" = "0" ]; then
-  echo "  ✓ serve   : 复用 9876,进程不旧于 serve.py   ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))"
-else
-  echo "  · serve   : 复用 9876(进程启动时刻取不到,未校验)"
-fi
+}
+_STRAY="$WORKTREE_ROOT/bin/stray"
+case "$(_srv_stale)" in
+  1) if _srv_up; then echo "  · serve   : 9876 的进程早于 bin/*.py → 自动 stray restart…"
+     else echo "  · serve   : 9876 没在跑 → 自动 stray restart…"; fi
+     "$_STRAY" restart >/dev/null 2>&1 || { echo "✗ serve   : stray restart 失败,中止" >&2; exit 1; }
+     _srv_up || { echo "✗ serve   : restart 后 9876 仍不可达,中止" >&2; exit 1; }
+     [ "$(_srv_stale)" = "1" ] && { echo "✗ serve   : restart 后仍判定为旧,中止" >&2; exit 1; }
+     echo "  ✓ serve   : 已重启,现为最新              ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))" ;;
+  0) echo "  ✓ serve   : 复用 9876,不旧于 bin/*.py    ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))" ;;
+  *) _srv_up || { echo "✗ serve   : 9876 不可达且无法判定,中止" >&2; exit 1; }
+     echo "  · serve   : 复用 9876(启动时刻取不到,未校验)" ;;
+esac
 echo "  ✓ cockpit : serve 每请求从磁盘读(no-store)  ($(_h "$WORKTREE_ROOT/bin/cockpit.html" | cut -c1-10))"
 echo "  → 本次启动:rust 已确保最新;serve 复用 9876 且不旧;cockpit 打开即最新"
 
