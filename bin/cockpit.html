@@ -2291,6 +2291,30 @@
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
   }
   window.addEventListener('load',()=>setTimeout(preWarmTerminals,600));
+  // 版本新鲜度(用户 2026-07-09:分不清桌面端到底跑没跑最新前端)。serve 把 cockpit.html 的
+  // 内容 hash 烤进下面 var MY 的占位符(serve 发页面时把那串占位符全替换成 hash);轮询
+  // /api/assets-version,若 serve 现在的 hash 和我【加载时】烤进的不同 → 有新前端没重载 →
+  // 弹「点此重载」胶囊,点它 = location.reload()。裸开文件(占位符没被替换)则不检查、不误报。
+  (function(){
+    var MY='__STRAY_VER__';
+    if(!MY||MY==='dev'||MY===('__STRAY'+'_VER__')) return;   // 未被 serve 替换 → 不检查
+    function pill(){ if(document.getElementById('stalePill'))return;
+      if(!document.getElementById('stalePopKf')){ var s=document.createElement('style'); s.id='stalePopKf';
+        s.textContent='@keyframes stalePop{from{opacity:0;transform:translate(-50%,9px)}to{opacity:1;transform:translate(-50%,0)}}'; document.head.appendChild(s); }
+      var p=document.createElement('div'); p.id='stalePill';
+      p.textContent='🔄 新版前端已就绪 · 点此重载';
+      p.title='serve 上的 cockpit 比你当前加载的新(改了前端还没重载)';
+      p.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99999;'
+        +'cursor:pointer;font-size:12.5px;font-weight:600;color:#0c0c0f;padding:8px 16px;border-radius:999px;'
+        +'background:linear-gradient(180deg,#7fe3c4,#4ec9a4);box-shadow:0 8px 26px rgba(0,0,0,.42);'
+        +'border:1px solid rgba(255,255,255,.35);user-select:none;animation:stalePop .3s ease both';
+      p.onclick=function(){ location.reload(); };
+      document.body.appendChild(p);
+    }
+    async function chk(){ try{ var r=await fetch(ORIGIN+'/api/assets-version',{cache:'no-store'});
+      var j=await r.json(); if(j&&j.ver&&j.ver!==MY) pill(); }catch(_){} }
+    setTimeout(chk,2000); setInterval(chk,5000);
+  })();
   // DD-021②: the resources (MR/ISSUE/CR/doc) this session produced, shown
   // beside its terminal so you jump to the page in one click — no hunting.
   function findRowForSid(sid){ return (DATA.allRows||DATA.rows||[]).find(r=>r.session===sid||(r.sessions||[]).includes(sid)); }

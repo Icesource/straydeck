@@ -63,6 +63,27 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
+
+
+_COCKPIT_VER_CACHE = [None, "dev"]   # [mtime, hash] — memoize so we don't re-hash every request
+
+
+def _cockpit_ver() -> str:
+    """A short content-hash of cockpit.html. Baked into the served page AND returned
+    by /api/assets-version, so the loaded page can tell when serve has a NEWER
+    cockpit than the one this webview loaded → show a 'reload' pill (用户 2026-07-09:
+    分不清桌面端到底跑没跑最新前端)。Memoized on mtime; changes on ANY edit
+    (committed or not) since it hashes the actual bytes."""
+    try:
+        mt = COCKPIT_FILE.stat().st_mtime
+        if _COCKPIT_VER_CACHE[0] == mt:
+            return _COCKPIT_VER_CACHE[1]
+        import hashlib
+        h = hashlib.md5(COCKPIT_FILE.read_bytes()).hexdigest()[:10]
+        _COCKPIT_VER_CACHE[0], _COCKPIT_VER_CACHE[1] = mt, h
+        return h
+    except Exception:
+        return "dev"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
@@ -2171,6 +2192,29 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _serve_cockpit(self):
+        """Serve cockpit.html with its content-version baked in (replaces the lone
+        __STRAY_VER__ token). The page polls /api/assets-version and, if serve now
+        has a different hash than the one it loaded, shows a 'reload' pill."""
+        self._maybe_regen_html(COCKPIT_FILE)
+        if not COCKPIT_FILE.is_file():
+            return self._reply(404, {"error": "not found", "path": str(COCKPIT_FILE)})
+        try:
+            html = COCKPIT_FILE.read_text().replace("__STRAY_VER__", _cockpit_ver())
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_assets_version(self):
+        return self._reply(200, {"ver": _cockpit_ver()})
+
     def _serve_file(self, path: Path, content_type: str | None = None):
         self._maybe_regen_html(path)
         if not path.exists() or not path.is_file():
@@ -2685,6 +2729,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     _GET_ROUTES = {
         "/favicon.ico": "_serve_favicon",
         "/ping": "_handle_ping",
+        "/api/assets-version": "_handle_assets_version",
         "/api/live": "_handle_live",
         "/api/events": "_handle_sse",
         "/api/transcript": "_handle_transcript",
@@ -2843,7 +2888,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._proxy_term()   # DD-040: reverse-proxy ttyd so the embedded
                                         # terminal works from another machine, too
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
-            return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
+            return self._serve_cockpit()  # cockpit is the default page (version-stamped)
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":
