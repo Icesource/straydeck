@@ -298,6 +298,20 @@ def _pid_alive(pid) -> bool:
         return False
 
 
+def _port_listening(port) -> bool:
+    """Is the ttyd actually accepting connections? `os.kill(pid, 0)` alone lies:
+    a ttyd can be a zombie, or its pid recycled, while nothing listens — the proxy
+    then serves ttyd's HTML shell (HTTP 200) whose WebSocket can never connect, so
+    the terminal sits at 「Reconnecting…」 forever.
+    (用户 2026-07-09:子卡卡在 reconnecting、且无法自救。)"""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.25):
+            return True
+    except Exception:
+        return False
+
+
 def _save_terminals() -> None:
     try:
         TERMINALS_JSON.write_text(json.dumps(_TERMINALS))
@@ -3110,7 +3124,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         out = []
         for sid, ent in list(_TERMINALS.items()):
             if (_pid_alive(ent.get("pid")) and ent.get("holder") == holder
-                    and ent.get("based") and _holder_session_alive(ent)):
+                    and ent.get("based") and _port_listening(ent.get("port"))
+                    and _holder_session_alive(ent)):
                 out.append({"sid": sid, "url": self._term_url(sid)})
         return self._reply(200, {"terminals": out})
 
@@ -3202,7 +3217,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         fresh = (time.time() - float(ex.get("spawned_at") or 0)) < _TERM_FRESH_SEC if ex else False
         if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
                 and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
-                and (fresh or _holder_session_alive(ex))):
+                and (fresh or (_port_listening(ex.get("port")) and _holder_session_alive(ex)))):
             return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.

@@ -2224,9 +2224,26 @@
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     const m=getTermModal();
-    // already have a live terminal for this sid → just reveal it (instant,
-    // same WS, scroll preserved, zero re-resume).
-    if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){ _revealTerm(m); setActiveTerm(sid); return; }
+    // already have an iframe for this sid → reveal it instantly (same WS, scroll
+    // preserved, zero re-resume). BUT that iframe may point at a ttyd that has since
+    // died — then it sits at 「Reconnecting…」 forever. 主卡还能靠 tab 上的 × 把 iframe
+    // 删掉再开来自救;子卡只活在左侧族面板里、没有 ×,于是永远回不来
+    // (用户 2026-07-09:「子卡不能重连不回去」)。所以:先秒显,再问服务端;它说 reused 就
+    // 原样留着(零代价),它说重开了(!reused)就把 iframe 换成新的 → 任何终端都能靠"再点一下"自愈。
+    if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){
+      _revealTerm(m); setActiveTerm(sid);
+      try{
+        const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
+        const j=await r.json().catch(()=>({}));
+        if(r.ok && j.url && !j.reused){                 // 服务端判定原来那个已死,重开了一个
+          const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+          if(old) old.remove();
+          addTerm(sid,j.url,false); setActiveTerm(sid);
+          toast(t('tt_reconnected','终端已重连'));
+        }
+      }catch(_){}
+      return;
+    }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
     _revealTerm(m); showTermLoading(t('tt_resuming','正在 resume 会话 · 启动终端…'),t('tt_resuming_sub','首次打开要等 claude resume + tmux,几秒'));
     try{
