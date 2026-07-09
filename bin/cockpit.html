@@ -1837,7 +1837,24 @@
   function focusCard(sid){ if(!sid)return; _pendingFocus=sid; applyFocus(); }
   // DD-044 桌面壳:popover 的「终端」按钮 → 壳设 location.hash='term=<sid>' → 这里直接
   // 开那张卡的终端(复用 cockpit 既有 openTerminal,和点卡片「终端 ▸」同一条路)。
-  function termFromHash(){const m=location.hash.match(/(?:term|surface)=([\w-]+)/); if(m&&typeof openTerminal==='function')openTerminal(null,m[1]);}
+  // 悬浮工作面(#surface=<sid>)要和大看板一样【整组】终端,而不是只冷开一张卡(用户 2026-07-09:
+  // 悬浮只有一个终端、还卡在冷 resume)。先从 /api/terminals 恢复整组【活】终端(reused=已 attach
+  // 到在跑 holder → 秒开、不冷 resume;召唤的若是 claude-stray 这种活会话也走这条不卡),再聚焦召唤卡;
+  // 召唤卡不在活组里才回退到冷开。
+  async function surfaceOpen(sid){
+    let list=[]; try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      list=(((await r.json().catch(()=>({})))||{}).terminals)||[]; }catch(_){}
+    const m=getTermModal();
+    for(const t of list){ const s=t&&t.sid; if(s&&t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(s)}"]`)) addTerm(s,t.url,true); }
+    const has = sid && m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    if(has||list.length) _revealTerm(m);
+    if(sid&&has){ setActiveTerm(sid); hideTermLoading(); }
+    else if(sid){ openTerminal(null,sid); }               // 召唤卡不在活组 → 冷开它
+    else if(list.length){ setActiveTerm(list[0].sid); hideTermLoading(); }
+  }
+  function termFromHash(){const m=location.hash.match(/(?:term|surface)=([\w-]+)/); if(!m)return;
+    if(document.body.classList.contains('surface-mode')){ surfaceOpen(m[1]); return; }
+    if(typeof openTerminal==='function')openTerminal(null,m[1]);}
   window.addEventListener('hashchange',()=>{const m=location.hash.match(/focus=([\w-]+)/); if(m)focusCard(m[1]); termFromHash();});
   (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
