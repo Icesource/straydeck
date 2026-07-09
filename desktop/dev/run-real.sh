@@ -1,21 +1,14 @@
 #!/usr/bin/env bash
 # Launch the desktop shell against your REAL data — for actual experience testing.
 #
-# Unlike run-dev.sh (throwaway isolated serve + fake claude), this spawns a serve that
-# serves the WORKTREE's cockpit.html (with the desktop surface mode) but reads your
-# REAL cache / projects / tmux, so you see your real cards and attach to your real
-# sessions. It runs on a RANDOM non-9876 port with STRAY_NO_BG=1, so:
-#   * the launchd-managed production serve on 9876 is NOT touched (no restart, no port
-#     clash), it keeps doing the AI pipeline;
-#   * this serve does NOT run the AI pipeline (NO_BG) — it's a read + terminal client.
+# Unlike run-dev.sh (throwaway isolated serve + fake claude), this attaches the desktop
+# shell to your REAL, ALREADY-RUNNING serve on 9876 — it does NOT spawn a serve of its
+# own. One serve ⇒ one terminal registry ⇒ one ttyd per session, so the 9876 browser
+# page, the desktop 大看板 and the 工作面 all share the exact same terminals.
 #
-# ⚠️ CAVEATS (real data):
-#   * Terminals attach to your REAL claude sessions (tmux socket "stray") — driving a
-#     session here writes its real history, same as the browser cockpit. Don't drive the
-#     same session in two places at once.
-#   * Two serves read the same real cache. This serve is read-mostly; to be safe during
-#     testing, avoid destructive ops (create / archive / rename) in the desktop app —
-#     do those in the 9876 cockpit. Viewing + terminals are fine.
+# ⚠️ CAVEAT: terminals attach to your REAL claude sessions (tmux socket "stray") —
+# driving one session in two places at once still forks its history. That's the
+# single-driver rule, unchanged.
 set -euo pipefail
 
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,10 +19,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOM
 command -v cargo >/dev/null 2>&1 || { echo "run-real: cargo not found (source ~/.cargo/env)" >&2; exit 1; }
 [ -d "$MAIN_CACHE" ] || { echo "run-real: real cache not found at $MAIN_CACHE" >&2; exit 1; }
 
-# random free high port — NOT 9876 (production stays untouched)
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
-
-# Teardown: kill only OUR descendant tree (this serve + tauri), never the launchd serve.
+# Teardown: kill only OUR descendant tree (tauri), never the launchd serve.
 DEV_CHILD=""
 descendants(){ for k in $(pgrep -P "$1" 2>/dev/null); do echo "$k"; descendants "$k"; done; }
 cleanup(){
@@ -40,19 +30,21 @@ cleanup(){
 }
 trap cleanup EXIT INT TERM
 
-echo "→ REAL-DATA serve on port $PORT  (cockpit = this worktree, cache = $MAIN_CACHE)"
-echo "  production 9876 / launchd serve untouched."
-
-# Serve the WORKTREE cockpit (surface mode) but read the REAL cache/projects/tmux.
-export STRAY_REPO_ROOT="$WORKTREE_ROOT"          # → worktree bin/cockpit.html (has surface mode)
-export STRAY_CACHE_DIR="$MAIN_CACHE"             # → real cards (override repo-relative default)
-export STRAY_PROJECTS_DIR="$HOME/.claude/projects"  # → real sessions
-export STRAY_TMUX_SOCKET="stray"                 # → real tmux (attach to running sessions)
-export STRAY_PORTS="$PORT"                       # → NOT 9876
-export STRAY_NO_BG=1                             # → no AI pipeline (launchd serve does that)
-export STRAY_SERVE_PY="$WORKTREE_ROOT/bin/serve.py"
-export STRAY_PYTHON="${STRAY_PYTHON:-python3}"
-# NO fake claude shim — real claude resumes your real sessions.
+# ── 复用 9876 那一个 serve,【绝不再起第二个】(用户 2026-07-09 根因) ────────────────
+# 曾经这里另起一个 serve(随机端口 + NO_BG),自以为"隔离"。其实完全没隔离:两个 serve
+# 共用同一个 cache,而终端注册表 cache/terminals.json 就在里面 —— 两个进程共读一份注册表、
+# 却各自 spawn 自己的 ttyd。于是 A 从注册表里读到 B 的 ttyd、判定"陈旧",kill(pid)+
+# pkill -f stray-<sid> 把 B 的杀掉再起自己的 → B 那个页面的 iframe 指向死 ttyd,永远转圈。
+# 现象就是「桌面端好了 9876 卡住 / 反过来」的 ping-pong,以及同一 sid 冒出 2~3 个 ttyd。
+# 桌面壳代码早已合进 main,没有任何理由再单独 serve 一份 cockpit。
+# → 一个 serve、一份注册表、每个 sid 一个 ttyd;9876 页面 / 大看板 / 工作面天生互为一体。
+PORT=9876
+curl -fsS -m 3 "http://127.0.0.1:$PORT/ping" >/dev/null 2>&1 || {
+  echo "✗ 9876 的 serve 没在跑。先 \`stray restart\`,再跑本脚本。" >&2; exit 1; }
+export STRAY_DESKTOP_MANAGE_SERVE=0   # → 壳不 spawn / 不 kill serve(⌘Q 只关壳)
+export STRAY_PORTS="$PORT"            # → 壳连已有的 9876
+echo "→ 桌面壳连【已有的 9876 serve】(不另起 serve,终端与浏览器页面完全共享)"
+echo "  cache = $MAIN_CACHE;⌘Q 只关壳,launchd 的 serve 不受影响。"
 
 # ── 启动前把三层做实并【打出来】——用户 2026-07-09:「我在命令行 run-real 启动客户端的
 # 时候,确保启动的都是最新的就行了」。serve/cockpit 本就天然最新(每次新进程 / 每请求从磁盘
@@ -71,9 +63,26 @@ _stale="$(find "$DESKTOP_DIR/src-tauri/src" "$DESKTOP_DIR/src-tauri/Cargo.toml" 
           "$DESKTOP_DIR/src-tauri/tauri.conf.json" -type f -newer "$BIN" 2>/dev/null | head -1)"
 [ -n "$_stale" ] && { echo "✗ rust    : 二进制仍旧于源码($_stale),中止" >&2; exit 1; }
 _h(){ md5 -q "$1" 2>/dev/null || md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
-echo "  ✓ serve   : 新进程,加载磁盘最新 serve.py    ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))"
+# serve 现在是【复用的 9876 进程】,它可能比磁盘上的 serve.py 旧 —— 必须真的查,不能嘴上说最新。
+_srv_pid="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"   # 精确取【监听 9876 那个】
+_srv_stale="$(python3 - "$_srv_pid" "$WORKTREE_ROOT/bin/serve.py" <<'PY' 2>/dev/null || echo "?"
+import subprocess, sys, os, datetime
+pid, path = sys.argv[1], sys.argv[2]
+out = subprocess.run(["ps","-p",pid,"-o","lstart="],capture_output=True,text=True).stdout.strip()
+try: started = datetime.datetime.strptime(" ".join(out.split()), "%a %b %d %H:%M:%S %Y").timestamp()
+except Exception: print("?"); sys.exit(0)
+print("1" if os.path.getmtime(path) > started else "0")
+PY
+)"
+if [ "$_srv_stale" = "1" ]; then
+  echo "✗ serve   : 9876 上跑的 serve 进程【早于】磁盘上的 serve.py —— 先 \`stray restart\` 再来" >&2; exit 1
+elif [ "$_srv_stale" = "0" ]; then
+  echo "  ✓ serve   : 复用 9876,进程不旧于 serve.py   ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))"
+else
+  echo "  · serve   : 复用 9876(进程启动时刻取不到,未校验)"
+fi
 echo "  ✓ cockpit : serve 每请求从磁盘读(no-store)  ($(_h "$WORKTREE_ROOT/bin/cockpit.html" | cut -c1-10))"
-echo "  → 本次启动的 rust / serve / cockpit 三层均为最新"
+echo "  → 本次启动:rust 已确保最新;serve 复用 9876 且不旧;cockpit 打开即最新"
 
 cd "$DESKTOP_DIR"
 npx tauri dev "$@" &
