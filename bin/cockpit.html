@@ -947,6 +947,10 @@
   // 父卡、单独冒出顶部 tab(用户 2026-06-30)。客户端记住每张卡见过的 parent,缺失就回填,
   // grouping/tab 归属从此稳定、不再闪。
   const _PARENT_MEM={};
+  // IME 组合进行中标志:任何 re-focus 都必须让路,否则把焦点从 xterm 输入区挪走会打断组合
+  // → 第一下丢掉、中文全角/Shift 标点(如「（」)要连按两次(用户 2026-07-09;ASCII 即时提交
+  // 无组合故不犯)。比单纯 activeElement===ta 更强:覆盖 80~1200ms 那几拍延迟 re-focus。
+  let _imeComposing=false;
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -1160,9 +1164,24 @@
               : unread ? t('chat_unread','闲聊 · 有新进展待看')
               : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
   }
+  const _preWarmed=new Set();  // sids we've kicked a warm resume for (this tab) — don't re-spawn
+  // 预热「等你」+「完成/待查看」两带的终端:后台悄悄 POST /api/terminal 起 holder(claude
+  // --resume),等你真点终端就走瞬时复用(用户 2026-07-09,快速切换=桌面壳命题核心)。错峰起、
+  // 封顶 8、按 sid 去重。⚠️ 单-driver:被预热的会话若也在你自己终端里活着,resume 会 fork——
+  // 这两带多为「等待你/已完成」态,风险低;仍只预热顶层卡、跳过 running/闲聊/new/sealed。
+  function preWarmAttention(){ try{
+    const want=[];
+    for(const r of (DATA.rows||[])){ if(r.band!=='needs_you'&&r.band!=='done_unread') continue;
+      if(r.sealed) continue;
+      const sid=r.session||(r.sessions||[])[0]||'';
+      if(sid && sid.indexOf('new-')!==0 && sid!==CHAT_SID) want.push(sid); }
+    want.filter(s=>!_preWarmed.has(s)).slice(0,8).forEach((sid,i)=> setTimeout(()=>{ _preWarmed.add(sid);
+      fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})})
+        .then(r=>{ if(!r.ok) _preWarmed.delete(sid); }).catch(()=>_preWarmed.delete(sid)); }, 300+i*1400));
+  }catch(_){} }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
-    const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
+    const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent(); preWarmAttention();
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
   let _connFail=0;
@@ -2208,7 +2227,13 @@
     // ttyd's page loads fast. First-resume keeps painting a few more seconds →
     // hold the spinner past load. Reconnect to an ALREADY-LIVE terminal (reused,
     // e.g. after a page refresh) paints immediately → near-zero hold(沉浸感).
-    f.addEventListener('load',()=>setTimeout(hideTermLoading,reused?200:1800));
+    f.addEventListener('load',()=>{ setTimeout(hideTermLoading,reused?200:1800);
+      // 监听 xterm 输入区的 IME 组合(/term 同源可达 contentDocument):组合期间置位,
+      // 让 focusTerm/wsFocusTerm 全部让路,不打断中文全角/Shift 标点的组合(用户 2026-07-09)。
+      try{ const d=f.contentDocument; if(d){
+        d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
+        d.addEventListener('compositionend',()=>{_imeComposing=false;},true); } }catch(_){}
+    });
     setTimeout(hideTermLoading,8000);
     stack.appendChild(f);
     _termsSave();
@@ -2513,13 +2538,20 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f) return; requestAnimationFrame(()=>{ try{ f.focus();
-    try{ f.contentWindow && f.contentWindow.focus && f.contentWindow.focus(); }catch(_){} }catch(_){} }); }
+  function focusTerm(f){ if(!f||_imeComposing) return; requestAnimationFrame(()=>{ if(_imeComposing) return; try{
+    const d=f.contentDocument;
+    if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
+    const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
+    if(ta && d.activeElement===ta) return;   // 已聚焦(可能正组合)→ 别动;去掉之前有害的 f.focus()
+    try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
+    if(ta) ta.focus();
+  }catch(_){} }); }
   // surface 专用:非激活面板需伸进 xterm 的 helper-textarea(并 xterm.focus())键盘才落到终端;
   // 多打几拍兜底(iframe 可能还在加载)。已聚焦输入区就跳过重复 focus —— 避免在 IME 组合中途
   // 把焦点挪走打断组合(否则中文全角标点如「（」第一下丢、要连按两次;ASCII 即时提交无组合不犯)。
   function wsFocusTerm(f){
     const foc=()=>{
+      if(_imeComposing) return;   // 组合中一律不 re-focus(覆盖下面几拍延迟触发)
       try{
         const d=f.contentDocument;
         if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
