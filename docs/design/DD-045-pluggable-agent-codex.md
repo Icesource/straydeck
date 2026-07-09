@@ -242,6 +242,70 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 
 ---
 
+## 2.5 — Spike 实测结果(2026-07-09,codex 0.143.0 原生二进制)
+
+在**隔离的 `CODEX_HOME`** 里挂探针 hook 真跑了一次 `codex exec --json`。模型调用因
+DeepRouter 中转 `503 No available channel` 失败,但**会话生命周期全部走完**,证据充分。
+
+### 🔑 最重要的发现:codex 的 hook payload 是 Claude 的**超集**,字段名逐个对上
+
+```jsonc
+// SessionStart(实测原文字段)
+{ "session_id": "019f45be-…", "transcript_path": "/…/rollout-….jsonl",
+  "cwd": "/…/probe-wd", "hook_event_name": "SessionStart",
+  "model": "gpt-5.2-codex", "permission_mode": "bypassPermissions", "source": "startup" }
+// UserPromptSubmit 另加: "turn_id", "prompt"
+```
+
+- `session_id` / `hook_event_name` / `cwd` —— **正是 `live-state.py:108/74/145` 读的三个字段,同名同义。**
+- `permission_mode` 的值都叫 `"bypassPermissions"` —— 与 Claude 措辞一致,**codex 明显有意兼容 CC 的 hook 契约**。
+- **`transcript_path` 直接给出 rollout 路径** —— 比 Claude 那边还好:`serve.py` 的
+  transcript-mtime override(`serve.py:534-568`)**不再需要 glob 扫目录**。
+
+**推论:④ live 层从「最大卡点」变成「最便宜的一层」。** 本 DD 初稿的判断彻底反转。
+
+### Spike 四问的答案
+
+| # | 问题 | 实测结论 |
+|---|---|---|
+| 1 | 有无 `--session-id`? | ❌ **没有**(顶层 + exec 均无)。命门确认 |
+| 2 | SessionStart 能否拿到 sid?窗口多久? | ✅ **能**。且 hook 在**任何模型调用之前**触发,`thread.started` 是 `--json` 流的第 1 条事件 → **回填窗口≈进程启动瞬间(毫秒级)**,§3 的幽灵卡风险远低于预估 |
+| 3 | 有无 `PermissionRequest`? | ✅ 有(`SessionEnd` 亦有);`codex features list` 显示 **`hooks` = stable, 默认 true** |
+| 4 | TUI busy 文案? | ⏳ 二进制含 `to interrupt` / `Working` / `Thinking`,但需真跑 TUI 确认 footer 渲染(本次模型不通,未能验) |
+
+### 逐 flag Gap 表(stray 实际用到的 → codex）
+
+| 层 | stray 依赖 | codex 对应 | 判定 |
+|---|---|---|---|
+| ① | `--resume <sid>` | `codex resume <id>` | ✅ |
+| ① | **`--session-id <sid>`(预铸)** | **无** | 🔴 **硬伤** → 延迟绑定(§3) |
+| ① | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | ✅ |
+| ① | **`--append-system-prompt`** | **无** | 🟡 走 `AGENTS.md` |
+| ① | `--fork-session` | `codex fork` | ✅ |
+| ① | (cwd 靠 tmux) | `-C/--cd` | ✅ 更好 |
+| ③ | `-p`(print 模式) | `codex exec` | ⚠️ **陷阱:codex 的 `-p` 是 `--profile`** |
+| ③ | `--output-format json` | `--json` / `-o` / `--output-schema` | ✅ 更强 |
+| ③ | `--no-session-persistence` | `--ephemeral` | ✅ |
+| ③ | `--model` | `-m` | ✅ |
+| ③ | **`--max-budget-usd`** | **无** | 🔴 **成本熔断没了**(DD-004 的 `_cost_alarm.py` 失去 flag 级护栏) |
+| ③ | **`--disallowedTools`** | **无 flag** | 🟡 用 `-s read-only` 近似,不等价 |
+| ② | `~/.claude/projects/*/<sid>.jsonl` | `sessions/YYYY/MM/DD/rollout-<ts>-<sid>.jsonl` | 🟡 但 **hook 给 `transcript_path`,不必扫目录** |
+| ② | `tool_use.input.file_path` → `edited_files` | `apply_patch` 的 patch 文本 | 🔴 **须解析 patch** |
+| ② | `TaskCreate` / `SendUserFile` | 无对应工具 | 🟡 卡片属性退化为空 |
+| ② | `isSidechain` / `isMeta` 排除 | 无(扁平日志) | ✅ 更简单 |
+| ④ | `session_id` / `hook_event_name` / `cwd` | **同名同义** | ✅ **零成本** |
+| ④ | `Notification(permission_prompt)` | `PermissionRequest` | ✅ |
+| ④ | — | **hook trust**(`--dangerously-bypass-hook-trust`) | 🟡 新前置 |
+
+### ⚠️ 实测到的 schema 演进(印证 Phase 2 风险)
+
+0.91.0 → 0.143.0 的 rollout **已经变了**:`session_meta` 新增 `session_id`(与 `id` 并存)、
+`thread_source`、`history_mode`、`context_window`;行类型新增 **`world_state`**。
+官方「transcript 格式不是稳定接口」不是空话 —— `CodexTranscript` 必须读
+`session_meta.cli_version` 做版本探测 + 防御性解析。
+
+---
+
 ## 3 — 身份:codex 会话 id 如何纳入
 
 stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id 是稳定原子(DD-016)。
@@ -368,16 +432,27 @@ Spike 的**唯一目的是锁死接口形状**,只需回答 4 个 yes/no(全部�
 |---|---|---|
 | 1 | 有无 `--session-id`(能否预铸 id)? | ✅ **已验:没有**。顶层与 `exec` 均无 → 延迟绑定方案(§3)是**必须**,不是备选。`--ephemeral`/`--json`/`--output-schema`/`-o`/`resume`/`fork` 全部确证存在 |
 | 3 | 有无 `PermissionRequest` 事件? | ✅ **已验:有**,且 `SessionEnd` 也有 → `needs_you` 不死,四带可完整映射。**codex 不会退化成「弱卡」** |
-| 2 | 交互式(tmux 内)`SessionStart` hook 能否拿到 `.session_id`?**回填窗口多久?** | ⏳ **待验** —— 决定 §3 幽灵卡风险的大小 |
-| 4 | `capture-pane` 抓 codex TUI「正在生成」的稳定文案是什么? | ⏳ **待验** —— 决定第 ⑤ 层怎么抽 |
+| 2 | `SessionStart` hook 能否拿到 `.session_id`?**回填窗口多久?** | ✅ **已验:能**,且 hook 早于任何模型调用 → 窗口≈毫秒级(详见 §2.5) |
+| 4 | `capture-pane` 抓 codex TUI「正在生成」的稳定文案是什么? | ⏳ **仍待验**(需真跑 TUI;只影响第 ⑤ 层工作量,**不影响接口形状**) |
 
 Q3 的肯定答复移除了本 DD 最大的**存亡性**风险:此前若无审批事件,codex 只能做「弱卡」
 (无 `needs_you` 分带),那就该重新评估整件事是否值得做——因为 stray 的差异化**就是注意力
 分诊**,一个不能分诊的 agent 接进来,卡是卡,但不是 stray 的卡。**现在这条路是通的。**
 
-剩下的 Q2 是**唯一还能改变 Phase 0 接口形状**的问题(sid 回填窗口),Q4 只影响 Phase 1/3
-的工作量。**建议:先验 Q2,再开 Phase 0。** Q1 已经证明接口必须写成
-`mint_session_id() -> str | None`。
+Q2 的肯定答复把 §3 的幽灵卡风险从「设计难点」降为「工程细节」。
+
+**结论更新(2026-07-09):Spike 的三个影响接口形状的问题(Q1/Q2/Q3)已全部有答案,
+接口形状已锁死 —— 可以直接开 Phase 0。** Q4 只影响 Phase 1/3 的工作量,可边做边验。
+Phase 0 接口的两条硬约束来自实测:
+
+- `mint_session_id() -> str | None` —— codex 返回 `None`(不可预铸),sid 由 SessionStart 回填;
+- `inject_identity(worktree, text)` —— claude 用 flag,codex 写 `AGENTS.md`,**不能假定有 flag**。
+
+**阶段顺序也随实测更新**:④ 因 payload 同名同义(§2.5)已成**最便宜**的一层,
+而 ② 因 patch 解析 + schema 演进成为**最贵**的一层。故推荐:
+**Phase 0 → Phase 1 → Phase 3(live)→ Phase 2(extract)**,与初稿一致但理由更硬。
+另需为 ③ 的 `--max-budget-usd` 缺失单独设计成本护栏(见 §2.5 Gap 表),
+否则 codex 接手 headless 打工时,DD-004 的熔断只剩事后告警、没有事前上限。
 
 **Phase 0 本身的价值独立成立**(它让 Happy 桥、未来任何 agent、以及 ⑤ 的文案耦合都收口),
 所以推荐顺序:**Spike(半天,只读) → Phase 0(纯重构) → Phase 1 → Phase 3 → Phase 2**。
