@@ -3041,25 +3041,32 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                      "hint": "AI 没给出建议,稍后再试"})
         return self._reply(200, {"suggestions": sugg})
 
-    def _close_terminal(self, sid: str) -> None:
-        """Kill the ttyd (and its holder) for a session WITHOUT writing an HTTP
-        response — reusable from teardown paths mid-request. (Calling the
-        replying handler from inside another handler used to emit a premature
-        200 before the real work finished — a double-response bug.)"""
+    def _close_terminal(self, sid: str, kill_holder: bool = False) -> None:
+        """Close the ttyd — i.e. the VIEW — for a session, without writing an HTTP
+        response (reusable from teardown paths mid-request).
+
+        The holder (the tmux session actually running claude) is left ALIVE by
+        default: killing a terminal tab must NOT change the card's state
+        (用户 2026-07-09:「关终端 tab 和一张卡片的状态不应该有任何关系」)。We used to
+        `tmux kill-session` here — that ended claude → SessionEnd hook → the card
+        silently fell to 闲置. Detaching is free: ttyd dying only drops the holder
+        CLIENT; claude keeps running, and the next /api/terminal re-attaches to it
+        via `new-session -A` (so reopening a closed tab is instant, not a cold resume).
+
+        kill_holder=True is for the one path that genuinely wants the session gone —
+        restarting it under a different launcher (happy)."""
         ent = _TERMINALS.pop(sid, None)
         if not ent:
             return
         try:
-            os.kill(int(ent["pid"]), signal.SIGTERM)  # ttyd
+            os.kill(int(ent["pid"]), signal.SIGTERM)  # ttyd (the view) — always
         except Exception:
             pass
         hn = ent.get("holder")
-        if hn:
-            # End the holder session too — otherwise claude keeps running
-            # detached (ttyd dying only detaches the holder client). Spawned
-            # cards name the holder after their TOKEN and are re-keyed to the
-            # sid on capture — the entry's "name" is authoritative; the
-            # sid-derived guess is only a fallback for legacy entries.
+        if kill_holder and hn:
+            # Spawned cards name the holder after their TOKEN and are re-keyed to the
+            # sid on capture — the entry's "name" is authoritative; the sid-derived
+            # guess is only a fallback for legacy entries.
             name = ent.get("name") or ("stray-" + sid[:8])
             if hn == "tmux":
                 run_cmd(["tmux", "-L", _TMUX_SOCKET, "kill-session", "-t", name])
@@ -3137,7 +3144,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 if len(started) >= cap:
                     skip["cap"] += 1; continue
                 if healthy and convert:
-                    self._close_terminal(sid); converted += 1   # restart it under happy
+                    # 这条路径【真的】要结束会话再用 happy 重起它 → kill_holder=True
+                    self._close_terminal(sid, kill_holder=True); converted += 1
                 try:
                     req = urllib.request.Request(
                         f"http://127.0.0.1:{_BOUND_PORT}/api/terminal",
