@@ -951,6 +951,28 @@
   // → 第一下丢掉、中文全角/Shift 标点(如「（」)要连按两次(用户 2026-07-09;ASCII 即时提交
   // 无组合故不犯)。比单纯 activeElement===ta 更强:覆盖 80~1200ms 那几拍延迟 re-focus。
   let _imeComposing=false;
+  // ── 【临时诊断,定位完即删】用户 2026-07-09:中文 IME 下 Shift+标点要按两次。只记录、不改行为。
+  // 记 keydown/composition*/input/focus/blur,以及 focusTerm/wsFocusTerm 何时【真的】调了 focus、
+  // 何时因守卫跳过 —— 看清到底哪一下被吞、被谁吞。批量 POST → cache/imelog.jsonl。
+  var _imeLog=[], _imeLogN=0, _imeLogTimer=0;
+  function imeLog(type, info){ if(_imeLogN>600) return; _imeLogN++;
+    _imeLog.push(Object.assign({t:Math.round(performance.now()), type:type, composing:_imeComposing}, info||{}));
+    if(!_imeLogTimer) _imeLogTimer=setTimeout(imeLogFlush, 700); }
+  function imeLogFlush(){ _imeLogTimer=0; if(!_imeLog.length) return;
+    var batch=_imeLog.splice(0,_imeLog.length);
+    try{ fetch(ORIGIN+'/api/imelog',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({events:batch})}); }catch(_){} }
+  function _imeAttachLog(d, sid){
+    ['keydown','keyup','compositionstart','compositionupdate','compositionend','input','focus','blur'].forEach(function(k){
+      try{ d.addEventListener(k, function(e){
+        var i={sid:(sid||'').slice(0,8)};
+        if(k==='keydown'||k==='keyup'){ i.key=e.key; i.code=e.code; i.shift=!!e.shiftKey; i.isComposing=!!e.isComposing; }
+        else if(k.indexOf('composition')===0){ i.data=e.data; }
+        else if(k==='input'){ i.data=e.data; i.inputType=e.inputType; i.isComposing=!!e.isComposing; }
+        else { i.tgt=((e.target&&e.target.className)||'').toString().slice(0,28); }
+        imeLog(k,i);
+      }, true); }catch(_){}
+    });
+  }
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -2257,7 +2279,8 @@
       // 让 focusTerm/wsFocusTerm 全部让路,不打断中文全角/Shift 标点的组合(用户 2026-07-09)。
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
-        d.addEventListener('compositionend',()=>{_imeComposing=false;},true); } }catch(_){}
+        d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
+        _imeAttachLog(d, sid); } }catch(_){}   // 临时诊断,定位完即删
     });
     setTimeout(hideTermLoading,8000);
     stack.appendChild(f);
@@ -2563,11 +2586,13 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f||_imeComposing) return; requestAnimationFrame(()=>{ if(_imeComposing) return; try{
+  function focusTerm(f){ if(!f) return; if(_imeComposing){ imeLog('focusTerm',{act:'skip-composing'}); return; }
+    requestAnimationFrame(()=>{ if(_imeComposing){ imeLog('focusTerm',{act:'skip-composing-raf'}); return; } try{
     const d=f.contentDocument;
-    if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
+    if(!d){ imeLog('focusTerm',{act:'focus-win-nodoc'}); try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
     const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
-    if(ta && d.activeElement===ta) return;   // 已聚焦(可能正组合)→ 别动;去掉之前有害的 f.focus()
+    if(ta && d.activeElement===ta){ imeLog('focusTerm',{act:'skip-already'}); return; }  // 已聚焦 → 别动
+    imeLog('focusTerm',{act:'DID-FOCUS'});
     try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
     if(ta) ta.focus();
   }catch(_){} }); }
@@ -2576,12 +2601,13 @@
   // 把焦点挪走打断组合(否则中文全角标点如「（」第一下丢、要连按两次;ASCII 即时提交无组合不犯)。
   function wsFocusTerm(f){
     const foc=()=>{
-      if(_imeComposing) return;   // 组合中一律不 re-focus(覆盖下面几拍延迟触发)
+      if(_imeComposing){ imeLog('wsFocusTerm',{act:'skip-composing'}); return; }   // 组合中一律不 re-focus
       try{
         const d=f.contentDocument;
-        if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
+        if(!d){ imeLog('wsFocusTerm',{act:'focus-win-nodoc'}); try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
         const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
-        if(ta && d.activeElement===ta) return;
+        if(ta && d.activeElement===ta){ imeLog('wsFocusTerm',{act:'skip-already'}); return; }
+        imeLog('wsFocusTerm',{act:'DID-FOCUS'});
         try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
         if(ta) ta.focus();
         const t=f.contentWindow&&f.contentWindow.term; if(t&&t.focus) t.focus();

@@ -2875,6 +2875,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
         "/api/unarchive": "_handle_unarchive",
+        "/api/imelog": "_handle_imelog",   # 临时诊断,定位完即删
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
         "/api/dim": "_handle_dim",
@@ -3749,6 +3750,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         pass
             self._remove_from_dashboard(iid)
             return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(500, {"error": str(e)})
+
+    def _handle_imelog(self, body: dict):
+        """【临时诊断,定位完即删】收终端 iframe 里的输入事件,落 cache/imelog.jsonl。
+        用户 2026-07-09:中文 IME 下 Shift+标点要按两次 —— 已猜错两次,这次要证据。"""
+        try:
+            evs = body.get("events") or []
+            with (CACHE_DIR / "imelog.jsonl").open("a") as f:
+                for e in evs:
+                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
+            return self._reply(200, {"ok": True, "n": len(evs)})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
