@@ -131,9 +131,9 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 
 ## 2 — codex 三未知:核实结论
 
-> 本机 `~/.codex/` 有 codex `0.91.0` 的真实遗留(29 个会话 + hooks 配置),
-> 但 npm 包的 `vendor/aarch64-apple-darwin/codex/codex` 原生二进制已被清空,
-> **跑不了 `codex --help`**。故:**数据格式=本机实证;CLI 语义=官方文档**。
+> **2026-07-09 更新**:已装 `@openai/codex@0.143.0`(公司内部 npm 源,无需翻墙)。
+> 此前 `0.91.0` 的 darwin 二进制被清空跑不了,现已可实测。
+> 下文标注:**[实测]**=在 0.143.0 上跑出来的;**[遗留]**=0.91.0 会话产物;**[文档]**=官方文档。
 
 ### 未知 1:会话存储与 resume —— ✅ 可行,但 **id 不可预铸**(命门)
 
@@ -196,8 +196,18 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 | `running` | UserPromptSubmit | `UserPromptSubmit` | ✅ 直接 |
 | `done_unread` | Stop | `Stop` | ✅ 直接 |
 | `idle` | SessionStart | `SessionStart`(source=startup/resume) | ✅ 直接 |
-| **`needs_you`** | Notification(permission_prompt/elicitation_dialog) | **`PermissionRequest`** | ⚠️ 语义近似,**待实测**(本机版本没有,需 ≥ 引入该事件的版本) |
-| `ended` | SessionEnd | **无对应** | ❌ 缺;需靠 holder 退出/进程消失推断 |
+| **`needs_you`** | Notification(permission_prompt/elicitation_dialog) | **`PermissionRequest`** | ✅ **[实测]** 事件存在;payload 形状待验 |
+| `ended` | SessionEnd | **`SessionEnd`** | ✅ **[实测]** 存在(本 DD 初稿误判为「无对应」,已更正) |
+
+**[实测 0.143.0]** 二进制符号表含全部事件名:`SessionStart` `UserPromptSubmit` `Stop`
+`SessionEnd` `PermissionRequest` `PreToolUse` `PostToolUse` `PreCompact` `SubagentStop`
+`Notification`。故 **stray 的五事件 → codex 全部有对应,四带可完整映射**。
+(注:符号存在 ≠ 语义等价,payload 字段仍需在真会话上验一次。)
+
+**⚠️ [实测] 新约束:hook trust。** 0.143.0 有 `--dangerously-bypass-hook-trust`
+——「Run enabled hooks without requiring persisted hook trust」。即 codex 对 hook 来源
+有**持久化信任**机制,stray 写进 `~/.codex/config.toml` 的 hook **首次需要被信任**才会跑。
+这是 `install.sh` 的新前置步骤,且与记忆中「trust 对话框挡未信任 repo 的 spawn」是同类坑。
 
 - 兜底通道 `notify = ["prog", ...]`(config.toml):**只有一个事件 `agent-turn-complete`**,
   payload 含 `type/turn-id/thread-id/cwd/input-messages/last-assistant-message`。
@@ -266,7 +276,7 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
 | **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等,有硬伤** | ① sid 不可预铸 → 延迟绑定 + 幽灵卡风险(§3)<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
 | **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ 官方声明 transcript 格式不稳定 → 需防御性解析 + 版本探测(`session_meta.cli_version` 可用) |
-| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① `needs_you` 依赖 `PermissionRequest`,**本机 0.91.0 无此事件,需版本下限**<br>② `ended` 无对应事件<br>③ #17532:hook 必须装全局<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
+| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [实测] 五事件全有(含 `PermissionRequest`/`SessionEnd`),但需**版本下限 ≥0.143**(0.91 无)<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
 **摄取层的好消息**(降低 Phase 2 估算):`extract.py` 不依赖父链;而 codex 的
 `event_msg.user_message` / `event_msg.agent_message` 是比 Claude 的 block 树**更干净**的
@@ -351,17 +361,23 @@ class Agent:                       # bin/_agent.py
 > (总有 SessionEnd)。而 codex **这三条全不成立**。那样抽出来的 `_agent.py` 会在
 > Phase 1 被推倒重抽 —— 「零风险的纯重构」于是变成两次重构。
 
-Spike 的**唯一目的是锁死接口形状**,只需回答 4 个 yes/no(全部只读、不碰 stray 代码):
+Spike 的**唯一目的是锁死接口形状**,只需回答 4 个 yes/no(全部只读、不碰 stray 代码)。
+**2026-07-09 已装 0.143.0,当场验掉 2 问:**
 
-1. 装回 codex 二进制,`codex exec --json` 的首事件是否真给 `thread_id`?
-2. 交互式启动(tmux 内)时,`SessionStart` hook 是否真能拿到 `.session_id`?**回填窗口多久?**
-3. 当前版本是否有 **`PermissionRequest`** 事件?其 payload 长什么样?(决定 `needs_you` 生死)
-4. `tmux capture-pane` 抓 codex TUI「正在生成」的稳定文案是什么?(决定第 ⑤ 层怎么抽)
+| # | 问题 | 结论 |
+|---|---|---|
+| 1 | 有无 `--session-id`(能否预铸 id)? | ✅ **已验:没有**。顶层与 `exec` 均无 → 延迟绑定方案(§3)是**必须**,不是备选。`--ephemeral`/`--json`/`--output-schema`/`-o`/`resume`/`fork` 全部确证存在 |
+| 3 | 有无 `PermissionRequest` 事件? | ✅ **已验:有**,且 `SessionEnd` 也有 → `needs_you` 不死,四带可完整映射。**codex 不会退化成「弱卡」** |
+| 2 | 交互式(tmux 内)`SessionStart` hook 能否拿到 `.session_id`?**回填窗口多久?** | ⏳ **待验** —— 决定 §3 幽灵卡风险的大小 |
+| 4 | `capture-pane` 抓 codex TUI「正在生成」的稳定文案是什么? | ⏳ **待验** —— 决定第 ⑤ 层怎么抽 |
 
-这 4 问全部有确定答案后,Phase 0 才能一次抽对。若 Spike 的 (2)(3) 结论是否定的
-—— 即 sid 无法可靠回填、或没有审批事件 —— 那么 **codex 只能做「弱卡」**(没有
-`needs_you` 分带的降级卡),此时应重新评估整件事是否值得做:因为 stray 的差异化
-**就是注意力分诊**,一个不能分诊的 agent 接进来,卡是卡,但不是 stray 的卡。
+Q3 的肯定答复移除了本 DD 最大的**存亡性**风险:此前若无审批事件,codex 只能做「弱卡」
+(无 `needs_you` 分带),那就该重新评估整件事是否值得做——因为 stray 的差异化**就是注意力
+分诊**,一个不能分诊的 agent 接进来,卡是卡,但不是 stray 的卡。**现在这条路是通的。**
+
+剩下的 Q2 是**唯一还能改变 Phase 0 接口形状**的问题(sid 回填窗口),Q4 只影响 Phase 1/3
+的工作量。**建议:先验 Q2,再开 Phase 0。** Q1 已经证明接口必须写成
+`mint_session_id() -> str | None`。
 
 **Phase 0 本身的价值独立成立**(它让 Happy 桥、未来任何 agent、以及 ⑤ 的文案耦合都收口),
 所以推荐顺序:**Spike(半天,只读) → Phase 0(纯重构) → Phase 1 → Phase 3 → Phase 2**。
