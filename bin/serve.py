@@ -1159,6 +1159,16 @@ def _ttyd_patched_index():
             except Exception: pass
 
 
+def _session_jsonl_exists(sid: str) -> bool:
+    """Does this session have an on-disk conversation yet? `claude --resume <sid>`
+    hard-fails with "No conversation found" (and the ttyd shows [exited]) when it
+    doesn't — e.g. a freshly pre-minted session whose first turn hasn't landed."""
+    try:
+        return any(PROJECTS_DIR.glob(f"*/{sid}.jsonl"))
+    except Exception:
+        return False
+
+
 def _resume_cwd_for(sid: str) -> str:
     """The cwd `claude --resume <sid>` MUST run from. claude resolves a session
     by the project dir derived from the *current* cwd, and a session's jsonl is
@@ -3244,6 +3254,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # session_locations — otherwise `claude --resume` fails "No conversation
         # found" when the user cd'd into a subdir during the session.
         cwd = _resume_cwd_for(sid)
+        # 护栏(用户 2026-07-09:新建卡片后终端 [exited] + "No conversation found"):
+        # 这条路径只会 `claude --resume <sid>`。若该会话【还没有 jsonl】(刚预铸的新会话尚未
+        # 落盘,或 'new-…' 占位 token),resume 必然报 "No conversation found" 并立刻退出 → ttyd
+        # 显示 [exited]。任何调用方(预热 / 前端自愈 / 工作面恢复)都可能撞上,故在此统一拦住:
+        # 不 spawn 一个注定退出的终端,直接告诉调用方「这条会话还没开始」。
+        if sid.startswith("new-") or not _session_jsonl_exists(sid):
+            return self._reply(409, {"error": "session not started",
+                                     "hint": "该会话还没有对话记录,无法 resume", "sid": sid})
         # DD-018: resume-only. This browser terminal is the SEED for the future
         # host model (server-owned sessions); it is intentionally NOT wired into
         # the converged local path (observe/inject/jump). We never `zellij
