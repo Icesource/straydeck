@@ -82,5 +82,11 @@ thank present-you for this section.
   `Implemented` and add a `commit: <sha>` line. Don't delete the doc.
 - **Rejected DDs stay.** They're the institutional memory of "why we
   didn't do X."
-- **Length is a smell.** A DD that's longer than the implementation is
-  usually overthinking. Aim ≤ 500 lines.
+- **No line limit.** Length is not the smell — *speculation* is. A DD packed
+  with measured evidence (real payloads, `file:line` citations, source enums)
+  earns every line; one that's long because it argues with itself in the
+  abstract doesn't. If a DD is longer than the implementation because it
+  *reasons* a lot, cut the reasoning. If it's longer because it *proves* a
+  lot, leave it.
+- **One DD, one decision.** Split when a doc starts carrying two independent
+  decisions — that's the real reason to break something up, not page count.
