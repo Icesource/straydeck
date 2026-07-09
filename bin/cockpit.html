@@ -699,7 +699,13 @@
   .tl-txt b{color:#d8d8de;font-weight:500}
   .tl-sub{display:block;color:#8a8a93;font-size:11px;margin-top:3px}
   @keyframes tlspin{to{transform:rotate(360deg)}}
-  .termframe{flex:1;border:0;width:100%;height:100%;background:#000}
+  /* 所有终端 iframe 绝对定位【重叠】,始终保有完整尺寸;非激活的只用 visibility 藏起来。
+     绝不能用 display:none —— 那会把 iframe 的布局尺寸塌成 0,xterm 于是把自己报成 2x1,
+     它连出去的 tmux 客户端就成了 2列×1行 的畸形客户端。同一个 session 被多个畸形客户端
+     attach + SIGWINCH 抖动,足以把 claude 的 TUI 输入处理搞死(用户 2026-07-09:选择框
+     里方向键/回车全不响应,tmux send-keys 直达也不响应)。visibility 保留布局,不塌尺寸。 */
+  .termframe{position:absolute;inset:0;border:0;width:100%;height:100%;background:#000}
+  .termframe.off{visibility:hidden}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   /* 归档周视图 */
   .aw-week{margin:14px 0;border:1px solid var(--hair-soft);border-radius:10px;padding:14px 16px;background:var(--bg-row)}
@@ -2584,7 +2590,9 @@
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];
-    frames.forEach(f=>{ f.style.display=(f.dataset.sid===sid)?'block':'none'; });
+    // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
+    // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
+    frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     // 交互优化: the header lists 一级卡片 (families) ONLY — one tab per top-level
     // card. Every open terminal maps to its family root; sub-cards (二级) live in
