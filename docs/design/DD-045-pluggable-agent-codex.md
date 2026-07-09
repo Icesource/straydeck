@@ -127,6 +127,36 @@ codex TUI 的 footer 文案不同,这个探测器必须 per-agent 化。**这是
 Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 needs_you 的下界,
 不是全集。任何「codex 有 PermissionRequest,所以 ④ 白送」的乐观估计都是错的。
 
+#### [实测 2026-07-09] 探测器有效,但触发门槛漏掉一整类卡(**与 codex 无关的现存 bug**)
+
+对 `tmux -L stray` 上 8 个真实 holder 跑 `capture-pane`,footer 恰好分三类:
+
+| footer 末行 | 含义 | 数量 |
+|---|---|---|
+| `esc to interrupt` | 正在生成 | 2 |
+| **`Enter to confirm · Esc to cancel`** | **正卡在确认框等用户** | **3** |
+| `⏵⏵ bypass permissions on (shift+tab to cycle)` | 空闲提示符 | 3 |
+
+文案匹配**仍然有效**。但那 3 个「等你确认」的会话,live 记录是:
+
+```
+26339cac  status=idle  event=SessionStart  age=52min
+52c74edc  status=idle  event=SessionStart  age=175min
+b0fe630b  status=idle  event=SessionStart  age=32min
+```
+
+而 `_holder_generating()` **只在 `status == "running"` 时被调用**(`serve.py:587`)。
+这些卡从 `SessionStart` 之后再没收到任何 hook(用户还没提交过 prompt,claude 直接
+弹了确认框),status 停在 `idle` → **探测器不跑 → 看板显示「闲置」,而它们已经等了
+半小时到三小时**。
+
+这是 `needs_you` 分带的一个**现存漏判类**:*启动期卡在对话框、且从未 running 过*的会话。
+与 codex 无关,但 Phase 3 抽 `busy_pane_marker()` 时应顺手把触发门槛从
+「仅 running」放宽到「running ∪ 长时间 idle 且有 holder」。
+
+`_inferred` 的线上分布(`/api/live`,426 条快照)也印证 hook 信号之弱:
+`running-stale: 265`(running 记录超时降级),`pane-waiting: 0`。
+
 ---
 
 ## 2 — codex 三未知:核实结论
@@ -212,7 +242,22 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 > **grep 二进制 ≠ 读枚举。** 源码到手后纠正:`SessionEnd` 与 `Notification` **都不存在**。
 
 于是 stray 五事件的真实映射是 **4 有 1 无**:`running`/`done_unread`/`idle`/`needs_you` 均有对应,
-只有 **`ended` 无事件可用** —— 需靠 holder 进程消失 / ttyd 断开来推断。
+只有 **`ended` 无事件可用**。
+
+#### [实测] `ended` 的缺失几乎无害 —— stray 早就不依赖 SessionEnd 了
+
+线上 `cache/live/`(4141 条记录)与 `cache/dashboard.json`(31 张卡)对照:
+
+| 事实 | 数值 |
+|---|---|
+| `ended` 在 `serve.py` 的**唯一**用途 | `if status == "ended" and age > 3600: continue`(`serve.py:566`)—— 一个**过期墓碑**,不是分带信号 |
+| 磁盘上 `status=running` 的记录 | 268 条,其中**只有 2 条属于卡**,266 条是进程早已消失的**僵尸** |
+| 这 266 个僵尸收到过 `SessionEnd` 吗 | **没有** —— 它们靠 `running-stale` 超时兜底降级为 `idle` |
+| 真正属于卡的 20 条 live 记录 | `ended: 6, idle: 6, done_unread: 5, running: 3` |
+
+**即 Claude 的 `SessionEnd` 本身就不可靠**(进程被 kill / headless 短命会话都不触发),
+stray 早已存在超时兜底路径。codex 缺 `SessionEnd`,只是让**所有**会话走这条既有兜底,
+而不是新增一条失败路径。**`ended` 从「唯一真缺」降级为「几乎无害」。**
 
 **额外收获**:`Stop` 的 payload 带 `last_assistant_message`(`hooks/src/schema.rs:561-574`),
 比 Claude 的 `Stop` 更富 —— `done_unread` 的卡可以直接显示 AI 最后说了什么,不必读转录。
@@ -363,12 +408,16 @@ codex 的 `--json` 流在 `turn.completed` 里给 `usage` token 统计,事后记
 **不过 Claude 那边同样存在这个盲区**(`Bash` 工具写的文件,`extract.py:196` 也抓不到),
 所以 codex 在这点上**不比 Claude 差**。
 
-### ⚠️ 实测到的 schema 演进(印证 Phase 2 风险)
+### ⚠️ 实测到的 schema 演进
 
 0.91.0 → 0.143.0 的 rollout **已经变了**:`session_meta` 新增 `session_id`(与 `id` 并存)、
 `thread_source`、`history_mode`、`context_window`;行类型新增 **`world_state`**。
-官方「transcript 格式不是稳定接口」不是空话 —— `CodexTranscript` 必须读
-`session_meta.cli_version` 做版本探测 + 防御性解析。
+官方「transcript 格式不是稳定接口」不是空话。
+
+> **决定(2026-07-09,用户):暂不做版本探测,先把 0.143 支持好。**
+> `CodexTranscript` 按 0.143 的 schema 直写,只做**基本的防御性解析**(未知
+> `type` 忽略、缺字段给默认值),不引入多版本分支。`session_meta.cli_version`
+> 仅记录、不分派。等真的遇到破坏性变更再谈兼容层 —— 提前做等于为想象中的版本付费。
 
 ---
 
@@ -412,8 +461,8 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 |---|---|---|---|
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
 | **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-046 移除) | ① ~~sid 不可预铸~~ → **DD-046 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
-| **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ 官方声明 transcript 格式不稳定 → 需防御性解析 + 版本探测(`session_meta.cli_version` 可用) |
-| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [源码] 四带有对应(含 `PermissionRequest`),但 **`ended` 无事件**;需版本下限 ≥0.143<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
+| **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ ~~版本探测~~ **不做**(用户决定:先支持 0.143,仅基本防御性解析) |
+| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [源码] 四带有对应(含 `PermissionRequest`);**`ended` 无事件但几乎无害**(§2.5 实测:Claude 的 SessionEnd 本就不可靠,已有超时兜底);需版本下限 ≥0.143<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
 **摄取层的好消息**(降低 Phase 2 估算):`extract.py` 不依赖父链;而 codex 的
 `event_msg.user_message` / `event_msg.agent_message` 是比 Claude 的 block 树**更干净**的
