@@ -131,9 +131,13 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 
 ## 2 — codex 三未知:核实结论
 
-> **2026-07-09 更新**:已装 `@openai/codex@0.143.0`(公司内部 npm 源,无需翻墙)。
-> 此前 `0.91.0` 的 darwin 二进制被清空跑不了,现已可实测。
-> 下文标注:**[实测]**=在 0.143.0 上跑出来的;**[遗留]**=0.91.0 会话产物;**[文档]**=官方文档。
+> **2026-07-09 更新**:已装 `codex 0.143.0`(原生二进制,`~/.local/bin/codex`),
+> 且 **源码已 clone 到 `~/Code/sandbox/codex`**(openai/codex,`--depth 1`)。
+> 下文标注:**[源码]**=读 `codex-rs/` 源码确认(最高置信度);**[实测]**=在 0.143.0 上跑出来的;
+> **[遗留]**=0.91.0 会话产物;**[文档]**=官方文档。
+>
+> ⚠️ **方法论教训**:`grep` 二进制字符串**不能**当作枚举证据——`SessionEnd` 就是这样被误判为
+> 「存在」的(实为无关字段 `flush_transcript_tail_on_session_end`)。**以源码枚举为准。**
 
 ### 未知 1:会话存储与 resume —— ✅ 可行,但 **id 不可预铸**(命门)
 
@@ -196,13 +200,22 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 | `running` | UserPromptSubmit | `UserPromptSubmit` | ✅ 直接 |
 | `done_unread` | Stop | `Stop` | ✅ 直接 |
 | `idle` | SessionStart | `SessionStart`(source=startup/resume) | ✅ 直接 |
-| **`needs_you`** | Notification(permission_prompt/elicitation_dialog) | **`PermissionRequest`** | ✅ **[实测]** 事件存在;payload 形状待验 |
-| `ended` | SessionEnd | **`SessionEnd`** | ✅ **[实测]** 存在(本 DD 初稿误判为「无对应」,已更正) |
+| **`needs_you`** | Notification(permission_prompt/elicitation_dialog) | **`PermissionRequest`** | ✅ **[源码]** 存在,payload 含 `tool_name`/`tool_input` |
+| `ended` | SessionEnd | **无对应** | ❌ **[源码]** codex 没有 `SessionEnd`,也没有 `Notification` |
 
-**[实测 0.143.0]** 二进制符号表含全部事件名:`SessionStart` `UserPromptSubmit` `Stop`
-`SessionEnd` `PermissionRequest` `PreToolUse` `PostToolUse` `PreCompact` `SubagentStop`
-`Notification`。故 **stray 的五事件 → codex 全部有对应,四带可完整映射**。
-(注:符号存在 ≠ 语义等价,payload 字段仍需在真会话上验一次。)
+**[源码权威] `HookEventName` 枚举**(`codex-rs/protocol/src/protocol.rs:1483-1493`)**恰好 10 个**:
+`PreToolUse` `PermissionRequest` `PostToolUse` `PreCompact` `PostCompact`
+`SessionStart` `UserPromptSubmit` `SubagentStart` `SubagentStop` `Stop`。
+
+> **⚠️ 更正记录**:本 DD 的 commit `cb6d155` 曾声称「实测 `SessionEnd` 存在」——那是**假阳性**:
+> 当时用 `grep` 扫二进制字符串,命中的其实是无关字段 `flush_transcript_tail_on_session_end`。
+> **grep 二进制 ≠ 读枚举。** 源码到手后纠正:`SessionEnd` 与 `Notification` **都不存在**。
+
+于是 stray 五事件的真实映射是 **4 有 1 无**:`running`/`done_unread`/`idle`/`needs_you` 均有对应,
+只有 **`ended` 无事件可用** —— 需靠 holder 进程消失 / ttyd 断开来推断。
+
+**额外收获**:`Stop` 的 payload 带 `last_assistant_message`(`hooks/src/schema.rs:561-574`),
+比 Claude 的 `Stop` 更富 —— `done_unread` 的卡可以直接显示 AI 最后说了什么,不必读转录。
 
 **⚠️ [实测] 新约束:hook trust。** 0.143.0 有 `--dangerously-bypass-hook-trust`
 ——「Run enabled hooks without requiring persisted hook trust」。即 codex 对 hook 来源
@@ -233,12 +246,13 @@ Phase 3 也仍然需要一个 codex 版的 pane 探测器** —— hook 只是 n
 - headless 会话默认落同一 `sessions/` 目录且可 resume(除非 `--ephemeral`)。
 
 **其它关键差异**:
-- ❌ **没有 `--append-system-prompt`**([#11117](https://github.com/openai/codex/issues/11117) OPEN)。
-  替代:**`AGENTS.md`**(`~/.codex/AGENTS.md` + 仓库根 + cwd 逐级合并,会话开始自动读取),
-  或 `experimental_instructions_file`(**整体替换** base instructions,非追加,有已知兼容
-  问题 [#4433](https://github.com/openai/codex/issues/4433))。
-- `--dangerously-skip-permissions` 的等价物 = `--sandbox danger-full-access` +
-  `approval_policy = "never"`(*组合待实测*)。
+- ⚠️ 没有 `--append-system-prompt` **这个 flag**,但**能力存在**:
+  `-c developer_instructions='…'`(详见 §2.5「注入系统提示」)。
+  [#11117](https://github.com/openai/codex/issues/11117) 要的是 flag,不是能力。
+  ~~`experimental_instructions_file`~~ **[源码] 不存在**(全仓无此 key;等价物是
+  `model_instructions_file`,且为**替换**语义)。
+- `--dangerously-skip-permissions` 的等价物 = **`--dangerously-bypass-approvals-and-sandbox`**
+  ([实测] 顶层与 `exec` 均有此 flag)。
 
 ---
 
@@ -280,22 +294,74 @@ DeepRouter 中转 `503 No available channel` 失败,但**会话生命周期全�
 | ① | `--resume <sid>` | `codex resume <id>` | ✅ |
 | ① | **`--session-id <sid>`(预铸)** | **无** | 🔴 **硬伤** → 延迟绑定(§3) |
 | ① | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | ✅ |
-| ① | **`--append-system-prompt`** | **无** | 🟡 走 `AGENTS.md` |
+| ① | **`--append-system-prompt`** | **`-c developer_instructions='…'`** | ✅ **[源码+实测]** 等价物存在(见下) |
 | ① | `--fork-session` | `codex fork` | ✅ |
 | ① | (cwd 靠 tmux) | `-C/--cd` | ✅ 更好 |
 | ③ | `-p`(print 模式) | `codex exec` | ⚠️ **陷阱:codex 的 `-p` 是 `--profile`** |
 | ③ | `--output-format json` | `--json` / `-o` / `--output-schema` | ✅ 更强 |
-| ③ | `--no-session-persistence` | `--ephemeral` | ✅ |
+| ③ | `--no-session-persistence` | `--ephemeral` | ✅ **(真护栏,必须保住)** |
 | ③ | `--model` | `-m` | ✅ |
-| ③ | **`--max-budget-usd`** | **无** | 🔴 **成本熔断没了**(DD-004 的 `_cost_alarm.py` 失去 flag 级护栏) |
+| ③ | ~~`--max-budget-usd`~~ | 无 | 🟢 **不阻塞**,见 §2.6 |
 | ③ | **`--disallowedTools`** | **无 flag** | 🟡 用 `-s read-only` 近似,不等价 |
 | ② | `~/.claude/projects/*/<sid>.jsonl` | `sessions/YYYY/MM/DD/rollout-<ts>-<sid>.jsonl` | 🟡 但 **hook 给 `transcript_path`,不必扫目录** |
-| ② | `tool_use.input.file_path` → `edited_files` | `apply_patch` 的 patch 文本 | 🔴 **须解析 patch** |
+| ② | `tool_use.input.file_path` → `edited_files` | `apply_patch` 的 patch 文本 | 🟢 **[源码]** 4 个前缀正则即可,见 §2.7 |
 | ② | `TaskCreate` / `SendUserFile` | 无对应工具 | 🟡 卡片属性退化为空 |
 | ② | `isSidechain` / `isMeta` 排除 | 无(扁平日志) | ✅ 更简单 |
 | ④ | `session_id` / `hook_event_name` / `cwd` | **同名同义** | ✅ **零成本** |
 | ④ | `Notification(permission_prompt)` | `PermissionRequest` | ✅ |
+| ④ | `SessionEnd` → `ended` | **无对应事件** | 🔴 **唯一真缺**,靠进程消失推断 |
 | ④ | — | **hook trust**(`--dangerously-bypass-hook-trust`) | 🟡 新前置 |
+
+### 注入系统提示:有等价物(源码 + 实测双证)
+
+codex 有**四条**指令通道(`codex-rs/core/src/config/mod.rs:3606-3619`):
+
+| 通道 | 最终角色 | 语义 | 怎么设 |
+|---|---|---|---|
+| `instructions` / `model_instructions_file` | system | **替换**内置 | `-c instructions=…` |
+| **`developer_instructions`** | **developer** | **追加(独立消息)** | **`-c developer_instructions='…'`** |
+| `AGENTS.md` | **user** | 追加/逐级合并 | 写文件 |
+| `collaboration_mode.settings.developer_instructions` | developer | 追加 | ❌ **不可用**(见下) |
+
+- **`-c developer_instructions='…'` 就是 `--append-system-prompt` 的等价物**。key 定义在
+  `codex-rs/config/src/config_toml.rs:223`,注入点 `core/src/session/mod.rs:3264-3269`。
+  **实测**:注入的 marker 出现在 rollout 的 `response_item / message / role=developer`。
+- 曾试的 `-c collaboration_mode.settings.developer_instructions=` **无效**,三重原因(源码):
+  `collaboration_mode` 不是合法 TOML key;启动时被硬编码 `developer_instructions: None`
+  (`session/mod.rs:628-635`);顶层 `developer_instructions` 走的是另一条独立通道。
+- **`AGENTS.md` 进的是 user 角色**(`core/src/context/user_instructions.rs:10`),
+  不是 system —— 用它注入子卡身份,语义弱于 developer 通道。**推荐用 `-c developer_instructions=`。**
+- 无 CLI flag([#11117](https://github.com/openai/codex/issues/11117) 要的是 flag,不是能力)。
+
+### 2.6 — 预算 flag 缺失:不阻塞(重新评估)
+
+`--max-budget-usd` 是 **per-call 上限**(`summarize.py:554` 注释原文:*"a per-call hard ceiling"*),
+分别为 0.50/0.50/0.30/0.20。而 stray 唯一发生过的成本事故(`extract.py:117-125`)是
+**1642 次 × $0.03 ≈ $51 的「次数跑飞」** —— 每次都远低于上限,**该 flag 一次都没触发过**。
+它防的是单次跑飞,防不住次数跑飞。`_cost_alarm.py` 本就是事后统计(halt *"reported but NOT auto-engaged"*)。
+
+**结论**:codex 无预算 flag 不构成阻塞。但换 agent 时**必须保住真正的两道网**:
+① 自递归 marker(`AUTOMATION_PROMPT_MARKERS`,纯 stray 侧,与 agent 无关);
+② `--ephemeral`(= `--no-session-persistence`)。**别把它们和预算一起砍掉。**
+codex 的 `--json` 流在 `turn.completed` 里给 `usage` token 统计,事后记账仍可做。
+
+### 2.7 — `apply_patch`:解析成本很低(此前高估)
+
+`apply_patch` 是 freeform 工具(lark 语法),arguments **就是 patch 原文**
+(`core/src/tools/handlers/apply_patch_spec.rs:9-27`)。文件路径的提取语法极简
+(`apply-patch/src/parser.rs:37-45`),只需匹配三个前缀 + 一个重命名前缀:
+
+```
+*** Add File: <path>        *** Update File: <path>
+*** Delete File: <path>     *** Move to: <newpath>     # 跟在 Update 后 = 重命名
+```
+
+**成本 = 4 行正则,不是「extract 层最贵的一块」**(初稿高估)。
+
+⚠️ 但要注意:`apply_patch` **不是唯一写文件通道** —— codex 也能用 shell(`sed`/`cat >`)写文件,
+且 `shell.rs:140-144` 会 `intercept_apply_patch` 识别 heredoc 形式的调用。
+**不过 Claude 那边同样存在这个盲区**(`Bash` 工具写的文件,`extract.py:196` 也抓不到),
+所以 codex 在这点上**不比 Claude 差**。
 
 ### ⚠️ 实测到的 schema 演进(印证 Phase 2 风险)
 
@@ -347,7 +413,7 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
 | **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-046 移除) | ① ~~sid 不可预铸~~ → **DD-046 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
 | **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ 官方声明 transcript 格式不稳定 → 需防御性解析 + 版本探测(`session_meta.cli_version` 可用) |
-| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [实测] 五事件全有(含 `PermissionRequest`/`SessionEnd`),但需**版本下限 ≥0.143**(0.91 无)<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
+| **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [源码] 四带有对应(含 `PermissionRequest`),但 **`ended` 无事件**;需版本下限 ≥0.143<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
 **摄取层的好消息**(降低 Phase 2 估算):`extract.py` 不依赖父链;而 codex 的
 `event_msg.user_message` / `event_msg.agent_message` 是比 Claude 的 block 树**更干净**的
@@ -438,7 +504,7 @@ Spike 的**唯一目的是锁死接口形状**,只需回答 4 个 yes/no(全部�
 | # | 问题 | 结论 |
 |---|---|---|
 | 1 | 有无 `--session-id`(能否预铸 id)? | ✅ **已验:没有**。顶层与 `exec` 均无 → 延迟绑定方案(§3)是**必须**,不是备选。`--ephemeral`/`--json`/`--output-schema`/`-o`/`resume`/`fork` 全部确证存在 |
-| 3 | 有无 `PermissionRequest` 事件? | ✅ **已验:有**,且 `SessionEnd` 也有 → `needs_you` 不死,四带可完整映射。**codex 不会退化成「弱卡」** |
+| 3 | 有无 `PermissionRequest` 事件? | ✅ **已验:有**(源码枚举确认)→ `needs_you` 不死,**codex 不会退化成「弱卡」**。但 `SessionEnd` **确认不存在**(`ended` 缺) |
 | 2 | `SessionStart` hook 能否拿到 `.session_id`?**回填窗口多久?** | ✅ **已验:能**,且 hook 早于任何模型调用 → 窗口≈毫秒级(详见 §2.5) |
 | 4 | `capture-pane` 抓 codex TUI「正在生成」的稳定文案是什么? | ⏳ **仍待验**(需真跑 TUI;只影响第 ⑤ 层工作量,**不影响接口形状**) |
 

@@ -48,7 +48,20 @@ DD-016 的结论是**基数**:一张卡对应一个会话(聚类作废)。本 DD
 > *Shape — keyed by the creation `token`, indexable by captured `sid`.*
 > *`register()` at creation (no sid yet). `capture_sid()` ~10s later when the child jsonl appears.*
 
-本 DD 做的事,是把这个已有机制**扶正为唯一真相**,并停止用 sid 命名卡。
+**而且卡片 schema 里早就有 `sessions` 数组。** 实测线上 `cache/dashboard.json`(2026-07-09,31 张卡):
+
+| 事实 | 数值 |
+|---|---|
+| 卡片字段含 `sessions` | ✅(与 `id` 并存) |
+| `sessions` 长度分布 | `{1: 26, 0: 5}` —— 全部 ≤1 |
+| `id == "card::" + sessions[0]` 的卡 | **26 / 26**(全部) |
+| `sessions` 长度 >1 的卡 | 0 |
+
+即:**`id` 与 `sessions[0]` 今天是纯冗余关系**。本 DD 做的事只有两件:
+1. 让 `id` 不再从 `sessions[0]` 派生(出生即铸,永不变);
+2. 把 `sessions` 的元素从裸 sid 字符串,升级为 `{agent, sid, from, started_at}`。
+
+数据结构不用新建,**只是把已有字段的语义扶正**。
 
 ---
 
