@@ -300,6 +300,55 @@ def _pid_alive(pid) -> bool:
         return False
 
 
+def _kill_pid_verified(pid, grace: float = 1.0) -> bool:
+    """SIGTERM, then VERIFY it actually died; escalate to SIGKILL. The old
+    fire-and-forget `os.kill(...)` left the ttyd alive while its registry entry was
+    already replaced → an orphan nobody could reach (the /term proxy only routes to
+    registry ports) but that still held a port AND a tmux client, so the same claude
+    TUI got repainted by several clients at once.
+    (用户 2026-07-09:load average 冲到 12,页面/终端全被拖死。)"""
+    try:
+        pid = int(pid)
+    except Exception:
+        return True
+    if not _pid_alive(pid):
+        return True
+    def _gone() -> bool:
+        # ttyd 是 serve 的子进程:被杀后会先变【僵尸】,而 os.kill(pid,0) 对僵尸仍然成功。
+        # 所以必须先收割(waitpid),否则永远判它"还活着",回收看起来总是失败、僵尸还会堆积。
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except Exception:
+            pass
+        if not _pid_alive(pid):
+            return True
+        try:                                  # 非本进程的子进程 → 靠状态位识别僵尸
+            st = subprocess.run(["ps", "-o", "state=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=1).stdout.strip()
+            return st.startswith("Z")
+        except Exception:
+            return False
+
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except Exception:
+        pass
+    deadline = time.time() + grace
+    while time.time() < deadline:
+        if _gone():
+            return True
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except Exception:
+        pass
+    for _ in range(20):
+        if _gone():
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def _port_listening(port) -> bool:
     """Is the ttyd actually accepting connections? `os.kill(pid, 0)` alone lies:
     a ttyd can be a zombie, or its pid recycled, while nothing listens — the proxy
@@ -333,6 +382,33 @@ def _load_terminals() -> None:
         _TERMINALS = {}
 
 
+_TMUX_SESS_CACHE = [0.0, frozenset()]   # (ts, names)
+_TMUX_SESS_TTL = 2.0
+
+
+def _tmux_sessions() -> frozenset:
+    """All live tmux session names, in ONE `list-sessions` (memoized ~2s).
+    Was one `has-session` fork PER registry entry — /api/terminals is called by
+    every view on every poll, so 8 entries meant 8 forks each time (~0.5s).
+    (用户 2026-07-09:页面/终端被拖死。)"""
+    now = time.time()
+    if now - _TMUX_SESS_CACHE[0] < _TMUX_SESS_TTL:
+        return _TMUX_SESS_CACHE[1]
+    names: frozenset = frozenset()
+    tmux = shutil.which("tmux")
+    if tmux:
+        try:
+            r = subprocess.run([tmux, "-L", _TMUX_SOCKET, "list-sessions",
+                                "-F", "#{session_name}"],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                names = frozenset(x.strip() for x in r.stdout.splitlines() if x.strip())
+        except Exception:
+            names = frozenset()
+    _TMUX_SESS_CACHE[0], _TMUX_SESS_CACHE[1] = now, names
+    return names
+
+
 def _holder_session_alive(ent: dict) -> bool:
     """Is the tmux/screen holder session INSIDE a ttyd still present? A ttyd whose
     holder died (claude exited / the whole tmux server crashed / OOM) keeps
@@ -343,14 +419,9 @@ def _holder_session_alive(ent: dict) -> bool:
     h = (ent or {}).get("holder")
     name = (ent or {}).get("name") or ""
     if h == "tmux":
-        tmux = shutil.which("tmux")
-        if not tmux or not name:
+        if not name:
             return False
-        try:
-            return subprocess.run([tmux, "-L", _TMUX_SOCKET, "has-session", "-t", name],
-                                  capture_output=True, timeout=5).returncode == 0
-        except Exception:
-            return False
+        return name in _tmux_sessions()
     if h == "screen":
         try:
             return subprocess.run(["screen", "-S", name, "-X", "select", "."],
@@ -388,7 +459,7 @@ def _reap_dead_terminals() -> int:
     for sid, (reason, ent) in reap.items():
         if reason == "dead_holder":          # ttyd still up → kill it so it respawns clean
             try:
-                os.kill(int(ent["pid"]), signal.SIGTERM)
+                _kill_pid_verified(ent["pid"])
             except Exception:
                 pass
     _TERMINALS = keep
@@ -3193,7 +3264,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if not ent:
             return
         try:
-            os.kill(int(ent["pid"]), signal.SIGTERM)  # ttyd (the view) — always
+            _kill_pid_verified(ent["pid"])           # ttyd (the view) — always, verified
         except Exception:
             pass
         hn = ent.get("holder")
@@ -3332,7 +3403,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(404, {"error": "no live terminal", "probe": "miss"})
         if ex:  # stale/mismatched — tear it down before respawning
             try:
-                os.kill(int(ex["pid"]), signal.SIGTERM)
+                _kill_pid_verified(ex["pid"])
             except Exception:
                 pass
             run_cmd(["pkill", "-f", "stray-" + sid[:8]])
@@ -3435,7 +3506,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                          "sid": sid, "reused": True})
             if ex:  # stale/mismatched — tear down before respawning
                 try:
-                    os.kill(int(ex["pid"]), signal.SIGTERM)
+                    _kill_pid_verified(ex["pid"])
                 except Exception:
                     pass
                 run_cmd(["pkill", "-f", "stray-" + sid[:8]])
@@ -4567,6 +4638,50 @@ def _check_updates_interactive() -> None:
 _BOUND_PORT = None  # set once serve binds — the auto-land watcher POSTs to self here
 
 
+def _reap_orphan_ttyds() -> int:
+    """兜底:扫描进程表,回收【注册表不认】的 ttyd。
+
+    设计上绝对安全 —— /term 反代【只按注册表里的 port 路由】,所以端口不在注册表里的 ttyd
+    在架构上就无人可访问。它却仍占着端口,并且它的 `tmux new-session -A` 子进程是一个活着的
+    tmux CLIENT:同一个 claude TUI 被多个 client 反复重绘,CPU 就是这么被吃干的。
+
+    只认我们自己的 ttyd(命令行里带 `-b /term/`),因此不会误杀 run-dev / testbox 那些隔离实例
+    里的别的 ttyd 吗? 会 —— 所以再加一条:仅当该 ttyd 的 sid【在我们注册表里】但 port 对不上
+    (即重复/换代残骸)才回收。sid 完全陌生的一律不动。
+
+    实测缘起(用户 2026-07-09):同一 sid 曾冒出 4 个 ttyd,21 个进程里 12 个是孤儿,
+    load average 15min 冲到 12.14。
+    """
+    try:
+        out = subprocess.run(["ps", "-eo", "pid=,command="],
+                             capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return 0
+    want = {sid: str(ent.get("port")) for sid, ent in _TERMINALS.items()}
+    killed = 0
+    for line in out.splitlines():
+        if "ttyd" not in line or "-b /term/" not in line:
+            continue
+        parts = line.split()
+        if not parts:
+            continue
+        pid = parts[0]
+        m_sid = re.search(r"-b /term/([0-9A-Za-z_-]+)", line)
+        m_port = re.search(r"-p (\d+)", line)
+        if not (m_sid and m_port):
+            continue
+        sid, port = m_sid.group(1), m_port.group(1)
+        if sid not in want:            # 陌生 sid(可能是隔离实例的) → 不碰
+            continue
+        if port == want[sid]:          # 正是注册在案的那个 → 留着
+            continue
+        if _kill_pid_verified(pid):    # 同一 sid 的重复/换代残骸 → 回收
+            killed += 1
+    if killed:
+        print(f"[serve] reaped {killed} orphan ttyd(s)", file=sys.stderr)
+    return killed
+
+
 def _terminal_reaper_loop(stop_event) -> None:
     """Periodically reap leaked/blank webterminals (see _reap_dead_terminals).
     A ttyd whose tmux holder died serves a black screen and leaks a port; a full
@@ -4574,6 +4689,7 @@ def _terminal_reaper_loop(stop_event) -> None:
     registry honest so the next open respawns cleanly instead of reusing junk."""
     while not stop_event.wait(90.0):
         try:
+            _reap_orphan_ttyds()          # 先清进程表里的重复残骸
             n = _reap_dead_terminals()
             if n:
                 print(f"[serve] terminal-reaper: reaped {n} dead/blank webterminal(s)",
