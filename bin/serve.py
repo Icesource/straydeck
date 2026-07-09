@@ -431,16 +431,31 @@ def _holder_session_alive(ent: dict) -> bool:
     return True   # no holder → ttyd-alive is the best signal we have
 
 
-def _classify_terminals(terminals: dict, pid_alive, holder_alive):
+def _classify_terminals(terminals: dict, pid_alive, holder_alive,
+                       now=None, fresh_sec: float = None):
     """Pure split of the terminal registry into (keep, reap). An entry is reaped
     when its ttyd is dead OR its ttyd is alive but the holder session is gone (a
-    blank terminal that only leaks a port). Returns (keep:dict, reap:dict[sid] =
-    (reason, ent)). Pure → unit-testable without real processes."""
+    blank terminal that only leaks a port).
+
+    NEWBORN GRACE (用户 2026-07-09:新建卡片后终端只剩 [exited]):**ttyd only runs its
+    command when a client connects.** So a just-spawned terminal has NO holder session
+    yet — `holder_alive` is necessarily False until the browser attaches. Without a
+    grace window the reaper (which /api/terminals triggers on EVERY poll, and three
+    surfaces poll it) kills the brand-new ttyd within milliseconds. Entries younger
+    than `fresh_sec` are therefore never reaped for a missing holder.
+
+    Pure → unit-testable without real processes."""
+    if now is None:
+        now = time.time()
+    if fresh_sec is None:
+        fresh_sec = _TERM_FRESH_SEC
     keep, reap = {}, {}
     for sid, ent in terminals.items():
         if not pid_alive(ent.get("pid")):
             reap[sid] = ("dead_ttyd", ent)
-        elif not holder_alive(ent):
+            continue
+        fresh = (now - float(ent.get("spawned_at") or 0)) < fresh_sec
+        if not holder_alive(ent) and not fresh:
             reap[sid] = ("dead_holder", ent)
         else:
             keep[sid] = ent
@@ -3629,6 +3644,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                             "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
                              "name": "stray-" + token[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         if _created is not None:
