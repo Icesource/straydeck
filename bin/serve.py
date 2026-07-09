@@ -63,92 +63,6 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
-
-
-_COCKPIT_VER_CACHE = [None, "dev"]   # [mtime, hash] — memoize so we don't re-hash every request
-
-
-_SERVE_START = time.time()   # this process's launch time (≈ the desktop app's, which spawns us)
-
-
-_PY_VER_CACHE = [None, "dev"]   # [mtimes-key, content-hash] — re-hash only when mtimes move
-
-
-def _py_src_ver() -> str:
-    """CONTENT fingerprint of every python module this serve loads (bin/*.py).
-
-    Staleness here means "code on disk ≠ code THIS PROCESS loaded" — it has nothing
-    to do with git tags / 发版. So an UNCOMMITTED, unreleased edit is detected the
-    moment you save. Hashing CONTENT (memoized on mtimes) rather than mtimes alone
-    means a `git checkout` that merely bumps mtimes does NOT false-positive."""
-    try:
-        files = sorted((REPO_ROOT / "bin").glob("*.py"))
-        key = tuple((p.name, p.stat().st_mtime_ns) for p in files)
-        if _PY_VER_CACHE[0] == key:
-            return _PY_VER_CACHE[1]
-        import hashlib
-        h = hashlib.md5()
-        for p in files:
-            try:
-                h.update(p.name.encode())
-                h.update(p.read_bytes())
-            except Exception:
-                pass
-        v = h.hexdigest()[:10]
-        _PY_VER_CACHE[0], _PY_VER_CACHE[1] = key, v
-        return v
-    except Exception:
-        return "dev"
-
-
-_PY_BOOT_VER = _py_src_ver()   # fingerprint of the backend code THIS process loaded
-
-
-def _rust_build_state() -> dict:
-    """Is the Tauri shell's binary current? Two distinct staleness questions:
-      · needs_rebuild  — a .rs/Cargo.toml/tauri.conf.json is NEWER than the binary
-                         → cargo hasn't recompiled your source yet.
-      · needs_relaunch — the binary is NEWER than this serve process (which the app
-                         spawns) → it WAS rebuilt, but the app you're using is still
-                         the old process.
-    (用户 2026-07-09:每次都怀疑自己在用旧版 rust,重启也没个重编提示。)"""
-    d = REPO_ROOT / "desktop" / "src-tauri"
-    if not d.is_dir():
-        return {"present": False}
-    bin_mt = 0.0
-    for b in (d / "target" / "debug" / "stray-desktop", d / "target" / "release" / "stray-desktop"):
-        try:
-            bin_mt = max(bin_mt, b.stat().st_mtime)
-        except Exception:
-            pass
-    newest = 0.0
-    srcs = list(d.glob("src/**/*.rs")) + [d / "Cargo.toml", d / "tauri.conf.json"]
-    for p in srcs:
-        try:
-            newest = max(newest, p.stat().st_mtime)
-        except Exception:
-            pass
-    return {"present": True, "binary_mtime": bin_mt, "newest_src_mtime": newest,
-            "needs_rebuild": bool(bin_mt and newest > bin_mt),
-            "needs_relaunch": bool(bin_mt and bin_mt > _SERVE_START)}
-
-
-def _cockpit_ver() -> str:
-    """A short content-hash of cockpit.html. Baked into the served page AND returned
-    by /api/assets-version, so the loaded page can tell when serve has a NEWER
-    cockpit than the one this webview loaded → show a 'reload' pill (用户 2026-07-09:
-    分不清桌面端到底跑没跑最新前端)。Memoized on mtime; changes on ANY edit
-    (committed or not) since it hashes the actual bytes."""
-    try:
-        mt = COCKPIT_FILE.stat().st_mtime
-        if _COCKPIT_VER_CACHE[0] == mt:
-            return _COCKPIT_VER_CACHE[1]
-        import hashlib
-        h = hashlib.md5(COCKPIT_FILE.read_bytes()).hexdigest()[:10]
-        _COCKPIT_VER_CACHE[0], _COCKPIT_VER_CACHE[1] = mt, h
-        return h
-    except Exception:
-        return "dev"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
@@ -2257,43 +2171,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def _serve_cockpit(self):
-        """Serve cockpit.html with its content-version baked in (replaces the lone
-        __STRAY_VER__ token). The page polls /api/assets-version and, if serve now
-        has a different hash than the one it loaded, shows a 'reload' pill."""
-        self._maybe_regen_html(COCKPIT_FILE)
-        if not COCKPIT_FILE.is_file():
-            return self._reply(404, {"error": "not found", "path": str(COCKPIT_FILE)})
-        try:
-            html = COCKPIT_FILE.read_text().replace("__STRAY_VER__", _cockpit_ver())
-        except Exception as e:
-            return self._reply(500, {"error": str(e)})
-        data = html.encode("utf-8")
-        self.send_response(200)
-        self._cors()
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _handle_assets_version(self):
-        return self._reply(200, {"ver": _cockpit_ver()})
-
-    def _handle_build_info(self):
-        """Whole-stack freshness, so the page can say exactly WHICH layer is stale
-        and what to do (用户 2026-07-09:难受的是整体——rust/serve/前端都可能是旧的)。
-          cockpit      : content hash on disk (page compares against its baked one)
-          serve.stale  : backend code on disk differs from what this process loaded
-          rust         : needs_rebuild / needs_relaunch (see _rust_build_state)"""
-        disk = _py_src_ver()
-        return self._reply(200, {
-            "cockpit": _cockpit_ver(),
-            "serve": {"boot": _PY_BOOT_VER, "disk": disk, "stale": disk != _PY_BOOT_VER,
-                      "started_at": _SERVE_START},
-            "rust": _rust_build_state(),
-        })
-
     def _serve_file(self, path: Path, content_type: str | None = None):
         self._maybe_regen_html(path)
         if not path.exists() or not path.is_file():
@@ -2808,8 +2685,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     _GET_ROUTES = {
         "/favicon.ico": "_serve_favicon",
         "/ping": "_handle_ping",
-        "/api/assets-version": "_handle_assets_version",
-        "/api/build-info": "_handle_build_info",
         "/api/live": "_handle_live",
         "/api/events": "_handle_sse",
         "/api/transcript": "_handle_transcript",
@@ -2968,7 +2843,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._proxy_term()   # DD-040: reverse-proxy ttyd so the embedded
                                         # terminal works from another machine, too
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
-            return self._serve_cockpit()  # cockpit is the default page (version-stamped)
+            return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":

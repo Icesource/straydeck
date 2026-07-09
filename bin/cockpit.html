@@ -2291,48 +2291,6 @@
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
   }
   window.addEventListener('load',()=>setTimeout(preWarmTerminals,600));
-  // 全栈新鲜度(用户 2026-07-09:「难受的是整体」—— rust / serve / 前端任一层旧了都得知道)。
-  // serve 的 /api/build-info 同时报三层:cockpit 内容 hash(和本页加载时烤进 var MY 的比)、
-  // serve 进程加载的后端代码 vs 磁盘上的、Rust 二进制 vs .rs 源码 / vs 本进程启动时刻。
-  // 哪层旧就显示哪层 + 该怎么修;前端那条可直接点重载。全新鲜 → 胶囊自动消失。
-  // rust 只在桌面壳里判(浏览器里没有 app,不噪);裸开文件(占位符没替换)则不检查、不误报。
-  (function(){
-    var MY='__STRAY_VER__';
-    var baked = !!MY && MY!=='dev' && MY!==('__STRAY'+'_VER__');
-    function render(items){
-      var el=document.getElementById('stalePill');
-      if(!items.length){ if(el) el.remove(); return; }
-      if(!document.getElementById('stalePopKf')){ var s=document.createElement('style'); s.id='stalePopKf';
-        s.textContent='@keyframes stalePop{from{opacity:0;transform:translate(-50%,9px)}to{opacity:1;transform:translate(-50%,0)}}'
-          +'#stalePill .sp-row{padding:7px 15px;border-radius:999px;font-size:12.5px;font-weight:600;user-select:none;'
-          +'box-shadow:0 8px 26px rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.3);white-space:nowrap}'
-          +'#stalePill .sp-reload{cursor:pointer;color:#0c0c0f;background:linear-gradient(180deg,#7fe3c4,#4ec9a4)}'
-          +'#stalePill .sp-warn{color:#1c1305;background:linear-gradient(180deg,#ffd27f,#f0b44e)}';
-        document.head.appendChild(s); }
-      if(!el){ el=document.createElement('div'); el.id='stalePill';
-        el.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99999;'
-          +'display:flex;flex-direction:column;gap:7px;align-items:center;animation:stalePop .3s ease both';
-        document.body.appendChild(el); }
-      el.innerHTML=items.map(function(it){ return '<div class="sp-row '+(it.reload?'sp-reload':'sp-warn')
-        +'" title="'+esc(it.tip||'')+'">'+esc(it.txt)+'</div>'; }).join('');
-      var rl=el.querySelector('.sp-reload'); if(rl) rl.onclick=function(){ location.reload(); };
-    }
-    async function chk(){ try{
-      var r=await fetch(ORIGIN+'/api/build-info',{cache:'no-store'}); var j=await r.json(); if(!j) return;
-      var items=[];
-      if(baked && j.cockpit && j.cockpit!==MY)
-        items.push({reload:1,txt:'🔄 前端有新版 · 点此重载',tip:'serve 上的 cockpit.html 比你这页加载的新'});
-      if(j.serve && j.serve.stale)
-        items.push({txt:'⚠ serve.py 已改,进程还是旧的 · 需重启 serve',tip:'后端代码变了但进程没换;桌面端重启 run-real.sh,浏览器端 stray restart'});
-      var ru=j.rust||{};
-      if(window.__TAURI__ && ru.present){          // Rust 只在桌面壳里才有意义
-        if(ru.needs_rebuild) items.push({txt:'⚠ Rust 源码比二进制新 · 需重编',tip:'改了 .rs/Cargo.toml/tauri.conf.json,cargo 还没重编 —— 重启 run-real.sh'});
-        else if(ru.needs_relaunch) items.push({txt:'⚠ Rust 已重编,但 app 还是旧进程 · 需重启 app',tip:'二进制比当前 app 进程新 —— 重启 run-real.sh'});
-      }
-      render(items);
-    }catch(_){} }
-    setTimeout(chk,2000); setInterval(chk,5000);
-  })();
   // DD-021②: the resources (MR/ISSUE/CR/doc) this session produced, shown
   // beside its terminal so you jump to the page in one click — no hunting.
   function findRowForSid(sid){ return (DATA.allRows||DATA.rows||[]).find(r=>r.session===sid||(r.sessions||[]).includes(sid)); }
