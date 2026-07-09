@@ -1186,9 +1186,30 @@
               : unread ? t('chat_unread','闲聊 · 有新进展待看')
               : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
   }
+  const _preWarmed=new Set();  // sids we've kicked a warm open for (this tab) — don't re-POST
+  // 预热(用户 2026-07-09:「终端秒开是很重要的收益,ROI 挺高」)。渲染完后台错峰 POST
+  // /api/terminal,把「等你 / 进行中 / 完成·待查看」的终端先热起来,点下去即 reused 秒开。
+  // 安全前提(都已立住):① 关 tab 不再杀会话(_close_terminal 默认留 holder);
+  // ② SessionStart 不再覆盖任何已有状态 → resume 不会静默重排分带;
+  // ③ serve 按 sid 串行(_term_lock)→ 预热与你的点击共用同一次 spawn,无缝接管不争抢。
+  // 范围:顶层卡 + 子卡都取 needs_you / running / done_unread;子卡另收 done。【闲置一律不碰】。
+  function preWarmAttention(){ try{
+    const byBand={needs_you:[],running:[],done_unread:[],done:[]};
+    const push=(r,k)=>{ if(!r||r.sealed) return; const sid=r.session||(r.sessions||[])[0]||'';
+      if(sid && sid.indexOf('new-')!==0 && sid!==CHAT_SID) byBand[k].push(sid); };
+    const take=(r,isSub)=>{ if(r.band==='needs_you') push(r,'needs_you');
+      else if(r.band==='running') push(r,'running');
+      else if(r.band==='done_unread') push(r,'done_unread');
+      else if(isSub && r.band==='done') push(r,'done'); };   // 子卡的「完成」也预热
+    for(const r of (DATA.rows||[])){ take(r,false); for(const c of (r.children||[])) take(c,true); }
+    const want=[...byBand.needs_you,...byBand.done_unread,...byBand.running,...byBand.done]; // 封顶时先保「等你」
+    want.filter(s=>!_preWarmed.has(s)).slice(0,12).forEach((sid,i)=> setTimeout(()=>{ _preWarmed.add(sid);
+      fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})})
+        .then(r=>{ if(!r.ok) _preWarmed.delete(sid); }).catch(()=>_preWarmed.delete(sid)); }, 300+i*1200));
+  }catch(_){} }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
-    const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
+    const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent(); preWarmAttention();
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
   let _connFail=0;

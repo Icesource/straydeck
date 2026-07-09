@@ -274,6 +274,19 @@ RUNNING_STALE_SECS = 300
 # claude sessions in them) survive. The map is persisted so a restarted serve
 # reconnects to the still-alive ttyds instead of forking a second resume.
 _TERMINALS: dict = {}
+
+# Per-sid lock around the terminal open path. 预热和你的点击可能同时请求同一个 sid ——
+# 没有它两边都会看到"没有活终端"→ 各自 spawn 一个 ttyd(实测同一 sid 冒出 2~3 个)。
+# 串行之后:第一个真正 spawn 并注册,后到的直接看到条目、走 reused → 无缝接管,不争抢。
+# (用户 2026-07-09:「要避免用户并发,点击了一个终端要无缝衔接,不要并发争抢」)
+_TERM_FRESH_SEC = 15.0   # spawn 后这么久内视为「新生」,不因 holder 未就绪而被判陈旧
+_TERM_LOCKS: dict = {}
+_TERM_LOCKS_GUARD = threading.Lock()
+
+
+def _term_lock(sid: str) -> threading.Lock:
+    with _TERM_LOCKS_GUARD:
+        return _TERM_LOCKS.setdefault(sid, threading.Lock())
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
 
 
@@ -3169,6 +3182,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         sid = (body.get("sid") or "").strip()
         if not sid:
             return self._reply(400, {"error": "sid required"})
+        # 同一 sid 串行 → 预热与点击不会各自 spawn(见 _term_lock)。后到的那个直接走 reused。
+        with _term_lock(sid):
+            return self._open_terminal(sid, body, ttyd)
+
+    def _open_terminal(self, sid: str, body: dict, ttyd: str):
+        """真正的开终端,已在 _term_lock(sid) 保护下:复用 → probe → 拆陈旧 → spawn。"""
         ex = _TERMINALS.get(sid)
         # Reuse a live ttyd (survives serve restart) — but ONLY if its holder
         # type still matches what we'd spawn now AND the holder session INSIDE it
@@ -3176,9 +3195,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # TUIs) is dropped; so is a ttyd whose tmux holder died (claude exited /
         # tmux server crashed) — reusing that returns a URL to a BLANK terminal,
         # the '终端打不开' bug. Both → fall through and respawn a clean one.
+        # 新生宽限期(用户 2026-07-09):刚 spawn 的终端,tmux holder 要几百毫秒才起来。
+        # 若此时后到的请求(预热 vs 你的点击)拿 _holder_session_alive 去判,会误判"陈旧"→
+        # 把刚起的那个拆掉重开 —— 表面上还是一个 ttyd,实则一杀一建,白等且抖动。
+        # 故:spawn 后 _TERM_FRESH_SEC 内,只要 ttyd 进程还活着就直接复用,不查 holder。
+        fresh = (time.time() - float(ex.get("spawned_at") or 0)) < _TERM_FRESH_SEC if ex else False
         if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
                 and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
-                and _holder_session_alive(ex)):
+                and (fresh or _holder_session_alive(ex))):
             return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.
@@ -3243,6 +3267,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                           "spawned_at": time.time(),
                            "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
@@ -3310,6 +3335,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                           "spawned_at": time.time(),
                            "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
