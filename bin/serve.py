@@ -306,7 +306,7 @@ def _port_listening(port) -> bool:
     (用户 2026-07-09:子卡卡在 reconnecting、且无法自救。)"""
     import socket
     try:
-        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.25):
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.05):
             return True
     except Exception:
         return False
@@ -1533,7 +1533,10 @@ def _resource_poll_loop() -> None:
 
 
 _CODELOC_CACHE: dict = {}     # sid -> (ts, code_location|None, merge_status|None)
-_CODELOC_TTL = 12.0           # DD-040: bound git cost per card to ~once/12s
+_CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三个界面轮询 /api/data,
+                              # 每 12s 就为 ~26 张卡 fork git,实测 /api/data 飙到 3~6s,
+                              # 页面看着就是「挂了」。分支/merge 状态最多滞后 2 分钟,值。
+                              # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
 
 
 def _attach_code_location(mindmap: dict) -> int:
