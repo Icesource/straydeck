@@ -22,6 +22,8 @@ for a local desktop helper, do NOT expose to the network.
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import mimetypes
 import os
@@ -1258,7 +1260,10 @@ def _jsonl_text_cached(sid: str) -> str:
             txt = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             txt = ""
-        _RES_JSONL_CACHE[str(f)] = (mt, txt)
+        # 别把巨型 jsonl 常驻内存(实测单会话 108MB,全部加起来 283MB)。URL 回填现在按
+        # artifacts 内容缓存、只在后台跑一次,所以不再需要靠这层挡重读。(用户 2026-07-09)
+        if len(txt) <= 25_000_000:
+            _RES_JSONL_CACHE[str(f)] = (mt, txt)
         return txt
     return ""
 
@@ -1274,6 +1279,70 @@ def _remote_for_cwd(cwd: str) -> str:
     remote = _worktree._git(cwd, "remote", "get-url", "origin") or ""
     _RES_REMOTE_CACHE[cwd] = (now, remote)
     return remote
+
+
+def _urlless_noise(a) -> bool:
+    """丢掉解析后仍无真 URL 的 codereview 噪声(mr/pr 有 ref 却拼不出链接 = 可疑小号,
+    点进去 404 又常与真 CR 重复)。**变更单 cr 是例外**:它本就不靠 URL(走
+    `a1 app cr get <id>`,id 是 8 位大号),实查会回填可点链接 —— 只清小号 cr iid,
+    真号 cr 保留(用户 2026-06-24)。"""
+    if not isinstance(a, dict):
+        return False
+    t = (a.get("type") or "").lower()
+    ref = str(a.get("ref_id") or "").strip()
+    if not ref or str(a.get("url") or "").startswith("http"):
+        return False
+    if t in ("mr", "pr"):
+        return True
+    if t == "cr":                       # 变更单:留真号(≥7 位),清小号 iid
+        return not (ref.isdigit() and len(ref) >= 7)
+    return False
+
+
+_RESURL_CACHE: dict = {}          # (sid, arts_key) -> (ts, processed_arts, n)
+_RESURL_INFLIGHT: set = set()
+_RESURL_GUARD = threading.Lock()
+_RESURL_POOL = None
+
+
+def _arts_key(arts) -> str:
+    try:
+        return hashlib.md5(json.dumps(arts, sort_keys=True, default=str).encode()).hexdigest()
+    except Exception:
+        return str(len(arts or []))
+
+
+def _resurl_refresh_async(sid: str, key, arts_copy) -> None:
+    """URL 回填要把会话整份 jsonl 读成文本(实测单次冷启共 283MB!)。绝不能放在请求路径上。
+    缓存键改用【artifacts 内容】而非 jsonl mtime —— 活跃会话每轮对话 mtime 都变,老键等于
+    每轮重读 108MB。资源不变就永不重算。(用户 2026-07-09:页面像挂了。)"""
+    global _RESURL_POOL
+    with _RESURL_GUARD:
+        if key in _RESURL_INFLIGHT:
+            return
+        _RESURL_INFLIGHT.add(key)
+        if _RESURL_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _RESURL_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="resurl")
+
+    def _work():
+        try:
+            cwd = _resume_cwd_for(sid)
+            cnt = _resources.resolve_urls(arts_copy, _jsonl_text_cached(sid),
+                                          _remote_for_cwd(cwd))
+            kept = [a for a in arts_copy if not _urlless_noise(a)]
+            _RESURL_CACHE[key] = (time.time(), kept, cnt)
+        except Exception:
+            pass
+        finally:
+            with _RESURL_GUARD:
+                _RESURL_INFLIGHT.discard(key)
+
+    try:
+        _RESURL_POOL.submit(_work)
+    except Exception:
+        with _RESURL_GUARD:
+            _RESURL_INFLIGHT.discard(key)
 
 
 def _attach_resource_urls(mindmap: dict) -> int:
@@ -1296,29 +1365,14 @@ def _attach_resource_urls(mindmap: dict) -> int:
                 [init["origin_session"]] if init.get("origin_session") else [])
             if not sids:
                 continue
-            cwd = _resume_cwd_for(sids[0])
-            n += _resources.resolve_urls(arts, _jsonl_text_cached(sids[0]),
-                                         _remote_for_cwd(cwd))
-            # 丢掉解析后仍无真 URL 的 codereview 噪声(mr/pr 有 ref 却拼不出链接 =
-            # 可疑小号,点进去 404 又常与真 CR 重复)。但**变更单 cr 是例外**:它本就
-            # 不靠 URL(走 `a1 app cr get <id>`,id 是 8 位大号),实查会回填可点链接 ——
-            # 只清掉小号 cr iid,真号 cr 保留(否则刚移除的 cr→codereview 重构会让真
-            # 变更单整条被误删,用户 2026-06-24)。render-time,不动 summary。
-            def _urlless_noise(a):
-                if not isinstance(a, dict):
-                    return False
-                t = (a.get("type") or "").lower()
-                ref = str(a.get("ref_id") or "").strip()
-                if not ref or str(a.get("url") or "").startswith("http"):
-                    return False
-                if t in ("mr", "pr"):
-                    return True
-                if t == "cr":                       # 变更单:留真号(≥7 位),清小号 iid
-                    return not (ref.isdigit() and len(ref) >= 7)
-                return False
-            kept = [a for a in arts if not _urlless_noise(a)]
-            if len(kept) != len(arts):
-                init["artifacts"] = kept
+            sid0 = sids[0]
+            key = (sid0, _arts_key(arts))
+            hit = _RESURL_CACHE.get(key)
+            if hit is None:
+                _resurl_refresh_async(sid0, key, copy.deepcopy(arts))
+                continue                       # 本轮先原样返回,下次就带上 URL 了
+            init["artifacts"] = hit[1]
+            n += hit[2]
     return n
 
 
