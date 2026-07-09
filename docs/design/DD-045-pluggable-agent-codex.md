@@ -308,6 +308,13 @@ DeepRouter 中转 `503 No available channel` 失败,但**会话生命周期全�
 
 ## 3 — 身份:codex 会话 id 如何纳入
 
+> **⚠️ 本节已被 [DD-046](DD-046-card-identity-session-decoupling.md) 取代(2026-07-09,用户设计主张)。**
+> 下文的「pending id + 回填改名」方案保留作记录,但**不采纳**——它保留了
+> placeholder→real 的改名交接(DD-027 的 bug 引擎)。
+> DD-046 的做法更彻底:**卡 id = `card::<uuid4>`,出生即定、永不改变**,agent 会话
+> 以有序 `sessions[]` 链绑定上去。于是「codex 不能预铸 sid」这条硬伤**从根上消失**——
+> 卡 id 本就与 agent 无关。**DD-046 是本 DD Phase 0 的前置。**
+
 stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id 是稳定原子(DD-016)。
 好消息:**消费端从不校验 sid 格式**,全程当不透明字符串(仅 glob 文件名 + dict key);
 唯一假定 uuid 的是**铸造端**(`str(uuid.uuid4())` → `--session-id`,`serve.py:3261/3346`、
@@ -338,7 +345,7 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 | 阶段 | 内容 | 可行性 | 主要风险 |
 |---|---|---|---|
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
-| **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等,有硬伤** | ① sid 不可预铸 → 延迟绑定 + 幽灵卡风险(§3)<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
+| **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-046 移除) | ① ~~sid 不可预铸~~ → **DD-046 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
 | **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ 官方声明 transcript 格式不稳定 → 需防御性解析 + 版本探测(`session_meta.cli_version` 可用) |
 | **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [实测] 五事件全有(含 `PermissionRequest`/`SessionEnd`),但需**版本下限 ≥0.143**(0.91 无)<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
@@ -442,11 +449,16 @@ Q3 的肯定答复移除了本 DD 最大的**存亡性**风险:此前若无审�
 Q2 的肯定答复把 §3 的幽灵卡风险从「设计难点」降为「工程细节」。
 
 **结论更新(2026-07-09):Spike 的三个影响接口形状的问题(Q1/Q2/Q3)已全部有答案,
-接口形状已锁死 —— 可以直接开 Phase 0。** Q4 只影响 Phase 1/3 的工作量,可边做边验。
+接口形状已锁死。** Q4 只影响 Phase 1/3 的工作量,可边做边验。
 Phase 0 接口的两条硬约束来自实测:
 
 - `mint_session_id() -> str | None` —— codex 返回 `None`(不可预铸),sid 由 SessionStart 回填;
 - `inject_identity(worktree, text)` —— claude 用 flag,codex 写 `AGENTS.md`,**不能假定有 flag**。
+
+**但 Phase 0 之前还有一步:[DD-046](DD-046-card-identity-session-decoupling.md)。**
+把卡 id 与会话 id 解耦(`card::<uuid4>` + 有序 `sessions[]` 链)之后,
+「codex 不能预铸 sid」这条硬伤从根上消失,`None` 分支才有落脚点。
+**推荐顺序:DD-046 → Phase 0 → Phase 1 → Phase 3(live)→ Phase 2(extract)。**
 
 **阶段顺序也随实测更新**:④ 因 payload 同名同义(§2.5)已成**最便宜**的一层,
 而 ② 因 patch 解析 + schema 演进成为**最贵**的一层。故推荐:
