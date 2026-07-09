@@ -3006,16 +3006,18 @@
   }
   // 外部资源/链接在桌面壳里点了不跳浏览器:Tauri webview 不把 <a target=_blank> 转交系统
   // 浏览器。捕获阶段拦截所有 http(s) 链接点击 → 交给壳用系统默认浏览器打开。**大看板窗和
-  // 工作面都是 Tauri webview,所以放在 surface 判定之外的顶层**(两处都要生效);浏览器
-  // (9876)里 window.__TAURI__ 不存在,不装监听,target=_blank 照常开新标签。
-  if(window.__TAURI__){
-    document.addEventListener('click', function(e){
-      var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
-      if(!/^https?:\/\//i.test(a.getAttribute('href')||'')) return;
-      e.preventDefault();
-      try{ window.__TAURI__.core.invoke('open_external',{url:a.href}); }catch(_){}
-    }, true);
-  }
+  // 工作面都是 Tauri webview,所以放在 surface 判定之外的顶层**(两处都要生效)。
+  // ⚠️ 不在装载时 gate window.__TAURI__:工作面是【远程 URL】窗,__TAURI__ 可能晚于本脚本
+  // 注入 → 那样监听器就永不注册、外部资源永远点不开(用户 2026-07-09;拖拽/关闭因在 handler
+  // 里【懒判】__TAURI__ 才没犯)。改为始终注册,点击时再懒判:浏览器(9876)无 __TAURI__ 就
+  // 放行 target=_blank 照常开新标签。
+  document.addEventListener('click', function(e){
+    if(!window.__TAURI__||!window.__TAURI__.core) return;   // 浏览器 → 不拦,走原生新标签
+    var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
+    if(!/^https?:\/\//i.test(a.getAttribute('href')||'')) return;
+    e.preventDefault();
+    try{ window.__TAURI__.core.invoke('open_external',{url:a.href}); }catch(_){}
+  }, true);
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
   // 走动的像素猫 + 轮播 AI tips。数据来自 /api/derived 的 tips 字段(serve.py

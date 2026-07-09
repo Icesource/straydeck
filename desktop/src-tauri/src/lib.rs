@@ -37,6 +37,9 @@ const ISLAND_H0: f64 = 54.0;
 const HK_WORK: &str = "Alt+Digit1"; // ⌥1 呼出/收起工作面
 const HK_ISLAND: &str = "Alt+Digit2"; // ⌥2 展开/收起灵动岛
 const HK_DASH: &str = "Alt+Digit3"; // ⌥3 跳到 cockpit 大看板
+// dev 重载:改 cockpit.html(serve 以 no-store 发)后不必重启 app —— 一键重载所有 webview
+// (工作面/大看板/灵动岛)拿最新前端。改 serve.py 仍需重启 serve;改 Rust 仍吃 tauri dev 重编。
+const HK_RELOAD: &str = "Ctrl+Alt+Shift+KeyR";
 
 pub fn run() {
     use tauri_plugin_global_shortcut::ShortcutState;
@@ -44,6 +47,8 @@ pub fn run() {
     let hk_island: tauri_plugin_global_shortcut::Shortcut =
         HK_ISLAND.parse().expect("valid HK_ISLAND");
     let hk_dash: tauri_plugin_global_shortcut::Shortcut = HK_DASH.parse().expect("valid HK_DASH");
+    let hk_reload: tauri_plugin_global_shortcut::Shortcut =
+        HK_RELOAD.parse().expect("valid HK_RELOAD");
 
     tauri::Builder::default()
         .plugin(
@@ -58,6 +63,11 @@ pub fn run() {
                         let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
                     } else if shortcut == &hk_dash {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
+                    } else if shortcut == &hk_reload {
+                        // 重载所有 webview → 拿最新 cockpit.html(no-store);零 app 重启。
+                        for (_, w) in app.webview_windows() {
+                            let _ = w.eval("location.reload()");
+                        }
                     }
                 })
                 .build(),
@@ -259,6 +269,7 @@ pub fn run() {
                 let _ = gs.register(HK_WORK);
                 let _ = gs.register(HK_ISLAND);
                 let _ = gs.register(HK_DASH);
+                let _ = gs.register(HK_RELOAD);
                 eprintln!("[shell] hotkeys: ⌥1 → 工作面, ⌥2 → 灵动岛, ⌥3 → 大看板");
             }
 
