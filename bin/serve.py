@@ -68,6 +68,71 @@ COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real 
 _COCKPIT_VER_CACHE = [None, "dev"]   # [mtime, hash] — memoize so we don't re-hash every request
 
 
+_SERVE_START = time.time()   # this process's launch time (≈ the desktop app's, which spawns us)
+
+
+_PY_VER_CACHE = [None, "dev"]   # [mtimes-key, content-hash] — re-hash only when mtimes move
+
+
+def _py_src_ver() -> str:
+    """CONTENT fingerprint of every python module this serve loads (bin/*.py).
+
+    Staleness here means "code on disk ≠ code THIS PROCESS loaded" — it has nothing
+    to do with git tags / 发版. So an UNCOMMITTED, unreleased edit is detected the
+    moment you save. Hashing CONTENT (memoized on mtimes) rather than mtimes alone
+    means a `git checkout` that merely bumps mtimes does NOT false-positive."""
+    try:
+        files = sorted((REPO_ROOT / "bin").glob("*.py"))
+        key = tuple((p.name, p.stat().st_mtime_ns) for p in files)
+        if _PY_VER_CACHE[0] == key:
+            return _PY_VER_CACHE[1]
+        import hashlib
+        h = hashlib.md5()
+        for p in files:
+            try:
+                h.update(p.name.encode())
+                h.update(p.read_bytes())
+            except Exception:
+                pass
+        v = h.hexdigest()[:10]
+        _PY_VER_CACHE[0], _PY_VER_CACHE[1] = key, v
+        return v
+    except Exception:
+        return "dev"
+
+
+_PY_BOOT_VER = _py_src_ver()   # fingerprint of the backend code THIS process loaded
+
+
+def _rust_build_state() -> dict:
+    """Is the Tauri shell's binary current? Two distinct staleness questions:
+      · needs_rebuild  — a .rs/Cargo.toml/tauri.conf.json is NEWER than the binary
+                         → cargo hasn't recompiled your source yet.
+      · needs_relaunch — the binary is NEWER than this serve process (which the app
+                         spawns) → it WAS rebuilt, but the app you're using is still
+                         the old process.
+    (用户 2026-07-09:每次都怀疑自己在用旧版 rust,重启也没个重编提示。)"""
+    d = REPO_ROOT / "desktop" / "src-tauri"
+    if not d.is_dir():
+        return {"present": False}
+    bin_mt = 0.0
+    for b in (d / "target" / "debug" / "stray-desktop", d / "target" / "release" / "stray-desktop"):
+        try:
+            bin_mt = max(bin_mt, b.stat().st_mtime)
+        except Exception:
+            pass
+    newest = 0.0
+    srcs = list(d.glob("src/**/*.rs")) + [d / "Cargo.toml", d / "tauri.conf.json"]
+    for p in srcs:
+        try:
+            newest = max(newest, p.stat().st_mtime)
+        except Exception:
+            pass
+    return {"present": True, "binary_mtime": bin_mt, "newest_src_mtime": newest,
+            "needs_rebuild": bool(bin_mt and newest > bin_mt),
+            "needs_relaunch": bool(bin_mt and bin_mt > _SERVE_START)}
+
+
 def _cockpit_ver() -> str:
     """A short content-hash of cockpit.html. Baked into the served page AND returned
     by /api/assets-version, so the loaded page can tell when serve has a NEWER
@@ -2215,6 +2280,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     def _handle_assets_version(self):
         return self._reply(200, {"ver": _cockpit_ver()})
 
+    def _handle_build_info(self):
+        """Whole-stack freshness, so the page can say exactly WHICH layer is stale
+        and what to do (用户 2026-07-09:难受的是整体——rust/serve/前端都可能是旧的)。
+          cockpit      : content hash on disk (page compares against its baked one)
+          serve.stale  : backend code on disk differs from what this process loaded
+          rust         : needs_rebuild / needs_relaunch (see _rust_build_state)"""
+        disk = _py_src_ver()
+        return self._reply(200, {
+            "cockpit": _cockpit_ver(),
+            "serve": {"boot": _PY_BOOT_VER, "disk": disk, "stale": disk != _PY_BOOT_VER,
+                      "started_at": _SERVE_START},
+            "rust": _rust_build_state(),
+        })
+
     def _serve_file(self, path: Path, content_type: str | None = None):
         self._maybe_regen_html(path)
         if not path.exists() or not path.is_file():
@@ -2730,6 +2809,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/favicon.ico": "_serve_favicon",
         "/ping": "_handle_ping",
         "/api/assets-version": "_handle_assets_version",
+        "/api/build-info": "_handle_build_info",
         "/api/live": "_handle_live",
         "/api/events": "_handle_sse",
         "/api/transcript": "_handle_transcript",

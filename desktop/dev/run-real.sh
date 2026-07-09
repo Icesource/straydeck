@@ -54,6 +54,27 @@ export STRAY_SERVE_PY="$WORKTREE_ROOT/bin/serve.py"
 export STRAY_PYTHON="${STRAY_PYTHON:-python3}"
 # NO fake claude shim — real claude resumes your real sessions.
 
+# ── 启动前把三层做实并【打出来】——用户 2026-07-09:「我在命令行 run-real 启动客户端的
+# 时候,确保启动的都是最新的就行了」。serve/cockpit 本就天然最新(每次新进程 / 每请求从磁盘
+# no-store 读),真正会骗人的只有 Rust —— 所以先显式 build 并告诉你它到底重编没重编,
+# 再用 mtime 兜一道底:二进制只要旧于任一源码就直接中止,绝不拿旧二进制骗你。
+BIN="$DESKTOP_DIR/src-tauri/target/debug/stray-desktop"
+echo "→ 预检:确保本次启动的 rust / serve / cockpit 都是最新"
+_bl="$(mktemp)"
+if ! ( cd "$DESKTOP_DIR/src-tauri" && cargo build --no-default-features 2>&1 | tee "$_bl" ); then
+  echo "✗ rust    : 编译失败,已中止(不会拿旧二进制骗你)" >&2; rm -f "$_bl"; exit 1
+fi
+if grep -q "Compiling stray-desktop" "$_bl"; then echo "  ✓ rust    : 已重编(源码有改动)"
+else echo "  ✓ rust    : 已是最新(无需重编)"; fi
+rm -f "$_bl"
+_stale="$(find "$DESKTOP_DIR/src-tauri/src" "$DESKTOP_DIR/src-tauri/Cargo.toml" \
+          "$DESKTOP_DIR/src-tauri/tauri.conf.json" -type f -newer "$BIN" 2>/dev/null | head -1)"
+[ -n "$_stale" ] && { echo "✗ rust    : 二进制仍旧于源码($_stale),中止" >&2; exit 1; }
+_h(){ md5 -q "$1" 2>/dev/null || md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+echo "  ✓ serve   : 新进程,加载磁盘最新 serve.py    ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))"
+echo "  ✓ cockpit : serve 每请求从磁盘读(no-store)  ($(_h "$WORKTREE_ROOT/bin/cockpit.html" | cut -c1-10))"
+echo "  → 本次启动的 rust / serve / cockpit 三层均为最新"
+
 cd "$DESKTOP_DIR"
 npx tauri dev "$@" &
 DEV_CHILD=$!
