@@ -52,17 +52,15 @@ except Exception:
     REPO_ROOT = Path(__file__).resolve().parent.parent
 LIVE_DIR = REPO_ROOT / "cache" / "live"
 
-NEEDS_YOU_NOTIFICATIONS = {"permission_prompt", "elicitation_dialog"}
+# DD-045 Phase 0: the hook-event → status mapping is owned by the Agent seam so a
+# second agent (codex) can own its own mapping. Hard dependency — _agent is a
+# sibling module in bin/, so if this import fails the deploy is broken and it
+# SHOULD surface. The hook chain stays safe regardless: live-hook.sh runs this
+# with `2>/dev/null || true`, so a bad load skips one live update, it never
+# breaks Claude. (No silent fallback to a copied status_for — one source of truth.)
+from _agent import ClaudeAgent
 
-# DD-045 Phase 0: the hook-event → status mapping lives in the Agent seam so a
-# second agent (codex) can own its own mapping. Import is best-effort — a hook
-# must NEVER fail, so if _agent is unavailable we fall back to the local
-# status_for() below, which is a byte-for-byte copy of ClaudeAgent.status_for.
-try:
-    from _agent import ClaudeAgent as _ClaudeAgent
-    _AGENT = _ClaudeAgent()
-except Exception:
-    _AGENT = None
+_AGENT = ClaudeAgent()
 
 
 def _now() -> str:
@@ -83,35 +81,8 @@ def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
 
 def status_for(payload: dict) -> tuple[str | None, str | None]:
     """Return (status, reason). status None => leave current state untouched.
-
-    Delegates to the Agent seam (DD-045). The local body below is the fallback
-    for when _agent can't be imported — it is kept identical to
-    ClaudeAgent.status_for so behavior is provably unchanged either way."""
-    if _AGENT is not None:
-        return _AGENT.status_for(payload)
-    event = payload.get("hook_event_name") or payload.get("source") or ""
-    if event == "UserPromptSubmit":
-        return "running", None
-    if event == "Stop":
-        # AI finished a turn but the human hasn't necessarily returned to it.
-        # "done_unread" = finished, awaiting your attention. Clears on the next
-        # UserPromptSubmit (you went back) or decays to idle after a while.
-        return "done_unread", None
-    if event == "SessionStart":
-        return "idle", None
-    if event == "SessionEnd":
-        return "ended", None
-    if event == "Notification":
-        nt = payload.get("notification_type") or ""
-        if nt in NEEDS_YOU_NOTIFICATIONS:
-            return "needs_you", "等待你授权 / 输入"
-        # idle_prompt fires right after EVERY Stop ("Claude is idle, waiting
-        # for you"). Mapping it to idle used to clobber the done_unread that
-        # Stop had just set, so a finished turn instantly looked "idle" and the
-        # card never showed 在跑/待查看. Leave the status untouched instead —
-        # done_unread persists until you re-engage (UserPromptSubmit) or decay.
-        return None, None  # idle_prompt / auth_success etc. — never downgrade
-    return None, None
+    The mapping itself lives in ClaudeAgent.status_for (the Agent seam)."""
+    return _AGENT.status_for(payload)
 
 
 def main() -> int:

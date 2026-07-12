@@ -615,8 +615,7 @@ def _holder_generating(sid: str):
             return None
         if not (cap or "").strip():
             return None
-        marker = _CLAUDE_AGENT.busy_pane_marker() if _CLAUDE_AGENT else "esc to interrupt"
-        raw = marker in cap
+        raw = _CLAUDE_AGENT.busy_pane_marker() in cap
         prev_since = cached[2] if cached else None
         notgen_since = None if raw else (prev_since or nowt)   # start/keep the not-gen clock
         _PANE_CACHE[holder] = (nowt, raw, notgen_since)
@@ -1081,9 +1080,7 @@ def _claude_launch() -> str:
     all claude flags pass straight through; NOTE: it's `happy <claude flags>`,
     NOT `happy claude <flags>` — `claude` is not a happy subcommand). Else bare
     `claude`."""
-    if _CLAUDE_AGENT is not None:
-        return _CLAUDE_AGENT.launcher(happy=_happy_enabled())
-    return "happy" if _happy_enabled() else "claude"
+    return _CLAUDE_AGENT.launcher(happy=_happy_enabled())
 
 
 def _terminal_holder() -> str | None:
@@ -1363,12 +1360,10 @@ MERGE_JOBS_JSON = CACHE_DIR / "merge-jobs.json"
 # colliding here). The mixin reads serve's globals through install().
 import _subcard_api
 import _chat  # the global '闲聊' resident session (never carded) — see _chat.py
-try:
-    import _agent  # DD-045 Phase 0: the Agent seam (CLI flags / footer / headless)
-    _CLAUDE_AGENT = _agent.ClaudeAgent()
-except Exception:
-    _agent = None
-    _CLAUDE_AGENT = None
+import _agent  # DD-045 Phase 0: the Agent seam (CLI flags / footer / headless).
+# Hard dependency, exactly like _subcard_api above — if the seam is broken the
+# server should fail to start, not silently keep running old hardcoded strings.
+_CLAUDE_AGENT = _agent.ClaudeAgent()
 
 
 class _LiveGlobals:
@@ -2194,14 +2189,8 @@ def _claude_suggest(prompt: str, timeout: int = 70) -> list[str]:
     """One headless claude call for next-message suggestions. --no-session-
     persistence so it leaves no jsonl (no re-ingestion / recursion); no tools."""
     model = os.environ.get("CLAUDE_WORKTREE_MODEL", "claude-haiku-4-5-20251001")
-    _tools = "Bash Edit Write Read Glob Grep"
-    if _CLAUDE_AGENT is not None:
-        head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
-            model=model, budget="0.30", disallowed_tools=_tools)
-    else:
-        head = ["claude", "--no-session-persistence", "-p", "--model", model,
-                "--output-format", "json", "--max-budget-usd", "0.30",
-                "--disallowedTools", _tools]
+    head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
+        model=model, budget="0.30", disallowed_tools="Bash Edit Write Read Glob Grep")
     argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout)] + head
     try:
         res = subprocess.run(argv, input=prompt, capture_output=True,
@@ -4337,14 +4326,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # one is waiting on this synchronously beyond a single click,
         # and the UI shows a "scanning…" spinner the whole time).
         timeout = 240
-        _tools = "Bash Edit Write Read Glob Grep"
-        if _CLAUDE_AGENT is not None:
-            head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
-                model=model, budget="0.20", disallowed_tools=_tools)
-        else:
-            head = ["claude", "--no-session-persistence", "-p", "--model", model,
-                    "--output-format", "json", "--max-budget-usd", "0.20",
-                    "--disallowedTools", _tools]
+        head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
+            model=model, budget="0.20", disallowed_tools="Bash Edit Write Read Glob Grep")
         argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout)] + head
         try:
             res = subprocess.run(argv, input=prompt, capture_output=True,

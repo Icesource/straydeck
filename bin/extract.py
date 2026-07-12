@@ -26,13 +26,12 @@ HOME = Path.home()
 PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
 
 # DD-045 Phase 0: session enumeration + the subagents-namespace skip belong to
-# the Agent seam so codex (date-sharded dirs) can own its own layout. Best-effort
-# import with a local fallback — extract must keep working standalone.
-try:
-    from _agent import ClaudeAgent as _ClaudeAgent
-    _TRANSCRIPT = _ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
-except Exception:
-    _TRANSCRIPT = None
+# the Agent seam so codex (date-sharded dirs) can own its own layout. Hard
+# dependency — _agent is a sibling in bin/; a failed import means a broken deploy
+# and should surface, not silently fall back to a duplicated glob.
+from _agent import ClaudeAgent
+
+_TRANSCRIPT = ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "cache"
@@ -305,14 +304,10 @@ def main() -> int:
     # Real Claude Code sessions live under cwd-encoded project dirs (the abs path
     # with '/'→'-', so they start with '-'). Claude Code's teammate / subagent
     # transcripts live in a special `subagents/` namespace (and aren't standalone
-    # human sessions) — exclude it so agent-teams mode never leaks junk cards into
-    # the cockpit. (We card only independent, human-drivable sessions.)
-    _SKIP_NS = {"subagents"}
-    if _TRANSCRIPT is not None:
-        files = _TRANSCRIPT.iter_sessions()
-    else:
-        files = sorted(f for f in PROJECTS_DIR.glob("*/*.jsonl")
-                       if f.parent.name not in _SKIP_NS)
+    # human sessions) — the Transcript seam excludes the `subagents/` namespace
+    # so agent-teams mode never leaks junk cards into the cockpit. (We card only
+    # independent, human-drivable sessions.)
+    files = _TRANSCRIPT.iter_sessions()
     total_applied = 0
     touched_files = 0
 
