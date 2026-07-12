@@ -42,6 +42,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 try:
     from _repo_root import repo_root
     REPO_ROOT = repo_root()
@@ -51,6 +53,16 @@ except Exception:
 LIVE_DIR = REPO_ROOT / "cache" / "live"
 
 NEEDS_YOU_NOTIFICATIONS = {"permission_prompt", "elicitation_dialog"}
+
+# DD-045 Phase 0: the hook-event → status mapping lives in the Agent seam so a
+# second agent (codex) can own its own mapping. Import is best-effort — a hook
+# must NEVER fail, so if _agent is unavailable we fall back to the local
+# status_for() below, which is a byte-for-byte copy of ClaudeAgent.status_for.
+try:
+    from _agent import ClaudeAgent as _ClaudeAgent
+    _AGENT = _ClaudeAgent()
+except Exception:
+    _AGENT = None
 
 
 def _now() -> str:
@@ -70,7 +82,13 @@ def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
 
 
 def status_for(payload: dict) -> tuple[str | None, str | None]:
-    """Return (status, reason). status None => leave current state untouched."""
+    """Return (status, reason). status None => leave current state untouched.
+
+    Delegates to the Agent seam (DD-045). The local body below is the fallback
+    for when _agent can't be imported — it is kept identical to
+    ClaudeAgent.status_for so behavior is provably unchanged either way."""
+    if _AGENT is not None:
+        return _AGENT.status_for(payload)
     event = payload.get("hook_event_name") or payload.get("source") or ""
     if event == "UserPromptSubmit":
         return "running", None
