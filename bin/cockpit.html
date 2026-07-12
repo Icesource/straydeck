@@ -704,7 +704,7 @@
      它连出去的 tmux 客户端就成了 2列×1行 的畸形客户端。同一个 session 被多个畸形客户端
      attach + SIGWINCH 抖动,足以把 claude 的 TUI 输入处理搞死(用户 2026-07-09:选择框
      里方向键/回车全不响应,tmux send-keys 直达也不响应)。visibility 保留布局,不塌尺寸。 */
-  .termframe{position:absolute;inset:0;border:0;width:100%;height:100%;background:#000}
+  .termframe{position:absolute;inset:0;border:0;width:100%;height:100%;background:#1a1b26}/* = serve.py _TTYD_BG(Tokyo Night),同色消掉终端与面板间的黑边 */
   .termframe.off{visibility:hidden}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   /* 归档周视图 */

@@ -285,6 +285,31 @@ _TERM_FRESH_SEC = 15.0   # spawn 后这么久内视为「新生」,不因 holder
 _TERM_LOCKS: dict = {}
 _TERM_LOCKS_GUARD = threading.Lock()
 
+# webterminal 外观(纯客户端渲染选项,喂给 ttyd 内嵌的 xterm.js,不碰 tmux/进程逻辑)。
+# 默认裸 xterm 又黑又刺眼;这里套 Tokyo Night 配色 + JetBrains Mono Nerd Font,
+# 让内嵌终端接近 ghostty/iTerm 的观感。改完刷新页面即生效(ttyd 每次现起、现读)。
+# theme 键名照 xterm.js ITheme;背景色须与 cockpit `.termframe` 的 background 同色,
+# 否则终端与面板间会有一道割裂的黑边(见 cockpit.html 同色注释)。
+_TTYD_BG = "#1a1b26"
+_TTYD_THEME = {
+    "background": _TTYD_BG, "foreground": "#c0caf5",
+    "cursor": "#c0caf5", "cursorAccent": _TTYD_BG, "selectionBackground": "#2e3c64",
+    "black": "#15161e", "red": "#f7768e", "green": "#9ece6a", "yellow": "#e0af68",
+    "blue": "#7aa2f7", "magenta": "#bb9af7", "cyan": "#7dcfff", "white": "#a9b1d6",
+    "brightBlack": "#414868", "brightRed": "#f7768e", "brightGreen": "#9ece6a",
+    "brightYellow": "#e0af68", "brightBlue": "#7aa2f7", "brightMagenta": "#bb9af7",
+    "brightCyan": "#7dcfff", "brightWhite": "#c0caf5",
+}
+# Mono 变体 = 图标严格单宽,不撑格;NL = 无连字(终端不想要连字)。逐级 fallback 到
+# 系统自带 Menlo,记不准精确 family 名也不至于难看。
+_TTYD_LOOK = [
+    "-t", "fontFamily=JetBrainsMono Nerd Font Mono, JetBrainsMonoNL Nerd Font Mono, "
+          "JetBrainsMono Nerd Font, JetBrains Mono, Menlo, monospace",
+    "-t", "fontSize=13",
+    "-t", "lineHeight=1.2",
+    "-t", "theme=" + json.dumps(_TTYD_THEME, separators=(",", ":")),
+]
+
 
 def _term_lock(sid: str) -> threading.Lock:
     with _TERM_LOCKS_GUARD:
@@ -3471,7 +3496,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=" + sid[:8],
                 "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true"]
+                "-t", "rightClickSelectsWord=true",
+                *_TTYD_LOOK]
         idx = _ttyd_patched_index()
         if idx:
             args += ["-I", idx]
@@ -3540,7 +3566,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true"]
+                "-t", "rightClickSelectsWord=true",
+                *_TTYD_LOOK]
         idx = _ttyd_patched_index()
         if idx:
             args += ["-I", idx]
