@@ -19,9 +19,21 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 HOME = Path.home()
 # STRAY_PROJECTS_DIR overrides the source dir (test isolation; matches serve.py).
 PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
+
+# DD-045 Phase 0: session enumeration + the subagents-namespace skip belong to
+# the Agent seam so codex (date-sharded dirs) can own its own layout. Best-effort
+# import with a local fallback — extract must keep working standalone.
+try:
+    from _agent import ClaudeAgent as _ClaudeAgent
+    _TRANSCRIPT = _ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
+except Exception:
+    _TRANSCRIPT = None
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "cache"
 SESSIONS_DIR = CACHE_DIR / "sessions"
@@ -296,8 +308,11 @@ def main() -> int:
     # human sessions) — exclude it so agent-teams mode never leaks junk cards into
     # the cockpit. (We card only independent, human-drivable sessions.)
     _SKIP_NS = {"subagents"}
-    files = sorted(f for f in PROJECTS_DIR.glob("*/*.jsonl")
-                   if f.parent.name not in _SKIP_NS)
+    if _TRANSCRIPT is not None:
+        files = _TRANSCRIPT.iter_sessions()
+    else:
+        files = sorted(f for f in PROJECTS_DIR.glob("*/*.jsonl")
+                       if f.parent.name not in _SKIP_NS)
     total_applied = 0
     touched_files = 0
 
