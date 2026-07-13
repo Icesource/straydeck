@@ -52,15 +52,23 @@ except Exception:
     REPO_ROOT = Path(__file__).resolve().parent.parent
 LIVE_DIR = REPO_ROOT / "cache" / "live"
 
-# DD-045 Phase 0: the hook-event → status mapping is owned by the Agent seam so a
-# second agent (codex) can own its own mapping. Hard dependency — _agent is a
+# DD-045: the hook-event → status mapping is owned by the Agent seam so each
+# agent (claude / codex) owns its own mapping. Hard dependency — _agent is a
 # sibling module in bin/, so if this import fails the deploy is broken and it
 # SHOULD surface. The hook chain stays safe regardless: live-hook.sh runs this
 # with `2>/dev/null || true`, so a bad load skips one live update, it never
-# breaks Claude. (No silent fallback to a copied status_for — one source of truth.)
-from _agent import ClaudeAgent
+# breaks the host. (No silent fallback to a copied status_for — one truth.)
+from _agent import ClaudeAgent, CodexAgent
 
 _AGENT = ClaudeAgent()
+
+
+def _agent_by_name(name: str):
+    """Pick the mapping agent by name (no which-gating — this is a pure event
+    map, the CLI need not be resolvable). codex hooks pass `--agent codex`;
+    claude hooks pass nothing and default to claude. codex/claude events don't
+    collide, so even a misrouted event maps sanely."""
+    return CodexAgent() if name == "codex" else ClaudeAgent()
 
 
 def _now() -> str:
@@ -79,13 +87,21 @@ def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
         return ""
 
 
-def status_for(payload: dict) -> tuple[str | None, str | None]:
+def status_for(payload: dict, agent=None) -> tuple[str | None, str | None]:
     """Return (status, reason). status None => leave current state untouched.
-    The mapping itself lives in ClaudeAgent.status_for (the Agent seam)."""
-    return _AGENT.status_for(payload)
+    The mapping itself lives in the Agent seam (ClaudeAgent/CodexAgent)."""
+    return (agent or _AGENT).status_for(payload)
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    agent_name = "claude"
+    if "--agent" in argv:
+        i = argv.index("--agent")
+        if i + 1 < len(argv):
+            agent_name = argv[i + 1]
+    agent = _agent_by_name(agent_name)
+
     payload_str = read_stdin_with_timeout()
     payload: dict = {}
     if payload_str:
@@ -100,7 +116,7 @@ def main() -> int:
     if not session_id:
         return 0
 
-    status, reason = status_for(payload)
+    status, reason = status_for(payload, agent)
     if status is None:
         # Event we don't act on (e.g. an auth_success notification) — leave
         # the existing record alone rather than clobbering it.
@@ -131,6 +147,7 @@ def main() -> int:
 
     record = {
         "session_id": session_id,
+        "agent": agent_name,
         "cwd": payload.get("cwd") or prev.get("cwd") or os.environ.get("PWD") or "",
         "status": status,
         "event": payload.get("hook_event_name") or payload.get("source") or "",

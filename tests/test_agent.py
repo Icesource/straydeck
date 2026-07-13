@@ -372,3 +372,65 @@ def test_new_card_stores_agent(tmp_path):
     d = _cards.all_cards(store)
     assert d[c1]["agent"] == "claude"
     assert d[c2]["agent"] == "codex"
+
+
+# =========================================================================== #
+# DD-045 Phase 1 S3 — codex hook install (append-not-clobber, idempotent)
+# =========================================================================== #
+
+from _agent import (  # noqa: E402
+    codex_hook_install_plan, merge_codex_hooks, CODEX_LIVE_HOOK_EVENTS,
+)
+
+
+def _fixture_codex_hooks():
+    return {"hooks": {
+        "SessionStart": [
+            {"hooks": [{"type": "command", "command": "~/.codex/hooks/audit-session.sh"}]},
+            {"hooks": [{"type": "command", "command": "/Users/bby/.superset/hooks/notify.sh"}]},
+        ],
+        "Stop": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/check-stop.sh"}]}],
+        "PreToolUse": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/guard-tool.sh"}]}],
+    }}
+
+
+def _cmds(merged, event):
+    return [h["command"] for g in merged["hooks"].get(event, []) for h in g["hooks"]]
+
+
+def test_hook_plan_covers_the_four_bands():
+    plan = codex_hook_install_plan("/repo")
+    assert set(plan) == set(CODEX_LIVE_HOOK_EVENTS)
+    assert all("bin/live-state.py" in c and "--agent codex" in c for c in plan.values())
+
+
+def test_merge_appends_without_clobbering_existing_hooks():
+    m = merge_codex_hooks(_fixture_codex_hooks(), codex_hook_install_plan("/repo"))
+    ss = _cmds(m, "SessionStart")
+    assert "~/.codex/hooks/audit-session.sh" in ss           # theirs preserved
+    assert "/Users/bby/.superset/hooks/notify.sh" in ss
+    assert any("bin/live-state.py" in c for c in ss)         # ours appended
+
+
+def test_merge_leaves_unsubscribed_events_untouched():
+    m = merge_codex_hooks(_fixture_codex_hooks(), codex_hook_install_plan("/repo"))
+    assert _cmds(m, "PreToolUse") == ["~/.codex/hooks/guard-tool.sh"]
+
+
+def test_merge_creates_permissionrequest_event():
+    m = merge_codex_hooks(_fixture_codex_hooks(), codex_hook_install_plan("/repo"))
+    assert any("bin/live-state.py" in c for c in _cmds(m, "PermissionRequest"))
+
+
+def test_merge_is_idempotent():
+    plan = codex_hook_install_plan("/repo")
+    once = merge_codex_hooks(_fixture_codex_hooks(), plan)
+    twice = merge_codex_hooks(once, plan)
+    strays = [c for c in _cmds(twice, "SessionStart") if "bin/live-state.py" in c]
+    assert len(strays) == 1                                   # never duplicated
+    assert len(twice["hooks"]["SessionStart"]) == 3          # 2 theirs + 1 ours
+
+
+def test_merge_from_empty_config():
+    m = merge_codex_hooks(None, codex_hook_install_plan("/repo"))
+    assert set(m["hooks"]) == set(CODEX_LIVE_HOOK_EVENTS)
