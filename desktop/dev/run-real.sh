@@ -19,7 +19,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOM
 command -v cargo >/dev/null 2>&1 || { echo "run-real: cargo not found (source ~/.cargo/env)" >&2; exit 1; }
 [ -d "$MAIN_CACHE" ] || { echo "run-real: real cache not found at $MAIN_CACHE" >&2; exit 1; }
 
-# Teardown: kill only OUR descendant tree (tauri), never the launchd serve.
+# Teardown: kill only OUR descendant tree (the desktop binary), never the launchd serve.
 DEV_CHILD=""
 descendants(){ for k in $(pgrep -P "$1" 2>/dev/null); do echo "$k"; descendants "$k"; done; }
 cleanup(){
@@ -93,6 +93,12 @@ echo "  ✓ cockpit : serve 每请求从磁盘读(no-store)  ($(_h "$WORKTREE_RO
 echo "  → 本次启动:rust 已确保最新;serve 复用 9876 且不旧;cockpit 打开即最新"
 
 cd "$DESKTOP_DIR"
-npx tauri dev "$@" &
+# 直接跑【预检已编好并校验过最新】的二进制,【不】用 `tauri dev`。
+# 原因(用户 2026-07-13):tauri dev 带文件 watcher,一改 src-tauri/*.rs / Cargo.toml /
+# capabilities 就自动【杀 app + 重编 + 重启】,反复打断你正在用的桌面端;开发桌面端本身就要
+# 改 Rust,于是每改一下你就被闪断一次。去掉 watch 后:改 Rust 【不再自动打断】;要让改动
+# 生效,重跑 run-real 即可 —— 上面的预检会 cargo build 到最新再跑,等价于「手动重启一次」。
+# island 资源在 cargo build 时已嵌进二进制(无 beforeDevCommand / devUrl),直接跑 = 生产同款。
+"$BIN" "$@" &
 DEV_CHILD=$!
 wait "$DEV_CHILD"
