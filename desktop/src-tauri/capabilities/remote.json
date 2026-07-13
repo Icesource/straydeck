@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote-cockpit",
+  "description": "看板(main)与工作面(worksurface)加载的是远程 URL(http://127.0.0.1:<port> 的 cockpit)。Tauri 2 默认【不】给远程源窗口任何命令调用权限,除非某个 capability 用 `remote.urls` 显式放行 —— 缺它时这些窗口 invoke('open_external' / 'peek_work_surface' …) 会异步 reject、被静默吞掉,外部资源『点了没反应』。这里为这两个远程窗补上 IPC + 拖拽权限。",
+  "remote": {
+    "urls": ["http://localhost:*", "http://127.0.0.1:*"]
+  },
+  "windows": ["main", "worksurface"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}
