@@ -1305,6 +1305,24 @@ def _agent_for_sid(sid: str) -> "object":
     return _agent.agent_for(name)
 
 
+def _codex_config_provider() -> str:
+    """model_provider from the CURRENT ~/.codex/config.toml (default openai).
+    A codex rollout records the provider it was CREATED with; if that provider
+    was later removed from config (e.g. the user switched off a custom router),
+    `codex resume` fails "Model provider X not found" and the terminal [exited].
+    Overriding resume with today's provider makes old sessions resumable."""
+    try:
+        import re
+        home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+        txt = open(os.path.join(home, "config.toml")).read()
+        m = re.search(r'^\s*model_provider\s*=\s*"([^"]+)"', txt, re.M)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return "openai"
+
+
 def _session_jsonl_exists(sid: str) -> bool:
     """Does this session have an on-disk conversation yet? Resume hard-fails
     ("No conversation found", ttyd shows [exited]) when it doesn't. Agent-aware:
@@ -3527,9 +3545,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # byte-identical claude strings, so the claude path is unchanged.
         _ag = _agent_for_sid(sid)
         _launcher = _ag.launcher(happy=_happy_enabled())
-        inner = _agent.launch_inner(_ag, cwd, sid=sid, resume=True, launcher=_launcher) \
-            if cwd else (_launcher + " " + " ".join(
-                shlex.quote(f) for f in _ag.resume_flags(sid)))
+        if _ag.name == "codex":
+            # Override the stale recorded provider with today's config default,
+            # else resume of a session made under a now-removed provider [exits].
+            _flags = ["-c", "model_provider=" + _codex_config_provider()] + \
+                list(_ag.resume_flags(sid))
+            inner = _launcher + " " + " ".join(shlex.quote(f) for f in _flags)
+            if cwd:
+                inner = "cd " + shlex.quote(cwd) + " && " + inner
+        else:
+            inner = _agent.launch_inner(_ag, cwd, sid=sid, resume=True, launcher=_launcher) \
+                if cwd else (_launcher + " " + " ".join(
+                    shlex.quote(f) for f in _ag.resume_flags(sid)))
         # Run inside a holder (abduco/tmux) if available, so a page refresh
         # re-attaches to the SAME claude instead of re-resuming. Graceful
         # fallback to direct resume when no holder is installed.
