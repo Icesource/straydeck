@@ -62,6 +62,32 @@ pub fn make_panel(win: &tauri::WebviewWindow) {
     }
 }
 
+/// Lock this window's NSAppearance to Dark (NSAppearanceNameDarkAqua) so any
+/// vibrancy material renders as DARK frosted glass regardless of the system's
+/// light/dark setting. Without this, materials like HudWindow FOLLOW the system
+/// appearance and, in Light mode, render as a pale opaque slab instead of the
+/// intended dark frosted glass (踩过:2026-07-13「一大片白色背景」). The named
+/// constant's string value IS the literal "NSAppearanceNameDarkAqua", so we can
+/// look it up by that string without linking the extern global. No-op off macOS.
+#[cfg(target_os = "macos")]
+pub fn force_dark(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let Ok(cname) = std::ffi::CString::new("NSAppearanceNameDarkAqua") else { return };
+        let name: *mut Object = msg_send![class!(NSString), stringWithUTF8String: cname.as_ptr()];
+        let appearance: *mut Object = msg_send![class!(NSAppearance), appearanceNamed: name];
+        if !appearance.is_null() {
+            let _: () = msg_send![ns, setAppearance: appearance];
+        }
+    }
+}
+
 /// Re-assert the float properties and order the panel to the front of the
 /// CURRENT Space on each show — Tauri's show/position path can reset collection
 /// behavior, and `orderFrontRegardless` brings it up without activating our app

@@ -15,6 +15,7 @@ pub mod tray;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -536,6 +537,16 @@ fn open_work_surface(
     .decorations(false)
     .transparent(true)
     .shadow(false)
+    // 毛玻璃背景:透明缝隙原本透出后面锐利的其他 app;挂一层 macOS behind-window 磨砂材质
+    // (NSVisualEffectView·HudWindow),缝隙变磨砂虚化 + 背景压暗 → 聚焦终端。⚠️ 材质跟随
+    // 系统外观,浅色下会渲染成浅色板(踩过);故 build 后 platform::force_dark 把窗口锁死深色,
+    // HudWindow 就稳定渲染成【深色毛玻璃】。(用户 2026-07-13)
+    .effects(
+        EffectsBuilder::new()
+            .effect(Effect::HudWindow)
+            .state(EffectState::Active)
+            .build(),
+    )
     .skip_taskbar(true)
     .inner_size(ww, wh)
     .position(px + (sw - ww) / 2.0, py + (sh - wh) / 2.0)
@@ -544,6 +555,7 @@ fn open_work_surface(
         return;
     };
     platform::make_float(&win); // 普通可激活窗 + floating 层(低于输入法层 → IME 弹得出)
+    platform::force_dark(&win); // 锁死深色外观 → HudWindow 磨砂稳定渲染成深色毛玻璃(非浅色板)
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
