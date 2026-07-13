@@ -214,6 +214,9 @@
   .name .t{font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text;cursor:text}
   .name .ws{font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);margin-top:1px;display:flex;align-items:center;gap:6px}
   .name .ws .lv{color:var(--hair);border:1px solid var(--hair);border-radius:3px;padding:0 4px;font-size:9.5px}
+  /* DD-045: agent chip — codex 醒目蓝(易一眼辨认),claude 低调灰 */
+  .name .ws .lv.ag-codex{color:#5b9bd5;border-color:color-mix(in srgb,#5b9bd5 50%,transparent);background:color-mix(in srgb,#5b9bd5 12%,transparent);font-weight:600}
+  .name .ws .lv.ag-claude{color:var(--ink-faint);border-color:var(--hair-soft)}
   body[data-view="project"] .name .ws{display:none}
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
@@ -1688,6 +1691,8 @@
     if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">${t('no_progress','(还没有进度总结)')}</div>`);
     return `<div class="subdetail">${parts.join('')}</div>`;}
   function rowEl(r){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
+    // DD-045: agent chip — codex 醒目蓝、claude(默认)低调灰,一眼区分驱动它的 CLI。
+    const ag=r.agent==='codex'?`<span class="lv ag-codex">codex</span>`:`<span class="lv ag-claude">cc</span>`;
     const seal=r.sealed?`<span class="lv sealed">${t('seal_sealed','沉淀')}</span>`:(r.archived?`<span class="lv arch">${t('seal_arch','📦 已归档')}</span>`:'');
     let roll='';
     if(r.children&&r.children.length){const c=subRollup(r.children);
@@ -1696,7 +1701,7 @@
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
     return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
-      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${lv}${seal}${roll}</div></div>`+
+      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${lv}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
