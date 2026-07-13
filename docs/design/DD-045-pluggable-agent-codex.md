@@ -1,6 +1,9 @@
 # DD-045: 可替换的底层 Agent —— 接入 codex-cli 的可行性与分期方案
 
-**Status**: Proposed
+**Status**: Phase 0 + Phase 1 + Phase 2 implemented (2026-07-13) on branch
+worktree-task-37521a — see "交付状态" below. Wiring that must be click-tested by
+the user (codex interactive launch, real ~/.codex hook install) is deliberately
+deferred and flagged, not done unattended.
 **Author**: Claude (sub-card, with user)
 **Date**: 2026-07-09
 **Predecessors**: DD-016(session_id 是稳定原子)、DD-030(创建即公民 / sid 预铸)、
@@ -9,6 +12,35 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
 > 本 DD **只做分析与设计**,不含任何实现。所有「本机实测」结论取自 `~/.codex/`
 > 遗留产物(codex `0.91.0`,29 个会话);所有「官方语义」结论取自 developers.openai.com
 > 与 openai/codex issues,均标注来源与置信度。
+
+---
+
+## 交付状态(2026-07-13,一晚自主实现)
+
+12 commits,303 tests green(基线 225 → +78)。生产代码 +~1600 行(含新模块 + 测试)。
+
+| 块 | 交付 | commit | 验证 |
+|---|---|---|---|
+| **Phase 0** | `bin/_agent.py` 接缝 + ClaudeAgent;live-state/extract/serve 接线 | 0aa6eef…6e376bc | 纯重构零行为变更;去静默兜底改硬依赖(用户要求) |
+| **DD-046** | `bin/_cards.py` 卡身份注册表(card id ⊥ sid);_assemble 反向索引 | 7cb8bb2…42826d1 | 向后兼容(空注册表 = 今天);删卡清 _cards |
+| **P1 S1** | CodexAgent 七方法 + which-gated 注册表 + 默认 agent 配置 | fa73737 | 源码+Spike 实证锁进测试 |
+| **P1 S2** | `launch_inner` 启动命令构造器 + 卡 agent 字段 | dcc8740 | claude 逐字节 drop-in;codex 命令形状正确 |
+| **P1 S3** | live-state `--agent` 分派 + codex hook 追加不覆盖安装计划 | 4ce42b7 | 幂等 merge;codex PermissionRequest→needs_you 端到端 |
+| **Phase 2** | `bin/_codex_extract.py` rollout 摄取(默认关) | 5b5b017 | 31 真实 rollout 全解析;apply_patch 抽 edited_files |
+
+### ⚠️ 明确遗留(需用户在场点验,未在夜跑里盲做)
+
+1. **codex 交互式启动**:serve 终端子系统按 sid 键控(holder=`stray-<sid[:8]>`、
+   `_TERMINALS[sid]`),而 codex 启动无 sid → 需把终端键控从 sid 改成 card_id。
+   这是对**日常 claude 终端**的深度改造,不能离线盲改。`launch_inner` 已就绪,drop-in 即可。
+2. **真实 `~/.codex` hook 安装**:`install.sh` 接线 + hook trust,需真跑 codex 确认。
+   `merge_codex_hooks` 逻辑+测试已就绪,未碰用户真实 `~/.codex`。
+3. **codex 摄取开关**:`STRAY_CODEX_INGEST` 默认关。打开会让 codex 历史涌进看板,
+   需用户看着开。
+4. **`busy_pane_marker="to interrupt"` UNVERIFIED**:Spike 时模型 503,TUI 没渲染。
+   需对真实 codex TUI 确认。
+5. **端到端模型验证**:DeepRouter 已按用户要求删除、转官方,但官方 auth 待
+   `codex login`。故"codex 卡显示真实 AI 内容"这一步等用户登录后验。
 
 ---
 

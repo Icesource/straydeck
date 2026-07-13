@@ -1,6 +1,9 @@
 # DD-046: 卡身份与 agent 会话解耦(card id ⊥ session id)
 
-**Status**: Proposed
+**Status**: Implemented (2026-07-13) — S1-S3 shipped on branch worktree-task-37521a
+(commits 7cb8bb2 / e8d4cf7 / 42826d1). `sessions[]` shape kept as bare-sid list
+(all consumers read it that way); the rich `{agent,from}` segments live in the
+`_cards` registry instead. `_created` claude path left untouched (avoids id drift).
 **Author**: Claude (sub-card) + 用户(设计主张来自用户)
 **Date**: 2026-07-09
 **Predecessors**: DD-016(卡=单 session)、DD-027(placeholder→real 交接)、
