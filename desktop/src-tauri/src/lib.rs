@@ -15,6 +15,7 @@ pub mod tray;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -535,6 +536,16 @@ fn open_work_surface(
     .decorations(false)
     .transparent(true)
     .shadow(false)
+    // 背景加点模糊:工作面透明缝隙原本透出后面锐利的其他 app;挂一层 macOS behind-window
+    // 磨砂材质(NSVisualEffectView),缝隙变磨砂虚化、背景轻微压暗 → 聚焦终端。HudWindow =
+    // 经典深色 HUD 面板材质,和深色终端最搭。窗口仍 transparent,cockpit 内容画在材质之上,
+    // 只有真正透明的缝隙才透出这层模糊。(用户 2026-07-13)
+    .effects(
+        EffectsBuilder::new()
+            .effect(Effect::HudWindow)
+            .state(EffectState::Active)
+            .build(),
+    )
     .skip_taskbar(true)
     .inner_size(ww, wh)
     .position(px + (sw - ww) / 2.0, py + (sh - wh) / 2.0)
