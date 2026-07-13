@@ -1,0 +1,138 @@
+"""DD-045 Phase 2: codex rollout → SessionSummary fields.
+
+extract.py understands claude's jsonl (message blocks, Write/Edit tool_use).
+codex's rollout is a different shape entirely (verified against 31 real rollouts
+in ~/.codex/sessions):
+
+  {"type":"session_meta",  "payload":{"id","cwd","timestamp","git",...}}
+  {"type":"event_msg",     "payload":{"type":"user_message",  "message": "..."}}
+  {"type":"event_msg",     "payload":{"type":"agent_message", "message": "..."}}
+  {"type":"response_item", "payload":{"type":"function_call","name":"shell_command",
+                                      "arguments":"{\"command\":\"ls\",...}"}}
+  {"type":"response_item", "payload":{"type":"custom_tool_call","name":"apply_patch",
+                                      "input":"*** Begin Patch\n*** Add File: p\n+..."}}
+
+So:
+  * user/assistant text comes from event_msg.{user_message,agent_message}.message
+    — cleaner than claude's block tree (no tool-result pseudo-messages to filter).
+  * edited_files comes from apply_patch's `input` patch text (custom_tool_call,
+    NOT function_call; the text is in `input`, not `arguments`). Path grammar is
+    codex's own: `*** Add File: ` / `*** Update File: ` / `*** Delete File: ` /
+    `*** Move to: ` (apply-patch/src/parser.rs:37-45).
+  * task_events / sent_files / recap have no codex analog → empty.
+
+Pure: takes a path, returns a plain dict of SessionSummary fields. extract.py
+wraps it into a SessionSummary (avoids a circular import).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+# codex's apply_patch path markers (apply-patch/src/parser.rs:37-45).
+_PATCH_FILE_MARKERS = (
+    "*** Add File: ",
+    "*** Update File: ",
+    "*** Delete File: ",
+    "*** Move to: ",       # rename target of a preceding Update File
+)
+
+_EDITED_FILES_LIMIT = 20
+_RECENT_PROMPTS = 5
+_ASSISTANT_SUMMARY_MAX = 1500
+
+
+def edited_files_from_patch(patch_text: str) -> list[str]:
+    """Every file path named by an apply_patch body, in order, de-duplicated."""
+    out: list[str] = []
+    for line in (patch_text or "").splitlines():
+        for marker in _PATCH_FILE_MARKERS:
+            if line.startswith(marker):
+                path = line[len(marker):].strip()
+                if path and path not in out:
+                    out.append(path)
+                break
+    return out
+
+
+def _sid_from_filename(path: Path) -> str:
+    """rollout-<ISO with dashes>-<uuidv7>.jsonl → the uuid (last 5 dash-groups).
+    Fallback only; session_meta.id is authoritative when present."""
+    parts = path.stem.split("-")
+    return "-".join(parts[-5:]) if len(parts) >= 5 else path.stem
+
+
+def summarize_rollout(path) -> dict:
+    """Parse one codex rollout jsonl into SessionSummary-shaped fields."""
+    path = Path(path)
+    session_id = cwd = started_at = last_activity = None
+    user_prompts: list[str] = []
+    agent_msgs: list[str] = []
+    tools: list[str] = []
+    edited: list[str] = []
+
+    for line in path.open(errors="ignore"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            o = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t = o.get("type")
+        p = o.get("payload") or {}
+        ts = o.get("timestamp")
+        if ts:
+            last_activity = ts
+
+        if t == "session_meta":
+            session_id = p.get("id") or session_id
+            cwd = p.get("cwd") or cwd
+            started_at = p.get("timestamp") or ts or started_at
+        elif t == "event_msg":
+            pt = p.get("type")
+            if pt == "user_message":
+                m = (p.get("message") or "").strip()
+                if m:
+                    user_prompts.append(m)
+            elif pt == "agent_message":
+                m = (p.get("message") or "").strip()
+                if m:
+                    agent_msgs.append(m)
+        elif t == "response_item":
+            pt = p.get("type")
+            if pt in ("function_call", "custom_tool_call"):
+                name = p.get("name")
+                if name and name not in tools:
+                    tools.append(name)
+                if pt == "custom_tool_call" and name == "apply_patch":
+                    for fp in edited_files_from_patch(p.get("input") or ""):
+                        if fp not in edited:
+                            edited.append(fp)
+
+    if not session_id:
+        session_id = _sid_from_filename(path)
+
+    last_assistant = agent_msgs[-1] if agent_msgs else None
+    if last_assistant and len(last_assistant) > _ASSISTANT_SUMMARY_MAX:
+        last_assistant = last_assistant[:_ASSISTANT_SUMMARY_MAX]
+
+    return {
+        "session_id": session_id,
+        "cwd": cwd,
+        "source_file": str(path),
+        "started_at": started_at,
+        "last_activity_at": last_activity,
+        "message_count": len(user_prompts) + len(agent_msgs),
+        "user_message_count": len(user_prompts),
+        "first_user_prompt": user_prompts[0] if user_prompts else None,
+        "recent_user_prompts": user_prompts[-_RECENT_PROMPTS:],
+        "last_assistant_summary": last_assistant,
+        "tools_used": tools,
+        "edited_files": edited[:_EDITED_FILES_LIMIT],
+        # codex has no analog for these claude-specific signals:
+        "recap": None,
+        "task_events": [],
+        "sent_files": [],
+        "is_automation": False,
+    }

@@ -29,9 +29,18 @@ PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / 
 # the Agent seam so codex (date-sharded dirs) can own its own layout. Hard
 # dependency — _agent is a sibling in bin/; a failed import means a broken deploy
 # and should surface, not silently fall back to a duplicated glob.
-from _agent import ClaudeAgent
+from _agent import ClaudeAgent, CodexAgent
+import _codex_extract
 
 _TRANSCRIPT = ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
+
+# DD-045 Phase 2: codex rollout ingestion. Default OFF — enabling it makes the
+# next pipeline run (auto-triggered by any claude Stop hook) card the user's
+# codex history, reshaping the live dashboard. That must be a deliberate,
+# observed switch-on, not something that happens unattended. Flip STRAY_CODEX_INGEST
+# to 1 to turn it on.
+_CODEX_INGEST = (os.environ.get("STRAY_CODEX_INGEST") or "").lower() in ("1", "true", "yes")
+_CODEX_TRANSCRIPT = CodexAgent().transcript
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "cache"
@@ -317,12 +326,48 @@ def main() -> int:
             touched_files += 1
             total_applied += applied
 
+    # DD-045 Phase 2: also ingest codex rollouts (opt-in). Codex sids never
+    # collide with claude's, so summaries land in distinct cache/sessions files.
+    codex_files: list = []
+    if _CODEX_INGEST:
+        codex_files = _CODEX_TRANSCRIPT.iter_sessions()
+        for f in codex_files:
+            if process_codex_file(f, state):
+                touched_files += 1
+                total_applied += 1
+
     save_state(state)
     print(
         f"scanned {len(files)} files, updated {touched_files}, "
         f"applied {total_applied} new records"
     )
     return 0
+
+
+def process_codex_file(path: Path, state: dict[str, dict[str, Any]]) -> bool:
+    """Summarize one codex rollout into cache/sessions/<sid>.json. Unlike claude's
+    incremental apply, the summary is re-derived from the whole file on each
+    change (rollouts are small append-only logs) — simpler and codex-shape-aware.
+    Skips unchanged files via the same mtime/size state. Returns True if written."""
+    key = str(path)
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    prev = state.get(key, {})
+    if stat.st_mtime == prev.get("mtime", 0) and stat.st_size == prev.get("size", 0):
+        return False
+    try:
+        fields = _codex_extract.summarize_rollout(path)
+    except Exception:
+        return False
+    if not fields.get("session_id"):
+        return False
+    valid = {f.name for f in SessionSummary.__dataclass_fields__.values()}
+    summary = SessionSummary(**{k: v for k, v in fields.items() if k in valid})
+    save_session(summary)
+    state[key] = {"mtime": stat.st_mtime, "size": stat.st_size, "offset": stat.st_size}
+    return True
 
 
 if __name__ == "__main__":

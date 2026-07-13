@@ -1,0 +1,116 @@
+"""DD-045 Phase 2 — codex rollout → SessionSummary."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+
+import _codex_extract as cx  # noqa: E402
+
+
+def _write_rollout(tmp_path, lines):
+    f = tmp_path / "rollout-2026-07-13T00-00-00-019f-aaaa-bbbb-cccc-dddd.jsonl"
+    f.write_text("\n".join(json.dumps(x) for x in lines))
+    return f
+
+
+# --------------------------------------------------------------------------- #
+# apply_patch path extraction (the DD-045 §2.7 grammar)
+# --------------------------------------------------------------------------- #
+
+def test_edited_files_from_patch_all_markers():
+    patch = (
+        "*** Begin Patch\n"
+        "*** Add File: a/new.py\n+x = 1\n"
+        "*** Update File: b/old.py\n@@\n-y\n+z\n"
+        "*** Delete File: c/gone.py\n"
+        "*** Update File: d/src.py\n*** Move to: d/dst.py\n@@\n+q\n"
+        "*** End Patch\n"
+    )
+    assert cx.edited_files_from_patch(patch) == [
+        "a/new.py", "b/old.py", "c/gone.py", "d/src.py", "d/dst.py",
+    ]
+
+
+def test_edited_files_dedup_and_empty():
+    assert cx.edited_files_from_patch("") == []
+    assert cx.edited_files_from_patch("no markers here") == []
+    assert cx.edited_files_from_patch(
+        "*** Add File: x\n*** Add File: x\n") == ["x"]
+
+
+# --------------------------------------------------------------------------- #
+# full rollout parse (synthetic, mirrors the real schema)
+# --------------------------------------------------------------------------- #
+
+def test_summarize_rollout_core_fields(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "session_meta", "timestamp": "2026-07-13T00:00:00Z",
+         "payload": {"id": "SID-1", "cwd": "/work", "timestamp": "2026-07-13T00:00:00Z"}},
+        {"type": "event_msg", "timestamp": "2026-07-13T00:00:01Z",
+         "payload": {"type": "user_message", "message": "do the thing"}},
+        {"type": "response_item", "timestamp": "2026-07-13T00:00:02Z",
+         "payload": {"type": "function_call", "name": "shell_command",
+                     "arguments": '{"command":"ls"}'}},
+        {"type": "response_item", "timestamp": "2026-07-13T00:00:03Z",
+         "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                     "input": "*** Begin Patch\n*** Add File: f.py\n+1\n*** End Patch"}},
+        {"type": "event_msg", "timestamp": "2026-07-13T00:00:04Z",
+         "payload": {"type": "agent_message", "message": "done."}},
+    ])
+    s = cx.summarize_rollout(f)
+    assert s["session_id"] == "SID-1"
+    assert s["cwd"] == "/work"
+    assert s["started_at"] == "2026-07-13T00:00:00Z"
+    assert s["last_activity_at"] == "2026-07-13T00:00:04Z"
+    assert s["user_message_count"] == 1
+    assert s["first_user_prompt"] == "do the thing"
+    assert s["last_assistant_summary"] == "done."
+    assert s["tools_used"] == ["shell_command", "apply_patch"]
+    assert s["edited_files"] == ["f.py"]
+    # codex has no analog for these
+    assert s["task_events"] == [] and s["sent_files"] == [] and s["recap"] is None
+    assert s["is_automation"] is False
+
+
+def test_session_id_falls_back_to_filename(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "hi"}},
+    ])
+    # no session_meta.id → derive from filename's trailing uuid groups
+    assert cx.summarize_rollout(f)["session_id"] == "019f-aaaa-bbbb-cccc-dddd"
+
+
+def test_assistant_summary_truncated(tmp_path):
+    big = "x" * 3000
+    f = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "S"}},
+        {"type": "event_msg", "payload": {"type": "agent_message", "message": big}},
+    ])
+    assert len(cx.summarize_rollout(f)["last_assistant_summary"]) == 1500
+
+
+def test_malformed_lines_skipped(tmp_path):
+    f = tmp_path / "rollout-2026-07-13T00-00-00-019f-a-b-c-d.jsonl"
+    f.write_text('{"type":"session_meta","payload":{"id":"S"}}\nNOT JSON\n\n'
+                 '{"type":"event_msg","payload":{"type":"user_message","message":"ok"}}')
+    s = cx.summarize_rollout(f)
+    assert s["session_id"] == "S"
+    assert s["first_user_prompt"] == "ok"
+
+
+# --------------------------------------------------------------------------- #
+# real fixtures: every rollout in ~/.codex parses without error
+# --------------------------------------------------------------------------- #
+
+def test_all_real_rollouts_parse():
+    import glob
+    files = sorted(glob.glob(str(Path.home() / ".codex/sessions/**/*.jsonl"),
+                             recursive=True))
+    if not files:
+        return  # no codex history on this machine — skip silently
+    for f in files:
+        s = cx.summarize_rollout(f)
+        assert s["session_id"], f
+        assert isinstance(s["edited_files"], list)
+        assert isinstance(s["tools_used"], list)
