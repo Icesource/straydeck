@@ -62,6 +62,32 @@ def _sid_from_filename(path: Path) -> str:
     return "-".join(parts[-5:]) if len(parts) >= 5 else path.stem
 
 
+def turns_from_rollout(path) -> list[tuple[str, str, str]]:
+    """Ordered (role, timestamp, text) turns from a codex rollout, for the
+    Layer-1 summarizer. Uses the clean event_msg text channel (user_message /
+    agent_message) — no tool-result pseudo-turns to filter, unlike claude."""
+    turns: list[tuple[str, str, str]] = []
+    for line in Path(path).open(errors="ignore"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            o = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if o.get("type") != "event_msg":
+            continue
+        p = o.get("payload") or {}
+        pt = p.get("type")
+        role = {"user_message": "user", "agent_message": "assistant"}.get(pt)
+        if not role:
+            continue
+        text = (p.get("message") or "").strip()
+        if text:
+            turns.append((role, o.get("timestamp", ""), text))
+    return turns
+
+
 def summarize_rollout(path) -> dict:
     """Parse one codex rollout jsonl into SessionSummary-shaped fields."""
     path = Path(path)
@@ -119,6 +145,7 @@ def summarize_rollout(path) -> dict:
 
     return {
         "session_id": session_id,
+        "agent": "codex",
         "cwd": cwd,
         "source_file": str(path),
         "started_at": started_at,

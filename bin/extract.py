@@ -51,6 +51,7 @@ STATE_FILE = CACHE_DIR / "state.json"
 @dataclass
 class SessionSummary:
     session_id: str
+    agent: str = "claude"  # which CLI produced this session (DD-045)
     cwd: str | None = None
     source_file: str = ""
     started_at: str | None = None

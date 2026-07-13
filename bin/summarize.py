@@ -140,8 +140,7 @@ def extract_turn_text(rec: dict) -> str:
 
 
 def build_turns_block(jsonl_path: Path) -> tuple[str, int]:
-    """Return (turns_text, count) — the last MAX_TURNS meaningful turns,
-    capped at MAX_TOTAL_TURNS_CHARS."""
+    """Return (turns_text, count) for a CLAUDE jsonl. See _format_turns."""
     turns: list[tuple[str, str, str]] = []   # (role, ts, text)
     try:
         with jsonl_path.open("rb") as f:
@@ -162,7 +161,24 @@ def build_turns_block(jsonl_path: Path) -> tuple[str, int]:
                 turns.append((t, rec.get("timestamp", ""), text))
     except OSError as e:
         return f"(jsonl read error: {e})", 0
+    return _format_turns(turns)
 
+
+def build_turns_block_codex(rollout_path: Path) -> tuple[str, int]:
+    """Return (turns_text, count) for a CODEX rollout. DD-045 Phase 2: the same
+    Layer-1 AI (claude haiku) summarizes codex sessions; only the turn source
+    differs (codex event_msg vs claude message blocks)."""
+    import _codex_extract
+    try:
+        turns = _codex_extract.turns_from_rollout(rollout_path)
+    except OSError as e:
+        return f"(rollout read error: {e})", 0
+    return _format_turns(turns)
+
+
+def _format_turns(turns: list[tuple[str, str, str]]) -> tuple[str, int]:
+    """Format the last MAX_TURNS turns, capped at MAX_TOTAL_TURNS_CHARS. Shared
+    by claude and codex so a card's turn block reads identically either way."""
     if not turns:
         return "(no user-assistant turns found)", 0
 
@@ -628,7 +644,19 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
         print(f"[summarize] skip {sid} (chat session — never carded)")
         return 0
 
-    jsonl_path = find_jsonl(sid)
+    # DD-045 Phase 2: dispatch by the session's agent. codex transcripts live in
+    # $CODEX_HOME/sessions (date-sharded) and are parsed by a codex-aware turn
+    # builder; claude stays the default path. The AI summarizer itself is claude
+    # either way (user's call — the worker layer doesn't switch).
+    agent_name = meta.get("agent") or "claude"
+    if agent_name == "codex":
+        import _agent
+        jsonl_path = _agent.CodexAgent().transcript.find_session(sid)
+        if not jsonl_path:
+            src = meta.get("source_file")
+            jsonl_path = Path(src) if src and os.path.exists(src) else None
+    else:
+        jsonl_path = find_jsonl(sid)
     if not jsonl_path:
         print(f"[summarize] jsonl not found for {sid}", file=sys.stderr)
         return 3
@@ -647,7 +675,9 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
                 pass
 
         # Build prompt
-        turns_block, n_turns = build_turns_block(jsonl_path)
+        turns_block, n_turns = (build_turns_block_codex(jsonl_path)
+                                if agent_name == "codex"
+                                else build_turns_block(jsonl_path))
         if n_turns == 0:
             print(f"[summarize] skip {sid} (no displayable turns)")
             return 2
