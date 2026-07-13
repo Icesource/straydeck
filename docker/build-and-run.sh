@@ -100,9 +100,13 @@ PROJ_MOUNTS=""
 for d in "$HOME/Code" "$HOME/cursor-projects"; do
   [ -d "$d" ] && PROJ_MOUNTS="$PROJ_MOUNTS -v $d:$d:ro"
 done
+# 空 hooks.json 盖掉宿主的 —— 宿主 ~/.codex/hooks.json 指向 superset/r2c 等宿主
+# 私有路径,容器里没有 → 每轮 SessionStart/Stop 报 hook exited code 127。测试容器
+# 不该跑用户的个人安全钩子。
 docker run -d --name stray-codex -p "$PORT:9876" \
   -v "$ISO:/app/cache" \
   -v "$HOME/.codex:/root/.codex" \
+  -v "$REPO_ROOT/docker/codex-hooks-empty.json:/root/.codex/hooks.json:ro" \
   $PROJ_MOUNTS \
   stray-codex-test >/dev/null
 sleep 3
