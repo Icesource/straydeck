@@ -34,12 +34,21 @@ import _codex_extract
 
 _TRANSCRIPT = ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
 
-# DD-045 Phase 2: codex rollout ingestion. Default OFF — enabling it makes the
-# next pipeline run (auto-triggered by any claude Stop hook) card the user's
-# codex history, reshaping the live dashboard. That must be a deliberate,
-# observed switch-on, not something that happens unattended. Flip STRAY_CODEX_INGEST
-# to 1 to turn it on.
-_CODEX_INGEST = (os.environ.get("STRAY_CODEX_INGEST") or "").lower() in ("1", "true", "yes")
+# DD-045 Phase 2: codex rollout ingestion. Default OFF. Enabling it makes the
+# pipeline card the user's codex history, reshaping the live dashboard — a
+# deliberate switch, read from BOTH the env var (one-off runs) AND
+# cache/config.json {"codex_ingest": true} (persistent; the auto-pipeline
+# triggered by hooks / launchd sees this, an env var it wouldn't).
+def _codex_ingest_enabled() -> bool:
+    if (os.environ.get("STRAY_CODEX_INGEST") or "").lower() in ("1", "true", "yes"):
+        return True
+    try:
+        cfg = json.loads((REPO_ROOT / "cache" / "config.json").read_text())
+        return bool(cfg.get("codex_ingest"))
+    except Exception:
+        return False
+
+
 _CODEX_TRANSCRIPT = CodexAgent().transcript
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -330,7 +339,7 @@ def main() -> int:
     # DD-045 Phase 2: also ingest codex rollouts (opt-in). Codex sids never
     # collide with claude's, so summaries land in distinct cache/sessions files.
     codex_files: list = []
-    if _CODEX_INGEST:
+    if _codex_ingest_enabled():
         codex_files = _CODEX_TRANSCRIPT.iter_sessions()
         for f in codex_files:
             if process_codex_file(f, state):
