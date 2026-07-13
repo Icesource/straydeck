@@ -2384,8 +2384,10 @@
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
         d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
         _imeAttachLog(d, sid); } }catch(_){}   // 临时诊断,定位完即删
-      // serve 端 ttyd 起时套的是 Tokyo Night;若用户挑了别的主题,load 后覆盖成它。
-      if(curTermTheme()!=='tokyo-night') _applyThemeToFrame(f,_themeByKey(curTermTheme()));
+      // 【无条件】对每个终端 apply 当前主题(含默认 Tokyo Night):我加主题【之前】起的旧
+      // ttyd 复用时没带 `-t theme=` 参数 → 会是灰/黑底;客户端这一手覆盖到 term 上,旧终端
+      // 也统一成主题色,不再灰底(用户 2026-07-13「旧闲置卡开终端样式有点问题」)。
+      _applyThemeToFrame(f,_themeByKey(curTermTheme()));
     });
     setTimeout(hideTermLoading,8000);
     stack.appendChild(f);
