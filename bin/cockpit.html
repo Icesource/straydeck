@@ -3157,7 +3157,13 @@
     var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
     if(!/^https?:\/\//i.test(a.getAttribute('href')||'')) return;
     e.preventDefault();
-    try{ window.__TAURI__.core.invoke('open_external',{url:a.href}); }catch(_){}
+    // invoke 返回的是 Promise:远程 URL 窗(看板/工作面加载 http://127.0.0.1)若无 `remote`
+    // capability,IPC 被拒会【异步 reject】——旧代码的同步 try/catch 抓不到,错误被静默吞掉,
+    // 表现就是「点了没反应」。这里显式 catch 并 toast,别再吞;真失败时用户至少看得见原因。
+    try{
+      var p=window.__TAURI__.core.invoke('open_external',{url:a.href});
+      if(p&&p.catch) p.catch(function(err){ toast('外部链接打不开:'+((err&&err.message)||err||'IPC 被拒')); });
+    }catch(err){ toast('外部链接打不开:'+((err&&err.message)||err)); }
   }, true);
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────
