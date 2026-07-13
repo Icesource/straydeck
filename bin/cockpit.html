@@ -2344,9 +2344,16 @@
   function curTermTheme(){ try{ return localStorage.getItem('strayTermTheme')||'tokyo-night'; }catch(_){ return 'tokyo-night'; } }
   function _setXtermTheme(term,t){ try{ if(term.options){ term.options.theme=t; } else if(term.setOption){ term.setOption('theme',t); } }catch(_){} }
   // 把主题套到某个 iframe(term 可能还没就绪 → 轮询到 ~2.4s)
-  function _applyThemeToFrame(f,th){ if(!f)return; let n=0; (function poll(){ let term=null;
-    try{ term=f.contentWindow&&f.contentWindow.term; }catch(_){}
-    if(term){ _setXtermTheme(term,th.t); try{ f.style.background=th.t.background; }catch(_){} return; }
+  function _applyThemeToFrame(f,th){ if(!f)return; let n=0; (function poll(){ let term=null,win=null;
+    try{ win=f.contentWindow; term=win&&win.term; }catch(_){}
+    if(term){ _setXtermTheme(term,th.t);
+      // 归一 lineHeight=1.0:旧 ttyd 曾带 lineHeight 1.2,xterm DOM 渲染器会把底部两三行
+      // (输入框+状态行)裁到可视区外。改 1.0 后 dispatch resize 触发 ttyd FitAddon 重新 fit,
+      // 现存终端刷新即修好,不用逐个关重开(用户 2026-07-13「看不到最下面输入框」)。
+      try{ if(term.options) term.options.lineHeight=1.0; else if(term.setOption) term.setOption('lineHeight',1.0); }catch(_){}
+      try{ f.style.background=th.t.background; }catch(_){}
+      try{ win.dispatchEvent(new Event('resize')); }catch(_){}
+      return; }
     if(n++<24) setTimeout(poll,100); })(); }
   // 应用到所有已开终端 + 记住 + 刷新菜单勾选
   function applyTermTheme(k){ const th=_themeByKey(k); try{ localStorage.setItem('strayTermTheme',k); }catch(_){}

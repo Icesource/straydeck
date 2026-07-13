@@ -302,11 +302,13 @@ _TTYD_THEME = {
 }
 # Mono 变体 = 图标严格单宽,不撑格;NL = 无连字(终端不想要连字)。逐级 fallback 到
 # 系统自带 Menlo,记不准精确 family 名也不至于难看。
+# ⚠️ 不设 lineHeight:xterm 的 DOM 渲染器在 lineHeight≠1.0 时,算行数(fit)按一个高度、
+# 实际渲染每行更高,累积超出 iframe → 底部两三行(输入框 + 状态行)被裁到可视区外,用户
+# 「看不到最下面的输入框」(2026-07-13)。默认 1.0 时 fit 与渲染一致,不裁底。
 _TTYD_LOOK = [
     "-t", "fontFamily=JetBrainsMono Nerd Font Mono, JetBrainsMonoNL Nerd Font Mono, "
           "JetBrainsMono Nerd Font, JetBrains Mono, Menlo, monospace",
     "-t", "fontSize=13",
-    "-t", "lineHeight=1.2",
     "-t", "theme=" + json.dumps(_TTYD_THEME, separators=(",", ":")),
 ]
 
