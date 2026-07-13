@@ -556,44 +556,33 @@ def _guard_done_status(out: str, sid: str) -> str:
 # ---------- AI call ---------------------------------------------------------
 
 
-def call_claude(prompt: str) -> tuple[dict | None, str, int, float]:
-    """Run claude -p with the given prompt. Returns (envelope, raw_text,
-    rc, duration_s)."""
+def call_agent(agent, prompt: str) -> tuple[dict | None, str, int, float]:
+    """Run the given agent's headless summarizer on `prompt`. DD-045: the AI
+    worker follows the CARD's agent, using that agent's cheap `worker_model`
+    (claude→haiku / codex→gpt-5.4-mini). Returns (envelope, result_text, rc,
+    duration_s). Self-recursion guard is per-agent (claude
+    --no-session-persistence / codex --ephemeral, both in headless_argv).
+
+    macOS lacks `timeout(1)`; the perl alarm is the portable trick. A per-call
+    budget cap (claude --max-budget-usd) guards pathological blowups; codex has
+    no such flag (plan quota)."""
     t_start = time.time()
     try:
-        # macOS lacks `timeout`; perl alarm is the portable trick.
-        # --no-session-persistence prevents the nested call from being
-        # logged as a new jsonl, which is what previously made extract.py
-        # treat it as a fresh "user session" and re-summarize it on the
-        # next hook — the self-recursion that ate $51 on 2026-05-14.
-        # (We tried --bare too but it disables OAuth, requiring an
-        # ANTHROPIC_API_KEY env var; not viable for OAuth-only setups.)
-        # --max-budget-usd is a per-call hard ceiling; a normal summarize
-        # is ~$0.03, $0.50 is generous and stops pathological blowups.
-        argv = [
-            "perl", "-e", "alarm shift @ARGV; exec @ARGV",
-            str(CLAUDE_TIMEOUT_SECS),
-            "claude", "--no-session-persistence", "-p",
-            "--model", CLAUDE_MODEL,
-            "--output-format", "json",
-            "--max-budget-usd", "0.50",
-            "--disallowedTools", "Bash Edit Write Read Glob Grep",
-        ]
+        argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV",
+                str(CLAUDE_TIMEOUT_SECS), agent.launcher()] + agent.headless_argv(
+            model=agent.worker_model(), budget="0.50",
+            disallowed_tools="Bash Edit Write Read Glob Grep")
         result = subprocess.run(
-            argv,
-            input=prompt,
-            capture_output=True,
-            text=True,
+            argv, input=prompt, capture_output=True, text=True,
             timeout=CLAUDE_TIMEOUT_SECS + 10,
         )
         duration = time.time() - t_start
         if result.returncode != 0:
             return None, result.stderr or "", result.returncode, duration
-        try:
-            env = json.loads(result.stdout)
-        except json.JSONDecodeError:
+        text, env = agent.parse_result(result.stdout)
+        if env is None:
             return None, result.stdout, 1, duration
-        return env, env.get("result", "") or "", 0, duration
+        return env, text, 0, duration
     except subprocess.TimeoutExpired:
         return None, "timeout", 124, time.time() - t_start
     except Exception as e:
@@ -709,9 +698,14 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
             print(prompt[-1000:])
             return 0
 
-        # Call AI
-        print(f"[summarize] {sid} prompt={prompt_kb:.1f}KB turns={n_turns}")
-        envelope, raw, rc, duration = call_claude(prompt)
+        # Call AI — DD-045: use the card's OWN agent's cheap worker model
+        # (claude→haiku / codex→gpt-5.4-mini). agent_name was resolved above from
+        # the session's extract json.
+        import _agent
+        worker = _agent.CodexAgent() if agent_name == "codex" else _agent.ClaudeAgent()
+        print(f"[summarize] {sid} agent={agent_name} model={worker.worker_model()} "
+              f"prompt={prompt_kb:.1f}KB turns={n_turns}")
+        envelope, raw, rc, duration = call_agent(worker, prompt)
 
         if rc != 0 or not raw.strip():
             print(f"[summarize] AI call failed for {sid} (rc={rc}, "

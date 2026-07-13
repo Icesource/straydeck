@@ -124,6 +124,21 @@ class Agent:
     def headless_argv(self, *, model, budget=None, disallowed_tools=None) -> list[str]:
         raise NotImplementedError
 
+    def worker_model(self) -> str:
+        """The cheap model for background AI work (summarize / translate). Each
+        agent has its own 'haiku' — a fast, cheap tier that keeps the primary
+        model's budget/quota for real coding. This is what makes stray's AI
+        worker layer decoupled: a codex-only user summarizes with codex, not
+        claude (DD-045)."""
+        raise NotImplementedError
+
+    def parse_result(self, stdout: str) -> tuple[str, dict | None]:
+        """Extract (result_text, cost_envelope) from a headless run's stdout.
+        The envelope feeds _cost_log (usage tokens + total_cost_usd); None means
+        the output was unparseable. Per-agent because the output formats differ
+        (claude --output-format json vs codex --json event stream)."""
+        raise NotImplementedError
+
     def busy_pane_marker(self) -> str:
         """Substring present in the TUI footer IFF a turn is actively producing
         output. Its ABSENCE (once stable) means the agent is waiting on you."""
@@ -186,6 +201,16 @@ class ClaudeAgent(Agent):
         if disallowed_tools:
             argv += ["--disallowedTools", disallowed_tools]
         return argv
+
+    def worker_model(self) -> str:
+        return os.environ.get("CLAUDE_WORKTREE_MODEL", "claude-haiku-4-5-20251001")
+
+    def parse_result(self, stdout: str) -> tuple[str, dict | None]:
+        try:
+            env = json.loads(stdout)
+        except json.JSONDecodeError:
+            return "", None
+        return (env.get("result", "") or ""), env
 
     # -- ⑤ TUI footer
     def busy_pane_marker(self) -> str:
@@ -288,18 +313,63 @@ class CodexAgent(Agent):
         return ["-c", f"developer_instructions={identity}"]
 
     def headless_argv(self, *, model, budget=None, disallowed_tools=None) -> list[str]:
-        """`codex exec` non-interactive. `--ephemeral` = claude's
-        --no-session-persistence (no rollout, no re-ingestion). No budget flag
-        (openai/codex has none — the token cap lives in the caller). Tools are
-        constrained via the sandbox, not a --disallowedTools flag. NOTE: the AI
-        worker layer stays on claude (user's call), so this is here for
-        completeness / a claude-absent fallback, not wired tonight."""
+        """`codex exec` non-interactive, for background AI work. `--ephemeral` =
+        claude's --no-session-persistence (no rollout, no re-ingestion). No
+        budget flag (codex has none). Tools constrained via `-s read-only`
+        (≈ disallowedTools). `model_reasoning_effort=low` keeps a summarize cheap
+        (NOT `minimal` — codex 400s that when the web_search tool is enabled;
+        `low` is still cheap and works). Prompt read from stdin (no prompt arg)."""
         argv = ["exec", "--json", "--ephemeral", "--skip-git-repo-check"]
         if model:
             argv += ["-m", str(model)]
-        # read-only sandbox is the closest analog to claude's disallowedTools.
-        argv += ["-s", "read-only"]
+        argv += ["-c", "model_reasoning_effort=low", "-s", "read-only"]
         return argv
+
+    def worker_model(self) -> str:
+        # codex's cheap tier for a ChatGPT-account plan (verified available:
+        # gpt-5.6-terra/luna, gpt-5.5, gpt-5.4-mini, codex-auto-review). Arbitrary
+        # API minis (gpt-5-mini/o4-mini) are rejected with a ChatGPT account.
+        return os.environ.get("CODEX_WORKTREE_MODEL", "gpt-5.4-mini")
+
+    def parse_result(self, stdout: str) -> tuple[str, dict | None]:
+        """codex `--json` is a JSONL event stream: the answer is in
+        `item.completed` events of type `agent_message`; token usage is in
+        `turn.completed`. Synthesize a claude-shaped cost envelope (tokens; $0 —
+        codex is plan-quota, not per-token-billed) so _cost_log works unchanged."""
+        parts: list[str] = []
+        usage: dict = {}
+        saw = False
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            saw = True
+            t = o.get("type")
+            if t == "item.completed":
+                it = o.get("item") or {}
+                if it.get("type") == "agent_message" and it.get("text"):
+                    parts.append(it["text"])
+            elif t == "turn.completed":
+                usage = o.get("usage") or {}
+        if not saw:
+            return "", None
+        text = "\n".join(parts).strip()
+        env = {
+            "result": text,
+            "usage": {
+                "input_tokens": int(usage.get("input_tokens", 0) or 0),
+                "cache_read_input_tokens": int(usage.get("cached_input_tokens", 0) or 0),
+                "output_tokens": (int(usage.get("output_tokens", 0) or 0)
+                                  + int(usage.get("reasoning_output_tokens", 0) or 0)),
+            },
+            "total_cost_usd": 0,           # ChatGPT-plan quota, not $ per token
+            "modelUsage": {self.worker_model(): {}},
+        }
+        return text, env
 
     def busy_pane_marker(self) -> str:
         # ⚠️ UNVERIFIED: the exact codex TUI footer text while generating was not

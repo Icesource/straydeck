@@ -434,3 +434,66 @@ def test_merge_is_idempotent():
 def test_merge_from_empty_config():
     m = merge_codex_hooks(None, codex_hook_install_plan("/repo"))
     assert set(m["hooks"]) == set(CODEX_LIVE_HOOK_EVENTS)
+
+
+# =========================================================================== #
+# DD-045 — AI worker per-agent (each agent's cheap model + result parsing)
+# =========================================================================== #
+
+def test_worker_models_are_each_agents_cheap_tier():
+    assert ClaudeAgent().worker_model() == "claude-haiku-4-5-20251001"
+    assert CodexAgent().worker_model() == "gpt-5.4-mini"
+
+
+def test_worker_model_env_override(monkeypatch):
+    monkeypatch.setenv("CODEX_WORKTREE_MODEL", "gpt-5.5")
+    monkeypatch.setenv("CLAUDE_WORKTREE_MODEL", "claude-sonnet-5")
+    assert CodexAgent().worker_model() == "gpt-5.5"
+    assert ClaudeAgent().worker_model() == "claude-sonnet-5"
+
+
+def test_codex_headless_uses_low_reasoning_not_minimal():
+    # minimal 400s with web_search enabled; low is the cheap-but-working tier.
+    argv = CodexAgent().headless_argv(model="gpt-5.4-mini")
+    assert "model_reasoning_effort=low" in argv
+    assert "model_reasoning_effort=minimal" not in argv
+
+
+def test_claude_parse_result_reads_envelope():
+    text, env = ClaudeAgent().parse_result(
+        '{"result":"S","total_cost_usd":0.03,"usage":{"input_tokens":100,"output_tokens":20}}')
+    assert text == "S"
+    assert env["total_cost_usd"] == 0.03
+
+
+def test_claude_parse_result_bad_json_returns_none():
+    assert ClaudeAgent().parse_result("not json") == ("", None)
+
+
+def test_codex_parse_result_from_event_stream():
+    stream = "\n".join([
+        '{"type":"thread.started","thread_id":"x"}',
+        '{"type":"item.completed","item":{"type":"agent_message","text":"summary body"}}',
+        '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,'
+        '"output_tokens":50,"reasoning_output_tokens":10}}',
+    ])
+    text, env = CodexAgent().parse_result(stream)
+    assert text == "summary body"
+    assert env["usage"]["input_tokens"] == 1200
+    assert env["usage"]["cache_read_input_tokens"] == 800
+    assert env["usage"]["output_tokens"] == 60          # output + reasoning
+    assert env["total_cost_usd"] == 0                    # plan quota, not $
+
+
+def test_codex_parse_result_empty_stdout_returns_none():
+    assert CodexAgent().parse_result("") == ("", None)
+
+
+def test_codex_parse_result_skips_error_lines():
+    stream = "\n".join([
+        'ERROR codex_rollout: stale path',                    # non-JSON, skipped
+        '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}',
+        '{"type":"turn.completed","usage":{}}',
+    ])
+    text, _ = CodexAgent().parse_result(stream)
+    assert text == "ok"
