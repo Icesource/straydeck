@@ -102,16 +102,19 @@ def mint_card_id() -> str:
     return CARD_PREFIX + str(uuid.uuid4())
 
 
-def new_card(path, *, name="", cwd="", parent=None, card_id=None, _now=None) -> str:
+def new_card(path, *, name="", cwd="", parent=None, agent="claude",
+             card_id=None, _now=None) -> str:
     """Create a card with NO session yet (status is the caller's concern). Returns
-    its id. `card_id` lets a caller pre-mint (e.g. reuse an existing token-derived
-    id during migration); otherwise one is minted."""
+    its id. `agent` is the card's default agent (which CLI drives it); it decides
+    how the card launches even before any session binds. `card_id` lets a caller
+    pre-mint (e.g. reuse an existing token-derived id during migration)."""
     cid = card_id or mint_card_id()
     with _locked(path):
         d = load(path)
         if cid not in d:
             d[cid] = {
                 "sessions": [],
+                "agent": agent or "claude",
                 "name": (name or "").strip(),
                 "cwd": cwd or "",
                 "parent": parent or None,

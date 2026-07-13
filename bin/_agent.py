@@ -213,6 +213,23 @@ class ClaudeAgent(Agent):
         return None, None
 
 
+def launch_inner(agent: Agent, cwd: str, *, sid=None, resume: bool = False,
+                 identity: str | None = None, skip_perms: bool = True,
+                 launcher: str | None = None) -> str:
+    """Compose the `cd <cwd> && <launcher> <flags…>` shell string that runs
+    inside the tmux holder. Agent-specific flags come from start/resume_flags;
+    the shell shape is shared. For claude with no identity/prompt this is
+    byte-for-byte the string serve.py builds today (test-locked), so it is a
+    drop-in. NOTE: not yet wired into serve's sid-keyed terminal handlers —
+    codex's no-pre-mint sid needs those re-keyed by card id first (deferred)."""
+    import shlex
+    launcher = launcher or agent.launcher()
+    flags = (agent.resume_flags(sid, skip_perms=skip_perms) if resume
+             else agent.start_flags(sid, skip_perms=skip_perms, identity=identity))
+    cmd = " ".join(shlex.quote(p) for p in ([launcher] + flags))
+    return "cd " + shlex.quote(cwd) + " && " + cmd
+
+
 class CodexTranscript(Transcript):
     """codex's date-sharded rollout layout:
         $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ISO>-<uuidv7>.jsonl

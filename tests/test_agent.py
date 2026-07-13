@@ -328,3 +328,47 @@ def test_default_agent_name_from_config(tmp_path):
     assert default_agent_name(str(cfg)) == "codex"
     cfg.write_text('{"default_agent": "bogus"}')
     assert default_agent_name(str(cfg)) == "claude"                  # invalid → claude
+
+
+# =========================================================================== #
+# DD-045 Phase 1 S2 — launch_inner (agent-aware launch command builder)
+# =========================================================================== #
+
+from _agent import launch_inner  # noqa: E402
+
+
+def test_launch_inner_claude_is_byte_for_byte_drop_in():
+    """Must equal the strings serve.py builds today, so it is a safe drop-in."""
+    import shlex
+    a = ClaudeAgent()
+    cwd, sid = "/Users/bby/x", "abc-uuid-123"
+    fresh_serve = ("cd " + shlex.quote(cwd) + " && claude --session-id "
+                   + shlex.quote(sid) + " --dangerously-skip-permissions")
+    assert launch_inner(a, cwd, sid=sid, launcher="claude") == fresh_serve
+    resume_serve = ("cd " + shlex.quote(cwd) + " && claude "
+                    "--dangerously-skip-permissions --resume " + shlex.quote(sid))
+    assert launch_inner(a, cwd, sid=sid, resume=True, launcher="claude") == resume_serve
+
+
+def test_launch_inner_codex_has_no_session_id():
+    cx = CodexAgent()
+    out = launch_inner(cx, "/w", sid=None, identity="I am a sub-card", launcher="codex")
+    assert "--session-id" not in out
+    assert "cd /w && codex --dangerously-bypass-approvals-and-sandbox" in out
+    assert "developer_instructions=I am a sub-card" in out
+
+
+def test_launch_inner_codex_resume_uses_subcommand():
+    cx = CodexAgent()
+    out = launch_inner(cx, "/w", sid="019f-xyz", resume=True, launcher="codex")
+    assert out.endswith("resume 019f-xyz")
+
+
+def test_new_card_stores_agent(tmp_path):
+    import _cards
+    store = str(tmp_path / "c.json")
+    c1 = _cards.new_card(store)                       # default
+    c2 = _cards.new_card(store, agent="codex")
+    d = _cards.all_cards(store)
+    assert d[c1]["agent"] == "claude"
+    assert d[c2]["agent"] == "codex"
