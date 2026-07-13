@@ -218,7 +218,7 @@
      不抢眼。无填充、常规字重、半透明。 */
   .name .ws .agentbadge{font-family:var(--mono);font-size:9px;line-height:1;padding:1px 4px;border-radius:4px;letter-spacing:.02em;font-weight:400;flex:none;text-transform:lowercase;opacity:.68}
   .name .ws .agentbadge.codex{color:#7aa8d0;border:1px solid color-mix(in srgb,#5b9bd5 26%,transparent)}
-  .name .ws .agentbadge.claude{color:var(--ink-faint);border:1px solid var(--hair-soft)}
+  .name .ws .agentbadge.claude{color:#cf8579;border:1px solid color-mix(in srgb,#d97757 30%,transparent)}
   body[data-view="project"] .name .ws{display:none}
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
@@ -1707,7 +1707,7 @@
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
     return `<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
-      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${lv}${seal}${roll}</div></div>`+
+      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children);}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
