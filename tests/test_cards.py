@@ -146,6 +146,16 @@ def test_reverse_index_map_matches_per_sid_lookup(store):
     assert _cards.reverse_index(str(store) + ".nonexistent") == {}
 
 
+def test_remove_card_purges_reverse_index(store):
+    c = _cards.new_card(store)
+    _cards.bind_session(store, c, "codex", "sid-del")
+    assert _cards.card_for_sid(store, "sid-del") == c
+    assert _cards.remove_card(store, c) is True
+    assert _cards.card_for_sid(store, "sid-del") is None   # reverse map follows
+    assert c not in _cards.all_cards(store)
+    assert _cards.remove_card(store, "card::never") is False
+
+
 def test_survives_reload(store):
     cid = _cards.new_card(store, name="persist")
     _cards.bind_session(store, cid, "codex", "sid-z", from_="startup")

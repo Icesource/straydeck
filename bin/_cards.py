@@ -185,5 +185,18 @@ def reverse_index(path) -> dict:
     return _reverse_index(load(path))
 
 
+def remove_card(path, card_id) -> bool:
+    """Drop a card from the registry (on delete). The reverse index is derived,
+    so removing the forward entry purges its sids automatically. Returns True if
+    something was removed."""
+    with _locked(path):
+        d = load(path)
+        if card_id in d:
+            del d[card_id]
+            _atomic_dump(path, d)
+            return True
+    return False
+
+
 def all_cards(path) -> dict:
     return load(path)

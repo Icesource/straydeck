@@ -1364,6 +1364,8 @@ import _agent  # DD-045 Phase 0: the Agent seam (CLI flags / footer / headless).
 # Hard dependency, exactly like _subcard_api above — if the seam is broken the
 # server should fail to start, not silently keep running old hardcoded strings.
 _CLAUDE_AGENT = _agent.ClaudeAgent()
+import _cards  # DD-046: card-identity registry (card id ⊥ session id). Hard dep.
+CARDS_JSON = CACHE_DIR / "cards.json"
 
 
 class _LiveGlobals:
@@ -3883,6 +3885,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         _created.remove_by_sid(str(CREATED_JSON), s)
                     except Exception:
                         pass
+            # DD-046: a deleted card must also leave the card-identity registry,
+            # else its sid→card mapping lingers and a codex live record could
+            # re-attach to a ghost. The forward entry is keyed by the card id.
+            try:
+                _cards.remove_card(str(CARDS_JSON), iid)
+            except Exception:
+                pass
             # DD-038: a deleted card must also leave parked.json (parked + dimmed),
             # else a re-minted card with the same id would resurface 挂起/降级.
             try:
