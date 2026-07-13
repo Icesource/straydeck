@@ -208,5 +208,123 @@ def test_agent_for_defaults_to_claude():
     assert agent_for("claude").name == "claude"
 
 
-def test_default_agents_is_claude_only_in_phase_0():
-    assert [a.name for a in default_agents()] == ["claude"]
+def test_default_agents_is_which_gated():
+    # claude is always the baseline; codex appears only when its CLI is present.
+    assert [a.name for a in default_agents(which=lambda c: None)] == ["claude"]
+    both = default_agents(which=lambda c: "/x/" + c)
+    assert [a.name for a in both] == ["claude", "codex"]
+
+
+# =========================================================================== #
+# DD-045 Phase 1 — CodexAgent (source + Spike verified)
+# =========================================================================== #
+
+from _agent import CodexAgent, CodexTranscript, default_agent_name  # noqa: E402
+
+
+@pytest.fixture()
+def codex():
+    return CodexAgent()
+
+
+def test_codex_cannot_pre_mint_session_id(codex):
+    """No --session-id (openai/codex#13242) → id bound later via hook."""
+    assert codex.mint_session_id() is None
+
+
+def test_codex_launcher_ignores_happy(codex):
+    assert codex.launcher(happy=True) == "codex"
+    assert codex.launcher(happy=False) == "codex"
+
+
+def test_codex_start_flags_have_no_session_id(codex):
+    flags = codex.start_flags("some-sid", identity="I am a sub-card", prompt="go")
+    assert "--session-id" not in flags
+    assert "some-sid" not in flags               # sid is intentionally unused
+    assert flags == [
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-c", "developer_instructions=I am a sub-card",
+        "go",
+    ]
+
+
+def test_codex_skip_perms_flag(codex):
+    assert "--dangerously-bypass-approvals-and-sandbox" in codex.start_flags("s")
+    assert "--dangerously-bypass-approvals-and-sandbox" not in codex.start_flags("s", skip_perms=False)
+
+
+def test_codex_resume_uses_subcommand(codex):
+    assert codex.resume_flags("SID7") == [
+        "--dangerously-bypass-approvals-and-sandbox", "resume", "SID7",
+    ]
+
+
+def test_codex_identity_is_developer_instructions(codex):
+    # Spike-verified: lands as role=developer in the rollout.
+    assert codex.inject_identity_flags("hello") == ["-c", "developer_instructions=hello"]
+    assert codex.inject_identity_flags(None) == []
+
+
+def test_codex_headless_is_exec_ephemeral(codex):
+    argv = codex.headless_argv(model="gpt-5.3-codex-spark")
+    assert argv[:4] == ["exec", "--json", "--ephemeral", "--skip-git-repo-check"]
+    assert "-m" in argv and "gpt-5.3-codex-spark" in argv
+    assert "-s" in argv and "read-only" in argv
+    # no budget flag exists in codex
+    assert "--max-budget-usd" not in argv
+
+
+@pytest.mark.parametrize("event,expected", [
+    ("UserPromptSubmit", "running"),
+    ("Stop", "done_unread"),
+    ("SessionStart", "idle"),
+    ("PermissionRequest", "needs_you"),
+])
+def test_codex_status_for_maps_four_bands(codex, event, expected):
+    assert codex.status_for({"hook_event_name": event})[0] == expected
+
+
+def test_codex_has_no_sessionend_or_notification(codex):
+    """Source enum HookEventName has neither — ended is inferred, not evented."""
+    assert codex.status_for({"hook_event_name": "SessionEnd"}) == (None, None)
+    assert codex.status_for({"hook_event_name": "Notification"}) == (None, None)
+    assert codex.status_for({"hook_event_name": "PostToolUse"}) == (None, None)
+
+
+def test_codex_busy_marker_is_substring(codex):
+    # UNVERIFIED marker, kept as a substring so it tolerates case variants.
+    assert codex.busy_pane_marker() == "to interrupt"
+
+
+def test_codex_transcript_globs_date_sharded(tmp_path):
+    t = CodexTranscript(tmp_path)
+    d = tmp_path / "2026" / "07" / "13"
+    d.mkdir(parents=True)
+    f = d / "rollout-2026-07-13T00-00-00-019f-abc.jsonl"
+    f.write_text("{}")
+    assert t.find_session("019f-abc") == f
+    assert t.iter_sessions() == [f]
+    assert t.find_session("nope") is None
+
+
+# --- registry: which-gated, config default ---
+
+def test_default_agents_gated_on_which():
+    names = lambda w: [a.name for a in default_agents(which=w)]
+    assert names(lambda c: None) == ["claude"]                       # no codex
+    assert names(lambda c: "/x/codex" if c == "codex" else None) == ["claude", "codex"]
+
+
+def test_agent_for_codex_falls_back_when_cli_absent():
+    assert agent_for("codex", which=lambda c: None).name == "claude"
+    assert agent_for("codex", which=lambda c: "/x/codex").name == "codex"
+
+
+def test_default_agent_name_from_config(tmp_path):
+    cfg = tmp_path / "config.json"
+    assert default_agent_name(None) == "claude"
+    assert default_agent_name(str(cfg)) == "claude"                  # missing file
+    cfg.write_text('{"default_agent": "codex"}')
+    assert default_agent_name(str(cfg)) == "codex"
+    cfg.write_text('{"default_agent": "bogus"}')
+    assert default_agent_name(str(cfg)) == "claude"                  # invalid → claude

@@ -36,6 +36,7 @@ Two shapes here are deliberate, and a future CodexAgent depends on both:
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import uuid
@@ -49,10 +50,18 @@ _CLAUDE_PROJECTS_DIR = Path(
     os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects")
 )
 
+# codex stores rollouts under $CODEX_HOME/sessions/YYYY/MM/DD (date-sharded,
+# NOT cwd-sharded like claude), sid embedded in the filename.
+_CODEX_HOME = Path(os.environ.get("CODEX_HOME") or (HOME / ".codex"))
+
 # Claude Code hook `Notification.notification_type` values that mean "the AI has
 # stopped and is blocked on the human". Anything else (idle_prompt, auth_success)
 # must NOT downgrade an existing status. See live-state.py.
 CLAUDE_NEEDS_YOU_NOTIFICATIONS = frozenset({"permission_prompt", "elicitation_dialog"})
+
+# The stray live bands. Both agents map their hook events onto these.
+#   running / done_unread / idle / needs_you / ended
+# A status of None from status_for() means "leave the current status untouched".
 
 
 class Transcript:
@@ -204,14 +213,136 @@ class ClaudeAgent(Agent):
         return None, None
 
 
-def default_agents() -> list[Agent]:
-    return [ClaudeAgent()]
+class CodexTranscript(Transcript):
+    """codex's date-sharded rollout layout:
+        $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ISO>-<uuidv7>.jsonl
+    The sid (uuidv7) is embedded at the END of the filename, not the whole stem,
+    and dirs are by date not by cwd — so both globs differ from claude's. In
+    practice the SessionStart hook hands stray `transcript_path` directly, so
+    find_session is only a fallback for sessions discovered off-hook."""
+
+    def session_glob(self, sid: str) -> str:
+        return f"**/rollout-*-{sid}.jsonl"
+
+    def iter_sessions(self) -> list[Path]:
+        return sorted(self.root.glob("**/rollout-*.jsonl"))
 
 
-def agent_for(name: str | None) -> Agent:
-    """Resolve by name; unknown/empty → claude (every existing card is claude,
-    and a card carries no agent field until DD-046)."""
-    for a in default_agents():
+class CodexAgent(Agent):
+    name = "codex"
+    cli = "codex"
+
+    def __init__(self, sessions_dir: Path | None = None):
+        self.transcript = CodexTranscript(sessions_dir or (_CODEX_HOME / "sessions"))
+
+    def mint_session_id(self) -> str | None:
+        # codex has no --session-id (openai/codex#13242). The id is learned
+        # AFTER launch, from the SessionStart hook. DD-046 binds it then.
+        return None
+
+    def launcher(self, happy: bool = False) -> str:
+        # The Happy bridge wraps claude only; codex ignores it.
+        return "codex"
+
+    def start_flags(self, sid, *, skip_perms=True, identity=None, prompt=None) -> list[str]:
+        # No --session-id: sid cannot be pre-set, so it is intentionally unused
+        # here (bound later via hook). See mint_session_id / DD-046.
+        argv: list[str] = []
+        if skip_perms:
+            argv.append("--dangerously-bypass-approvals-and-sandbox")
+        argv += self.inject_identity_flags(identity)
+        if prompt:
+            argv.append(str(prompt))
+        return argv
+
+    def resume_flags(self, sid, *, skip_perms=True) -> list[str]:
+        argv: list[str] = []
+        if skip_perms:
+            argv.append("--dangerously-bypass-approvals-and-sandbox")
+        return argv + ["resume", str(sid)]
+
+    def inject_identity_flags(self, identity: str | None) -> list[str]:
+        """Verified on 0.143.0: `-c developer_instructions=<text>` injects the
+        text as a `developer` role message (source: config_toml.rs:223 →
+        session/mod.rs:3264; Spike marker landed in role=developer). No CLI flag
+        equivalent to --append-system-prompt exists (openai/codex#11117)."""
+        if not identity:
+            return []
+        return ["-c", f"developer_instructions={identity}"]
+
+    def headless_argv(self, *, model, budget=None, disallowed_tools=None) -> list[str]:
+        """`codex exec` non-interactive. `--ephemeral` = claude's
+        --no-session-persistence (no rollout, no re-ingestion). No budget flag
+        (openai/codex has none — the token cap lives in the caller). Tools are
+        constrained via the sandbox, not a --disallowedTools flag. NOTE: the AI
+        worker layer stays on claude (user's call), so this is here for
+        completeness / a claude-absent fallback, not wired tonight."""
+        argv = ["exec", "--json", "--ephemeral", "--skip-git-repo-check"]
+        if model:
+            argv += ["-m", str(model)]
+        # read-only sandbox is the closest analog to claude's disallowedTools.
+        argv += ["-s", "read-only"]
+        return argv
+
+    def busy_pane_marker(self) -> str:
+        # ⚠️ UNVERIFIED: the exact codex TUI footer text while generating was not
+        # confirmed (the Spike model call 503'd before the TUI rendered). The
+        # binary contains "to interrupt" / "Working" / "Thinking"; "to interrupt"
+        # is used as a substring (matches "Esc to interrupt" case-variants too).
+        # MUST be confirmed against a live codex TUI before trusting needs_you
+        # inference for codex cards. See DD-045 §⑤.
+        return "to interrupt"
+
+    def status_for(self, payload: dict) -> tuple[str | None, str | None]:
+        """codex hook events → stray bands. Event names verified against the
+        source enum HookEventName (protocol.rs:1483, exactly 10 events; there is
+        NO SessionEnd and NO Notification). `ended` therefore has no event and is
+        inferred elsewhere (holder process death)."""
+        event = payload.get("hook_event_name") or ""
+        if event == "UserPromptSubmit":
+            return "running", None
+        if event == "Stop":
+            return "done_unread", None
+        if event == "SessionStart":
+            return "idle", None
+        if event == "PermissionRequest":
+            return "needs_you", "等待你授权 / 输入"
+        return None, None
+
+
+# --------------------------------------------------------------------------- #
+# registry
+# --------------------------------------------------------------------------- #
+
+_DEFAULT_AGENT_KEY = "default_agent"
+
+
+def default_agents(which=shutil.which) -> list[Agent]:
+    """claude is always present (stray's baseline); codex only if its CLI is on
+    PATH — an absent agent self-disables, exactly like a status Provider."""
+    agents: list[Agent] = [ClaudeAgent()]
+    if which("codex"):
+        agents.append(CodexAgent())
+    return agents
+
+
+def default_agent_name(config_path=None) -> str:
+    """The globally-configured default agent (chosen at install, changeable in
+    settings). Falls back to claude — every existing card is claude, and claude
+    is the safe baseline when the config is absent/unreadable."""
+    if not config_path:
+        return "claude"
+    try:
+        name = json.loads(Path(config_path).read_text()).get(_DEFAULT_AGENT_KEY)
+    except Exception:
+        name = None
+    return name if name in ("claude", "codex") else "claude"
+
+
+def agent_for(name: str | None, which=shutil.which) -> Agent:
+    """Resolve an agent by name. Unknown/empty → claude. If codex is requested
+    but its CLI is gone, fall back to claude rather than launch a missing binary."""
+    for a in default_agents(which=which):
         if a.name == name:
             return a
-    return default_agents()[0]
+    return ClaudeAgent()
