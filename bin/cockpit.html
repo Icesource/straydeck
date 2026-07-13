@@ -216,9 +216,11 @@
   .name .ws .lv{color:var(--hair);border:1px solid var(--hair);border-radius:3px;padding:0 4px;font-size:9.5px}
   /* DD-045: agent 徽章 —— 低调的细描边小标,只用颜色区分(codex 淡蓝 / claude 灰),
      不抢眼。无填充、常规字重、半透明。 */
-  .name .ws .agentbadge{font-family:var(--mono);font-size:8.5px;line-height:1;padding:1px 4px;border-radius:4px;letter-spacing:.02em;font-weight:400;flex:none;text-transform:lowercase;opacity:.5}
-  .name .ws .agentbadge.codex{color:#8096a8;border:1px solid color-mix(in srgb,#5b9bd5 16%,transparent)}
-  .name .ws .agentbadge.claude{color:#a5817a;border:1px solid color-mix(in srgb,#d97757 18%,transparent)}
+  .name .ws .agentbadge{display:inline-flex;align-items:center;flex:none;opacity:.6;transition:opacity .15s}
+  .name .ws .agentbadge svg{display:block}
+  .row:hover .name .ws .agentbadge{opacity:.9}
+  .name .ws .agentbadge.codex{color:#10a37f}   /* OpenAI 绿 */
+  .name .ws .agentbadge.claude{color:#d97757}  /* Claude 珊瑚 */
   body[data-view="project"] .name .ws{display:none}
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
@@ -1402,6 +1404,16 @@
   // in the card family is still running, the whole card is 进行中, not 待查看.
   const FAM_RANK={needs_you:0,running:1,done_unread:2,idle:3,done:4,archived:5,parked:6,paused:7};
   const LV={card:'卡',chip:'片'};  // DD-033: thread level removed (card = session)
+  // DD-045: agent 用各自 logo 的小图标标 —— claude=珊瑚日芒(12 道光),
+  // codex=OpenAI 花结。用 currentColor,颜色由 .agentbadge.<agent> 决定。
+  const AGENT_MARK=(()=>{
+    let rays='';
+    for(let i=0;i<12;i++){const a=i*Math.PI/6;
+      rays+=`<line x1="${(12+3.3*Math.cos(a)).toFixed(1)}" y1="${(12+3.3*Math.sin(a)).toFixed(1)}" x2="${(12+8.4*Math.cos(a)).toFixed(1)}" y2="${(12+8.4*Math.sin(a)).toFixed(1)}"/>`;}
+    const claude=`<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><g stroke="currentColor" stroke-width="1.7" stroke-linecap="round">${rays}</g></svg>`;
+    const codex=`<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.99 5.99 0 0 0-4 2.9 6.05 6.05 0 0 0 .75 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.05 6.05 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.5 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 22a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.35-1.97V11.6a.79.79 0 0 0 .39.68l5.82 3.36-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.4L15.11 7.2a.08.08 0 0 1 .07 0l4.83 2.79a4.5 4.5 0 0 1-.68 8.12v-5.68a.79.79 0 0 0-.39-.67zm2.01-3.03-.14-.09-4.78-2.76a.78.78 0 0 0-.79 0L9.4 9.25V6.92a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.69 4.66zM8.3 12.86l-2.02-1.17a.08.08 0 0 1-.04-.05V6.06a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.45a.79.79 0 0 0-.39.68zm1.1-2.37L12 8.98l2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>`;
+    return {claude,codex};
+  })();
   // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
   // main/side tier split comes from cache/config.json `main_workspaces`
   // (user-local, never committed). Unset/empty → everything is 'main'.
@@ -1694,11 +1706,10 @@
     if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">${t('no_progress','(还没有进度总结)')}</div>`);
     return `<div class="subdetail">${parts.join('')}</div>`;}
   function rowEl(r){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
-    // DD-045: agent 徽章 —— 两个都显示(codex 蓝 / claude 灰),放在工作区名后。
-    // 都标而非只标非默认,这样将来默认切成 codex 也不会有歧义。药丸圆角+填充,
-    // 与外框描边的 lv/状态 chip 明显区分。
+    // DD-045: agent 用各自 logo 小图标标(claude 珊瑚日芒 / codex OpenAI 花结),
+    // 放工作区名后。都标,将来默认切换无歧义。
     const _ag=r.agent==='codex'?'codex':'claude';
-    const ag=`<span class="agentbadge ${_ag}">${_ag}</span>`;
+    const ag=`<span class="agentbadge ${_ag}" title="${_ag}">${AGENT_MARK[_ag]}</span>`;
     const seal=r.sealed?`<span class="lv sealed">${t('seal_sealed','沉淀')}</span>`:(r.archived?`<span class="lv arch">${t('seal_arch','📦 已归档')}</span>`:'');
     let roll='';
     if(r.children&&r.children.length){const c=subRollup(r.children);
