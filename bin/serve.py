@@ -3655,7 +3655,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             parts = (_claude_launch().split() + ["--session-id", child_sid, "--dangerously-skip-permissions"]
                      + ([prompt] if prompt else []))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
-        inner, holder_name = _wrap_in_holder(token, inner)
+        # holder 必须按【预铸的真 child_sid】命名(stray-<child_sid8>),不是临时 token。
+        # 否则 tmux 会话叫 stray-new-XXXX,而任何走「新起」分支的 _open_terminal(child_sid) 会
+        # 造 stray-<child_sid8> —— 名字对不上,`new-session -A` 的 attach-or-create 兜底失效 →
+        # 起第二个 claude → 同一 sid 分叉(single-driver)。预铸后 child_sid 在 t=0 就有,直接用。
+        # (用户 2026-07-13:agent-env holder 叫 stray-new-8b64、非 stray-<sid>。)
+        inner, holder_name = _wrap_in_holder(child_sid, inner)
         import socket as _socket
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
@@ -3674,7 +3679,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(e)})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
                              "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
-                             "name": "stray-" + token[:8], "based": True, "happy": _happy_enabled()}
+                             # name 也按 child_sid(600/3254 行有路径把 name 当 holder 读):与 holder 一致
+                             "name": "stray-" + child_sid[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         if _created is not None:
             try:
