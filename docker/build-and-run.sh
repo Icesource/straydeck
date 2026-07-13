@@ -92,9 +92,18 @@ fi
 echo "== 6) 构建镜像 + 起容器(挂 ~/.codex 给 codex 鉴权/会话)=="
 docker build -f "$REPO_ROOT/docker/Dockerfile" -t stray-codex-test "$REPO_ROOT" >/dev/null
 docker rm -f stray-codex >/dev/null 2>&1 || true
+# codex 会话记录的 cwd 是宿主原路径(如 /Users/bby/Code/…)。把这些项目目录按
+# 【原路径】挂进容器(只读,保护宿主文件),codex resume 才能 cd 到会话目录 ——
+# 否则容器里没这些路径,codex 会问"用会话目录还是 /app"。read-only=能续聊/读文件,
+# 要让 codex 真改文件把 :ro 去掉(会写宿主,谨慎)。
+PROJ_MOUNTS=""
+for d in "$HOME/Code" "$HOME/cursor-projects"; do
+  [ -d "$d" ] && PROJ_MOUNTS="$PROJ_MOUNTS -v $d:$d:ro"
+done
 docker run -d --name stray-codex -p "$PORT:9876" \
   -v "$ISO:/app/cache" \
   -v "$HOME/.codex:/root/.codex" \
+  $PROJ_MOUNTS \
   stray-codex-test >/dev/null
 sleep 3
 TOK="$(docker exec stray-codex cat /app/cache/lan_token 2>/dev/null || true)"

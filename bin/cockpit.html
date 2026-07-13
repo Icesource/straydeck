@@ -214,11 +214,11 @@
   .name .t{font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text;cursor:text}
   .name .ws{font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);margin-top:1px;display:flex;align-items:center;gap:6px}
   .name .ws .lv{color:var(--hair);border:1px solid var(--hair);border-radius:3px;padding:0 4px;font-size:9.5px}
-  /* DD-045: agent 徽章 —— 两个都显示的填充药丸,圆角+填充,和外框描边的
-     lv/状态 chip 明显区分(不再平级)。codex 蓝、claude 灰,对称。 */
-  .name .ws .agentbadge{font-family:var(--mono);font-size:9px;line-height:1;padding:2px 6px;border-radius:9px;letter-spacing:.02em;font-weight:700;flex:none;text-transform:lowercase}
-  .name .ws .agentbadge.codex{color:#bcdcff;background:linear-gradient(180deg,color-mix(in srgb,#5b9bd5 32%,transparent),color-mix(in srgb,#5b9bd5 20%,transparent));border:1px solid color-mix(in srgb,#5b9bd5 55%,transparent)}
-  .name .ws .agentbadge.claude{color:var(--ink-dim);background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid var(--hair)}
+  /* DD-045: agent 徽章 —— 低调的细描边小标,只用颜色区分(codex 淡蓝 / claude 灰),
+     不抢眼。无填充、常规字重、半透明。 */
+  .name .ws .agentbadge{font-family:var(--mono);font-size:9px;line-height:1;padding:1px 4px;border-radius:4px;letter-spacing:.02em;font-weight:400;flex:none;text-transform:lowercase;opacity:.68}
+  .name .ws .agentbadge.codex{color:#7aa8d0;border:1px solid color-mix(in srgb,#5b9bd5 26%,transparent)}
+  .name .ws .agentbadge.claude{color:var(--ink-faint);border:1px solid var(--hair-soft)}
   body[data-view="project"] .name .ws{display:none}
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}

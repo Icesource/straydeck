@@ -1342,8 +1342,19 @@ def _resume_cwd_for(sid: str) -> str:
     except Exception:
         pass
     try:
-        return (json.loads(LOCATIONS_JSON.read_text()).get("by_session_id", {})
-                .get(sid) or {}).get("cwd") or ""
+        loc = (json.loads(LOCATIONS_JSON.read_text()).get("by_session_id", {})
+               .get(sid) or {}).get("cwd")
+        if loc:
+            return loc
+    except Exception:
+        pass
+    # DD-045: codex sessions aren't in claude's projects/ or session_locations.
+    # Their cwd lives in the extract json (session_meta.cwd). Reading it here lets
+    # the terminal `cd` into the right dir, so `codex resume` doesn't prompt
+    # "which working directory" (and file ops land in the real project).
+    try:
+        return json.loads(
+            (CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("cwd") or ""
     except Exception:
         return ""
 
