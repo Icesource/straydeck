@@ -116,6 +116,36 @@ def test_reverse_index_ignores_sessionless_cards(store):
 # durability
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+# _assemble integration: sid_to_card decoupling, backward compatible
+# --------------------------------------------------------------------------- #
+
+def test_assemble_build_card_honors_registry_else_sid():
+    import _assemble
+    fm = {"cwd": "/tmp", "status": "active", "user_turns": "3"}
+    # empty registry → deterministic card::<sid> (today's behavior)
+    c1 = _assemble.build_card("SIDX", fm, "", "", None, None, {},
+                              "2026-01-01T00:00:00Z")
+    assert c1["id"] == "card::SIDX"
+    assert c1["sessions"] == ["SIDX"]          # sessions stays a bare-sid list
+    # registered (codex card) → the minted card id wins
+    c2 = _assemble.build_card("SIDX", fm, "", "", None, None, {},
+                              "2026-01-01T00:00:00Z",
+                              sid_to_card={"SIDX": "card::minted-uuid"})
+    assert c2["id"] == "card::minted-uuid"
+    assert c2["sessions"] == ["SIDX"]
+
+
+def test_reverse_index_map_matches_per_sid_lookup(store):
+    c1 = _cards.new_card(store)
+    c2 = _cards.new_card(store)
+    _cards.bind_session(store, c1, "claude", "s1")
+    _cards.bind_session(store, c2, "codex", "s2")
+    m = _cards.reverse_index(store)
+    assert m == {"s1": c1, "s2": c2}
+    assert _cards.reverse_index(str(store) + ".nonexistent") == {}
+
+
 def test_survives_reload(store):
     cid = _cards.new_card(store, name="persist")
     _cards.bind_session(store, cid, "codex", "sid-z", from_="startup")

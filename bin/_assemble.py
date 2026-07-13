@@ -33,6 +33,12 @@ import os
 
 import classify as c
 import _resources  # DD-035 S1: canonical type/identity from URL grammar
+import _cards      # DD-046: card id ⊥ session id (reverse index sid → card_id)
+
+# DD-046: the card-identity registry. Empty until codex cards populate it
+# (Phase 1); an empty store makes every assemble lookup fall back to
+# card::<sid>, i.e. today's behavior.
+CARDS_JSON = str(c.CACHE_DIR / "cards.json")
 
 
 # ---------- small pure helpers ----------------------------------------------
@@ -244,11 +250,17 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
 def build_card(sid: str, fm: dict, body: str, raw_fm: str,
                prior_init: dict | None, created_ent: dict | None,
                hidden_by_init: dict[str, set[str]], now_iso: str,
-               anchor_overrides: dict[str, str] | None = None) -> dict:
+               anchor_overrides: dict[str, str] | None = None,
+               sid_to_card: dict[str, str] | None = None) -> dict:
     """One session → one card. Field sources per DD-033's table."""
     cwd = fm.get("cwd") or ""
     ws_name = c._ws_name_for_cwd(cwd)
-    cid = "card::" + sid
+    # DD-046: card id ⊥ session id. A card registered in _cards (e.g. a codex
+    # card, whose id was minted as card::<uuid4> before its sid was known) owns
+    # this sid → build under that id. Otherwise the id is the deterministic
+    # card::<sid> (every existing card, and any wild/un-registered session).
+    # With an empty registry this is byte-for-byte the old behavior.
+    cid = (sid_to_card or {}).get(sid) or ("card::" + sid)
     # hidden_artifacts overrides may be keyed by the prior (pre-migration)
     # id or by the canonical card::<sid> — honor both.
     hidden = set(hidden_by_init.get(cid) or set())
@@ -313,7 +325,8 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
              tomb_sids: dict[str, str], hidden_by_init: dict[str, set[str]],
              now_iso: str, *, hot_hours: int | None = None,
              min_turns: int | None = None,
-             anchor_overrides: dict[str, str] | None = None) -> dict:
+             anchor_overrides: dict[str, str] | None = None,
+             sid_to_card: dict[str, str] | None = None) -> dict:
     """Assemble the full mindmap. Pure: every input is an argument.
 
     all_summaries: [(sid, fm, body, raw_fm)] — classify.collect_summaries()
@@ -364,7 +377,8 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
             except (TypeError, ValueError):
                 pass
         card = build_card(sid, fm, body, raw_fm, prior_init, created_ent,
-                          hidden_by_init, now_iso, anchor_overrides)
+                          hidden_by_init, now_iso, anchor_overrides,
+                          sid_to_card=sid_to_card)
         if card["id"] in dead_ids or (prior_init or {}).get("id") in dead_ids:
             continue
         cards.append(card)
@@ -471,7 +485,8 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     new_mm = assemble(all_summaries, prior, c.load_created_cards_map(),
                       deleted_ids, archived_ids, tomb_sids,
                       c.load_hidden_artifacts(), c.now_utc_iso(),
-                      anchor_overrides=c.load_anchor_overrides())
+                      anchor_overrides=c.load_anchor_overrides(),
+                      sid_to_card=_cards.reverse_index(CARDS_JSON))
 
     n_cards = sum(len(w["initiatives"]) for w in new_mm["workspaces"])
     print(f"[assemble] {len(all_summaries)} summaries → {n_cards} cards in "

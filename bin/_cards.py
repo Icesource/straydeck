@@ -178,5 +178,12 @@ def card_for_sid(path, sid) -> str | None:
     return _reverse_index(load(path)).get(sid)
 
 
+def reverse_index(path) -> dict:
+    """The whole sid → card_id map (one disk read). Empty dict if no store —
+    which makes every _assemble lookup fall back to card::<sid>, i.e. today's
+    behavior, until the registry is populated (codex cards, Phase 1)."""
+    return _reverse_index(load(path))
+
+
 def all_cards(path) -> dict:
     return load(path)
