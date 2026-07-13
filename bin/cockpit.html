@@ -546,6 +546,18 @@
   .termhead .tdot{width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 3px var(--run-bg);flex:none}
   .termhead code{color:var(--ink);font-size:11.5px}
   .termhead .tsp{flex:1}
+  /* 终端主题切换器:点 🎨 弹出主题清单,点一条实时套到所有终端(试用式),选中记 localStorage */
+  .termtheme{position:relative}
+  .termtheme-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:20;min-width:190px;max-height:60vh;overflow:auto;
+    padding:5px;border-radius:11px;border:1px solid var(--hair);background:var(--panel,#14151a);
+    box-shadow:0 14px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:1px}
+  .termtheme-menu[hidden]{display:none}
+  .tt-item{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:8px;cursor:pointer;font-size:12px;color:var(--ink-dim);white-space:nowrap}
+  .tt-item:hover{background:rgba(255,255,255,.06);color:var(--ink)}
+  .tt-item.on{background:color-mix(in srgb,var(--run) 22%,transparent);color:var(--ink)}
+  .tt-item.on::after{content:'✓';margin-left:auto;color:var(--run)}
+  .tt-sw{flex:none;width:26px;height:16px;border-radius:4px;border:1px solid rgba(255,255,255,.14);display:flex;overflow:hidden}
+  .tt-sw i{flex:1;height:100%}
   .termtabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .ttab{font-size:11px;font-family:var(--mono);background:var(--bg-row);border:1px solid var(--hair);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--ink-dim);display:inline-flex;gap:6px;align-items:center}
   .ttab.on{border-color:var(--run);color:var(--ink)}
@@ -2212,7 +2224,7 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
@@ -2291,6 +2303,48 @@
     const o=m.querySelector('.term-loading'); if(!o)return;
     o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…'); o.querySelector('.tl-sub').textContent=sub||''; o.hidden=false; }
   function hideTermLoading(){ const o=document.getElementById('termModal')?.querySelector('.term-loading'); if(o)o.hidden=true; }
+  // ── 终端配色主题(纯前端·实时) ────────────────────────────────────────────
+  // ttyd 把 xterm 实例暴露成 window.term,且 /term 代理与 cockpit 同源 → 父页面能直接
+  // 改 iframe.contentWindow.term 的主题,【不重开终端】即时生效。serve 端起 ttyd 时套的是
+  // Tokyo Night(_TTYD_LOOK),这里可覆盖成用户挑的那个;localStorage 记住、新终端自动套。
+  const TERM_THEMES=[
+    {k:'tokyo-night',label:'Tokyo Night',t:{background:'#1a1b26',foreground:'#c0caf5',cursor:'#c0caf5',cursorAccent:'#1a1b26',selectionBackground:'#2e3c64',black:'#15161e',red:'#f7768e',green:'#9ece6a',yellow:'#e0af68',blue:'#7aa2f7',magenta:'#bb9af7',cyan:'#7dcfff',white:'#a9b1d6',brightBlack:'#414868',brightRed:'#f7768e',brightGreen:'#9ece6a',brightYellow:'#e0af68',brightBlue:'#7aa2f7',brightMagenta:'#bb9af7',brightCyan:'#7dcfff',brightWhite:'#c0caf5'}},
+    {k:'catppuccin',label:'Catppuccin Mocha',t:{background:'#1e1e2e',foreground:'#cdd6f4',cursor:'#f5e0dc',cursorAccent:'#1e1e2e',selectionBackground:'#585b70',black:'#45475a',red:'#f38ba8',green:'#a6e3a1',yellow:'#f9e2af',blue:'#89b4fa',magenta:'#f5c2e7',cyan:'#94e2d5',white:'#bac2de',brightBlack:'#585b70',brightRed:'#f38ba8',brightGreen:'#a6e3a1',brightYellow:'#f9e2af',brightBlue:'#89b4fa',brightMagenta:'#f5c2e7',brightCyan:'#94e2d5',brightWhite:'#a6adc8'}},
+    {k:'one-dark',label:'One Dark',t:{background:'#282c34',foreground:'#abb2bf',cursor:'#528bff',cursorAccent:'#282c34',selectionBackground:'#3e4451',black:'#282c34',red:'#e06c75',green:'#98c379',yellow:'#e5c07b',blue:'#61afef',magenta:'#c678dd',cyan:'#56b6c2',white:'#abb2bf',brightBlack:'#5c6370',brightRed:'#e06c75',brightGreen:'#98c379',brightYellow:'#e5c07b',brightBlue:'#61afef',brightMagenta:'#c678dd',brightCyan:'#56b6c2',brightWhite:'#ffffff'}},
+    {k:'dracula',label:'Dracula',t:{background:'#282a36',foreground:'#f8f8f2',cursor:'#f8f8f2',cursorAccent:'#282a36',selectionBackground:'#44475a',black:'#21222c',red:'#ff5555',green:'#50fa7b',yellow:'#f1fa8c',blue:'#bd93f9',magenta:'#ff79c6',cyan:'#8be9fd',white:'#f8f8f2',brightBlack:'#6272a4',brightRed:'#ff6e6e',brightGreen:'#69ff94',brightYellow:'#ffffa5',brightBlue:'#d6acff',brightMagenta:'#ff92df',brightCyan:'#a4ffff',brightWhite:'#ffffff'}},
+    {k:'gruvbox',label:'Gruvbox Dark',t:{background:'#282828',foreground:'#ebdbb2',cursor:'#ebdbb2',cursorAccent:'#282828',selectionBackground:'#504945',black:'#282828',red:'#cc241d',green:'#98971a',yellow:'#d79921',blue:'#458588',magenta:'#b16286',cyan:'#689d6a',white:'#a89984',brightBlack:'#928374',brightRed:'#fb4934',brightGreen:'#b8bb26',brightYellow:'#fabd2f',brightBlue:'#83a598',brightMagenta:'#d3869b',brightCyan:'#8ec07c',brightWhite:'#ebdbb2'}},
+    {k:'nord',label:'Nord',t:{background:'#2e3440',foreground:'#d8dee9',cursor:'#d8dee9',cursorAccent:'#2e3440',selectionBackground:'#434c5e',black:'#3b4252',red:'#bf616a',green:'#a3be8c',yellow:'#ebcb8b',blue:'#81a1c1',magenta:'#b48ead',cyan:'#88c0d0',white:'#e5e9f0',brightBlack:'#4c566a',brightRed:'#bf616a',brightGreen:'#a3be8c',brightYellow:'#ebcb8b',brightBlue:'#81a1c1',brightMagenta:'#b48ead',brightCyan:'#8fbcbb',brightWhite:'#eceff4'}},
+    {k:'solarized-dark',label:'Solarized Dark',t:{background:'#002b36',foreground:'#839496',cursor:'#93a1a1',cursorAccent:'#002b36',selectionBackground:'#073642',black:'#073642',red:'#dc322f',green:'#859900',yellow:'#b58900',blue:'#268bd2',magenta:'#d33682',cyan:'#2aa198',white:'#eee8d5',brightBlack:'#586e75',brightRed:'#cb4b16',brightGreen:'#586e75',brightYellow:'#657b83',brightBlue:'#839496',brightMagenta:'#6c71c4',brightCyan:'#93a1a1',brightWhite:'#fdf6e3'}},
+    {k:'github-dark',label:'GitHub Dark',t:{background:'#0d1117',foreground:'#c9d1d9',cursor:'#c9d1d9',cursorAccent:'#0d1117',selectionBackground:'#163356',black:'#484f58',red:'#ff7b72',green:'#3fb950',yellow:'#d29922',blue:'#58a6ff',magenta:'#bc8cff',cyan:'#39c5cf',white:'#b1bac4',brightBlack:'#6e7681',brightRed:'#ffa198',brightGreen:'#56d364',brightYellow:'#e3b341',brightBlue:'#79c0ff',brightMagenta:'#d2a8ff',brightCyan:'#56d4dd',brightWhite:'#f0f6fc'}},
+    {k:'solarized-light',label:'Solarized Light',t:{background:'#fdf6e3',foreground:'#657b83',cursor:'#586e75',cursorAccent:'#fdf6e3',selectionBackground:'#eee8d5',black:'#073642',red:'#dc322f',green:'#859900',yellow:'#b58900',blue:'#268bd2',magenta:'#d33682',cyan:'#2aa198',white:'#eee8d5',brightBlack:'#002b36',brightRed:'#cb4b16',brightGreen:'#586e75',brightYellow:'#657b83',brightBlue:'#839496',brightMagenta:'#6c71c4',brightCyan:'#93a1a1',brightWhite:'#fdf6e3'}},
+    {k:'github-light',label:'GitHub Light',t:{background:'#ffffff',foreground:'#24292f',cursor:'#24292f',cursorAccent:'#ffffff',selectionBackground:'#add6ff',black:'#24292f',red:'#cf222e',green:'#116329',yellow:'#4d2d00',blue:'#0969da',magenta:'#8250df',cyan:'#1b7c83',white:'#6e7781',brightBlack:'#57606a',brightRed:'#a40e26',brightGreen:'#1a7f37',brightYellow:'#633c01',brightBlue:'#218bff',brightMagenta:'#a475f9',brightCyan:'#3192aa',brightWhite:'#8c959f'}},
+  ];
+  function _themeByKey(k){ return TERM_THEMES.find(x=>x.k===k)||TERM_THEMES[0]; }
+  function curTermTheme(){ try{ return localStorage.getItem('strayTermTheme')||'tokyo-night'; }catch(_){ return 'tokyo-night'; } }
+  function _setXtermTheme(term,t){ try{ if(term.options){ term.options.theme=t; } else if(term.setOption){ term.setOption('theme',t); } }catch(_){} }
+  // 把主题套到某个 iframe(term 可能还没就绪 → 轮询到 ~2.4s)
+  function _applyThemeToFrame(f,th){ if(!f)return; let n=0; (function poll(){ let term=null;
+    try{ term=f.contentWindow&&f.contentWindow.term; }catch(_){}
+    if(term){ _setXtermTheme(term,th.t); try{ f.style.background=th.t.background; }catch(_){} return; }
+    if(n++<24) setTimeout(poll,100); })(); }
+  // 应用到所有已开终端 + 记住 + 刷新菜单勾选
+  function applyTermTheme(k){ const th=_themeByKey(k); try{ localStorage.setItem('strayTermTheme',k); }catch(_){}
+    const m=document.getElementById('termModal'); if(m){ m.querySelectorAll('.termstack iframe').forEach(f=>_applyThemeToFrame(f,th)); }
+    document.querySelectorAll('.tt-item').forEach(el=>el.classList.toggle('on',el.dataset.k===k)); }
+  function buildThemeMenu(menu){ const cur=curTermTheme();
+    menu.innerHTML=TERM_THEMES.map(x=>{ const t=x.t;
+      const sw=`<span class="tt-sw"><i style="background:${t.background}"></i><i style="background:${t.red}"></i><i style="background:${t.green}"></i><i style="background:${t.blue}"></i><i style="background:${t.foreground}"></i></span>`;
+      return `<div class="tt-item${x.k===cur?' on':''}" data-k="${x.k}" onclick="applyTermTheme('${x.k}')">${sw}<span>${esc(x.label)}</span></div>`;
+    }).join(''); }
+  function toggleThemeMenu(e){ if(e){ e.stopPropagation(); }
+    const menu=document.querySelector('#termModal .termtheme-menu'); if(!menu)return;
+    if(menu.hidden){ buildThemeMenu(menu); menu.hidden=false;
+      setTimeout(()=>document.addEventListener('click',_closeThemeMenu,{once:true}),0);
+    } else { menu.hidden=true; } }
+  function _closeThemeMenu(ev){ const menu=document.querySelector('#termModal .termtheme-menu');
+    if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
+    menu.hidden=true; }
+
   function addTerm(sid,url,reused){
     const stack=getTermModal().querySelector('.termstack');
     // 幂等:同一个 sid 已有 iframe 就不再追加。多路径并发开同一终端(openTerminal 在 await 前查
@@ -2309,6 +2363,8 @@
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
         d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
         _imeAttachLog(d, sid); } }catch(_){}   // 临时诊断,定位完即删
+      // serve 端 ttyd 起时套的是 Tokyo Night;若用户挑了别的主题,load 后覆盖成它。
+      if(curTermTheme()!=='tokyo-night') _applyThemeToFrame(f,_themeByKey(curTermTheme()));
     });
     setTimeout(hideTermLoading,8000);
     stack.appendChild(f);
