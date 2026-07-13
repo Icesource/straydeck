@@ -21,9 +21,13 @@ COPY prompts/ /app/prompts/
 # 绑 0.0.0.0(serve 因非 loopback 自动开 token 鉴权);缓存/CODEX_HOME 运行时挂载。
 ENV STRAY_BIND=0.0.0.0
 ENV STRAY_CACHE_DIR=/app/cache
-# codex 走宿主代理(OrbStack: host.docker.internal 指宿主)
+# codex 走宿主代理(OrbStack: host.docker.internal 桥接宿主 127.0.0.1:10808)
 ENV HTTPS_PROXY=http://host.docker.internal:10808
 ENV HTTP_PROXY=http://host.docker.internal:10808
+# 关键:终端里 codex 经 ttyd→bash→tmux→bash -lc 启动,tmux server 会丢掉
+# HTTPS_PROXY(它只透传自己 update-environment 的白名单变量)。把代理写进
+# /etc/profile.d,让内层登录 shell(bash -lc)一定重新导出 → codex 拿得到代理。
+RUN printf 'export HTTPS_PROXY=http://host.docker.internal:10808\nexport HTTP_PROXY=http://host.docker.internal:10808\nexport https_proxy=http://host.docker.internal:10808\nexport http_proxy=http://host.docker.internal:10808\n' > /etc/profile.d/stray-proxy.sh
 EXPOSE 9876
 
 CMD ["python3", "/app/bin/serve.py", "--no-open"]
