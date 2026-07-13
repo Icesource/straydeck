@@ -43,7 +43,7 @@ def _codex_ingest_enabled() -> bool:
     if (os.environ.get("STRAY_CODEX_INGEST") or "").lower() in ("1", "true", "yes"):
         return True
     try:
-        cfg = json.loads((REPO_ROOT / "cache" / "config.json").read_text())
+        cfg = json.loads((CACHE_DIR / "config.json").read_text())
         return bool(cfg.get("codex_ingest"))
     except Exception:
         return False
@@ -52,7 +52,9 @@ def _codex_ingest_enabled() -> bool:
 _CODEX_TRANSCRIPT = CodexAgent().transcript
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CACHE_DIR = REPO_ROOT / "cache"
+# STRAY_CACHE_DIR: test / isolated-run / Docker override (same contract as
+# classify.py and serve.py). Lets an isolated pipeline write to its own cache.
+CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
 SESSIONS_DIR = CACHE_DIR / "sessions"
 STATE_FILE = CACHE_DIR / "state.json"
 

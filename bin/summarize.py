@@ -43,7 +43,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 # STRAY_PROJECTS_DIR overrides the source dir (test isolation; matches serve.py).
 PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR") or (HOME / ".claude" / "projects"))
-CACHE_DIR = REPO_ROOT / "cache"
+# STRAY_CACHE_DIR: test / isolated-run / Docker override (matches classify/serve).
+CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
 SESSIONS_DIR = CACHE_DIR / "sessions"
 SUMMARIES_DIR = CACHE_DIR / "summaries"
 LOCKS_DIR = CACHE_DIR / ".locks"

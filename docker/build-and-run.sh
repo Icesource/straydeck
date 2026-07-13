@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# DD-045 Docker 测试(view 阶段):在隔离容器里跑 stray 驾驶舱,含 codex 卡。
+#
+# 做什么:
+#   1. 播种一份隔离缓存(复制实时 cache,得到你的真卡)
+#   2. 开 codex 摄取,extract 你的 ~/.codex/sessions → 会话 json
+#   3. summarize 近期 hot codex 会话(claude haiku,走 10808 代理)
+#   4. assemble → 隔离 dashboard.json(真卡 + codex 卡)
+#   5. 构建镜像 + 起容器,把驾驶舱映射到 host 9877(不碰你的实时 9876)
+#
+# 完全隔离:不写你的实时 cache、不合并、不重启你的 serve。
+# 用法:bash docker/build-and-run.sh
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LIVE_CACHE="${STRAY_LIVE_CACHE:-$HOME/Code/claude-stray/cache}"
+ISO="${STRAY_ISO_CACHE:-/tmp/stray-docker-cache}"
+PROXY="${STRAY_PROXY:-http://127.0.0.1:10808}"
+PORT="${STRAY_DOCKER_PORT:-9877}"
+export HTTPS_PROXY="$PROXY" HTTP_PROXY="$PROXY"
+
+echo "== 1) 播种隔离缓存 $ISO =="
+rm -rf "$ISO"; mkdir -p "$ISO"
+[ -d "$LIVE_CACHE" ] && cp -R "$LIVE_CACHE/." "$ISO"/ 2>/dev/null || true
+python3 - "$ISO" <<'PY'
+import json, sys, os
+p = os.path.join(sys.argv[1], "config.json")
+d = json.load(open(p)) if os.path.exists(p) else {}
+d["codex_ingest"] = True
+json.dump(d, open(p, "w"), ensure_ascii=False, indent=2)
+PY
+
+echo "== 2) extract(codex on)=="
+STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/extract.py"
+
+echo "== 3) summarize 近期 hot codex 会话 =="
+HOT_SIDS=$(STRAY_CACHE_DIR="$ISO" python3 - "$ISO" <<'PY'
+import json, sys, glob, os
+from datetime import datetime, timezone
+iso = sys.argv[1]
+sys.path.insert(0, os.path.join(os.path.dirname(iso), ""))
+now = datetime.now(timezone.utc)
+out = []
+for f in glob.glob(os.path.join(iso, "sessions", "*.json")):
+    try:
+        d = json.load(open(f))
+    except Exception:
+        continue
+    if d.get("agent") != "codex":
+        continue
+    la = d.get("last_activity_at")
+    if not la:
+        continue
+    try:
+        age_h = (now - datetime.fromisoformat(la.replace("Z", "+00:00"))).total_seconds() / 3600
+    except Exception:
+        continue
+    if age_h < 48 and (d.get("user_message_count") or 0) > 0:
+        out.append(d["session_id"])
+print("\n".join(out))
+PY
+)
+for sid in $HOT_SIDS; do
+  echo "   summarize $sid"
+  STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/summarize.py" "$sid" 2>&1 | grep -E "wrote|skip" || true
+done
+
+echo "== 4) assemble =="
+STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/_assemble.py" 2>&1 | tail -1
+
+echo "== 5) 构建镜像 + 起容器 =="
+docker build -f "$REPO_ROOT/docker/Dockerfile" -t stray-codex-test "$REPO_ROOT" >/dev/null
+docker rm -f stray-codex >/dev/null 2>&1 || true
+docker run -d --name stray-codex -p "$PORT:9876" -v "$ISO:/app/cache" stray-codex-test >/dev/null
+sleep 3
+TOK="$(docker exec stray-codex cat /app/cache/lan_token 2>/dev/null || true)"
+
+echo
+echo "════════════════════════════════════════════════════════════"
+echo "  隔离驾驶舱已就绪(含 codex 卡,不碰你的实时系统):"
+echo "  http://localhost:$PORT/?k=$TOK"
+echo "════════════════════════════════════════════════════════════"
+echo "  停止:docker rm -f stray-codex"

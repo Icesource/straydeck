@@ -1,0 +1,7 @@
+cache/
+.claude/
+.git/
+tests/
+docs/
+*.pyc
+__pycache__/
