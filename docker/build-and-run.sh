@@ -65,13 +65,37 @@ for sid in $HOT_SIDS; do
   STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/summarize.py" "$sid" 2>&1 | grep -E "wrote|skip" || true
 done
 
-echo "== 4) assemble =="
-STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/_assemble.py" 2>&1 | tail -1
+echo "== 4) assemble(全新重建:删 seeded dashboard,让每张卡都重算 agent)=="
+# 不删的话,从实时 cache 带来的旧卡会被当 prior 原样保留(无 agent 字段);
+# 删掉 → 所有卡从 summaries 重建 → claude 卡 agent=claude、codex 卡 agent=codex,
+# 徽章才对。代价:只保留近期 hot 卡(演示足够;非你的全量历史)。
+rm -f "$ISO/dashboard.json"
+# classify.py 是装配 CLI 入口(调 _assemble.assemble_main;_assemble 本身无 __main__)
+STRAY_CACHE_DIR="$ISO" python3 "$REPO_ROOT/bin/classify.py" 2>&1 | tail -1
 
-echo "== 5) 构建镜像 + 起容器 =="
+echo "== 5) 预置 Linux-arm64 二进制(ttyd + codex,宿主经代理下载一次)=="
+mkdir -p "$REPO_ROOT/docker/bin"
+if [ ! -x "$REPO_ROOT/docker/bin/ttyd" ]; then
+  curl -fsSL -o "$REPO_ROOT/docker/bin/ttyd" \
+    "https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.aarch64"
+  chmod +x "$REPO_ROOT/docker/bin/ttyd"
+fi
+if [ ! -x "$REPO_ROOT/docker/bin/codex" ]; then
+  curl -fsSL -o /tmp/codex-linux.tar.gz \
+    "https://github.com/openai/codex/releases/latest/download/codex-aarch64-unknown-linux-musl.tar.gz"
+  tar xzf /tmp/codex-linux.tar.gz -C "$REPO_ROOT/docker/bin/"
+  f="$(ls "$REPO_ROOT"/docker/bin/codex-* 2>/dev/null | head -1)"
+  [ -n "$f" ] && mv "$f" "$REPO_ROOT/docker/bin/codex"
+  chmod +x "$REPO_ROOT/docker/bin/codex"
+fi
+
+echo "== 6) 构建镜像 + 起容器(挂 ~/.codex 给 codex 鉴权/会话)=="
 docker build -f "$REPO_ROOT/docker/Dockerfile" -t stray-codex-test "$REPO_ROOT" >/dev/null
 docker rm -f stray-codex >/dev/null 2>&1 || true
-docker run -d --name stray-codex -p "$PORT:9876" -v "$ISO:/app/cache" stray-codex-test >/dev/null
+docker run -d --name stray-codex -p "$PORT:9876" \
+  -v "$ISO:/app/cache" \
+  -v "$HOME/.codex:/root/.codex" \
+  stray-codex-test >/dev/null
 sleep 3
 TOK="$(docker exec stray-codex cat /app/cache/lan_token 2>/dev/null || true)"
 

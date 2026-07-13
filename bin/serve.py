@@ -1294,11 +1294,25 @@ def _ttyd_patched_index():
             except Exception: pass
 
 
-def _session_jsonl_exists(sid: str) -> bool:
-    """Does this session have an on-disk conversation yet? `claude --resume <sid>`
-    hard-fails with "No conversation found" (and the ttyd shows [exited]) when it
-    doesn't — e.g. a freshly pre-minted session whose first turn hasn't landed."""
+def _agent_for_sid(sid: str) -> "object":
+    """The Agent that drives this session (claude / codex). Source of truth is
+    the extract json's `agent` (always present, default claude). Used so the
+    terminal resumes with the RIGHT CLI — `codex resume` vs `claude --resume`."""
     try:
+        name = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("agent")
+    except Exception:
+        name = None
+    return _agent.agent_for(name)
+
+
+def _session_jsonl_exists(sid: str) -> bool:
+    """Does this session have an on-disk conversation yet? Resume hard-fails
+    ("No conversation found", ttyd shows [exited]) when it doesn't. Agent-aware:
+    codex rollouts live in a different (date-sharded) tree than claude's."""
+    try:
+        ag = _agent_for_sid(sid)
+        if ag.name == "codex":
+            return ag.transcript.find_session(sid) is not None
         return any(PROJECTS_DIR.glob(f"*/{sid}.jsonl"))
     except Exception:
         return False
@@ -3497,9 +3511,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # the converged local path (observe/inject/jump). We never `zellij
         # attach` a local session — that resizes the user's real terminal.
         mode = "resume"
-        inner = _claude_launch() + " --dangerously-skip-permissions --resume " + shlex.quote(sid)
-        if cwd:
-            inner = "cd " + shlex.quote(cwd) + " && " + inner
+        # DD-045: resume with the card's OWN agent. claude → `claude --resume`
+        # (happy bridge preserved); codex → `codex resume`. launch_inner emits
+        # byte-identical claude strings, so the claude path is unchanged.
+        _ag = _agent_for_sid(sid)
+        _launcher = _ag.launcher(happy=_happy_enabled())
+        inner = _agent.launch_inner(_ag, cwd, sid=sid, resume=True, launcher=_launcher) \
+            if cwd else (_launcher + " " + " ".join(
+                shlex.quote(f) for f in _ag.resume_flags(sid)))
         # Run inside a holder (abduco/tmux) if available, so a page refresh
         # re-attaches to the SAME claude instead of re-resuming. Graceful
         # fallback to direct resume when no holder is installed.

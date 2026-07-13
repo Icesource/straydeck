@@ -1,14 +1,1 @@
-cache/
-*.log
-__pycache__/
-*.pyc
-.venv/
-cache.bak-*/
-test/testbox/claude
-
-# playwright artifacts (若从仓库根跑;desktop/ 下另有各自的忽略)
-test-results/
-playwright-report/
-
-# Claude Code 私有的本卡/项目约束,永不进仓
-CLAUDE.local.md
+docker/bin/
