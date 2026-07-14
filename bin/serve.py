@@ -1192,7 +1192,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "6-ime-punct"
+    PATCH_REV = "7-ime-punct-ascii"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -1272,6 +1272,11 @@ def _ttyd_patched_index():
             "document.addEventListener('input',function(e){try{"
             "var ta=e.target;if(!ta||!ta.classList||!ta.classList.contains('xterm-helper-textarea'))return;"
             "if(e.isComposing||e.inputType!=='insertText'||!e.data)return;"
+            # 只接管【含非 ASCII 的提交】(中文全角标点 ，。（）… 走 input 直插、xterm 会丢)。
+            # 纯 ASCII(空格 / 英文字母标点)keydown 在 input 之前,xterm 的 _keyDownSeen 去重
+            # 本就正确(keydown 送、input 跳过)—— 若也接管就会【双送】(用户 2026-07-14:空格
+            # 变两个)。故纯 ASCII 一律交回 xterm 原生,别插手。
+            "if(!/[^\\x00-\\x7F]/.test(e.data))return;"
             "var t=window.term;if(!t||!t.input)return;"
             "t.input(e.data,true);try{ta.value='';}catch(_){}"
             "e.stopImmediatePropagation();"
