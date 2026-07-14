@@ -1192,7 +1192,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "5-paste-in"
+    PATCH_REV = "6-ime-punct"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -1261,6 +1261,21 @@ def _ttyd_patched_index():
             "if(t&&window.term&&window.term.paste){window.term.paste(t);"
             "e.preventDefault();e.stopImmediatePropagation();}}catch(_){}"
             "},true);"
+            # 修「中文全角标点 / Shift+符号 要按两次」(根因实测 2026-07-13):IME 直插标点走
+            # `input`(insertText)提交,常在【按住的 Shift】未抬起时触发 → xterm 的 _inputEvent
+            # 看到 _keyDownSeen===true(Shift keydown 置位、keyup 未到)→ (!composed||!_keyDownSeen)
+            # 闸门跳过该字 → 丢 → 被迫按两次。非 shift 标点在打字快(前键未抬)时同样丢。我们在
+            # document 捕获阶段(早于 xterm 的 textarea 监听)自己把提交的字用 term.input() 直送
+            # PTY,并 stopImmediatePropagation 掐掉 xterm 那条会丢/重的 _inputEvent,恰好一次。
+            # 只接管 xterm helper textarea 上、非组合、insertText 的提交;组合/粘贴/普通 ASCII
+            # (keydown 已 preventDefault、根本不发 input)都不受影响。term.input 是公有 API。
+            "document.addEventListener('input',function(e){try{"
+            "var ta=e.target;if(!ta||!ta.classList||!ta.classList.contains('xterm-helper-textarea'))return;"
+            "if(e.isComposing||e.inputType!=='insertText'||!e.data)return;"
+            "var t=window.term;if(!t||!t.input)return;"
+            "t.input(e.data,true);try{ta.value='';}catch(_){}"
+            "e.stopImmediatePropagation();"
+            "}catch(_){}},true);"
             "})();</script>")
         html = html.replace("</body>", inject + "</body>", 1) if "</body>" in html else html + inject
         out.write_text(html)
