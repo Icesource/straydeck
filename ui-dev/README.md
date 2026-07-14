@@ -11,17 +11,34 @@
 原理:cockpit.html 的数据全走 `fetch(location.origin+'/api/...')` + SSE + `/term` iframe。
 `mock-serve.py` 发真的 cockpit.html + 把所有 `/api/*` 端点喂 `fixtures.py` 的假数据。
 
-## 用法
+## 两种跑法
+
+### A. 浏览器层(快,调网页 UI)
 
 ```sh
 python3 ui-dev/mock-serve.py            # → http://127.0.0.1:9899
-STRAY_MOCK_PORT=9900 python3 ui-dev/mock-serve.py
 ```
 
-浏览器打开打印的地址。**改 `bin/cockpit.html` 或 `ui-dev/fixtures.py` → 刷新页面即见**
-(都是每次现读,不用重启本 server;改 `mock-serve.py` 本身才需重启)。
+浏览器打开。看板 + 工作面(cockpit 的 `#surface=<sid>` 模式)都能调。**改 `bin/cockpit.html`
+或 `ui-dev/fixtures.py` → 刷新即见**(现读,不重启;改 `mock-serve.py` 本身才重启)。
+适合调卡片/分带/资源/子卡这些**网页**的样式与交互。
 
-终端(ttyd)在沙盒里是个占位黑框——UI 设计阶段不需要真终端。
+### B. 整个软件层(真桌面壳 + 假数据)
+
+```sh
+bash desktop/dev/run-mock.sh
+```
+
+跑【真桌面壳】(灵动岛 / 看板 / 工作面 / dock),连 mock-serve 假数据。**桌面端的原生行为
+——⌥1/2/3 切换、全屏独立 Space、工作面悬浮、毛玻璃、打字(占位终端)——全是真的**,因为
+是真 Tauri 壳;数据全假,不碰真 serve / 真 cache / 真会话。灵动岛和看板都从同一个 mock 后端
+拿数据。⌘Q 退出会一并停 mock-serve。
+
+> ⚠️ 为什么 B 要跑真壳:**切应用/全屏/悬浮/毛玻璃是 macOS 原生窗口行为,不是网页**,纯浏览器
+> (A)给不了。要调这些,只能真壳 + 假数据。run-mock 连的是 :9898,**不撞真 9876**。
+> 有 `tauri dev`(run-real)在跑时先停掉它(会和 cargo build 抢锁)。
+
+终端(ttyd)在两种沙盒里都是占位黑框——UI 设计阶段不需要真终端。
 
 ## 加新功能的 UI 时
 

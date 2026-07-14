@@ -76,6 +76,8 @@ class H(BaseHTTPRequestHandler):
                                   "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, f"cannot read {_COCKPIT}: {e}", "text/plain")
+        if path == "/ping":
+            return self._send(200, "ok", "text/plain")   # 桌面壳启动健康检查
         if path.startswith("/term/"):
             return self._send(200, _TERM_PLACEHOLDER, "text/html; charset=utf-8")
         if path == "/api/events":
