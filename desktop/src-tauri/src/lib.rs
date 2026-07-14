@@ -780,6 +780,14 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
     // 无 sid = toggle:已在前台 → 隐藏返回;否则召唤到前台。
     let front = w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false);
     if front {
+        // 原生全屏的看板【绝不 hide】—— 隐藏一个全屏窗会强制退出它的 Space,表现为「按 ⌥3
+        // 就自行退出全屏」(用户 2026-07-14)。⌥3 对齐 cmd+tab 语义:已经站在看板上就待着、
+        // 什么都不做;只有【非全屏】(普通窗)才保留「再按一下隐藏返回上一个 app」的 toggle。
+        // is_fullscreen() 在这里可靠:是用户主动按 ⌥3 时同步读的,不是全屏切换瞬间的窗口事件
+        // (那种才会返回错值,见主窗注释)。
+        if w.is_fullscreen().unwrap_or(false) {
+            return;
+        }
         let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app
         set_policy(false); // Accessory:岛/工作面继续浮全屏
     } else {
