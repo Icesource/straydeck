@@ -377,37 +377,17 @@ def call_claude(
     max_budget_usd: float = 0.50,
     timeout_secs: int | None = None,
 ) -> tuple[dict | None, str, int, float]:
-    """Same convention as summarize.py / classify.py — invoke claude -p
-    with no-session-persistence so the call doesn't recurse via Stop
-    hook. Returns (envelope, raw_text, rc, duration_s)."""
-    t_start = time.time()
-    timeout = timeout_secs or CLAUDE_TIMEOUT_SECS
-    try:
-        argv = [
-            "perl", "-e", "alarm shift @ARGV; exec @ARGV",
-            str(timeout),
-            "claude", "--no-session-persistence", "-p",
-            "--model", CLAUDE_MODEL,
-            "--output-format", "json",
-            "--max-budget-usd", f"{max_budget_usd:.2f}",
-            "--disallowedTools", "Bash Edit Write Read Glob Grep",
-        ]
-        result = subprocess.run(
-            argv, input=prompt, capture_output=True, text=True,
-            timeout=timeout + 10,
-        )
-        duration = time.time() - t_start
-        if result.returncode != 0:
-            return None, result.stderr or "", result.returncode, duration
-        try:
-            env = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return None, result.stdout, 1, duration
-        return env, env.get("result", "") or "", 0, duration
-    except subprocess.TimeoutExpired:
-        return None, "timeout", 124, time.time() - t_start
-    except Exception as e:
-        return None, str(e), 1, time.time() - t_start
+    """Run the DEFAULT agent's cheap worker on `prompt` (DD-045). Global derived
+    AI (tips / next-steps / weekly / wellness) isn't a card's work, so it follows
+    the configured default agent — claude→haiku / codex→gpt-5.4-mini — instead of
+    hardcoding claude (which broke codex-only machines). Name kept for callers.
+    Returns (envelope, raw_text, rc, duration_s)."""
+    sys.path.insert(0, str(REPO_ROOT / "bin"))
+    import _agent
+    agent = _agent.default_worker(str(CACHE_DIR / "config.json"))
+    return _agent.run_worker(agent, prompt,
+                             timeout=timeout_secs or CLAUDE_TIMEOUT_SECS,
+                             budget=f"{max_budget_usd:.2f}")
 
 
 def log_cost(layer: str, envelope: dict | None, duration_s: float,

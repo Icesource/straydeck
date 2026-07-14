@@ -472,6 +472,44 @@ def default_agent_name(config_path=None) -> str:
     return name if name in ("claude", "codex") else "claude"
 
 
+def default_worker(config_path=None, which=shutil.which) -> Agent:
+    """The agent that global (non-card) AI work follows — translation, tips,
+    next-steps, weekly report, wellness. These aren't a card's work, so they go
+    to the configured default agent (not per-card). Falls back to claude."""
+    return agent_for(default_agent_name(config_path), which=which)
+
+
+def run_worker(agent: Agent, prompt: str, *, timeout: int, budget: str = "0.50",
+               subprocess_mod=None) -> tuple[dict | None, str, int, float]:
+    """Run `agent`'s cheap headless worker on `prompt`; return (envelope, text,
+    rc, duration_s). Shared by every background-AI caller (summarize / retranslate
+    / derived) so the per-agent launch + parse lives in ONE place. macOS lacks
+    timeout(1); the perl alarm is the portable trick. Self-recursion guard is
+    per-agent (claude --no-session-persistence / codex --ephemeral)."""
+    import subprocess as _sp
+    import time as _t
+    sp = subprocess_mod or _sp
+    t0 = _t.time()
+    try:
+        argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout),
+                agent.launcher()] + agent.headless_argv(
+            model=agent.worker_model(), budget=budget,
+            disallowed_tools="Bash Edit Write Read Glob Grep")
+        r = sp.run(argv, input=prompt, capture_output=True, text=True,
+                   timeout=timeout + 10)
+        dur = _t.time() - t0
+        if r.returncode != 0:
+            return None, r.stderr or "", r.returncode, dur
+        text, env = agent.parse_result(r.stdout)
+        if env is None:
+            return None, r.stdout, 1, dur
+        return env, text, 0, dur
+    except sp.TimeoutExpired:
+        return None, "timeout", 124, _t.time() - t0
+    except Exception as e:
+        return None, str(e), 1, _t.time() - t0
+
+
 def agent_for(name: str | None, which=shutil.which) -> Agent:
     """Resolve an agent by name. Unknown/empty → claude. If codex is requested
     but its CLI is gone, fall back to claude rather than launch a missing binary."""

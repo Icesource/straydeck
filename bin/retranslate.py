@@ -109,35 +109,15 @@ def write_status(**kw) -> None:
 
 
 def call_haiku(prompt: str) -> tuple[dict | None, str, float]:
-    """Run claude -p (Haiku, no tools). Returns (envelope, result_text, secs).
-    Same invocation contract as summarize.call_claude — perl alarm for the
-    timeout (macOS has no `timeout`), --no-session-persistence so the nested
-    call isn't logged as a fresh session."""
-    t0 = time.time()
-    argv = [
-        "perl", "-e", "alarm shift @ARGV; exec @ARGV",
-        str(CLAUDE_TIMEOUT_SECS),
-        "claude", "--no-session-persistence", "-p",
-        "--model", CLAUDE_MODEL,
-        "--output-format", "json",
-        "--max-budget-usd", "0.50",
-        "--disallowedTools", "Bash Edit Write Read Glob Grep",
-    ]
-    try:
-        r = subprocess.run(argv, input=prompt, capture_output=True, text=True,
-                           timeout=CLAUDE_TIMEOUT_SECS + 10)
-        dur = time.time() - t0
-        if r.returncode != 0:
-            return None, r.stderr or "", dur
-        try:
-            env = json.loads(r.stdout)
-        except json.JSONDecodeError:
-            return None, r.stdout, dur
-        return env, (env.get("result") or ""), dur
-    except subprocess.TimeoutExpired:
-        return None, "timeout", time.time() - t0
-    except Exception as e:
-        return None, str(e), time.time() - t0
+    """Run the DEFAULT agent's cheap worker on `prompt` (DD-045). Translation is
+    stray's own presentation layer, NOT a card's work — it doesn't follow the
+    card's agent, but it must not hardcode claude either (that broke codex-only
+    machines), so it follows the configured default agent (claude→haiku /
+    codex→gpt-5.4-mini). Name kept for callers. Returns (envelope, text, secs)."""
+    import _agent
+    agent = _agent.default_worker(str(CACHE_DIR / "config.json"))
+    env, text, _rc, dur = _agent.run_worker(agent, prompt, timeout=CLAUDE_TIMEOUT_SECS)
+    return env, text, dur
 
 
 def _log_cost(envelope, dur, sid, ok):

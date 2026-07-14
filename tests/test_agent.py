@@ -14,6 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 from _agent import (  # noqa: E402
+    default_worker,
+    run_worker,
     Agent,
     ClaudeAgent,
     Transcript,
@@ -379,6 +381,8 @@ def test_new_card_stores_agent(tmp_path):
 # =========================================================================== #
 
 from _agent import (  # noqa: E402
+    default_worker,
+    run_worker,
     codex_hook_install_plan, merge_codex_hooks, CODEX_LIVE_HOOK_EVENTS,
 )
 
@@ -497,3 +501,54 @@ def test_codex_parse_result_skips_error_lines():
     ])
     text, _ = CodexAgent().parse_result(stream)
     assert text == "ok"
+
+
+# =========================================================================== #
+# DD-045 — global AI (non-card) follows the default agent
+# =========================================================================== #
+
+def test_default_worker_follows_config(tmp_path):
+    cfg = tmp_path / "config.json"
+    assert default_worker(None).name == "claude"                 # no config
+    cfg.write_text('{"default_agent":"codex"}')
+    assert default_worker(str(cfg), which=lambda c: "/x/" + c).name == "codex"
+    # codex configured but CLI absent → fall back to claude (never launch missing)
+    assert default_worker(str(cfg), which=lambda c: None).name == "claude"
+
+
+class _FakeProc:
+    def __init__(self, rc, out, err=""):
+        self.returncode, self.stdout, self.stderr = rc, out, err
+
+
+class _FakeSP:
+    TimeoutExpired = __import__("subprocess").TimeoutExpired
+    def __init__(self, proc):
+        self._proc = proc
+        self.argv = None
+    def run(self, argv, **kw):
+        self.argv = argv
+        return self._proc
+
+
+def test_run_worker_claude_builds_and_parses():
+    sp = _FakeSP(_FakeProc(0, '{"result":"hi","total_cost_usd":0.01,"usage":{}}'))
+    env, text, rc, _ = run_worker(ClaudeAgent(), "p", timeout=60, subprocess_mod=sp)
+    assert rc == 0 and text == "hi"
+    assert "claude" in sp.argv and "--no-session-persistence" in sp.argv
+
+
+def test_run_worker_codex_uses_codex_mini():
+    stream = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n' \
+             '{"type":"turn.completed","usage":{}}'
+    sp = _FakeSP(_FakeProc(0, stream))
+    env, text, rc, _ = run_worker(CodexAgent(), "p", timeout=60, subprocess_mod=sp)
+    assert rc == 0 and text == "ok"
+    assert "codex" in sp.argv and "gpt-5.4-mini" in sp.argv
+    assert "--ephemeral" in sp.argv
+
+
+def test_run_worker_nonzero_returns_error():
+    sp = _FakeSP(_FakeProc(1, "", "boom"))
+    env, text, rc, _ = run_worker(ClaudeAgent(), "p", timeout=60, subprocess_mod=sp)
+    assert env is None and rc == 1
