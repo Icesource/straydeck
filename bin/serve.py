@@ -838,6 +838,36 @@ def _set_lang_config(lang: str) -> str:
     return norm
 
 
+def _set_default_agent_config(name: str) -> str:
+    """DD-045: persist the default agent (which CLI new cards use) into
+    cache/config.json {"default_agent": "claude"|"codex"}, preserving every other
+    key. Read by _agent.default_agent_name() at each new-card create — no restart.
+    Only accepts an agent whose CLI is actually present; else falls back to
+    claude (never point 'new card' at a missing binary)."""
+    norm = name if name in ("claude", "codex") and shutil.which(name) else "claude"
+    cfg_path = CACHE_DIR / "config.json"
+    with _cache_lock("config"):
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except Exception:
+            cfg = {}
+        cfg["default_agent"] = norm
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    return norm
+
+
+def _agent_state() -> dict:
+    """State for the cockpit's agent selector: which agents are available
+    (CLI on PATH) and which is the current default."""
+    return {
+        "available": [a.name for a in _agent.default_agents()],
+        "default": _agent.default_agent_name(str(CACHE_DIR / "config.json")),
+    }
+
+
 def _happy_state() -> dict:
     """State for the cockpit's global Happy toggle (DD-041 slice 2). `enabled` is
     the EFFECTIVE state (config-or-env AND happy installed); `config` is the raw
@@ -2741,6 +2771,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         toggle. Adds the register-pass status so the panel can show progress."""
         return self._reply(200, {**_happy_state(), "register": dict(_HAPPY_PASS)})
 
+    def _handle_agent_get(self):
+        """DD-045: which agents are available + the current default."""
+        return self._reply(200, _agent_state())
+
+    def _handle_agent(self, body: dict):
+        """DD-045: set the default agent for new cards. {agent:"codex"} writes
+        config.default_agent → the NEXT '新建任务' uses it. Rejects an agent whose
+        CLI is absent (falls back to claude). Per-machine, no restart."""
+        name = (body.get("agent") or "").strip()
+        landed = _set_default_agent_config(name)
+        return self._reply(200, {**_agent_state(), "set": landed})
+
     def _handle_happy(self, body: dict):
         """DD-041 slice 2: flip the global Happy bridge at runtime. {enable:true}
         writes config.happy_terminal=true → the NEXT terminal opens under happy
@@ -2851,6 +2893,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
+        # DD-045: which agents are available + the default (for the 新建任务 selector)
+        try: data["agents"] = _agent_state()
+        except Exception: data["agents"] = {"available": ["claude"], "default": "claude"}
         # No mock/sample cards. An empty board shows an honest onboarding state
         # (first-sync progress, or "no recent sessions" with real next steps),
         # driven by data["sync"] below — never fake data.
@@ -3009,6 +3054,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/data": "_handle_data",
         "/api/lan": "_handle_lan_get",
         "/api/happy": "_handle_happy_get",
+        "/api/agent": "_handle_agent_get",
         "/api/retranslate": "_handle_retranslate_get",
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
@@ -3205,6 +3251,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/set-anchor": "_handle_set_anchor",
         "/api/lan": "_handle_lan",
         "/api/happy": "_handle_happy",
+        "/api/agent": "_handle_agent",
         "/api/happy-register": "_handle_happy_register",
     }
 
@@ -3700,10 +3747,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         import uuid as _uuid
         token = "new-" + _uuid.uuid4().hex[:8]
-        # 根治 sid 捕获竞态:stray 自己铸 session id 传给 claude(--session-id),
-        # 从 t=0 就确定身份 —— 不再「等第一条消息出 jsonl 再按 cwd 猜」(用户不马上
-        # 说话 → 20s 窗口空转 → 卡永远没 sid、点不开、落闲置)。
-        child_sid = str(_uuid.uuid4())
+        # DD-045: which agent drives this new card. body.agent > configured
+        # default > claude. Unknown/missing-CLI falls back to claude.
+        new_agent = _agent.agent_for(
+            (body.get("agent") or "").strip()
+            or _agent.default_agent_name(str(CACHE_DIR / "config.json")))
+        # claude pre-mints its session id (--session-id) so identity is fixed at
+        # t=0. codex CANNOT (openai/codex#13242): mint_session_id()→None. Then the
+        # terminal is keyed by the ephemeral token and the sid is bound later
+        # (DD-046, via the SessionStart hook). `term_key` unifies both: it's the
+        # sid for claude, the token for codex.
+        child_sid = new_agent.mint_session_id()   # str for claude, None for codex
+        term_key = child_sid or token
+        launcher_str = new_agent.launcher(happy=_happy_enabled())
         wt_path = ""   # the worktree dir we expect claude to create (for sid capture)
         if want_wt:
             cl0 = _worktree.compute_code_location(cwd) if _worktree else None
@@ -3727,13 +3783,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                   + shlex.quote(branch) + " " + shlex.quote(wt_path)
                   + " || git -C " + shlex.quote(main_repo) + " worktree add "
                   + shlex.quote(wt_path))
-            parts = (_claude_launch().split() + ["--session-id", child_sid, "--dangerously-skip-permissions"]
-                     + ([prompt] if prompt else []))
+            parts = (launcher_str.split()
+                     + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = (mk + " ; cd " + shlex.quote(wt_path) + " && "
                      + " ".join(shlex.quote(p) for p in parts))
         else:
-            parts = (_claude_launch().split() + ["--session-id", child_sid, "--dangerously-skip-permissions"]
-                     + ([prompt] if prompt else []))
+            parts = (launcher_str.split()
+                     + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
         # holder 必须按【预铸的真 child_sid】命名(stray-<child_sid8>),不是临时 token。
         # 否则 tmux 会话叫 stray-new-XXXX,而任何走「新起」分支的 _open_terminal(child_sid) 会
@@ -3745,7 +3801,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
-                "-b", f"/term/{child_sid}",   # DD-040: proxied; keyed by final sid
+                "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
                 "-t", "titleFixed=new", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true"]
         idx = _ttyd_patched_index()
@@ -3770,22 +3826,29 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                   worktree_name=wt_name if want_wt else None,
                                   parent=parent or None,
                                   initial_task=(body.get("prompt") or "").strip())
-                # sid 是我们铸的(--session-id),t=0 就确定 —— 不存在捕获竞态。
-                _created.capture_sid(str(CREATED_JSON), token, child_sid)
+                _created.annotate(str(CREATED_JSON), token, agent=new_agent.name)
+                if child_sid is not None:
+                    # claude: sid 是我们铸的(--session-id),t=0 确定,无捕获竞态。
+                    _created.capture_sid(str(CREATED_JSON), token, child_sid)
             except Exception:
                 pass
-        # key the terminal by sid directly (the old token→sid re-key thread is gone:
-        # "open terminal" on the new card reuses this live ttyd from second one).
-        try:
-            ent = _TERMINALS.pop(token, None)
-            if ent:
-                _TERMINALS[child_sid] = ent
-                _save_terminals()
-        except Exception:
-            pass
+        if child_sid is not None:
+            # claude: key the terminal by sid directly, so a later "open terminal"
+            # on the card reuses this live ttyd.
+            try:
+                ent = _TERMINALS.pop(token, None)
+                if ent:
+                    _TERMINALS[child_sid] = ent
+                    _save_terminals()
+            except Exception:
+                pass
+        # codex: no pre-minted sid — terminal stays keyed by `token` (== term_key),
+        # and the real sid binds later via the SessionStart hook (DD-046). Until
+        # then the card is a starting placeholder driven by _created.
         time.sleep(0.4)
-        return self._reply(200, {"url": self._term_url(child_sid), "token": token,
-                                 "sid": child_sid, "cwd": cwd, "worktree": want_wt,
+        return self._reply(200, {"url": self._term_url(term_key), "token": token,
+                                 "sid": child_sid, "agent": new_agent.name,
+                                 "cwd": cwd, "worktree": want_wt,
                                  "worktree_name": wt_name if want_wt else None,
                                  "parent": parent or None})
 

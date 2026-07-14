@@ -942,6 +942,14 @@
   let lastSig = null;        // skip re-render when nothing actually changed
   let LOADED = false;        // DD-040: has the first /api/data resolved? (loading vs empty)
   let MINDMAP = {workspaces:[]};
+  // DD-045: available agents + default (from /api/data). newSessionAgent() picks
+  // the remembered UI choice, else the configured default, else claude.
+  let AGENTS = {available:['claude'], default:'claude'};
+  function newSessionAgent(){
+    let saved=null; try{saved=localStorage.getItem('stray_new_agent');}catch(_){}
+    if(saved && (AGENTS.available||[]).includes(saved)) return saved;
+    return AGENTS.default || 'claude';
+  }
   let ARCHIVED = [];          // [{ws_name, init, archived_at}] — filed-away cards
   let LIVE = {};
   // 闲聊会话的 sid(服务端 marker 钉死的那一条)。openChat 学到后落 localStorage,
@@ -1230,6 +1238,7 @@
       fetch(ORIGIN+'/api/data').then(r=>r.json()),
       fetch(ORIGIN+'/api/live').then(r=>r.json()).catch(()=>({live:{}})) ]);
     MINDMAP=(d&&d.mindmap)||{workspaces:[]}; LIVE=(l&&l.live)||{};
+    if(d&&d.agents) AGENTS=d.agents;   // DD-045: 刷新可用 agent + 默认
     MJOBS=(d&&d.merge_jobs)||[];
     ARCHIVED=(d&&d.archived)||[];
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
@@ -3015,15 +3024,24 @@
       `<label>${LANG==='en'?'Working directory':'工作目录'}</label><input type="text" id="nsCwd" placeholder="~/Code/..." value="${esc(cwds[0]||'')}" spellcheck="false">`+
       (chips?`<div class="nschips">${chips}</div>`:'')+
       `<label class="nswtrow"><input type="checkbox" id="nsWt"> ${LANG==='en'?'Open in a new git worktree (task isolation, auto-named)':'在新 git worktree 里开(任务隔离,自动命名)'}</label>`+
+      // DD-045: agent 选择器 —— 仅当有 >1 个 agent 可用时显示(否则维持纯 claude UI)
+      ((AGENTS.available||[]).length>1?
+        `<label class="nswtrow" style="align-items:center">${LANG==='en'?'Agent':'驱动 Agent'}: <select id="nsAgent" style="margin-left:6px;background:var(--bg-elev);color:var(--ink);border:1px solid var(--hair);border-radius:6px;padding:2px 6px">`
+        + AGENTS.available.map(a=>`<option value="${a}"${a===newSessionAgent()?' selected':''}>${a==='codex'?'OpenAI Codex':'Claude Code'}</option>`).join('')
+        + `</select></label>`:'')+
       `<div class="nsacts"><button class="btn" id="nsCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="nsGo">${LANG==='en'?'Start ▸':'开始 ▸'}</button></div></div>`;
     document.body.appendChild(dlg);
     const inp=dlg.querySelector('#nsCwd'); inp.focus(); inp.select();
     const wt=dlg.querySelector('#nsWt');
+    const agSel=dlg.querySelector('#nsAgent');
     const close=()=>dlg.remove();
     dlg.querySelectorAll('.nschip').forEach(ch=>ch.addEventListener('click',()=>{inp.value=ch.dataset.cwd;inp.focus();}));
     dlg.addEventListener('click',e=>{ if(e.target===dlg)close(); });
     dlg.querySelector('#nsCancel').addEventListener('click',close);
-    const go=()=>{ const cwd=inp.value.trim(); const o={worktree:wt.checked}; close(); startNewSession(cwd,o); };
+    const go=()=>{ const cwd=inp.value.trim();
+      const ag=agSel?agSel.value:newSessionAgent();
+      try{localStorage.setItem('stray_new_agent',ag);}catch(_){}   // 记住偏好
+      const o={worktree:wt.checked,agent:ag}; close(); startNewSession(cwd,o); };
     dlg.querySelector('#nsGo').addEventListener('click',go);
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter')go(); if(e.key==='Escape')close(); });
   }
@@ -3033,7 +3051,7 @@
     showTermLoading(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…',
       opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并起 claude,几秒'):('在 '+(cwd||'~')+' 里开一条新的 claude,几秒'));
     try{
-      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||''})});
+      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent()})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ addTerm(j.token,j.url); setActiveTerm(j.token); loadData(); return; }  // DD-027: 占位卡即时上板
       hideTermLoading();
