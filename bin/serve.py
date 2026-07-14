@@ -305,12 +305,30 @@ _TTYD_THEME = {
 # ⚠️ 不设 lineHeight:xterm 的 DOM 渲染器在 lineHeight≠1.0 时,算行数(fit)按一个高度、
 # 实际渲染每行更高,累积超出 iframe → 底部两三行(输入框 + 状态行)被裁到可视区外,用户
 # 「看不到最下面的输入框」(2026-07-13)。默认 1.0 时 fit 与渲染一致,不裁底。
-_TTYD_LOOK = [
+_TTYD_FONT = [
     "-t", "fontFamily=JetBrainsMono Nerd Font Mono, JetBrainsMonoNL Nerd Font Mono, "
           "JetBrainsMono Nerd Font, JetBrains Mono, Menlo, monospace",
     "-t", "fontSize=13",
-    "-t", "theme=" + json.dumps(_TTYD_THEME, separators=(",", ":")),
 ]
+
+
+def _ttyd_theme_dict() -> dict:
+    """当前终端配色 = 用户在驾驶舱切主题时存进 cache/config.json 的 term_theme.palette;
+    没存过 → 默认 Tokyo Night。**关键**:serve 起 ttyd 时【首帧就用它】,而不是写死一个
+    主题靠客户端 load 后覆盖(重连/复用时覆盖不可靠 → 主题乱换,用户 2026-07-14)。"""
+    try:
+        tt = json.loads((CACHE_DIR / "config.json").read_text()).get("term_theme")
+        pal = tt.get("palette") if isinstance(tt, dict) else None
+        if isinstance(pal, dict) and pal.get("background"):
+            return pal
+    except Exception:
+        pass
+    return _TTYD_THEME
+
+
+def _ttyd_look() -> list:
+    """字体(固定)+ 主题(跟随用户全局选择,持久化在 config)。起 ttyd 处 splice 进 args。"""
+    return _TTYD_FONT + ["-t", "theme=" + json.dumps(_ttyd_theme_dict(), separators=(",", ":"))]
 
 
 def _term_lock(sid: str) -> threading.Lock:
@@ -857,6 +875,34 @@ def _set_default_agent_config(name: str) -> str:
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
     return norm
+
+
+_TTYD_THEME_KEYS = frozenset((
+    "background", "foreground", "cursor", "cursorAccent", "selectionBackground",
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue",
+    "brightMagenta", "brightCyan", "brightWhite"))
+
+
+def _set_term_theme_config(key: str, palette: dict) -> None:
+    """用户切终端主题 = 设成全局默认(持久化 cache/config.json {"term_theme":{key,palette}},
+    保留其它键)。serve 起 ttyd 首帧就读它(_ttyd_theme_dict)→ 重连/新起终端都遵循用户最后
+    一次选的主题,不再乱换(用户 2026-07-14)。只留 xterm ITheme 白名单键,不存任意 JSON。"""
+    clean = {k: v for k, v in (palette or {}).items()
+             if k in _TTYD_THEME_KEYS and isinstance(v, str)}
+    if not clean.get("background"):
+        return
+    cfg_path = CACHE_DIR / "config.json"
+    with _cache_lock("config"):
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except Exception:
+            cfg = {}
+        cfg["term_theme"] = {"key": str(key or "")[:40], "palette": clean}
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
 
 
 def _agent_state() -> dict:
@@ -3235,6 +3281,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
         "/api/unarchive": "_handle_unarchive",
+        "/api/term-theme": "_handle_term_theme",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
         "/api/dim": "_handle_dim",
@@ -3626,7 +3673,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "-t", "titleFixed=" + sid[:8],
                 "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true",
-                *_TTYD_LOOK]
+                *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
             args += ["-I", idx]
@@ -3696,7 +3743,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true",
-                *_TTYD_LOOK]
+                *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
             args += ["-I", idx]
@@ -3805,7 +3852,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
                 "-t", "titleFixed=new", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true"]
+                "-t", "rightClickSelectsWord=true",
+                *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
             args += ["-I", idx]
@@ -4190,6 +4238,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, {"ok": True})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
+
+    def _handle_term_theme(self, body: dict):
+        """切终端主题 → 设成全局默认(持久化)。body {"key": "dracula", "theme": {palette}}。
+        serve 起 ttyd 首帧就用它,重连/新起都遵循,不再乱换(用户 2026-07-14)。"""
+        theme = body.get("theme")
+        if not isinstance(theme, dict):
+            return self._reply(400, {"error": "bad theme"})
+        _set_term_theme_config(body.get("key") or "", theme)
+        return self._reply(200, {"ok": True})
 
     def _handle_unarchive(self, body: dict):
         """恢复 (用户 2026-06-29): bring a previously-archived card back to the

@@ -2351,7 +2351,11 @@
     {k:'ayu-light',label:'Ayu Light',t:{background:'#fafafa',foreground:'#5c6166',cursor:'#ff9940',cursorAccent:'#fafafa',selectionBackground:'#d1e4f4',black:'#000000',red:'#ff3333',green:'#86b300',yellow:'#f2ae49',blue:'#399ee6',magenta:'#a37acc',cyan:'#4cbf99',white:'#5c6166',brightBlack:'#8a9199',brightRed:'#f07171',brightGreen:'#86b300',brightYellow:'#f2ae49',brightBlue:'#399ee6',brightMagenta:'#a37acc',brightCyan:'#4cbf99',brightWhite:'#cccccc'}},
   ];
   function _themeByKey(k){ return TERM_THEMES.find(x=>x.k===k)||TERM_THEMES[0]; }
-  function curTermTheme(){ try{ return localStorage.getItem('strayTermTheme')||'tokyo-night'; }catch(_){ return 'tokyo-night'; } }
+  // 当前主题:优先本地 localStorage(用户最后选的);本地空(如新浏览器)时回落到 serve 存的
+  // 全局默认(DATA.config.term_theme.key)—— 和 ttyd 首帧一致,避免客户端把 serve 主题覆盖回默认。
+  function curTermTheme(){ try{ const l=localStorage.getItem('strayTermTheme'); if(l) return l; }catch(_){}
+    try{ const k=CFG&&CFG.term_theme&&CFG.term_theme.key; if(k) return k; }catch(_){}
+    return 'tokyo-night'; }
   function _setXtermTheme(term,t){ try{ if(term.options){ term.options.theme=t; } else if(term.setOption){ term.setOption('theme',t); } }catch(_){} }
   // 把主题套到某个 iframe(term 可能还没就绪 → 轮询到 ~2.4s)
   function _applyThemeToFrame(f,th){ if(!f)return; let n=0; (function poll(){ let term=null,win=null;
@@ -2367,6 +2371,9 @@
     if(n++<24) setTimeout(poll,100); })(); }
   // 应用到所有已开终端 + 记住 + 刷新菜单勾选
   function applyTermTheme(k){ const th=_themeByKey(k); try{ localStorage.setItem('strayTermTheme',k); }catch(_){}
+    // 设成【全局默认】并持久化到 serve → 起 ttyd 首帧就用它,重连/新起终端都遵循,不再乱换
+    // (用户 2026-07-14)。客户端这边仍即时套到所有已开终端。
+    try{ fetch(ORIGIN+'/api/term-theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:k,theme:th.t})}); }catch(_){}
     const m=document.getElementById('termModal'); if(m){ m.querySelectorAll('.termstack iframe').forEach(f=>_applyThemeToFrame(f,th)); }
     document.querySelectorAll('.tt-item').forEach(el=>el.classList.toggle('on',el.dataset.k===k)); }
   function buildThemeMenu(menu){ const cur=curTermTheme();
