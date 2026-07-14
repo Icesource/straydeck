@@ -293,9 +293,11 @@ def test_codex_has_no_sessionend_or_notification(codex):
     assert codex.status_for({"hook_event_name": "PostToolUse"}) == (None, None)
 
 
-def test_codex_busy_marker_is_substring(codex):
-    # UNVERIFIED marker, kept as a substring so it tolerates case variants.
-    assert codex.busy_pane_marker() == "to interrupt"
+def test_codex_busy_marker_matches_claude(codex):
+    # VERIFIED 2026-07-14 on live codex TUI: footer shows "esc to interrupt"
+    # while generating — identical to Claude Code.
+    assert codex.busy_pane_marker() == "esc to interrupt"
+    assert codex.busy_pane_marker() == ClaudeAgent().busy_pane_marker()
 
 
 def test_codex_transcript_globs_date_sharded(tmp_path):

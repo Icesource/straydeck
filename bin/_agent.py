@@ -372,13 +372,12 @@ class CodexAgent(Agent):
         return text, env
 
     def busy_pane_marker(self) -> str:
-        # ⚠️ UNVERIFIED: the exact codex TUI footer text while generating was not
-        # confirmed (the Spike model call 503'd before the TUI rendered). The
-        # binary contains "to interrupt" / "Working" / "Thinking"; "to interrupt"
-        # is used as a substring (matches "Esc to interrupt" case-variants too).
-        # MUST be confirmed against a live codex TUI before trusting needs_you
-        # inference for codex cards. See DD-045 §⑤.
-        return "to interrupt"
+        # VERIFIED 2026-07-14 against a live codex 0.144.3 TUI: while generating
+        # the footer shows `◦ Working (5s • esc to interrupt)`; idle shows no
+        # such text. Identical marker to Claude Code — codex modeled its TUI on
+        # it. So the same pane-truth probe (serve._holder_generating) works for
+        # both agents unchanged.
+        return "esc to interrupt"
 
     def status_for(self, payload: dict) -> tuple[str | None, str | None]:
         """codex hook events → stray bands. Event names verified against the

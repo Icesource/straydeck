@@ -37,8 +37,9 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
    `merge_codex_hooks` 逻辑+测试已就绪,未碰用户真实 `~/.codex`。
 3. **codex 摄取开关**:`STRAY_CODEX_INGEST` 默认关。打开会让 codex 历史涌进看板,
    需用户看着开。
-4. **`busy_pane_marker="to interrupt"` UNVERIFIED**:Spike 时模型 503,TUI 没渲染。
-   需对真实 codex TUI 确认。
+4. ~~`busy_pane_marker` UNVERIFIED~~ **[已验证 2026-07-14]**:真跑 codex 0.144.3 TUI,
+   生成中 footer = `◦ Working (5s • esc to interrupt)`,空闲无此文案 —— 与 Claude **完全相同**,
+   同一个 pane 探测器(`_holder_generating`)对两个 agent 通用,无需 per-agent。
 5. **端到端模型验证**:DeepRouter 已按用户要求删除、转官方,但官方 auth 待
    `codex login`。故"codex 卡显示真实 AI 内容"这一步等用户登录后验。
 
