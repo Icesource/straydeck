@@ -178,3 +178,43 @@ if __name__ == "__main__":
             failed += 1; print(f"  FAIL {fn.__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     sys.exit(1 if failed else 0)
+
+
+# --------------------------------------------------------------------------- #
+# DD-045: bind_pending_by_cwd — codex sid binding to a '新建卡' placeholder
+# --------------------------------------------------------------------------- #
+
+def test_bind_pending_by_cwd(tmp_path):
+    import _created
+    p = str(tmp_path / "created.json")
+    _created.register(p, "tok-cx", name="codex", cwd="/tmp/proj", _now=100)
+    _created.annotate(p, "tok-cx", agent="codex")
+    _created.register(p, "tok-cl", name="claude", cwd="/tmp/proj", _now=100)
+    _created.annotate(p, "tok-cl", agent="claude")
+    # codex sid binds to the codex placeholder, not the claude one
+    tok = _created.bind_pending_by_cwd(p, "codex", "sid-1", "/tmp/proj")
+    assert tok == "tok-cx"
+    d = _created.load(p)
+    assert d["tok-cx"]["sid"] == "sid-1"
+    assert d["tok-cl"]["sid"] is None          # claude not touched
+
+
+def test_bind_pending_by_cwd_idempotent_and_wild(tmp_path):
+    import _created
+    p = str(tmp_path / "created.json")
+    _created.register(p, "t1", cwd="/tmp/proj", _now=100)
+    _created.annotate(p, "t1", agent="codex")
+    _created.bind_pending_by_cwd(p, "codex", "sid-1", "/tmp/proj")
+    # already bound → nothing left to bind
+    assert _created.bind_pending_by_cwd(p, "codex", "sid-2", "/tmp/proj") is None
+    # cwd mismatch (wild session started outside stray) → no bind
+    assert _created.bind_pending_by_cwd(p, "codex", "sid-3", "/other") is None
+
+
+def test_bind_pending_prefers_newest(tmp_path):
+    import _created
+    p = str(tmp_path / "created.json")
+    for tok, ts in (("old", 100), ("new", 200)):
+        _created.register(p, tok, cwd="/tmp/proj", _now=ts)
+        _created.annotate(p, tok, agent="codex")
+    assert _created.bind_pending_by_cwd(p, "codex", "sid", "/tmp/proj") == "new"

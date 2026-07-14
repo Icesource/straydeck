@@ -241,6 +241,15 @@ with open(path, "w") as f:
 PY
 echo "[3/3] installed Claude Code hooks (Stop, SessionStart + live: UserPromptSubmit, Notification, SessionEnd)"
 
+# DD-045: if codex is installed, wire stray's codex live hooks too (append,
+# idempotent — never clobbers the user's superset/r2c/audit hooks). Gives codex
+# cards live status + binds a '新建 codex 卡' placeholder to its real sid.
+if command -v codex >/dev/null 2>&1; then
+  if python3 "$REPO_ROOT/bin/install-codex-hooks.py" "$REPO_ROOT"; then
+    echo "[3/3] installed codex hooks (SessionStart/UserPromptSubmit/Stop/PermissionRequest)"
+  fi
+fi
+
 # Optional: in-browser terminal (DD-015). Off by default; needs ttyd. Never required.
 if ! command -v ttyd >/dev/null 2>&1; then
   echo "      (optional) the cockpit's in-card terminal is a browser webterminal via ttyd:"

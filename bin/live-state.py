@@ -63,6 +63,19 @@ from _agent import ClaudeAgent, CodexAgent
 _AGENT = ClaudeAgent()
 
 
+def _bind_codex_sid(sid: str, cwd: str) -> None:
+    """Bind a codex session id to its pending '新建卡' placeholder (matched by
+    same-agent + cwd). codex can't pre-mint a sid, so the placeholder registered
+    with sid=None; the first hook carrying the real sid captures it. Idempotent
+    (a bound placeholder is skipped). This uses the SAME _created placeholder
+    path as claude — once captured the card is card::<sid>, consistent with the
+    _created placeholder id and _assemble's fallback (no separate _cards entry,
+    which would mint a conflicting card::<uuid4>). Best-effort; caller swallows."""
+    import _created
+    created = REPO_ROOT / "cache" / "created-cards.json"
+    _created.bind_pending_by_cwd(str(created), "codex", sid, cwd)
+
+
 def _agent_by_name(name: str):
     """Pick the mapping agent by name (no which-gating — this is a pure event
     map, the CLI need not be resolvable). codex hooks pass `--agent codex`;
@@ -115,6 +128,16 @@ def main(argv=None) -> int:
                   or os.environ.get("CLAUDE_SESSION_ID") or "")
     if not session_id:
         return 0
+
+    # DD-045/046: a '新建 codex 卡' is a placeholder with no sid (codex can't
+    # pre-mint one). The FIRST hook that carries the real sid binds it to that
+    # placeholder — SessionStart preferred, but any event works as a fallback.
+    # Best-effort; never break the hook chain.
+    if agent_name == "codex":
+        try:
+            _bind_codex_sid(session_id, payload.get("cwd") or "")
+        except Exception:
+            pass
 
     status, reason = status_for(payload, agent)
     if status is None:

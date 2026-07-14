@@ -111,6 +111,37 @@ def capture_sid(path, token, sid):
     return d
 
 
+def bind_pending_by_cwd(path, agent, sid, cwd, _now=None):
+    """DD-045/046: bind a captured sid to a pending same-agent placeholder.
+
+    codex can't pre-mint a session id (openai/codex#13242), so a '新建 codex 卡'
+    registers with sid=None, keyed by an ephemeral token. When its SessionStart
+    hook later fires with the real sid + cwd, this matches the newest still-
+    unbound entry for that agent whose registered cwd == the hook's cwd, and
+    captures the sid. Returns the token bound, or None if nothing matched (a
+    wild codex session started outside stray — left for the extract pipeline).
+
+    cwd match is exact on realpath; a placeholder is 'pending' iff sid is None.
+    Newest-first (max created_at) so rapid double-creates bind in order."""
+    real = os.path.realpath(cwd) if cwd else ""
+    with _locked(path):
+        d = load(path)
+        best = None
+        for tok, ent in d.items():
+            if ent.get("sid"):                         # already bound
+                continue
+            if (ent.get("agent") or "claude") != agent:
+                continue
+            ecwd = os.path.realpath(ent.get("cwd") or "") if ent.get("cwd") else ""
+            if ecwd and real and ecwd == real:
+                if best is None or (ent.get("created_at") or 0) > (d[best].get("created_at") or 0):
+                    best = tok
+        if best is not None:
+            d[best]["sid"] = sid
+            _atomic_dump(path, d)
+        return best
+
+
 def annotate(path, token, **fields):
     """Merge extra fields into an entry (e.g. stuck_trust=True when the spawned
     claude is sitting at the folder-trust dialog). No-op if the token is gone."""
