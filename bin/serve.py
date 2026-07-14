@@ -3791,12 +3791,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             parts = (launcher_str.split()
                      + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
-        # holder 必须按【预铸的真 child_sid】命名(stray-<child_sid8>),不是临时 token。
-        # 否则 tmux 会话叫 stray-new-XXXX,而任何走「新起」分支的 _open_terminal(child_sid) 会
-        # 造 stray-<child_sid8> —— 名字对不上,`new-session -A` 的 attach-or-create 兜底失效 →
-        # 起第二个 claude → 同一 sid 分叉(single-driver)。预铸后 child_sid 在 t=0 就有,直接用。
+        # holder 按 term_key 命名(claude=预铸 child_sid,codex=token —— codex 无
+        # 预铸 sid)。claude 必须用真 sid(stray-<sid8>):否则 tmux 会话叫
+        # stray-new-XXXX,任何走「新起」分支的 _open_terminal(child_sid) 会造
+        # stray-<child_sid8> —— 名字对不上,`new-session -A` 兜底失效 → 起第二个
+        # claude → 同 sid 分叉(single-driver)。codex 无 sid,holder 与终端都按
+        # token 键控,到 SessionStart 绑定 sid 后再由 open-terminal 走 resume 路径。
         # (用户 2026-07-13:agent-env holder 叫 stray-new-8b64、非 stray-<sid>。)
-        inner, holder_name = _wrap_in_holder(child_sid, inner)
+        inner, holder_name = _wrap_in_holder(term_key, inner)
         import socket as _socket
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
@@ -3815,8 +3817,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(e)})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
                              "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
-                             # name 也按 child_sid(600/3254 行有路径把 name 当 holder 读):与 holder 一致
-                             "name": "stray-" + child_sid[:8], "based": True, "happy": _happy_enabled()}
+                             # name 按 term_key(与 holder 一致;有路径把 name 当 holder 读)
+                             "name": "stray-" + term_key[:8], "based": True, "happy": _happy_enabled()}
         _save_terminals()
         if _created is not None:
             try:
