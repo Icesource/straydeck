@@ -34,22 +34,25 @@ const ISLAND_H0: f64 = 54.0;
 /// (L3 也可点 L2 底部「看全部」展开,不依赖热键。)
 // 全局热键 = 单 ⌥ + 数字(单手、不组合、不占 ⌘/⌃):⌥+数字在 macOS 只是打特殊字符
 // (¡™£),不是任何 app 的命令键,注册成全局只让掉这几个基本不打的符号,其余零冲突。
-// 按使用频率编号:⌥1 工作面(最常用)/ ⌥2 灵动岛 / ⌥3 大看板。
-const HK_WORK: &str = "Alt+Digit1"; // ⌥1 呼出/收起工作面
-const HK_ISLAND: &str = "Alt+Digit2"; // ⌥2 展开/收起灵动岛
-const HK_DASH: &str = "Alt+Digit3"; // ⌥3 跳到 cockpit 大看板
-// dev 重载:改 cockpit.html(serve 以 no-store 发)后不必重启 app —— 一键重载所有 webview
-// (工作面/大看板/灵动岛)拿最新前端。改 serve.py 仍需重启 serve;改 Rust 仍吃 tauri dev 重编。
-const HK_RELOAD: &str = "Ctrl+Alt+Shift+KeyR";
+// 按使用频率编号:⌥1 工作面(最常用)/ ⌥2 灵动岛 / ⌥3 大看板;dev 重载 ⌃⌥⇧R。
+// 每个默认值都可被环境变量覆盖 —— 让 run-mock 的【沙盒桌面壳】绑另一套键(⌃⌥1/2/3),
+// 不和你正式的桌面端抢全局快捷键(用户 2026-07-14)。正式端不设 env → 用默认,零影响。
+fn hotkey_from_env(var: &str, default: &str) -> String {
+    std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
+}
 
 pub fn run() {
     use tauri_plugin_global_shortcut::ShortcutState;
-    let hk_work: tauri_plugin_global_shortcut::Shortcut = HK_WORK.parse().expect("valid HK_WORK");
+    let hk_work_s = hotkey_from_env("STRAY_HK_WORK", "Alt+Digit1");
+    let hk_island_s = hotkey_from_env("STRAY_HK_ISLAND", "Alt+Digit2");
+    let hk_dash_s = hotkey_from_env("STRAY_HK_DASH", "Alt+Digit3");
+    let hk_reload_s = hotkey_from_env("STRAY_HK_RELOAD", "Ctrl+Alt+Shift+KeyR");
+    let hk_work: tauri_plugin_global_shortcut::Shortcut = hk_work_s.parse().expect("valid HK_WORK");
     let hk_island: tauri_plugin_global_shortcut::Shortcut =
-        HK_ISLAND.parse().expect("valid HK_ISLAND");
-    let hk_dash: tauri_plugin_global_shortcut::Shortcut = HK_DASH.parse().expect("valid HK_DASH");
+        hk_island_s.parse().expect("valid HK_ISLAND");
+    let hk_dash: tauri_plugin_global_shortcut::Shortcut = hk_dash_s.parse().expect("valid HK_DASH");
     let hk_reload: tauri_plugin_global_shortcut::Shortcut =
-        HK_RELOAD.parse().expect("valid HK_RELOAD");
+        hk_reload_s.parse().expect("valid HK_RELOAD");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -268,11 +271,11 @@ pub fn run() {
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
                 let gs = app.global_shortcut();
-                let _ = gs.register(HK_WORK);
-                let _ = gs.register(HK_ISLAND);
-                let _ = gs.register(HK_DASH);
-                let _ = gs.register(HK_RELOAD);
-                eprintln!("[shell] hotkeys: ⌥1 → 工作面, ⌥2 → 灵动岛, ⌥3 → 大看板");
+                let _ = gs.register(hk_work_s.as_str());
+                let _ = gs.register(hk_island_s.as_str());
+                let _ = gs.register(hk_dash_s.as_str());
+                let _ = gs.register(hk_reload_s.as_str());
+                eprintln!("[shell] hotkeys: {hk_work_s} → 工作面, {hk_island_s} → 灵动岛, {hk_dash_s} → 大看板, {hk_reload_s} → 重载");
             }
 
             Ok(())

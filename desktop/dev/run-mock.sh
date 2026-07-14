@@ -46,8 +46,15 @@ echo "  ✓ mock-serve 就绪"
 # ③ 跑真桌面壳,连 mock-serve(不自管 serve)
 export STRAY_DESKTOP_MANAGE_SERVE=0
 export STRAY_PORTS="$MOCK_PORT"
-echo "→ 启动真桌面壳(连假数据)。⌥1/2/3 切换、全屏、悬浮、毛玻璃、打字占位全是真的原生行为。"
-echo "  ⌘Q 退出;退出会一并停掉 mock-serve。改 cockpit.html/fixtures.py → 壳内刷新即见。"
+# 绑【另一套快捷键】,不和正式桌面端(⌥1/2/3、⌃⌥⇧R)抢全局热键(用户 2026-07-14)。
+# 沙盒用 ⌃⌥1/2/3 + 重载 ⌃⌥⇧M。想自定义可在跑之前 export 覆盖这几个变量。
+export STRAY_HK_WORK="${STRAY_HK_WORK:-Ctrl+Alt+Digit1}"
+export STRAY_HK_ISLAND="${STRAY_HK_ISLAND:-Ctrl+Alt+Digit2}"
+export STRAY_HK_DASH="${STRAY_HK_DASH:-Ctrl+Alt+Digit3}"
+export STRAY_HK_RELOAD="${STRAY_HK_RELOAD:-Ctrl+Alt+Shift+KeyM}"
+echo "→ 启动真桌面壳(连假数据)。原生行为全真;快捷键用沙盒专属套(不抢正式端):"
+echo "    ⌃⌥1 工作面 · ⌃⌥2 灵动岛 · ⌃⌥3 大看板 · ⌃⌥⇧M 重载"
+echo "  ⌘Q 退出;退出会一并停掉 mock-serve。改 cockpit.html/fixtures.py → 壳内 ⌃⌥⇧M 重载即见。"
 cd "$DESKTOP_DIR"
 "$BIN" "$@" &
 DEV_CHILD=$!
