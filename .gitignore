@@ -1,1 +1,9 @@
+# Python 编译缓存
+__pycache__/
+*.pyc
+
+# 运行时缓存(会话/摘要/看板等,由 stray 生成,不入仓库)
+cache/
+
+# Docker 测试的预置二进制(宿主经代理下载,见 docker/build-and-run.sh)
 docker/bin/
