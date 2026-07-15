@@ -132,8 +132,9 @@ def bind_pending_by_cwd(path, agent, sid, cwd, _now=None):
                 continue
             if (ent.get("agent") or "claude") != agent:
                 continue
-            ecwd = os.path.realpath(ent.get("cwd") or "") if ent.get("cwd") else ""
-            if ecwd and real and ecwd == real:
+            candidates = [ent.get("worktree_path"), ent.get("cwd")]
+            matches = any(os.path.realpath(p) == real for p in candidates if p and real)
+            if matches:
                 if best is None or (ent.get("created_at") or 0) > (d[best].get("created_at") or 0):
                     best = tok
         if best is not None:

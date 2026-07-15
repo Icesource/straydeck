@@ -214,6 +214,19 @@ def test_bind_pending_by_cwd_idempotent_and_wild(tmp_path):
     assert _created.bind_pending_by_cwd(p, "codex", "sid-3", "/other") is None
 
 
+def test_bind_pending_by_worktree_cwd(tmp_path):
+    import _created
+    p = str(tmp_path / "created.json")
+    worktree = tmp_path / "repo" / ".claude" / "worktrees" / "child"
+    worktree.mkdir(parents=True)
+    _created.register(p, "tok", cwd=str(tmp_path / "repo"),
+                      worktree_path=str(worktree), _now=100)
+    _created.annotate(p, "tok", agent="codex")
+    assert _created.bind_pending_by_cwd(
+        p, "codex", "sid-child", str(worktree)) == "tok"
+    assert _created.load(p)["tok"]["sid"] == "sid-child"
+
+
 def test_bind_pending_prefers_newest(tmp_path):
     import _created
     p = str(tmp_path / "created.json")

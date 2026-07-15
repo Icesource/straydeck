@@ -849,7 +849,7 @@
     <div class="brand"><span class="mark"></span><span class="name">claude-stray</span><span class="sub">· 注意力驾驶舱</span></div>
     <div class="hud" id="hud"></div>
     <div class="right">
-      <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
+      <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Agent 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <div class="toolswrap">
         <button class="iconbtn" id="toolsMenuBtn" title="更多(刷新 / 昼夜 / 语言)" aria-label="更多">⚙</button>
@@ -959,7 +959,7 @@
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
   let RETRANS = null;       // card re-translation progress {running,done,total} — drives #syncbar, same as first-sync
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
-  let CLAUDE_OK = true;     // is the `claude` CLI available (precondition for sync)
+  let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
     let s=(Date.now()-u)/1000; if(s<0)s=0;
@@ -1179,7 +1179,7 @@
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+CLAUDE_OK; }
+    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
   // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
   function updateChatBadge(){
@@ -1242,7 +1242,7 @@
     MJOBS=(d&&d.merge_jobs)||[];
     ARCHIVED=(d&&d.archived)||[];
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
-    SYNC=(d&&d.sync)||{}; CLAUDE_OK=!(d&&d.claude_ok===false);
+    SYNC=(d&&d.sync)||{}; WORKER_OK=!(d&&d.worker&&d.worker.ok===false);
     CFG=(d&&d.config)||{};
     LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
@@ -1271,7 +1271,7 @@
     band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
     band_idle:'Idle', band_done:'Done', band_archived:'Archived', band_parked:'Snoozed', band_paused:'Paused',
     btn_new:'＋ New task',
-    btn_new_title:'Start a fresh Claude session in a chosen directory (a card shows up after a few messages) · shortcut n',
+    btn_new_title:'Start a fresh agent session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
     btn_refresh_title:'Refresh (incremental): pick up new + recently-updated sessions and re-classify · shortcut r',
     btn_theme_title:'Toggle light / dark · shortcut t',
@@ -1279,7 +1279,7 @@
     v_project:'By project', v_attention:'By attention', v_archive:'Archive',
     v_project_title:'By project · shortcut 1', v_attention_title:'By attention · shortcut 2', v_archive_title:'Archive · shortcut 3',
     clock_live:'Live',
-    disc:'<b>Live</b>: status is driven by Claude Code hooks (running / idle / needs-you). “Main / side” and “priority” are examples — drag to reorder. · Press <b>?</b> for shortcuts',
+    disc:'<b>Live</b>: status is driven by agent hooks (running / idle / needs-you). “Main / side” and “priority” are examples — drag to reorder. · Press <b>?</b> for shortcuts',
     reason_needs:'Waiting on your call on the next step', reason_dun:'AI finished — your turn to review',
     mid_running:'In flight', activity_running:'AI working', mid_preparing:'Preparing…',
     mid_preparing_title:'Card created; the AI summary (progress / resources / name) fills in shortly.',
@@ -1287,8 +1287,8 @@
     res_recheck:'⟳ Re-check', res_recheck_title:'Re-check the live status of these resources',
     next_prefix:'▸ Next:', next_title:'The next action, inferred by the AI', sd_next:'Next',
     tl_progress:'Progress', no_progress:'(no progress summary yet)', fresh_tag:'● Live · this round',
-    es_noclaude_t:'⚠ claude CLI not found',
-    es_noclaude_b:'Background analysis can’t run. Make sure Claude Code is installed, <code>claude</code> is on PATH and logged in (try <code>claude -p hi</code>), then refresh.',
+    es_noworker_t:'⚠ Background AI agent not found',
+    es_noworker_b:'Background analysis can’t run. Install and sign in to the configured agent CLI, then refresh.',
     es_loading:'Loading cards…', es_loading_b:'First load can take a few seconds',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
     es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions', sb_retrans:'Translating cards',
@@ -1300,7 +1300,7 @@
     es_empty_t:'No cards yet',
     all_idle:'Everything’s idle — if something just happened but nothing changed, run stray --diagnose to check the hooks are wired up.',
     mid_notstarted:'🆕 Not started · open the terminal and say the first line',
-    mid_notstarted_title:'claude is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
+    mid_notstarted_title:'The agent is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
     tier_main:'Main', tier_side:'Side · personal / interests',
     mind_head:'Map · projects → tasks',
     sub_exp:'Expand details', sub_term:'Open the sub-task terminal',
@@ -1317,13 +1317,13 @@
     tt_starting:'Starting terminal…',
     tt_no_session:'This work has no linked session',
     tt_resuming:'Resuming the session · starting the terminal…',
-    tt_resuming_sub:'First open waits on claude resume + tmux — a few seconds',
+    tt_resuming_sub:'First open starts the agent and tmux — a few seconds',
     term_hint_once:'Tip: don’t drive one session in two places at once (this terminal + your own) — both write the same history and can conflict.',
     tt_no_ttyd:'ttyd not installed: brew install ttyd',
     tt_open_fail:'Failed to open the terminal',
     rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
     ts_subhead:'Sub-cards', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
-    ts_add_t:'Start a new sub-card under this card (runs claude -p in its own worktree)',
+    ts_add_t:'Start a new sub-card under this card (inherits its Agent in a separate worktree)',
     ts_creating:'creating…', ts_pending_t:'The sub-card is being created + summarized in the background; it shows up and becomes clickable shortly.',
     ts_root_here:'click — (you’re already on the main card)', ts_root_back:'click to jump back to the main card’s terminal',
     sc_title:'＋ Sub-card', sc_cancel:'Cancel', sc_go:'Start sub-card ▸',
@@ -1356,7 +1356,7 @@
     new_sess_label:'🆕 New session', nt_title:'＋ New task',
     chat_btn:'Chat', chat_tab_label:'Chat', chat_tab_title:'Casual chat · a resident session that never becomes a card',
     chat_opening:'Opening the chat session…', chat_opening_sub:'A resident session · context kept forever · never carded', chat_fail:'Failed to open chat',
-    nt_sub:'Start a fresh Claude session in a chosen directory. Once you get going, the cockpit auto-creates a card for it within a few messages.',
+    nt_sub:'Start a fresh agent session in a chosen directory. Once you get going, the cockpit auto-creates a card for it within a few messages.',
     reason_notstarted:'New card · waiting for you to start (type the first line in the terminal)',
     reason_archived:'Archived', reason_sub_needs:'sub-card waiting on you',
     arch_loading:'Loading archive…', arch_empty:'Nothing finished / archived yet',
@@ -1389,7 +1389,7 @@
   function applyChromeLang(){
     const set=(sel,txt,title)=>{const el=document.querySelector(sel); if(!el)return; if(txt!=null)el.textContent=txt; if(title!=null)el.title=title;};
     set('.brand .sub', t('sub','· 注意力驾驶舱'));
-    set('#newTaskBtn', t('btn_new','＋ 新建任务'), t('btn_new_title','在选定目录里从头开始一条新的 Claude 会话(几句话之后会自动出现一张卡片) · 快捷键 n'));
+    set('#newTaskBtn', t('btn_new','＋ 新建任务'), t('btn_new_title','在选定目录里从头开始一条新的 Agent 会话(几句话之后会自动出现一张卡片) · 快捷键 n'));
     set('#collapseAllBtn', null, t('btn_collapse_title','收起所有展开的卡片 · 快捷键 c'));
     set('#refreshBtn', null, t('btn_refresh_title','刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r'));
     set('#themetog', null, t('btn_theme_title','切换昼夜模式 · 快捷键 t'));
@@ -1452,7 +1452,7 @@
     `<div class="stat k-run"><span class="n">${c.running||0}</span><span class="lbl">${t('hud_airun','AI在跑')}</span></div>`+
     `<div class="stat k-idle"><span class="n">${c.idle||0}</span><span class="lbl">${t('hud_idle','闲置')}</span></div>`;
   const _cl=document.getElementById('clock'); if(_cl)_cl.textContent=t('clock_live','实时')+' · '+new Date().toLocaleTimeString(LANG==='en'?'en-US':'zh-CN',{hour:'2-digit',minute:'2-digit'});
-  const _dc=document.getElementById('disc'); if(_dc)_dc.innerHTML=t('disc','<b>实时</b>:状态由 Claude Code hooks 驱动(running/idle/needs-you)。「主线/支线」「优先级」为示例,可拖拽。 · 按 <b>?</b> 看快捷键');
+  const _dc=document.getElementById('disc'); if(_dc)_dc.innerHTML=t('disc','<b>实时</b>:状态由 Agent hooks 驱动(running/idle/needs-you)。「主线/支线」「优先级」为示例,可拖拽。 · 按 <b>?</b> 看快捷键');
   applyChromeLang();
   }
 
@@ -1576,7 +1576,7 @@
     // content yet, styled by whatever its real band is (色彩跟随真实状态).
     if(r.pending){ if(r.stuck==='trust')return `<div class="mid needs_you"><span class="rtext" title="${esc(LANG==='en'?'Claude shows a folder-trust prompt for directories it hasn’t opened before; the sub-card is stuck behind it':'Claude 对没打开过的目录会弹 folder-trust 确认;子卡在它后面动不了')}">${LANG==='en'?'⚠ Waiting on trust — open the terminal and pick “Yes, I trust”':'⚠ 等 trust 确认 — 打开终端选 “Yes, I trust”'}</span></div>`;
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
-      if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','claude 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
+      if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','Agent 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
     if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||t('reason_needs','等你确认下一步'))}</span></div>`;
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','进行中'))}</span></div>`;}
@@ -1795,7 +1795,7 @@
     // there are cards — show a loading spinner, NOT "还没有卡片" (which made an
     // in-flight load look like an empty board). /api/data can take a few seconds.
     if(!LOADED) return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${t('es_loading','正在加载卡片…')}</div><div class="es-b">${t('es_loading_b','首次加载可能要几秒')}</div></div>`;
-    if(!CLAUDE_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noclaude_t','⚠ 未找到 claude CLI')}</div><div class="es-b">${t('es_noclaude_b','后台分析无法进行。确认已安装 Claude Code、<code>claude</code> 在 PATH 且已登录(试 <code>claude -p hi</code>),然后刷新。')}</div></div>`;
+    if(!WORKER_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noworker_t','⚠ 未找到后台 AI Agent')}</div><div class="es-b">${t('es_noworker_b','后台分析无法进行。请安装并登录当前配置的 Agent CLI，然后刷新。')}</div></div>`;
     const st=SYNC.state||'';
     if(st==='running'){
       const total=+SYNC.total||0, done=Math.min(+SYNC.done||0, total);
@@ -1810,8 +1810,8 @@
     // no cards yet — honest empty state with real next steps (no mock data)
     const days = +SYNC.window_days||10;
     const body = (LANG==='en')
-      ? `No Claude Code sessions in the last ${days} days. Start a task and a card shows up after a few messages.`
-      : `近 ${days} 天没有 Claude Code 会话。开一个新任务，几句话后就会出现一张卡片。`;
+      ? `No agent sessions in the last ${days} days. Start a task and a card shows up after a few messages.`
+      : `近 ${days} 天没有 Agent 会话。开一个新任务，几句话后就会出现一张卡片。`;
     const look = SYNC.has_older ? `<button class="es-btn" onclick="extendWindow(30)">${t('es_look','载入更早(30 天)')}</button>` : '';
     return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button>${look}</div></div>`;
   }
@@ -2161,7 +2161,9 @@
       const turns=j.turns||[];
       const hb=m.querySelector('.histbody'); if(!hb)return;
       const atBottom = hb.scrollHeight-hb.scrollTop-hb.clientHeight < 80;
-      hb.innerHTML = turns.length?turns.map(t=>`<div class="ht ${esc(t.role)}"><div class="ht-role">${t.role==='user'?tr('ht_you','你'):'Claude'}</div><div class="ht-text">${esc(t.text)}</div></div>`).join(''):`<div style="color:var(--ink-faint);padding:24px;text-align:center">${tr('hist_empty','没有可显示的对话')}</div>`;
+      const row=(DATA.rows||[]).find(r=>(r.sessions||[]).includes(sid)||r.session===sid);
+      const agentName=row&&row.agent==='codex'?'Codex':'Claude';
+      hb.innerHTML = turns.length?turns.map(t=>`<div class="ht ${esc(t.role)}"><div class="ht-role">${t.role==='user'?tr('ht_you','你'):agentName}</div><div class="ht-text">${esc(t.text)}</div></div>`).join(''):`<div style="color:var(--ink-faint);padding:24px;text-align:center">${tr('hist_empty','没有可显示的对话')}</div>`;
       const cnt=m.querySelector('.hist-cnt'); if(cnt)cnt.textContent=turns.length;
       if(atBottom) hb.scrollTop=hb.scrollHeight;
     }catch(_){}
@@ -2280,7 +2282,7 @@
       return;
     }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
-    _revealTerm(m); showTermLoading(t('tt_resuming','正在 resume 会话 · 启动终端…'),t('tt_resuming_sub','首次打开要等 claude resume + tmux,几秒'));
+    _revealTerm(m); showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','首次打开需要启动 Agent + tmux，稍等几秒'));
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
@@ -2602,7 +2604,7 @@
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
     if(!nSub) html+=`<div class="tside-empty">${t('ts_no_subs','还没有子卡')}</div>`;
-    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree 里跑 claude -p)'))}">${t('ts_add','＋ 子卡')}</button>`;
+    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button>`;
     side.innerHTML=html;
   }
   // 交互优化 / #3: a horizontal progress timeline for the ACTIVE card, shown atop
@@ -2645,10 +2647,10 @@
     const cwd=(root&&root.code_location&&root.code_location.main_repo)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
     if(document.getElementById('scDlg'))return;
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='scDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>${t('sc_title','＋ 子卡')}</h3><div class="nssub">${LANG==='en'?`Start a sub-task under “${esc(pname)}” in its own worktree (runs <code>claude -p</code> in the background; resume it on the left when it’s done).`:`在「${esc(pname)}」下起一个独立 worktree 的子任务(后台 <code>claude -p</code> 跑,跑完在左侧 resume 接管)。`}</div>`+
+    dlg.innerHTML=`<div class="nsbox"><h3>${t('sc_title','＋ 子卡')}</h3><div class="nssub">${LANG==='en'?`Start a sub-task under “${esc(pname)}” in its own worktree (inherits the parent card’s Agent; open it on the left to take over).`:`在「${esc(pname)}」下起一个独立 worktree 的子任务(继承主卡 Agent，可随时从左侧打开接管)。`}</div>`+
       `<label>${t('sc_task_label','任务(可留空)')}</label><textarea id="scTask" class="nstext" rows="3" placeholder="${esc(t('sc_task_ph','要这个子卡去做的事,例:把鉴权超时改成可配置并补测试。留空 = 起一张空白子卡,进终端说第一句即开工'))}" spellcheck="false"></textarea>`+
       `<label style="margin-top:13px">${t('sc_name_label','名字 · worktree 名(可留空自动命名)')}</label><input type="text" id="scName" placeholder="${esc(t('sc_name_ph','如 authz-timeout(留空则 task-xxxx)'))}" spellcheck="false">`+
-      `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">${LANG==='en'?'Tip: you can also just say “split into sub-cards: task A, task B” in this card’s session — Claude lists a split and fans it out on your OK (stray-subcards skill).':'提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Claude 会列出拆分方案,确认后自动 fan out(stray-subcards skill)'}</div>`+
+      `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">${LANG==='en'?'Tip: you can also just say “split into sub-cards: task A, task B” in this card’s session — the Agent lists a split and fans it out on your OK (stray-subcards skill).':'提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Agent 会列出拆分方案,确认后自动 fan out(stray-subcards skill)'}</div>`+
       `<div class="nsacts"><button class="btn" id="scCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="scGo">${t('sc_go','起子卡 ▸')}</button></div></div>`;
     document.body.appendChild(dlg);
     const ta=dlg.querySelector('#scTask'); ta.focus();
@@ -3020,14 +3022,14 @@
       const iv=setInterval(()=>{ waited+=2500; if(lastSig!==start||waited>120000){clearInterval(iv);b.classList.remove('spinning');} },2500);
     });
   })();
-  // ＋ 新建任务 — start a FRESH claude session in a chosen dir (new card from scratch)
+  // ＋ 新建任务 — start a fresh Agent session in a chosen dir.
   function newSession(){
     const freq={}; Object.values(LOCATIONS||{}).forEach(v=>{if(v&&v.cwd)freq[v.cwd]=(freq[v.cwd]||0)+1;});
     const cwds=Object.keys(freq).sort((a,b)=>freq[b]-freq[a]);
     const shortp=c=>c.replace(/^.*\/([^/]+\/[^/]+)$/,'…/$1');
     const chips=cwds.slice(0,8).map(c=>`<span class="nschip" title="${esc(c)}" data-cwd="${esc(c)}">${esc(shortp(c))}</span>`).join('');
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='nsDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>${t('nt_title','＋ 新建任务')}</h3><div class="nssub">${t('nt_sub','在选定目录里从头开始一条新的 Claude 会话。开始干活后,几句话之内驾驶舱会自动为它生成一张卡片。')}</div>`+
+    dlg.innerHTML=`<div class="nsbox"><h3>${t('nt_title','＋ 新建任务')}</h3><div class="nssub">${t('nt_sub','在选定目录里从头开始一条新的 Agent 会话。开始干活后,几句话之内驾驶舱会自动为它生成一张卡片。')}</div>`+
       `<label>${LANG==='en'?'Working directory':'工作目录'}</label><input type="text" id="nsCwd" placeholder="~/Code/..." value="${esc(cwds[0]||'')}" spellcheck="false">`+
       (chips?`<div class="nschips">${chips}</div>`:'')+
       `<label class="nswtrow"><input type="checkbox" id="nsWt"> ${LANG==='en'?'Open in a new git worktree (task isolation, auto-named)':'在新 git worktree 里开(任务隔离,自动命名)'}</label>`+
@@ -3055,8 +3057,9 @@
   async function startNewSession(cwd,opts){
     opts=opts||{};
     const m=getTermModal(); m.style.display='flex';
+    const agentLabel=(opts.agent||newSessionAgent())==='codex'?'Codex':'Claude';
     showTermLoading(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…',
-      opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并起 claude,几秒'):('在 '+(cwd||'~')+' 里开一条新的 claude,几秒'));
+      opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
     try{
       const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent()})});
       const j=await r.json().catch(()=>({}));

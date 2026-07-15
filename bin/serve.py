@@ -908,10 +908,31 @@ def _set_term_theme_config(key: str, palette: dict) -> None:
 def _agent_state() -> dict:
     """State for the cockpit's agent selector: which agents are available
     (CLI on PATH) and which is the current default."""
+    available = [name for name in ("claude", "codex") if shutil.which(name)]
+    configured = _agent.default_agent_name(str(CACHE_DIR / "config.json"))
     return {
-        "available": [a.name for a in _agent.default_agents()],
-        "default": _agent.default_agent_name(str(CACHE_DIR / "config.json")),
+        "available": available,
+        "default": configured if configured in available else (available[0] if available else configured),
     }
+
+
+def _background_worker():
+    """Configured Agent for non-card AI work (summaries, suggestions, etc.)."""
+    return _agent.default_worker(str(CACHE_DIR / "config.json"))
+
+
+def _rekey_captured_terminals() -> None:
+    """Move token-keyed Codex terminals to their SessionStart-captured sid."""
+    if _created is None:
+        return
+    changed = False
+    for token, ent in _created.load(str(CREATED_JSON)).items():
+        sid = ent.get("sid")
+        if sid and token in _TERMINALS and sid not in _TERMINALS:
+            _TERMINALS[sid] = _TERMINALS.pop(token)
+            changed = True
+    if changed:
+        _save_terminals()
 
 
 def _happy_state() -> dict:
@@ -2280,7 +2301,7 @@ def _suggest_prompt(sid: str) -> str | None:
     turns = _recent_turns(sid, 8)
     if not turns and not card:
         return None
-    L = ["你是一个「注意力驾驶舱」的助手。用户在并行推进多件 Claude Code 编码工作。",
+    L = ["你是一个「注意力驾驶舱」的助手。用户在并行推进多件 Agent 编码工作。",
          "请基于【全局其它工作】+【这条会话近况】,推荐用户**接下来可以发给这条会话的 2-3 条不同的下一句话**。",
          "要求:每条都可直接发送、具体(用户口吻、祈使句、中文);彼此角度不同(如 继续推进 / 先验证 / 换方向或追问);贴合这条会话当前状态与下一步;不要寒暄、不要解释。",
          '只输出一个 JSON 数组,形如 ["…","…","…"],不要任何额外文字。']
@@ -2307,7 +2328,7 @@ def _suggest_prompt(sid: str) -> str | None:
     if turns:
         L.append("\n<最近对话>")
         for t in turns:
-            who = "我" if t["role"] == "user" else "Claude"
+            who = "我" if t["role"] == "user" else "Agent"
             L.append(f"### {who}\n{t['text'][:600]}")
         L.append("</最近对话>")
     return "\n".join(L)
@@ -2334,25 +2355,11 @@ def _parse_suggestions(txt: str) -> list[str]:
     return out[:3]
 
 
-def _claude_suggest(prompt: str, timeout: int = 70) -> list[str]:
-    """One headless claude call for next-message suggestions. --no-session-
-    persistence so it leaves no jsonl (no re-ingestion / recursion); no tools."""
-    model = os.environ.get("CLAUDE_WORKTREE_MODEL", "claude-haiku-4-5-20251001")
-    head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
-        model=model, budget="0.30", disallowed_tools="Bash Edit Write Read Glob Grep")
-    argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout)] + head
-    try:
-        res = subprocess.run(argv, input=prompt, capture_output=True,
-                             text=True, timeout=timeout + 10)
-    except Exception:
-        return []
-    if res.returncode != 0:
-        return []
-    try:
-        env = json.loads(res.stdout)
-    except Exception:
-        return []
-    return _parse_suggestions(env.get("result", "") or "")
+def _worker_suggest(prompt: str, timeout: int = 70) -> list[str]:
+    """Use the configured background Agent for next-message suggestions."""
+    _env, text, rc, _duration = _agent.run_worker(
+        _background_worker(), prompt, timeout=timeout, budget="0.30")
+    return _parse_suggestions(text) if rc == 0 else []
 
 
 def run_cmd(argv: list[str], background: bool = False) -> tuple[int, str, str]:
@@ -2961,6 +2968,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._serve_file(Path(real))
 
     def _handle_data(self):
+        try:
+            _rekey_captured_terminals()
+        except Exception:
+            pass
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
@@ -3008,10 +3019,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _merge_pending_cards(data.get("mindmap"))
         except Exception:
             pass
-        # Sync health for the empty/first-run state: is the background
-        # analysis running / done / failed, and is claude even available.
+        # Sync health for the empty/first-run state + configured AI worker.
         data["sync"] = _read_sync_status()
-        data["claude_ok"] = bool(shutil.which("claude"))
+        worker = _background_worker()
+        data["worker"] = {"agent": worker.name, "cli": worker.cli,
+                          "ok": worker.available()}
+        data["claude_ok"] = bool(shutil.which("claude"))  # legacy clients
         # DD-034 single-button: merge jobs + each job's landing readiness, so the
         # sub-card row can render one 「合并中…/落地受阻」 status (the FF is auto).
         try:
@@ -3464,13 +3477,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         sid = (body.get("sid") or "").strip()
         if not sid:
             return self._reply(400, {"error": "sid required"})
-        if not shutil.which("claude"):
-            return self._reply(503, {"error": "claude CLI not found"})
+        worker = _background_worker()
+        if not worker.available():
+            return self._reply(503, {"error": f"{worker.cli} CLI not found"})
         prompt = _suggest_prompt(sid)
         if not prompt:
             return self._reply(404, {"error": "no context",
                                      "hint": "这条会话还没有可用的上下文"})
-        sugg = _claude_suggest(prompt)
+        sugg = _worker_suggest(prompt)
         if not sugg:
             return self._reply(502, {"error": "suggest failed",
                                      "hint": "AI 没给出建议,稍后再试"})
@@ -3789,12 +3803,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {"url": self._term_url(sid), "sid": sid, "fresh": fresh})
 
     def _handle_new_session(self, body: dict):
-        """Start a FRESH claude session in a chosen directory, in an embedded
-        terminal — the 'new card from scratch' action. claude mints a brand-new
-        session_id; once the user does work, the Stop/SessionStart hooks surface
-        it as a card automatically. Body: {cwd}. There's no sid yet, so the
-        terminal is keyed by an ephemeral token; a holder keeps it alive across a
-        page refresh just like a resumed one."""
+        """Start a fresh Agent session in a chosen directory and webterminal.
+
+        Claude pre-mints its sid; Codex binds its sid from SessionStart. Until
+        then the terminal is keyed by an ephemeral token."""
         cwd = (body.get("cwd") or "").strip()
         cwd = os.path.expanduser(cwd) if cwd else os.path.expanduser("~")
         if not os.path.isdir(cwd):
@@ -3807,14 +3819,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         wt_name = _worktree.slugify(body.get("name") or "") if _worktree else ""
         parent = (body.get("parent") or "").strip()        # DD-025: parent session id
         prompt = (body.get("prompt") or "").strip()        # DD-025: seed the child's task
-        # DD-025: a parent-spawned sub-card runs HEADLESS via `claude -p --worktree`.
-        # Verified 2026-06-08: interactive `claude --worktree` in a ttyd hangs and
-        # never creates the worktree; `claude -p --worktree` reliably creates the
-        # worktree+branch+a RESUMABLE session, runs the task, then exits — so the
-        # later cockpit "open terminal" resume is the SOLE driver (single-driver
-        # safe, no fork). No ttyd is spawned for the child.
+        # A parent-spawned worktree is a nested sub-card. Its implementation is
+        # agent-aware and lives in _subcard_api.
         if parent and want_wt:
-            return self._reply(*self._spawn_subcard(cwd, body.get("name") or "", parent, prompt))
+            requested_agent = (body.get("agent") or "").strip()
+            if not requested_agent:
+                requested_agent = _agent_for_sid(parent).name
+            return self._reply(*self._spawn_subcard(
+                cwd, body.get("name") or "", parent, prompt,
+                agent_name=requested_agent))
         # Only the embedded-terminal path below needs ttyd — a sub-card spawn
         # (above) degrades gracefully without it, so don't gate it on ttyd.
         ttyd = shutil.which("ttyd")
@@ -4534,31 +4547,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "</initiative>",
         ])
 
-        # Mirror the call style from bin/classify.py call_claude.
-        model = os.environ.get("CLAUDE_WORKTREE_MODEL",
-                                "claude-haiku-4-5-20251001")
-        # Haiku takes ~90-100s end-to-end for ~40 titles producing the
-        # structured JSON plan. Comfortable headroom for outliers (no
-        # one is waiting on this synchronously beyond a single click,
-        # and the UI shows a "scanning…" spinner the whole time).
+        # Use the configured background Agent, like the rest of the derived AI.
         timeout = 240
-        head = [_CLAUDE_AGENT.cli] + _CLAUDE_AGENT.headless_argv(
-            model=model, budget="0.20", disallowed_tools="Bash Edit Write Read Glob Grep")
-        argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout)] + head
-        try:
-            res = subprocess.run(argv, input=prompt, capture_output=True,
-                                  text=True, timeout=timeout + 10)
-        except subprocess.TimeoutExpired:
+        _env, raw, rc, _duration = _agent.run_worker(
+            _background_worker(), prompt, timeout=timeout, budget="0.20")
+        if rc == 124:
             return self._reply(504, {"error": "consolidate AI call timed out"})
-        except Exception as e:
-            return self._reply(500, {"error": f"AI invocation failed: {e}"})
-        if res.returncode != 0:
+        if rc != 0:
             return self._reply(502, {"error": "AI call non-zero exit",
-                                     "stderr": (res.stderr or "")[:500]})
+                                     "stderr": (raw or "")[:500]})
 
         try:
-            env = json.loads(res.stdout)
-            raw = (env.get("result") or "").strip()
+            raw = (raw or "").strip()
             # Tolerate AI wrapping the JSON in a code fence.
             m = re.search(r"\{[\s\S]*\}", raw)
             if not m:
@@ -4566,7 +4566,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             plan = json.loads(m.group(0))
         except Exception as e:
             return self._reply(502, {"error": f"could not parse AI output: {e}",
-                                     "raw": (res.stdout or "")[:800]})
+                                     "raw": raw[:800]})
 
         # Sanitize: every keep + cancel.title MUST appear in the input
         # titles list (the prompt insists on byte-for-byte reuse, but
@@ -4750,15 +4750,16 @@ def _start_window_sync(window_hours: int) -> bool:
     en = _ui_en()
     mode = _auth_mode()
     window_days = max(1, window_hours // 24)
-    # claude is a precondition for any summarization — surface its absence
-    # instead of leaving a silent blank board.
-    if not shutil.which("claude"):
+    # The configured background Agent is the only AI precondition. Codex-only
+    # machines must not be blocked merely because Claude Code is unavailable.
+    worker = _background_worker()
+    if not worker.available():
         _write_sync_status("failed",
-            ("claude CLI not found — background analysis can't run. Make sure Claude Code "
-             "is installed, `claude` is on PATH and logged in (try `claude -p hi`)." if en else
-             "未找到 claude CLI —— 后台分析无法进行。确认已装 Claude Code、`claude` 在 PATH 且已登录(试 `claude -p hi`)。"),
+            (f"{worker.cli} CLI not found — background analysis can't run. "
+             "Install and sign in to the configured agent, then refresh." if en else
+             f"未找到 {worker.cli} CLI —— 后台分析无法进行。请安装并登录当前配置的 Agent，然后刷新。"),
             mode=mode)
-        print("[serve] sync: claude CLI not found", file=sys.stderr)
+        print(f"[serve] sync: {worker.cli} CLI not found", file=sys.stderr)
         return False
     _write_sync_status("running",
         ("Checking your recent sessions…" if en else "正在检查你最近的会话…"),
@@ -4782,9 +4783,9 @@ def _start_window_sync(window_hours: int) -> bool:
         sessions = _dirty_hot_sessions(window_hours)
         if not sessions:
             _write_sync_status("empty",
-                (f"No Claude Code sessions in the last {window_days} days — start one and a "
+                (f"No agent sessions in the last {window_days} days — start one and a "
                  "card appears here." if en else
-                 f"近 {window_days} 天没有 Claude Code 会话 —— 开一个就会出卡。"),
+                 f"近 {window_days} 天没有 Agent 会话 —— 开一个就会出卡。"),
                 has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
             return
         title_by_sid = {s["sid"]: s["title"] for s in sessions}
@@ -4821,9 +4822,9 @@ def _start_window_sync(window_hours: int) -> bool:
             pass
         if rc != 0:
             _write_sync_status("failed",
-                ("Background sync hit an error — check the log below, and that `claude` is "
-                 "logged in (try `claude -p hi`)." if en else
-                 "后台同步出错 —— 看下方日志,并确认 `claude` 已登录(试 `claude -p hi`)。"),
+                (f"Background sync hit an error — check the log below, and that `{worker.cli}` "
+                 "is signed in." if en else
+                 f"后台同步出错 —— 看下方日志，并确认 `{worker.cli}` 已登录。"),
                 tail, mode=mode)
             return
         _write_sync_status("empty",

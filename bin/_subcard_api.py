@@ -169,9 +169,11 @@ class SubcardAPI:
             pass
 
         def _jsonl(sid):
-            import glob as _g
-            hits = _g.glob(str(S.PROJECTS_DIR) + f"/*/{sid}.jsonl")
-            return hits[0] if hits else None
+            try:
+                p = S._agent_for_sid(sid).transcript.find_session(sid)
+                return str(p) if p else None
+            except Exception:
+                return None
         md = S._created.subtask_metadata(parent, mm,
                                        S._created.load(str(S.CREATED_JSON)), _jsonl)
         return self._reply(200, {"parent": parent, "subcards": md})
@@ -193,8 +195,9 @@ class SubcardAPI:
         return ""
 
     def _spawn_subcard(self, cwd: str, name: str, parent: str, prompt: str,
-                       *, wt_name=None, branch=None, base=None, on_capture=None):
-        """DD-025: fan out a sub-card — run `claude -p --worktree <slug>` DETACHED.
+                       *, wt_name=None, branch=None, base=None, on_capture=None,
+                       agent_name=None):
+        """DD-025/045: fan out a sub-card with the parent/default Agent.
         DD-031: wt_name/branch/base let a MERGE-AGENT spawn on `merge-<slug>` off the
         target branch; on_capture(sid) fires when the child sid is captured (the
         merge orchestration records merge_sid through it).
@@ -221,18 +224,21 @@ class SubcardAPI:
         # child→spawner→main, via fork_base below), and the identity injection still
         # names the immediate spawner so '合并到主卡' isn't misread as merge-to-main.
         attribution_parent = self._resolve_root_parent(parent)
-        # 空任务允许(grilled 2026-06-12 Q1=A):照常建 worktree+分支,起裸 claude;
+        # 空任务允许(grilled 2026-06-12 Q1=A):照常建 worktree+分支,起裸 Agent;
         # 用户进终端说的第一句话就是它的任务。卡照常注册为公民(待开工)。
-        claude = shutil.which("claude")
-        if not claude:
-            return (503, {"error": "claude not found", "hint": "claude 不在 PATH 上"})
+        child_agent = S._agent.agent_for(
+            agent_name or S._agent.default_agent_name(str(S.CACHE_DIR / "config.json")))
+        launcher = shutil.which(child_agent.cli)
+        if not launcher:
+            return (503, {"error": child_agent.cli + " not found",
+                          "hint": child_agent.cli + " 不在 PATH 上"})
         import uuid as _uuid
         wt_name = wt_name or S._worktree.slugify(name) or ("task-" + _uuid.uuid4().hex[:6])
         # realpath so the captured child cwd (resolved, e.g. /tmp→/private/tmp) matches
         wt_path = os.path.realpath(os.path.join(
             cl0.get("main_repo") or cwd, ".claude", "worktrees", wt_name))
-        # DD-025 (interactive substrate): no `claude -p`. Create the worktree, then run
-        # INTERACTIVE claude (seeded with the task) in a DETACHED tmux session — it runs
+        # DD-025 (interactive substrate): create the worktree, then run the
+        # interactive Agent (seeded with the task) in a DETACHED tmux session — it runs
         # immediately and stays alive, so you attach to it and DRIVE it (resume model),
         # and its sid is captured promptly. The cockpit "open terminal" attaches to this
         # same tmux (sole driver → single-driver safe, never a `--resume` fork).
@@ -241,11 +247,11 @@ class SubcardAPI:
             return (503, {"error": "tmux not found", "hint": "子卡交互式底层需要 tmux"})
         ttyd = shutil.which("ttyd")
         token = "new-" + _uuid.uuid4().hex[:8]
-        # 根治 sid 捕获竞态:stray 自己铸 session id 传给 claude(--session-id),
-        # t=0 确定身份,不再按 cwd 轮询猜 jsonl(子卡有种子任务通常很快出 jsonl,
-        # 但 trust 对话框/慢启动仍可能让 60s 窗口空转 → 卡没 sid)。
-        child_sid = str(_uuid.uuid4())
-        holder = "stray-" + token[:8]
+        # Claude 可预铸 sid；Codex 无此参数，先以 token 建卡，SessionStart hook
+        # 再按 worktree cwd 绑定真实 sid。
+        child_sid = child_agent.mint_session_id()
+        term_key = child_sid or token
+        holder = "stray-" + term_key[:8]
         main_repo = cl0.get("main_repo") or cwd
         branch = branch or ("worktree-" + wt_name)
         # 子卡身份注入:让被 spawn 的 child claude 从 t=0 就知道「我是一张子卡 / 我的
@@ -282,14 +288,28 @@ class SubcardAPI:
                          or "").strip() or None
         base_arg = (" " + shlex.quote(fork_base)) if fork_base else ""
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        agent_parts = ([launcher]
+                       + child_agent.start_flags(child_sid, identity=ident or None,
+                                                 prompt=prompt or None))
         inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
                  + " " + shlex.quote(wt_path) + base_arg + " 2>/dev/null || git -C " + shlex.quote(main_repo)
                  + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
-                 + shlex.quote(wt_path) + " && exec " + shlex.quote(claude)
-                 + " --session-id " + shlex.quote(child_sid)
-                 + " --dangerously-skip-permissions"
-                 + ((" --append-system-prompt " + shlex.quote(ident)) if ident else "")
-                 + ((" " + shlex.quote(prompt)) if prompt else ""))
+                 + shlex.quote(wt_path) + " && exec "
+                 + " ".join(shlex.quote(p) for p in agent_parts))
+        # Register BEFORE launch: Codex can emit SessionStart immediately, and
+        # its hook needs this pending token in order to bind the real sid.
+        if S._created is not None:
+            try:
+                S._created.register(str(S.CREATED_JSON), token, name=name, cwd=cwd,
+                                    worktree_path=wt_path, worktree_name=wt_name,
+                                    parent=attribution_parent or None,
+                                    initial_task=prompt or "",
+                                    base_branch=fork_base or None)
+                S._created.annotate(str(S.CREATED_JSON), token, agent=child_agent.name)
+                if child_sid:
+                    S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
+            except Exception:
+                pass
         try:
             if not S._TMUX_CONF.exists():
                 S._TMUX_CONF.write_text("set -g status off\nset -g mouse off\nset -g escape-time 10\n"
@@ -304,11 +324,19 @@ class SubcardAPI:
             # wrapped continuation back up — silently dropping table rows. Creating
             # wider than any real client makes that first attach a SHRINK instead,
             # which only re-wraps (splits) rows and never loses content.
-            subprocess.run([tmux, "-L", S._TMUX_SOCKET, "-f", str(S._TMUX_CONF), "new-session", "-d",
-                            "-x", "220", "-y", "50",
-                            "-s", holder, "bash", "-lc", inner], env=child_env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            started = subprocess.run(
+                [tmux, "-L", S._TMUX_SOCKET, "-f", str(S._TMUX_CONF),
+                 "new-session", "-d", "-x", "220", "-y", "50",
+                 "-s", holder, "bash", "-lc", inner], env=child_env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            if started.returncode != 0:
+                raise RuntimeError("tmux exited " + str(started.returncode))
         except Exception as e:
+            if S._created is not None:
+                try:
+                    S._created.remove(str(S.CREATED_JSON), token)
+                except Exception:
+                    pass
             return (500, {"error": "tmux start failed: " + str(e)})
         # a ttyd that ATTACHES to that tmux when the cockpit opens the sub-card
         port = None
@@ -321,8 +349,15 @@ class SubcardAPI:
             # 命令行" bug). So carry a `claude --resume <sid>` create-fallback (mirrors
             # the main-session _wrap_in_holder): alive→attach same claude, dead→resume.
             # Single-driver safe: -A never spawns a second attach.
-            resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec " + shlex.quote(claude)
-                          + " --resume " + shlex.quote(child_sid) + " --dangerously-skip-permissions")
+            if child_sid:
+                resume_parts = [launcher] + child_agent.resume_flags(child_sid)
+            else:
+                # Codex has no sid until SessionStart. This command is only the
+                # tmux `-A` create fallback; while the original holder is alive,
+                # it is never executed. A later card open resumes by the bound sid.
+                resume_parts = [launcher]
+            resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec "
+                          + " ".join(shlex.quote(p) for p in resume_parts))
             attach = (shlex.quote(tmux) + " -L " + S._TMUX_SOCKET + " -f " + shlex.quote(str(S._TMUX_CONF))
                       + " new-session -A -s " + shlex.quote(holder)
                       + " bash -lc " + shlex.quote(resume_cmd))
@@ -347,23 +382,14 @@ class SubcardAPI:
         # DD-027/030: placeholder card the INSTANT it's created (shows "准备中" nested
         # under parent). sid 是我们铸的(--session-id),t=0 即确定 —— 注册、父链接、
         # 终端键、merge 回调全部立即接线,旧的「按 cwd 轮询猜 jsonl」捕获线程退役。
-        if S._created is not None:
-            try:
-                S._created.register(str(S.CREATED_JSON), token, name=name, cwd=cwd,
-                                  worktree_path=wt_path, worktree_name=wt_name,
-                                  parent=attribution_parent or None, initial_task=prompt or "",
-                                  base_branch=fork_base or None)
-                S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
-            except Exception:
-                pass
         try:
-            ent = S._TERMINALS.pop(token, None)
-            if ent:
+            ent = S._TERMINALS.pop(token, None) if child_sid else None
+            if ent and child_sid:
                 S._TERMINALS[child_sid] = ent
                 S._save_terminals()
         except Exception:
             pass
-        if on_capture:                                  # DD-031: record merge_sid
+        if on_capture and child_sid:                    # DD-031: record merge_sid
             try:
                 on_capture(child_sid)
             except Exception:
@@ -374,6 +400,8 @@ class SubcardAPI:
         def _probe_trust_dialog():
             """15s 后看子 claude 的屏:停在 folder-trust 对话框 = 它永远不会真正开始
             干活 —— 标注占位卡,驾驶舱据此给出可操作提示。"""
+            if child_agent.name != "claude":
+                return
             time.sleep(15)
             try:
                 cap = subprocess.run(
@@ -391,8 +419,9 @@ class SubcardAPI:
         threading.Thread(target=_probe_trust_dialog, daemon=True).start()
         url = ("http://127.0.0.1:" + str(port) + "/") if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
-                   "parent": attribution_parent, "url": url, "token": token, "sid": child_sid}
-        if not repo_probably_trusted(main_repo):
+                   "parent": attribution_parent, "url": url, "token": token,
+                   "sid": child_sid, "agent": child_agent.name}
+        if child_agent.name == "claude" and not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")
         return (200, payload)
@@ -656,13 +685,14 @@ class SubcardAPI:
         cwd = self._subcard_cwd(sid)
         if not cwd or not os.path.isdir(cwd):
             return False
-        claude, tmux = shutil.which("claude"), shutil.which("tmux")
-        if not (claude and tmux):
+        agent = S._agent_for_sid(sid)
+        launcher, tmux = shutil.which(agent.cli), shutil.which("tmux")
+        if not (launcher and tmux):
             return False
         holder = "stray-" + sid[:8]
-        inner = ("cd " + shlex.quote(cwd) + " && exec " + shlex.quote(claude)
-                 + " --dangerously-skip-permissions --resume " + shlex.quote(sid)
-                 + " " + shlex.quote(text))
+        parts = [launcher] + agent.resume_flags(sid) + [text]
+        inner = ("cd " + shlex.quote(cwd) + " && exec "
+                 + " ".join(shlex.quote(p) for p in parts))
         try:
             if not S._TMUX_CONF.exists():
                 S._TMUX_CONF.write_text("set -g status off\nset -g mouse off\nset -g escape-time 10\n")
@@ -863,4 +893,3 @@ class SubcardAPI:
         return self._reply(200, {"ok": True, "target": target, "landed": sub_branch,
                                  "kept": True,
                                  "hint": "子卡保留,可继续使用;不需要时点 × 关闭"})
-
