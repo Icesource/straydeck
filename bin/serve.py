@@ -2650,7 +2650,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _handle_sse(self):
-        """Server-Sent Events stream of live session status (DD-015 Stage 1).
+        """Server-Sent Events stream of live status and terminal-set changes.
         ThreadingHTTPServer gives each request its own thread, so this
         blocking loop does not starve other requests."""
         import time
@@ -2662,6 +2662,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         last_sig = None
+        last_term_sig = None
         last_keepalive = time.time()
         try:
             while True:
@@ -2672,6 +2673,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     self.wfile.write(("data: " + sig + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                     last_sig = sig
+                    last_keepalive = now
+                # Named event: every dashboard/work-surface fetches the canonical
+                # list immediately. Hidden Tauri webviews throttle JS timers, so
+                # polling alone cannot keep their terminal tabs in lockstep.
+                term_sig = json.dumps(sorted(list(_TERMINALS)))
+                if term_sig != last_term_sig:
+                    self.wfile.write(("event: terminals\ndata: " + term_sig
+                                      + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    last_term_sig = term_sig
                     last_keepalive = now
                 elif now - last_keepalive > 15:
                     self.wfile.write(b": keepalive\n\n")

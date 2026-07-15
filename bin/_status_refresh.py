@@ -30,6 +30,8 @@ from __future__ import annotations
 import json
 import re
 
+import _resources
+
 # Statuses we never re-query: a merged/closed/released/etc. resource is settled.
 # (Superset of classify.ARTIFACT_TERMINAL + 'live' — a successful deploy is done.)
 REFRESH_TERMINAL = frozenset({
@@ -480,7 +482,9 @@ def _classify_error(e: Exception) -> str:
 def apply_status(mindmap: dict, sidecar: dict) -> int:
     """Overlay sidecar live status onto artifacts (render time). Sets
     `status` (live wins over session text), `status_source`, `status_fetched_at`,
-    and fills `url`/`title` only when missing. Returns count overlaid."""
+    and fills `url`/`title` when missing. A provider's real title also replaces
+    the mechanical ``MR 123`` fallback, but never a Layer-1/user title. Returns
+    count overlaid."""
     n = 0
     for w in (mindmap.get("workspaces") or []):
         for init in (w.get("initiatives") or []):
@@ -507,7 +511,8 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                         a["status_error"] = ent["error"]
                     if ent.get("url") and not (a.get("url") or "").startswith("http"):
                         a["url"] = ent["url"]
-                    if ent.get("title") and not (a.get("title") or "").strip():
+                    if ent.get("title") and (not (a.get("title") or "").strip()
+                                               or _resources.is_placeholder_title(a)):
                         a["title"] = ent["title"]
                     n += 1
     return n

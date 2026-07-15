@@ -1254,6 +1254,7 @@
     try{ if(_es)_es.close(); }catch(_){}
     try{ const es=new EventSource(withK(ORIGIN+'/api/events')); _es=es;  // DD-040: token for remote
       es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{}; buildRows(); refreshUI(); }catch(_){}};
+      if(es.addEventListener) es.addEventListener('terminals',()=>syncOpenTerminals());
       es.onerror=()=>{ try{es.close()}catch(_){}; _es=null; setTimeout(startLive,3000); };
     }catch(_){ setTimeout(startLive,3000); }
   }
@@ -2429,14 +2430,19 @@
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   async function serverTerminals(){ try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!r.ok)return null; const j=await r.json().catch(()=>null); return j&&Array.isArray(j.terminals)?j.terminals:null; }catch(_){return null;} }
+  const _closingTerms=new Set();
+  let _termChannel=null;
+  try{ if(window.BroadcastChannel){_termChannel=new BroadcastChannel('stray-terminals');
+    _termChannel.onmessage=()=>syncOpenTerminals();} }catch(_){}
+  function announceTerminalsChanged(){try{if(_termChannel)_termChannel.postMessage('changed');}catch(_){} }
   function reconcileTermFrames(m,list){
     if(!m||!Array.isArray(list))return [];
-    const live=new Set(list.map(t=>t&&t.sid).filter(Boolean));
+    const live=new Set(list.map(t=>t&&t.sid).filter(s=>s&&!_closingTerms.has(s)));
     // serve 是唯一真源。只加不减会让大看板与隐藏工作面永久保留不同旧快照。
     let changed=false;
     m.querySelectorAll('.termstack iframe').forEach(f=>{if(!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[];
-    for(const t of list){const sid=t&&t.sid;if(sid&&t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
+    for(const t of list){const sid=t&&t.sid;if(sid&&!_closingTerms.has(sid)&&t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(!frames.length){const tabs=m.querySelector('.termtabs');if(tabs)tabs.innerHTML='';return opened;}
     const hadActive=frames.some(f=>f.dataset.sid===m.dataset.sid);
@@ -2804,15 +2810,21 @@
   }
   // 关闭:只隐藏面板,所有 iframe + WebSocket 保持连接 → 各自的 claude 继续跑,秒回。
   function hideTerm(){ const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
-  // 结束某个终端:断开(ttyd 随之 SIGHUP 杀 claude)+ 关 ttyd;只影响这一个,其余不动。
-  function endTermOne(e,sid){ if(e)e.stopPropagation();
-    if(sid) fetch(ORIGIN+'/api/terminal-close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})}).catch(()=>{});
+  // 结束某个终端视图:关 ttyd、保留 holder 中的 Agent 会话;只影响这一个,其余不动。
+  async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
+    if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
     const rest=[...m.querySelectorAll('.termstack iframe')];
-    if(!rest.length){ try{localStorage.removeItem('strayOpenTerms');}catch(_){} m.remove(); return; }
-    setActiveTerm((m.dataset.sid===sid)?rest[0].dataset.sid:m.dataset.sid);
+    if(!rest.length){ try{localStorage.removeItem('strayOpenTerms');}catch(_){} m.remove(); }
+    else setActiveTerm((m.dataset.sid===sid)?rest[0].dataset.sid:m.dataset.sid);
+    try{
+      const r=await fetch(ORIGIN+'/api/terminal-close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      announceTerminalsChanged();
+    }catch(err){ toast(t('tt_close_fail','终端关闭失败')+': '+((err&&err.message)||err)); }
+    finally{ _closingTerms.delete(sid); await syncOpenTerminals(); }
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is
   // nothing to merge. Sub-card branch merging (DD-031) is a different thing

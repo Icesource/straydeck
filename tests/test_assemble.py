@@ -79,6 +79,21 @@ def test_mechanical_transcript_artifacts_join_layer1_artifacts():
     assert card["artifacts"][0]["url"].endswith("/28591661")
 
 
+def test_layer1_title_replaces_prior_mechanical_resource_title():
+    url = "https://code.example.com/g/r/codereview/28591661"
+    prior = {"workspaces": [{"name": "repo", "initiatives": [{
+        "id": "card::s1", "sessions": ["s1"], "artifacts": [{
+            "type": "mr", "ref_id": "28591661", "title": "MR 28591661",
+            "url": url, "identity": "codereview:28591661",
+        }],
+    }]}]}
+    summary = mk_summary("s1", artifacts=(
+        "artifacts:\n  - type: mr\n    ref_id: 28591661\n"
+        "    title: 补充 fake SDK 依赖污染排查手册\n    url: " + url))
+    card = cards_of(run([summary], prior=prior))[0]
+    assert card["artifacts"][0]["title"] == "补充 fake SDK 依赖污染排查手册"
+
+
 def test_name_precedence():
     # DD-036: title is the name — pass-through, prior no longer freezes it
     prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",

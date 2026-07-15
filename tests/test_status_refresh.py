@@ -297,6 +297,22 @@ def test_apply_status_overlay():
     assert arts[1]["status_error"] == "auth"
 
 
+def test_apply_status_replaces_only_mechanical_resource_title():
+    generic = _art("codereview:1", "mr", status="pending", title="MR 1")
+    generic["ref_id"] = "1"
+    human = _art("codereview:2", "mr", status="pending", title="Layer-1 概述")
+    human["ref_id"] = "2"
+    mm = {"workspaces": [{"initiatives": [{"artifacts": [generic, human]}]}]}
+    sidecar = {
+        "codereview:1": {"status": "pending", "provider": "aone", "title": "真实 MR 标题"},
+        "codereview:2": {"status": "pending", "provider": "aone", "title": "平台标题"},
+    }
+    S.apply_status(mm, sidecar)
+    arts = mm["workspaces"][0]["initiatives"][0]["artifacts"]
+    assert arts[0]["title"] == "真实 MR 标题"
+    assert arts[1]["title"] == "Layer-1 概述"
+
+
 # --- S4: transition events + attention coupling -----------------------------
 
 def test_transition_kind_and_attention():

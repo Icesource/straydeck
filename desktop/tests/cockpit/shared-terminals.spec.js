@@ -30,7 +30,12 @@ async function mount(page, { serverTerms = [], activeSeed = null } = {}) {
       }
       return okJson({});
     };
-    window.EventSource = class { constructor() {} close() {} };
+    window.EventSource = class {
+      constructor() { this.handlers = {}; window.__ES = this; }
+      addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
+      emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
+      close() {}
+    };
   }, { serverTerms, activeSeed });
   await page.goto(COCKPIT);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
@@ -87,6 +92,16 @@ test('an existing view reconciles additions and removals from server truth', asy
     await window.syncOpenTerminals();
   });
   expect(await page.$$eval('#termModal iframe', els => els.map(f => f.dataset.sid))).toEqual(['card-B']);
+});
+
+test('terminal SSE event reconciles a hidden/existing view without waiting for polling', async ({ page }) => {
+  await mount(page, { serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }] });
+  await page.waitForFunction(() => document.querySelectorAll('#termModal iframe').length === 1);
+  await page.evaluate(() => {
+    window.__SERVER_TERMS = [];
+    window.__ES.emit('terminals');
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#termModal iframe').length === 0);
 });
 
 test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)', async ({ page }) => {

@@ -209,6 +209,13 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
             if source_recency and not merged[k].get("last_mentioned_at"):
                 merged[k]["last_mentioned_at"] = source_recency
             return
+        # A mechanically harvested URL deliberately starts with a weak title
+        # such as "MR 123". A later Layer-1 summary must be allowed to restore
+        # its human overview; the fallback must never become sticky prior state.
+        if (_resources.is_placeholder_title(cur)
+                and art.get("title")
+                and not _resources.is_placeholder_title(art)):
+            cur["title"] = art["title"]
         for f in ("type", "title", "ref_id", "url", "identity", "res_ctx"):
             if not cur.get(f) and art.get(f):
                 cur[f] = art[f]

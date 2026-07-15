@@ -187,6 +187,14 @@ def harvest_artifacts(text, mentioned_at=""):
     return list(found.values())
 
 
+def is_placeholder_title(artifact):
+    """True for the mechanical fallback title (for example ``MR 123``)."""
+    typ = (artifact.get("type") or "").strip().lower()
+    ref = str(artifact.get("ref_id") or "").strip()
+    title = (artifact.get("title") or "").strip()
+    return bool(ref and title == f"{_TYPE_TITLES.get(typ, typ.upper())} {ref}")
+
+
 def canonicalize(artifact):
     """Mutate one artifact in place: set canonical `type`, `identity`, `res_ctx`
     from its URL grammar. Returns True if anything changed.
