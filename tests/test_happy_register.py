@@ -169,10 +169,12 @@ class TestRegisterCandidates(unittest.TestCase):
         self._terms = serve._TERMINALS
         self._pidalive = serve._pid_alive
         self._holder = serve._holder_session_alive
+        self._agent_for_sid = serve._agent_for_sid
         serve.live_snapshot = lambda: self.live
         serve._TERMINALS = {}
         serve._pid_alive = lambda pid: True
         serve._holder_session_alive = lambda ent: True
+        serve._agent_for_sid = lambda sid: serve._agent.agent_for("claude")
         self.live = {}
 
     def tearDown(self):
@@ -183,6 +185,7 @@ class TestRegisterCandidates(unittest.TestCase):
         serve._TERMINALS = self._terms
         serve._pid_alive = self._pidalive
         serve._holder_session_alive = self._holder
+        serve._agent_for_sid = self._agent_for_sid
 
     def _dashboard(self, cards):
         serve.DASHBOARD_JSON.write_text(json.dumps(
@@ -217,6 +220,28 @@ class TestRegisterCandidates(unittest.TestCase):
     def test_exclude_list(self):
         self._dashboard([{"sessions": ["sid-x"], "status": "needs_you"}])
         self.assertEqual(serve._happy_register_candidates(exclude=["sid-x"]), [])
+
+    def test_skips_codex_cards(self):
+        self._dashboard([
+            {"sessions": ["sid-claude"], "status": "needs_you"},
+            {"sessions": ["sid-codex"], "status": "needs_you"},
+        ])
+        serve._agent_for_sid = lambda sid: serve._agent.agent_for(
+            "codex" if sid == "sid-codex" else "claude")
+        self.assertEqual(serve._happy_register_candidates(), ["sid-claude"])
+
+
+class TestRegisterOneAgentGuard(unittest.TestCase):
+    def test_rejects_codex_before_spawning(self):
+        original = serve._agent_for_sid
+        try:
+            serve._agent_for_sid = lambda sid: serve._agent.agent_for("codex")
+            self.assertEqual(
+                serve._happy_register_one("codex-sid"),
+                {"sid": "codex-sid", "ok": False, "reason": "unsupported_agent"},
+            )
+        finally:
+            serve._agent_for_sid = original
 
 
 class TestRegisterPassGuards(unittest.TestCase):

@@ -48,7 +48,11 @@ printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/record-location.py" 2>>"$LOG" |
 # Record live session status (DD-015 Stage 1). Cheap, pure-disk, no AI —
 # Stop/SessionStart map to idle here; running/needs_you come from the
 # UserPromptSubmit/Notification hooks via live-hook.sh.
-printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/live-state.py" 2>>"$LOG" || true
+if [ "${STRAY_AGENT:-claude}" = "codex" ]; then
+  printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/live-state.py" --agent codex 2>>"$LOG" || true
+else
+  printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/live-state.py" 2>>"$LOG" || true
+fi
 
 # Kill switch. Halts ONLY the expensive AI pipeline (the fork below) when cost
 # runs hot — the cheap, no-AI live-status + location recording ABOVE always runs,

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""DD-045: install stray's codex live hooks into $CODEX_HOME/hooks.json.
+"""DD-045: install stray's codex lifecycle hooks into $CODEX_HOME/hooks.json.
 
 codex has its own hook system (source enum HookEventName, protocol.rs:1483) that
-stray uses for live status + '新建 codex 卡' sid binding. This installs the four
+stray uses for live status, sid binding, context injection, and Stop extraction.
+This installs the four
 events stray needs (SessionStart / UserPromptSubmit / Stop / PermissionRequest),
 appending to whatever hooks the user already has (superset / r2c / audit) WITHOUT
 clobbering them, and idempotently (re-running never stacks duplicates).
@@ -27,7 +28,7 @@ from _agent import codex_hook_install_plan, merge_codex_hooks  # noqa: E402
 
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
 HOOKS_JSON = CODEX_HOME / "hooks.json"
-STRAY_MARKER = "bin/live-state.py"
+STRAY_MARKERS = ("bin/codex-hook.py", "bin/live-state.py")
 
 
 def _strip_stray(doc: dict) -> dict:
@@ -35,7 +36,8 @@ def _strip_stray(doc: dict) -> dict:
     out = json.loads(json.dumps(doc or {}))
     for event, groups in list(out.get("hooks", {}).items()):
         kept = [g for g in groups
-                if not any(STRAY_MARKER in (h.get("command") or "")
+                if not any(any(marker in (h.get("command") or "")
+                               for marker in STRAY_MARKERS)
                            for h in (g.get("hooks") or []))]
         if kept:
             out["hooks"][event] = kept

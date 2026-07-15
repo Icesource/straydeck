@@ -406,30 +406,30 @@ CODEX_LIVE_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "Permissio
 
 # Substring that identifies stray's OWN hook command, for idempotent re-install
 # (remove any prior stray group before appending the fresh one). Kept stable.
-STRAY_CODEX_HOOK_MARKER = "bin/live-state.py"
+STRAY_CODEX_HOOK_MARKERS = ("bin/codex-hook.py", "bin/live-state.py")
 
 
 def codex_live_hook_command(repo_root, python_exe="python3") -> str:
-    """The command codex runs on each subscribed event: pipe the hook JSON into
-    live-state.py tagged as codex. live-state.py reads stdin, so no wrapper."""
-    return f'{python_exe} "{repo_root}/bin/live-state.py" --agent codex'
+    """One wrapper owns stdin and routes live + refresh work by event."""
+    return f'{python_exe} "{repo_root}/bin/codex-hook.py"'
 
 
 def codex_hook_install_plan(repo_root, python_exe="python3") -> dict:
-    """{event: command} stray wants registered in ~/.codex for live status."""
+    """{event: command} stray wants registered for live state and extraction."""
     cmd = codex_live_hook_command(repo_root, python_exe)
     return {ev: cmd for ev in CODEX_LIVE_HOOK_EVENTS}
 
 
 def _group_is_strays(group: dict) -> bool:
-    return any(STRAY_CODEX_HOOK_MARKER in (h.get("command") or "")
+    return any(any(marker in (h.get("command") or "")
+                   for marker in STRAY_CODEX_HOOK_MARKERS)
                for h in (group.get("hooks") or []))
 
 
 def merge_codex_hooks(existing: dict | None, plan: dict) -> dict:
     """Append stray's hook groups into an existing codex hooks.json WITHOUT
     clobbering any other group (superset / r2c / audit). Idempotent: a prior
-    stray group (identified by STRAY_CODEX_HOOK_MARKER) is removed before the
+    stray group (identified by either current or legacy marker) is removed before the
     fresh one is appended, so re-install never duplicates. Returns a NEW dict."""
     out = json.loads(json.dumps(existing or {}))          # deep copy
     hooks = out.setdefault("hooks", {})

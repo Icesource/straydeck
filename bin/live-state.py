@@ -72,8 +72,10 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
     _created placeholder id and _assemble's fallback (no separate _cards entry,
     which would mint a conflicting card::<uuid4>). Best-effort; caller swallows."""
     import _created
+    import _chat
     created = REPO_ROOT / "cache" / "created-cards.json"
     _created.bind_pending_by_cwd(str(created), "codex", sid, cwd)
+    _chat.bind_pending(REPO_ROOT / "cache", "codex", sid, cwd)
 
 
 def _agent_by_name(name: str):

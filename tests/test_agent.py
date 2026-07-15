@@ -407,7 +407,7 @@ def _cmds(merged, event):
 def test_hook_plan_covers_the_four_bands():
     plan = codex_hook_install_plan("/repo")
     assert set(plan) == set(CODEX_LIVE_HOOK_EVENTS)
-    assert all("bin/live-state.py" in c and "--agent codex" in c for c in plan.values())
+    assert all("bin/codex-hook.py" in c for c in plan.values())
 
 
 def test_merge_appends_without_clobbering_existing_hooks():
@@ -415,7 +415,7 @@ def test_merge_appends_without_clobbering_existing_hooks():
     ss = _cmds(m, "SessionStart")
     assert "~/.codex/hooks/audit-session.sh" in ss           # theirs preserved
     assert "/Users/bby/.superset/hooks/notify.sh" in ss
-    assert any("bin/live-state.py" in c for c in ss)         # ours appended
+    assert any("bin/codex-hook.py" in c for c in ss)         # ours appended
 
 
 def test_merge_leaves_unsubscribed_events_untouched():
@@ -425,14 +425,14 @@ def test_merge_leaves_unsubscribed_events_untouched():
 
 def test_merge_creates_permissionrequest_event():
     m = merge_codex_hooks(_fixture_codex_hooks(), codex_hook_install_plan("/repo"))
-    assert any("bin/live-state.py" in c for c in _cmds(m, "PermissionRequest"))
+    assert any("bin/codex-hook.py" in c for c in _cmds(m, "PermissionRequest"))
 
 
 def test_merge_is_idempotent():
     plan = codex_hook_install_plan("/repo")
     once = merge_codex_hooks(_fixture_codex_hooks(), plan)
     twice = merge_codex_hooks(once, plan)
-    strays = [c for c in _cmds(twice, "SessionStart") if "bin/live-state.py" in c]
+    strays = [c for c in _cmds(twice, "SessionStart") if "bin/codex-hook.py" in c]
     assert len(strays) == 1                                   # never duplicated
     assert len(twice["hooks"]["SessionStart"]) == 3          # 2 theirs + 1 ours
 
@@ -440,6 +440,15 @@ def test_merge_is_idempotent():
 def test_merge_from_empty_config():
     m = merge_codex_hooks(None, codex_hook_install_plan("/repo"))
     assert set(m["hooks"]) == set(CODEX_LIVE_HOOK_EVENTS)
+
+
+def test_merge_replaces_legacy_live_state_hook():
+    old = {"hooks": {"Stop": [{"hooks": [{"type": "command",
+        "command": 'python3 "/repo/bin/live-state.py" --agent codex'}]}]}}
+    m = merge_codex_hooks(old, codex_hook_install_plan("/repo"))
+    cmds = _cmds(m, "Stop")
+    assert len(cmds) == 1
+    assert "bin/codex-hook.py" in cmds[0]
 
 
 # =========================================================================== #

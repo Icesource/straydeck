@@ -1,24 +1,24 @@
-"""The single global '闲聊' (casual-chat) session.
+"""Persistent, non-card casual-chat sessions — one history per Agent.
 
-A RESIDENT Claude Code session that deliberately never becomes a card. It is an
-ordinary session in every other respect — full webterminal / holder / resume /
-hooks / tools — so the user can actually do small errands in it (ask a coworker
-for a quick favor, look something up, jot a stray question) instead of a dumb
-chat box. Identity is pinned in cache/chat.json so EVERY open resumes the SAME
-session and its context accumulates forever (survives serve restart).
+Legacy markers had one Claude sid::
 
-Two exemptions enforce the 'non-card' contract; both read the marker via the
-helpers below so there is a single source of truth:
-  - _assemble.py injects its sid as a permanent tombstone → never carded, never
-    in the dashboard / attention bands (it must not count as work-in-flight).
-  - summarize.py skips Layer-1 for it → no AI summary cost; the context already
-    lives in the session jsonl, which `claude --resume` reads directly.
+    {"sid": "...", "created_at": "..."}
 
-Marker shape:  {"sid": "<uuid>", "created_at": "<iso8601>"}
+DD-045 keeps that history and upgrades lazily to::
+
+    {"version": 2, "sessions": {
+       "claude": {"sid": "...", "created_at": "..."},
+       "codex":  {"sid": "...", "token": "new-...", "created_at": "..."}
+    }}
+
+Every recorded sid remains permanently exempt from carding and summarization.
+Codex cannot pre-mint a sid, so its SessionStart hook binds a pending token by
+agent + cwd. Claude and Codex never resume each other's transcripts.
 """
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 
@@ -28,17 +28,78 @@ def marker_path(cache_dir) -> Path:
 
 def read_marker(cache_dir) -> dict | None:
     try:
-        return json.loads(marker_path(cache_dir).read_text())
+        doc = json.loads(marker_path(cache_dir).read_text())
+        return doc if isinstance(doc, dict) else None
     except Exception:
         return None
 
 
+def _normalized(doc: dict | None) -> dict:
+    doc = doc or {}
+    sessions = doc.get("sessions")
+    if isinstance(sessions, dict):
+        clean = {k: dict(v) for k, v in sessions.items()
+                 if k in ("claude", "codex") and isinstance(v, dict)}
+        return {"version": 2, "sessions": clean}
+    # Legacy single-session marker was always Claude-owned.
+    legacy = {}
+    if doc.get("sid"):
+        legacy = {"claude": {"sid": doc["sid"],
+                              "created_at": doc.get("created_at")}}
+    return {"version": 2, "sessions": legacy}
+
+
+def session_for(cache_dir, agent: str) -> dict | None:
+    return (_normalized(read_marker(cache_dir)).get("sessions") or {}).get(agent)
+
+
 def chat_sids(cache_dir) -> set[str]:
-    """The set of session ids exempt from carding (0 or 1 — global single chat)."""
-    sid = (read_marker(cache_dir) or {}).get("sid")
-    return {sid} if sid else set()
+    """All historical chat sids stay non-card forever, across Agent switches."""
+    return {e.get("sid") for e in _normalized(read_marker(cache_dir))["sessions"].values()
+            if e.get("sid")}
+
+
+def write_session(cache_dir, agent: str, *, sid: str | None = None,
+                  token: str | None = None, created_at: str | None = None,
+                  cwd: str | None = None) -> dict:
+    doc = _normalized(read_marker(cache_dir))
+    old = (doc["sessions"].get(agent) or {}).copy()
+    ent = {
+        **old,
+        "sid": sid if sid is not None else old.get("sid"),
+        "token": token if token is not None else old.get("token"),
+        "created_at": created_at or old.get("created_at"),
+        "cwd": os.path.realpath(cwd) if cwd else old.get("cwd"),
+    }
+    doc["sessions"][agent] = {k: v for k, v in ent.items() if v is not None}
+    p = marker_path(cache_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+    tmp.replace(p)
+    return doc["sessions"][agent]
+
+
+def bind_pending(cache_dir, agent: str, sid: str, cwd: str) -> str | None:
+    """Bind a no-pre-mint Agent's pending chat token from SessionStart."""
+    doc = _normalized(read_marker(cache_dir))
+    ent = doc["sessions"].get(agent) or {}
+    if ent.get("sid") or not ent.get("token"):
+        return None
+    expected = os.path.realpath(ent.get("cwd") or "") if ent.get("cwd") else ""
+    actual = os.path.realpath(cwd) if cwd else ""
+    if expected and actual and expected != actual:
+        return None
+    token = ent["token"]
+    ent["sid"] = sid
+    doc["sessions"][agent] = ent
+    p = marker_path(cache_dir)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+    tmp.replace(p)
+    return token
 
 
 def write_marker(cache_dir, sid: str, created_at: str) -> None:
-    marker_path(cache_dir).write_text(
-        json.dumps({"sid": sid, "created_at": created_at}, ensure_ascii=False, indent=2))
+    """Backward-compatible helper: legacy callers write the Claude session."""
+    write_session(cache_dir, "claude", sid=sid, created_at=created_at)

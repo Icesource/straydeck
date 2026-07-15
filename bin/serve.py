@@ -791,8 +791,8 @@ def _has_happy() -> bool:
 
 
 def _happy_enabled() -> bool:
-    """DD-040 Happy bridge (opt-in, per machine). When ON, interactive
-    webterminals launch `happy claude …` instead of bare `claude` — so the SAME
+    """DD-040 Happy bridge (opt-in, per machine, Claude sessions only).
+    When ON, interactive Claude webterminals launch `happy …` instead of bare `claude` — so the SAME
     one process is drivable both in stray's terminal (local) and the Happy phone
     app (remote): one process, many clients, no jsonl fork. OFF by default.
     Enabled via env STRAY_HAPPY=1 or cache/config.json {"happy_terminal":true};
@@ -922,13 +922,18 @@ def _background_worker():
 
 
 def _rekey_captured_terminals() -> None:
-    """Move token-keyed Codex terminals to their SessionStart-captured sid."""
-    if _created is None:
-        return
+    """Move token-keyed Codex card/chat terminals to captured real sids."""
     changed = False
-    for token, ent in _created.load(str(CREATED_JSON)).items():
-        sid = ent.get("sid")
-        if sid and token in _TERMINALS and sid not in _TERMINALS:
+    if _created is not None:
+        for token, ent in _created.load(str(CREATED_JSON)).items():
+            sid = ent.get("sid")
+            if sid and token in _TERMINALS and sid not in _TERMINALS:
+                _TERMINALS[sid] = _TERMINALS.pop(token)
+                changed = True
+    for agent_name in ("claude", "codex"):
+        ent = _chat.session_for(CACHE_DIR, agent_name) or {}
+        token, sid = ent.get("token"), ent.get("sid")
+        if token and sid and token in _TERMINALS and sid not in _TERMINALS:
             _TERMINALS[sid] = _TERMINALS.pop(token)
             changed = True
     if changed:
@@ -946,6 +951,8 @@ def _happy_state() -> dict:
         "config": _happy_config_on(),
         "env_forced": (os.environ.get("STRAY_HAPPY", "").strip().lower()
                        in ("1", "true", "yes", "on")),
+        "scope": "claude_only",
+        "supported_agents": ["claude"],
     }
 
 
@@ -1046,6 +1053,10 @@ def _happy_register_one(sid: str, timeout: float = 30.0) -> dict:
     {sid, ok, hid, stopped, reason}. Never kill -9s a registered session."""
     if not sid:
         return {"sid": sid, "ok": False, "reason": "no_sid"}
+    # Happy wraps Claude Code. Never feed it a Codex rollout id: that cannot be
+    # resumed by Claude and used to create misleading failed/orphan sessions.
+    if _agent_for_sid(sid).name != "claude":
+        return {"sid": sid, "ok": False, "reason": "unsupported_agent"}
     cwd = _resume_cwd_for(sid)
     # PATH prefix so happy + node resolve under launchd's minimal PATH (same
     # reason as the interactive terminal holder; the registration tmux is a
@@ -1114,6 +1125,8 @@ def _happy_register_candidates(exclude=None, force: bool = False) -> list:
             sid = (i.get("sessions") or [None])[0]
             if not sid or sid in seen or sid in exclude:
                 continue
+            if _agent_for_sid(sid).name != "claude":
+                continue                                   # Happy is Claude-only
             if i.get("sealed") or i.get("status") in ("done", "archived", "paused"):
                 continue
             if (live.get(sid) or {}).get("status") == "running":
@@ -3609,9 +3622,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                  "converted": converted, "skipped": skip, "cap": cap})
 
     def _handle_terminal(self, body: dict):
-        """DD-015 Stage 3: spawn a localhost ttyd running `claude --resume <sid>`
-        and return its URL. Needs ttyd (localhost-trust model; runs
-        `claude --dangerously-skip-permissions`). ttyd absent → 503 with hint
+        """DD-015/045: spawn a localhost ttyd resuming the card with its Agent
+        (`claude --resume` or `codex resume`) and return its URL. Needs ttyd;
+        ttyd absent → 503 with hint
         (the webterminal IS the access path — zellij fallback retired 2026-06-11)."""
         ttyd = shutil.which("ttyd")
         if not ttyd:
@@ -3728,61 +3741,75 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(e)})
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
                            "spawned_at": time.time(),
-                           "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
+                           "name": "stray-" + sid[:8], "based": True,
+                           "happy": _ag.name == "claude" and _happy_enabled()}
         _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "mode": mode})
 
     def _handle_chat(self, body: dict):
-        """The global '闲聊' resident session (see _chat.py). FIRST open prebakes a
-        session id (`claude --session-id`, mirroring _handle_new_session — no
-        capture race), writes cache/chat.json, and starts a FRESH claude in $HOME
-        (a global scratch drawer, NOT bound to any repo). LATER opens RESUME the
-        SAME sid, so its context accumulates forever and survives a serve restart.
+        """Open the resident non-card chat for the configured/requested Agent.
 
-        It's an ordinary session — the webterminal resume is its SOLE driver, so
-        the single-driver invariant (DD-018) holds. The non-card contract is
-        enforced downstream (assemble tombstone + summarize skip), not here."""
+        Each Agent owns an independent persistent history. Legacy Claude chat is
+        migrated in place; Codex learns its sid from SessionStart without ever
+        overwriting the Claude marker. All histories stay non-card forever."""
         ttyd = shutil.which("ttyd")
         if not ttyd:
             return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
-        cwd = os.path.expanduser("~")          # global drawer — not tied to stray/any repo
-        marker = _chat.read_marker(CACHE_DIR)
-        sid = (marker or {}).get("sid") if marker else None
-        fresh = not sid
-        if fresh:
+        cwd = os.path.expanduser("~")          # global drawer — not tied to any repo
+        requested = ((body.get("agent") or "").strip()
+                     or _agent.default_agent_name(str(CACHE_DIR / "config.json")))
+        chat_agent = _agent.agent_for(requested)
+        if not chat_agent.available():
+            return self._reply(503, {"error": chat_agent.cli + " CLI not found"})
+
+        ent = _chat.session_for(CACHE_DIR, chat_agent.name) or {}
+        sid, token = ent.get("sid"), ent.get("token")
+        if not sid and not token:
             import uuid as _uuid
-            sid = str(_uuid.uuid4())
-            _chat.write_marker(CACHE_DIR, sid, datetime.now(timezone.utc).isoformat())
+            token = "new-chat-" + _uuid.uuid4().hex[:8]
+        minted = chat_agent.mint_session_id() if not sid else None
+        if minted:
+            sid = minted
+        term_key = sid or token
+        fresh = not ent.get("sid")
+
+        _chat.write_session(
+            CACHE_DIR, chat_agent.name, sid=sid, token=token,
+            created_at=ent.get("created_at") or datetime.now(timezone.utc).isoformat(),
+            cwd=cwd)
+        _rekey_captured_terminals()
+        term_key = sid or token
+        ex = _TERMINALS.get(term_key)
+        if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
+                and ex.get("based") and _holder_session_alive(ex)):
+            return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
+                                     "token": token, "agent": chat_agent.name,
+                                     "reused": True})
+        if ex:
+            try:
+                _kill_pid_verified(ex["pid"])
+            except Exception:
+                pass
+            run_cmd(["pkill", "-f", "stray-" + term_key[:8]])
+            _TERMINALS.pop(term_key, None)
+            _save_terminals()
+
+        launcher = chat_agent.launcher(happy=_happy_enabled())
+        if sid and not fresh:
+            flags = list(chat_agent.resume_flags(sid))
+            if chat_agent.name == "codex":
+                flags = ["-c", "model_provider=" + _codex_config_provider()] + flags
         else:
-            # Reuse a live ttyd across page refresh / serve restart, exactly like
-            # _handle_terminal — but only if its holder type still matches.
-            ex = _TERMINALS.get(sid)
-            if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
-                and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
-                and _holder_session_alive(ex)):   # dead holder → respawn, not blank reuse
-                return self._reply(200, {"url": self._term_url(sid),
-                                         "sid": sid, "reused": True})
-            if ex:  # stale/mismatched — tear down before respawning
-                try:
-                    _kill_pid_verified(ex["pid"])
-                except Exception:
-                    pass
-                run_cmd(["pkill", "-f", "stray-" + sid[:8]])
-                _TERMINALS.pop(sid, None)
-                _save_terminals()
-        if fresh:
-            inner = ("cd " + shlex.quote(cwd) + " && " + _claude_launch() + " --session-id "
-                     + shlex.quote(sid) + " --dangerously-skip-permissions")
-        else:
-            inner = ("cd " + shlex.quote(cwd) + " && " + _claude_launch()
-                     + " --dangerously-skip-permissions --resume " + shlex.quote(sid))
-        inner, holder_name = _wrap_in_holder(sid, inner)
+            flags = list(chat_agent.start_flags(sid))
+        inner = ("cd " + shlex.quote(cwd) + " && "
+                 + " ".join(shlex.quote(p) for p in ([launcher] + flags)))
+        inner, holder_name = _wrap_in_holder(term_key, inner)
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
-                "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
+                "-b", f"/term/{term_key}",
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true",
                 *_ttyd_look()]
@@ -3795,12 +3822,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                     env=child_env, start_new_session=True)
         except Exception as e:
             return self._reply(500, {"error": str(e)})
-        _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "spawned_at": time.time(),
-                           "name": "stray-" + sid[:8], "based": True, "happy": _happy_enabled()}
+        _TERMINALS[term_key] = {"port": port, "pid": proc.pid, "holder": holder_name,
+                                "spawned_at": time.time(),
+                                "name": "stray-" + term_key[:8], "based": True,
+                                "happy": chat_agent.name == "claude" and _happy_enabled()}
         _save_terminals()
-        time.sleep(0.4)  # let ttyd bind before the browser connects
-        return self._reply(200, {"url": self._term_url(sid), "sid": sid, "fresh": fresh})
+        time.sleep(0.4)
+        return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
+                                 "token": token, "agent": chat_agent.name, "fresh": fresh})
 
     def _handle_new_session(self, body: dict):
         """Start a fresh Agent session in a chosen directory and webterminal.
@@ -3907,7 +3936,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
                              "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
                              # name 按 term_key(与 holder 一致;有路径把 name 当 holder 读)
-                             "name": "stray-" + term_key[:8], "based": True, "happy": _happy_enabled()}
+                             "name": "stray-" + term_key[:8], "based": True,
+                             "happy": new_agent.name == "claude" and _happy_enabled()}
         _save_terminals()
         if _created is not None:
             try:

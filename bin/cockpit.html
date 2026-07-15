@@ -882,10 +882,10 @@
             <div class="lh" style="margin-bottom:2px"><b style="font-size:13px">🍵 Happy 驱动(全局)</b>
               <label class="switch"><input type="checkbox" id="happyToggle"><span class="sl"></span></label>
             </div>
-            <div style="font-size:11px;color:var(--ink-faint);line-height:1.5" id="happyDesc">开后,终端里跑的是 happy 接管的 claude —— 同一个进程,stray 终端和 Happy 手机 App 都能驱动(一进程多端、E2E、推送)。按机器、默认关。下次开终端生效。</div>
+            <div style="font-size:11px;color:var(--ink-faint);line-height:1.5" id="happyDesc">仅作用于 Claude 卡片：开后由 happy 接管 Claude，同一个进程可由 stray 终端和 Happy 手机 App 驱动。Codex 卡片始终直接使用 Codex CLI。按机器、默认关，下次开终端生效。</div>
             <div style="font-size:11px;color:var(--needs);line-height:1.5;margin-top:4px;display:none" id="happyErr"></div>
             <div class="lanurl" style="margin-top:8px"><button id="happyRegBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">📲 注册活跃卡片到 Happy(同步历史)</button></div>
-            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">逐张起一次 happy → 把历史同步给手机 → 优雅停省内存;只动没开过的闲置卡。<b>注意:注册≠手机可唤醒</b> —— 停掉后 daemon 不再跟踪,手机点 resume 会失败。要在手机上驱动,先在驾驶舱终端打开那张卡(起一个在跑的会话),手机即可加入。</div>
+            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">仅扫描 Claude 卡片。逐张起一次 happy → 把历史同步给手机 → 优雅停省内存；Codex 卡片会被跳过。<b>注意:注册≠手机可唤醒</b> —— 停掉后 daemon 不再跟踪,手机点 resume 会失败。要在手机上驱动,先在驾驶舱终端打开那张 Claude 卡片,手机即可加入。</div>
           </div>
           -->
           <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
@@ -2300,11 +2300,12 @@
     try{
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const j=await r.json().catch(()=>({}));
-      if(r.ok&&j.url&&j.sid){
-        CHAT_SID=j.sid; try{localStorage.setItem('strayChatSid',j.sid);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
+      const chatKey=j.sid||j.token;
+      if(r.ok&&j.url&&chatKey){
+        CHAT_SID=chatKey; try{localStorage.setItem('strayChatSid',chatKey);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
         updateChatBadge();   // 打开即已读 → 清掉未读点
-        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(j.sid)}"]`)){ hideTermLoading(); setActiveTerm(j.sid); return; }
-        addTerm(j.sid,j.url,!!j.reused); setActiveTerm(j.sid); return;
+        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(); setActiveTerm(chatKey); return; }
+        addTerm(chatKey,j.url,!!j.reused); setActiveTerm(chatKey); return;
       }
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
@@ -2958,7 +2959,7 @@
     // DD-041 slice 2/4: global Happy bridge toggle + register pass
     const htog=document.getElementById('happyToggle'), hdesc=document.getElementById('happyDesc'),
           herr=document.getElementById('happyErr'), hreg=document.getElementById('happyRegBtn');
-    const HAPPY_BASE='开后,终端里跑的是 happy 接管的 claude —— 同一个进程,stray 终端和 Happy 手机 App 都能驱动(一进程多端、E2E、推送)。按机器、默认关。下次开终端生效。';
+    const HAPPY_BASE='仅作用于 Claude 卡片：开后由 happy 接管 Claude，同一个进程可由 stray 终端和 Happy 手机 App 驱动。Codex 卡片始终直接使用 Codex CLI。按机器、默认关，下次开终端生效。';
     function paintHappy(s){
       if(!htog||!s)return;
       htog.checked=!!s.config; htog.disabled=!s.installed||!!s.env_forced;

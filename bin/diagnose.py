@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Diagnose why a Claude Code session may not appear in the mindmap.
+"""Diagnose why a Claude Code or Codex session may not appear in Stray.
 
 Walks the pipeline stage by stage for one session id, telling you which
 stage it fell off at and what to do next.
@@ -29,6 +28,12 @@ DASHBOARD_FILE = CACHE_DIR / "dashboard.json"
 COST_LOG = CACHE_DIR / "cost_log.jsonl"
 KILL_SWITCH = CACHE_DIR / ".refresh-disabled"
 
+sys.path.insert(0, str(REPO_ROOT / "bin"))
+import _agent
+CLAUDE_AGENT = _agent.ClaudeAgent(PROJECTS_DIR)
+CODEX_AGENT = _agent.CodexAgent()
+AGENTS = (CLAUDE_AGENT, CODEX_AGENT)
+
 USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 
 
@@ -55,29 +60,38 @@ def log_path() -> Path:
     return state_home / "claude-stray" / "refresh.log"
 
 
-def find_most_recent_session() -> tuple[str, Path] | None:
-    """Latest-mtime jsonl under ~/.claude/projects."""
-    if not PROJECTS_DIR.exists():
-        return None
+def find_most_recent_session() -> tuple[str, Path, str] | None:
+    """Latest human-drivable transcript across Claude and Codex."""
     latest = None
     latest_mtime = 0
-    for f in PROJECTS_DIR.glob("*/*.jsonl"):
-        try:
-            mt = f.stat().st_mtime
-        except OSError:
-            continue
-        if mt > latest_mtime:
-            latest_mtime = mt
-            latest = f
+    for agent in AGENTS:
+        for f in agent.transcript.iter_sessions():
+            try:
+                mt = f.stat().st_mtime
+            except OSError:
+                continue
+            if mt > latest_mtime:
+                latest_mtime = mt
+                latest = (f, agent.name)
     if latest is None:
         return None
-    return latest.stem, latest
+    f, name = latest
+    if name == "codex":
+        # rollout-<timestamp>-<uuid>; the seam can verify candidate suffixes.
+        sid = next((part for part in reversed(f.stem.split("-")) if len(part) == 36), "")
+        # UUID itself contains dashes, so use the final 36 filename chars.
+        sid = f.stem[-36:] if len(f.stem) >= 36 else sid
+    else:
+        sid = f.stem
+    return sid, f, name
 
 
-def find_session(session_id: str) -> Path | None:
-    """Find the jsonl for a given session_id under ~/.claude/projects."""
-    for f in PROJECTS_DIR.glob(f"*/{session_id}.jsonl"):
-        return f
+def find_session(session_id: str) -> tuple[Path, str] | None:
+    """Find a transcript by sid across both Agent stores."""
+    for agent in AGENTS:
+        f = agent.transcript.find_session(session_id)
+        if f:
+            return f, agent.name
     return None
 
 
@@ -105,27 +119,43 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if a not in ("--diagnose",)]
     target_sid = args[0] if args else None
 
-    print(head("Claude Code Worktree — Diagnostic"))
+    if target_sid:
+        found = find_session(target_sid)
+        if not found:
+            print(bad(f"session_id {target_sid} not found in Claude or Codex transcripts"))
+            return 1
+        jsonl, target_agent = found
+    else:
+        latest = find_most_recent_session()
+        if not latest:
+            print(bad("no Claude or Codex session transcripts found"))
+            return 1
+        target_sid, jsonl, target_agent = latest
+
+    print(head("Stray Agent Session — Diagnostic"))
     print(c(DIM, "─" * 60))
 
     # ---- 0. Hook installation -------------------------------------------
     print("\n" + head("[0] Hook installation"))
-    settings = HOME / ".claude" / "settings.json"
-    if not settings.exists():
-        print(bad(f"{settings} not found — hook never installed"))
-        print(info(f"Run: bash {REPO_ROOT}/bin/install.sh"))
-        return 1
-    try:
-        sdata = json.loads(settings.read_text())
-    except json.JSONDecodeError:
-        print(bad(f"{settings} is not valid JSON"))
-        return 1
-    hooks = sdata.get("hooks", {})
+    if target_agent == "codex":
+        settings = Path(os.environ.get("CODEX_HOME") or (HOME / ".codex")) / "hooks.json"
+        try:
+            hooks = json.loads(settings.read_text()).get("hooks", {})
+        except Exception:
+            hooks = {}
+        marker = "codex-hook.py"
+    else:
+        settings = HOME / ".claude" / "settings.json"
+        try:
+            hooks = json.loads(settings.read_text()).get("hooks", {})
+        except Exception:
+            hooks = {}
+        marker = "refresh-bg.sh"
     stop_hooks = hooks.get("Stop") or []
     ss_hooks = hooks.get("SessionStart") or []
-    bg_str = "refresh-bg.sh"
-    stop_has = any(bg_str in h.get("command", "") for entry in stop_hooks for h in entry.get("hooks", []))
-    ss_has   = any(bg_str in h.get("command", "") for entry in ss_hooks  for h in entry.get("hooks", []))
+    stop_has = any(marker in h.get("command", "") for entry in stop_hooks for h in entry.get("hooks", []))
+    ss_has = any(marker in h.get("command", "") for entry in ss_hooks for h in entry.get("hooks", []))
+    print(info(f"agent: {target_agent} · config: {settings}"))
     print(ok("Stop hook installed") if stop_has else bad("Stop hook missing"))
     print(ok("SessionStart hook installed") if ss_has else bad("SessionStart hook missing"))
     if not (stop_has and ss_has):
@@ -134,18 +164,8 @@ def main() -> int:
     # ---- 1. Target session ----------------------------------------------
     print("\n" + head("[1] Target session"))
     if target_sid:
-        jsonl = find_session(target_sid)
-        if not jsonl:
-            print(bad(f"session_id {target_sid} not found under {PROJECTS_DIR}"))
-            return 1
-        print(ok(f"using user-provided id: {target_sid}"))
-    else:
-        latest = find_most_recent_session()
-        if not latest:
-            print(bad(f"no jsonl files under {PROJECTS_DIR}"))
-            return 1
-        target_sid, jsonl = latest
-        print(ok(f"auto-detected most recent: {target_sid}"))
+        print(ok(f"using {'user-provided' if args else 'auto-detected most recent'} id: {target_sid}"))
+    print(info(f"agent: {target_agent}"))
     mt = jsonl.stat().st_mtime
     print(info(f"jsonl: {jsonl}"))
     print(info(f"size: {jsonl.stat().st_size} bytes · modified {humanize_age(mt)}"))
@@ -317,7 +337,7 @@ def main() -> int:
         print(bad("Pipeline kill switch is engaged — Stop hooks exit immediately."))
         print(info(f"→ Re-enable: rm {KILL_SWITCH}"))
     elif not (stop_has and ss_has):
-        print(bad("Hooks not installed — pipeline won't fire on Claude Code events."))
+        print(bad(f"Hooks not installed — pipeline won't fire on {target_agent} events."))
         print(info(f"→ Re-install: bash {REPO_ROOT}/bin/install.sh"))
     elif not summary_file.exists():
         print(warn("Stage 1 (extract) hasn't recorded this session yet."))
