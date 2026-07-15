@@ -32,11 +32,11 @@ def mk_summary(sid, *, la=HOT_LA, cwd="/repo/myproj", turns="5",
 
 
 def run(summaries, prior=None, created=None, deleted_ids=None,
-        archived_ids=None, tombs=None, hidden=None):
+        archived_ids=None, tombs=None, hidden=None, sid_to_artifacts=None):
     return _assemble.assemble(
         summaries, prior, created or {}, deleted_ids or [],
         archived_ids or set(), tombs or {}, hidden or {}, NOW,
-        hot_hours=48, min_turns=2)
+        hot_hours=48, min_turns=2, sid_to_artifacts=sid_to_artifacts)
 
 
 def cards_of(mm):
@@ -66,6 +66,17 @@ def test_status_mapping():
               mk_summary("s3", sg="active")])
     by_sid = {c["sessions"][0]: c["status"] for c in cards_of(mm)}
     assert by_sid == {"s1": "done", "s2": "paused", "s3": "active"}
+
+
+def test_mechanical_transcript_artifacts_join_layer1_artifacts():
+    harvested = {"s1": [{
+        "type": "mr", "ref_id": "28591661", "title": "MR 28591661",
+        "url": "https://code.example.com/g/r/codereview/28591661",
+        "identity": "codereview:28591661", "res_ctx": {"repo": "g/r"},
+    }]}
+    card = cards_of(run([mk_summary("s1")], sid_to_artifacts=harvested))[0]
+    assert card["artifacts"][0]["identity"] == "codereview:28591661"
+    assert card["artifacts"][0]["url"].endswith("/28591661")
 
 
 def test_name_precedence():

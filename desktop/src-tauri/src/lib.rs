@@ -670,6 +670,9 @@ fn summon_work_surface(
     band: Option<String>,
 ) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
+        // It may have been hidden while another view opened/closed terminals.
+        // Pull serve's single source of truth before ⌥1 shows the old panel.
+        let _ = w.eval("window.syncOpenTerminals&&window.syncOpenTerminals()");
         if w.is_visible().unwrap_or(false) {
             // 再按一次 = 隐藏(收起 → 收灵动岛 + 浮出恢复胶囊)
             let _ = w.hide();

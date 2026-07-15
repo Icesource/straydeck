@@ -1276,6 +1276,29 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
     return (inner, None)
 
 
+_TTYD_WEBLINK_LOAD_RE = re.compile(
+    r"([A-Za-z_$][\w$]*)\.loadAddon\(new ([A-Za-z_$][\w$]*)\.WebLinksAddon\)"
+)
+
+
+def _patch_ttyd_weblink_handler(html: str) -> tuple[str, bool]:
+    """Route xterm WebLinksAddon activation through the embedding cockpit.
+
+    Stock ttyd calls window.open inside its iframe. That works in a normal tab,
+    but Tauri does not forward iframe popups to the system browser. Keep the
+    standalone behavior and postMessage only when embedded.
+    """
+    def repl(m):
+        term, addon = m.group(1), m.group(2)
+        handler = ("function(_e,u){if(!/^https?:\\/\\//i.test(u||''))return;"
+                   "if(window.parent&&window.parent!==window){"
+                   "window.parent.postMessage({type:'stray-open-external',url:u},'*');"
+                   "}else{window.open(u,'_blank','noopener');}}")
+        return f"{term}.loadAddon(new {addon}.WebLinksAddon({handler}))"
+    patched, n = _TTYD_WEBLINK_LOAD_RE.subn(repl, html, count=1)
+    return patched, bool(n)
+
+
 def _ttyd_patched_index():
     """Path to a cached copy of ttyd's index.html with copy-on-select fixed for
     the embedded (cross-origin iframe) case, or None.
@@ -1302,7 +1325,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "7-ime-punct-ascii"
+    PATCH_REV = "8-external-links"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -1322,6 +1345,7 @@ def _ttyd_patched_index():
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(0.6)
         html = _ureq.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8", "replace")
+        html, _ = _patch_ttyd_weblink_handler(html)
         inject = (
             "<script>(function(){"
             # DD-040: copy must work from a REMOTE browser too. navigator.clipboard

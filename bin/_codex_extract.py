@@ -29,6 +29,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import _resources
+
 # codex's apply_patch path markers (apply-patch/src/parser.rs:37-45).
 _PATCH_FILE_MARKERS = (
     "*** Add File: ",
@@ -161,5 +163,10 @@ def summarize_rollout(path) -> dict:
         "recap": None,
         "task_events": [],
         "sent_files": [],
+        # Only real assistant messages, never raw tool/source output. Scanning
+        # the whole rollout would collect example URLs from files inspected by
+        # `rg`/`sed` and pollute the card with fake resources.
+        "artifacts": _resources.harvest_artifacts(
+            "\n".join(agent_msgs), last_activity or ""),
         "is_automation": False,
     }

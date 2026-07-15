@@ -27,6 +27,18 @@ def test_build_url_index_last_mention_wins():
     assert _resources.build_url_index(text)["100"] == "https://h/b/codereview/100"
 
 
+def test_harvest_artifacts_recognizes_resources_and_ignores_ordinary_urls():
+    text = ("tool output https://code.example.com/g/r/codereview/28591661\n"
+            "docs https://example.com/guide\n"
+            "again https://code.example.com/g/r/codereview/28591661")
+    got = _resources.harvest_artifacts(text, "2026-07-15T07:00:00Z")
+    assert len(got) == 1
+    assert got[0]["identity"] == "codereview:28591661"
+    assert got[0]["type"] == "mr"
+    assert got[0]["res_ctx"] == {"repo": "g/r"}
+    assert got[0]["last_mentioned_at"] == "2026-07-15T07:00:00Z"
+
+
 def test_web_base_from_remote():
     f = _resources.web_base_from_remote
     assert f("git@code.example.com:acme/runtime-sar.git") \

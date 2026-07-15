@@ -82,6 +82,9 @@ class SessionSummary:
     # images inline, so the cockpit surfaces them instead. Each: {paths, caption,
     # status, at}. Paths feed the allowlist for serve.py's /api/artifact endpoint.
     sent_files: list[dict] = field(default_factory=list)
+    # Resource URLs in Codex assistant messages reach the dock independently of
+    # the asynchronous Layer-1 summary refresh.
+    artifacts: list[dict] = field(default_factory=list)
 
 
 def load_state() -> dict[str, dict[str, Any]]:

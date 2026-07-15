@@ -99,6 +99,20 @@ def test_malformed_lines_skipped(tmp_path):
     assert s["first_user_prompt"] == "ok"
 
 
+def test_resources_come_from_agent_messages_not_tool_source_output(tmp_path):
+    real = "https://code.example.com/team/repo/codereview/28591661"
+    fake = "https://code.example.com/demo/repo/codereview/11111111"
+    f = _write_rollout(tmp_path, [
+        {"type": "response_item", "payload": {"type": "custom_tool_call_output",
+         "output": [{"type": "input_text", "text": "source fixture " + fake}]}},
+        {"type": "event_msg", "timestamp": "2026-07-15T07:04:52Z",
+         "payload": {"type": "agent_message", "message": "MR created: " + real}},
+    ])
+    arts = cx.summarize_rollout(f)["artifacts"]
+    assert [a["ref_id"] for a in arts] == ["28591661"]
+    assert arts[0]["url"] == real
+
+
 # --------------------------------------------------------------------------- #
 # real fixtures: every rollout in ~/.codex parses without error
 # --------------------------------------------------------------------------- #

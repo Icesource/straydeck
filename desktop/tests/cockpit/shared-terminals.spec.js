@@ -79,6 +79,16 @@ test('no live terminals on the server → nothing restored', async ({ page }) =>
   expect(n).toBe(0);
 });
 
+test('an existing view reconciles additions and removals from server truth', async ({ page }) => {
+  await mount(page, { serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }] });
+  await page.waitForFunction(() => document.querySelectorAll('#termModal iframe').length === 1);
+  await page.evaluate(async () => {
+    window.__SERVER_TERMS = [{ sid: 'card-B', url: 'about:blank#B' }];
+    await window.syncOpenTerminals();
+  });
+  expect(await page.$$eval('#termModal iframe', els => els.map(f => f.dataset.sid))).toEqual(['card-B']);
+});
+
 test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)', async ({ page }) => {
   // Regression: concurrent open paths (openTerminal checks the dup-guard BEFORE its
   // await, preWarmTerminals restores the same set) could both append an iframe for

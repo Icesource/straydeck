@@ -253,7 +253,8 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
                hidden_by_init: dict[str, set[str]], now_iso: str,
                anchor_overrides: dict[str, str] | None = None,
                sid_to_card: dict[str, str] | None = None,
-               sid_to_agent: dict[str, str] | None = None) -> dict:
+               sid_to_agent: dict[str, str] | None = None,
+               sid_to_artifacts: dict[str, list[dict]] | None = None) -> dict:
     """One session → one card. Field sources per DD-033's table."""
     cwd = fm.get("cwd") or ""
     ws_name = c._ws_name_for_cwd(cwd)
@@ -306,7 +307,9 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     title = (fm.get("title") or "").strip()
     if title and title[:60] != anchor:
         init["subtitle"] = title[:80]
-    arts = merge_artifacts(prior_init, c.parse_artifacts_from_fm(raw_fm),
+    discovered = c.parse_artifacts_from_fm(raw_fm) + list(
+        (sid_to_artifacts or {}).get(sid) or [])
+    arts = merge_artifacts(prior_init, discovered,
                            fm.get("last_activity_at") or "", hidden)
     if arts:
         init["artifacts"] = arts
@@ -333,7 +336,8 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
              min_turns: int | None = None,
              anchor_overrides: dict[str, str] | None = None,
              sid_to_card: dict[str, str] | None = None,
-             sid_to_agent: dict[str, str] | None = None) -> dict:
+             sid_to_agent: dict[str, str] | None = None,
+             sid_to_artifacts: dict[str, list[dict]] | None = None) -> dict:
     """Assemble the full mindmap. Pure: every input is an argument.
 
     all_summaries: [(sid, fm, body, raw_fm)] — classify.collect_summaries()
@@ -385,7 +389,8 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
                 pass
         card = build_card(sid, fm, body, raw_fm, prior_init, created_ent,
                           hidden_by_init, now_iso, anchor_overrides,
-                          sid_to_card=sid_to_card, sid_to_agent=sid_to_agent)
+                          sid_to_card=sid_to_card, sid_to_agent=sid_to_agent,
+                          sid_to_artifacts=sid_to_artifacts)
         if card["id"] in dead_ids or (prior_init or {}).get("id") in dead_ids:
             continue
         cards.append(card)
@@ -492,11 +497,15 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     # DD-045: per-session agent (claude / codex), read from the extract jsons
     # (which always carry it; default claude). Drives the card-face agent badge.
     sid_to_agent = {}
+    sid_to_artifacts = {}
     for sid, _fm, _body, _raw in all_summaries:
         try:
-            a = json.loads((c.SESSIONS_DIR / f"{sid}.json").read_text()).get("agent")
+            meta = json.loads((c.SESSIONS_DIR / f"{sid}.json").read_text())
+            a = meta.get("agent")
             if a:
                 sid_to_agent[sid] = a
+            if meta.get("artifacts"):
+                sid_to_artifacts[sid] = meta["artifacts"]
         except Exception:
             pass
 
@@ -505,7 +514,8 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
                       c.load_hidden_artifacts(), c.now_utc_iso(),
                       anchor_overrides=c.load_anchor_overrides(),
                       sid_to_card=_cards.reverse_index(CARDS_JSON),
-                      sid_to_agent=sid_to_agent)
+                      sid_to_agent=sid_to_agent,
+                      sid_to_artifacts=sid_to_artifacts)
 
     n_cards = sum(len(w["initiatives"]) for w in new_mm["workspaces"])
     print(f"[assemble] {len(all_summaries)} summaries → {n_cards} cards in "

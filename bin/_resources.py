@@ -30,6 +30,10 @@ _URL_REF_PATTERNS = [
 # mw-cli code review → queried wrong → stuck '待评审'). 用户 2026-06-24.
 _CODEREVIEW_TYPES = {"mr", "pr"}
 
+_HTTP_URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+_TYPE_TITLES = {"mr": "MR", "pr": "PR", "cr": "CR", "issue": "ISSUE",
+                "deployment": "DEPLOY"}
+
 
 def build_url_index(text):
     """Scan transcript text once → {ref_id: full_url}, last mention wins. {} if empty."""
@@ -157,6 +161,30 @@ def canonical_from_url(url):
             ctx["project_id"] = pm.group(1)
         return ("workitem", "issue", m.group(2), ctx)
     return None
+
+
+def harvest_artifacts(text, mentioned_at=""):
+    """Collect recognized resource URLs from caller-selected message text."""
+    found = {}
+    for m in _HTTP_URL_RE.finditer(text or ""):
+        url = m.group(0).rstrip(".,;:!?，。；：！？")
+        parsed = canonical_from_url(url)
+        if not parsed:
+            continue
+        pclass, typ, ref, ctx = parsed
+        art = {
+            "type": typ,
+            "ref_id": ref,
+            "title": f"{_TYPE_TITLES.get(typ, typ.upper())} {ref}",
+            "url": url,
+            "identity": f"{pclass}:{ref}",
+            "res_ctx": ctx,
+            "url_source": "harvested",
+        }
+        if mentioned_at:
+            art["last_mentioned_at"] = mentioned_at
+        found[art["identity"]] = art
+    return list(found.values())
 
 
 def canonicalize(artifact):
