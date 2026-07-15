@@ -1,0 +1,57 @@
+"""Regression coverage for the create -> extract gap of a Codex card."""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+_spec = importlib.util.spec_from_file_location("serve", REPO / "bin" / "serve.py")
+serve = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(serve)
+
+
+def _pending(tmp_path, sid="codex-sid"):
+    created = tmp_path / "created-cards.json"
+    created.write_text(json.dumps({
+        "new-token": {
+            "sid": sid,
+            "agent": "codex",
+            "cwd": "/repo/from-created",
+            "created_at": 1,
+        }
+    }))
+    return created
+
+
+def test_agent_for_sid_uses_created_registry_before_extract(tmp_path, monkeypatch):
+    created = _pending(tmp_path)
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "CREATED_JSON", created)
+
+    assert serve._agent_for_sid("codex-sid").name == "codex"
+
+
+def test_resume_cwd_uses_created_registry_before_extract(tmp_path, monkeypatch):
+    created = _pending(tmp_path)
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "CREATED_JSON", created)
+    monkeypatch.setattr(serve, "PROJECTS_DIR", tmp_path / "claude-projects")
+    monkeypatch.setattr(serve, "LOCATIONS_JSON", tmp_path / "locations.json")
+
+    assert serve._resume_cwd_for("codex-sid") == "/repo/from-created"
+
+
+def test_session_exists_checks_codex_rollout_before_extract(tmp_path, monkeypatch):
+    from _agent import CodexAgent
+
+    sessions = tmp_path / "codex-sessions"
+    rollout = sessions / "2026" / "07" / "15" / "rollout-now-codex-sid.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text("{}\n")
+    agent = CodexAgent(sessions)
+    monkeypatch.setattr(serve, "_agent_for_sid", lambda _sid: agent)
+
+    assert serve._session_jsonl_exists("codex-sid") is True

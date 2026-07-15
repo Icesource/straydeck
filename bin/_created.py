@@ -303,6 +303,12 @@ def _placeholder_card(token, ent, now, started=True):
     return {
         "id": "card::" + sid if sid else "pending::" + token,
         "name": prov[:60],
+        # A freshly-created Codex card can spend a short window here before
+        # extract/summarize materialize its real dashboard row.  Carry the
+        # registry's agent through that window; otherwise cockpit's fallback
+        # (`init.agent || 'claude'`) paints a Claude badge and later callers
+        # make the same wrong assumption about how to resume it.
+        "agent": ent.get("agent") or "claude",
         "status": "active",
         "level": "card",
         "summary": "",

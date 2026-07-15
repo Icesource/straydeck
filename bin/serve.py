@@ -1372,12 +1372,30 @@ def _ttyd_patched_index():
 
 def _agent_for_sid(sid: str) -> "object":
     """The Agent that drives this session (claude / codex). Source of truth is
-    the extract json's `agent` (always present, default claude). Used so the
-    terminal resumes with the RIGHT CLI — `codex resume` vs `claude --resume`."""
+    the extract json's `agent` once extraction has run.  Before that, a new
+    Codex card already has a real rollout + sid but only exists in the created
+    registry.  Falling straight to Claude in that window makes both the
+    existence guard and resume command wrong. Used so the terminal resumes
+    with the RIGHT CLI — `codex resume` vs `claude --resume`."""
     try:
         name = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("agent")
     except Exception:
         name = None
+    if not name:
+        try:
+            doc = _created.load(str(CREATED_JSON)) if _created is not None else {}
+            name = next((e.get("agent") for e in doc.values()
+                         if isinstance(e, dict) and e.get("sid") == sid), None)
+        except Exception:
+            name = None
+    # Wild Codex sessions (started outside stray) have no created entry.  A
+    # rollout is still stronger evidence than the legacy Claude default.
+    if not name:
+        try:
+            if _agent.agent_for("codex").transcript.find_session(sid) is not None:
+                name = "codex"
+        except Exception:
+            pass
     return _agent.agent_for(name)
 
 
@@ -1440,6 +1458,16 @@ def _resume_cwd_for(sid: str) -> str:
                .get(sid) or {}).get("cwd")
         if loc:
             return loc
+    except Exception:
+        pass
+    # New Codex cards are resumable before extract.py has emitted
+    # cache/sessions/<sid>.json. Their creation registry already has the exact
+    # cwd, so do not require the extraction pipeline merely to open a terminal.
+    try:
+        doc = _created.load(str(CREATED_JSON)) if _created is not None else {}
+        for ent in doc.values():
+            if isinstance(ent, dict) and ent.get("sid") == sid and ent.get("cwd"):
+                return ent["cwd"]
     except Exception:
         pass
     # DD-045: codex sessions aren't in claude's projects/ or session_locations.
@@ -1998,12 +2026,12 @@ def _merge_pending_cards(mindmap: dict) -> int:
         tomb = {x.get("id") for x in (dd.get("initiatives") or []) if x.get("id")}
     except Exception:
         pass
-    # 待开工检测:sid 预铸后,claude 的 jsonl 要到第一条消息才出现 —— jsonl 不存在
-    # = 用户还没开工,占位卡标 _not_started(cockpit 渲染成等你「等你开工」)。
+    # 待开工检测:Claude 看 project jsonl,Codex 看 date-sharded rollout. 不能只
+    # 扫 PROJECTS_DIR,否则已开工的 Codex 卡会永远显示「待开工」。
     started = set()
     for ent in doc.values():
         s = ent.get("sid") if isinstance(ent, dict) else None
-        if s and list(PROJECTS_DIR.glob(f"*/{s}.jsonl")):
+        if s and _session_jsonl_exists(s):
             started.add(s)
     added, stale = _created.merge_into_mindmap(mindmap, doc, tombstoned_ids=tomb,
                                                archived_sids=_archived_sids(),
