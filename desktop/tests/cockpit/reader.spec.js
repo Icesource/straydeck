@@ -64,8 +64,9 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
   expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
   expect(Math.abs(geometry.railIdentityGap)).toBe(0); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
-  const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el);return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:getComputedStyle(el.querySelector('.tt-status')).width}; });
-  expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'7px'});
+  await page.locator('.ttab.on > .tt-status:not(.ttd)').evaluate(el => el.classList.add('running'));
+  const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el),d=getComputedStyle(el.querySelector('.tt-status'));return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:d.width,spin:d.animationName}; });
+  expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'9px',spin:'spin'});
   expect(tabStyle.border).not.toBe('rgb(45, 45, 54)');
   // A stale loader from another async open must disappear as soon as an
   // existing terminal is selected. Many family tabs stay one row and the

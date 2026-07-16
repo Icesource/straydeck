@@ -140,8 +140,23 @@ test('saved tabs render dormant, only clicked tab resumes, and loading lives ins
   await page.evaluate(() => { window.openTerminal(null, 'sleep-B'); });
   await expect(page.locator('.ttab.on')).toContainText('sleep-B');
   await expect(page.locator('.term-loading')).toBeVisible();
+  await expect(page.locator('.term-loading .tl-sub')).toContainText('阶段 1/3');
   await expect(page.locator('iframe[data-sid="sleep-B"][data-pending]')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('sleep-B');
-  await page.evaluate(() => window.__RESOLVE_TERM());
+  // Another work surface/prewarm wins the race and publishes a live ttyd. This
+  // view must bind that URL into its existing pending iframe, not stay loading.
+  await page.evaluate(async () => { window.__SERVER_TERMS = [{ sid: 'sleep-B', url: 'about:blank#other-view' }]; await window.syncOpenTerminals(); });
   await page.waitForFunction(() => !document.querySelector('iframe[data-sid="sleep-B"]')?.dataset.pending);
+  await page.evaluate(() => window.__RESOLVE_TERM());
+});
+
+test('desktop board terminal click routes to the one native worksurface, never an inline Opt 3 modal', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    document.querySelector('#termModal')?.remove(); window.__NATIVE_CALLS=[];
+    window.__TAURI__={core:{invoke:(cmd,args)=>{window.__NATIVE_CALLS.push({cmd,args});return Promise.resolve();}}};
+    await window.openTerminal(null,'native-card');
+  });
+  expect(await page.evaluate(() => window.__NATIVE_CALLS)).toEqual([{cmd:'open_work_surface',args:{sid:'native-card',view:'terminal',name:'',band:''}}]);
+  await expect(page.locator('#termModal')).toHaveCount(0);
 });

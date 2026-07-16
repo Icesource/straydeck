@@ -537,7 +537,7 @@
   body.surface-mode .ttab.on{height:40px;background:#1d1d24;border-color:var(--run);color:var(--ink)}
   body.surface-mode .ttab .tt-l{max-width:none;flex:1}
   body.surface-mode .ttab .tt-status{width:7px;height:7px;flex:none;border-radius:50%;background:#62626e}
-  body.surface-mode .ttab .tt-status.running{background:var(--run)}
+  body.surface-mode .ttab .tt-status.running{width:9px;height:9px;box-sizing:border-box;background:transparent;border:1.5px solid color-mix(in srgb,var(--run) 28%,transparent);border-top-color:var(--run);animation:spin .85s linear infinite}
   body.surface-mode .ttab .tt-status.needs_you{background:var(--needs);box-shadow:0 0 7px color-mix(in srgb,var(--needs) 45%,transparent)}
   body.surface-mode .ttab .tt-status.done_unread,body.surface-mode .ttab .tt-status.done{background:var(--done)}
   body.surface-mode .ttab b{font-size:14px;font-weight:400;margin-left:auto}
@@ -2347,10 +2347,16 @@
   }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+    // Desktop has ONE work surface: board clicks, hotkey and island all route
+    // to the same native `worksurface` window. The inline modal remains only
+    // for a normal browser, where no native window exists.
+    if(window.__TAURI__&&!document.body.classList.contains('surface-mode')){
+      const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});}catch(_){toast(t('tt_open_fail','打开终端失败'));}return;
+    }
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
-    if(existing&&existing.dataset.pending){_revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','终端连接中，tab 已保留'));return;}
+    if(existing&&existing.dataset.pending){_revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);return;}
     // already have an iframe for this sid → reveal it instantly (same WS, scroll
     // preserved, zero re-resume). BUT that iframe may point at a ttyd that has since
     // died — then it sits at 「Reconnecting…」 forever. 主卡还能靠 tab 上的 × 把 iframe
@@ -2377,11 +2383,11 @@
       return;
     }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
-    _revealTerm(m);addPendingTerm(sid);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','tab 已打开，正在连接 Agent + tmux'));
+    _revealTerm(m);addPendingTerm(sid);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 服务端启动 ttyd'),sid);
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
-      if(r.ok&&j.url){ addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
+      if(r.ok&&j.url){ setTermLoadingStage(sid,t('tt_connecting','终端已启动 · 正在建立连接…'),t('tt_connecting_sub','阶段 2/3 · ttyd / WebSocket'));addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
       m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
@@ -2408,10 +2414,17 @@
       toast(j.hint||j.error||t('chat_fail','打开闲聊失败'));
     }catch(_){ hideTermLoading(); toast(t('chat_fail','打开闲聊失败')); }
   }
-  function showTermLoading(msg,sub){ const m=document.getElementById('termModal'); if(!m)return;
+  let _termLoadingTicker=0;
+  function showTermLoading(msg,sub,sid){ const m=document.getElementById('termModal'); if(!m)return;
     const o=m.querySelector('.term-loading'); if(!o)return;
-    o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…'); o.querySelector('.tl-sub').textContent=sub||''; o.hidden=false; }
-  function hideTermLoading(){ const o=document.getElementById('termModal')?.querySelector('.term-loading'); if(o)o.hidden=true; }
+    if(o.hidden||String(o.dataset.sid||'')!==String(sid||'')){o.dataset.started=String(performance.now());}
+    o.dataset.sid=sid||'';o.dataset.baseSub=sub||'';
+    o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…');o.hidden=false;
+    const tick=()=>{const sec=Math.max(0,(performance.now()-Number(o.dataset.started||performance.now()))/1000);o.querySelector('.tl-sub').textContent=(o.dataset.baseSub||'')+' · '+sec.toFixed(1)+'s';};
+    tick();clearInterval(_termLoadingTicker);_termLoadingTicker=setInterval(tick,200);
+  }
+  function setTermLoadingStage(sid,msg,sub){const o=document.getElementById('termModal')?.querySelector('.term-loading');if(o&&!o.hidden&&(!o.dataset.sid||o.dataset.sid===String(sid||'')))showTermLoading(msg,sub,sid);}
+  function hideTermLoading(sid){ const o=document.getElementById('termModal')?.querySelector('.term-loading');if(!o)return;if(sid&&o.dataset.sid&&o.dataset.sid!==String(sid))return;o.hidden=true;clearInterval(_termLoadingTicker);_termLoadingTicker=0; }
   // ── 终端配色主题(纯前端·实时) ────────────────────────────────────────────
   // ttyd 把 xterm 实例暴露成 window.term,且 /term 代理与 cockpit 同源 → 父页面能直接
   // 改 iframe.contentWindow.term 的主题,【不重开终端】即时生效。serve 端起 ttyd 时套的是
@@ -2492,14 +2505,14 @@
   function bindTermFrame(f,url,reused){
     delete f.dataset.pending;
     f.setAttribute('allow','clipboard-read; clipboard-write');
-    f.addEventListener('load',()=>{ setTimeout(hideTermLoading,reused?200:1800);
+    f.addEventListener('load',()=>{ setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));setTimeout(()=>hideTermLoading(f.dataset.sid),reused?200:1800);
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
         d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
       } }catch(_){}
       _applyThemeToFrame(f,_themeByKey(curTermTheme()));
     },{once:true});
-    f.src=url; setTimeout(hideTermLoading,8000);
+    f.src=url; setTimeout(()=>hideTermLoading(f.dataset.sid),8000);
   }
   function addPendingTerm(sid){
     const stack=getTermModal().querySelector('.termstack');let f=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
@@ -2556,7 +2569,7 @@
     let changed=false;
     m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[];
-    for(const t of list){const sid=t&&t.sid;if(sid&&!_closingTerms.has(sid)&&t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
+    for(const t of list){const sid=t&&t.sid;if(!sid||_closingTerms.has(sid)||!t.url)continue;const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(!f||f.dataset.pending){addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(!frames.length){const tabs=m.querySelector('.termtabs');if(tabs)tabs.innerHTML='';return opened;}
     const hadActive=frames.some(f=>f.dataset.sid===m.dataset.sid);
@@ -2565,12 +2578,14 @@
     return opened;
   }
   async function syncOpenTerminals(){const live=await serverTerminals();if(live===null)return[];const state=await serverTerminalTabs();_savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;const allowed=new Set(_savedTermTabs),list=live.filter(t=>allowed.has(t.sid));
+    if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return list;
     const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
     // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
     // 关=/api/terminal-close 删)。9876 页面 / 桌面看板 / 工作面 三个视图都从这里恢复同一组
     // tab —— localStorage 跨不过浏览器↔app,服务端跨得过。active(停在上次哪张)仍走 localStorage。
+    if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return;
     const restored=await restoreOpenTerminals(''),list=restored.list||[];
     if(!list.length&&!_savedTermTabs.length) return;
     const m=getTermModal();
@@ -2911,7 +2926,7 @@
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     // Loading is global DOM but opening is per session. Once the requested
     // iframe exists, a stale async chat/card spinner must not cover it.
-    if(act&&!act.dataset.pending) hideTermLoading();
+    const loading=m.querySelector('.term-loading');if(act&&!act.dataset.pending&&loading&&!loading.hidden&&(!loading.dataset.sid||loading.dataset.sid!==String(sid)))hideTermLoading();
     if(nt&&act) nt.href=act.src;
     if(act){
       if(document.body.classList.contains('surface-mode')){
