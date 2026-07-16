@@ -489,9 +489,13 @@
   listen && listen('island-collapse', ()=> { if(level!==1 && !_pinned) setLevel(1); }); // 钉住时不收
   // 呼出工作面:已存在就原样召回(保持上次的卡/状态);从没开过才用兜底卡(最该处理那张)开一次。
   // ⌥1 热键 + L3 头部 ›_ 按钮 都走这里。
-  function summonWS(){
+  async function summonWS(){
     const t = CARDS.top.find(c=>c._band==='needs') || CARDS.top.find(c=>c._band==='running') || CARDS.top[0];
-    invoke('summon_work_surface', {sid: t?sid0(t):'', name: t?(t.name||''):'', band: t?(t._band||''):''});
+    if(t){ invoke('summon_work_surface',{sid:sid0(t),name:t.name||'',band:t._band||''});return; }
+    // Cold desktop start: /api/data is large and the island may not have cards
+    // yet. ⌥1 must still work, using the server-persisted last active work tab.
+    let sid='';try{const r=await fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const s=await r.json();sid=s.active||(s.sids||[]).slice(-1)[0]||'';}catch(_){}
+    invoke('summon_work_surface',{sid,name:'',band:''});
   }
   listen && listen('island-open-top', summonWS);
   document.getElementById('l3ws').addEventListener('click', e=>{ e.stopPropagation(); summonWS(); });

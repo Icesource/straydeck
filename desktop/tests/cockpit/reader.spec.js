@@ -76,7 +76,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await page.waitForTimeout(50);
   const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
   expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);
-  await page.evaluate(() => setActiveTerm('sid-1'));
+  await page.locator('.ttab').first().click();
+  await expect.poll(() => page.locator('#termModal').getAttribute('data-sid')).toBe('sid-1');
   const scrollbar = await page.locator('.reader-rail-scroll').evaluate(el => ({width:getComputedStyle(el,'::-webkit-scrollbar').width,rest:getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor}));
   expect(scrollbar.width).toBe('6px'); expect(scrollbar.rest).toBe('rgba(0, 0, 0, 0)');
   await page.locator('.reader-rail-scroll').hover();

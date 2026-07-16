@@ -2317,13 +2317,7 @@
   function cssEsc(s){ return (window.CSS&&CSS.escape)?CSS.escape(String(s)):String(s); }
   function wireTermTabScroller(tabs){
     if(!tabs||tabs.dataset.dragWired)return; tabs.dataset.dragWired='1';
-    let down=false,moved=false,startX=0,startLeft=0,blockClick=false;
     tabs.addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){tabs.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
-    tabs.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('b'))return;down=true;moved=false;startX=e.clientX;startLeft=tabs.scrollLeft;try{tabs.setPointerCapture(e.pointerId)}catch(_){} });
-    tabs.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-startX;if(Math.abs(dx)>5){moved=true;tabs.classList.add('dragging');tabs.scrollLeft=startLeft-dx;e.preventDefault();}});
-    const finish=()=>{if(!down)return;down=false;tabs.classList.remove('dragging');if(moved){blockClick=true;setTimeout(()=>blockClick=false,0);}};
-    tabs.addEventListener('pointerup',finish);tabs.addEventListener('pointercancel',finish);
-    tabs.addEventListener('click',e=>{if(blockClick){e.preventDefault();e.stopImmediatePropagation();blockClick=false;}},true);
   }
   function getTermModal(){
     let m=document.getElementById('termModal');
