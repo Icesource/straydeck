@@ -57,6 +57,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termside .tside-children')).not.toContainText('stray 长期主卡');
   await expect(page.locator('.termidentity')).toContainText('webterminal · stray 长期主卡');
   await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
+  const sameTabAnimation = await page.evaluate(() => { const f=document.querySelector('.termstack iframe[data-sid="sid-1"]');f.style.animation='none';setActiveTerm('sid-1');return f.style.animation; });
+  expect(sameTabAnimation).not.toContain('termSwap');
   await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('claude-stray · !28591661');
   await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('已通过');
   await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('MR');

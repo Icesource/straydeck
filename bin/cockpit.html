@@ -2615,7 +2615,12 @@
   }
   async function syncOpenTerminals(){const live=await serverTerminals();if(live===null)return[];const state=await serverTerminalTabs();_savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;const allowed=new Set(_savedTermTabs);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return list;
-    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);if(_surfaceRequestedSid&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(_surfaceRequestedSid)}"]`))setActiveTerm(_surfaceRequestedSid);else if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
+    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);
+    const requested=_surfaceRequestedSid;
+    if(requested&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(requested)}"]`)){
+      if(m.dataset.sid!==requested)setActiveTerm(requested);else renderTermTabs(requested);
+      _surfaceRequestedSid='';
+    }else if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
     // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
@@ -2968,7 +2973,7 @@
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){
-    const m=getTermModal(); m.dataset.sid=sid;
+    const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
     if(sid&&sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
@@ -2989,8 +2994,10 @@
       if(document.body.classList.contains('surface-mode')){
         // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动伸进 xterm 聚焦。
         wsFocusTerm(act);
-        // 切卡淡入:重放一次 termSwap(先清 animation 再强制回流,确保每次切换都触发)。
-        act.style.animation='none'; void act.offsetWidth; act.style.animation='termSwap .24s cubic-bezier(.22,.61,.36,1)';
+        // Only a real tab switch fades in. Polling the live terminal list calls
+        // setActiveTerm too; replaying the animation there made ttyd flash every
+        // three seconds even though neither the iframe nor active tab changed.
+        if(changed){act.style.animation='none';void act.offsetWidth;act.style.animation='termSwap .24s cubic-bezier(.22,.61,.36,1)';}
       } else {
         focusTerm(act);  // main:board 切 tab / 点子卡族后也要把键盘焦点交回终端
       }
