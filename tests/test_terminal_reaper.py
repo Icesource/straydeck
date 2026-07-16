@@ -12,6 +12,8 @@ import importlib.util
 import os
 import sys
 import unittest
+import tempfile
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "bin"))
@@ -93,6 +95,23 @@ class TestTerminalVisible(unittest.TestCase):
                  "spawned_at": 99, "holder_ok": False}
         self.assertFalse(self.visible(fresh))
         self.assertFalse(self.visible({**fresh, "holder": "tmux", "based": False}))
+
+
+class TestTerminalTabIntent(unittest.TestCase):
+    def test_liveness_never_forgets_tabs_only_explicit_close_does(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = serve.TERMINAL_TABS_JSON
+            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
+            try:
+                serve._remember_terminal_tabs(["a", "b"], "b")
+                serve._remember_terminal_tabs(["c"], "c")
+                self.assertEqual(serve._load_terminal_tabs(), {"sids": ["a", "b", "c"], "active": "c"})
+                serve._forget_terminal_tab("b")
+                self.assertEqual(serve._load_terminal_tabs()["sids"], ["a", "c"])
+                serve._forget_terminal_tab("c")
+                self.assertEqual(serve._load_terminal_tabs(), {"sids": ["a"], "active": "a"})
+            finally:
+                serve.TERMINAL_TABS_JSON = old
 
 
 if __name__ == "__main__":

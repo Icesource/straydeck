@@ -357,6 +357,43 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
         raise ValueError("unsupported launch token")
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
+TERMINAL_TABS_JSON = CACHE_DIR / "terminal-tabs.json"
+
+
+def _load_terminal_tabs() -> dict:
+    try:
+        doc = json.loads(TERMINAL_TABS_JSON.read_text())
+        sids = [str(s) for s in (doc.get("sids") or []) if s]
+        return {"sids": list(dict.fromkeys(sids))[:12], "active": str(doc.get("active") or "")}
+    except Exception:
+        return {"sids": [], "active": ""}
+
+
+def _remember_terminal_tabs(sids, active="") -> dict:
+    """Union user-opened tabs. Liveness never removes intent; only explicit × does."""
+    with _cache_lock("terminal-tabs"):
+        doc = _load_terminal_tabs()
+        doc["sids"] = list(dict.fromkeys(doc["sids"] + [str(s) for s in (sids or []) if s]))[-12:]
+        if active:
+            doc["active"] = str(active)
+        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+        tmp.replace(TERMINAL_TABS_JSON)
+        return doc
+
+
+def _forget_terminal_tab(sid: str) -> dict:
+    with _cache_lock("terminal-tabs"):
+        doc = _load_terminal_tabs()
+        doc["sids"] = [s for s in doc["sids"] if s != sid]
+        if doc.get("active") == sid:
+            doc["active"] = doc["sids"][-1] if doc["sids"] else ""
+        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+        tmp.replace(TERMINAL_TABS_JSON)
+        return doc
 
 
 def _pid_alive(pid) -> bool:
@@ -3505,6 +3542,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/dim": "_handle_dim",
         "/api/terminal": "_handle_terminal",
         "/api/terminals": "_handle_terminals_list",
+        "/api/terminal-tabs": "_handle_terminal_tabs",
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
@@ -3714,8 +3752,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     def _handle_terminal_close(self, body: dict):
         """Kill the ttyd spawned for a session (called when the cockpit closes
         the terminal modal) so claude/ttyd processes don't pile up."""
-        self._close_terminal((body.get("sid") or "").strip())
+        sid = (body.get("sid") or "").strip()
+        self._close_terminal(sid)
+        if sid:
+            _forget_terminal_tab(sid)
         return self._reply(200, {"ok": True})
+
+    def _handle_terminal_tabs(self, body: dict):
+        sids = body.get("sids")
+        doc = _remember_terminal_tabs(sids, body.get("active") or "") if isinstance(sids, list) else _load_terminal_tabs()
+        return self._reply(200, doc)
 
     def _handle_terminals_list(self, body: dict):
         """DD-044: the single source of truth for 'which webterminals are open'.
