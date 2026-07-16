@@ -5,7 +5,7 @@ const path = require('path');
 const HTML = fs.readFileSync(path.resolve(__dirname, '../../../bin/cockpit.html'), 'utf8');
 const TARGET_URL = 'http://stray.test/?k=lan-token';
 
-test('LAN browser enters and exits the same V3-light workbench without losing token', async ({ page }) => {
+test('LAN browser overlays the same V3-light workbench without leaving the board', async ({ page }) => {
   await page.route('http://stray.test/**', route => {
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
     return route.fulfill({ status: 204, body: '' });
@@ -28,14 +28,16 @@ test('LAN browser enters and exits the same V3-light workbench without losing to
   await page.goto(TARGET_URL);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
   await page.evaluate(() => window.openTerminal(null, 'lan-card'));
-  await page.waitForURL(/workbench=1.*#surface=lan-card/);
+  await expect(page).toHaveURL(TARGET_URL);
   expect(new URL(page.url()).searchParams.get('k')).toBe('lan-token');
-  await page.waitForFunction(() => document.body.classList.contains('web-surface-mode'));
+  await page.waitForFunction(() => document.body.classList.contains('board-surface-mode'));
+  await expect(page.locator('.board')).toBeVisible();
   await expect(page.locator('.termbox')).toBeVisible();
   await expect(page.locator('.termside')).toBeVisible();
   await expect(page.locator('.termres')).toBeVisible();
 
   await page.evaluate(() => window.hideTerm());
-  await page.waitForURL(url => !url.searchParams.has('workbench') && !url.hash);
+  await expect(page.locator('#termModal')).toBeHidden();
+  await expect(page.locator('body')).not.toHaveClass(/surface-mode/);
   expect(new URL(page.url()).searchParams.get('k')).toBe('lan-token');
 });

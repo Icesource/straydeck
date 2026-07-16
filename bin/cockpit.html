@@ -413,13 +413,16 @@
   /* 工作面 = 只有终端盒 + 两侧悬浮面板(子卡 pill 自带底色)浮在你 IDE 上,不要全屏
      变暗背景、不要面板底。html+body 都透明(html 那层 var(--bg) 不盖就是那块大黑底),
      termmask 只做点击区。子卡/资源沿用 main 的样式(.tside-item / .reschip 自带底色)。*/
-  html.surface-host,body.surface-mode{background:transparent!important}
-  body.surface-mode .topbar,body.surface-mode .minimap,body.surface-mode .board,
-  body.surface-mode .disc,body.surface-mode .tips-bubble,body.surface-mode .connbar{display:none!important}
+  html.surface-host,body.surface-mode:not(.board-surface-mode){background:transparent!important}
+  body.surface-mode:not(.board-surface-mode) .topbar,body.surface-mode:not(.board-surface-mode) .minimap,body.surface-mode:not(.board-surface-mode) .board,
+  body.surface-mode:not(.board-surface-mode) .disc,body.surface-mode:not(.board-surface-mode) .tips-bubble,body.surface-mode:not(.board-surface-mode) .connbar{display:none!important}
   /* 背景贴合元素:termmask 透明 → 三件套各自悬浮、边界贴合实际元素(用户定案:毛玻璃底太丑,
      回到透明)。代价:点透明缝隙(如子卡下方)收不起(macOS 吞掉透明像素的点击)—— 用户接受,
      收起靠「点窗外别的 app 失焦(去抖)」+「关闭按钮」。 */
   body.surface-mode .termmask{background:transparent}
+  /* Browser/LAN uses the same V3 component as Opt-1, but it is an overlay in
+     the existing board page rather than a separate transparent OS window. */
+  body.surface-mode.board-surface-mode .termmask{background:rgba(5,6,9,.64);backdrop-filter:none;-webkit-backdrop-filter:none}
   /* 入场只首开放一次(窗复用隐藏,再召唤不重渲染 DOM → CSS 动画不重放):终端先淡入上浮,
      两翼错落跟上淡入。termres 用 translateY(-50%) 居中,入场只动 opacity/filter 不碰 transform。 */
   @keyframes wsRise{from{opacity:0;transform:translateY(11px) scale(.992);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
@@ -2356,6 +2359,19 @@
     try{ if(localStorage.getItem('stray-term-hint'))return; localStorage.setItem('stray-term-hint','1'); }catch(_){ return; }
     toast(t('term_hint_once','提示:同一条会话别在两处同时对话(这里的终端 + 你自己的终端),两边会写同一份历史、可能冲突。'),7000);
   }
+  function enterBoardSurface(sid){
+    document.body.classList.add('surface-mode','board-surface-mode');
+    document.documentElement.classList.remove('surface-host','web-surface-host');
+    document.body.classList.remove('web-surface-mode');
+    _surfaceRequestedSid=sid;
+  }
+  function exitBoardSurface(){
+    const m=document.getElementById('termModal');if(m)m.style.display='none';
+    document.body.classList.remove('surface-mode','board-surface-mode','web-surface-mode');
+    document.documentElement.classList.remove('surface-host','web-surface-host');
+    const u=new URL(location.href);u.searchParams.delete('workbench');u.hash='';
+    history.replaceState(null,'',u.toString());
+  }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     // In a native work surface the explicit card/tab click must beat the
@@ -2367,11 +2383,11 @@
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode')){
       const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});return;}catch(err){toast('原生工作面不可用，已回退网页终端：'+((err&&err.message)||err||'IPC rejected'),5000);}
     }
-    // HTTP/LAN cockpit: use the SAME V3-light route as the native work surface.
-    // A query change forces a clean page load (hash-only navigation would keep
-    // the legacy board DOM); preserve `?k=` so remote Windows clients stay auth'd.
+    // HTTP/LAN cockpit: use the SAME V3-light component in-place.  Navigating
+    // to ?workbench=1 used to destroy the visible board and could trigger the
+    // browser's unsaved-changes warning; the browser surface is an overlay.
     if(!window.__TAURI__&&!document.body.classList.contains('surface-mode')&&/^https?:$/.test(location.protocol)){
-      const u=new URL(location.href);u.searchParams.set('workbench','1');u.hash='surface='+encodeURIComponent(sid);location.assign(u.toString());return;
+      enterBoardSurface(sid);
     }
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
@@ -3049,7 +3065,7 @@
     sids.forEach(s=>endTermOne(null,s));
   }
   // 关闭:只隐藏面板,所有 iframe + WebSocket 保持连接 → 各自的 claude 继续跑,秒回。
-  function hideTerm(){ const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
+  function hideTerm(){ if(document.body.classList.contains('board-surface-mode'))return exitBoardSurface();const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
   // 结束某个终端视图:关 ttyd、保留 holder 中的 Agent 会话;只影响这一个,其余不动。
   async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
@@ -3392,8 +3408,8 @@
   // DD-044 工作面:#surface=<sid> → 藏大看板,只留终端浮层(壳的工作面浮窗载这个)
   if(location.hash.indexOf('surface=')>=0){
     document.body.classList.add('surface-mode');
-    document.documentElement.classList.add('surface-host'); // 让 html 那层底也透明(否则大黑底)
-    if(!window.__TAURI__){document.body.classList.add('web-surface-mode');document.documentElement.classList.add('web-surface-host');}
+    if(window.__TAURI__) document.documentElement.classList.add('surface-host'); // 原生透明浮窗
+    else document.body.classList.add('board-surface-mode'); // 浏览器:保留看板作背景
     // 首屏召唤态:cockpit 加载 + 终端 resume 有 2~3s,先放个毛玻璃「召唤中」占位,别让用户
     // 看到一片空透明以为坏了。终端浮层(.termmask)一出现就撤掉(之后是 cockpit 自己的终端 spinner)。
     (function(){ var l=document.createElement('div'); l.id='ws-summoning';
@@ -3453,9 +3469,7 @@
       }
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
     }else{
-      // Browser workbench closes back to the board in the same tab. Keep every
-      // existing query parameter (especially LAN `k`) except the route marker.
-      window.hideTerm=function(){const u=new URL(location.href);u.searchParams.delete('workbench');u.hash='';location.assign(u.toString());};
+      window.hideTerm=exitBoardSurface;
     }
   }
   // Workbench scrollbars stay quiet at rest; a short-lived class also reveals
