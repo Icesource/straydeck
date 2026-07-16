@@ -7,28 +7,34 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 test.use({ viewport: { width: 1920, height: 1080 } });
 
-test('empty legacy resource rail still loads and opens local Markdown', async ({ page }) => {
+test('V3 workbench aligns hierarchy identity tabs curated resources and stable reader state', async ({ page }) => {
+  const pageErrors = []; page.on('pageerror', err => pageErrors.push(String(err)));
   await page.addInitScript(() => {
     window.__READER_SAVES = [];
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     const card = {
-      id: 'card-1', name: 'Agent-Env 双路线文档', status: 'active', level: 1,
-      sessions: ['sid-1'], artifacts: [], last_activity_at: new Date().toISOString(),
+      id: 'card-1', name: 'stray 长期主卡', agent: 'codex', status: 'active', level: 1,
+      sessions: ['sid-1'], artifacts: [], progress: '已完成资源数据收敛。',
+      last_activity_at: new Date().toISOString(),
     };
+    const child = { id: 'card-child', name: '生产界面对齐', agent: 'codex', status: 'active',
+      sessions: ['sid-child'], parent_session_id: 'sid-1', artifacts: [], last_activity_at: new Date().toISOString() };
     const resources = [{
-      id: 'rid-md', card_id: 'card-1', type: 'file', kind: 'markdown',
-      title: 'guide.md', subtitle: 'docs/guide.md', status: 'modified', mtime: 1,
+      id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url',
+      title: '补齐资源工作面层级', subtitle: 'claude-stray · !28591661', status: 'approved', url: 'https://example.test/mr/28591661', mtime: 0,
     }, {
-      id: 'rid-py', card_id: 'card-1', type: 'file', kind: 'text',
-      title: 'reader.py', subtitle: 'bin/reader.py', status: 'modified', mtime: 1,
+      id: 'rid-md', card_id: 'card-1', type: 'file', kind: 'markdown',
+      title: 'guide.md', subtitle: 'docs/guide.md', status: '会话相关', mtime: 1,
+    }, { id: 'rid-diff', card_id: 'card-1', type: 'diff', kind: 'diff',
+      title: 'claude-stray 工作区变更', subtitle: '. · 12 files', status: '未提交', mtime: 1,
     }];
     window.fetch = (url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card] }] }, archived: [], config: { lang: 'zh' } });
+      if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card, child] }] }, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/live')) return ok({ live: {} });
       if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources, state: {} });
-      if (u.includes('/api/reader/content')) return u.includes('rid-py')
-        ? ok({ id: 'rid-py', kind: 'text', text: 'def collect(card):\n    return card', mtime: 1 })
+      if (u.includes('/api/reader/content')) return u.includes('rid-diff')
+        ? ok({ id: 'rid-diff', kind: 'diff', text: 'diff --git a/a b/a\n+aligned', mtime: 1 })
         : ok({ id: 'rid-md', kind: 'markdown', text: '# 双路线\n\n**Codex** 接棒。', mtime: 1 });
       if (u.includes('/api/reader/state') && opts.method === 'POST') { window.__READER_SAVES.push(JSON.parse(opts.body)); return ok({}); }
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
@@ -42,14 +48,30 @@ test('empty legacy resource rail still loads and opens local Markdown', async ({
 
   const resource = page.locator('.termres .reader-res', { hasText: 'guide.md' });
   await expect(page.locator('.termside .ws-kicker')).toHaveText('当前卡片家族');
-  await expect(page.locator('.termside .tside-item').first()).toContainText('Agent-Env 双路线文档');
+  await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
+  await expect(page.locator('.termside .tside-item')).toHaveCount(1);
+  await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');
+  await expect(page.locator('.termside .tside-children')).not.toContainText('stray 长期主卡');
+  await expect(page.locator('.termidentity')).toContainText('webterminal · stray 长期主卡');
+  await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('claude-stray · !28591661');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('approved');
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
   await page.waitForTimeout(500); // let the one-shot V3 entrance animation settle
-  const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),topGap:Math.round(l.top-c.top)}; });
+  const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres'),i=box('.termidentity');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railIdentityGap:Math.round(r.top-i.top),railBottomOver:Math.round(r.bottom-c.bottom)}; });
   expect(geometry.left).toBe(224); expect(geometry.right).toBe(250);
   expect(geometry.center).toBeGreaterThanOrEqual(1350);
   // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
   expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
+  expect(Math.abs(geometry.railIdentityGap)).toBe(0); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
+  const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el);return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:getComputedStyle(el.querySelector('.tt-status')).width}; });
+  expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'7px'});
+  expect(tabStyle.border).not.toBe('rgb(45, 45, 54)');
+  const scrollbar = await page.locator('.reader-rail-scroll').evaluate(el => ({width:getComputedStyle(el,'::-webkit-scrollbar').width,rest:getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor}));
+  expect(scrollbar.width).toBe('6px'); expect(scrollbar.rest).toBe('rgba(0, 0, 0, 0)');
+  await page.locator('.reader-rail-scroll').hover();
+  expect(await page.locator('.reader-rail-scroll').evaluate(el => getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(page.locator('.termres')).not.toContainText('??');
   if(process.env.STRAY_CAPTURE){await page.waitForTimeout(700);await page.screenshot({path:'/tmp/stray-v3-surface.png'});}
   await expect(resource).toContainText('guide.md');
   await resource.click();
@@ -64,9 +86,9 @@ test('empty legacy resource rail still loads and opens local Markdown', async ({
   await page.locator('.reader-source').click();
   await expect(page.locator('.readercode')).toContainText('# 双路线');
   await expect(page.locator('.reader-source')).toHaveText('预览');
-  await page.locator('.termres .reader-res', { hasText: 'reader.py' }).click();
-  await expect(page.locator('.readercode')).toContainText('def collect(card):');
-  await expect(page.locator('.readercode .code-line')).toHaveCount(2);
+  await page.locator('.termres .reader-res', { hasText: 'claude-stray 工作区变更' }).click();
+  await expect(page.locator('.readercode')).toContainText('+aligned');
   if(process.env.STRAY_CAPTURE) await page.screenshot({path:'/tmp/stray-v3-reader-code.png'});
   await expect.poll(() => page.evaluate(() => window.__READER_SAVES.length)).toBeGreaterThan(0);
+  expect(pageErrors).toEqual([]);
 });

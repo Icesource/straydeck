@@ -458,7 +458,7 @@
   body.surface-mode .termhead .tdot{box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 18%,transparent),0 0 9px 1px color-mix(in srgb,var(--run) 45%,transparent)}
   /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
   body.surface-mode .termside{left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;max-height:76vh;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{left:calc(50% + var(--ws-cluster-w)/2 - 250px);max-height:76vh}
+  body.surface-mode .termres{left:calc(50% + var(--ws-cluster-w)/2 - 250px);top:calc(6.5vh + 82px);transform:none;max-height:calc(87vh - 82px)}
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
   /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
      的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
@@ -504,6 +504,22 @@
   body.surface-mode .reader-rail-head .rail-sub{font:10.5px var(--mono);color:var(--ink-faint);margin-top:2px}
   body.surface-mode .termres{padding:0;width:250px;gap:0;overflow:hidden}
   body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
+  /* Low-contrast workbench scrollbars: invisible at rest, a slim thumb appears
+     only while the region is hovered or actively scrolling. */
+  body.surface-mode .reader-rail-scroll,body.surface-mode .tside-children,
+  body.surface-mode .readerbody{scrollbar-width:thin;scrollbar-color:transparent transparent}
+  body.surface-mode .reader-rail-scroll:hover,body.surface-mode .tside-children:hover,
+  body.surface-mode .readerbody:hover,body.surface-mode .is-scrolling{
+    scrollbar-color:rgba(190,190,200,.20) transparent}
+  body.surface-mode .reader-rail-scroll::-webkit-scrollbar,body.surface-mode .tside-children::-webkit-scrollbar,
+  body.surface-mode .readerbody::-webkit-scrollbar{width:6px;height:6px}
+  body.surface-mode .reader-rail-scroll::-webkit-scrollbar-track,body.surface-mode .tside-children::-webkit-scrollbar-track,
+  body.surface-mode .readerbody::-webkit-scrollbar-track{background:transparent}
+  body.surface-mode .reader-rail-scroll::-webkit-scrollbar-thumb,body.surface-mode .tside-children::-webkit-scrollbar-thumb,
+  body.surface-mode .readerbody::-webkit-scrollbar-thumb{background:transparent;border-radius:999px}
+  body.surface-mode .reader-rail-scroll:hover::-webkit-scrollbar-thumb,body.surface-mode .tside-children:hover::-webkit-scrollbar-thumb,
+  body.surface-mode .readerbody:hover::-webkit-scrollbar-thumb,body.surface-mode .is-scrolling::-webkit-scrollbar-thumb{
+    background:rgba(190,190,200,.20)}
   body.surface-mode .reader-rail-scroll .tr-h{display:flex;gap:8px;align-items:center;margin:2px 6px 7px}
   body.surface-mode .reader-rail-scroll .tr-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
   body.surface-mode .reader-rail-scroll .tr-h .tr-n{order:2}
@@ -517,11 +533,18 @@
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink-faint);font-size:10px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
   body.surface-mode .termtabs{align-items:flex-end;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20}
-  body.surface-mode .ttab.on{height:40px;background:#1d1d24}
+  body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20;font:500 11.5px/1 var(--sans);gap:7px}
+  body.surface-mode .ttab.on{height:40px;background:#1d1d24;border-color:var(--run);color:var(--ink)}
+  body.surface-mode .ttab .tt-l{max-width:none;flex:1}
+  body.surface-mode .ttab .tt-status{width:7px;height:7px;flex:none;border-radius:50%;background:#62626e}
+  body.surface-mode .ttab .tt-status.running{background:var(--run)}
+  body.surface-mode .ttab .tt-status.needs_you{background:var(--needs);box-shadow:0 0 7px color-mix(in srgb,var(--needs) 45%,transparent)}
+  body.surface-mode .ttab .tt-status.done_unread,body.surface-mode .ttab .tt-status.done{background:var(--done)}
+  body.surface-mode .ttab b{font-size:14px;font-weight:400;margin-left:auto}
   body.surface-mode .termhead>.tsp{min-width:6px}
   body.surface-mode .reader-count{align-self:center;margin-left:auto;color:var(--doc,#d3a66f);font:10.5px var(--sans);white-space:nowrap}
   body.surface-mode .termtheme,body.surface-mode .termhead>.btn,body.surface-mode .termhead>.ttnew{align-self:center;margin-bottom:0}
+  body.surface-mode .termidentity{height:34px;box-sizing:border-box}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
@@ -645,6 +668,8 @@
   .ttl-node .ttl-lbl{font-size:11px;color:var(--ink-dim);white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
   .ttl-node.live .ttl-lbl{color:var(--ink)}
   .ttl-node.next .ttl-lbl{color:var(--needs)}
+  .termidentity{height:34px;flex:none;display:flex;align-items:center;padding:0 13px;border-bottom:1px solid #282930;color:#777984;font:10px var(--mono);background:#111217}
+  .termidentity b{color:#bfc0c8;font-weight:500}.termidentity .term-agent{margin-left:auto;color:var(--run)}
   .empty-state{max-width:560px;margin:64px auto;text-align:center;padding:28px;border:1px solid var(--hair-soft);border-radius:12px;background:var(--bg-row)}
   .empty-state.err{border-color:var(--needs-edge);background:var(--needs-bg)}
   .empty-state .es-t{font-size:15px;font-weight:600;color:var(--ink);margin-bottom:8px}
@@ -1283,7 +1308,7 @@
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
     const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent(); preWarmAttention();
     // keep the open terminal's resource panel fresh as the pipeline collects more
-    const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
+    const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermIdentity==='function') renderTermIdentity(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
   let _connFail=0;
   function setConn(ok){
     // 连续 2 次拉取失败(~6s)才亮失联横幅,避免单次抖动闪烁;一成功立刻消。
@@ -2294,8 +2319,9 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
+      m.querySelector('.termbox').addEventListener('animationend',alignSurfaceResourceRail);
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
       // wsFocusTerm(伸进 xterm textarea),board 用 focusTerm(main 的通用聚焦)。
@@ -2603,10 +2629,17 @@
       let rows='';if(remote.length)rows=`<div class="tr-h">${t('tr_active','待你处理')} <span class="tr-n">· ${remote.length}</span></div>`+remote.map(readerResRow).join('');
       if(files.length)rows+=`<div class="tr-h tr-h2">本地资料 <span class="tr-n">· ${files.length}</span></div>`+files.map(readerResRow).join('');
       if(diffs.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length}</span></div>`+diffs.map(readerResRow).join('');
-      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;res.innerHTML=h;res.hidden=false;
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;res.innerHTML=h;res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
     }catch(_){}}
   function currentReaderCard(){const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid);return row&&row.id||''}
+  function alignSurfaceResourceRail(){
+    if(!document.body.classList.contains('surface-mode'))return;
+    const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),id=m&&m.querySelector('.termidentity'),box=m&&m.querySelector('.termbox');
+    if(!rail||!id||!box)return;
+    const ir=id.getBoundingClientRect(),br=box.getBoundingClientRect();
+    rail.style.top=Math.round(ir.top)+'px';rail.style.maxHeight=Math.max(120,Math.round(br.bottom-ir.top))+'px';rail.style.transform='none';
+  }
   function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
   function saveReaderState(card){const s=readerState(card);fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,state:s})}).catch(()=>{});}
   function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;c.state={open:(state.open||[]).filter(id=>READER_ITEMS[id]),active:state.active,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
@@ -2730,7 +2763,6 @@
     let html=`<div class="tside-context"><div class="ws-kicker">当前卡片家族</div><button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
-    html+=item(fam.root,false);
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
@@ -2823,13 +2855,21 @@
     if(!row) row=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));   // last resort, incl sealed
     if(!row) return sid;
     return row.parent_session_id||row.session||(row.sessions||[])[0]||sid; }
+  function renderTermIdentity(sid){
+    const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
+    const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');
+    const agent=((row&&row.agent)||'agent').toLowerCase();
+    const connected=!!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span>`;
+    requestAnimationFrame(alignSurfaceResourceRail);
+  }
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
     const frames=[...m.querySelectorAll('.termstack iframe')];
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
-    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
+    renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     // 交互优化: the header lists 一级卡片 (families) ONLY — one tab per top-level
     // card. Every open terminal maps to its family root; sub-cards (二级) live in
     // the left 会话族 panel, never the header. The active family's root always
@@ -2895,12 +2935,12 @@
     tabsEl.innerHTML=roots.map(rs=>{
       const r=findRowForSid(rs), nm=r&&r.name?r.name:'';
       const rootOpen=openSids.has(rs), on=rs===activeRoot;
-      const icon=r?statusIcon(r.band,11):'';   // r.band is the family-rolled-up band
+      const icon=`<i class="tt-status ${esc((r&&r.band)||'idle')}"></i>`; // simple prototype-aligned family state dot
       const lbl=rs===CHAT_SID?t('chat_tab_label','闲聊'):rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
       // 子卡状态小圆点:每个子卡一个,颜色=真实 band(running 转圈 / needs_you 红 / …),
       // 悬停看「名字 · 状态」,点它直接开那张子卡的终端 —— 子卡停了在 Header 一眼可见。
       const dots=((r&&r.children)||[]).slice(0,8).map(c=>
-        `<i class="ttd" onclick="event.stopPropagation();openTerminal(event,'${esc(c.session||'')}')" title="${esc((c.name||'')+' · '+(c.band==='needs_you'?'等你':c.band==='running'?'进行中':c.band==='done_unread'?'待查看':c.band||''))}">${statusIcon(c.band,8)}</i>`).join('');
+        `<i class="ttd tt-status ${esc(c.band||'idle')}" onclick="event.stopPropagation();openTerminal(event,'${esc(c.session||'')}')" title="${esc((c.name||'')+' · '+(c.band==='needs_you'?'等你':c.band==='running'?'进行中':c.band==='done_unread'?'待查看':c.band||''))}"></i>`).join('');
       // focus the root terminal if it's open, else resume/open it
       const click=rootOpen?`setActiveTerm('${esc(rs)}')`:`openTerminal(event,'${esc(rs)}')`;
       const ttl=rs===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||rs)+' · 一级卡片';
@@ -3318,6 +3358,16 @@
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
     }
   }
+  // Workbench scrollbars stay quiet at rest; a short-lived class also reveals
+  // the thumb during wheel/trackpad scrolling when the pointer is not hovering
+  // the narrow rail itself.
+  document.addEventListener('scroll',function(e){
+    const el=e.target&&e.target.classList?e.target:null;if(!el)return;
+    if(!el.matches('.reader-rail-scroll,.tside-children,.readerbody'))return;
+    el.classList.add('is-scrolling');clearTimeout(el.__strayScrollTimer);
+    el.__strayScrollTimer=setTimeout(()=>el.classList.remove('is-scrolling'),650);
+  },true);
+  window.addEventListener('resize',()=>requestAnimationFrame(alignSurfaceResourceRail));
   // 外部资源/链接在桌面壳里点了不跳浏览器:Tauri webview 不把 <a target=_blank> 转交系统
   // 浏览器。捕获阶段拦截所有 http(s) 链接点击 → 交给壳用系统默认浏览器打开。**大看板窗和
   // 工作面都是 Tauri webview,所以放在 surface 判定之外的顶层**(两处都要生效)。

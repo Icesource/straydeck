@@ -28,6 +28,7 @@ PDF_EXT = {".pdf"}
 VIEWABLE_EXT = TEXT_EXT | HTML_EXT | IMAGE_EXT | PDF_EXT
 MAX_TEXT = 2 * 1024 * 1024
 MAX_DIFF = 3 * 1024 * 1024
+MAX_CURATED_FILES = 8
 _PRUNE = {"node_modules", "target", "build", "dist", ".idea", ".gradle", ".cache"}
 
 
@@ -95,6 +96,26 @@ def dirty_files(repo: Path) -> list[dict]:
     return out
 
 
+def _artifact_subtitle(artifact: dict) -> str:
+    """Return the useful locator below a remote resource title.
+
+    URLs are still retained as the click target, but a long URL is poor rail
+    copy.  Prefer the canonical repository/application context and the review
+    number, which is both shorter and more useful while triaging.
+    """
+    ctx = artifact.get("res_ctx") if isinstance(artifact.get("res_ctx"), dict) else {}
+    ref = str(artifact.get("ref_id") or "").strip()
+    typ = str(artifact.get("type") or "").lower()
+    repo = str(ctx.get("repo") or "").strip()
+    if repo and ref:
+        return f"{repo} · {'!' if typ in {'mr', 'pr'} and not ref.startswith(('!', '#')) else ''}{ref}"
+    if repo:
+        return repo
+    if ref:
+        return f"{'!' if typ in {'mr', 'pr'} and not ref.startswith(('!', '#')) else ''}{ref}"
+    return str(artifact.get("url") or "")
+
+
 class Registry:
     def __init__(self, cache_dir: str | Path):
         self.cache_dir = Path(cache_dir)
@@ -148,12 +169,12 @@ class Registry:
             try:
                 p = path.expanduser().resolve()
             except OSError:
-                return
+                return False
             if not _under(p, base) or not p.is_file():
-                return
+                return False
             identity = "file:" + str(p)
             if identity in seen:
-                return
+                return False
             seen.add(identity)
             st = p.stat()
             items.append(self._put(card_id, identity, {
@@ -163,12 +184,30 @@ class Registry:
                 "root": str(base),
                 "size": st.st_size,
             }))
+            return True
 
+        # A local-document rail is a curated memory of this conversation, not a
+        # second `git status`.  Only include paths the session explicitly edited,
+        # opened/read or mentioned.  Every repository still gets one complete
+        # diff entry below, so no change is hidden and large dirty worktrees do
+        # not turn into an indiscriminate wall of files.
+        curated_count = 0
         for meta in session_meta or []:
             cwd = Path(meta.get("cwd") or base).expanduser()
-            for raw in meta.get("edited_files") or []:
+            explicit = []
+            for key in ("opened_files", "read_files", "mentioned_files"):
+                explicit.extend(meta.get(key) or [])
+            # Extractors retain edits in chronological order; newest first is
+            # the more useful fallback after explicitly opened/read paths.
+            explicit.extend(reversed(meta.get("edited_files") or []))
+            for raw in explicit:
+                if curated_count >= MAX_CURATED_FILES:
+                    break
+                if not isinstance(raw, str) or not raw.strip():
+                    continue
                 p = Path(raw).expanduser()
-                add_file(p if p.is_absolute() else cwd / p, "session")
+                if add_file(p if p.is_absolute() else cwd / p, "session", "会话相关"):
+                    curated_count += 1
 
         repos = self._repos(base)
         for repo in repos:
@@ -180,7 +219,7 @@ class Registry:
             items.append(self._put(card_id, diff_id, {
                 "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
                 "subtitle": f"{relrepo} · {len(changed)} files", "repo": str(repo),
-                "source": "git", "status": "modified",
+                "source": "git", "status": "未提交",
                 # Include status/path plus nanosecond mtimes so deletions,
                 # renames and repeated edits all invalidate the open diff.
                 "mtime": hashlib.sha1(json.dumps([
@@ -189,11 +228,6 @@ class Registry:
                     for e in changed
                 ], ensure_ascii=False).encode()).hexdigest()[:16],
             }))
-            for ent in changed:
-                if ent["path"].suffix.lower() in VIEWABLE_EXT or ent["path"].name in {
-                        "Dockerfile", "Makefile", "Jenkinsfile", "LICENSE"}:
-                    add_file(ent["path"], "git", ent["status"].strip() or "modified")
-
         for art in card.get("artifacts") or []:
             url = art.get("url") or ""
             if not url.startswith(("http://", "https://")):
@@ -204,7 +238,7 @@ class Registry:
             seen.add(identity)
             items.append(self._put(card_id, identity, {
                 "type": "url", "kind": "url", "title": art.get("title") or url,
-                "subtitle": url, "url": url, "source": "artifact",
+                "subtitle": _artifact_subtitle(art), "url": url, "source": "artifact",
                 "status": art.get("status") or "", "mtime": 0,
             }))
         # The client gets relative subtitles and opaque ids, never the absolute

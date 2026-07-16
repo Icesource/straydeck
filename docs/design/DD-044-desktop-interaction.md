@@ -190,6 +190,8 @@
 - V2:`desktop/design/card-resource-workbench-v2.html`(保留尺寸 1780×88vh,第二阶段视觉模式)。
 - 初版探索:`desktop/design/card-resource-workbench.html`。
 
+V3-light 的生产对齐约束：顶部 session tab 只承载一级卡片族，左栏标题是该一级主卡、二级列表只放真实子卡，禁止把主卡再复制成一条“子卡”；进度条下固定显示 `webterminal · 当前卡名 / agent · connected` 身份栏。右栏从身份栏顶边开始，底边不得越过中央工作面；本地资料只收录会话明确编辑、读取、打开或提及的文件，每个当前/嵌套 git 仓库另聚合成一个完整 diff 入口，不能把 `git status`（尤其 `??`）机械铺成文件清单。滚动条默认透明，仅 hover/滚动期间显示 6px 低对比度 thumb。资源 id 由卡 id + 资源身份稳定派生，轮询必须保留第一次点击刚打开的 reader tab。
+
 ## 六、铁律(通宵恪守)
 
 - **绝不碰生产 9876 / 真实 cache / 真实会话 / launchd**;开发测试全用隔离 mock(随机端口+临时 cache+隔离 tmux socket+NO_BG;假 claude 用于终端冒烟)。
