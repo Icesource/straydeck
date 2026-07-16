@@ -67,6 +67,16 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el);return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:getComputedStyle(el.querySelector('.tt-status')).width}; });
   expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'7px'});
   expect(tabStyle.border).not.toBe('rgb(45, 45, 54)');
+  // A stale loader from another async open must disappear as soon as an
+  // existing terminal is selected. Many family tabs stay one row and the
+  // active one is brought into the horizontally scrollable viewport.
+  await page.evaluate(() => { showTermLoading('stale chat');setActiveTerm('sid-1'); });
+  await expect(page.locator('.term-loading')).toBeHidden();
+  await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);setActiveTerm('sid-10'); });
+  await page.waitForTimeout(50);
+  const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
+  expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);
+  await page.evaluate(() => setActiveTerm('sid-1'));
   const scrollbar = await page.locator('.reader-rail-scroll').evaluate(el => ({width:getComputedStyle(el,'::-webkit-scrollbar').width,rest:getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor}));
   expect(scrollbar.width).toBe('6px'); expect(scrollbar.rest).toBe('rgba(0, 0, 0, 0)');
   await page.locator('.reader-rail-scroll').hover();

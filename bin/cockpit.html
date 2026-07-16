@@ -532,7 +532,7 @@
   body.surface-mode .reader-rail-scroll .reschip .rc-r{align-self:start;margin-top:2px}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink-faint);font-size:10px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
-  body.surface-mode .termtabs{align-items:flex-end;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  body.surface-mode .termtabs{align-items:flex-end;gap:5px}
   body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20;font:500 11.5px/1 var(--sans);gap:7px}
   body.surface-mode .ttab.on{height:40px;background:#1d1d24;border-color:var(--run);color:var(--ink)}
   body.surface-mode .ttab .tt-l{max-width:none;flex:1}
@@ -619,10 +619,10 @@
     .termside{position:static;transform:none;right:auto;top:auto;flex:none;width:208px;
       height:min(80vh,880px);max-height:none;margin-right:14px;padding:4px 6px}
   }
-  .termhead{display:flex;align-items:center;gap:9px;padding:10px 15px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--ink-dim);font-family:var(--mono)}
+  .termhead{display:flex;align-items:center;gap:9px;padding:10px 15px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--ink-dim);font-family:var(--mono);min-width:0;overflow:hidden}
   .termhead .tdot{width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 3px var(--run-bg);flex:none}
   .termhead code{color:var(--ink);font-size:11.5px}
-  .termhead .tsp{flex:1}
+  .termhead .tsp{flex:0 0 0;min-width:0}
   /* 终端主题切换器:点 🎨 弹出主题清单,点一条实时套到所有终端(试用式),选中记 localStorage */
   .termtheme{position:relative}
   .termtheme-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:20;min-width:190px;max-height:60vh;overflow:auto;
@@ -635,7 +635,10 @@
   .tt-item.on::after{content:'✓';margin-left:auto;color:var(--run)}
   .tt-sw{flex:none;width:26px;height:16px;border-radius:4px;border:1px solid rgba(255,255,255,.14);display:flex;overflow:hidden}
   .tt-sw i{flex:1;height:100%}
-  .termtabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .termtabs{display:flex;gap:6px;flex:1 1 auto;min-width:0;flex-wrap:nowrap;align-items:center;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;cursor:grab;overscroll-behavior-x:contain}
+  .termtabs::-webkit-scrollbar{display:none}
+  .termtabs.dragging{cursor:grabbing;user-select:none}
+  .termtheme,.termhead>.btn,.termhead>.ttnew,.reader-count{flex:none}
   .ttab{font-size:11px;font-family:var(--mono);background:var(--bg-row);border:1px solid var(--hair);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--ink-dim);display:inline-flex;gap:6px;align-items:center}
   .ttab.on{border-color:var(--run);color:var(--ink)}
   .ttab b{color:var(--ink-faint);font-weight:600;cursor:pointer;font-size:12px;line-height:1}
@@ -2312,6 +2315,16 @@
   // re-resumes, never gets killed by opening another). ttyd kills its child the
   // moment the WS drops, so we must NEVER remove a sibling iframe on switch.
   function cssEsc(s){ return (window.CSS&&CSS.escape)?CSS.escape(String(s)):String(s); }
+  function wireTermTabScroller(tabs){
+    if(!tabs||tabs.dataset.dragWired)return; tabs.dataset.dragWired='1';
+    let down=false,moved=false,startX=0,startLeft=0,blockClick=false;
+    tabs.addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){tabs.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
+    tabs.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('b'))return;down=true;moved=false;startX=e.clientX;startLeft=tabs.scrollLeft;try{tabs.setPointerCapture(e.pointerId)}catch(_){} });
+    tabs.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-startX;if(Math.abs(dx)>5){moved=true;tabs.classList.add('dragging');tabs.scrollLeft=startLeft-dx;e.preventDefault();}});
+    const finish=()=>{if(!down)return;down=false;tabs.classList.remove('dragging');if(moved){blockClick=true;setTimeout(()=>blockClick=false,0);}};
+    tabs.addEventListener('pointerup',finish);tabs.addEventListener('pointercancel',finish);
+    tabs.addEventListener('click',e=>{if(blockClick){e.preventDefault();e.stopImmediatePropagation();blockClick=false;}},true);
+  }
   function getTermModal(){
     let m=document.getElementById('termModal');
     if(!m){ m=document.createElement('div'); m.id='termModal'; m.className='termmask';
@@ -2321,6 +2334,7 @@
       const _dn=_d?' data-tauri-drag-region="false"':'';
       m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
+      wireTermTabScroller(m.querySelector('.termtabs'));
       m.querySelector('.termbox').addEventListener('animationend',alignSurfaceResourceRail);
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
@@ -2347,7 +2361,7 @@
     // (用户 2026-07-09:「子卡不能重连不回去」)。所以:先秒显,再问服务端;它说 reused 就
     // 原样留着(零代价),它说重开了(!reused)就把 iframe 换成新的 → 任何终端都能靠"再点一下"自愈。
     if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){
-      _revealTerm(m); setActiveTerm(sid);
+      hideTermLoading(); _revealTerm(m); setActiveTerm(sid);
       // 预铸占位(new-…)不可 resume,碰它只会 spawn 出一个立刻 [exited] 的终端 —— 别碰。
       if(String(sid).indexOf('new-')===0) return;
       try{
@@ -2876,6 +2890,9 @@
     // shows, even when only one of its sub-cards is open.
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
+    // Loading is global DOM but opening is per session. Once the requested
+    // iframe exists, a stale async chat/card spinner must not cover it.
+    if(act) hideTermLoading();
     if(nt&&act) nt.href=act.src;
     if(act){
       if(document.body.classList.contains('surface-mode')){
@@ -2946,6 +2963,7 @@
       const ttl=rs===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||rs)+' · 一级卡片';
       return `<span class="ttab${on?' on':''}${rootOpen?'':' closed'}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${dots}<b onclick="endTermFamily(event,'${esc(rs)}')" title="关闭这张卡片(及其已开的子卡终端)">×</b></span>`;
     }).join('');
+    requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});});
   }
   // close a whole 一级卡片 family: end every open terminal whose family root matches.
   function endTermFamily(e,rootSid){ if(e)e.stopPropagation();
