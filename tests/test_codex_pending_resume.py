@@ -55,3 +55,21 @@ def test_session_exists_checks_codex_rollout_before_extract(tmp_path, monkeypatc
     monkeypatch.setattr(serve, "_agent_for_sid", lambda _sid: agent)
 
     assert serve._session_jsonl_exists("codex-sid") is True
+
+
+def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monkeypatch):
+    created = _pending(tmp_path)
+    terminals = {
+        "new-token": {"pid": 7, "port": 9000, "holder": "tmux", "based": True}
+    }
+    monkeypatch.setattr(serve, "CREATED_JSON", created)
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "_TERMINALS", terminals)
+    monkeypatch.setattr(serve, "_save_terminals", lambda: None)
+
+    serve._rekey_captured_terminals()
+
+    assert "new-token" not in terminals
+    assert terminals["codex-sid"]["route_key"] == "new-token"
+    h = object.__new__(serve.Handler)
+    assert h._term_url("codex-sid").startswith("/term/new-token/")

@@ -74,8 +74,16 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
     import _created
     import _chat
     created = REPO_ROOT / "cache" / "created-cards.json"
-    _created.bind_pending_by_cwd(str(created), "codex", sid, cwd)
-    _chat.bind_pending(REPO_ROOT / "cache", "codex", sid, cwd)
+    created_token = os.environ.get("STRAY_CREATED_TOKEN") or ""
+    chat_token = os.environ.get("STRAY_CHAT_TOKEN") or ""
+    if created_token:
+        _created.capture_sid(str(created), created_token, sid)
+    else:
+        _created.bind_pending_by_cwd(str(created), "codex", sid, cwd)
+    if chat_token:
+        _chat.bind_pending_token(REPO_ROOT / "cache", "codex", chat_token, sid)
+    else:
+        _chat.bind_pending(REPO_ROOT / "cache", "codex", sid, cwd)
 
 
 def _agent_by_name(name: str):

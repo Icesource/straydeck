@@ -514,6 +514,27 @@ def _classify_terminals(terminals: dict, pid_alive, holder_alive,
     return keep, reap
 
 
+def _terminal_visible(ent: dict, *, holder: str, pid_alive, port_listening,
+                      holder_alive, now=None, fresh_sec: float = None) -> bool:
+    """Whether a registry entry belongs in the shared work-surface tab set.
+
+    A newborn ttyd is published immediately, before it has accepted the first
+    browser connection and therefore before its tmux holder exists.  Hiding it
+    during that short interval makes every cockpit reconcile delete the iframe
+    that was just created (the visible "spinner, then nothing" failure).
+    """
+    if now is None:
+        now = time.time()
+    if fresh_sec is None:
+        fresh_sec = _TERM_FRESH_SEC
+    if not ent or not pid_alive(ent.get("pid")):
+        return False
+    if ent.get("holder") != holder or not ent.get("based"):
+        return False
+    fresh = (now - float(ent.get("spawned_at") or 0)) < fresh_sec
+    return fresh or (port_listening(ent.get("port")) and holder_alive(ent))
+
+
 def _reap_dead_terminals() -> int:
     """Sweep the registry: drop entries whose ttyd died, and KILL ttyds whose
     holder died (they can only paint a blank screen + hold a port). Lets the next
@@ -935,13 +956,17 @@ def _rekey_captured_terminals() -> None:
         for token, ent in _created.load(str(CREATED_JSON)).items():
             sid = ent.get("sid")
             if sid and token in _TERMINALS and sid not in _TERMINALS:
-                _TERMINALS[sid] = _TERMINALS.pop(token)
+                moved = _TERMINALS.pop(token)
+                moved["route_key"] = token
+                _TERMINALS[sid] = moved
                 changed = True
     for agent_name in ("claude", "codex"):
         ent = _chat.session_for(CACHE_DIR, agent_name) or {}
         token, sid = ent.get("token"), ent.get("sid")
         if token and sid and token in _TERMINALS and sid not in _TERMINALS:
-            _TERMINALS[sid] = _TERMINALS.pop(token)
+            moved = _TERMINALS.pop(token)
+            moved["route_key"] = token
+            _TERMINALS[sid] = moved
             changed = True
     if changed:
         _save_terminals()
@@ -3289,6 +3314,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         key = segs[2] if len(segs) > 2 else ""
         ent = _TERMINALS.get(key)
         if not ent:
+            # Codex terminals start under an ephemeral token and are later
+            # re-keyed to the real session id. ttyd keeps serving its original
+            # base path, recorded as route_key; resolve that alias here.
+            ent = next((e for e in _TERMINALS.values()
+                        if isinstance(e, dict) and e.get("route_key") == key), None)
+        if not ent:
             return self._reply(404, {"error": "terminal not found",
                                      "hint": "重新点卡片『终端』打开一次"})
         tport = ent.get("port")
@@ -3376,7 +3407,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         so the iframe resolves it against whatever host the cockpit was opened on
         (loopback or LAN). Carries ?k= so a remote first-load authorizes and gets
         the cookie that ttyd's /token + /ws sub-requests then ride."""
-        base = f"/term/{key}/"
+        ent = _TERMINALS.get(key) or {}
+        route = ent.get("route_key") or key
+        base = f"/term/{route}/"
         return base + (f"?k={LAN_TOKEN}" if LAN_TOKEN else "")
 
     def _authorized(self) -> bool:
@@ -3679,13 +3712,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         ones whose ttyd + holder session are genuinely alive — the SAME liveness
         gate the /api/terminal reuse path uses, so a listed url always reconnects
         to a real terminal (never a blank one)."""
+        _rekey_captured_terminals()
         _reap_dead_terminals()
         holder = _terminal_holder()
         out = []
         for sid, ent in list(_TERMINALS.items()):
-            if (_pid_alive(ent.get("pid")) and ent.get("holder") == holder
-                    and ent.get("based") and _port_listening(ent.get("port"))
-                    and _holder_session_alive(ent)):
+            if _terminal_visible(
+                    ent, holder=holder, pid_alive=_pid_alive,
+                    port_listening=_port_listening,
+                    holder_alive=_holder_session_alive):
                 out.append({"sid": sid, "url": self._term_url(sid)})
         return self._reply(200, {"terminals": out})
 
@@ -3757,6 +3792,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         sid = (body.get("sid") or "").strip()
         if not sid:
             return self._reply(400, {"error": "sid required"})
+        # SessionStart may have captured a Codex sid since the last cockpit
+        # poll. Complete token -> sid handoff before deciding to resume, or a
+        # direct click can miss the still-live token terminal and start a
+        # second driver for the same rollout.
+        _rekey_captured_terminals()
         # 同一 sid 串行 → 预热与点击不会各自 spawn(见 _term_lock)。后到的那个直接走 reused。
         with _term_lock(sid):
             return self._open_terminal(sid, body, ttyd)
@@ -3791,6 +3831,48 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             run_cmd(["pkill", "-f", "stray-" + sid[:8]])
             _TERMINALS.pop(sid, None)
             _save_terminals()
+
+        # A Stray-owned sub-card may still have its ORIGINAL Codex running in
+        # the token-named tmux holder even when its ttyd died or was reaped.
+        # Reattach that holder instead of `codex resume <sid>`: resuming would
+        # create a second driver for the same rollout and fork its history.
+        owned_token = None
+        if _created is not None:
+            for token, cent in _created.load(str(CREATED_JSON)).items():
+                if (cent or {}).get("sid") == sid and (cent or {}).get("worktree_path"):
+                    owned_token = token
+                    break
+        owned_holder = "stray-" + owned_token[:8] if owned_token else ""
+        if owned_holder and owned_holder in _tmux_sessions():
+            _ensure_tmux_conf()
+            attach = ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
+                      + " new-session -A -s " + shlex.quote(owned_holder))
+            import socket
+            s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+            args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                    "-b", f"/term/{sid}", "-t", "titleFixed=" + sid[:8],
+                    "-t", "rendererType=dom", "-t", "rightClickSelectsWord=true",
+                    *_ttyd_look()]
+            idx = _ttyd_patched_index()
+            if idx:
+                args += ["-I", idx]
+            args += ["bash", "-lc", attach]
+            try:
+                proc = subprocess.Popen(
+                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    env={k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")},
+                    start_new_session=True)
+            except Exception as e:
+                return self._reply(500, {"error": str(e)})
+            _TERMINALS[sid] = {
+                "port": port, "pid": proc.pid, "holder": "tmux",
+                "spawned_at": time.time(), "name": owned_holder,
+                "based": True, "reattached": True,
+            }
+            _save_terminals()
+            time.sleep(0.4)
+            return self._reply(200, {"url": self._term_url(sid),
+                                     "reused": True, "reattached": True})
         # Single-driver caveat (DD-018): resuming a session that's ALSO live in
         # another terminal forks its jsonl — the two copies diverge and can
         # conflict. We no longer gate every open on this: it fired on nearly
@@ -3933,6 +4015,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        if token:
+            child_env["STRAY_CHAT_TOKEN"] = token
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                 "-b", f"/term/{term_key}",
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
@@ -4044,6 +4128,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         import socket as _socket
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        child_env["STRAY_CREATED_TOKEN"] = token
         args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
                 "-t", "titleFixed=new", "-t", "rendererType=dom",

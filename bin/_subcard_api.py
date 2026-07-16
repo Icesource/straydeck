@@ -288,6 +288,7 @@ class SubcardAPI:
                          or "").strip() or None
         base_arg = (" " + shlex.quote(fork_base)) if fork_base else ""
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        child_env["STRAY_CREATED_TOKEN"] = token
         agent_parts = ([launcher]
                        + child_agent.start_flags(child_sid, identity=ident or None,
                                                  prompt=prompt or None))
@@ -362,6 +363,7 @@ class SubcardAPI:
                       + " new-session -A -s " + shlex.quote(holder)
                       + " bash -lc " + shlex.quote(resume_cmd))
             args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+                    "-b", "/term/" + term_key,
                     "-t", "titleFixed=" + wt_name, "-t", "rendererType=dom",
                     "-t", "rightClickSelectsWord=true"]
             idx = S._ttyd_patched_index()
@@ -375,7 +377,8 @@ class SubcardAPI:
                 # the entry, because after sid re-key a "stray-<sid[:8]>" guess
                 # would miss it and leak the claude inside as a zombie.
                 S._TERMINALS[token] = {"port": port, "pid": tproc.pid,
-                                       "holder": "tmux", "name": holder}
+                                       "holder": "tmux", "name": holder,
+                                       "spawned_at": time.time(), "based": True}
                 S._save_terminals()
             except Exception:
                 port = None

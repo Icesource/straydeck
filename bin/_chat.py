@@ -100,6 +100,26 @@ def bind_pending(cache_dir, agent: str, sid: str, cwd: str) -> str | None:
     return token
 
 
+def bind_pending_token(cache_dir, agent: str, token: str, sid: str) -> str | None:
+    """Bind the exact chat launch token carried in the child hook environment.
+
+    Cwd matching cannot distinguish a newly spawned chat from another Codex
+    session already running in ``~``.  The launch token can, and prevents the
+    existing session's hook from stealing the pending chat marker.
+    """
+    doc = _normalized(read_marker(cache_dir))
+    ent = doc["sessions"].get(agent) or {}
+    if ent.get("sid") or not token or ent.get("token") != token:
+        return None
+    ent["sid"] = sid
+    doc["sessions"][agent] = ent
+    p = marker_path(cache_dir)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+    tmp.replace(p)
+    return token
+
+
 def write_marker(cache_dir, sid: str, created_at: str) -> None:
     """Backward-compatible helper: legacy callers write the Claude session."""
     write_session(cache_dir, "claude", sid=sid, created_at=created_at)

@@ -68,5 +68,32 @@ class TestHolderSessionAlive(unittest.TestCase):
         self.assertFalse(serve._holder_session_alive({"holder": "tmux", "name": ""}))
 
 
+class TestTerminalVisible(unittest.TestCase):
+    def visible(self, ent, now=100):
+        return serve._terminal_visible(
+            ent, holder="tmux", pid_alive=lambda pid: pid == 7,
+            port_listening=lambda port: port == 9876,
+            holder_alive=lambda item: bool(item.get("holder_ok")),
+            now=now, fresh_sec=15)
+
+    def test_newborn_is_published_before_port_and_holder_are_ready(self):
+        ent = {"pid": 7, "port": 0, "holder": "tmux", "based": True,
+               "spawned_at": 99, "holder_ok": False}
+        self.assertTrue(self.visible(ent))
+
+    def test_established_terminal_requires_full_live_chain(self):
+        base = {"pid": 7, "port": 9876, "holder": "tmux", "based": True,
+                "spawned_at": 1, "holder_ok": True}
+        self.assertTrue(self.visible(base))
+        self.assertFalse(self.visible({**base, "holder_ok": False}))
+        self.assertFalse(self.visible({**base, "port": 0}))
+
+    def test_wrong_holder_or_old_unbased_terminal_is_hidden(self):
+        fresh = {"pid": 7, "port": 0, "holder": "screen", "based": True,
+                 "spawned_at": 99, "holder_ok": False}
+        self.assertFalse(self.visible(fresh))
+        self.assertFalse(self.visible({**fresh, "holder": "tmux", "based": False}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

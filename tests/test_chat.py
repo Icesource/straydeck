@@ -35,6 +35,15 @@ def test_pending_chat_requires_matching_cwd(tmp_path):
     assert _chat.session_for(tmp_path, "codex").get("sid") is None
 
 
+def test_pending_chat_exact_token_cannot_be_stolen_by_another_session(tmp_path):
+    _chat.write_session(tmp_path, "codex", token="wanted-token", cwd=str(tmp_path))
+    assert _chat.bind_pending_token(tmp_path, "codex", "other-token", "wrong") is None
+    assert _chat.session_for(tmp_path, "codex").get("sid") is None
+    assert (_chat.bind_pending_token(tmp_path, "codex", "wanted-token", "right")
+            == "wanted-token")
+    assert _chat.session_for(tmp_path, "codex")["sid"] == "right"
+
+
 def test_write_marker_remains_legacy_compatible(tmp_path):
     _chat.write_marker(tmp_path, "claude-sid", "now")
     assert _chat.session_for(tmp_path, "claude")["sid"] == "claude-sid"
