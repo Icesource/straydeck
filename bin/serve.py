@@ -341,6 +341,21 @@ def _ttyd_look() -> list:
 def _term_lock(sid: str) -> threading.Lock:
     with _TERM_LOCKS_GUARD:
         return _TERM_LOCKS.setdefault(sid, threading.Lock())
+
+
+def _with_launch_token(inner: str, name: str, value: str | None) -> str:
+    """Export a Stray identity token inside the holder's own shell.
+
+    Passing it only in ``Popen(env=...)`` is insufficient when tmux already has
+    a server: tmux intentionally imports only its ``update-environment`` allow
+    list, which excludes STRAY_* variables.  An explicit export makes the
+    SessionStart hook deterministic for both a cold and an existing server.
+    """
+    if not value:
+        return inner
+    if name not in ("STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN"):
+        raise ValueError("unsupported launch token")
+    return "export " + name + "=" + shlex.quote(value) + "; " + inner
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
 
 
@@ -4011,6 +4026,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             flags = list(chat_agent.start_flags(sid))
         inner = ("cd " + shlex.quote(cwd) + " && "
                  + " ".join(shlex.quote(p) for p in ([launcher] + flags)))
+        inner = _with_launch_token(inner, "STRAY_CHAT_TOKEN", token)
         inner, holder_name = _wrap_in_holder(term_key, inner)
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
@@ -4117,6 +4133,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             parts = (launcher_str.split()
                      + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
+        inner = _with_launch_token(inner, "STRAY_CREATED_TOKEN", token)
         # holder 按 term_key 命名(claude=预铸 child_sid,codex=token —— codex 无
         # 预铸 sid)。claude 必须用真 sid(stray-<sid8>):否则 tmux 会话叫
         # stray-new-XXXX,任何走「新起」分支的 _open_terminal(child_sid) 会造

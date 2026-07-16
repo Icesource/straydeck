@@ -73,3 +73,10 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
     assert terminals["codex-sid"]["route_key"] == "new-token"
     h = object.__new__(serve.Handler)
     assert h._term_url("codex-sid").startswith("/term/new-token/")
+
+
+def test_launch_token_is_exported_inside_tmux_command():
+    inner = serve._with_launch_token("cd /repo && codex", "STRAY_CREATED_TOKEN",
+                                     "new-token;still-data")
+    assert inner == "export STRAY_CREATED_TOKEN='new-token;still-data'; cd /repo && codex"
+    assert serve._with_launch_token("codex", "STRAY_CHAT_TOKEN", None) == "codex"

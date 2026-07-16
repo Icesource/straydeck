@@ -297,6 +297,7 @@ class SubcardAPI:
                  + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
                  + shlex.quote(wt_path) + " && exec "
                  + " ".join(shlex.quote(p) for p in agent_parts))
+        inner = S._with_launch_token(inner, "STRAY_CREATED_TOKEN", token)
         # Register BEFORE launch: Codex can emit SessionStart immediately, and
         # its hook needs this pending token in order to bind the real sid.
         if S._created is not None:
