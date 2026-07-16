@@ -37,6 +37,21 @@ def test_collect_curates_session_files_and_aggregates_each_repo_diff(tmp_path):
     assert all("??" not in r["status"] for r in got["resources"])
 
 
+def test_edited_source_files_stay_in_diff_not_local_materials(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    git(root, "init"); git(root, "config", "user.email", "x@y"); git(root, "config", "user.name", "x")
+    (root / "README.md").write_text("base\n"); git(root, "add", "."); git(root, "commit", "-m", "init")
+    for rel in ("bin/cockpit.html", "src/main.py", "tests/test_ui.js", "docs/design/prototype.html", "docs/guide.md"):
+        p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(rel)
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::quiet", "artifacts": []}, str(root), [{
+        "cwd": str(root), "edited_files": ["bin/cockpit.html", "src/main.py", "tests/test_ui.js",
+                                                   "docs/design/prototype.html", "docs/guide.md"]}])
+    files = {r["subtitle"] for r in got["resources"] if r["type"] == "file"}
+    assert files == {"docs/design/prototype.html", "docs/guide.md"}
+    assert any(r["type"] == "diff" for r in got["resources"])
+
+
 def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
     reg = _reader.Registry(tmp_path / "cache")
@@ -49,6 +64,8 @@ def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path
     assert item["title"] == "补齐资源工作面层级"
     assert item["subtitle"] == "group/repo · !28591661"
     assert item["status"] == "approved"
+    assert item["resource_type"] == "mr"
+    assert item["ref_id"] == "28591661"
 
 
 def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):

@@ -39,6 +39,13 @@ def test_edited_files_dedup_and_empty():
         "*** Add File: x\n*** Add File: x\n") == ["x"]
 
 
+def test_edited_files_from_exec_wrapped_patch():
+    js = ('const patch = "*** Begin Patch\\n*** Update File: docs/guide.md\\n'
+          '@@\\n-old\\n+new\\n*** Move to: docs/manual.md\\n*** End Patch"; '
+          'text(await tools.apply_patch(patch));')
+    assert cx.edited_files_from_exec(js) == ["docs/guide.md", "docs/manual.md"]
+
+
 # --------------------------------------------------------------------------- #
 # full rollout parse (synthetic, mirrors the real schema)
 # --------------------------------------------------------------------------- #
@@ -71,6 +78,16 @@ def test_summarize_rollout_core_fields(tmp_path):
     # codex has no analog for these
     assert s["task_events"] == [] and s["sent_files"] == [] and s["recap"] is None
     assert s["is_automation"] is False
+
+
+def test_summarize_rollout_exec_apply_patch(tmp_path):
+    f = _write_rollout(tmp_path, [{
+        "type": "response_item", "payload": {
+            "type": "custom_tool_call", "name": "exec",
+            "input": 'const patch = "*** Begin Patch\\n*** Add File: design/demo.html\\n+x\\n*** End Patch";'
+        }
+    }])
+    assert cx.summarize_rollout(f)["edited_files"] == ["design/demo.html"]
 
 
 def test_session_id_falls_back_to_filename(tmp_path):

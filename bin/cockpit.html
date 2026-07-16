@@ -2680,8 +2680,10 @@
   }
   const READER_CARDS={},READER_ITEMS={},READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',url:'↗'})[k]||'FILE'}
-  function readerResRow(r){const st=r.status?`<span class="rc-st b-open">${esc(r.status)}</span>`:'';
-    return `<button class="reschip reader-res k-${esc(r.kind||r.type)}" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)"><span class="rc-dot"></span><span class="rc-ty">${esc(readerKindLabel(r.kind))}</span><span class="rc-main"><span class="rc-l" title="${esc(r.title)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.subtitle||'')}">${esc(r.subtitle||'')}</span></span><span class="rc-r">${st}</span></button>`;}
+  function readerResRow(r){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
+    const sm=resStLabel(resStatus(r),ty),st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):(r.status?`<span class="rc-st b-open">${esc(r.status)}</span>`:'');
+    const term=remote&&isResTerminal(r)?' term':'';
+    return `<button class="reschip reader-res k-${esc(ty)}${term}" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)"><span class="rc-dot"></span><span class="rc-ty">${esc(remote?resLbl2(ty):readerKindLabel(r.kind))}</span><span class="rc-main"><span class="rc-l" title="${esc(r.title)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.subtitle||'')}">${esc(r.subtitle||'')}</span></span><span class="rc-r">${st}</span></button>`;}
   async function loadReaderResources(row,res,locs,quiet){
     const card=row.id;try{const q=await fetch(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card));if(!q.ok)return;const d=await q.json();
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);if(!modal||!active||active.id!==card)return;
@@ -2690,12 +2692,18 @@
       // other 4s refresh look like a first load and restore stale server state, so a tab
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
-      const remote=(d.resources||[]).filter(x=>x.type==='url'),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
+      const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
       const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div>`;
-      let rows='';if(remote.length)rows=`<div class="tr-h">${t('tr_active','待你处理')} <span class="tr-n">· ${remote.length}</span></div>`+remote.map(readerResRow).join('');
+      let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
+        rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
+        if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
+        if(doneRemote.length)rows+=`<div class="tr-sub">${t('tr_done','已完成')}</div>`+doneRemote.map(readerResRow).join('');}
       if(files.length)rows+=`<div class="tr-h tr-h2">本地资料 <span class="tr-n">· ${files.length}</span></div>`+files.map(readerResRow).join('');
       if(diffs.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length}</span></div>`+diffs.map(readerResRow).join('');
-      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;res.innerHTML=h;res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;
+      const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
+      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0;res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll');if(next)next.scrollTop=top;}
+      res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
     }catch(_){}}
   function currentReaderCard(){const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid);return row&&row.id||''}

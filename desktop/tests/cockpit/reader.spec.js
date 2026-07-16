@@ -21,7 +21,10 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       sessions: ['sid-child'], parent_session_id: 'sid-1', artifacts: [], last_activity_at: new Date().toISOString() };
     const resources = [{
       id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url',
-      title: '补齐资源工作面层级', subtitle: 'claude-stray · !28591661', status: 'approved', url: 'https://example.test/mr/28591661', mtime: 0,
+      resource_type: 'mr', ref_id: '28591661', title: '补齐资源工作面层级', subtitle: 'claude-stray · !28591661', status: 'approved', url: 'https://example.test/mr/28591661', mtime: 0,
+    }, {
+      id: 'rid-done', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'mr', ref_id: '28591662', title: '已沉淀排查手册', subtitle: 'mw-docs · !28591662', status: 'merged', url: 'https://example.test/mr/28591662', mtime: 0,
     }, {
       id: 'rid-md', card_id: 'card-1', type: 'file', kind: 'markdown',
       title: 'guide.md', subtitle: 'docs/guide.md', status: '会话相关', mtime: 1,
@@ -55,7 +58,12 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termidentity')).toContainText('webterminal · stray 长期主卡');
   await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
   await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('claude-stray · !28591661');
-  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('approved');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('已通过');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('MR');
+  await expect(page.locator('.termres')).toContainText('外部资源');
+  await expect(page.locator('.termres')).toContainText('待你处理');
+  await expect(page.locator('.termres')).toContainText('已完成');
+  await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
   await page.waitForTimeout(500); // let the one-shot V3 entrance animation settle
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres'),i=box('.termidentity');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railIdentityGap:Math.round(r.top-i.top),railBottomOver:Math.round(r.bottom-c.bottom)}; });
@@ -92,7 +100,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.readerdoc strong')).toHaveText('Codex');
   // Polling must preserve the local open-tab state instead of treating every
   // other snapshot as a first load and restoring stale server state.
-  await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres');await loadReaderResources(row,res,[],true);await loadReaderResources(row,res,[],true); });
+  const stableRail = await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres'),node=res.querySelector('.reader-res');window.__FIRST_READER_ROW=node;await loadReaderResources(row,res,[],true);await loadReaderResources(row,res,[],true);return res.querySelector('.reader-res')===node; });
+  expect(stableRail).toBe(true);
   await expect(page.locator('.readertab')).toHaveCount(1);
   await expect(page.locator('.readertab')).toContainText('guide.md');
   await page.locator('.reader-source').click();

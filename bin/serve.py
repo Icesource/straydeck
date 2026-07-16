@@ -3267,6 +3267,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         for ws in doc.get("workspaces", []) or []:
             for card in ws.get("initiatives", []) or []:
                 if card.get("id") == card_id:
+                    # Reader requests used to consume the raw dashboard file,
+                    # bypassing the same URL/identity/status overlays applied
+                    # by /api/data.  Enrich this one card through that canonical
+                    # chain so both surfaces show identical titles and states.
+                    wrapper = {"workspaces": [{"initiatives": [card]}]}
+                    _attach_resource_urls(wrapper)
+                    _attach_resource_identity(wrapper)
+                    _attach_resource_status(wrapper)
                     return card
         return None
     def _handle_reader_resources(self):

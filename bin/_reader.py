@@ -53,6 +53,26 @@ def _kind(path: Path) -> str:
     return "binary"
 
 
+def _is_material_path(path: Path) -> bool:
+    """Whether an edited path deserves its own local-material row.
+
+    Source and test changes remain available through the per-repository diff;
+    the rail is reserved for documents, reports and intentional prototypes.
+    """
+    ext = path.suffix.lower()
+    if ext in {".md", ".markdown"} | IMAGE_EXT | PDF_EXT:
+        return True
+    parts = {part.lower() for part in path.parts[:-1]}
+    stem = path.stem.lower()
+    material_dirs = {"docs", "doc", "design", "prototype", "prototypes", "demo", "demos", "mock", "mocks"}
+    material_name = any(word in stem for word in ("prototype", "mockup", "demo"))
+    if ext in HTML_EXT:
+        return bool(parts & material_dirs) or material_name or len(path.parts) == 1
+    if ext in {".txt", ".log", ".csv", ".tsv"}:
+        return bool(parts & material_dirs) or path.name.lower().startswith(("readme", "notes"))
+    return False
+
+
 def discover_git_repos(root: str) -> list[Path]:
     """Find the workspace repo and normal nested repos, excluding spare worktrees."""
     base = Path(root).expanduser().resolve()
@@ -196,16 +216,18 @@ class Registry:
             cwd = Path(meta.get("cwd") or base).expanduser()
             explicit = []
             for key in ("opened_files", "read_files", "mentioned_files"):
-                explicit.extend(meta.get(key) or [])
+                explicit.extend((raw, True) for raw in (meta.get(key) or []))
             # Extractors retain edits in chronological order; newest first is
             # the more useful fallback after explicitly opened/read paths.
-            explicit.extend(reversed(meta.get("edited_files") or []))
-            for raw in explicit:
+            explicit.extend((raw, False) for raw in reversed(meta.get("edited_files") or []))
+            for raw, intentional in explicit:
                 if curated_count >= MAX_CURATED_FILES:
                     break
                 if not isinstance(raw, str) or not raw.strip():
                     continue
                 p = Path(raw).expanduser()
+                if not intentional and not _is_material_path(p):
+                    continue
                 if add_file(p if p.is_absolute() else cwd / p, "session", "会话相关"):
                     curated_count += 1
 
@@ -240,6 +262,12 @@ class Registry:
                 "type": "url", "kind": "url", "title": art.get("title") or url,
                 "subtitle": _artifact_subtitle(art), "url": url, "source": "artifact",
                 "status": art.get("status") or "", "mtime": 0,
+                "resource_type": art.get("type") or "url",
+                "ref_id": art.get("ref_id") or "",
+                "status_source": art.get("status_source") or "",
+                "status_fetched_at": art.get("status_fetched_at") or "",
+                "status_error": art.get("status_error") or "",
+                "last_mentioned_at": art.get("last_mentioned_at") or "",
             }))
         # The client gets relative subtitles and opaque ids, never the absolute
         # workspace root.  Absolute paths stay server-side in ``_items``.

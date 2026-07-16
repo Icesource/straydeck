@@ -27,6 +27,7 @@ wraps it into a SessionSummary (avoids a circular import).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import _resources
@@ -54,6 +55,25 @@ def edited_files_from_patch(patch_text: str) -> list[str]:
                 if path and path not in out:
                     out.append(path)
                 break
+    return out
+
+
+def edited_files_from_exec(exec_input: str) -> list[str]:
+    """Extract apply_patch paths embedded in the current JS ``exec`` tool.
+
+    Codex now commonly calls ``tools.apply_patch(patch)`` from JavaScript.  The
+    custom-tool input therefore contains a quoted string whose newlines are
+    represented as ``\\n`` instead of a direct apply_patch body.
+    """
+    out: list[str] = []
+    marker = re.compile(
+        r"\*\*\* (?:Add|Update|Delete) File: (.*?)(?=\\n|\r?\n|['\"]|$)"
+        r"|\*\*\* Move to: (.*?)(?=\\n|\r?\n|['\"]|$)"
+    )
+    for match in marker.finditer(exec_input or ""):
+        path = (match.group(1) or match.group(2) or "").strip()
+        if path and path not in out:
+            out.append(path)
     return out
 
 
@@ -135,6 +155,10 @@ def summarize_rollout(path) -> dict:
                     tools.append(name)
                 if pt == "custom_tool_call" and name == "apply_patch":
                     for fp in edited_files_from_patch(p.get("input") or ""):
+                        if fp not in edited:
+                            edited.append(fp)
+                elif pt == "custom_tool_call" and name == "exec":
+                    for fp in edited_files_from_exec(p.get("input") or ""):
                         if fp not in edited:
                             edited.append(fp)
 
