@@ -3759,8 +3759,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {"ok": True})
 
     def _handle_terminal_tabs(self, body: dict):
-        sids = body.get("sids")
-        doc = _remember_terminal_tabs(sids, body.get("active") or "") if isinstance(sids, list) else _load_terminal_tabs()
+        action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()
+        if action in ("open", "activate") and sid:
+            doc = _remember_terminal_tabs([sid], sid)
+        elif action == "close" and sid:
+            doc = _forget_terminal_tab(sid)
+        else:
+            doc = _load_terminal_tabs()
         return self._reply(200, doc)
 
     def _handle_terminals_list(self, body: dict):

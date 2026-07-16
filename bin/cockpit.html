@@ -2348,13 +2348,16 @@
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     const m=getTermModal();
+    if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
+    const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    if(existing&&existing.dataset.pending){_revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','终端连接中，tab 已保留'));return;}
     // already have an iframe for this sid → reveal it instantly (same WS, scroll
     // preserved, zero re-resume). BUT that iframe may point at a ttyd that has since
     // died — then it sits at 「Reconnecting…」 forever. 主卡还能靠 tab 上的 × 把 iframe
     // 删掉再开来自救;子卡只活在左侧族面板里、没有 ×,于是永远回不来
     // (用户 2026-07-09:「子卡不能重连不回去」)。所以:先秒显,再问服务端;它说 reused 就
     // 原样留着(零代价),它说重开了(!reused)就把 iframe 换成新的 → 任何终端都能靠"再点一下"自愈。
-    if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){
+    if(existing){
       hideTermLoading(); _revealTerm(m); setActiveTerm(sid);
       // 预铸占位(new-…)不可 resume,碰它只会 spawn 出一个立刻 [exited] 的终端 —— 别碰。
       if(String(sid).indexOf('new-')===0) return;
@@ -2374,15 +2377,16 @@
       return;
     }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
-    _revealTerm(m); showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','首次打开需要启动 Agent + tmux，稍等几秒'));
+    _revealTerm(m);addPendingTerm(sid);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','tab 已打开，正在连接 Agent + tmux'));
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
+      m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
       toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
-    }catch(_){ hideTermLoading(); toast(t('tt_open_fail','打开终端失败')); }
+    }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading();toast(t('tt_open_fail','打开终端失败')); }
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
   // 复用整套终端 UI(reveal/loading/addTerm),只是入口走 /api/chat。
@@ -2485,43 +2489,43 @@
     if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
     menu.hidden=true; }
 
+  function bindTermFrame(f,url,reused){
+    delete f.dataset.pending;
+    f.setAttribute('allow','clipboard-read; clipboard-write');
+    f.addEventListener('load',()=>{ setTimeout(hideTermLoading,reused?200:1800);
+      try{ const d=f.contentDocument; if(d){
+        d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
+        d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
+      } }catch(_){}
+      _applyThemeToFrame(f,_themeByKey(curTermTheme()));
+    },{once:true});
+    f.src=url; setTimeout(hideTermLoading,8000);
+  }
+  function addPendingTerm(sid){
+    const stack=getTermModal().querySelector('.termstack');let f=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
+    if(f)return f;
+    f=document.createElement('iframe');f.className='termframe';f.dataset.sid=sid;f.dataset.pending='1';stack.appendChild(f);return f;
+  }
   function addTerm(sid,url,reused){
     const stack=getTermModal().querySelector('.termstack');
     // 幂等:同一个 sid 已有 iframe 就不再追加。多路径并发开同一终端(openTerminal 在 await 前查
     // 守卫、addTerm 在 await 后追加,期间 preWarmTerminals 也在恢复同组)会绕过各自的守卫 → 追加出
     // 第二个 iframe → setActiveTerm 两个都 display:block → 并排「分屏」。这里兜底。
-    if(stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`)) return;
-    const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid; f.src=url;
-    f.setAttribute('allow','clipboard-read; clipboard-write');
-    // ttyd's page loads fast. First-resume keeps painting a few more seconds →
-    // hold the spinner past load. Reconnect to an ALREADY-LIVE terminal (reused,
-    // e.g. after a page refresh) paints immediately → near-zero hold(沉浸感).
-    f.addEventListener('load',()=>{ setTimeout(hideTermLoading,reused?200:1800);
-      // 监听 xterm 输入区的 IME 组合(/term 同源可达 contentDocument):组合期间置位,
-      // 让 focusTerm/wsFocusTerm 全部让路,不打断中文全角/Shift 标点的组合(用户 2026-07-09)。
-      try{ const d=f.contentDocument; if(d){
-        d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
-        d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
-      } }catch(_){}
-      // 【无条件】对每个终端 apply 当前主题(含默认 Tokyo Night):我加主题【之前】起的旧
-      // ttyd 复用时没带 `-t theme=` 参数 → 会是灰/黑底;客户端这一手覆盖到 term 上,旧终端
-      // 也统一成主题色,不再灰底(用户 2026-07-13「旧闲置卡开终端样式有点问题」)。
-      _applyThemeToFrame(f,_themeByKey(curTermTheme()));
-    });
-    setTimeout(hideTermLoading,8000);
-    stack.appendChild(f);
+    const old=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
+    if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);return old;}
+    const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid;stack.appendChild(f);bindTermFrame(f,url,reused);
     _termsSave();
+    return f;
   }
   // 记住开着的终端 + 当前活动卡,存 localStorage(**同源跨窗共享**:大看板窗和悬浮工作面
   // 是同一 serve 源的两个 webview,共用 WKWebsiteDataStore → 一处开的终端组另一处召唤即同步)。
   // 刷新/换窗后 preWarmTerminals 后台预连(probe,只复活已在跑的),点「终端」/呼工作面秒开同一组。
-  let _termStateTimer=0;
+  let _savedTermTabs=[],_savedTermActive='';
   function _termsSave(){ try{ const m=document.getElementById('termModal'); if(!m)return;
-    const sids=[...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid).filter(s=>s&&s.indexOf('new-')!==0);
-    const state={sids:sids.slice(0,12),active:m.dataset.sid||''};
+    const state={sids:_savedTermTabs.slice(-12),active:_savedTermActive||m.dataset.sid||''};
     localStorage.setItem('strayOpenTerms',JSON.stringify(state));
-    clearTimeout(_termStateTimer);_termStateTimer=setTimeout(()=>{try{fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(state)});}catch(_){}},120);
   }catch(_){} }
+  function persistTermIntent(action,sid){if(!sid||sid.indexOf('new-')===0)return;try{fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,sid})});}catch(_){} }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   async function serverTerminals(){ try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!r.ok)return null; const j=await r.json().catch(()=>null); return j&&Array.isArray(j.terminals)?j.terminals:null; }catch(_){return null;} }
@@ -2530,13 +2534,13 @@
   async function restoreOpenTerminals(focusSid){
     if(_restoreTermsPromise)return _restoreTermsPromise;
     _restoreTermsPromise=(async()=>{
-      const live=(await serverTerminals())||[],state=await serverTerminalTabs(),by=new Map(live.map(t=>[t.sid,t]));
-      const desired=[...new Set([...(state.sids||[]),...(focusSid?[focusSid]:[])])].slice(-12);
-      const missing=desired.filter(s=>!by.has(s));
-      const opened=await Promise.all(missing.map(async sid=>{try{const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});const j=await r.json().catch(()=>({}));return r.ok&&j.url?{sid,url:j.url}:null;}catch(_){return null;}}));
-      for(const t of opened)if(t)by.set(t.sid,t);
-      const order=desired.length?desired:[...by.keys()];
-      return{list:order.map(s=>by.get(s)).filter(Boolean),active:focusSid||state.active||''};
+      const live=(await serverTerminals())||[],state=await serverTerminalTabs();
+      _savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||'';
+      if(focusSid&&!_savedTermTabs.includes(focusSid))_savedTermTabs.push(focusSid);
+      // Saved tabs are navigation intent, not a command to resume every Agent.
+      // Only already-live ttyds are attached here; focusSid is started lazily by surfaceOpen.
+      const allowed=new Set(_savedTermTabs);if(focusSid)allowed.add(focusSid);
+      return{list:live.filter(t=>allowed.has(t.sid)),active:focusSid||_savedTermActive||''};
     })();
     try{return await _restoreTermsPromise;}finally{_restoreTermsPromise=null;}
   }
@@ -2550,7 +2554,7 @@
     const live=new Set(list.map(t=>t&&t.sid).filter(s=>s&&!_closingTerms.has(s)));
     // serve 是唯一真源。只加不减会让大看板与隐藏工作面永久保留不同旧快照。
     let changed=false;
-    m.querySelectorAll('.termstack iframe').forEach(f=>{if(!live.has(f.dataset.sid)){f.remove();changed=true;}});
+    m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[];
     for(const t of list){const sid=t&&t.sid;if(sid&&!_closingTerms.has(sid)&&t.url&&!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`)){addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
     const frames=[...m.querySelectorAll('.termstack iframe')];
@@ -2560,15 +2564,15 @@
     if(!hadActive)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
     return opened;
   }
-  async function syncOpenTerminals(){const list=await serverTerminals();if(list===null)return[];
-    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);return list;}
+  async function syncOpenTerminals(){const live=await serverTerminals();if(live===null)return[];const state=await serverTerminalTabs();_savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;const allowed=new Set(_savedTermTabs),list=live.filter(t=>allowed.has(t.sid));
+    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
     // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
     // 关=/api/terminal-close 删)。9876 页面 / 桌面看板 / 工作面 三个视图都从这里恢复同一组
     // tab —— localStorage 跨不过浏览器↔app,服务端跨得过。active(停在上次哪张)仍走 localStorage。
     const restored=await restoreOpenTerminals(''),list=restored.list||[];
-    if(!list.length) return;
+    if(!list.length&&!_savedTermTabs.length) return;
     const m=getTermModal();
     if(m.style.display==='flex'&&m.style.visibility!=='hidden'){reconcileTermFrames(m,list);return;}
     // display:flex + visibility:hidden:iframe 拿到真实布局尺寸(xterm 不会 0 尺寸),
@@ -2579,6 +2583,7 @@
     reconcileTermFrames(m,list);
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(frames.length){ setActiveTerm(frames.some(f=>f.dataset.sid===active)?active:frames[0].dataset.sid); hideTermLoading(); }
+    else if(_savedTermTabs.length){ renderTermTabs(active||_savedTermTabs[0]);m.style.display='none';m.style.visibility='';m.style.pointerEvents=''; }
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
   }
   window.addEventListener('load',()=>setTimeout(preWarmTerminals,600));
@@ -2886,12 +2891,13 @@
     const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
     const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');
     const agent=((row&&row.agent)||'agent').toLowerCase();
-    const connected=!!m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending);
     bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span>`;
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){
     const m=getTermModal(); m.dataset.sid=sid;
+    if(sid&&sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
@@ -2905,7 +2911,7 @@
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     // Loading is global DOM but opening is per session. Once the requested
     // iframe exists, a stale async chat/card spinner must not cover it.
-    if(act) hideTermLoading();
+    if(act&&!act.dataset.pending) hideTermLoading();
     if(nt&&act) nt.href=act.src;
     if(act){
       if(document.body.classList.contains('surface-mode')){
@@ -2960,6 +2966,7 @@
     const activeRoot=familyRootSid(sid);
     const roots=[], seen=new Set();
     const pushRoot=rs=>{ if(rs&&!seen.has(rs)){ seen.add(rs); roots.push(rs); } };
+    for(const saved of _savedTermTabs) pushRoot(familyRootSid(saved));
     for(const f of frames) pushRoot(familyRootSid(f.dataset.sid));
     pushRoot(activeRoot);
     tabsEl.innerHTML=roots.map(rs=>{
@@ -2981,7 +2988,7 @@
   // close a whole 一级卡片 family: end every open terminal whose family root matches.
   function endTermFamily(e,rootSid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
-    const sids=[...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid)
+    const sids=[...new Set([..._savedTermTabs,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
       .filter(s=>familyRootSid(s)===rootSid);
     sids.forEach(s=>endTermOne(null,s));
   }
@@ -2991,6 +2998,7 @@
   async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
     if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);
+    _savedTermTabs=_savedTermTabs.filter(s=>s!==sid);if(_savedTermActive===sid)_savedTermActive=_savedTermTabs.at(-1)||'';
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
     const rest=[...m.querySelectorAll('.termstack iframe')];

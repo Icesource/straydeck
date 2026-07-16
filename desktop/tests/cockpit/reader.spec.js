@@ -72,7 +72,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   // active one is brought into the horizontally scrollable viewport.
   await page.evaluate(() => { showTermLoading('stale chat');setActiveTerm('sid-1'); });
   await expect(page.locator('.term-loading')).toBeHidden();
-  await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);setActiveTerm('sid-10'); });
+  await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);_savedTermTabs=Array.from({length:10},(_,i)=>`sid-${i+1}`);setActiveTerm('sid-10'); });
   await page.waitForTimeout(50);
   const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
   expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);

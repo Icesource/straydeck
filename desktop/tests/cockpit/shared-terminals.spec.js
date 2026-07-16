@@ -1,10 +1,9 @@
 // DD-044: the 9876 page, the desktop board, and the floating work surface are
-// three views of ONE terminal component. "Which webterminals are open" is owned
-// by the SERVER (the live ttyd set: /api/terminal adds, /api/terminal-close
-// removes), exposed via /api/terminals. Every view restores its tabs from that
-// list, so all three show the SAME set — localStorage can't cross the
-// browser↔app boundary, the server can. The "active" tab (which card you last
-// stopped on) stays best-effort in localStorage.
+// three views of ONE terminal component. User tab intent is persisted by the
+// server (/api/terminal-tabs); live ttyds (/api/terminals) are only connections.
+// Prewarming a ttyd must never create a tab, and a dead ttyd must never erase one.
+// Every view therefore restores the same durable tab set and lazily connects the
+// card the user actually selects.
 //
 // Loads the REAL bin/cockpit.html headless, stubs the APIs, and asserts the tab
 // set is restored from the server list and the active tab from localStorage.
@@ -14,18 +13,28 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid }) => {
     window.__SERVER_TERMS = serverTerms;
+    window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
+    window.__TERMINAL_CALLS = [];
     if (activeSeed) localStorage.setItem('strayOpenTerms', JSON.stringify({ sids: [], active: activeSeed }));
     const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = (url, opts) => {
       const u = String(url);
       if (u.includes('/api/data')) return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/live')) return okJson({ live: {} });
+      if (u.includes('/api/terminal-tabs')) {
+        const b = JSON.parse((opts && opts.body) || '{}');
+        if (b.action === 'open' || b.action === 'activate') { if (!window.__TAB_STATE.sids.includes(b.sid)) window.__TAB_STATE.sids.push(b.sid); window.__TAB_STATE.active = b.sid; }
+        if (b.action === 'close') window.__TAB_STATE.sids = window.__TAB_STATE.sids.filter(s => s !== b.sid);
+        return okJson(window.__TAB_STATE);
+      }
       if (u.includes('/api/terminals')) return okJson({ terminals: window.__SERVER_TERMS || [] }); // must precede /api/terminal
       if (u.includes('/api/terminal')) {
         const sid = JSON.parse(opts.body).sid;
+        window.__TERMINAL_CALLS.push(sid);
+        if (sid === deferredSid) return new Promise(resolve => { window.__RESOLVE_TERM = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ url: 'about:blank#' + sid, sid, reused: false }) }); });
         return okJson({ url: 'about:blank#' + sid, sid, reused: false });
       }
       return okJson({});
@@ -36,7 +45,7 @@ async function mount(page, { serverTerms = [], activeSeed = null } = {}) {
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed });
+  }, { serverTerms, activeSeed, tabState, deferredSid });
   await page.goto(COCKPIT);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -84,14 +93,15 @@ test('no live terminals on the server → nothing restored', async ({ page }) =>
   expect(n).toBe(0);
 });
 
-test('an existing view reconciles additions and removals from server truth', async ({ page }) => {
+test('prewarmed ttyds never become user tabs; dead views detach without losing saved intent', async ({ page }) => {
   await mount(page, { serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }] });
   await page.waitForFunction(() => document.querySelectorAll('#termModal iframe').length === 1);
   await page.evaluate(async () => {
     window.__SERVER_TERMS = [{ sid: 'card-B', url: 'about:blank#B' }];
     await window.syncOpenTerminals();
   });
-  expect(await page.$$eval('#termModal iframe', els => els.map(f => f.dataset.sid))).toEqual(['card-B']);
+  expect(await page.$$eval('#termModal iframe', els => els.map(f => f.dataset.sid))).toEqual([]);
+  expect(await page.$$eval('.ttab', els => els.map(t => t.textContent).join(' '))).toContain('card-A');
 });
 
 test('terminal SSE event reconciles a hidden/existing view without waiting for polling', async ({ page }) => {
@@ -115,4 +125,23 @@ test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)'
   });
   const n = await page.$$eval('#termModal .termstack iframe[data-sid="dupe"]', els => els.length);
   expect(n).toBe(1);
+});
+
+test('saved tabs render dormant, only clicked tab resumes, and loading lives inside it immediately', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'live-A', url: 'about:blank#A' }, { sid: 'prewarm-ghost', url: 'about:blank#ghost' }],
+    tabState: { sids: ['live-A', 'sleep-B', 'sleep-C'], active: 'live-A' },
+    deferredSid: 'sleep-B',
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.ttab').length === 3);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+  expect((await page.locator('.ttab').allTextContents()).join(' ')).not.toContain('prewarm-ghost');
+
+  await page.evaluate(() => { window.openTerminal(null, 'sleep-B'); });
+  await expect(page.locator('.ttab.on')).toContainText('sleep-B');
+  await expect(page.locator('.term-loading')).toBeVisible();
+  await expect(page.locator('iframe[data-sid="sleep-B"][data-pending]')).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('sleep-B');
+  await page.evaluate(() => window.__RESOLVE_TERM());
+  await page.waitForFunction(() => !document.querySelector('iframe[data-sid="sleep-B"]')?.dataset.pending);
 });

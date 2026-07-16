@@ -113,6 +113,23 @@ class TestTerminalTabIntent(unittest.TestCase):
             finally:
                 serve.TERMINAL_TABS_JSON = old
 
+    def test_api_accepts_actions_not_stale_full_snapshots(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = serve.TERMINAL_TABS_JSON
+            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
+            h = object.__new__(serve.Handler)
+            h._reply = lambda status, payload: (status, payload)
+            try:
+                h._handle_terminal_tabs({"action": "open", "sid": "kept"})
+                # A stale work surface may still hold this old array. It is a read,
+                # never a union/replace command, so closed tabs cannot resurrect.
+                h._handle_terminal_tabs({"sids": ["kept", "ghost"]})
+                self.assertEqual(serve._load_terminal_tabs()["sids"], ["kept"])
+                h._handle_terminal_tabs({"action": "close", "sid": "kept"})
+                self.assertEqual(serve._load_terminal_tabs()["sids"], [])
+            finally:
+                serve.TERMINAL_TABS_JSON = old
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
