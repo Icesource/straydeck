@@ -23,6 +23,7 @@ for a local desktop helper, do NOT expose to the network.
 from __future__ import annotations
 
 import copy
+import base64
 import hashlib
 import json
 import mimetypes
@@ -57,6 +58,8 @@ except Exception:
 # against a throwaway cache + fake projects dir + ephemeral port without ever
 # touching the production instance. Defaults preserve normal behavior exactly.
 CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
+UPLOAD_DIR = CACHE_DIR / "uploads"
+UPLOAD_MAX_BYTES = 8 * 1024 * 1024
 TREE_FILE = CACHE_DIR / "mindmap-tree.html"
 DASHBOARD_JSON = CACHE_DIR / "dashboard.json"
 LOCATIONS_JSON = CACHE_DIR / "session_locations.json"
@@ -75,6 +78,43 @@ SUMMARIES_DIR = CACHE_DIR / "summaries"  # Layer-1 per-session summaries
 MILESTONES_DIR = CACHE_DIR / "milestones"  # DD-037 per-session milestone contracts
 SYNC_STATUS_JSON = CACHE_DIR / "sync_status.json"  # first-sync health for the UI
 SYNC_LOG = CACHE_DIR / "sync.log"
+
+_UPLOAD_IMAGE_TYPES = {
+    "image/png": (".png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    "image/jpeg": (".jpg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    "image/webp": (".webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+    "image/gif": (".gif", lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
+}
+
+
+def _save_uploaded_image(body: dict, upload_dir: Path | None = None) -> dict:
+    mime = str(body.get("type") or "").lower().strip()
+    if mime not in _UPLOAD_IMAGE_TYPES:
+        raise ValueError("unsupported image type")
+    encoded = str(body.get("data") or "")
+    if encoded.startswith("data:"):
+        encoded = encoded.split(",", 1)[-1]
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except Exception as error:
+        raise ValueError("invalid base64 image") from error
+    if not data:
+        raise ValueError("empty image")
+    if len(data) > UPLOAD_MAX_BYTES:
+        raise ValueError("image too large")
+    extension, valid_magic = _UPLOAD_IMAGE_TYPES[mime]
+    if not valid_magic(data):
+        raise ValueError("image content does not match type")
+    directory = upload_dir or UPLOAD_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    target = directory / f"stray-upload-{int(time.time() * 1000)}-{digest}{extension}"
+    target.write_bytes(data)
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+    return {"path": str(target.resolve()), "name": target.name, "size": len(data), "type": mime}
 
 try:
     import _reader
@@ -3565,6 +3605,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/agent": "_handle_agent",
         "/api/happy-register": "_handle_happy_register",
         "/api/reader/state": "_handle_reader_state_save",
+        "/api/upload-image": "_handle_upload_image",
     }
 
     def do_POST(self):
@@ -3574,6 +3615,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/upload-image" and length > 12 * 1024 * 1024:
+                return self._reply(413, {"error": "image too large", "max_bytes": UPLOAD_MAX_BYTES})
             raw = self.rfile.read(length) if length else b""
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception:
@@ -3583,6 +3626,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if handler:
             return getattr(self, handler)(body)
         self._reply(404, {"error": "not found", "path": path})
+
+    def _handle_upload_image(self, body: dict):
+        try:
+            saved = _save_uploaded_image(body)
+        except ValueError as error:
+            return self._reply(400, {"error": str(error), "max_bytes": UPLOAD_MAX_BYTES})
+        except Exception as error:
+            return self._reply(500, {"error": "upload failed: " + str(error)})
+        return self._reply(200, {"ok": True, **saved})
 
     def _handle_reader_state_save(self, body: dict):
         if _READER is None:
