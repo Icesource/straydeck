@@ -160,3 +160,15 @@ test('desktop board terminal click routes to the one native worksurface, never a
   expect(await page.evaluate(() => window.__NATIVE_CALLS)).toEqual([{cmd:'open_work_surface',args:{sid:'native-card',view:'terminal',name:'',band:''}}]);
   await expect(page.locator('#termModal')).toHaveCount(0);
 });
+
+test('desktop native IPC rejection falls back to a working inline terminal', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    document.querySelector('#termModal')?.remove();
+    window.__TAURI__={core:{invoke:()=>Promise.reject(new Error('remote IPC denied'))}};
+    await window.openTerminal(null,'fallback-card');
+  });
+  await expect(page.locator('#termModal')).toBeVisible();
+  await expect(page.locator('iframe[data-sid="fallback-card"]')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toContain('fallback-card');
+});

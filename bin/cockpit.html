@@ -2351,7 +2351,7 @@
     // to the same native `worksurface` window. The inline modal remains only
     // for a normal browser, where no native window exists.
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode')){
-      const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});}catch(_){toast(t('tt_open_fail','打开终端失败'));}return;
+      const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});return;}catch(err){toast('原生工作面不可用，已回退网页终端：'+((err&&err.message)||err||'IPC rejected'),5000);}
     }
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
