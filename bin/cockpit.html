@@ -506,6 +506,7 @@
   body.surface-mode .tside-add{margin:6px 0 0;height:31px;box-shadow:none}
   body.surface-mode .reader-rail-head .rail-title{font-size:14px;font-weight:650;color:var(--ink);margin-top:6px}
   body.surface-mode .reader-rail-head .rail-sub{font:10.5px var(--mono);color:var(--ink-faint);margin-top:2px}
+  body.surface-mode .reader-rail-loading{padding:24px 14px;color:var(--ink-faint);font:10.5px/1.6 var(--mono)}
   body.surface-mode .termres{padding:0;width:250px;gap:0;overflow:hidden}
   body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
   /* Low-contrast workbench scrollbars: invisible at rest, a slim thumb appears
@@ -2672,6 +2673,18 @@
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
+    // V3 has one click contract from its very first frame: every resource opens
+    // in the workbench reader.  Rendering the legacy target=_blank links while
+    // /api/reader/resources was still loading made fast clicks escape to the
+    // system browser, then silently changed behaviour a few seconds later.
+    if(document.body.classList.contains('surface-mode')&&row&&row.id){
+      res.hidden=false;
+      if(res.dataset.readerCard!==row.id){
+        res.dataset.readerCard=row.id;delete res.dataset.readerSig;
+        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+      }
+      loadReaderResources(row,res,la);return;
+    }
     if(!ea.length&&!la.length){res.hidden=true;res.innerHTML='';if(row&&row.id)loadReaderResources(row,res,la);return;}
     res.hidden=false;
     const rid=esc((row&&row.id)||'');
@@ -2703,6 +2716,7 @@
       rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;
       const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
       if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0;res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll');if(next)next.scrollTop=top;}
+      res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
     }catch(_){}}
