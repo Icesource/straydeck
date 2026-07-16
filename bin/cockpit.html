@@ -549,6 +549,10 @@
   body.surface-mode .reader-count{align-self:center;margin-left:auto;color:var(--doc,#d3a66f);font:10.5px var(--sans);white-space:nowrap}
   body.surface-mode .termtheme,body.surface-mode .termhead>.btn,body.surface-mode .termhead>.ttnew{align-self:center;margin-bottom:0}
   body.surface-mode .termidentity{height:34px;box-sizing:border-box}
+  /* Browser/LAN workbench uses the exact same V3 component, but unlike the
+     transparent Tauri host it needs its own dark stage behind the three panes. */
+  html.web-surface-host,body.web-surface-mode{background:#0d0e12!important}
+  body.web-surface-mode .termmask{background:radial-gradient(circle at 50% 18%,#181920 0,#0d0e12 62%,#090a0d 100%)}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
@@ -2362,6 +2366,12 @@
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode')){
       const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});return;}catch(err){toast('原生工作面不可用，已回退网页终端：'+((err&&err.message)||err||'IPC rejected'),5000);}
     }
+    // HTTP/LAN cockpit: use the SAME V3-light route as the native work surface.
+    // A query change forces a clean page load (hash-only navigation would keep
+    // the legacy board DOM); preserve `?k=` so remote Windows clients stay auth'd.
+    if(!window.__TAURI__&&!document.body.classList.contains('surface-mode')&&/^https?:$/.test(location.protocol)){
+      const u=new URL(location.href);u.searchParams.set('workbench','1');u.hash='surface='+encodeURIComponent(sid);location.assign(u.toString());return;
+    }
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
@@ -3361,6 +3371,7 @@
   if(location.hash.indexOf('surface=')>=0){
     document.body.classList.add('surface-mode');
     document.documentElement.classList.add('surface-host'); // 让 html 那层底也透明(否则大黑底)
+    if(!window.__TAURI__){document.body.classList.add('web-surface-mode');document.documentElement.classList.add('web-surface-host');}
     // 首屏召唤态:cockpit 加载 + 终端 resume 有 2~3s,先放个毛玻璃「召唤中」占位,别让用户
     // 看到一片空透明以为坏了。终端浮层(.termmask)一出现就撤掉(之后是 cockpit 自己的终端 spinner)。
     (function(){ var l=document.createElement('div'); l.id='ws-summoning';
@@ -3419,6 +3430,10 @@
         document.body.classList.add('ws-peeked');
       }
       try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
+    }else{
+      // Browser workbench closes back to the board in the same tab. Keep every
+      // existing query parameter (especially LAN `k`) except the route marker.
+      window.hideTerm=function(){const u=new URL(location.href);u.searchParams.delete('workbench');u.hash='';location.assign(u.toString());};
     }
   }
   // Workbench scrollbars stay quiet at rest; a short-lived class also reveals
