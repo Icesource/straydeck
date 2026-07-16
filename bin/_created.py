@@ -132,7 +132,13 @@ def bind_pending_by_cwd(path, agent, sid, cwd, _now=None):
                 continue
             if (ent.get("agent") or "claude") != agent:
                 continue
-            candidates = [ent.get("worktree_path"), ent.get("cwd")]
+            # A sub-card is born from the parent's repo cwd but its real Codex
+            # session starts inside the new worktree.  Matching BOTH lets a
+            # parent hook that races the child launch steal the placeholder and
+            # bind the parent's sid to its own child.  Once a worktree exists it
+            # is the only authoritative cwd; plain created cards still use cwd.
+            candidates = ([ent.get("worktree_path")] if ent.get("worktree_path")
+                          else [ent.get("cwd")])
             matches = any(os.path.realpath(p) == real for p in candidates if p and real)
             if matches:
                 if best is None or (ent.get("created_at") or 0) > (d[best].get("created_at") or 0):

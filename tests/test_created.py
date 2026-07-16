@@ -214,6 +214,27 @@ def test_bind_pending_by_cwd_idempotent_and_wild(tmp_path):
     assert _created.bind_pending_by_cwd(p, "codex", "sid-3", "/other") is None
 
 
+def test_bind_pending_worktree_rejects_parent_cwd_race(tmp_path):
+    import _created
+    p = str(tmp_path / "created.json")
+    _created.register(
+        p, "new-child", name="child", cwd="/tmp/main",
+        worktree_path="/tmp/main/.claude/worktrees/child",
+        parent="parent-sid",
+    )
+    _created.annotate(p, "new-child", agent="codex")
+
+    # Parent UserPromptSubmit/Stop may fire after register but before the child
+    # SessionStart.  It must not capture the child's placeholder.
+    assert _created.bind_pending_by_cwd(
+        p, "codex", "parent-sid", "/tmp/main"
+    ) is None
+    assert _created.bind_pending_by_cwd(
+        p, "codex", "child-sid", "/tmp/main/.claude/worktrees/child"
+    ) == "new-child"
+    assert _created.load(p)["new-child"]["sid"] == "child-sid"
+
+
 def test_bind_pending_by_worktree_cwd(tmp_path):
     import _created
     p = str(tmp_path / "created.json")
