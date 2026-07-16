@@ -4,9 +4,8 @@
 <meta charset="utf-8">
 <title>stray scrim</title>
 <style>
-  /* 工作面召唤时铺在它正下方的全屏暗蒙版:压暗背景(深色工作面不再和亮 IDE 冲突)+ 把注意力
-     聚到工作面。扁平纯色、无内容 → 不踩透明 webview 的视网膜渲染坑。点它(= 点工作面之外 /
-     穿透工作面透明缝隙的点击)→ 收起工作面(壳的轮询随之把蒙版一起隐)。 */
+  /* 保留纯色暗幕来压低工作面之外的视觉噪音，同时接住窗外点击。
+     这里不使用任何 backdrop-filter / NSVisualEffectView，避免重新变成毛玻璃。 */
   html,body{margin:0;height:100%;overflow:hidden;background:rgba(6,6,9,.42);
     -webkit-user-select:none;user-select:none;cursor:default}
 </style>

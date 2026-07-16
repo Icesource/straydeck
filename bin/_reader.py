@@ -1,0 +1,306 @@
+"""Card-scoped resource reader: local files, nested git changes, remote URLs.
+
+All file reads are issued from a server-side registry populated by ``collect``.
+The browser never supplies a filesystem path, which keeps the local reader from
+becoming an arbitrary-file endpoint.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+TEXT_EXT = {
+    ".md", ".markdown", ".txt", ".log", ".json", ".jsonl", ".yaml", ".yml",
+    ".xml", ".toml", ".ini", ".cfg", ".conf", ".properties", ".csv", ".tsv",
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".scss", ".less", ".java",
+    ".kt", ".kts", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".sh",
+    ".zsh", ".bash", ".sql", ".proto", ".gradle", ".m", ".mm",
+}
+HTML_EXT = {".html", ".htm"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"}
+PDF_EXT = {".pdf"}
+VIEWABLE_EXT = TEXT_EXT | HTML_EXT | IMAGE_EXT | PDF_EXT
+MAX_TEXT = 2 * 1024 * 1024
+MAX_DIFF = 3 * 1024 * 1024
+_PRUNE = {"node_modules", "target", "build", "dist", ".idea", ".gradle", ".cache"}
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _kind(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in HTML_EXT:
+        return "html"
+    if ext in IMAGE_EXT:
+        return "image"
+    if ext in PDF_EXT:
+        return "pdf"
+    if ext in TEXT_EXT or path.name in {"Dockerfile", "Makefile", "Jenkinsfile", "LICENSE"}:
+        return "markdown" if ext in {".md", ".markdown"} else "text"
+    return "binary"
+
+
+def discover_git_repos(root: str) -> list[Path]:
+    """Find the workspace repo and normal nested repos, excluding spare worktrees."""
+    base = Path(root).expanduser().resolve()
+    if not base.is_dir():
+        return []
+    out: list[Path] = []
+    for cur, dirs, files in os.walk(base):
+        p = Path(cur)
+        rel = p.relative_to(base)
+        parts = rel.parts
+        if (len(parts) >= 2 and parts[:2] == (".claude", "worktrees")) or (
+                parts and parts[0] == "git-worktree"):
+            dirs[:] = []
+            continue
+        if ".git" in dirs or ".git" in files:
+            out.append(p)
+            dirs[:] = [d for d in dirs if d != ".git"]
+        dirs[:] = [d for d in dirs if d not in _PRUNE and d != ".git"]
+    return sorted(set(out), key=lambda p: (len(p.parts), str(p)))
+
+
+def _git(repo: Path, *args: str, timeout: int = 5) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                           text=True, timeout=timeout)
+        return r.stdout if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def dirty_files(repo: Path) -> list[dict]:
+    out = []
+    for line in _git(repo, "status", "--porcelain=v1", "--untracked-files=all").splitlines():
+        if len(line) < 4:
+            continue
+        status, rel = line[:2], line[3:]
+        if " -> " in rel:
+            rel = rel.split(" -> ", 1)[1]
+        p = (repo / rel).resolve()
+        out.append({"status": status, "path": p, "relative": rel})
+    return out
+
+
+class Registry:
+    def __init__(self, cache_dir: str | Path):
+        self.cache_dir = Path(cache_dir)
+        self.state_file = self.cache_dir / "reader_state.json"
+        self._items: dict[str, dict] = {}
+        self._lock = threading.Lock()
+        # Resource polling is frequent so the reader feels live.  Walking a
+        # product workspace and asking every nested repository for status on
+        # every request is needlessly expensive, though.  Keep discovery for a
+        # minute and a complete snapshot for a few seconds; the UI still
+        # refreshes automatically while large workspaces stay cheap to watch.
+        self._repo_cache: dict[str, tuple[float, list[Path]]] = {}
+        self._collect_cache: dict[str, tuple[float, str, dict]] = {}
+
+    def _repos(self, root: Path) -> list[Path]:
+        key = str(root)
+        now = time.monotonic()
+        with self._lock:
+            cached = self._repo_cache.get(key)
+        if cached and now - cached[0] < 60:
+            return cached[1]
+        repos = discover_git_repos(key)
+        with self._lock:
+            self._repo_cache[key] = (now, repos)
+        return repos
+
+    @staticmethod
+    def _rid(card_id: str, identity: str) -> str:
+        return hashlib.sha256(f"{card_id}\0{identity}".encode()).hexdigest()[:24]
+
+    def _put(self, card_id: str, identity: str, spec: dict) -> dict:
+        rid = self._rid(card_id, identity)
+        stored = {**spec, "id": rid, "card_id": card_id, "identity": identity}
+        with self._lock:
+            self._items[rid] = stored
+        return {k: v for k, v in stored.items() if k not in {"path", "repo", "root"}}
+
+    def collect(self, card: dict, root: str, session_meta: list[dict] | None = None) -> dict:
+        card_id = card.get("id") or ""
+        base = Path(root).expanduser().resolve()
+        cache_key = f"{card_id}\0{base}"
+        now = time.monotonic()
+        with self._lock:
+            cached = self._collect_cache.get(cache_key)
+        if cached and now - cached[0] < 4:
+            return cached[2]
+        items: list[dict] = []
+        seen: set[str] = set()
+
+        def add_file(path: Path, source: str, status: str = ""):
+            try:
+                p = path.expanduser().resolve()
+            except OSError:
+                return
+            if not _under(p, base) or not p.is_file():
+                return
+            identity = "file:" + str(p)
+            if identity in seen:
+                return
+            seen.add(identity)
+            st = p.stat()
+            items.append(self._put(card_id, identity, {
+                "type": "file", "kind": _kind(p), "title": p.name,
+                "subtitle": str(p.relative_to(base)), "path": str(p),
+                "source": source, "status": status, "mtime": st.st_mtime,
+                "root": str(base),
+                "size": st.st_size,
+            }))
+
+        for meta in session_meta or []:
+            cwd = Path(meta.get("cwd") or base).expanduser()
+            for raw in meta.get("edited_files") or []:
+                p = Path(raw).expanduser()
+                add_file(p if p.is_absolute() else cwd / p, "session")
+
+        repos = self._repos(base)
+        for repo in repos:
+            changed = dirty_files(repo)
+            if not changed:
+                continue
+            relrepo = "." if repo == base else str(repo.relative_to(base))
+            diff_id = "diff:" + str(repo)
+            items.append(self._put(card_id, diff_id, {
+                "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
+                "subtitle": f"{relrepo} · {len(changed)} files", "repo": str(repo),
+                "source": "git", "status": "modified",
+                # Include status/path plus nanosecond mtimes so deletions,
+                # renames and repeated edits all invalidate the open diff.
+                "mtime": hashlib.sha1(json.dumps([
+                    (e["status"], e["relative"],
+                     e["path"].stat().st_mtime_ns if e["path"].exists() else 0)
+                    for e in changed
+                ], ensure_ascii=False).encode()).hexdigest()[:16],
+            }))
+            for ent in changed:
+                if ent["path"].suffix.lower() in VIEWABLE_EXT or ent["path"].name in {
+                        "Dockerfile", "Makefile", "Jenkinsfile", "LICENSE"}:
+                    add_file(ent["path"], "git", ent["status"].strip() or "modified")
+
+        for art in card.get("artifacts") or []:
+            url = art.get("url") or ""
+            if not url.startswith(("http://", "https://")):
+                continue
+            identity = art.get("identity") or "url:" + url
+            if identity in seen:
+                continue
+            seen.add(identity)
+            items.append(self._put(card_id, identity, {
+                "type": "url", "kind": "url", "title": art.get("title") or url,
+                "subtitle": url, "url": url, "source": "artifact",
+                "status": art.get("status") or "", "mtime": 0,
+            }))
+        # The client gets relative subtitles and opaque ids, never the absolute
+        # workspace root.  Absolute paths stay server-side in ``_items``.
+        result = {"card_id": card_id, "resources": items}
+        with self._lock:
+            self._collect_cache[cache_key] = (now, str(base), result)
+        return result
+
+    def get(self, rid: str, card_id: str = "") -> dict | None:
+        with self._lock:
+            item = self._items.get(rid)
+        if not item or (card_id and item.get("card_id") != card_id):
+            return None
+        return item
+
+    def content(self, rid: str, card_id: str = "") -> dict | None:
+        item = self.get(rid, card_id)
+        if not item:
+            return None
+        if item["type"] == "diff":
+            repo = Path(item["repo"])
+            unstaged = _git(repo, "diff", "--no-ext-diff", "--")
+            staged = _git(repo, "diff", "--cached", "--no-ext-diff", "--")
+            untracked = [e for e in dirty_files(repo) if e["status"] == "??"]
+            chunks = [x for x in (staged, unstaged) if x]
+            for ent in untracked:
+                p = ent["path"]
+                try:
+                    if p.stat().st_size <= MAX_TEXT and _kind(p) in {"text", "markdown", "html"}:
+                        txt = p.read_text(errors="replace")
+                        chunks.append(f"diff --git a/{ent['relative']} b/{ent['relative']}\n"
+                                      f"new file mode 100644\n--- /dev/null\n+++ b/{ent['relative']}\n" +
+                                      "".join(f"+{line}" for line in txt.splitlines(True)))
+                except OSError:
+                    pass
+            text = "\n".join(chunks)
+            return {"id": rid, "kind": "diff", "text": text[:MAX_DIFF],
+                    "truncated": len(text) > MAX_DIFF, "mtime": item.get("mtime", 0)}
+        if item["type"] != "file":
+            return item
+        p = Path(item["path"])
+        if not p.is_file():
+            return {"id": rid, "kind": item["kind"], "deleted": True}
+        st = p.stat()
+        out = {"id": rid, "kind": item["kind"], "title": p.name,
+               "mtime": st.st_mtime, "size": st.st_size}
+        if item["kind"] in {"text", "markdown", "html"}:
+            data = p.read_bytes()[:MAX_TEXT + 1]
+            out["text"] = data[:MAX_TEXT].decode("utf-8", errors="replace")
+            out["truncated"] = len(data) > MAX_TEXT
+        return out
+
+    def load_state(self, card_id: str) -> dict:
+        try:
+            doc = json.loads(self.state_file.read_text())
+            return doc.get(card_id) or {}
+        except Exception:
+            return {}
+
+    def save_state(self, card_id: str, state: dict) -> dict:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            try:
+                doc = json.loads(self.state_file.read_text())
+            except Exception:
+                doc = {}
+            clean = {k: state.get(k) for k in ("open", "active", "mode", "ratio") if k in state}
+            clean["updated_at"] = time.time()
+            doc[card_id] = clean
+            tmp = self.state_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+            os.replace(tmp, self.state_file)
+        return clean
+
+    def file_response(self, rid: str, card_id: str = "") -> tuple[Path, str] | None:
+        item = self.get(rid, card_id)
+        if not item or item.get("type") != "file":
+            return None
+        p = Path(item["path"])
+        if not p.is_file():
+            return None
+        return p, mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+
+    def preview_file(self, rid: str, relative: str) -> tuple[Path, str] | None:
+        item = self.get(rid)
+        if not item or item.get("type") != "file":
+            return None
+        source = Path(item["path"])
+        root = Path(item["root"])
+        rel = relative.lstrip("/")
+        candidate = source if not rel or rel == source.name else source.parent / rel
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            return None
+        if not _under(candidate, root) or not candidate.is_file():
+            return None
+        return candidate, mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"

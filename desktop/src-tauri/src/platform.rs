@@ -204,8 +204,8 @@ pub fn make_float(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
 
-/// 蒙版窗 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
-/// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。扁平纯色,盖住 IDE 压暗背景。
+/// 纯色暗幕 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
+/// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。仅压暗，不使用毛玻璃效果。
 #[cfg(target_os = "macos")]
 pub fn make_scrim(win: &tauri::WebviewWindow) {
     use objc::runtime::{Class, Object, NO};

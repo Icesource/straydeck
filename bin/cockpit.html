@@ -434,15 +434,17 @@
      iframe 顶进一个每 220ms 抖动的合成层 → 视网膜屏下缩放重影(「分两屏」)+ 丢滚轮事件。
      终端本就纯黑不透明、毛玻璃根本透不过去,去掉这层纯属消除副作用,视觉几乎无变化。
      两翼面板(.termside/.termres)仍保留毛玻璃(它们半透、不含 iframe,不受影响)。 */
+  body.surface-mode .termmask{--ws-cluster-w:min(1860px,100vw)}
   body.surface-mode .termbox{
-    background:#17171d;
-    border:1px solid rgba(255,255,255,.085);border-radius:17px;
-    box-shadow:0 2px 6px rgba(0,0,0,.34),0 30px 78px rgba(0,0,0,.54),inset 0 1px 0 rgba(255,255,255,.10)}
+    position:fixed;left:calc(50% - var(--ws-cluster-w)/2 + 234px);top:6.5vh;
+    background:#17171d;flex:none;width:calc(var(--ws-cluster-w) - 492px);height:87vh;max-height:none;
+    border:1px solid var(--hair);border-radius:18px;
+    box-shadow:0 30px 88px #000a,inset 0 .5px 0 #ffffff12}
   body.surface-mode .termside,body.surface-mode .termres{
-    background:rgba(24,24,30,.78);
-    backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);-webkit-backdrop-filter:blur(calc(26px + var(--ws-nudge,0px))) saturate(1.6);
-    border:1px solid rgba(255,255,255,.08);border-radius:14px;
-    box-shadow:0 2px 5px rgba(0,0,0,.30),0 18px 48px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.09);padding:12px 11px}
+    background:rgba(20,20,25,.62);
+    backdrop-filter:blur(30px) saturate(1.35);-webkit-backdrop-filter:blur(30px) saturate(1.35);
+    border:1px solid var(--hair);border-radius:15px;
+    box-shadow:0 22px 64px #0008,inset 0 .5px 0 #ffffff10;padding:12px 11px}
   /* 终端头部/分隔精修:顶部一抹高光渐变让头部"亮起来",所有分隔线改更柔的白色细线(不再是
      发灰的 hair),和精修毛玻璃成一套。按钮:更细描边 + run 色 hover。 */
   body.surface-mode .termhead{border-bottom:1px solid rgba(255,255,255,.06);
@@ -455,8 +457,8 @@
   /* 终端头部那颗主状态点:外圈柔光更通透一点。 */
   body.surface-mode .termhead .tdot{box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 18%,transparent),0 0 9px 1px color-mix(in srgb,var(--run) 45%,transparent)}
   /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
-  body.surface-mode .termside{right:calc(50% + 566px)}
-  body.surface-mode .termres{left:calc(50% + 566px)}
+  body.surface-mode .termside{left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;max-height:76vh;padding:0;gap:0;overflow:hidden}
+  body.surface-mode .termres{left:calc(50% + var(--ws-cluster-w)/2 - 250px);max-height:76vh}
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
   /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
      的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
@@ -475,6 +477,51 @@
     transition:background .14s,transform .15s cubic-bezier(.34,1.4,.64,1)}
   body.surface-mode .reschip:hover{background:rgba(255,255,255,.08);transform:translateX(2px)}
   body.surface-mode .reschip .rc-l{color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.5)}
+  body.surface-mode .termres .reschip .rc-l{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;word-break:normal}
+  /* New semantic wrappers collapse away in the board's legacy terminal modal;
+     V3-light turns them into real panels only in surface mode. */
+  .tside-context,.tside-children,.reader-rail-scroll{display:contents}
+  .reader-rail-head,.reader-rail-foot{display:none}
+  /* V3-light: prototype's actual information hierarchy, not the old floating-chip
+     skin.  Side cards stay light/floating, but each has a real context header and
+     scrollable content area. */
+  body.surface-mode .tside-context,body.surface-mode .reader-rail-head{display:block;padding:15px 14px 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.30)}
+  body.surface-mode .ws-kicker{font:9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-faint)}
+  body.surface-mode .tside-context .tside-h{margin:6px 0 0;padding:0;min-height:auto;box-shadow:none}
+  body.surface-mode .tside-context .tside-h-n{font-size:14px;line-height:1.35;font-weight:650}
+  body.surface-mode .tside-context .tside-h-sub{font-size:10.5px;font-family:var(--mono);margin-top:2px}
+  body.surface-mode .ws-side-status{display:flex;align-items:center;gap:7px;margin-top:9px;color:var(--run);font-size:10.5px;line-height:1.35}
+  body.surface-mode .ws-side-status::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--run);box-shadow:0 0 7px color-mix(in srgb,var(--run) 55%,transparent)}
+  body.surface-mode .tside-children{display:block;padding:11px 8px 8px;overflow:auto;min-height:0}
+  body.surface-mode .tside-sub-h{display:flex;align-items:center;gap:8px;margin:2px 6px 7px;text-shadow:none}
+  body.surface-mode .tside-sub-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
+  body.surface-mode .tside-item{min-height:38px;padding:8px;margin:0 0 2px;box-shadow:none}
+  body.surface-mode .tside-item.sub{margin-left:0;width:100%}
+  body.surface-mode .tside-item.sub::before{display:none}
+  body.surface-mode .tside-empty{padding:8px 6px 10px}
+  body.surface-mode .tside-add{margin:6px 0 0;height:31px;box-shadow:none}
+  body.surface-mode .reader-rail-head .rail-title{font-size:14px;font-weight:650;color:var(--ink);margin-top:6px}
+  body.surface-mode .reader-rail-head .rail-sub{font:10.5px var(--mono);color:var(--ink-faint);margin-top:2px}
+  body.surface-mode .termres{padding:0;width:250px;gap:0;overflow:hidden}
+  body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
+  body.surface-mode .reader-rail-scroll .tr-h{display:flex;gap:8px;align-items:center;margin:2px 6px 7px}
+  body.surface-mode .reader-rail-scroll .tr-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
+  body.surface-mode .reader-rail-scroll .tr-h .tr-n{order:2}
+  body.surface-mode .reader-rail-scroll .reschip{grid-template-columns:27px minmax(0,1fr) auto;column-gap:6px;min-height:44px;padding:8px;margin-bottom:2px;border-radius:7px}
+  body.surface-mode .reader-rail-scroll .reschip .rc-dot{display:none}
+  body.surface-mode .reader-rail-scroll .reschip .rc-ty{font-size:8.5px;margin-top:2px}
+  body.surface-mode .reader-rail-scroll .reschip .rc-main{min-width:0;display:block}
+  body.surface-mode .reader-rail-scroll .reschip .rc-l{font-size:11px;line-height:1.35;text-shadow:none}
+  body.surface-mode .reader-rail-scroll .reschip .rc-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;color:var(--ink-faint);margin-top:2px}
+  body.surface-mode .reader-rail-scroll .reschip .rc-r{align-self:start;margin-top:2px}
+  body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink-faint);font-size:10px;line-height:1.5;background:rgba(20,20,25,.28)}
+  body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
+  body.surface-mode .termtabs{align-items:flex-end;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20}
+  body.surface-mode .ttab.on{height:40px;background:#1d1d24}
+  body.surface-mode .termhead>.tsp{min-width:6px}
+  body.surface-mode .reader-count{align-self:center;margin-left:auto;color:var(--doc,#d3a66f);font:10.5px var(--sans);white-space:nowrap}
+  body.surface-mode .termtheme,body.surface-mode .termhead>.btn,body.surface-mode .termhead>.ttnew{align-self:center;margin-bottom:0}
   /* 半隐(缩到右下角的小窗)时:藏掉浮动两侧面板,只留中央终端盒,glance 更干净。 */
   body.surface-mode.ws-peeked .termside,body.surface-mode.ws-peeked .termres{display:none}
   body.surface-mode.ws-peeked .termmask{background:transparent}
@@ -622,7 +669,17 @@
   .empty-state .es-btn.primary{border:1px solid color-mix(in srgb,var(--run) 55%,transparent);background:var(--run-bg);color:var(--run)}
   .empty-state .es-btn.primary:hover{border-color:var(--run);background:color-mix(in srgb,var(--run) 14%,transparent)}
   .termbody{flex:1;min-height:0;display:flex;flex-direction:column}  /* 终端在上、产出图片栏(.termshots)在下;漏了 column 会把图片栏挤到右侧竖排 */
+  .termwork{flex:1;min-height:0;display:flex;position:relative}
   .termstack{flex:1;min-height:0;display:flex;position:relative}
+  .readerpane{position:relative;z-index:3;flex:0 0 52%;min-width:0;display:flex;flex-direction:column;background:#efede7;color:#25262a;border-left:1px solid #35353e}
+  .readerpane[hidden]{display:none}.readerhead{height:42px;flex:none;display:flex;align-items:flex-end;background:#dedbd4;border-bottom:1px solid #c9c5bc;padding:0 8px}
+  .readertabs{display:flex;gap:3px;min-width:0;overflow:auto;flex:1;scrollbar-width:none}.readertab{height:33px;min-width:110px;max-width:190px;border:1px solid #c9c5bc;border-bottom:0;border-radius:7px 7px 0 0;background:#e5e2db;color:#6e6b65;display:flex;align-items:center;gap:6px;padding:0 8px;cursor:pointer;font:10.5px var(--sans)}
+  .readertab.on{height:36px;background:#f3f1ec;color:#222}.readertab .rrn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.readertab .rrx{color:#97938c;font-size:14px}.readeractions{display:flex;gap:2px;padding:0 0 6px 5px}.readeractions button{border:0;background:transparent;color:#77736c;border-radius:5px;padding:4px 7px;cursor:pointer;font-size:10.5px}.readeractions button:hover{background:#cfcbc2;color:#222}
+  .readerbody{flex:1;min-height:0;position:relative;overflow:auto;background:#f3f1ec}.readerbody iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:white}.readertext{margin:0;padding:24px 28px;white-space:pre-wrap;word-break:break-word;font:11.5px/1.65 var(--mono);color:#29292e}.readerempty{padding:42px 28px;color:#77736c;text-align:center;font-size:12px}.termbody.reader-focus .termstack{display:none}.termbody.reader-focus .readerpane{flex-basis:100%;border-left:0}
+  .readercode{min-height:100%;margin:0;padding:14px 0 36px;background:#202126;color:#dedcd7;font:11.5px/1.65 var(--mono);counter-reset:code-line;tab-size:2;white-space:pre}.readercode code{display:block}.code-line{display:block;min-height:1.65em;padding:0 20px 0 0}.code-line::before{counter-increment:code-line;content:counter(code-line);display:inline-block;width:48px;margin-right:16px;padding-right:11px;border-right:1px solid #34353b;color:#686a72;text-align:right;user-select:none}.code-line:hover{background:#292a30}.readerdiff .code-line.add{background:#183626;color:#c9ead5}.readerdiff .code-line.del{background:#442426;color:#f1c7c8}.readerdiff .code-line.hunk{background:#252d45;color:#aebee9}
+  .readercode .tok-kw{color:#c792ea}.readercode .tok-str{color:#c3e88d}.readercode .tok-comment{color:#707581;font-style:italic}.readercode .tok-num{color:#f78c6c}
+  .readerframe[hidden]{display:none}.readerdoc{box-sizing:border-box;max-width:860px;margin:0 auto;padding:32px 42px 80px;font:14px/1.72 var(--sans);color:#2a2926}.readerdoc h1,.readerdoc h2,.readerdoc h3{line-height:1.3;color:#191917;margin:1.5em 0 .55em}.readerdoc h1{font-size:25px}.readerdoc h2{font-size:19px;border-bottom:1px solid #d4d0c8;padding-bottom:7px}.readerdoc h3{font-size:16px}.readerdoc code{font-family:var(--mono);font-size:.9em;background:#e5e1d9;border-radius:4px;padding:1px 4px}.readerdoc pre{overflow:auto;background:#26272b;color:#e9e6df;border-radius:8px;padding:14px 16px}.readerdoc pre code{background:none;padding:0}.readerdoc blockquote{margin-left:0;border-left:3px solid #aaa59b;padding-left:14px;color:#66615a}.readerdoc a{color:#276c7a}.readerdoc img{max-width:100%}
+  @media(max-width:1280px){.readerpane{flex-basis:100%;border-left:0}.termbody.reader-open .termstack{display:none}}
   /* DD-021②: a simple single-column list — every resource shown, one per line,
      grouped into 外部资源 / 代码位置. Text badge (MR/CR/…) + title; click to open
      or copy. No decks/fans — just legible and complete. (Fancier layouts later.) */
@@ -2237,7 +2294,7 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
@@ -2523,11 +2580,58 @@
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
-    if(!ea.length&&!la.length){ res.hidden=true; res.innerHTML=''; return; }
+    if(!ea.length&&!la.length){res.hidden=true;res.innerHTML='';if(row&&row.id)loadReaderResources(row,res,la);return;}
     res.hidden=false;
     const rid=esc((row&&row.id)||'');
     res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
+    if(row&&row.id) loadReaderResources(row,res,la);
   }
+  const READER_CARDS={},READER_ITEMS={},READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
+  function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',url:'↗'})[k]||'FILE'}
+  function readerResRow(r){const st=r.status?`<span class="rc-st b-open">${esc(r.status)}</span>`:'';
+    return `<button class="reschip reader-res k-${esc(r.kind||r.type)}" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)"><span class="rc-dot"></span><span class="rc-ty">${esc(readerKindLabel(r.kind))}</span><span class="rc-main"><span class="rc-l" title="${esc(r.title)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.subtitle||'')}">${esc(r.subtitle||'')}</span></span><span class="rc-r">${st}</span></button>`;}
+  async function loadReaderResources(row,res,locs,quiet){
+    const card=row.id;try{const q=await fetch(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card));if(!q.ok)return;const d=await q.json();
+      const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);if(!modal||!active||active.id!==card)return;
+      const old=READER_CARDS[card]||{},previous={};(d.resources||[]).forEach(x=>previous[x.id]=READER_ITEMS[x.id]);
+      // Keep the initialization marker across polling snapshots.  Dropping it made every
+      // other 4s refresh look like a first load and restore stale server state, so a tab
+      // opened by the first click could disappear before its state save completed.
+      READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
+      const remote=(d.resources||[]).filter(x=>x.type==='url'),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
+      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div>`;
+      let rows='';if(remote.length)rows=`<div class="tr-h">${t('tr_active','待你处理')} <span class="tr-n">· ${remote.length}</span></div>`+remote.map(readerResRow).join('');
+      if(files.length)rows+=`<div class="tr-h tr-h2">本地资料 <span class="tr-n">· ${files.length}</span></div>`+files.map(readerResRow).join('');
+      if(diffs.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length}</span></div>`+diffs.map(readerResRow).join('');
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;res.innerHTML=h;res.hidden=false;
+      if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
+    }catch(_){}}
+  function currentReaderCard(){const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid);return row&&row.id||''}
+  function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
+  function saveReaderState(card){const s=readerState(card);fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,state:s})}).catch(()=>{});}
+  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;c.state={open:(state.open||[]).filter(id=>READER_ITEMS[id]),active:state.active,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
+  function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard(),s=readerState(card),i=s.open.indexOf(rid);s.open=s.open.filter(x=>x!==rid);if(s.active===rid)s.active=s.open[Math.max(0,i-1)]||s.open[0]||null;renderReader(card);saveReaderState(card);}
+  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';renderReader(card);saveReaderState(card);}
+  function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);s.mode=s.mode==='focus'?'split':'focus';renderReader(card);saveReaderState(card);}
+  function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true);}
+  function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active];if(r&&r.url)openExternalUrl(r.url);}
+  function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=READER_ITEMS[id];return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
+    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=Math.round((s.ratio||.52)*100)+'%';showReaderResource(s.active,true);}else body.querySelector('.readerbody').innerHTML='<div class="readerempty">从右侧选择资料</div>';}
+  function markdownHtml(src){let s=esc(src||''),blocks=[];s=s.replace(/```[^\n]*\n([\s\S]*?)```/g,(_,x)=>`@@CODE${blocks.push('<pre><code>'+x+'</code></pre>')-1}@@`);s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,b));return '<div class="readerdoc"><p>'+s+'</p></div>'}
+  function codeTokens(line){const re=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|^\s*#.*$|\b(?:abstract|async|await|boolean|break|case|catch|class|const|continue|def|do|else|enum|export|extends|false|final|finally|float|fn|for|from|function|go|if|implements|import|in|instanceof|interface|let|match|new|null|package|pass|private|protected|pub|public|raise|return|self|static|struct|super|switch|this|throw|trait|true|try|type|typeof|var|void|while|with|yield)\b|\b\d+(?:\.\d+)?\b)/g;let out='',at=0,m;while((m=re.exec(line))){out+=esc(line.slice(at,m.index));const v=m[0],t=v.trimStart(),c=t.startsWith('//')||t.startsWith('#')?'comment':/^["'`]/.test(t)?'str':/^\d/.test(t)?'num':'kw';out+=`<span class="tok-${c}">${esc(v)}</span>`;at=m.index+v.length;}return out+esc(line.slice(at));}
+  function codeHtml(src,isDiff){const lines=String(src||'').replace(/\r\n?/g,'\n').split('\n');return `<pre class="readercode${isDiff?' readerdiff':''}"><code>`+lines.map(line=>{const cls=isDiff?(line.startsWith('+')&&!line.startsWith('+++')?' add':line.startsWith('-')&&!line.startsWith('---')?' del':line.startsWith('@@')?' hunk':''):'';return `<span class="code-line${cls}">${(isDiff?esc(line):codeTokens(line))||' '}</span>`;}).join('')+'</code></pre>'}
+  function readerFrame(r,src,sandbox){let f=READER_FRAMES.get(r.id);if(!f){f=document.createElement('iframe');f.className='readerframe';f.dataset.rid=r.id;f.src=src;if(sandbox)f.setAttribute('sandbox',sandbox);READER_FRAMES.set(r.id,f);}f.dataset.used=Date.now();return f}
+  function trimReaderFrames(){const frames=[...READER_FRAMES.entries()].sort((a,b)=>(+a[1].dataset.used||0)-(+b[1].dataset.used||0));while(frames.length>5){const [id,f]=frames.shift();f.remove();READER_FRAMES.delete(id);}}
+  function showReaderResource(rid,noSave){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r)return;const s=readerState(card);s.active=rid;if(s.mode==='hidden')s.mode='split';document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
+    const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
+    const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
+    if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else{body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(readerState(card).active!==rid)return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>body.innerHTML='<div class="readerempty">读取失败</div>');}
+    renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
+  function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
+  function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true);toast('资料已自动更新');}}
+  if(!READER_POLL)READER_POLL=setInterval(()=>{const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');if(row&&res&&m.style.display!=='none')loadReaderResources(row,res,codeLocList(row),false);},4000);
   // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
   // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
   const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -2622,14 +2726,16 @@
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
-    let html=`<button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
-      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button>`;
+    const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
+    let html=`<div class="tside-context"><div class="ws-kicker">当前卡片家族</div><button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
+    html+=item(fam.root,false);
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
     if(!nSub) html+=`<div class="tside-empty">${t('ts_no_subs','还没有子卡')}</div>`;
-    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button>`;
+    html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
     side.innerHTML=html;
   }
   // 交互优化 / #3: a horizontal progress timeline for the ACTIVE card, shown atop

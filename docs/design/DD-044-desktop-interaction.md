@@ -157,15 +157,38 @@
   - **默认策略**:启动 Accessory(此刻只有岛,免多余 Dock 图标)。
   - **灵动岛**:非激活面板 + `canJoinAllSpaces`(见 `make_panel`),**浮全屏与 app 策略无关**,Regular/Accessory 两态都常驻浮全屏 → 岛永远不需要为策略操心。
   - **看板 = 普通 Regular 主应用窗**:召唤看板(`open_dashboard` 显示)→ 同步切 **Regular**(Dock 图标 + Cmd+Tab + 绿灯原生全屏),只有 `FullScreenPrimary` 集合行为、**不加浮全屏行为 → 不浮在别人全屏上**。隐藏看板 → Accessory。
-  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **看板是当前前台窗 → 保持 Regular**(工作面作为普通浮窗盖在看板上,同 app 同 Space,看板不掉全屏);**否则(你在别的 app / 全屏 IDE)→ Accessory**(浮到那个外部全屏之上、成 key 打字不跳桌面)。只在按召唤键那一刻查一次 `is_focused`(状态已稳,不像划动期的 `is_fullscreen`)。
+  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **看板是当前前台窗或仍在原生全屏 → 保持 Regular**(macOS 激活策略属于整个 app,此时降 Accessory 会在后台把看板踢出全屏);**看板既未聚焦也未全屏 → Accessory**(浮到外部全屏之上、成 key 打字不跳桌面)。只在按召唤键这一稳定时刻读取 `is_focused` / `is_fullscreen`,绝不在窗口切换事件里读取过渡态。
 - **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程,和 `make_key` 一样),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
 - **主窗 `on_window_event` 只留 `CloseRequested→hide+Accessory`,无 Focused/Resized 策略分支** → 纯划动完全不碰策略,看板稳在全屏。
-- **仅剩的窄取舍**:看板在全屏、你**划走到别的 app 后**再 ⌥1 叫工作面 → 那时看板非前台 → 切 Accessory 会把看板顶出全屏。但你已离开看板,属模式切换代价;**在看板里直接 ⌥1 则保持 Regular、看板不掉全屏**(用户确认的核心诉求)。
+- **2026-07-15 收口后台掉全屏**:原先只看 `is_focused`,导致看板全屏后划去别的 app、再从外部召唤工作面时,整个 app 被降成 Accessory,看板就在用户看不到的 Space 里退出全屏。现在全屏本身也会钉住 Regular。窄取舍改为:这种情况下工作面优先保住看板全屏,可能切回 Stray 的全屏 Space,不承诺覆盖当前外部全屏。
 - API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_regular(app)`。
 
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
 2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
+
+## 五·补3 V3-light 卡片资料阅读器(2026-07-16 定稿)
+
+工作面不再只是 webterminal 容器,而是「当前卡片的轻量工作台」:左侧卡片族、中央终端、右侧资源栏都保留;点右侧资源后,资料在终端旁分栏展开。默认窗口为 **1860px × 87vh**(小屏自动留边),资源标题保持单行,左侧卡片族顶部对齐。V3-light 是首发视觉;已验收的 V2 原型保留在 `desktop/design/card-resource-workbench-v2.html`,后续只加视觉切换,不得复制业务逻辑或另建状态源。
+
+这里的 **1860px × 87vh 指内容簇**,不是透明原生宿主窗。宿主窗接近铺满显示器,否则宿主先取 87vh、页面再取 87vh 会错误缩成约 76%。背景保留一层 42% 的纯色暗幕用于聚焦和接住窗外点击,但不使用 `HudWindow` / `NSVisualEffectView` 毛玻璃;中央与左右三块的尺寸、间距和字号以 V3-light 原型为准。
+
+**资源边界与采集**:
+- 一张卡关联一个 workspace root;root 下可有任意多个独立嵌套 git 仓库。自动发现所有子仓,但排除 `.claude/worktrees/` 与 `git-worktree/`(卡本身就在其中时除外)。
+- 自动收录会话编辑过的文件、所有子仓当前变更、已有外部资源。不依赖 Agent 输出绝对路径:相对路径优先按会话 cwd 机械解析并做存在性校验。
+- Markdown/常见文本与源码、HTML、图片、PDF 可内读;其他二进制只展示元数据/交给系统打开。HTML 允许脚本、相对资源、网络与 localStorage,但用服务端签发的 opaque resource id 和隔离 iframe,浏览器不能传任意本地路径读取文件。
+- MR/网页首版直接加载原页面 iframe;a1 只补元数据与状态。确认目标站拒绝嵌入后,才考虑专用 MR 阅读器。
+
+**共享状态与刷新**:
+- 标签集合、顺序、当前标签、隐藏/分栏/聚焦模式、分栏比例均为 card-scoped,由服务端持久化,看板和桌面工作面共享同一视图。
+- 本地资源与工作区变更自动刷新。服务端对完整资源快照做短 TTL、仓库发现做长 TTL,避免在 `hsf-workspace` 这类多子仓工作区持续重扫。
+- HTML/远程 iframe 最多保活最近 5 个,超出按 LRU 释放;文本变化自动重读,HTML 自动 reload。
+- 宽屏终端+阅读器并排;中屏阅读器占中央区;窄屏两翼转抽屉。阅读器只读,编辑/评论/审批/合并仍回原工具完成。
+
+**原型资产(必须保留)**:
+- V3-light:`desktop/design/card-resource-workbench-v3-light.html`(定稿尺寸 1860×87vh)。
+- V2:`desktop/design/card-resource-workbench-v2.html`(保留尺寸 1780×88vh,第二阶段视觉模式)。
+- 初版探索:`desktop/design/card-resource-workbench.html`。
 
 ## 六、铁律(通宵恪守)
 

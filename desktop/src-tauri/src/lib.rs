@@ -15,7 +15,6 @@ pub mod tray;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri::window::{Effect, EffectState, EffectsBuilder};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -98,7 +97,8 @@ pub fn run() {
 
             // 0. 启动默认 Accessory:此刻只有灵动岛在(看板/工作面都隐藏),Accessory 免去多余的
             //    Dock 图标。之后策略只由显式召唤切:召唤看板→Regular(普通主应用窗+原生全屏),
-            //    召唤工作面按「看板是否前台」切(见 set_policy / work_surface_regular)。灵动岛是
+            //    召唤工作面按「看板是否前台或仍在原生全屏」切(见 set_policy /
+            //    work_surface_regular)。灵动岛是
             //    非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
             #[cfg(target_os = "macos")]
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -210,9 +210,9 @@ pub fn run() {
             platform::make_panel(&dock); // 非激活面板(点它只 invoke,不抢焦)+ 浮全屏
             position_dock(&dock);
 
-            // 3.6 蒙版 —— 工作面召唤时铺在它正下方的全屏暗层:压暗亮背景(深色工作面不再扎眼)+
-            //     聚焦注意力 + 接住「点工作面外 / 穿透工作面透明缝隙」的点击来收起。扁平纯色、
-            //     不含终端 → 不踩视网膜渲染坑。铺满主显示器。
+            // 3.6 纯色暗幕 —— 工作面召唤时铺在它正下方，轻量压暗背景并接住「点工作面外 /
+            //     穿透工作面透明缝隙」的点击来收起。它不使用 blur / NSVisualEffectView；
+            //     毛玻璃仍然只属于左右两张小卡片。
             let (mw, mh, mx, my) = app
                 .get_webview_window(ISLAND_LABEL)
                 .and_then(|w| w.primary_monitor().ok().flatten())
@@ -238,8 +238,8 @@ pub fn run() {
                 .visible(false)
                 .build()?;
             platform::make_scrim(&scrim);
-            // 蒙版显隐【镜像工作面可见性】的轮询:工作面从很多路径隐藏(关闭/失焦/peek/全局监听),
-            // 挂事件容易漏,轮询自愈(同灵动岛 hover 轮询套路)。工作面显→蒙版显;隐→蒙版隐。
+            // 暗幕显隐【镜像工作面可见性】的轮询:工作面从很多路径隐藏(关闭/失焦/peek/全局监听),
+            // 挂事件容易漏,轮询自愈(同灵动岛 hover 轮询套路)。工作面显→暗幕显;隐→暗幕隐。
             let scrim_app = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(120));
@@ -485,7 +485,7 @@ fn open_work_surface(
     // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
     // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
     prewarm_terminal(&base.0, &safe);
-    // 看板在前台 → 保持 Regular(工作面盖看板,看板不掉全屏);否则 → Accessory(浮外部全屏)。
+    // 看板在前台或仍在原生全屏 → 保持 Regular(看板不掉全屏);否则 → Accessory(浮外部全屏)。
     set_policy(work_surface_regular(&app));
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
@@ -524,12 +524,11 @@ fn open_work_surface(
             )
         })
         .unwrap_or((1440.0, 900.0, 0.0, 0.0));
-    // 不铺满:做成【居中的中等窗】(刚好放下 终端+两侧面板 这一簇)。两个好处:① 满屏透明
-    // webview 在某些屏边缘不渲染/不接点击(termmask 盖不住边),中等窗 webview 渲染正常、
-    // termmask 真盖住整窗;② 窗外四周就是你的 IDE → 点窗外空白 = 点到别的 app → 工作面失焦
-    // 自动收起(可靠)。宽度 ≥1640 才走 cockpit 浮动布局(终端居中、两翼悬浮)。
-    let ww = 1760.0_f64.min(sw - 80.0);
-    let wh = 1000.0_f64.min(sh - 120.0);
+    // V3-light 的 1860px × 87vh 是【内容簇】尺寸，不是宿主透明窗尺寸。宿主若也缩成
+    // 87vh，CSS 再取一次 87vh 会得到 0.87²≈76% 的错误高度，字体和间距也会整体显小。
+    // 宿主铺到显示器四周各留 12px，内容簇再由 cockpit 按原型尺寸排版。
+    let ww = (sw - 24.0).max(720.0);
+    let wh = (sh - 24.0).max(480.0);
     let url = format!("{}/#surface={}", base.0, safe);
     let Ok(win) = WebviewWindowBuilder::new(
         &app,
@@ -540,25 +539,16 @@ fn open_work_surface(
     .decorations(false)
     .transparent(true)
     .shadow(false)
-    // 毛玻璃背景:透明缝隙原本透出后面锐利的其他 app;挂一层 macOS behind-window 磨砂材质
-    // (NSVisualEffectView·HudWindow),缝隙变磨砂虚化 + 背景压暗 → 聚焦终端。⚠️ 材质跟随
-    // 系统外观,浅色下会渲染成浅色板(踩过);故 build 后 platform::force_dark 把窗口锁死深色,
-    // HudWindow 就稳定渲染成【深色毛玻璃】。(用户 2026-07-13)
-    .effects(
-        EffectsBuilder::new()
-            .effect(Effect::HudWindow)
-            .state(EffectState::Active)
-            .build(),
-    )
+    // V3-light:整窗必须真的透明。只让中央终端和左右卡片自己拥有深色材质；若给整个
+    // NSWindow 挂 HudWindow effect,四周本应透出 IDE 的空白会变成一整块灰色毛玻璃板。
     .skip_taskbar(true)
     .inner_size(ww, wh)
-    .position(px + (sw - ww) / 2.0, py + (sh - wh) / 2.0)
+    .position(px + 12.0, py + 12.0)
     .visible(false)
     .build() else {
         return;
     };
     platform::make_float(&win); // 普通可激活窗 + floating 层(低于输入法层 → IME 弹得出)
-    platform::force_dark(&win); // 锁死深色外观 → HudWindow 磨砂稳定渲染成深色毛玻璃(非浅色板)
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
@@ -572,7 +562,7 @@ fn open_work_surface(
     let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // 失焦收起【去抖】代:通知/瞬时抢焦会让窗闪一下失焦又立刻回来,不该收。失焦时记一个代号 +
     // 400ms 后仍是这个代(没被 Focused(true) 或新的失焦作废)才真收 → 通知不再把工作面弹掉。
-    // 点空白收起已由毛玻璃底即时 peek 处理,不靠这条;这条只兜「真的切走别的 app」。
+    // 透明空白会直接点到后面的 app并触发失焦；这条负责去抖后收起。
     let gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     win.on_window_event(move |e| {
         use std::sync::atomic::Ordering;
@@ -679,7 +669,7 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
-            set_policy(work_surface_regular(&app)); // 看板前台→Regular(盖看板);否则→Accessory(浮外部全屏)
+            set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
             let _ = w.show(); // 保持上次位置/卡/状态
             platform::ws_show(&w);
             platform::make_key(&w);
@@ -716,13 +706,29 @@ fn set_policy(regular: bool) {
     platform::set_activation_policy(regular);
 }
 
-/// 召唤工作面时该用哪种策略:**看板是当前前台窗 → 保持 Regular**(工作面作为普通浮窗盖在
-/// 看板上,同 app 同 Space,看板不掉全屏);**否则(你在别的 app,可能是全屏 IDE)→ Accessory**
-/// (工作面浮到那个外部全屏之上、不把你甩回桌面)。只在按召唤键那一刻查一次 is_focused,状态已稳。
+/// 召唤工作面时该用哪种策略:
+/// - **看板是当前前台窗或仍处于原生全屏 → 保持 Regular**。macOS 的激活策略属于整个 app;
+///   只要任一看板全屏 Space 还活着,降成 Accessory 就会在用户看不到的后台把它踢出全屏。
+/// - **看板既不在前台也不在全屏 → Accessory**,工作面可浮到当前外部全屏之上。
+///
+/// 这里只在用户显式召唤工作面时读取状态,不在 Fullscreen/Focused 窗口事件的切换瞬间读取;
+/// 后者会拿到过渡态假值,是之前两版掉全屏 bug 的来源。
 fn work_surface_regular(app: &tauri::AppHandle) -> bool {
-    app.get_webview_window(tray::MAIN_LABEL)
-        .map(|b| b.is_focused().unwrap_or(false))
-        .unwrap_or(false)
+    let Some(board) = app.get_webview_window(tray::MAIN_LABEL) else {
+        return false;
+    };
+    let focused = board.is_focused().unwrap_or(false);
+    let fullscreen = board.is_fullscreen().unwrap_or(false);
+    let regular = dashboard_requires_regular(focused, fullscreen);
+    eprintln!(
+        "[shell] work-surface policy: focused={focused} fullscreen={fullscreen} -> {}",
+        if regular { "Regular" } else { "Accessory" }
+    );
+    regular
+}
+
+fn dashboard_requires_regular(focused: bool, fullscreen: bool) -> bool {
+    focused || fullscreen
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
@@ -755,7 +761,7 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        set_policy(work_surface_regular(&app)); // 看板前台→Regular(盖看板);否则→Accessory(浮外部全屏)
+        set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
         let _ = w.show(); // 在上次位置召回(拖过就停在拖到的地方)
         platform::ws_show(&w);
         platform::make_key(&w);
@@ -802,5 +808,21 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
         let _ = w.unminimize();
         let _ = w.set_focus();
         let _ = w.eval("if(location.hash){location.hash='';}");
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::dashboard_requires_regular;
+
+    #[test]
+    fn dashboard_fullscreen_pins_regular_even_when_unfocused() {
+        assert!(dashboard_requires_regular(false, true));
+    }
+
+    #[test]
+    fn dashboard_focus_pins_regular_and_idle_board_does_not() {
+        assert!(dashboard_requires_regular(true, false));
+        assert!(!dashboard_requires_regular(false, false));
     }
 }

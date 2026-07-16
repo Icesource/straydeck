@@ -76,6 +76,13 @@ MILESTONES_DIR = CACHE_DIR / "milestones"  # DD-037 per-session milestone contra
 SYNC_STATUS_JSON = CACHE_DIR / "sync_status.json"  # first-sync health for the UI
 SYNC_LOG = CACHE_DIR / "sync.log"
 
+try:
+    import _reader
+    _READER = _reader.Registry(CACHE_DIR)
+except Exception:
+    _reader = None
+    _READER = None
+
 PORTS = ([int(p) for p in os.environ["STRAY_PORTS"].replace(",", " ").split()]
          if os.environ.get("STRAY_PORTS") else [9876, 9877, 9878])
 BIND = "127.0.0.1"
@@ -3175,6 +3182,75 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             snap = {"error": str(e)}
         return self._reply(200, snap or {})
+    def _reader_card(self, card_id: str):
+        try:
+            doc = json.loads(DASHBOARD_JSON.read_text())
+        except Exception:
+            return None
+        for ws in doc.get("workspaces", []) or []:
+            for card in ws.get("initiatives", []) or []:
+                if card.get("id") == card_id:
+                    return card
+        return None
+    def _handle_reader_resources(self):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        card_id = (q.get("card") or q.get("id") or [""])[0]
+        card = self._reader_card(card_id)
+        if not card:
+            return self._reply(404, {"error": "card not found"})
+        sids = card.get("sessions") or ([card.get("origin_session")] if card.get("origin_session") else [])
+        root = ""
+        metas = []
+        for sid in sids:
+            if not sid:
+                continue
+            try:
+                meta = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text())
+                metas.append(meta)
+                root = root or meta.get("cwd") or ""
+            except Exception:
+                pass
+            root = root or _resume_cwd_for(sid)
+        root = root or ((card.get("linked_cwds") or [""])[0])
+        if not root or not Path(root).expanduser().is_dir():
+            return self._reply(200, {"card_id": card_id, "root": root,
+                                     "resources": [], "state": _READER.load_state(card_id)})
+        data = _READER.collect(card, root, metas)
+        data["state"] = _READER.load_state(card_id)
+        return self._reply(200, data)
+    def _handle_reader_content(self):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        rid = (q.get("rid") or [""])[0]
+        card_id = (q.get("card") or [""])[0]
+        out = _READER.content(rid, card_id)
+        return self._reply(200, out) if out is not None else self._reply(404, {"error": "resource not found"})
+    def _handle_reader_state(self):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        card_id = (q.get("card") or [""])[0]
+        return self._reply(200, _READER.load_state(card_id))
+    def _serve_reader_preview(self, path: str):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        rest = path[len("/preview/"):]
+        rid, _, rel = rest.partition("/")
+        hit = _READER.preview_file(rid, rel)
+        if not hit:
+            return self._reply(404, {"error": "preview not found"})
+        file_path, ctype = hit
+        data = file_path.read_bytes()
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
     # Exact-path GET routes (zero-arg handler methods; query via self.path).
     _GET_ROUTES = {
         "/favicon.ico": "_serve_favicon",
@@ -3194,6 +3270,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
+        "/api/reader/resources": "_handle_reader_resources",
+        "/api/reader/content": "_handle_reader_content",
+        "/api/reader/state": "_handle_reader_state",
     }
 
     def _proxy_term(self):
@@ -3337,6 +3416,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if path.startswith("/term/"):
             return self._proxy_term()   # DD-040: reverse-proxy ttyd so the embedded
                                         # terminal works from another machine, too
+        if path.startswith("/preview/"):
+            return self._serve_reader_preview(path)
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
@@ -3389,6 +3470,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/happy": "_handle_happy",
         "/api/agent": "_handle_agent",
         "/api/happy-register": "_handle_happy_register",
+        "/api/reader/state": "_handle_reader_state_save",
     }
 
     def do_POST(self):
@@ -3407,6 +3489,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if handler:
             return getattr(self, handler)(body)
         self._reply(404, {"error": "not found", "path": path})
+
+    def _handle_reader_state_save(self, body: dict):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        card_id = (body.get("card") or body.get("card_id") or "").strip()
+        if not card_id or self._reader_card(card_id) is None:
+            return self._reply(404, {"error": "card not found"})
+        return self._reply(200, _READER.save_state(card_id, body.get("state") or {}))
 
     def _handle_resource_refresh(self, body: dict):
         """DD-035 S2: 手动『⟳ 实查』one card's external resources now (bypasses the
