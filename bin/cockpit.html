@@ -1986,7 +1986,9 @@
   // 悬浮只有一个终端、还卡在冷 resume)。先从 /api/terminals 恢复整组【活】终端(reused=已 attach
   // 到在跑 holder → 秒开、不冷 resume;召唤的若是 claude-stray 这种活会话也走这条不卡),再聚焦召唤卡;
   // 召唤卡不在活组里才回退到冷开。
+  let _surfaceRequestedSid=(location.hash.match(/surface=([\w-]+)/)||[])[1]||'';
   async function surfaceOpen(sid){
+    _surfaceRequestedSid=sid||_surfaceRequestedSid;
     const restored=await restoreOpenTerminals(sid),list=restored.list||[];
     const m=getTermModal();
     reconcileTermFrames(m,list);
@@ -2347,6 +2349,9 @@
   }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+    // In a native work surface the explicit card/tab click must beat the
+    // persisted active tab restored a few hundred ms earlier during page load.
+    if(document.body.classList.contains('surface-mode'))_surfaceRequestedSid=sid;
     // Desktop has ONE work surface: board clicks, hotkey and island all route
     // to the same native `worksurface` window. The inline modal remains only
     // for a normal browser, where no native window exists.
@@ -2577,9 +2582,9 @@
     if(!hadActive)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
     return opened;
   }
-  async function syncOpenTerminals(){const live=await serverTerminals();if(live===null)return[];const state=await serverTerminalTabs();_savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;const allowed=new Set(_savedTermTabs),list=live.filter(t=>allowed.has(t.sid));
+  async function syncOpenTerminals(){const live=await serverTerminals();if(live===null)return[];const state=await serverTerminalTabs();_savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;const allowed=new Set(_savedTermTabs);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return list;
-    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
+    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);if(_surfaceRequestedSid&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(_surfaceRequestedSid)}"]`))setActiveTerm(_surfaceRequestedSid);else if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
     // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
@@ -2594,7 +2599,7 @@
     // 用户却看不到;首次 reveal 时清掉 visibility。
     m.style.display='flex'; m.style.visibility='hidden'; m.style.pointerEvents='none';
     // 先读 active(addTerm 会调 _termsSave 覆写 localStorage,循环里读就被冲成空了)。
-    let active=restored.active||''; try{ active=active||((JSON.parse(localStorage.getItem('strayOpenTerms')||'{}'))||{}).active||''; }catch(_){}
+    let active=_surfaceRequestedSid||restored.active||''; try{ active=active||((JSON.parse(localStorage.getItem('strayOpenTerms')||'{}'))||{}).active||''; }catch(_){}
     reconcileTermFrames(m,list);
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(frames.length){ setActiveTerm(frames.some(f=>f.dataset.sid===active)?active:frames[0].dataset.sid); hideTermLoading(); }

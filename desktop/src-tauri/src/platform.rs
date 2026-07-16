@@ -487,12 +487,13 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
     // (鼠标坐标确实落在工作面透明窗内)误判成「点在窗内」而不收。
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
         use tauri::Emitter;
-        // 兜底:点到别的 app(含穿透到后面 IDE 那一下)→ 收起。主路径是工作面窗的 Focused(false)
-        // 失焦收起;这个全局监听对「点到别 app」也收一遍,双保险(幂等)。
+        // 点到别的 app(含穿透到后面 IDE 那一下)→ 收起。不能依赖 Focused(false)：
+        // 工作面初始化/切 key window 自己也会短暂发 focus false，曾把刚打开的窗秒收。
         if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
             if win.is_visible().unwrap_or(false) {
                 let _ = win.hide();
                 let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+                crate::show_dock(&app);
             }
         }
     });

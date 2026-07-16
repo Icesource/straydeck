@@ -13,7 +13,7 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null } = {}) {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, hash = '' } = {}) {
   await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
@@ -46,7 +46,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       close() {}
     };
   }, { serverTerms, activeSeed, tabState, deferredSid });
-  await page.goto(COCKPIT);
+  await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
 
@@ -171,4 +171,19 @@ test('desktop native IPC rejection falls back to a working inline terminal', asy
   await expect(page.locator('#termModal')).toBeVisible();
   await expect(page.locator('iframe[data-sid="fallback-card"]')).toHaveCount(1);
   expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toContain('fallback-card');
+});
+
+test('native surface keeps the explicitly clicked card active over persisted active state', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [
+      { sid: 'old-active', url: 'about:blank#old' },
+      { sid: 'clicked-card', url: 'about:blank#clicked' },
+    ],
+    tabState: { sids: ['old-active', 'clicked-card'], active: 'old-active' },
+    hash: '#surface=clicked-card',
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'clicked-card', null, { timeout: 6000 });
+  await page.evaluate(async () => { await window.syncOpenTerminals(); });
+  expect(await page.$eval('#termModal', m => m.dataset.sid)).toBe('clicked-card');
+  await expect(page.locator('iframe[data-sid="clicked-card"]')).not.toHaveClass(/off/);
 });

@@ -355,7 +355,7 @@ fn position_dock(win: &tauri::WebviewWindow) {
 }
 /// 工作面收起 → 浮出胶囊(重定位以防显示器变了 + 浮全屏,和灵动岛同款集合行为)。
 /// 显示前把当前卡名/分带 eval 进胶囊。
-fn show_dock(app: &tauri::AppHandle) {
+pub(crate) fn show_dock(app: &tauri::AppHandle) {
     if let Some(d) = app.get_webview_window(DOCK_LABEL) {
         if let Some(st) = app.try_state::<DockLabel>() {
             if let Ok(g) = st.0.lock() {
@@ -553,48 +553,15 @@ fn open_work_surface(
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
-    // 关窗 = 隐藏(下次召唤复用,不重载 cockpit);失焦(点到别处/穿透到后面 IDE)= 收起。
-    // 透明 gap 的点击会穿透到后面的 app,webview 收不到 → 没法靠 cockpit 判定收起;但那一下
-    // 会激活后面的 app、让工作面失去 key → 用 Focused(false) 收起,和点哪、布局都无关,最稳。
-    // armed:首次成 key(make_key 激活)后才武装,避免显示过程中的瞬时 false 把它秒收。
+    // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
+    // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
+    // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正点击 Stray 之外由
+    // install_ws_peek_monitor 的全局 mouse-down 处理；切焦/通知抖动不应关闭工作面。
     let wfc = win.clone();
-    let app_ev = app.clone();
-    let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    // 失焦收起【去抖】代:通知/瞬时抢焦会让窗闪一下失焦又立刻回来,不该收。失焦时记一个代号 +
-    // 400ms 后仍是这个代(没被 Focused(true) 或新的失焦作废)才真收 → 通知不再把工作面弹掉。
-    // 透明空白会直接点到后面的 app并触发失焦；这条负责去抖后收起。
-    let gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     win.on_window_event(move |e| {
-        use std::sync::atomic::Ordering;
-        match e {
-            WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _ = wfc.hide();
-            }
-            WindowEvent::Focused(true) => {
-                armed.store(true, Ordering::Relaxed);
-                gen.fetch_add(1, Ordering::Relaxed); // 作废任何待执行的失焦收起
-            }
-            WindowEvent::Focused(false) => {
-                if armed.swap(false, Ordering::Relaxed) {
-                    let g = gen.fetch_add(1, Ordering::Relaxed) + 1;
-                    let (app2, gen2) = (app_ev.clone(), gen.clone());
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(400));
-                        if gen2.load(Ordering::Relaxed) == g {
-                            let app3 = app2.clone();
-                            let _ = app2.run_on_main_thread(move || {
-                                if let Some(w) = app3.get_webview_window(WS_LABEL) {
-                                    let _ = w.hide();
-                                }
-                                let _ = app3.emit_to(ISLAND_LABEL, "island-collapse", ());
-                                show_dock(&app3);
-                            });
-                        }
-                    });
-                }
-            }
-            _ => {}
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = wfc.hide();
         }
     });
 }
