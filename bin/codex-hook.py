@@ -14,20 +14,34 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PAYLOAD = sys.stdin.read()
+PAYLOAD: str | None = None
 
 
-def run(argv, *, env=None, emit=False) -> None:
+def run(argv, *, env=None) -> str:
     try:
-        r = subprocess.run(argv, input=PAYLOAD, text=True, capture_output=True,
+        r = subprocess.run(argv, input=PAYLOAD or "", text=True, capture_output=True,
                            timeout=8, env=env)
-        if emit and r.stdout:
-            sys.stdout.write(r.stdout)
+        return r.stdout or ""
     except Exception:
-        pass
+        return ""
+
+
+def user_prompt_output(contexts: list[str]) -> str:
+    context = "\n\n".join(part.strip() for part in contexts if part.strip())
+    if not context:
+        return ""
+    return json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    }, ensure_ascii=False)
 
 
 def main() -> int:
+    global PAYLOAD
+    if PAYLOAD is None:
+        PAYLOAD = sys.stdin.read()
     try:
         payload = json.loads(PAYLOAD or "{}")
     except Exception:
@@ -41,8 +55,12 @@ def main() -> int:
         run([sys.executable, str(REPO_ROOT / "bin" / "live-state.py"),
              "--agent", "codex"])
     if event == "UserPromptSubmit":
-        run([sys.executable, str(REPO_ROOT / "bin" / "subcard-context.py")], emit=True)
-        run([sys.executable, str(REPO_ROOT / "bin" / "resource-context.py")], emit=True)
+        output = user_prompt_output([
+            run([sys.executable, str(REPO_ROOT / "bin" / "subcard-context.py")]),
+            run([sys.executable, str(REPO_ROOT / "bin" / "resource-context.py")]),
+        ])
+        if output:
+            sys.stdout.write(output)
     return 0
 
 
