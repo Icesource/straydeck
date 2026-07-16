@@ -2991,6 +2991,7 @@
     const loading=m.querySelector('.term-loading');if(act&&!act.dataset.pending&&loading&&!loading.hidden&&(!loading.dataset.sid||loading.dataset.sid!==String(sid)))hideTermLoading();
     if(nt&&act) nt.href=act.src;
     if(act){
+      refitTermFrame(act);
       if(document.body.classList.contains('surface-mode')){
         // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动伸进 xterm 聚焦。
         wsFocusTerm(act);
@@ -3016,6 +3017,14 @@
     try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
     if(ta) ta.focus();
   }catch(_){} }); }
+  // A terminal may be preloaded while the modal is hidden or still using the
+  // legacy board geometry. xterm can retain that first (occasionally 1-column)
+  // fit after V3 becomes wide. Re-emit resize after reveal/activation so ttyd's
+  // FitAddon derives cols/rows from the real iframe without restarting tmux.
+  function refitTermFrame(f){if(!f||f.dataset.pending)return;const fit=()=>{
+    if(f.classList.contains('off')||!f.getClientRects().length)return;
+    try{f.contentWindow&&f.contentWindow.dispatchEvent(new Event('resize'));}catch(_){}
+  };requestAnimationFrame(fit);setTimeout(fit,90);setTimeout(fit,260);}
   // surface 专用:非激活面板需伸进 xterm 的 helper-textarea(并 xterm.focus())键盘才落到终端;
   // 多打几拍兜底(iframe 可能还在加载)。已聚焦输入区就跳过重复 focus —— 避免在 IME 组合中途
   // 把焦点挪走打断组合(否则中文全角标点如「（」第一下丢、要连按两次;ASCII 即时提交无组合不犯)。
