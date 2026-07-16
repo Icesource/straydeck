@@ -457,8 +457,12 @@
   /* 终端头部那颗主状态点:外圈柔光更通透一点。 */
   body.surface-mode .termhead .tdot{box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 18%,transparent),0 0 9px 1px color-mix(in srgb,var(--run) 45%,transparent)}
   /* 两翼到终端的 padding 对称(原 .termside 558 / .termres 580 不一致,看着偏)。 */
-  body.surface-mode .termside{left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;max-height:76vh;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{left:calc(50% + var(--ws-cluster-w)/2 - 250px);top:calc(6.5vh + 82px);transform:none;max-height:calc(87vh - 82px)}
+  /* Reassert the surface geometry explicitly. Legacy board-modal media queries
+     below switch both rails to `position:static` + `height:80vh` under
+     1640/1700px; without these properties a laptop viewport lays the rails on
+     top of the terminal even though the native host window is correctly sized. */
+  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
+  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 250px);right:auto;top:calc(6.5vh + 82px);transform:none;height:auto;max-height:calc(87vh - 82px);margin:0}
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
   /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
      的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
