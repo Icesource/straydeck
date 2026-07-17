@@ -306,13 +306,10 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
         "linked_cwds": [cwd] if cwd else [],
         "last_activity_at": fm.get("last_activity_at") or now_iso,
     }
-    # A sub-card's parent is structural identity, not a render-time decoration.
-    # Persist it in dashboard.json on every mechanical assembly so a browser
-    # refresh never depends on serve.py successfully re-reading the creation
-    # registry before it can nest the card.  The old flow only attached this in
-    # /api/data; any unrelated enrichment failure made a child briefly render as
-    # a top-level card until the next poll/classify round.
-    if created_ent and created_ent.get("parent"):
+    # Parentage is durable registry data, not a transient UI/code-location overlay.
+    # Persist it in dashboard.json so a serve/page restart restores card families
+    # before any git cache or live message has warmed up.
+    if (created_ent or {}).get("parent"):
         init["parent_session_id"] = created_ent["parent"]
     if anchor_frozen:
         init["anchor_frozen"] = True

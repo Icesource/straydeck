@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="stray-cockpit" content="1">
 <title>claude-stray · attention cockpit</title>
 <style>
   :root{
@@ -608,6 +609,10 @@
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
+  .ts-reload{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font:14px/1 var(--sans);opacity:.28;transition:opacity .12s,color .12s,background .12s,transform .18s}
+  .tside-item:hover .ts-reload,.tside-h:hover .ts-reload{opacity:.78}
+  .ts-reload:hover{opacity:1!important;color:var(--run);background:var(--run-bg);transform:rotate(35deg)}
+  .ts-reload.busy{opacity:1;color:var(--run);animation:spin .8s linear infinite;pointer-events:none}
   /* 密集侧栏:合并/落地按钮平时收起(不占名字宽度),hover 行时才浮现 */
   .tside-item .ts-merge{flex:none;font-size:10.5px;border-radius:5px;border:1px solid var(--hair);color:var(--ink-dim);
     max-width:0;padding:1px 0;border-width:0;opacity:0;overflow:hidden;white-space:nowrap;
@@ -2754,7 +2759,7 @@
       res.hidden=false;
       if(res.dataset.readerCard!==row.id){
         res.dataset.readerCard=row.id;delete res.dataset.readerSig;
-        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
       }
       loadReaderResources(row,res,la);return;
     }
@@ -2779,7 +2784,7 @@
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
-      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div>`;
+      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div>`;
       let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
         rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
         if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
@@ -2803,29 +2808,68 @@
   }
   function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
   function saveReaderState(card){const s=readerState(card);fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,state:s})}).catch(()=>{});}
-  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;c.state={open:(state.open||[]).filter(id=>READER_ITEMS[id]),active:state.active,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;const valid=id=>!!READER_ITEMS[id];c.state={open:(state.open||[]).filter(valid),active:valid(state.active)?state.active:null,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+
+  // Remote pages need the Chrome profile's first-party SSO session. A normal
+  // Mac-IP:9876 iframe is third-party and can loop back to login forever. The
+  // optional Stray Companion extension owns one reusable top-level Chrome popup;
+  // local documents/diffs stay in this inline reader. The public key in its
+  // manifest pins this id for both unpacked installs and packaged builds.
+  const STRAY_COMPANION_ID='ahpahkdclnbgheabippiejdelgdpbcdd';let STRAY_COMPANION=false;
+  function companionSend(message,done){
+    try{
+      const runtime=window.chrome&&window.chrome.runtime;if(!runtime||!runtime.sendMessage)return false;
+      runtime.sendMessage(STRAY_COMPANION_ID,message,function(reply){
+        const failed=runtime.lastError||!reply||!reply.ok;if(!failed)STRAY_COMPANION=true;
+        if(done)done(failed?null:reply,runtime.lastError);});return true;
+    }catch(_){return false;}
+  }
+  function detectStrayCompanion(){
+    if(location.protocol!=='http:'||location.port!=='9876')return;
+    companionSend({type:'stray-companion-ping'},function(reply){STRAY_COMPANION=!!reply;});
+  }
+  function openRemoteResource(r){
+    if(!r||!/^https?:\/\//i.test(r.url||''))return;
+    if(STRAY_COMPANION&&companionSend({type:'stray-companion-open',url:r.url,title:r.title||''},function(reply,error){
+      if(reply)toast('已在 Stray Companion 打开');
+      else{STRAY_COMPANION=false;toast('Companion 失联，请重载工作面后再试');}
+    }))return;
+    // Extension not installed yet: keep login working and avoid tab spam by
+    // reusing one named top-level popup. The Companion adds persistent bounds
+    // and reliable reuse across Stray reloads.
+    const w=window.open(r.url,'stray-resource-viewer','popup=yes,width=1180,height=820,resizable=yes,scrollbars=yes');
+    if(w)try{w.focus();}catch(_){}else toast('浏览器拦截了资料窗口，请允许弹窗');
+  }
+  setTimeout(detectStrayCompanion,0);
+
   function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard(),s=readerState(card),i=s.open.indexOf(rid);s.open=s.open.filter(x=>x!==rid);if(s.active===rid)s.active=s.open[Math.max(0,i-1)]||s.open[0]||null;renderReader(card);saveReaderState(card);}
-  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';renderReader(card);saveReaderState(card);}
+  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';hideNativeResource();renderReader(card);saveReaderState(card);}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);s.mode=s.mode==='focus'?'split':'focus';renderReader(card);saveReaderState(card);}
   function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true);}
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active];if(r&&r.url)openExternalUrl(r.url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=READER_ITEMS[id];return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
-    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=Math.round((s.ratio||.52)*100)+'%';showReaderResource(s.active,true);}else body.querySelector('.readerbody').innerHTML='<div class="readerempty">从右侧选择资料</div>';}
+    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=Math.round((s.ratio||.52)*100)+'%';showReaderResource(s.active,true);}else{hideNativeResource();body.querySelector('.readerbody').innerHTML='<div class="readerempty">从右侧选择资料</div>';}}
   function markdownHtml(src){let s=esc(src||''),blocks=[];s=s.replace(/```[^\n]*\n([\s\S]*?)```/g,(_,x)=>`@@CODE${blocks.push('<pre><code>'+x+'</code></pre>')-1}@@`);s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,b));return '<div class="readerdoc"><p>'+s+'</p></div>'}
   function codeTokens(line){const re=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|^\s*#.*$|\b(?:abstract|async|await|boolean|break|case|catch|class|const|continue|def|do|else|enum|export|extends|false|final|finally|float|fn|for|from|function|go|if|implements|import|in|instanceof|interface|let|match|new|null|package|pass|private|protected|pub|public|raise|return|self|static|struct|super|switch|this|throw|trait|true|try|type|typeof|var|void|while|with|yield)\b|\b\d+(?:\.\d+)?\b)/g;let out='',at=0,m;while((m=re.exec(line))){out+=esc(line.slice(at,m.index));const v=m[0],t=v.trimStart(),c=t.startsWith('//')||t.startsWith('#')?'comment':/^["'`]/.test(t)?'str':/^\d/.test(t)?'num':'kw';out+=`<span class="tok-${c}">${esc(v)}</span>`;at=m.index+v.length;}return out+esc(line.slice(at));}
   function codeHtml(src,isDiff){const lines=String(src||'').replace(/\r\n?/g,'\n').split('\n');return `<pre class="readercode${isDiff?' readerdiff':''}"><code>`+lines.map(line=>{const cls=isDiff?(line.startsWith('+')&&!line.startsWith('+++')?' add':line.startsWith('-')&&!line.startsWith('---')?' del':line.startsWith('@@')?' hunk':''):'';return `<span class="code-line${cls}">${(isDiff?esc(line):codeTokens(line))||' '}</span>`;}).join('')+'</code></pre>'}
   function readerFrame(r,src,sandbox){let f=READER_FRAMES.get(r.id);if(!f){f=document.createElement('iframe');f.className='readerframe';f.dataset.rid=r.id;f.src=src;if(sandbox)f.setAttribute('sandbox',sandbox);READER_FRAMES.set(r.id,f);}f.dataset.used=Date.now();return f}
   function trimReaderFrames(){const frames=[...READER_FRAMES.entries()].sort((a,b)=>(+a[1].dataset.used||0)-(+b[1].dataset.used||0));while(frames.length>5){const [id,f]=frames.shift();f.remove();READER_FRAMES.delete(id);}}
+  function nativeResourceBounds(){const body=document.querySelector('#termModal .readerbody');if(!body||body.offsetParent===null)return null;const r=body.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height};}
+  function hideNativeResource(){try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer').catch(()=>{});}catch(_){}}
+  function positionNativeResource(){const r=READER_ITEMS[readerState(currentReaderCard()).active],b=nativeResourceBounds();if(!b||!r||r.type!=='url'||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',b).catch(()=>{});}
+  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody');if(!body)return;body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(()=>{const b=nativeResourceBounds();if(!b)return;window.__TAURI__.core.invoke('open_resource_viewer',{url:r.url,...b}).catch(error=>{hideNativeResource();body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';});});}
   function showReaderResource(rid,noSave){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r)return;const s=readerState(card);s.active=rid;if(s.mode==='hidden')s.mode='split';document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
-    if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
-    else{body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(readerState(card).active!==rid)return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>body.innerHTML='<div class="readerempty">读取失败</div>');}
+    if(r.type==='url'&&window.__TAURI__?.core){showNativeResource(r);}
+    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else{hideNativeResource();body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(readerState(card).active!==rid)return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>body.innerHTML='<div class="readerempty">读取失败</div>');}
     renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true);toast('资料已自动更新');}}
   if(!READER_POLL)READER_POLL=setInterval(()=>{const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');if(row&&res&&m.style.display!=='none')loadReaderResources(row,res,codeLocList(row),false);},4000);
+  window.addEventListener('resize',()=>requestAnimationFrame(positionNativeResource));
   // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
   // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
   const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -2905,8 +2949,9 @@
       const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}</span>`+
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
+      const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
       return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
-        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+reload+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -2922,7 +2967,7 @@
     const rootSub=(fam.root.subtitle||'').trim();
     const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
     let html=`<div class="tside-context"><div class="ws-kicker">当前卡片家族</div><button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
-      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span><span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
@@ -3150,6 +3195,27 @@
       announceTerminalsChanged();
     }catch(err){ toast(t('tt_close_fail','终端关闭失败')+': '+((err&&err.message)||err)); }
     finally{ _closingTerms.delete(sid); await syncOpenTerminals(); }
+  }
+  // Explicit transcript re-sync. Unlike × (which only closes the ttyd view and
+  // keeps the live holder), this restarts Stray's Agent holder so Codex/Claude
+  // resumes from the newest JSONL written by an external CLI. The card and a
+  // sub-card's worktree/branch are deliberately left intact.
+  async function refreshCardSession(e,sid,name){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
+    const label=name||sid.slice(0,8);
+    if(!await confirmBox({title:`重新载入「${label}」？`,sub:'会重启这张卡在 Stray 里的终端和 Agent，再从磁盘上的最新会话历史恢复。\n\n如果你刚在命令行使用同一会话，请先退出外部 Codex / Claude，避免两个 Agent 同时写一份历史。',ok:'重新载入'}))return;
+    _closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
+    const m=getTermModal();_revealTerm(m);
+    const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
+    if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;_termsSave();persistTermIntent('activate',sid);
+    addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在同步最新会话历史…','重启 Stray Agent · 从 JSONL resume',sid);
+    try{
+      const r=await fetch(ORIGIN+'/api/terminal-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
+      setTermLoadingStage(sid,'已读取最新历史 · 正在连接终端…','等待 Codex / Claude 首帧');
+      addTerm(sid,j.url,!!j.reused);setActiveTerm(sid);announceTerminalsChanged();toast('✓ 已从最新历史重新载入');
+    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('重新载入失败：'+((err&&err.message)||err),5000);}
+    finally{_closingTerms.delete(sid);if(btn&&btn.isConnected)btn.classList.remove('busy');renderTermSide(m.dataset.sid);}
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is
   // nothing to merge. Sub-card branch merging (DD-031) is a different thing

@@ -68,6 +68,27 @@ def test_empty_or_missing():
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0
 
 
+def test_parent_links_do_not_depend_on_code_location():
+    """Cold restart: parent overlay survives an unavailable git/worktree helper."""
+    old_created_json, old_worktree = serve.CREATED_JSON, serve._worktree
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "created-cards.json")
+        with open(p, "w") as f:
+            json.dump({"tok": {"sid": "child", "parent": "parent"}}, f)
+        serve.CREATED_JSON = type(old_created_json)(p)
+        serve._worktree = None
+        mm = {"workspaces": [{"initiatives": [
+            {"id": "card::child", "sessions": ["child"]},
+        ]}]}
+        try:
+            assert serve._attach_code_location(mm) == 0
+            assert "parent_session_id" not in mm["workspaces"][0]["initiatives"][0]
+            assert serve._attach_parent_links(mm) == 1
+            assert mm["workspaces"][0]["initiatives"][0]["parent_session_id"] == "parent"
+        finally:
+            serve.CREATED_JSON, serve._worktree = old_created_json, old_worktree
+
+
 
 
 def test_holder_generating_maps_pane_to_status(monkey=None):

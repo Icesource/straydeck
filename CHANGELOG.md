@@ -10,6 +10,16 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **Codex 子卡无需再对话一次才恢复父子关系**：父关系除 SID 外以创建时持久化的
+  worktree 路径兜底；即使实际 rollout SID 尚待 hook 绑定，卡片和
+  `stray subtasks` 也能在重启或刷新后立即恢复层级。
+- **全屏工作面恢复中英文输入**：工作面使用明确允许成为 key window 的专属
+  `NSPanel` 子类，保留跨全屏 Space 能力，同时让输入法提交事件正确进入 terminal。
+- **重启或刷新后父子卡关系不再暂时消失**：装配时持久化 `parent_session_id`，并将
+  `/api/data` 的父子关系恢复从 git/code-location 缓存中解耦。
+- **桌面工作面可在其他应用的全屏 Space 正常召出**：工作面改为可激活的
+  `NSPanel`，与暗幕一起进入当前 Space；仍保持低于输入法的 floating 层级并显式成为
+  key window，terminal 键盘输入不受影响。
 - **外部资源状态映射 4 处修正**(`60a3c2b`):`a1` 完成态 `FINISH` 现归一为已完成
   (此前只认 `FINISHED` → 漏档落 `pending` → 误显「待评审」);发布单 DP 的
   `pending` 标签按类型显示「发布中」而非「待评审」;`publish:<app>:<flow>` 发布单

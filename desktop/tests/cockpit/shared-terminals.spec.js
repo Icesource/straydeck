@@ -19,6 +19,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
     window.__DATA_URLS = [];
+    window.__REFRESH_CALLS = [];
     if (activeSeed) localStorage.setItem('strayOpenTerms', JSON.stringify({ sids: [], active: activeSeed }));
     const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = (url, opts) => {
@@ -34,6 +35,10 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
         return okJson(window.__TAB_STATE);
       }
       if (u.includes('/api/terminals')) return okJson({ terminals: window.__SERVER_TERMS || [] }); // must precede /api/terminal
+      if (u.includes('/api/terminal-refresh')) {
+        const sid = JSON.parse(opts.body).sid; window.__REFRESH_CALLS.push(sid);
+        return okJson({ url: 'about:blank#refreshed-' + sid, sid, reused: false });
+      }
       if (u.includes('/api/terminal')) {
         const sid = JSON.parse(opts.body).sid;
         window.__TERMINAL_CALLS.push(sid);
@@ -218,4 +223,17 @@ test('native surface keeps the explicitly clicked card active over persisted act
   await page.evaluate(async () => { await window.syncOpenTerminals(); });
   expect(await page.$eval('#termModal', m => m.dataset.sid)).toBe('clicked-card');
   await expect(page.locator('iframe[data-sid="clicked-card"]')).not.toHaveClass(/off/);
+});
+
+test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'child-card', url: 'about:blank#stale' }],
+    tabState: { sids: ['child-card'], active: 'child-card' },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="child-card"]'));
+  await page.evaluate(async () => { window.confirmBox = async () => true; await window.refreshCardSession(null, 'child-card', '子卡'); });
+  expect(await page.evaluate(() => window.__REFRESH_CALLS)).toEqual(['child-card']);
+  await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /refreshed-child-card/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toContain('child-card');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
 });

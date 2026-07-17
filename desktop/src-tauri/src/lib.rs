@@ -14,7 +14,7 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -24,6 +24,7 @@ struct BaseUrl(String);
 pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
+pub const RESOURCE_LABEL: &str = "resource-inline";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
@@ -86,6 +87,9 @@ pub fn run() {
             restore_work_surface,
             open_dashboard,
             open_external,
+            open_resource_viewer,
+            position_resource_viewer,
+            hide_resource_viewer,
             get_widget_mode,
             toggle_widget_mode,
             sync_tray,
@@ -447,7 +451,7 @@ fn toggle_widget_mode(app: tauri::AppHandle) {
     set_widget_mode(&app, !cur);
 }
 
-/// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
+/// 点岛上的卡 → 召唤工作面:一个**可激活 · 浮全屏 · 透明**的专用面板,载
 /// 后台 pre-warm 一张卡的终端:点卡瞬间就 POST /api/terminal,把 `claude --resume` 的冷启
 /// 提前到 webview/cockpit 还在加载时并行进行(fire-and-forget,不阻塞召唤)。serve 端对同一
 /// sid 有复用判定 → 之后 cockpit 自己那次 POST 命中复用、秒回。sid 已 sanitize(仅 [\w-]),
@@ -552,7 +556,7 @@ fn open_work_surface(
     .build() else {
         return;
     };
-    platform::make_float(&win); // 普通可激活窗 + floating 层(低于输入法层 → IME 弹得出)
+    platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
@@ -664,6 +668,76 @@ fn open_external(url: String) {
     let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
+/// 把远程资料作为原生子 WebView 嵌进调用方工作面的中央 reader。它在视觉上属于
+/// 工作面，但不是跨站 iframe，所以企业 SSO 仍处在顶层浏览上下文。每个工作面只保留
+/// 一个子 WebView，连续切 MR 只 navigate，不创建窗口或系统浏览器 tab。
+#[tauri::command]
+async fn open_resource_viewer(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
+    let label = resource_label(webview.window().label());
+    let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = LogicalSize::new(width.max(1.0), height.max(1.0));
+    if let Some(child) = app.get_webview(&label) {
+        child.navigate(parsed).map_err(|e| e.to_string())?;
+        child.set_position(pos).map_err(|e| e.to_string())?;
+        child.set_size(size).map_err(|e| e.to_string())?;
+        child.show().map_err(|e| e.to_string())?;
+        child.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    webview
+        .window()
+        .add_child(WebviewBuilder::new(label, WebviewUrl::External(parsed)), pos, size)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn position_resource_viewer(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+        child
+            .set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)))
+            .map_err(|e| e.to_string())?;
+        child
+            .set_size(LogicalSize::new(width.max(1.0), height.max(1.0)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_resource_viewer(app: tauri::AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+        child.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn resource_label(window_label: &str) -> String {
+    format!("{RESOURCE_LABEL}-{window_label}")
+}
+
+fn resource_url(raw: &str) -> Option<tauri::Url> {
+    let url: tauri::Url = raw.parse().ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(url)
+}
+
 /// 切 app 激活策略。true=Regular(大看板 = 普通主应用窗:Dock 图标 + Cmd+Tab + 原生全屏,
 /// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
 /// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
@@ -700,6 +774,19 @@ fn work_surface_regular(app: &tauri::AppHandle) -> bool {
 
 fn dashboard_requires_regular(focused: bool, fullscreen: bool) -> bool {
     focused || fullscreen
+}
+
+#[cfg(test)]
+mod resource_viewer_tests {
+    use super::resource_url;
+
+    #[test]
+    fn accepts_web_resources_only() {
+        assert!(resource_url("https://code.example/mr/1").is_some());
+        assert!(resource_url("http://127.0.0.1:9876/").is_some());
+        assert!(resource_url("file:///tmp/secret").is_none());
+        assert!(resource_url("javascript:alert(1)").is_none());
+    }
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),

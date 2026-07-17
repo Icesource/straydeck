@@ -59,6 +59,9 @@ tab 同步 `1fcdd9a`、live 新鲜窗口 `f655ef6`)
 
 ### 5. 子卡
 - = 带独立 worktree 的会话 + 父链接(认父 sid)。入口 = 主卡终端视图里「+子卡」,父隐式 = 当前卡。
+- 父链接是持久数据：Layer-2 从 `created-cards.json` 把 `parent_session_id` 写进
+  `dashboard.json`；`/api/data` 另做独立 overlay 兼容旧缓存/刚创建卡，绝不能依赖
+  code-location/git 缓存是否已热。
 - 价值 = 并行支线 + 合并回主干(对 Agent View 的差异点)。
 
 ### 6. 消失规则

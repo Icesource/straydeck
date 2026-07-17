@@ -220,17 +220,53 @@ def _firstline(s):
     return (s or "").splitlines()[0].strip() if s else ""
 
 
+def _parent_indexes(doc):
+    """Build durable parent indexes for render-time family recovery.
+
+    SID is the primary identity. Codex cannot pre-mint one, though, and a
+    freshly spawned/restarted rollout can temporarily leave the registry SID
+    empty or different from the session that the mechanical assembler already
+    rendered. A sub-card's worktree path is recorded synchronously at spawn and
+    is therefore the stable fallback across that window.
+    """
+    by_session, by_worktree = {}, {}
+    for ent in (doc or {}).values():
+        if not isinstance(ent, dict) or not ent.get("parent"):
+            continue
+        if ent.get("sid"):
+            by_session[ent["sid"]] = ent["parent"]
+        if ent.get("worktree_path"):
+            by_worktree[os.path.realpath(ent["worktree_path"])] = ent["parent"]
+    return by_session, by_worktree
+
+
+def _card_parent(init, by_session, by_worktree):
+    """Resolve a rendered card's parent, preferring exact SID over worktree."""
+    for sid in (init.get("sessions") or []):
+        if sid in by_session:
+            return by_session[sid]
+    candidates = []
+    worktree = (init.get("code_location") or {}).get("worktree")
+    if worktree:
+        candidates.append(worktree)
+    candidates.extend(init.get("linked_cwds") or [])
+    for path in candidates:
+        if path and os.path.realpath(path) in by_worktree:
+            return by_worktree[os.path.realpath(path)]
+    return None
+
+
 def subtask_metadata(parent_sid, mindmap, doc, jsonl_lookup=None):
     """The low-token progress digest a PARENT pulls (`stray subtasks`): one entry
     per child card of parent_sid, from the cards' existing summaries — no AI.
     Ported from _subcards.subtask_metadata; reads the unified registry's parent links."""
-    children = {sid for sid, ent in by_sid(doc).items() if ent.get("parent") == parent_sid}
+    by_session, by_worktree = _parent_indexes(doc)
     out = []
     for w in (mindmap or {}).get("workspaces", []) or []:
         for i in w.get("initiatives", []) or []:
-            sid = next((s for s in (i.get("sessions") or []) if s in children), None)
-            if not sid:
+            if _card_parent(i, by_session, by_worktree) != parent_sid:
                 continue
+            sid = next(iter(i.get("sessions") or []), None)
             cl = i.get("code_location") or {}
             out.append({
                 "name": i.get("name"), "session_id": sid,
@@ -244,21 +280,22 @@ def subtask_metadata(parent_sid, mindmap, doc, jsonl_lookup=None):
 
 def link(mindmap, doc):
     """Set init['parent_session_id'] on every card whose session is a registered
-    created card with a parent. Pure render-time enrichment (mirrors the old
-    _subcards.link). Returns count linked."""
+    created card with a parent. SID is authoritative; recorded worktree is the
+    fallback while a Codex child is not yet bound to the rendered rollout SID.
+    Pure render-time enrichment (mirrors the old _subcards.link). Returns count
+    linked."""
     if not mindmap or not doc:
         return 0
-    parent_of = {sid: ent.get("parent") for sid, ent in by_sid(doc).items() if ent.get("parent")}
-    if not parent_of:
+    by_session, by_worktree = _parent_indexes(doc)
+    if not by_session and not by_worktree:
         return 0
     n = 0
     for ws in mindmap.get("workspaces", []) or []:
         for init in ws.get("initiatives", []) or []:
-            for s in (init.get("sessions") or []):
-                if s in parent_of:
-                    init["parent_session_id"] = parent_of[s]
-                    n += 1
-                    break
+            parent = _card_parent(init, by_session, by_worktree)
+            if parent:
+                init["parent_session_id"] = parent
+                n += 1
     return n
 
 
