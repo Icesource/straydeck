@@ -18,11 +18,12 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
+    window.__DATA_URLS = [];
     if (activeSeed) localStorage.setItem('strayOpenTerms', JSON.stringify({ sids: [], active: activeSeed }));
     const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = (url, opts) => {
       const u = String(url);
-      if (u.includes('/api/data')) return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } });
+      if (u.includes('/api/data')) { window.__DATA_URLS.push(u); return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } }); }
       if (u.includes('/api/live')) return okJson({ live: {} });
       if (u.includes('/api/chat')) return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true });
       if (u.includes('/api/new-session')) return okJson({ url: 'about:blank#new-card', token: 'new-card' });
@@ -64,6 +65,15 @@ test('opening a terminal records the active tab in shared localStorage (not sess
   // active must NOT live in sessionStorage (that would keep the two webviews un-shared)
   const inSession = await page.evaluate(() => sessionStorage.getItem('strayOpenTerms'));
   expect(inSession).toBeNull();
+});
+
+test('open workbench identifies only its active sid for targeted git refresh', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    await window.openTerminal(null, 'hot-card');
+    await window.loadData();
+  });
+  expect(await page.evaluate(() => window.__DATA_URLS.some(u => u.includes('active_sid=hot-card')))).toBe(true);
 });
 
 test('a fresh view restores the SAME tab set from the server (/api/terminals), lands on active', async ({ page }) => {

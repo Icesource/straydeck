@@ -116,8 +116,9 @@ def test_merge_status_counts_untracked_as_dirty():
         ms = _worktree.merge_status(d, wt, "worktree-sub")
         assert ms and ms["dirty"] is False                  # 干净
         open(os.path.join(wt, "untracked.txt"), "w").write("draft")   # 未跟踪文件
-        _worktree._MERGE_CACHE.clear()
-        ms2 = _worktree.merge_status(d, wt, "worktree-sub")
+        stale = _worktree.merge_status(d, wt, "worktree-sub")
+        assert stale["dirty"] is False                      # 普通调用仍受 8s 内层缓存保护
+        ms2 = _worktree.merge_status(d, wt, "worktree-sub", force=True)
         assert ms2["dirty"] is True, "未跟踪文件必须算 dirty(和关闭守卫一致)"
 
 
