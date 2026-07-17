@@ -2086,7 +2086,7 @@ _CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三
                               # 每 12s 就为 ~26 张卡 fork git,实测 /api/data 飙到 3~6s,
                               # 页面看着就是「挂了」。分支/merge 状态最多滞后 2 分钟,值。
                               # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
-_CODELOC_ACTIVE_TTL = 3.0     # 当前工作面 / running 卡只刷新这一张,不扫全看板
+_CODELOC_ACTIVE_TTL = 2.5     # 给 3s UI 轮询留余量；只刷新当前/running 卡
 _LIVE_CODELOC_MTIMES: dict = {}  # sid -> live hook file mtime_ns
 _LIVE_HOOK_SIGNAL_SECS = 15.0    # serve 重启后首次看见的近期 hook 也不能漏
 
