@@ -13,8 +13,8 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, hash = '', nativeSurface = false } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, nativeSurface }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, hash = '', nativeSurface = false } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, nativeSurface }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
@@ -41,7 +41,10 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
         if (b.action === 'close') window.__TAB_STATE.sids = window.__TAB_STATE.sids.filter(s => s !== b.sid);
         return okJson(window.__TAB_STATE);
       }
-      if (u.includes('/api/terminals')) return okJson({ terminals: window.__SERVER_TERMS || [] }); // must precede /api/terminal
+      if (u.includes('/api/terminals')) {
+        if (deferredRestore) return new Promise(resolve => { window.__RESOLVE_RESTORE = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ terminals: window.__SERVER_TERMS || [] }) }); });
+        return okJson({ terminals: window.__SERVER_TERMS || [] });
+      } // must precede /api/terminal
       if (u.includes('/api/terminal-refresh')) {
         const sid = JSON.parse(opts.body).sid; window.__REFRESH_CALLS.push(sid);
         return okJson({ url: 'about:blank#refreshed-' + sid, sid, reused: false });
@@ -60,7 +63,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed, tabState, deferredSid, nativeSurface });
+  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, nativeSurface });
   await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -230,6 +233,24 @@ test('native surface keeps the explicitly clicked card active over persisted act
   await page.evaluate(async () => { await window.syncOpenTerminals(); });
   expect(await page.$eval('#termModal', m => m.dataset.sid)).toBe('clicked-card');
   await expect(page.locator('iframe[data-sid="clicked-card"]')).not.toHaveClass(/off/);
+});
+
+test('native surface shows the clicked tab immediately while terminal restore is still pending', async ({ page }) => {
+  await mount(page, {
+    hash: '#surface=slow-card',
+    deferredRestore: true,
+  });
+
+  // The server has deliberately not answered /api/terminals yet. Navigation UI
+  // must still exist now, instead of appearing only when the ttyd is ready.
+  await expect(page.locator('#termModal')).toBeVisible();
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /slow-card/);
+  await expect(page.locator('iframe[data-sid="slow-card"][data-pending]')).toHaveCount(1);
+  await expect(page.locator('.term-loading')).toBeVisible();
+  expect(await page.evaluate(() => typeof window.__RESOLVE_RESTORE)).toBe('function');
+
+  await page.evaluate(() => window.__RESOLVE_RESTORE());
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('slow-card');
 });
 
 test('native workbench owns its dim backdrop and backdrop click always dismisses it', async ({ page }) => {

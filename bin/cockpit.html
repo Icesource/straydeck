@@ -2020,15 +2020,37 @@
   // 到在跑 holder → 秒开、不冷 resume;召唤的若是 claude-stray 这种活会话也走这条不卡),再聚焦召唤卡;
   // 召唤卡不在活组里才回退到冷开。
   let _surfaceRequestedSid=(location.hash.match(/surface=([\w-]+)/)||[])[1]||'';
+  let _surfaceOpenSeq=0;
   async function surfaceOpen(sid){
+    const seq=++_surfaceOpenSeq;
     _surfaceRequestedSid=sid||_surfaceRequestedSid;
-    const restored=await restoreOpenTerminals(sid),list=restored.list||[];
+    // Navigation must be optimistic: put the clicked card/tab on screen before
+    // asking the server which ttyds are already alive.  The old order awaited
+    // both restore endpoints first, so a card click appeared to do nothing and
+    // the tab arrived seconds later together with the terminal.
     const m=getTermModal();
+    _revealTerm(m);
+    if(sid){
+      if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);
+      _savedTermActive=sid;persistTermIntent('open',sid);
+      addPendingTerm(sid);setActiveTerm(sid);
+      showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),'阶段 1/3 · 检查现有终端',sid);
+    }
+    const restored=await restoreOpenTerminals(sid),list=restored.list||[];
+    // location.hash assignment plus the explicit shell event can deliver the
+    // same navigation twice. Only the latest invocation may finish it.
+    if(seq!==_surfaceOpenSeq)return;
     reconcileTermFrames(m,list);
-    const has = sid && m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
-    if(has||list.length) _revealTerm(m);
-    if(sid&&has){ setActiveTerm(sid); hideTermLoading(); }
-    else if(sid){ openTerminal(null,sid); }               // 召唤卡不在活组 → 冷开它
+    const target = sid && m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const ready = target && !target.dataset.pending;
+    if(sid&&ready){ setActiveTerm(sid); hideTermLoading(); }
+    else if(sid){
+      // Let openTerminal own the actual request/loading lifecycle. Its pending
+      // guard intentionally avoids duplicate resumes, so remove our purely
+      // visual optimistic placeholder before handing off.
+      if(target&&target.dataset.pending)target.remove();
+      void openTerminal(null,sid);
+    }                                                     // 召唤卡不在活组 → 冷开它
     else if(list.length){ setActiveTerm(list[0].sid); hideTermLoading(); }
   }
   function termFromHash(){const m=location.hash.match(/(?:term|surface)=([\w-]+)/); if(!m)return;
@@ -3574,7 +3596,7 @@
       var st=document.createElement('style'); st.textContent='@keyframes wsSpin{to{transform:rotate(360deg)}}'; document.head.appendChild(st);
       var iv=setInterval(function(){ if(document.querySelector('.termmask')){ l.remove(); clearInterval(iv); } },150);
       setTimeout(function(){ l.remove(); clearInterval(iv); },8000); })();
-    const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 900);
+    const m=location.hash.match(/surface=([\w-]+)/); if(m) setTimeout(()=>termFromHash(), 0);
     // 点【被 webview 接住的空白】(如终端下方缩略条区等不透明区,非可交互元素)→ 收起工作面。
     // 注意:透明 gap 的点击会穿透到后面的 IDE、webview 根本收不到,那条由壳的【失焦收起】兜底
     // (穿透那一下激活后面 app → 工作面失焦 → 隐藏)。所以这里只管接得住的空白。
