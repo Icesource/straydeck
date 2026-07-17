@@ -537,7 +537,6 @@ fn open_work_surface(
     name: Option<String>,
     band: Option<String>,
 ) {
-    let _ = view;
     let safe = sanitize(&sid);
     if safe.is_empty() {
         return;
@@ -546,7 +545,12 @@ fn open_work_surface(
     // ttyd + tmux + `claude --resume` 的冷启和「建 webview + 载 cockpit + JS 延时」重叠,
     // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
     // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
-    prewarm_terminal(&base.0, &safe);
+    // chat/new-session callers already own a live ttyd; presenting that terminal
+    // must not also run the normal card-resume prewarm path.  Card clicks and
+    // Opt-1's first fallback keep the existing prewarm behaviour.
+    if view.as_deref() != Some("existing") {
+        prewarm_terminal(&base.0, &safe);
+    }
     // 看板在前台或仍在原生全屏 → 保持 Regular(看板不掉全屏);否则 → Accessory(浮外部全屏)。
     set_policy(work_surface_regular(&app));
     // 记下卡名/分带,收起时给恢复胶囊显示。

@@ -94,7 +94,8 @@ _MERGE_CACHE: dict = {}   # worktree_path -> (tip, index_mtime, ts, result)
 _MERGE_TTL = 8.0          # wall-clock ceiling so UNCOMMITTED edits surface too
 
 
-def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time):
+def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
+                 force: bool = False):
     """Is this sub-card branch's work already absorbed elsewhere, and is its
     tree clean? Returns {merged, ahead, dirty} or None.
       - merged: the branch tip is contained in some OTHER branch (its commits
@@ -119,7 +120,8 @@ def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time):
         idx_mtime = 0.0
     now = _now()
     cached = _MERGE_CACHE.get(worktree)
-    if cached and cached[0] == tip and cached[1] == idx_mtime and now - cached[2] < _MERGE_TTL:
+    if (not force and cached and cached[0] == tip and cached[1] == idx_mtime
+            and now - cached[2] < _MERGE_TTL):
         return cached[3]
     contains = _git(main_repo, "branch", "--format=%(refname:short)",
                     "--contains", tip) or ""

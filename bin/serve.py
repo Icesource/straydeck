@@ -796,9 +796,22 @@ def live_snapshot() -> dict:
             continue
         sid = rec.get("session_id") or f.stem
         try:
-            age = now - f.stat().st_mtime
+            fst = f.stat()
+            age = now - fst.st_mtime
+            live_mtime = fst.st_mtime_ns
         except Exception:
             age = 0
+            live_mtime = 0
+        # Every Agent hook updates exactly one live file. Observe that existing
+        # signal here (the cockpit already polls /api/live) and refresh only its
+        # git state. An old first sight merely establishes a baseline so a serve
+        # restart does not fan out; a just-written first sight still counts.
+        previous_mtime = _LIVE_CODELOC_MTIMES.get(sid)
+        _LIVE_CODELOC_MTIMES[sid] = live_mtime
+        hook_signaled = ((previous_mtime is not None and live_mtime != previous_mtime)
+                         or (previous_mtime is None and age <= _LIVE_HOOK_SIGNAL_SECS))
+        if hook_signaled:
+            _request_codeloc_refresh(sid, 0.0)
         status = rec.get("status")
         if status == "ended" and age > 3600:
             continue
@@ -862,6 +875,10 @@ def live_snapshot() -> dict:
                                "_inferred": "pane-waiting"}
                     else:
                         rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
+        # Running cards are the only background hot set. At most one async git
+        # refresh per sid per short TTL; cold/quiet cards keep the 120s policy.
+        if rec.get("status") == "running" and not hook_signaled:
+            _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
         out[sid] = rec
     return out
 
@@ -2085,9 +2102,14 @@ _CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三
                               # 每 12s 就为 ~26 张卡 fork git,实测 /api/data 飙到 3~6s,
                               # 页面看着就是「挂了」。分支/merge 状态最多滞后 2 分钟,值。
                               # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
+_CODELOC_ACTIVE_TTL = 2.5     # 给 3s UI 轮询留余量；只刷新当前/running 卡
+_LIVE_CODELOC_MTIMES: dict = {}  # sid -> live hook file mtime_ns
+_LIVE_HOOK_SIGNAL_SECS = 15.0    # serve 重启后首次看见的近期 hook 也不能漏
 
 
 _CODELOC_INFLIGHT: set = set()
+_CODELOC_NOTIFY: set = set()    # targeted refreshes that should wake the UI on completion
+_CODELOC_EVENT_SEQ = [0]
 _CODELOC_GUARD = threading.Lock()
 _CODELOC_POOL = None
 
@@ -2106,6 +2128,7 @@ def _codeloc_refresh_async(sid: str) -> None:
                                                thread_name_prefix="codeloc")
 
     def _work():
+        updated = False
         try:
             cwd = _resume_cwd_for(sid)
             cl = _worktree.code_location_for_cwd(cwd) if cwd else None
@@ -2113,21 +2136,62 @@ def _codeloc_refresh_async(sid: str) -> None:
             if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
                 try:
                     ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
-                                                cl["branch"]) or None
+                                                cl["branch"], force=True) or None
                 except Exception:
                     ms = None
             _CODELOC_CACHE[sid] = (time.time(), cl, ms)
+            updated = True
         except Exception:
             pass
         finally:
             with _CODELOC_GUARD:
                 _CODELOC_INFLIGHT.discard(sid)
+                notify = sid in _CODELOC_NOTIFY
+                _CODELOC_NOTIFY.discard(sid)
+                if updated and notify:
+                    _CODELOC_EVENT_SEQ[0] += 1
 
     try:
         _CODELOC_POOL.submit(_work)
     except Exception:
         with _CODELOC_GUARD:
             _CODELOC_INFLIGHT.discard(sid)
+
+
+def _request_codeloc_refresh(sid: str, max_age: float = 0.0) -> bool:
+    """Schedule one sid's git enrichment when its cached value is old enough.
+
+    The stale value remains available while the bounded worker refreshes it, so
+    a hook/current-workbench signal never makes the badge disappear and never
+    blocks /api/data. Returns whether a refresh was requested (inflight dedupe
+    still applies inside _codeloc_refresh_async)."""
+    sid = str(sid or "").strip()
+    if not sid:
+        return False
+    hit = _CODELOC_CACHE.get(sid)
+    if hit is not None and time.time() - hit[0] < max(0.0, max_age):
+        return False
+    with _CODELOC_GUARD:
+        _CODELOC_NOTIFY.add(sid)
+    _codeloc_refresh_async(sid)
+    return True
+
+
+def _request_repo_codeloc_refresh(main_repo: str, *extra_sids: str) -> int:
+    """Refresh cached cards belonging to one repo after a merge/landing.
+
+    Iterating the in-memory cache is cheap; only matching sids fork git. This
+    catches both the sub-card and the target/main card without a cold-board scan.
+    """
+    targets = {str(s) for s in extra_sids if s}
+    if main_repo:
+        for sid, hit in list(_CODELOC_CACHE.items()):
+            cl = hit[1] if hit else None
+            if cl and cl.get("main_repo") == main_repo:
+                targets.add(sid)
+    for sid in targets:
+        _request_codeloc_refresh(sid, 0.0)
+    return len(targets)
 
 
 def _attach_code_location(mindmap: dict) -> int:
@@ -2171,16 +2235,20 @@ def _attach_code_location(mindmap: dict) -> int:
 
 
 def _attach_parent_links(mindmap: dict) -> int:
-    """Overlay durable sub-card parent links on every /api/data response.
+    """Overlay durable sub-card parent links independently of other enrichments.
 
-    This must stay independent of code-location/git enrichment.  It used to sit
-    at the tail of _attach_code_location(), so a cold restart, missing worktree
-    helper, or any earlier git exception silently skipped the family relation;
-    a later message warmed the cache and made the children appear again.
+    New mechanical dashboards persist this field themselves.  Keep this read-side
+    repair for older/stale dashboard.json files, but do not couple card hierarchy
+    to git/code-location availability or to the broad resource-enrichment try
+    block: hierarchy must survive every page refresh even if those optional
+    enrichments fail.
     """
     if _created is None or not mindmap:
         return 0
-    return _created.link(mindmap, _created.load(str(CREATED_JSON)))
+    try:
+        return _created.link(mindmap, _created.load(str(CREATED_JSON)))
+    except Exception:
+        return 0
 
 
 _ARCH_SIDS_CACHE: tuple = (None, set())   # (signature, sids)
@@ -2824,6 +2892,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.end_headers()
         last_sig = None
         last_term_sig = None
+        last_git_seq = _CODELOC_EVENT_SEQ[0]
         last_keepalive = time.time()
         try:
             while True:
@@ -2844,6 +2913,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                       + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                     last_term_sig = term_sig
+                    last_keepalive = now
+                git_seq = _CODELOC_EVENT_SEQ[0]
+                if git_seq != last_git_seq:
+                    self.wfile.write(("event: git-status\ndata: " + str(git_seq)
+                                      + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    last_git_seq = git_seq
                     last_keepalive = now
                 elif now - last_keepalive > 15:
                     self.wfile.write(b": keepalive\n\n")
@@ -3181,6 +3257,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _rekey_captured_terminals()
         except Exception:
             pass
+        # The open V3 workbench identifies its current sid. Refresh that one
+        # card on the short hot TTL while every other quiet card stays at 120s.
+        # This only schedules background work; /api/data always serves promptly.
+        try:
+            active_sid = (parse_qs(urlparse(self.path).query).get("active_sid") or [""])[0]
+            if active_sid:
+                _request_codeloc_refresh(active_sid, _CODELOC_ACTIVE_TTL)
+        except Exception:
+            pass
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
@@ -3209,10 +3294,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
         try:
-            _attach_parent_links(data.get("mindmap"))  # durable, never coupled to git overlays
-        except Exception:
-            pass
-        try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
             _attach_resource_identity(data.get("mindmap"))  # DD-035 S1: canonical type/identity
@@ -3232,6 +3313,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _merge_pending_cards(data.get("mindmap"))
         except Exception:
             pass
+        # Parent/child identity is a structural invariant.  Repair legacy
+        # dashboards after placeholders are merged, in its own failure boundary;
+        # never let a git/resource/status error promote a child to a main card.
+        _attach_parent_links(data.get("mindmap"))
         # Sync health for the empty/first-run state + configured AI worker.
         data["sync"] = _read_sync_status()
         worker = _background_worker()

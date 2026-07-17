@@ -459,6 +459,18 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
         ws_for(ws_name, ws_cwd)["initiatives"].append(init)
     c.mint_sealed_initiatives(new_mm, all_summaries, list(dead_ids))
 
+    # The summary-less carry-forward path above deliberately preserves PRIOR
+    # verbatim.  Backfill its structural parent from the durable registry too,
+    # otherwise a temporarily missing summary could still promote a sub-card to
+    # the top level for one assembly round.
+    for ws in new_mm["workspaces"]:
+        for init in ws["initiatives"]:
+            for sid in (init.get("sessions") or []):
+                parent = (created_map.get(sid) or {}).get("parent")
+                if parent:
+                    init["parent_session_id"] = parent
+                    break
+
     # ---- 4. workspace stamps + deterministic order ----
     for ws in new_mm["workspaces"]:
         ws["last_activity_at"] = max(

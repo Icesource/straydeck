@@ -778,8 +778,10 @@ class SubcardAPI:
             S._merge.update_job(str(S.MERGE_JOBS_JSON), sid, wip_block=None)
             self._nudge_sub_session(sid, self._merge_instruction(target)) or \
                 self._resume_sub_with(sid, self._merge_instruction(target))
+            S._request_repo_codeloc_refresh(main_repo, sid)
             return self._reply(200, {"ok": True, "requeued": True, "target": target,
                                      "hint": "已让子卡重新合并 " + target})
+        S._request_repo_codeloc_refresh(main_repo, sid)
         return self._reply(200, {"ok": True, "queued": not started, "target": target})
 
 
@@ -893,6 +895,9 @@ class SubcardAPI:
                 self._start_merge_job(nxt)
             except Exception:
                 pass
+        # Landing changed both the sub/target relationship and usually the main
+        # checkout HEAD. Refresh only cards already known to belong to this repo.
+        S._request_repo_codeloc_refresh(main_repo, job.get("sub_sid") or "")
         threading.Thread(target=S.regenerate_html, daemon=True).start()
         return self._reply(200, {"ok": True, "target": target, "landed": sub_branch,
                                  "kept": True,
