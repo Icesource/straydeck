@@ -671,13 +671,20 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
 /// surface. Adding/focusing a child WKWebView can make AppKit reorder panels,
 /// so resource open explicitly repairs the two parent layers.
 fn reassert_work_surface_layers(app: &tauri::AppHandle) {
-    if let Some(s) = app.get_webview_window(SCRIM_LABEL) {
-        let _ = s.show();
-        platform::make_scrim(&s);
-    }
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        platform::ws_show(&w);
-    }
+    // `open_resource_viewer` is an async command and is polled on a Tokio
+    // worker. AppKit window ordering is main-thread-only and traps the whole
+    // process (SIGTRAP: "Must only be used from the main thread") if the raw
+    // objc shims below are called from that worker.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
+            let _ = s.show();
+            platform::make_scrim(&s);
+        }
+        if let Some(w) = handle.get_webview_window(WS_LABEL) {
+            platform::ws_show(&w);
+        }
+    });
 }
 
 /// 手动窗口拖动 —— External URL 下 Tauri 不注入 data-tauri-drag-region,且 start_dragging() 异步调用
