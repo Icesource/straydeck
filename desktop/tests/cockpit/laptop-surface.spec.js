@@ -31,6 +31,9 @@ test('V3-light rails remain outside the terminal on a laptop viewport', async ({
     return {
       leftPosition: style('.termside').position,
       rightPosition: style('.termres').position,
+      leftWidth: Math.round(left.width),
+      rightWidth: Math.round(right.width),
+      centerWidth: Math.round(center.width),
       leftGap: Math.round(center.left - left.right),
       rightGap: Math.round(right.left - center.right),
       leftHeight: Math.round(left.height),
@@ -41,6 +44,9 @@ test('V3-light rails remain outside the terminal on a laptop viewport', async ({
 
   expect(geometry.leftPosition).toBe('fixed');
   expect(geometry.rightPosition).toBe('fixed');
+  expect(geometry.leftWidth).toBe(248);
+  expect(geometry.rightWidth).toBe(280);
+  expect(geometry.centerWidth).toBeGreaterThan(900);
   expect(geometry.leftGap).toBe(10);
   expect(geometry.rightGap).toBe(8);
   expect(geometry.leftHeight).toBeLessThan(geometry.viewportHeight * 0.8);

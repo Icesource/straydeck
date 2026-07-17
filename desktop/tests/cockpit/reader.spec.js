@@ -69,8 +69,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
   await page.waitForTimeout(500); // let the one-shot V3 entrance animation settle
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres'),i=box('.termidentity');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railIdentityGap:Math.round(r.top-i.top),railBottomOver:Math.round(r.bottom-c.bottom)}; });
-  expect(geometry.left).toBe(224); expect(geometry.right).toBe(250);
-  expect(geometry.center).toBeGreaterThanOrEqual(1350);
+  expect(geometry.left).toBe(248); expect(geometry.right).toBe(280);
+  expect(geometry.center).toBeGreaterThanOrEqual(1370);
   // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
   expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
   expect(Math.abs(geometry.railIdentityGap)).toBe(0); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);

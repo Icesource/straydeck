@@ -11,6 +11,7 @@ set -euo pipefail
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 SERVE_PY="$REPO_ROOT/bin/serve.py"
+. "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 # Rust toolchain: rustup installs to ~/.cargo, but a shell opened BEFORE the
 # install won't have it on PATH yet (cargo/tauri then fail). Bootstrap it.

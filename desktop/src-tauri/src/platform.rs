@@ -277,6 +277,52 @@ pub fn make_scrim(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_scrim(_win: &tauri::WebviewWindow) {}
 
+/// Dismiss the work surface when Cocoa assigns a click to the scrim panel.
+///
+/// A non-activating NSPanel may consume its first click before WKWebView emits
+/// `pointerdown`, so scrim.html alone is not a reliable close path. A local
+/// NSEvent monitor sees that first click. Filtering by `windowNumber` is the
+/// important guard: clicks inside the work surface, terminal, or rails continue
+/// normally and never reach this branch.
+#[cfg(target_os = "macos")]
+pub fn install_scrim_dismiss(app: tauri::AppHandle, scrim: &tauri::WebviewWindow) {
+    use block::ConcreteBlock;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use tauri::{Emitter, Manager};
+
+    let Ok(ptr) = scrim.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let scrim_number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
+    let handler = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
+        if !event.is_null() {
+            let event_number: i64 = unsafe { msg_send![event, windowNumber] };
+            if event_number == scrim_number {
+                if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
+                    let _ = win.hide();
+                }
+                let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+            }
+        }
+        event
+    });
+    let handler = handler.copy();
+    unsafe {
+        let _monitor: *mut Object = msg_send![
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler); // app-lifetime monitor
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_scrim_dismiss(_app: tauri::AppHandle, _scrim: &tauri::WebviewWindow) {}
+
 /// 工作面专用的「显示到当前 Space 前面」—— 同 show_over_fullscreen,但用 WS_WINDOW_LEVEL
 /// (floating 3)而非 POPUP(101)。101 会盖住输入法候选框,工作面用低层让 IME 弹得出来。
 #[cfg(target_os = "macos")]

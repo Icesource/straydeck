@@ -10,6 +10,12 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **桌面工作面暗幕重新支持点击收起**：除 WKWebView `pointerdown` 外增加按 scrim
+  窗口号过滤的原生 Cocoa 点击兜底，macOS 吞掉非激活面板第一击时也能可靠关闭；同时
+  左侧卡片族与右侧资料栏分别加宽至 248px / 280px，大屏内容簇扩至 1920px。
+- **桌面壳跨子卡保持单实例**：三个开发/真实启动脚本会在已有实例运行时提前退出，
+  二进制再以跨 worktree 的用户级 `flock` 关闭并发启动竞态；并行 UI 调试必须显式设置
+  `STRAY_DESKTOP_ALLOW_MULTIPLE=1`。
 - **Codex 子卡无需再对话一次才恢复父子关系**：父关系除 SID 外以创建时持久化的
   worktree 路径兜底；即使实际 rollout SID 尚待 hook 绑定，卡片和
   `stray subtasks` 也能在重启或刷新后立即恢复层级。

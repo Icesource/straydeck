@@ -13,7 +13,10 @@
 <body>
 <script>
   const inv=(c)=>{ try{ window.__TAURI__ && window.__TAURI__.core.invoke(c); }catch(_){} };
-  document.addEventListener('mousedown', ()=>inv('close_work_surface'));
+  // Native Cocoa also monitors this panel because macOS may consume the first
+  // click before WKWebView sees it. Keep the web path for keyboard/synthetic
+  // pointer input and non-macOS builds; both paths are deliberately idempotent.
+  document.addEventListener('pointerdown', ()=>inv('peek_work_surface'));
 </script>
 </body>
 </html>

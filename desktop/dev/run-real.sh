@@ -14,6 +14,7 @@ set -euo pipefail
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 WORKTREE_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"          # the worktree (has surface-mode cockpit.html)
 MAIN_CACHE="/Users/bby/Code/claude-stray/cache"        # REAL cache (serve.py default = <main repo>/cache)
+. "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
 command -v cargo >/dev/null 2>&1 || { echo "run-real: cargo not found (source ~/.cargo/env)" >&2; exit 1; }

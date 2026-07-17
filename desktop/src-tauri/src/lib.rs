@@ -41,7 +41,60 @@ fn hotkey_from_env(var: &str, default: &str) -> String {
     std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
+/// One desktop shell per logged-in user, shared across every git worktree.
+///
+/// Launcher scripts provide a friendly pre-check, but two child cards can race
+/// between that check and exec. This advisory flock is acquired by the binary
+/// itself and held for the entire Tauri event loop, closing that race without a
+/// stale PID file after crashes. Tests that intentionally compare two native
+/// shells must opt in explicitly with STRAY_DESKTOP_ALLOW_MULTIPLE=1.
+#[cfg(target_os = "macos")]
+fn lock_desktop_instance_at(path: &std::path::Path) -> Result<std::fs::File, String> {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("cannot open desktop instance lock {}: {e}", path.display()))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        return Err("another claude-stray desktop shell is already running".into());
+    }
+    let _ = file.set_len(0);
+    let _ = write!(file, "{}\n", std::process::id());
+    Ok(file)
+}
+
+#[cfg(target_os = "macos")]
+fn acquire_desktop_instance() -> Result<Option<std::fs::File>, String> {
+    if std::env::var("STRAY_DESKTOP_ALLOW_MULTIPLE").as_deref() == Ok("1") {
+        return Ok(None);
+    }
+    let uid = unsafe { libc::getuid() };
+    let path = std::env::temp_dir().join(format!("claude-stray-desktop-{uid}.lock"));
+    lock_desktop_instance_at(&path).map(Some)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn acquire_desktop_instance() -> Result<Option<std::fs::File>, String> {
+    Ok(None)
+}
+
 pub fn run() {
+    // Keep this guard in `run`'s stack until the event loop exits. Acquiring it
+    // before plugins/hotkeys prevents a rejected second process from briefly
+    // stealing global shortcuts or showing a duplicate island.
+    let _instance_guard = match acquire_desktop_instance() {
+        Ok(guard) => guard,
+        Err(reason) => {
+            eprintln!("[shell] {reason}; exiting duplicate instance.");
+            return;
+        }
+    };
     use tauri_plugin_global_shortcut::ShortcutState;
     let hk_work_s = hotkey_from_env("STRAY_HK_WORK", "Alt+Digit1");
     let hk_island_s = hotkey_from_env("STRAY_HK_ISLAND", "Alt+Digit2");
@@ -242,6 +295,11 @@ pub fn run() {
                 .visible(false)
                 .build()?;
             platform::make_scrim(&scrim);
+            // A non-activating NSPanel's first click is not guaranteed to reach
+            // WKWebView. Native monitoring makes every real scrim click dismiss
+            // the work surface; it filters by the scrim's own window number, so
+            // terminal/rail clicks are untouched.
+            platform::install_scrim_dismiss(handle.clone(), &scrim);
             // 暗幕显隐【镜像工作面可见性】的轮询:工作面从很多路径隐藏(关闭/失焦/peek/全局监听),
             // 挂事件容易漏,轮询自愈(同灵动岛 hover 轮询套路)。工作面显→暗幕显;隐→暗幕隐。
             let scrim_app = handle.clone();
@@ -878,5 +936,20 @@ mod policy_tests {
     fn dashboard_focus_pins_regular_and_idle_board_does_not() {
         assert!(dashboard_requires_regular(true, false));
         assert!(!dashboard_requires_regular(false, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn desktop_instance_lock_is_exclusive_and_released_on_drop() {
+        let path = std::env::temp_dir().join(format!(
+            "claude-stray-desktop-test-{}-{}.lock",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("lock")
+        ));
+        let first = super::lock_desktop_instance_at(&path).expect("first lock");
+        assert!(super::lock_desktop_instance_at(&path).is_err());
+        drop(first);
+        let _again = super::lock_desktop_instance_at(&path).expect("lock after drop");
+        let _ = std::fs::remove_file(path);
     }
 }

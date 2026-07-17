@@ -3246,6 +3246,7 @@ name = "stray-desktop"
 version = "0.1.0"
 dependencies = [
  "block",
+ "libc",
  "objc",
  "serde",
  "serde_json",

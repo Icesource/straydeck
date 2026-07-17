@@ -63,6 +63,10 @@ npm install            # 装 @tauri-apps/cli（一次）
 ./dev/run-dev.sh --no-seed   # 空看板
 ```
 
+桌面壳默认跨 worktree 单实例：任一启动脚本发现已有 `stray-desktop` 就会直接退出，
+避免多个子卡各起一套灵动岛/工作面。只有明确要并排做原生 UI 对照时，才临时设置
+`STRAY_DESKTOP_ALLOW_MULTIPLE=1`。
+
 `run-dev.sh` 用和 `tests/test_merge_e2e.py` 同款的 `STRAY_*` 隔离（随机端口 +
 临时 `cache/projects` + 隔离 tmux socket + `NO_BG`），并 `STRAY_REPO_ROOT` 把 serve
 钉在**本 worktree**（否则 `repo_root()` 会顺着共享 `.git` 走到主 checkout、载错

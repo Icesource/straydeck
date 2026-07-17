@@ -13,6 +13,7 @@ DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 BIN="$DESKTOP_DIR/src-tauri/target/debug/stray-desktop"
 MOCK_PORT="${STRAY_MOCK_PORT:-9898}"     # 【不是】9876,不撞真 serve
+. "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
 command -v cargo >/dev/null 2>&1 || { echo "run-mock: cargo not found" >&2; exit 1; }

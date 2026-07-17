@@ -438,10 +438,10 @@
      iframe 顶进一个每 220ms 抖动的合成层 → 视网膜屏下缩放重影(「分两屏」)+ 丢滚轮事件。
      终端本就纯黑不透明、毛玻璃根本透不过去,去掉这层纯属消除副作用,视觉几乎无变化。
      两翼面板(.termside/.termres)仍保留毛玻璃(它们半透、不含 iframe,不受影响)。 */
-  body.surface-mode .termmask{--ws-cluster-w:min(1860px,100vw)}
+  body.surface-mode .termmask{--ws-cluster-w:min(1920px,100vw)}
   body.surface-mode .termbox{
-    position:fixed;left:calc(50% - var(--ws-cluster-w)/2 + 234px);top:6.5vh;
-    background:#17171d;flex:none;width:calc(var(--ws-cluster-w) - 492px);height:87vh;max-height:none;
+    position:fixed;left:calc(50% - var(--ws-cluster-w)/2 + 258px);top:6.5vh;
+    background:#17171d;flex:none;width:calc(var(--ws-cluster-w) - 546px);height:87vh;max-height:none;
     border:1px solid var(--hair);border-radius:18px;
     box-shadow:0 30px 88px #000a,inset 0 .5px 0 #ffffff12}
   body.surface-mode .termside,body.surface-mode .termres{
@@ -465,8 +465,8 @@
      below switch both rails to `position:static` + `height:80vh` under
      1640/1700px; without these properties a laptop viewport lays the rails on
      top of the terminal even though the native host window is correctly sized. */
-  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 250px);right:auto;top:calc(6.5vh + 82px);transform:none;height:auto;max-height:calc(87vh - 82px);margin:0}
+  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:248px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
+  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 280px);right:auto;top:calc(6.5vh + 82px);transform:none;height:auto;max-height:calc(87vh - 82px);margin:0}
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
   /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
      的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
@@ -511,7 +511,7 @@
   body.surface-mode .reader-rail-head .rail-title{font-size:14px;font-weight:650;color:var(--ink);margin-top:6px}
   body.surface-mode .reader-rail-head .rail-sub{font:10.5px var(--mono);color:var(--ink-faint);margin-top:2px}
   body.surface-mode .reader-rail-loading{padding:24px 14px;color:var(--ink-faint);font:10.5px/1.6 var(--mono)}
-  body.surface-mode .termres{padding:0;width:250px;gap:0;overflow:hidden}
+  body.surface-mode .termres{padding:0;width:280px;gap:0;overflow:hidden}
   body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
   /* Low-contrast workbench scrollbars: invisible at rest, a slim thumb appears
      only while the region is hovered or actively scrolling. */

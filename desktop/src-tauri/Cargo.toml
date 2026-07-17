@@ -33,6 +33,7 @@ ureq = { version = "2", features = ["json"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 block = "0.1"
+libc = "0.2"
 
 [features]
 # enables Tauri's custom-protocol asset loading in release builds
