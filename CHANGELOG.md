@@ -10,6 +10,9 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **Codex 子卡无需再对话一次才恢复父子关系**：父关系除 SID 外以创建时持久化的
+  worktree 路径兜底；即使实际 rollout SID 尚待 hook 绑定，卡片和
+  `stray subtasks` 也能在重启或刷新后立即恢复层级。
 - **全屏工作面恢复中英文输入**：工作面使用明确允许成为 key window 的专属
   `NSPanel` 子类，保留跨全屏 Space 能力，同时让输入法提交事件正确进入 terminal。
 - **重启或刷新后父子卡关系不再暂时消失**：装配时持久化 `parent_session_id`，并将

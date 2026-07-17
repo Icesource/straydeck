@@ -147,6 +147,27 @@ def test_subtask_metadata():
     assert m["worktree"] == "/w/a" and m["jsonl"] == "/j/c1.jsonl"
 
 
+def test_parent_link_and_subtasks_fall_back_to_worktree_when_codex_sid_drifts():
+    """A Codex child is a child before its next prompt hook corrects the SID."""
+    doc = {"new-codex": {
+        "sid": "provisional-sid", "parent": "P",
+        "worktree_path": "/repo/.claude/worktrees/task-1",
+    }}
+    card = {
+        "name": "项目了解", "sessions": ["actual-rollout-sid"],
+        "linked_cwds": ["/repo/.claude/worktrees/task-1"],
+        "status": "active", "progress": "已了解项目",
+    }
+    mm = {"workspaces": [{"initiatives": [card]}]}
+
+    assert _created.link(mm, doc) == 1
+    assert card["parent_session_id"] == "P"
+    md = _created.subtask_metadata("P", mm, doc)
+    assert len(md) == 1
+    assert md[0]["name"] == "项目了解"
+    assert md[0]["session_id"] == "actual-rollout-sid"
+
+
 def test_root_parent_flattens_grandchildren():
     """子卡启动的子卡也算主卡的子卡: a grandchild's attribution walks up to the
     top-level main card, never nesting under its spawner."""
