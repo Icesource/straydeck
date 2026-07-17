@@ -775,7 +775,10 @@ class SubcardAPI:
             # job already running: a re-click means "re-merge" — e.g. the target
             # advanced (you committed the WIP that was blocking the FF) and the
             # sub must re-absorb it. Re-nudge + clear any stale wip_block.
-            S._merge.update_job(str(S.MERGE_JOBS_JSON), sid, wip_block=None)
+            target_tip = (S._worktree._git(main_repo, "rev-parse", target) or "").strip()
+            S._merge.update_job(str(S.MERGE_JOBS_JSON), sid, wip_block=None,
+                                land_error=None, catchup_target_tip=target_tip,
+                                catchup_sent_at=time.time())
             self._nudge_sub_session(sid, self._merge_instruction(target)) or \
                 self._resume_sub_with(sid, self._merge_instruction(target))
             S._request_repo_codeloc_refresh(main_repo, sid)
@@ -811,8 +814,21 @@ class SubcardAPI:
         """A landing that needs the sub-card to do more merge work first: nudge
         its own session automatically (the user shouldn't have to relay
         'git merge … 追上' by hand), then tell the UI what happened."""
+        jobs_path = str(S.MERGE_JOBS_JSON)
+        target_tip = (S._worktree._git(job["main_repo"], "rev-parse",
+                                      job["target_branch"]) or "").strip()
+        claimed = S._merge.claim_catchup_nudge(
+            jobs_path, job["sub_sid"], target_tip)
+        if not claimed:
+            return self._reply(409, {
+                "error": reason, "catchup_sent": False, "catchup_deduped": True,
+                "hint": "已通知子卡处理这版目标分支，等待它完成即可"})
         sent = (self._nudge_sub_session(job["sub_sid"], instruction)
                 or self._resume_sub_with(job["sub_sid"], instruction))
+        if not sent:
+            # A dead holder can be transient. Do not permanently consume this
+            # target-tip reservation unless the instruction was delivered.
+            S._merge.release_catchup_nudge(jobs_path, job["sub_sid"], target_tip)
         return self._reply(409, {
             "error": reason, "catchup_sent": sent,
             "hint": ("已自动让子卡处理,完成后再点落地" if sent else
@@ -872,7 +888,9 @@ class SubcardAPI:
             # sub already contains target (readiness passed above), so a refusal
             # here is a same-file WIP conflict in the main checkout, NOT a
             # stale base. Record it on the job for the UI; do NOT nudge the sub.
-            if "would be overwritten" in blob or "local changes" in blob or "Please commit" in blob:
+            blob_lower = blob.lower()
+            if ("would be overwritten" in blob_lower or
+                    "local changes" in blob_lower or "please commit" in blob_lower):
                 files = [l.strip().lstrip(". \t") for l in blob.splitlines()
                          if l.startswith("\t")]
                 S._merge.update_job(str(S.MERGE_JOBS_JSON), job["sub_sid"],
@@ -881,10 +899,21 @@ class SubcardAPI:
                     "files": files,
                     "reason": "主卡(" + target + ")有未提交改动挡住落地:" + ("、".join(files[:4]) or ""),
                     "hint": "在主卡 git stash(落地后再 pop)即可自动落地;或 commit 那几个文件后重新点合并"})
-            # otherwise it really is a stale base → let the sub catch up
-            return self._land_blocked_catchup(
-                job, "目标分支刚刚前进了,这次落地不再是 fast-forward —— 已让子卡追上",
-                self._merge_instruction(target))
+            # The target can move in the small window between readiness and the
+            # FF. Re-check ancestry before asking the sub-card to merge again.
+            # Any other Git/OS failure must NOT become a prompt storm.
+            if S._worktree._git(main_repo, "merge-base", "--is-ancestor",
+                                target, sub_branch) is None:
+                return self._land_blocked_catchup(
+                    job, "目标分支刚刚前进了,这次落地不再是 fast-forward —— 已让子卡追上",
+                    self._merge_instruction(target))
+            detail = (blob.strip().splitlines() or ["Git fast-forward 失败"])[-1]
+            S._merge.update_job(str(S.MERGE_JOBS_JSON), job["sub_sid"],
+                                land_error=detail[:300])
+            return self._reply(409, {
+                "land_failed": True, "catchup_sent": False,
+                "error": "目标分支仍是子卡祖先，但 Git 无法完成 fast-forward",
+                "detail": detail[:300], "hint": "不会重复通知子卡；stray 将稍后重试落地"})
         # DD-034(用户决策): the sub-card SURVIVES landing. It may keep working
         # on the same branch; the user closes it with × when truly done. No
         # teardown, no auto-close — just clear the job and advance the queue.

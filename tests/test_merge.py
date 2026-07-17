@@ -73,6 +73,30 @@ def test_job_by_merge_sid():
         assert _merge.job_by_merge_sid(p, "nope") is None
 
 
+def test_catchup_nudge_is_once_per_target_tip():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "merge-jobs.json")
+        _merge.add_job(p, sub_sid="A", sub_slug="a", target_branch="main",
+                       main_repo="/r", _now=1)
+        assert _merge.claim_catchup_nudge(p, "A", "tip-1", _now=2) is True
+        assert _merge.claim_catchup_nudge(p, "A", "tip-1", _now=3) is False
+        assert _merge.claim_catchup_nudge(p, "A", "tip-2", _now=4) is True
+        job = _merge.load(p)["jobs"][0]
+        assert job["catchup_target_tip"] == "tip-2"
+        assert job["catchup_sent_at"] == 4
+
+
+def test_failed_catchup_delivery_releases_claim():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "merge-jobs.json")
+        _merge.add_job(p, sub_sid="A", sub_slug="a", target_branch="main",
+                       main_repo="/r", _now=1)
+        assert _merge.claim_catchup_nudge(p, "A", "tip-1") is True
+        assert _merge.release_catchup_nudge(p, "A", "other-tip") is False
+        assert _merge.release_catchup_nudge(p, "A", "tip-1") is True
+        assert _merge.claim_catchup_nudge(p, "A", "tip-1") is True
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
