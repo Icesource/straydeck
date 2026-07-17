@@ -61,6 +61,14 @@ def test_basic_card_build():
     assert mm["workspaces"][0]["name"] == "myproj"
 
 
+def test_created_subcard_persists_parent_relation():
+    card = cards_of(run(
+        [mk_summary("child")],
+        created={"child": {"parent": "parent-sid", "slug": "fix-input"}},
+    ))[0]
+    assert card["parent_session_id"] == "parent-sid"
+
+
 def test_status_mapping():
     mm = run([mk_summary("s1", sg="done"), mk_summary("s2", sg="abandoned"),
               mk_summary("s3", sg="active")])

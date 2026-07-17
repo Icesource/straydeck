@@ -2167,13 +2167,20 @@ def _attach_code_location(mindmap: dict) -> int:
                 n += 1
                 if ms:
                     init["merge_status"] = ms
-    # DD-030: tag cards that are registered created cards with their parent_session_id.
-    if _created is not None:
-        try:
-            _created.link(mindmap, _created.load(str(CREATED_JSON)))
-        except Exception:
-            pass
     return n
+
+
+def _attach_parent_links(mindmap: dict) -> int:
+    """Overlay durable sub-card parent links on every /api/data response.
+
+    This must stay independent of code-location/git enrichment.  It used to sit
+    at the tail of _attach_code_location(), so a cold restart, missing worktree
+    helper, or any earlier git exception silently skipped the family relation;
+    a later message warmed the cache and made the children appear again.
+    """
+    if _created is None or not mindmap:
+        return 0
+    return _created.link(mindmap, _created.load(str(CREATED_JSON)))
 
 
 _ARCH_SIDS_CACHE: tuple = (None, set())   # (signature, sids)
@@ -3199,6 +3206,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             pass
         try:
             _apply_anchor_overrides(data.get("mindmap"))  # DD-037: instant 主标题
+        except Exception:
+            pass
+        try:
+            _attach_parent_links(data.get("mindmap"))  # durable, never coupled to git overlays
         except Exception:
             pass
         try:

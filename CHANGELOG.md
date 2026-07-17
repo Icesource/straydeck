@@ -10,6 +10,10 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **全屏工作面恢复中英文输入**：工作面使用明确允许成为 key window 的专属
+  `NSPanel` 子类，保留跨全屏 Space 能力，同时让输入法提交事件正确进入 terminal。
+- **重启或刷新后父子卡关系不再暂时消失**：装配时持久化 `parent_session_id`，并将
+  `/api/data` 的父子关系恢复从 git/code-location 缓存中解耦。
 - **桌面工作面可在其他应用的全屏 Space 正常召出**：工作面改为可激活的
   `NSPanel`，与暗幕一起进入当前 Space；仍保持低于输入法的 floating 层级并显式成为
   key window，terminal 键盘输入不受影响。

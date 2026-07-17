@@ -20,6 +20,34 @@ const SCRIM_WINDOW_LEVEL: i64 = 2;
 #[cfg(target_os = "macos")]
 const NS_NONACTIVATING_PANEL: u64 = 1 << 7;
 
+/// NSPanel itself refuses key status for some borderless configurations. Tao's
+/// original `TaoWindow` subclass overrides `canBecomeKeyWindow`, but changing the
+/// live object's class to plain NSPanel discards that override. Keep a tiny panel
+/// subclass for the work surface so IME commit events reach its WKWebView.
+#[cfg(target_os = "macos")]
+fn work_surface_panel_class() -> &'static objc::runtime::Class {
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Class, Object, Sel, BOOL, YES};
+    use objc::{class, sel, sel_impl};
+
+    extern "C" fn can_become_key(_this: &Object, _cmd: Sel) -> BOOL {
+        YES
+    }
+
+    if let Some(cls) = Class::get("StrayWorkSurfacePanel") {
+        return cls;
+    }
+    let mut decl = ClassDecl::new("StrayWorkSurfacePanel", class!(NSPanel))
+        .expect("register StrayWorkSurfacePanel once");
+    unsafe {
+        decl.add_method(
+            sel!(canBecomeKeyWindow),
+            can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+    }
+    decl.register()
+}
+
 /// Turn a background window into a non-activating **NSPanel** (island/dock/scrim).
 ///
 /// A plain background-app NSWindow simply cannot be shown over *another* app's
@@ -118,7 +146,7 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
 /// made the work surface key; this does it explicitly.
 #[cfg(target_os = "macos")]
 pub fn make_key(win: &tauri::WebviewWindow) {
-    use objc::runtime::{Object, YES};
+    use objc::runtime::{Object, BOOL, NO, YES};
     use objc::{class, msg_send, sel, sel_impl};
     let Ok(ptr) = win.ns_window() else { return };
     if ptr.is_null() {
@@ -132,7 +160,16 @@ pub fn make_key(win: &tauri::WebviewWindow) {
         // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
-        let _: () = msg_send![ns, makeKeyWindow];
+        let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
+        let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
+        let is_key: BOOL = msg_send![ns, isKeyWindow];
+        if can_key == NO || is_key == NO {
+            eprintln!(
+                "[shell] work surface key failure: canBecomeKeyWindow={} isKeyWindow={}",
+                can_key != NO,
+                is_key != NO
+            );
+        }
     }
 }
 #[cfg(not(target_os = "macos"))]
@@ -190,7 +227,7 @@ pub fn allow_native_fullscreen(_win: &tauri::WebviewWindow) {}
 #[cfg(target_os = "macos")]
 pub fn make_float(win: &tauri::WebviewWindow) {
     use objc::runtime::{Class, Object, NO, YES};
-    use objc::{class, msg_send, sel, sel_impl};
+    use objc::{msg_send, sel, sel_impl};
     extern "C" {
         fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
     }
@@ -203,8 +240,9 @@ pub fn make_float(win: &tauri::WebviewWindow) {
         // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars (the same
         // layout-compatible technique used by make_panel), but unlike island/scrim this
         // panel stays activating so the terminal remains a real keyboard target.
-        let _ = object_setClass(ns, class!(NSPanel) as *const Class);
+        let _ = object_setClass(ns, work_surface_panel_class() as *const Class);
         let _: () = msg_send![ns, setFloatingPanel: YES];
+        let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: WS_WINDOW_LEVEL];
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];

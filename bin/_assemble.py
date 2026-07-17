@@ -306,6 +306,11 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
         "linked_cwds": [cwd] if cwd else [],
         "last_activity_at": fm.get("last_activity_at") or now_iso,
     }
+    # Parentage is durable registry data, not a transient UI/code-location overlay.
+    # Persist it in dashboard.json so a serve/page restart restores card families
+    # before any git cache or live message has warmed up.
+    if (created_ent or {}).get("parent"):
+        init["parent_session_id"] = created_ent["parent"]
     if anchor_frozen:
         init["anchor_frozen"] = True
     # DD-037: subtitle = the live Layer-1 title (the moving "current focus").
