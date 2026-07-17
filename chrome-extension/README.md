@@ -1,23 +1,20 @@
 # Stray Companion for Chrome
 
-Stray Companion opens every remote resource (MR, issue, deployment page, and so
-on) in one reusable Chrome popup. The resource is a top-level Chrome page, so it
-uses the login and cookies already present in the current Chrome profile instead
-of relying on third-party cookies inside Stray's iframe.
+Stray Companion synchronizes `*.alibaba-inc.com` Chrome cookies into Stray's
+loopback-only process. The Mac desktop can then inject them into its native,
+inline resource reader before opening an MR or issue.
 
-## Install on the Windows computer
+## Install on the Mac Chrome
 
-1. In the Windows browser that is already viewing Stray, download
-   `http://<your-mac>:9876/stray-companion.zip`.
+1. Download `http://127.0.0.1:9876/stray-companion.zip`.
 2. Extract the ZIP to a permanent directory.
 3. Open `chrome://extensions` (or `edge://extensions`).
 4. Enable **Developer mode**, choose **Load unpacked**, and select the extracted
    directory containing `manifest.json`.
-5. Reload the Stray board once.
+5. Click the extension toolbar icon once to synchronize immediately.
 
-Clicking a remote resource now opens or reuses one popup. Move and resize it once;
-the extension remembers the latest bounds. Local Markdown, HTML, source files,
-images, PDFs, and git diffs continue to open inline in the Stray workbench.
+Cookie changes are synchronized automatically and refreshed once per minute.
+Remote and local resources both remain inside the Stray workbench.
 
-The extension does not copy cookies to the Mac or store credentials. The remote
-page simply runs as a normal top-level page in the same Chrome profile.
+Cookie values stay in the loopback Stray process and are never returned to LAN
+clients. Restarting `serve.py` clears the in-memory copy.

@@ -14,6 +14,7 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
+use serde::Deserialize;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
@@ -671,6 +672,29 @@ fn open_external(url: String) {
 /// 把远程资料作为原生子 WebView 嵌进调用方工作面的中央 reader。它在视觉上属于
 /// 工作面，但不是跨站 iframe，所以企业 SSO 仍处在顶层浏览上下文。每个工作面只保留
 /// 一个子 WebView，连续切 MR 只 navigate，不创建窗口或系统浏览器 tab。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserCookie {
+    name: String,
+    value: String,
+    domain: Option<String>,
+    path: Option<String>,
+    secure: Option<bool>,
+    http_only: Option<bool>,
+}
+
+fn apply_browser_cookies(webview: &tauri::Webview, cookies: Vec<BrowserCookie>) {
+    for c in cookies {
+        if c.name.is_empty() { continue; }
+        let mut b = tauri::webview::Cookie::build((c.name, c.value));
+        if let Some(domain) = c.domain.filter(|v| !v.is_empty()) { b = b.domain(domain); }
+        if let Some(path) = c.path.filter(|v| !v.is_empty()) { b = b.path(path); }
+        if let Some(secure) = c.secure { b = b.secure(secure); }
+        if let Some(http_only) = c.http_only { b = b.http_only(http_only); }
+        let _ = webview.set_cookie(b.build());
+    }
+}
+
 #[tauri::command]
 async fn open_resource_viewer(
     app: tauri::AppHandle,
@@ -680,12 +704,14 @@ async fn open_resource_viewer(
     y: f64,
     width: f64,
     height: f64,
+    cookies: Option<Vec<BrowserCookie>>,
 ) -> Result<(), String> {
     let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
     let label = resource_label(webview.window().label());
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(1.0), height.max(1.0));
     if let Some(child) = app.get_webview(&label) {
+        apply_browser_cookies(&child, cookies.unwrap_or_default());
         child.navigate(parsed).map_err(|e| e.to_string())?;
         child.set_position(pos).map_err(|e| e.to_string())?;
         child.set_size(size).map_err(|e| e.to_string())?;
@@ -694,10 +720,12 @@ async fn open_resource_viewer(
         return Ok(());
     }
 
-    webview
+    let child = webview
         .window()
-        .add_child(WebviewBuilder::new(label, WebviewUrl::External(parsed)), pos, size)
+        .add_child(WebviewBuilder::new(label, WebviewUrl::External("about:blank".parse().unwrap())), pos, size)
         .map_err(|e| e.to_string())?;
+    apply_browser_cookies(&child, cookies.unwrap_or_default());
+    child.navigate(parsed).map_err(|e| e.to_string())?;
     Ok(())
 }
 
