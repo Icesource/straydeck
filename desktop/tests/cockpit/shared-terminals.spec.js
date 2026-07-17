@@ -13,13 +13,20 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, hash = '' } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, hash = '', nativeSurface = false } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, nativeSurface }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
+    if (nativeSurface) {
+      window.__NATIVE_CALLS = [];
+      window.__TAURI__ = {
+        core: { invoke: (cmd, args) => { window.__NATIVE_CALLS.push({ cmd, args }); return Promise.resolve(); } },
+        event: { listen: () => Promise.resolve(() => {}) },
+      };
+    }
     if (activeSeed) localStorage.setItem('strayOpenTerms', JSON.stringify({ sids: [], active: activeSeed }));
     const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = (url, opts) => {
@@ -53,7 +60,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed, tabState, deferredSid });
+  }, { serverTerms, activeSeed, tabState, deferredSid, nativeSurface });
   await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -223,6 +230,20 @@ test('native surface keeps the explicitly clicked card active over persisted act
   await page.evaluate(async () => { await window.syncOpenTerminals(); });
   expect(await page.$eval('#termModal', m => m.dataset.sid)).toBe('clicked-card');
   await expect(page.locator('iframe[data-sid="clicked-card"]')).not.toHaveClass(/off/);
+});
+
+test('native workbench owns its dim backdrop and backdrop click always dismisses it', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  const background = await page.locator('#termModal').evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(background).not.toBe('rgba(0, 0, 0, 0)');
+  await page.mouse.click(2, 2);
+  await expect.poll(() => page.evaluate(() => window.__NATIVE_CALLS.some(x => x.cmd === 'peek_work_surface'))).toBe(true);
 });
 
 test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {

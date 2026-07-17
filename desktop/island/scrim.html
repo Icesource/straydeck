@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>stray scrim</title>
 <style>
-  /* 保留纯色暗幕来压低工作面之外的视觉噪音，同时接住窗外点击。
-     这里不使用任何 backdrop-filter / NSVisualEffectView，避免重新变成毛玻璃。 */
-  html,body{margin:0;height:100%;overflow:hidden;background:rgba(6,6,9,.42);
+  /* 视觉暗幕由工作面自己的 termmask 绘制，避免这个独立 NSPanel 在原生
+     子 WebView 切焦点时被留到别的 Space。这里仅透明接住工作面窗外点击。 */
+  html,body{margin:0;height:100%;overflow:hidden;background:transparent;
     -webkit-user-select:none;user-select:none;cursor:default}
 </style>
 </head>

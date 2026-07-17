@@ -417,10 +417,10 @@
   html.surface-host,body.surface-mode:not(.board-surface-mode){background:transparent!important}
   body.surface-mode:not(.board-surface-mode) .topbar,body.surface-mode:not(.board-surface-mode) .minimap,body.surface-mode:not(.board-surface-mode) .board,
   body.surface-mode:not(.board-surface-mode) .disc,body.surface-mode:not(.board-surface-mode) .tips-bubble,body.surface-mode:not(.board-surface-mode) .connbar{display:none!important}
-  /* 背景贴合元素:termmask 透明 → 三件套各自悬浮、边界贴合实际元素(用户定案:毛玻璃底太丑,
-     回到透明)。代价:点透明缝隙(如子卡下方)收不起(macOS 吞掉透明像素的点击)—— 用户接受,
-     收起靠「点窗外别的 app 失焦(去抖)」+「关闭按钮」。 */
-  body.surface-mode .termmask{background:transparent}
+  /* 暗幕必须和工作面同属一个窗口。独立 NSPanel scrim 在原生子 WebView 切焦点后可能
+     被 AppKit 留在另一个 Space：视觉上暗幕消失，透明像素的点击又会穿透，最终工作面
+     无法收起。termmask 自身绘制纯色半透明暗幕后，背景点击稳定进入下方的收起处理。 */
+  body.surface-mode .termmask{background:rgba(5,6,9,.42);backdrop-filter:none;-webkit-backdrop-filter:none}
   /* Browser/LAN uses the same V3 component as Opt-1, but it is an overlay in
      the existing board page rather than a separate transparent OS window. */
   body.surface-mode.board-surface-mode .termmask{background:rgba(5,6,9,.64);backdrop-filter:none;-webkit-backdrop-filter:none}
