@@ -2716,7 +2716,7 @@
       res.hidden=false;
       if(res.dataset.readerCard!==row.id){
         res.dataset.readerCard=row.id;delete res.dataset.readerSig;
-        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → Companion · 本地资料 → 旁侧展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
       }
       loadReaderResources(row,res,la);return;
     }
@@ -2741,7 +2741,7 @@
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
-      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → Companion · 本地资料 → 旁侧展开</div></div>`;
+      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div>`;
       let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
         rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
         if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
@@ -2787,11 +2787,16 @@
   }
   function openRemoteResource(r){
     if(!r||!/^https?:\/\//i.test(r.url||''))return;
+    if(window.__TAURI__&&window.__TAURI__.core){
+      try{window.__TAURI__.core.invoke('open_resource_viewer',{url:r.url,title:r.title||''})
+        .then(()=>toast('已在 Stray 小浏览器打开'))
+        .catch(error=>{toast('小浏览器打开失败，改用系统浏览器');openExternalUrl(r.url);});}
+      catch(_){openExternalUrl(r.url);}return;
+    }
     if(STRAY_COMPANION&&companionSend({type:'stray-companion-open',url:r.url,title:r.title||''},function(reply,error){
       if(reply)toast('已在 Stray Companion 打开');
       else{STRAY_COMPANION=false;toast('Companion 失联，请重载工作面后再试');}
     }))return;
-    if(window.__TAURI__&&window.__TAURI__.core){openExternalUrl(r.url);return;}
     // Extension not installed yet: keep login working and avoid tab spam by
     // reusing one named top-level popup. The Companion adds persistent bounds
     // and reliable reuse across Stray reloads.

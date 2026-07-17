@@ -57,3 +57,20 @@ test('with companion a remote resource is handed to the pinned extension', async
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await expect(page.locator('.readerframe')).toHaveCount(0);
 });
+
+test('Mac desktop hands a remote resource to its reusable native viewer', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    window.__TAURI__ = { core: { invoke(command, args) {
+      window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
+    } } };
+  });
+  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES)).toEqual([{
+    command: 'open_resource_viewer',
+    args: { url: 'https://code.example/mr/1', title: '登录态 MR' },
+  }]);
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await expect(page.locator('.readerframe')).toHaveCount(0);
+});

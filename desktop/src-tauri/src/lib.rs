@@ -24,6 +24,7 @@ struct BaseUrl(String);
 pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
+pub const RESOURCE_LABEL: &str = "resource-viewer";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
@@ -86,6 +87,7 @@ pub fn run() {
             restore_work_surface,
             open_dashboard,
             open_external,
+            open_resource_viewer,
             get_widget_mode,
             toggle_widget_mode,
             sync_tray,
@@ -660,6 +662,57 @@ fn open_external(url: String) {
     let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
+/// 在桌面端自己的顶层 WKWebView 中打开远程资料。它不是工作面里的第三方 iframe，
+/// 所以企业 SSO 可以正常写入/发送 first-party cookie；窗口和 WebView 单实例复用，
+/// 连续点多个 MR 不会堆浏览器 tab，登录态也留在 Stray 的持久 WebKit data store 中。
+#[tauri::command]
+fn open_resource_viewer(
+    app: tauri::AppHandle,
+    url: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
+    let window_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("外部资料");
+    if let Some(win) = app.get_webview_window(RESOURCE_LABEL) {
+        win.navigate(parsed).map_err(|e| e.to_string())?;
+        let _ = win.set_title(window_title);
+        let _ = win.show();
+        let _ = win.unminimize();
+        platform::make_float(&win);
+        platform::make_key(&win);
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(&app, RESOURCE_LABEL, WebviewUrl::External(parsed))
+        .title(window_title)
+        .inner_size(1180.0, 820.0)
+        .min_inner_size(720.0, 520.0)
+        .resizable(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let close_win = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = close_win.hide();
+        }
+    });
+    let _ = win.show();
+    platform::make_float(&win);
+    platform::make_key(&win);
+    Ok(())
+}
+
+fn resource_url(raw: &str) -> Option<tauri::Url> {
+    let url: tauri::Url = raw.parse().ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(url)
+}
+
 /// 切 app 激活策略。true=Regular(大看板 = 普通主应用窗:Dock 图标 + Cmd+Tab + 原生全屏,
 /// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
 /// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
@@ -696,6 +749,19 @@ fn work_surface_regular(app: &tauri::AppHandle) -> bool {
 
 fn dashboard_requires_regular(focused: bool, fullscreen: bool) -> bool {
     focused || fullscreen
+}
+
+#[cfg(test)]
+mod resource_viewer_tests {
+    use super::resource_url;
+
+    #[test]
+    fn accepts_web_resources_only() {
+        assert!(resource_url("https://code.example/mr/1").is_some());
+        assert!(resource_url("http://127.0.0.1:9876/").is_some());
+        assert!(resource_url("file:///tmp/secret").is_none());
+        assert!(resource_url("javascript:alert(1)").is_none());
+    }
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
