@@ -293,7 +293,7 @@ pub fn install_scrim_dismiss(app: tauri::AppHandle, scrim: &tauri::WebviewWindow
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
 
     let Ok(ptr) = scrim.ns_window() else { return };
     if ptr.is_null() {
@@ -305,10 +305,9 @@ pub fn install_scrim_dismiss(app: tauri::AppHandle, scrim: &tauri::WebviewWindow
         if !event.is_null() {
             let event_number: i64 = unsafe { msg_send![event, windowNumber] };
             if event_number == scrim_number {
-                if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
-                    let _ = win.hide();
-                }
+                crate::hide_work_surface(&app);
                 let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+                crate::show_dock(&app);
             }
         }
         event
@@ -575,8 +574,6 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    use tauri::Manager;
-
     const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
     // 全局监听只对【发给别的 app 的鼠标按下】触发(点工作面自己的面板 = 本 app 事件,
     // 不会触发)。所以它一响 = 你点到了工作面之外(别的 app / 桌面 / 穿透到后面的 IDE)
@@ -586,12 +583,10 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
         use tauri::Emitter;
         // 点到别的 app(含穿透到后面 IDE 那一下)→ 收起。不能依赖 Focused(false)：
         // 工作面初始化/切 key window 自己也会短暂发 focus false，曾把刚打开的窗秒收。
-        if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
-            if win.is_visible().unwrap_or(false) {
-                crate::hide_work_surface(&app);
-                let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
-                crate::show_dock(&app);
-            }
+        if crate::work_surface_is_visible(&app) {
+            crate::hide_work_surface(&app);
+            let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
+            crate::show_dock(&app);
         }
     });
     let handler = handler.copy();

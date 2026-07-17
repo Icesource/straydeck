@@ -18,6 +18,10 @@ use serde::Deserialize;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
+/// Tauri/AppKit can report a panel as not visible after an embedded child
+/// WKWebView takes focus even though it is still on screen. Keep the user's
+/// explicit show/hide intent as the work-surface source of truth.
+struct WorkSurfaceVisibility(std::sync::atomic::AtomicBool);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
 /// 灵动岛一旦渲染,就接管托盘计数(岛用富 band 规则 + 子卡上卷,数字才和菜单栏对得上)。
@@ -171,6 +175,7 @@ pub fn run() {
             app.manage(BaseUrl(base_url.clone()));
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
+            app.manage(WorkSurfaceVisibility(std::sync::atomic::AtomicBool::new(false)));
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
@@ -309,10 +314,7 @@ pub fn run() {
                 let app = scrim_app.clone();
                 let app2 = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    let ws_vis = app2
-                        .get_webview_window(WS_LABEL)
-                        .and_then(|w| w.is_visible().ok())
-                        .unwrap_or(false);
+                    let ws_vis = work_surface_is_visible(&app2);
                     if let Some(s) = app2.get_webview_window(SCRIM_LABEL) {
                         let s_vis = s.is_visible().unwrap_or(false);
                         if ws_vis && !s_vis {
@@ -569,7 +571,7 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        reassert_work_surface_layers(&app); // 暗幕与工作面作为一个原生窗口簇召回
+        show_work_surface(&app); // 暗幕与工作面作为一个原生窗口簇召回
         platform::make_key(&w); // 激活 app + 成 key → 终端可打字
         hide_dock(&app); // 工作面起来了,收掉恢复胶囊
         return;
@@ -615,7 +617,7 @@ fn open_work_surface(
         return;
     };
     platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
-    reassert_work_surface_layers(&app);
+    show_work_surface(&app);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
@@ -653,18 +655,37 @@ fn peek_work_surface(app: tauri::AppHandle) {
 /// or reset its visibility.  The scrim is hidden synchronously as well instead
 /// of waiting for the visibility poll.
 pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
+    if let Some(state) = app.try_state::<WorkSurfaceVisibility>() {
+        state.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
-    if let Some(child) = app.get_webview(&resource_label(WS_LABEL)) {
-        let _ = child.hide();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = handle.get_webview_window(WS_LABEL) {
+            let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
+        }
+        if let Some(child) = handle.get_webview(&resource_label(WS_LABEL)) {
+            let _ = child.hide();
+        }
+        if let Some(w) = handle.get_webview_window(WS_LABEL) {
+            let _ = w.hide();
+        }
+        if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
+            let _ = s.hide();
+        }
+    });
+}
+
+pub(crate) fn work_surface_is_visible(app: &tauri::AppHandle) -> bool {
+    app.try_state::<WorkSurfaceVisibility>()
+        .map(|state| state.0.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+fn show_work_surface(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<WorkSurfaceVisibility>() {
+        state.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.hide();
-    }
-    if let Some(s) = app.get_webview_window(SCRIM_LABEL) {
-        let _ = s.hide();
-    }
+    reassert_work_surface_layers(app);
 }
 
 /// Restore the native window ordering invariant: external app < scrim < work
@@ -677,6 +698,11 @@ fn reassert_work_surface_layers(app: &tauri::AppHandle) {
     // objc shims below are called from that worker.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // A late resource-open completion must never resurrect a surface the
+        // user has already dismissed via backdrop, close, or Option-1.
+        if !work_surface_is_visible(&handle) {
+            return;
+        }
         if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = s.show();
             platform::make_scrim(&s);
@@ -730,14 +756,14 @@ fn summon_work_surface(
         // It may have been hidden while another view opened/closed terminals.
         // Pull serve's single source of truth before ⌥1 shows the old panel.
         let _ = w.eval("window.syncOpenTerminals&&window.syncOpenTerminals()");
-        if w.is_visible().unwrap_or(false) {
+        if work_surface_is_visible(&app) {
             // 再按一次 = 隐藏(收起 → 收灵动岛 + 浮出恢复胶囊)
             hide_work_surface(&app);
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
             set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-            reassert_work_surface_layers(&app); // 保持上次位置/卡/状态
+            show_work_surface(&app); // 保持上次位置/卡/状态
             let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
             platform::make_key(&w);
             hide_dock(&app);
@@ -797,6 +823,10 @@ async fn open_resource_viewer(
     height: f64,
     cookies: Option<Vec<BrowserCookie>>,
 ) -> Result<(), String> {
+    let is_work_surface = webview.window().label() == WS_LABEL;
+    if is_work_surface && !work_surface_is_visible(&app) {
+        return Err("work surface was dismissed".into());
+    }
     let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
     let label = resource_label(webview.window().label());
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
@@ -806,6 +836,10 @@ async fn open_resource_viewer(
         child.navigate(parsed).map_err(|e| e.to_string())?;
         child.set_position(pos).map_err(|e| e.to_string())?;
         child.set_size(size).map_err(|e| e.to_string())?;
+        if is_work_surface && !work_surface_is_visible(&app) {
+            let _ = child.hide();
+            return Err("work surface was dismissed".into());
+        }
         child.show().map_err(|e| e.to_string())?;
         reassert_work_surface_layers(&app);
         return Ok(());
@@ -817,6 +851,10 @@ async fn open_resource_viewer(
         .map_err(|e| e.to_string())?;
     apply_browser_cookies(&child, cookies.unwrap_or_default());
     child.navigate(parsed).map_err(|e| e.to_string())?;
+    if is_work_surface && !work_surface_is_visible(&app) {
+        let _ = child.hide();
+        return Err("work surface was dismissed".into());
+    }
     reassert_work_surface_layers(&app);
     Ok(())
 }
@@ -940,7 +978,7 @@ fn sync_tray(
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-        reassert_work_surface_layers(&app); // 在上次位置召回(拖过就停在拖到的地方)
+        show_work_surface(&app); // 在上次位置召回(拖过就停在拖到的地方)
         let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
         platform::make_key(&w);
     }
