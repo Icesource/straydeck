@@ -1,0 +1,43 @@
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bash ca-certificates git perl procps tmux \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY docker/bin/ttyd /usr/local/bin/ttyd
+COPY docker/bin/codex /usr/local/bin/codex-real
+COPY ui-dev/codex-docker-wrapper /usr/local/bin/codex
+RUN chmod +x /usr/local/bin/ttyd /usr/local/bin/codex-real /usr/local/bin/codex
+
+WORKDIR /app
+COPY bin/ /app/bin/
+COPY prompts/ /app/prompts/
+COPY ui-dev/real-entrypoint.sh /usr/local/bin/stray-real-entrypoint
+RUN chmod +x /usr/local/bin/stray-real-entrypoint
+
+ENV HOME=/root \
+    CODEX_HOME=/data/codex \
+    STRAY_REPO_ROOT=/app \
+    STRAY_CACHE_DIR=/data/cache \
+    STRAY_PROJECTS_DIR=/data/claude-projects \
+    STRAY_CODEX_INGEST=1 \
+    STRAY_BIND=0.0.0.0 \
+    STRAY_PORTS=9876 \
+    PYTHONUNBUFFERED=1 \
+    HTTPS_PROXY=http://host.docker.internal:10808 \
+    HTTP_PROXY=http://host.docker.internal:10808 \
+    NO_PROXY=localhost,127.0.0.1,::1
+
+RUN printf '%s\n' \
+      'export HTTPS_PROXY=http://host.docker.internal:10808' \
+      'export HTTP_PROXY=http://host.docker.internal:10808' \
+      'export NO_PROXY=localhost,127.0.0.1,::1' \
+      'export CODEX_HOME=/data/codex' \
+      'export STRAY_REPO_ROOT=/app' \
+      'export STRAY_CACHE_DIR=/data/cache' \
+      'export STRAY_PROJECTS_DIR=/data/claude-projects' \
+      'export STRAY_CODEX_INGEST=1' \
+      > /etc/profile.d/stray-real.sh
+
+EXPOSE 9876
+ENTRYPOINT ["/usr/local/bin/stray-real-entrypoint"]

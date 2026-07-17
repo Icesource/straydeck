@@ -1,0 +1,5 @@
+#!/bin/sh
+# The container is the trust boundary: only the branch's reviewed Stray hooks
+# are installed into its private CODEX_HOME, so automation can skip Codex's
+# one-time hook trust prompt without changing the host's trust database.
+exec /usr/local/bin/codex-real --dangerously-bypass-hook-trust "$@"

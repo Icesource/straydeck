@@ -1,4 +1,4 @@
-# ui-dev — UI 沙盒(纯 mock,不接后端)
+# ui-dev — UI 沙盒与真实隔离验证
 
 做任何大功能前,**先在这里把 UI 设计敲定,再去接后端**。省掉「改了才发现视觉/交互不对、
 来回返工」的坑(用户 2026-07-14「UI/前端先行」)。
@@ -25,16 +25,29 @@ python3 ui-dev/mock-serve.py            # → http://127.0.0.1:9899
 
 #### 完全隔离的 Docker 验证
 
-状态内核可以放进独立容器、独立内存状态和独立端口，不读取真实 cache、JSONL、ttyd，
-也不会重启当前 9876 或桌面壳：
+状态内核也可以跑在一套**真实 Stray + 真实 ttyd + 真实 Codex** 环境中。它只读注入宿主的
+Codex 登录凭据；cache、Codex JSONL、terminal registry 和可写 Git 仓库全部使用独立 Docker
+volume，不读取或写入宿主的真实会话，也不会重启当前 9876 或桌面壳：
 
 ```sh
 docker compose -f ui-dev/compose.state-kernel.yml up --build -d
 ```
 
-本机打开 `http://127.0.0.1:19876`；同一局域网的 Windows 使用
-`http://<Mac-LAN-IP>:19876`。mock 故意给终端和阅读器响应加了短延迟，便于验证快速切卡时
-旧响应不会覆盖新状态。
+需要带着当前 Codex 与 Claude 历史测试时，复制一份完整快照到 Docker 私有卷（不是宿主目录
+挂载，不会写回）；现有 Layer-1 摘要也会一并复制，避免为了展示旧卡重新消耗额度：
+
+```sh
+bash ui-dev/import-history-snapshot.sh
+```
+
+从容器的 `/data/cache/lan_token` 读取 token 后，本机打开
+`http://127.0.0.1:19876/?k=<token>`；同一局域网的 Windows 使用
+`http://<Mac-LAN-IP>:19876/?k=<token>`。新建任务时选择建议目录 `/workspace/sandbox`，可以真实
+创建 Codex 卡片、worktree、文件、提交和 JSONL。彻底删除测试数据使用：
+
+```sh
+docker compose -f ui-dev/compose.state-kernel.yml down -v
+```
 
 ### B. 整个软件层(真桌面壳 + 假数据)
 
@@ -51,7 +64,7 @@ bash desktop/dev/run-mock.sh
 > (A)给不了。要调这些,只能真壳 + 假数据。run-mock 连的是 :9898,**不撞真 9876**。
 > 有 `tauri dev`(run-real)在跑时先停掉它(会和 cargo build 抢锁)。
 
-终端(ttyd)在两种沙盒里都是占位黑框——UI 设计阶段不需要真终端。
+浏览器 Mock 与真桌面壳 Mock 的终端仍是占位黑框；上面的隔离 Docker 使用真实 ttyd + Codex。
 
 ## 加新功能的 UI 时
 
