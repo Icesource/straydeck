@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="stray-cockpit" content="1">
 <title>claude-stray · attention cockpit</title>
 <style>
   :root{
@@ -2715,7 +2716,7 @@
       res.hidden=false;
       if(res.dataset.readerCard!==row.id){
         res.dataset.readerCard=row.id;delete res.dataset.readerSig;
-        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
       }
       loadReaderResources(row,res,la);return;
     }
@@ -2740,7 +2741,7 @@
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
-      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击 → 在 webterminal 旁展开</div></div>`;
+      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div>`;
       let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
         rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
         if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
@@ -2764,8 +2765,47 @@
   }
   function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
   function saveReaderState(card){const s=readerState(card);fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,state:s})}).catch(()=>{});}
-  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;c.state={open:(state.open||[]).filter(id=>READER_ITEMS[id]),active:state.active,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
-  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
+  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;const local=id=>READER_ITEMS[id]&&READER_ITEMS[id].type!=='url';c.state={open:(state.open||[]).filter(local),active:local(state.active)?state.active:null,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+
+  // Remote pages need the Chrome profile's first-party SSO session. A normal
+  // Mac-IP:9876 iframe is third-party and can loop back to login forever. The
+  // optional Stray Companion extension owns one reusable top-level Chrome popup;
+  // local documents/diffs stay in this inline reader. The public key in its
+  // manifest pins this id for both unpacked installs and packaged builds.
+  const STRAY_COMPANION_ID='ahpahkdclnbgheabippiejdelgdpbcdd';let STRAY_COMPANION=false;
+  function companionSend(message,done){
+    try{
+      const runtime=window.chrome&&window.chrome.runtime;if(!runtime||!runtime.sendMessage)return false;
+      runtime.sendMessage(STRAY_COMPANION_ID,message,function(reply){
+        const failed=runtime.lastError||!reply||!reply.ok;if(!failed)STRAY_COMPANION=true;
+        if(done)done(failed?null:reply,runtime.lastError);});return true;
+    }catch(_){return false;}
+  }
+  function detectStrayCompanion(){
+    if(location.protocol!=='http:'||location.port!=='9876')return;
+    companionSend({type:'stray-companion-ping'},function(reply){STRAY_COMPANION=!!reply;});
+  }
+  function openRemoteResource(r){
+    if(!r||!/^https?:\/\//i.test(r.url||''))return;
+    if(window.__TAURI__&&window.__TAURI__.core){
+      try{window.__TAURI__.core.invoke('open_resource_viewer',{url:r.url,title:r.title||''})
+        .then(()=>toast('已在 Stray 小浏览器打开'))
+        .catch(error=>{toast('小浏览器打开失败，改用系统浏览器');openExternalUrl(r.url);});}
+      catch(_){openExternalUrl(r.url);}return;
+    }
+    if(STRAY_COMPANION&&companionSend({type:'stray-companion-open',url:r.url,title:r.title||''},function(reply,error){
+      if(reply)toast('已在 Stray Companion 打开');
+      else{STRAY_COMPANION=false;toast('Companion 失联，请重载工作面后再试');}
+    }))return;
+    // Extension not installed yet: keep login working and avoid tab spam by
+    // reusing one named top-level popup. The Companion adds persistent bounds
+    // and reliable reuse across Stray reloads.
+    const w=window.open(r.url,'stray-resource-viewer','popup=yes,width=1180,height=820,resizable=yes,scrollbars=yes');
+    if(w)try{w.focus();}catch(_){}else toast('浏览器拦截了资料窗口，请允许弹窗');
+  }
+  setTimeout(detectStrayCompanion,0);
+
+  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;if(r.type==='url'){openRemoteResource(r);return;}const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard(),s=readerState(card),i=s.open.indexOf(rid);s.open=s.open.filter(x=>x!==rid);if(s.active===rid)s.active=s.open[Math.max(0,i-1)]||s.open[0]||null;renderReader(card);saveReaderState(card);}
   function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';renderReader(card);saveReaderState(card);}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);s.mode=s.mode==='focus'?'split':'focus';renderReader(card);saveReaderState(card);}

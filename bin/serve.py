@@ -25,6 +25,7 @@ from __future__ import annotations
 import copy
 import base64
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -38,6 +39,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -69,6 +71,7 @@ PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (i
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
+COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
 RETRANSLATE_PY = REPO_ROOT / "bin" / "retranslate.py"
@@ -85,6 +88,19 @@ _UPLOAD_IMAGE_TYPES = {
     "image/webp": (".webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
     "image/gif": (".gif", lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
 }
+
+
+def _companion_zip_bytes(source_dir: Path | None = None) -> bytes:
+    """Build the small Chrome companion bundle without writing generated files."""
+    source = source_dir or COMPANION_DIR
+    wanted = ("manifest.json", "background.js", "README.md")
+    if not source.is_dir() or any(not (source / name).is_file() for name in wanted):
+        raise FileNotFoundError("Stray Companion extension is incomplete")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for name in wanted:
+            bundle.writestr(f"stray-companion/{name}", (source / name).read_bytes())
+    return out.getvalue()
 
 
 def _save_uploaded_image(body: dict, upload_dir: Path | None = None) -> dict:
@@ -2773,6 +2789,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _serve_companion_zip(self):
+        try:
+            data = _companion_zip_bytes()
+        except (OSError, FileNotFoundError) as error:
+            return self._reply(404, {"error": str(error)})
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="stray-companion.zip"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _handle_sse(self):
         """Server-Sent Events stream of live status and terminal-set changes.
         ThreadingHTTPServer gives each request its own thread, so this
@@ -3557,6 +3587,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":
             return self._serve_file(TREE_FILE, "text/html")
+        if path == "/stray-companion.zip":
+            return self._serve_companion_zip()
         handler = self._GET_ROUTES.get(path)
         if handler:
             return getattr(self, handler)()
