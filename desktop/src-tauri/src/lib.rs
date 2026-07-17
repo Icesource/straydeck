@@ -14,7 +14,7 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
@@ -24,7 +24,7 @@ struct BaseUrl(String);
 pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
-pub const RESOURCE_LABEL: &str = "resource-viewer";
+pub const RESOURCE_LABEL: &str = "resource-inline";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
@@ -88,6 +88,8 @@ pub fn run() {
             open_dashboard,
             open_external,
             open_resource_viewer,
+            position_resource_viewer,
+            hide_resource_viewer,
             get_widget_mode,
             toggle_widget_mode,
             sync_tray,
@@ -662,50 +664,69 @@ fn open_external(url: String) {
     let _ = std::process::Command::new("open").arg(&url).spawn();
 }
 
-/// 在桌面端自己的顶层 WKWebView 中打开远程资料。它不是工作面里的第三方 iframe，
-/// 所以企业 SSO 可以正常写入/发送 first-party cookie；窗口和 WebView 单实例复用，
-/// 连续点多个 MR 不会堆浏览器 tab，登录态也留在 Stray 的持久 WebKit data store 中。
+/// 把远程资料作为原生子 WebView 嵌进调用方工作面的中央 reader。它在视觉上属于
+/// 工作面，但不是跨站 iframe，所以企业 SSO 仍处在顶层浏览上下文。每个工作面只保留
+/// 一个子 WebView，连续切 MR 只 navigate，不创建窗口或系统浏览器 tab。
 #[tauri::command]
-fn open_resource_viewer(
+async fn open_resource_viewer(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     url: String,
-    title: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
 ) -> Result<(), String> {
     let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
-    let window_title = title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("外部资料");
-    if let Some(win) = app.get_webview_window(RESOURCE_LABEL) {
-        win.navigate(parsed).map_err(|e| e.to_string())?;
-        let _ = win.set_title(window_title);
-        let _ = win.show();
-        let _ = win.unminimize();
-        platform::make_float(&win);
-        platform::make_key(&win);
+    let label = resource_label(webview.window().label());
+    let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = LogicalSize::new(width.max(1.0), height.max(1.0));
+    if let Some(child) = app.get_webview(&label) {
+        child.navigate(parsed).map_err(|e| e.to_string())?;
+        child.set_position(pos).map_err(|e| e.to_string())?;
+        child.set_size(size).map_err(|e| e.to_string())?;
+        child.show().map_err(|e| e.to_string())?;
+        child.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
     }
 
-    let win = WebviewWindowBuilder::new(&app, RESOURCE_LABEL, WebviewUrl::External(parsed))
-        .title(window_title)
-        .inner_size(1180.0, 820.0)
-        .min_inner_size(720.0, 520.0)
-        .resizable(true)
-        .visible(false)
-        .build()
+    webview
+        .window()
+        .add_child(WebviewBuilder::new(label, WebviewUrl::External(parsed)), pos, size)
         .map_err(|e| e.to_string())?;
-    let close_win = win.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = close_win.hide();
-        }
-    });
-    let _ = win.show();
-    platform::make_float(&win);
-    platform::make_key(&win);
     Ok(())
+}
+
+#[tauri::command]
+fn position_resource_viewer(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+        child
+            .set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)))
+            .map_err(|e| e.to_string())?;
+        child
+            .set_size(LogicalSize::new(width.max(1.0), height.max(1.0)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_resource_viewer(app: tauri::AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+        child.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn resource_label(window_label: &str) -> String {
+    format!("{RESOURCE_LABEL}-{window_label}")
 }
 
 fn resource_url(raw: &str) -> Option<tauri::Url> {

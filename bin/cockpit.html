@@ -2716,7 +2716,7 @@
       res.hidden=false;
       if(res.dataset.readerCard!==row.id){
         res.dataset.readerCard=row.id;delete res.dataset.readerSig;
-        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+        res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
       }
       loadReaderResources(row,res,la);return;
     }
@@ -2741,7 +2741,7 @@
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
-      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">外部页面 → 小浏览器 · 本地资料 → 旁侧展开</div></div>`;
+      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div>`;
       let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
         rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
         if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
@@ -2765,7 +2765,7 @@
   }
   function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
   function saveReaderState(card){const s=readerState(card);fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,state:s})}).catch(()=>{});}
-  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;const local=id=>READER_ITEMS[id]&&READER_ITEMS[id].type!=='url';c.state={open:(state.open||[]).filter(local),active:local(state.active)?state.active:null,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;const valid=id=>!!READER_ITEMS[id];c.state={open:(state.open||[]).filter(valid),active:valid(state.active)?state.active:null,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
 
   // Remote pages need the Chrome profile's first-party SSO session. A normal
   // Mac-IP:9876 iframe is third-party and can loop back to login forever. The
@@ -2787,12 +2787,6 @@
   }
   function openRemoteResource(r){
     if(!r||!/^https?:\/\//i.test(r.url||''))return;
-    if(window.__TAURI__&&window.__TAURI__.core){
-      try{window.__TAURI__.core.invoke('open_resource_viewer',{url:r.url,title:r.title||''})
-        .then(()=>toast('已在 Stray 小浏览器打开'))
-        .catch(error=>{toast('小浏览器打开失败，改用系统浏览器');openExternalUrl(r.url);});}
-      catch(_){openExternalUrl(r.url);}return;
-    }
     if(STRAY_COMPANION&&companionSend({type:'stray-companion-open',url:r.url,title:r.title||''},function(reply,error){
       if(reply)toast('已在 Stray Companion 打开');
       else{STRAY_COMPANION=false;toast('Companion 失联，请重载工作面后再试');}
@@ -2805,28 +2799,34 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;if(r.type==='url'){openRemoteResource(r);return;}const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
+  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard(),s=readerState(card),i=s.open.indexOf(rid);s.open=s.open.filter(x=>x!==rid);if(s.active===rid)s.active=s.open[Math.max(0,i-1)]||s.open[0]||null;renderReader(card);saveReaderState(card);}
-  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';renderReader(card);saveReaderState(card);}
+  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';hideNativeResource();renderReader(card);saveReaderState(card);}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);s.mode=s.mode==='focus'?'split':'focus';renderReader(card);saveReaderState(card);}
   function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true);}
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active];if(r&&r.url)openExternalUrl(r.url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=READER_ITEMS[id];return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
-    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=Math.round((s.ratio||.52)*100)+'%';showReaderResource(s.active,true);}else body.querySelector('.readerbody').innerHTML='<div class="readerempty">从右侧选择资料</div>';}
+    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=Math.round((s.ratio||.52)*100)+'%';showReaderResource(s.active,true);}else{hideNativeResource();body.querySelector('.readerbody').innerHTML='<div class="readerempty">从右侧选择资料</div>';}}
   function markdownHtml(src){let s=esc(src||''),blocks=[];s=s.replace(/```[^\n]*\n([\s\S]*?)```/g,(_,x)=>`@@CODE${blocks.push('<pre><code>'+x+'</code></pre>')-1}@@`);s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,b));return '<div class="readerdoc"><p>'+s+'</p></div>'}
   function codeTokens(line){const re=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|^\s*#.*$|\b(?:abstract|async|await|boolean|break|case|catch|class|const|continue|def|do|else|enum|export|extends|false|final|finally|float|fn|for|from|function|go|if|implements|import|in|instanceof|interface|let|match|new|null|package|pass|private|protected|pub|public|raise|return|self|static|struct|super|switch|this|throw|trait|true|try|type|typeof|var|void|while|with|yield)\b|\b\d+(?:\.\d+)?\b)/g;let out='',at=0,m;while((m=re.exec(line))){out+=esc(line.slice(at,m.index));const v=m[0],t=v.trimStart(),c=t.startsWith('//')||t.startsWith('#')?'comment':/^["'`]/.test(t)?'str':/^\d/.test(t)?'num':'kw';out+=`<span class="tok-${c}">${esc(v)}</span>`;at=m.index+v.length;}return out+esc(line.slice(at));}
   function codeHtml(src,isDiff){const lines=String(src||'').replace(/\r\n?/g,'\n').split('\n');return `<pre class="readercode${isDiff?' readerdiff':''}"><code>`+lines.map(line=>{const cls=isDiff?(line.startsWith('+')&&!line.startsWith('+++')?' add':line.startsWith('-')&&!line.startsWith('---')?' del':line.startsWith('@@')?' hunk':''):'';return `<span class="code-line${cls}">${(isDiff?esc(line):codeTokens(line))||' '}</span>`;}).join('')+'</code></pre>'}
   function readerFrame(r,src,sandbox){let f=READER_FRAMES.get(r.id);if(!f){f=document.createElement('iframe');f.className='readerframe';f.dataset.rid=r.id;f.src=src;if(sandbox)f.setAttribute('sandbox',sandbox);READER_FRAMES.set(r.id,f);}f.dataset.used=Date.now();return f}
   function trimReaderFrames(){const frames=[...READER_FRAMES.entries()].sort((a,b)=>(+a[1].dataset.used||0)-(+b[1].dataset.used||0));while(frames.length>5){const [id,f]=frames.shift();f.remove();READER_FRAMES.delete(id);}}
+  function nativeResourceBounds(){const body=document.querySelector('#termModal .readerbody');if(!body||body.offsetParent===null)return null;const r=body.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height};}
+  function hideNativeResource(){try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer').catch(()=>{});}catch(_){}}
+  function positionNativeResource(){const r=READER_ITEMS[readerState(currentReaderCard()).active],b=nativeResourceBounds();if(!b||!r||r.type!=='url'||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',b).catch(()=>{});}
+  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody');if(!body)return;body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(()=>{const b=nativeResourceBounds();if(!b)return;window.__TAURI__.core.invoke('open_resource_viewer',{url:r.url,...b}).catch(error=>{hideNativeResource();body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';});});}
   function showReaderResource(rid,noSave){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r)return;const s=readerState(card);s.active=rid;if(s.mode==='hidden')s.mode='split';document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
-    if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
-    else{body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(readerState(card).active!==rid)return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>body.innerHTML='<div class="readerempty">读取失败</div>');}
+    if(r.type==='url'&&window.__TAURI__?.core){showNativeResource(r);}
+    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else{hideNativeResource();body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(readerState(card).active!==rid)return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>body.innerHTML='<div class="readerempty">读取失败</div>');}
     renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true);toast('资料已自动更新');}}
   if(!READER_POLL)READER_POLL=setInterval(()=>{const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');if(row&&res&&m.style.display!=='none')loadReaderResources(row,res,codeLocList(row),false);},4000);
+  window.addEventListener('resize',()=>requestAnimationFrame(positionNativeResource));
   // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
   // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
   const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;

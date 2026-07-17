@@ -19,7 +19,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png", "unstable"] }
 tauri-plugin-global-shortcut = "2"
 # 用官方插件打开外部链接:远程 URL 窗(看板/工作面)【调不了】app 自定义命令(Tauri 2
 # 不给 app 命令生成 ACL 权限),但插件命令有权限、可经 capability 授权给远程窗。
