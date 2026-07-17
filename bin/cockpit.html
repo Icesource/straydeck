@@ -1551,6 +1551,10 @@
     if(b==='needs_you')return `<span class="sic ndot" style="width:${s}px;height:${s}px"><span class="ping"></span><span class="core"></span></span>`;
     if(b==='idle')return `<span class="sic idot" style="width:${s}px;height:${s}px"></span>`;
     if(b==='done')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M5 13l4 4L19 7" fill="none" stroke="var(--done)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+    // Keep the status cell present for archived rows.  A missing first grid
+    // child shifts the title into the 14px icon column and collapses the whole
+    // row (title, workspace, archive badge, summary and timer all move left).
+    if(b==='archived')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><path d="M4.5 8.5h15v11h-15zM3.5 4.5h17v4h-17zM9.5 12h5" fill="none" stroke="var(--done)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
     if(b==='paused')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><rect x="7" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/></svg></span>`;
     if(b==='done_unread')return `<span class="sic dchk" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M5 13l4 4L19 7" fill="none" stroke="var(--done)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
     // DD-038 挂起:月牙(主动按下、休眠等点)

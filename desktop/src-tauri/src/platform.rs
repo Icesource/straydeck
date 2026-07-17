@@ -175,6 +175,22 @@ pub fn make_key(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_key(_win: &tauri::WebviewWindow) {}
 
+/// Give activation back to the application that was frontmost before Opt+1.
+/// Without this, hiding Stray's key work-surface panel promotes its hidden/full-
+/// screen dashboard and unexpectedly switches the user to the Opt+3 Space.
+#[cfg(target_os = "macos")]
+pub fn deactivate_app() {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![nsapp, deactivate];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn deactivate_app() {}
+
 /// 大看板(③)专用:切换 app 的激活策略。
 ///
 /// 整个 app 平时是 **Accessory**(见 lib.rs setup)—— 这让灵动岛/工作面能浮在别的

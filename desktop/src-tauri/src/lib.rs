@@ -22,6 +22,10 @@ struct HostState(Mutex<host::Host>);
 /// WKWebView takes focus even though it is still on screen. Keep the user's
 /// explicit show/hide intent as the work-surface source of truth.
 struct WorkSurfaceVisibility(std::sync::atomic::AtomicBool);
+/// Whether the current work surface was summoned over another application.
+/// When it is dismissed, AppKit must relinquish Stray's activation; otherwise
+/// the hidden dashboard becomes Stray's next key window and macOS jumps to it.
+struct WorkSurfaceFromExternal(std::sync::atomic::AtomicBool);
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
 /// 灵动岛一旦渲染,就接管托盘计数(岛用富 band 规则 + 子卡上卷,数字才和菜单栏对得上)。
@@ -176,6 +180,7 @@ pub fn run() {
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
             app.manage(WorkSurfaceVisibility(std::sync::atomic::AtomicBool::new(false)));
+            app.manage(WorkSurfaceFromExternal(std::sync::atomic::AtomicBool::new(true)));
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
@@ -276,19 +281,7 @@ pub fn run() {
             // 3.6 纯色暗幕 —— 工作面召唤时铺在它正下方，轻量压暗背景并接住「点工作面外 /
             //     穿透工作面透明缝隙」的点击来收起。它不使用 blur / NSVisualEffectView；
             //     毛玻璃仍然只属于左右两张小卡片。
-            let (mw, mh, mx, my) = app
-                .get_webview_window(ISLAND_LABEL)
-                .and_then(|w| w.primary_monitor().ok().flatten())
-                .map(|m| {
-                    let s = m.scale_factor();
-                    (
-                        m.size().width as f64 / s,
-                        m.size().height as f64 / s,
-                        m.position().x as f64 / s,
-                        m.position().y as f64 / s,
-                    )
-                })
-                .unwrap_or((1440.0, 900.0, 0.0, 0.0));
+            let (mw, mh, mx, my) = active_monitor_bounds(&handle);
             let scrim = WebviewWindowBuilder::new(app, SCRIM_LABEL, WebviewUrl::App("scrim.html".into()))
                 .title("stray scrim")
                 .inner_size(mw, mh)
@@ -404,6 +397,64 @@ fn sanitize(sid: &str) -> String {
 pub const WS_LABEL: &str = "worksurface";
 pub const DOCK_LABEL: &str = "dock";
 pub const SCRIM_LABEL: &str = "scrim";
+
+/// Logical bounds of the display under the pointer. Opt+1 is a global action,
+/// so the pointer is the only reliable indication of which display the user is
+/// working on; `primary_monitor()` keeps stale laptop/external-screen geometry.
+fn active_monitor_bounds(app: &tauri::AppHandle) -> (f64, f64, f64, f64) {
+    let cursor = app.cursor_position().ok();
+    let monitors = app
+        .get_webview_window(ISLAND_LABEL)
+        .and_then(|w| w.available_monitors().ok())
+        .unwrap_or_default();
+    let mon = cursor
+        .and_then(|p| {
+            monitors.iter().find(|m| {
+                let o = m.position();
+                let s = m.size();
+                p.x >= o.x as f64
+                    && p.x < (o.x as f64 + s.width as f64)
+                    && p.y >= o.y as f64
+                    && p.y < (o.y as f64 + s.height as f64)
+            })
+        })
+        .or_else(|| monitors.first());
+    mon.map(|m| {
+        let scale = m.scale_factor();
+        (
+            m.size().width as f64 / scale,
+            m.size().height as f64 / scale,
+            m.position().x as f64 / scale,
+            m.position().y as f64 / scale,
+        )
+    })
+    .unwrap_or((1440.0, 900.0, 0.0, 0.0))
+}
+
+/// The work-surface host paints the dim layer itself. Both native windows must
+/// therefore cover the whole current display, including after moving between a
+/// laptop and an external monitor.
+fn fit_work_surface_to_active_monitor(app: &tauri::AppHandle) {
+    let (w, h, x, y) = active_monitor_bounds(app);
+    for label in [SCRIM_LABEL, WS_LABEL] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_position(LogicalPosition { x, y });
+            let _ = win.set_size(LogicalSize::new(w, h));
+        }
+    }
+}
+
+fn remember_work_surface_origin(app: &tauri::AppHandle) {
+    let board_focused = app
+        .get_webview_window(tray::MAIN_LABEL)
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false);
+    if let Some(state) = app.try_state::<WorkSurfaceFromExternal>() {
+        state
+            .0
+            .store(!board_focused, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 /// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
 pub struct DockLabel(pub Mutex<(String, String)>);
@@ -554,6 +605,13 @@ fn open_work_surface(
     if view.as_deref() != Some("existing") {
         prewarm_terminal(&base.0, &safe);
     }
+    // Card clicks can also summon an already-created but currently hidden
+    // surface. Preserve where this invocation came from before make_key()
+    // activates Stray; switching cards inside an already-visible surface must
+    // not overwrite that origin.
+    if !work_surface_is_visible(&app) {
+        remember_work_surface_origin(&app);
+    }
     // 看板在前台或仍在原生全屏 → 保持 Regular(看板不掉全屏);否则 → Accessory(浮外部全屏)。
     set_policy(work_surface_regular(&app));
     // 记下卡名/分带,收起时给恢复胶囊显示。
@@ -579,24 +637,7 @@ fn open_work_surface(
     // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
     // 从已显示的灵动岛窗拿主显示器尺寸(刚建的隐藏窗 primary_monitor 可能为 None),
     // builder 里定好 inner_size+position(set_size 对借壳 NSPanel 的窗无效)。
-    let (sw, sh, px, py) = app
-        .get_webview_window(ISLAND_LABEL)
-        .and_then(|w| w.primary_monitor().ok().flatten())
-        .map(|m| {
-            let s = m.scale_factor();
-            (
-                m.size().width as f64 / s,
-                m.size().height as f64 / s,
-                m.position().x as f64 / s,
-                m.position().y as f64 / s,
-            )
-        })
-        .unwrap_or((1440.0, 900.0, 0.0, 0.0));
-    // V3-light 的 1860px × 87vh 是【内容簇】尺寸，不是宿主透明窗尺寸。宿主若也缩成
-    // 87vh，CSS 再取一次 87vh 会得到 0.87²≈76% 的错误高度，字体和间距也会整体显小。
-    // 宿主铺到显示器四周各留 12px，内容簇再由 cockpit 按原型尺寸排版。
-    let ww = (sw - 24.0).max(720.0);
-    let wh = (sh - 24.0).max(480.0);
+    let (ww, wh, px, py) = active_monitor_bounds(&app);
     let url = format!("{}/#surface={}", base.0, safe);
     let Ok(win) = WebviewWindowBuilder::new(
         &app,
@@ -611,12 +652,13 @@ fn open_work_surface(
     // NSWindow 挂 HudWindow effect,四周本应透出 IDE 的空白会变成一整块灰色毛玻璃板。
     .skip_taskbar(true)
     .inner_size(ww, wh)
-    .position(px + 12.0, py + 12.0)
+    .position(px, py)
     .visible(false)
     .build() else {
         return;
     };
     platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
+    fit_work_surface_to_active_monitor(&app);
     show_work_surface(&app);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
@@ -659,6 +701,10 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
         state.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     let handle = app.clone();
+    let return_to_external = app
+        .try_state::<WorkSurfaceFromExternal>()
+        .map(|state| state.0.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false);
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
             let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
@@ -678,6 +724,9 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = s.hide();
             platform::order_out(&s);
         }
+        if return_to_external {
+            platform::deactivate_app();
+        }
     });
 }
 
@@ -691,6 +740,7 @@ fn show_work_surface(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<WorkSurfaceVisibility>() {
         state.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    fit_work_surface_to_active_monitor(app);
     reassert_work_surface_layers(app);
 }
 
@@ -768,6 +818,7 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
+            remember_work_surface_origin(&app);
             set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
             show_work_surface(&app); // 保持上次位置/卡/状态
             let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
@@ -983,6 +1034,7 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
+        remember_work_surface_origin(&app);
         set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
         show_work_surface(&app); // 在上次位置召回(拖过就停在拖到的地方)
         let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
