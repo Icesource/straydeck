@@ -126,6 +126,33 @@ def test_eligibility_gate():
     assert sids == {"cold1", "thin2"}, sids
 
 
+def test_created_subcard_parent_is_persisted_across_refresh_assembly():
+    """A refresh reads dashboard.json with no client-side parent memory.
+
+    The mechanical artifact itself must therefore carry the durable parent; it
+    cannot rely on serve's optional render-time enrichments to nest the child.
+    """
+    mm = run(
+        [mk_summary("main"), mk_summary("child",
+                                        cwd="/repo/myproj/.claude/worktrees/task-child")],
+        created={"child": {"parent": "main", "slug": "task-child"}},
+    )
+    by_sid = {c["sessions"][0]: c for c in cards_of(mm)}
+    assert by_sid["child"]["parent_session_id"] == "main"
+    assert "parent_session_id" not in by_sid["main"]
+
+
+def test_summaryless_subcard_carry_forward_recovers_parent_from_registry():
+    """A missing summary must not promote a carried sub-card for one round."""
+    prior = {"workspaces": [{"name": "myproj", "cwd": "/repo/myproj",
+             "initiatives": [{"id": "card::child", "name": "子卡",
+                              "sessions": ["child"], "status": "active",
+                              "last_activity_at": COLD_LA}]}]}
+    mm = run([], prior=prior,
+             created={"child": {"parent": "main", "slug": "task-child"}})
+    assert cards_of(mm)[0]["parent_session_id"] == "main"
+
+
 def test_session_tombstone():
     tombs = {"s1": "2026-06-11T11:00:00Z",   # after its la → dead
              "s2": "2026-06-11T09:00:00Z"}   # before its la → revived

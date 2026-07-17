@@ -306,6 +306,14 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
         "linked_cwds": [cwd] if cwd else [],
         "last_activity_at": fm.get("last_activity_at") or now_iso,
     }
+    # A sub-card's parent is structural identity, not a render-time decoration.
+    # Persist it in dashboard.json on every mechanical assembly so a browser
+    # refresh never depends on serve.py successfully re-reading the creation
+    # registry before it can nest the card.  The old flow only attached this in
+    # /api/data; any unrelated enrichment failure made a child briefly render as
+    # a top-level card until the next poll/classify round.
+    if created_ent and created_ent.get("parent"):
+        init["parent_session_id"] = created_ent["parent"]
     if anchor_frozen:
         init["anchor_frozen"] = True
     # DD-037: subtitle = the live Layer-1 title (the moving "current focus").
@@ -453,6 +461,18 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
             continue
         ws_for(ws_name, ws_cwd)["initiatives"].append(init)
     c.mint_sealed_initiatives(new_mm, all_summaries, list(dead_ids))
+
+    # The summary-less carry-forward path above deliberately preserves PRIOR
+    # verbatim.  Backfill its structural parent from the durable registry too,
+    # otherwise a temporarily missing summary could still promote a sub-card to
+    # the top level for one assembly round.
+    for ws in new_mm["workspaces"]:
+        for init in ws["initiatives"]:
+            for sid in (init.get("sessions") or []):
+                parent = (created_map.get(sid) or {}).get("parent")
+                if parent:
+                    init["parent_session_id"] = parent
+                    break
 
     # ---- 4. workspace stamps + deterministic order ----
     for ws in new_mm["workspaces"]:

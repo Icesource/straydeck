@@ -2151,13 +2151,24 @@ def _attach_code_location(mindmap: dict) -> int:
                 n += 1
                 if ms:
                     init["merge_status"] = ms
-    # DD-030: tag cards that are registered created cards with their parent_session_id.
-    if _created is not None:
-        try:
-            _created.link(mindmap, _created.load(str(CREATED_JSON)))
-        except Exception:
-            pass
     return n
+
+
+def _attach_created_parents(mindmap: dict) -> int:
+    """Overlay durable sub-card parent links independently of other enrichments.
+
+    New mechanical dashboards persist this field themselves.  Keep this read-side
+    repair for older/stale dashboard.json files, but do not couple card hierarchy
+    to git/code-location availability or to the broad resource-enrichment try
+    block: hierarchy must survive every page refresh even if those optional
+    enrichments fail.
+    """
+    if _created is None or not mindmap:
+        return 0
+    try:
+        return _created.link(mindmap, _created.load(str(CREATED_JSON)))
+    except Exception:
+        return 0
 
 
 _ARCH_SIDS_CACHE: tuple = (None, set())   # (signature, sids)
@@ -3191,6 +3202,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _merge_pending_cards(data.get("mindmap"))
         except Exception:
             pass
+        # Parent/child identity is a structural invariant.  Repair legacy
+        # dashboards after placeholders are merged, in its own failure boundary;
+        # never let a git/resource/status error promote a child to a main card.
+        _attach_created_parents(data.get("mindmap"))
         # Sync health for the empty/first-run state + configured AI worker.
         data["sync"] = _read_sync_status()
         worker = _background_worker()
