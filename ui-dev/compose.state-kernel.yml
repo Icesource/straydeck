@@ -1,0 +1,13 @@
+services:
+  workbench-state-kernel:
+    build:
+      context: ..
+      dockerfile: ui-dev/Dockerfile
+    environment:
+      STRAY_MOCK_BIND: 0.0.0.0
+      STRAY_MOCK_PORT: 19876
+      STRAY_MOCK_TERMINAL_DELAY: 0.35
+      STRAY_MOCK_READER_DELAY: 0.65
+    ports:
+      - "19876:19876"
+    restart: unless-stopped

@@ -70,6 +70,7 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
+WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -3681,6 +3682,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_reader_preview(path)
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
+        if path == "/workbench-state.js":
+            return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":

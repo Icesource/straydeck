@@ -952,6 +952,7 @@
   #lanPanel .err{color:var(--needs);font-size:12px;margin-top:8px}
 </style>
 </head>
+<script src="workbench-state.js"></script>
 <body>
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
@@ -1030,6 +1031,12 @@
 
   <script>
   const ORIGIN = location.origin;
+  // DD-047: every workbench host (board overlay, Opt-1 native surface and LAN)
+  // projects the same state machine.  DOM, network responses and the native
+  // resource WebView are effects of this state; none of them owns a second
+  // copy of "which tab/card/resource is active".
+  const WORKBENCH = new StrayWorkbenchState.WorkbenchStateKernel();
+  window.WORKBENCH = WORKBENCH; // diagnostics + deterministic browser tests
   // DD-040 远程访问:从另一台电脑打开本机驾驶舱时,所有请求需带 token(非 loopback
   // 被 serve 鉴权拦下)。第一次用 ?k=<token> 打开即记住;loopback(本机桌面)无 k →
   // K 为空,withK 是 no-op,行为完全不变。一处拦截 fetch + EventSource,免改 31 处调用。
@@ -2020,9 +2027,8 @@
   // 到在跑 holder → 秒开、不冷 resume;召唤的若是 claude-stray 这种活会话也走这条不卡),再聚焦召唤卡;
   // 召唤卡不在活组里才回退到冷开。
   let _surfaceRequestedSid=(location.hash.match(/surface=([\w-]+)/)||[])[1]||'';
-  let _surfaceOpenSeq=0;
   async function surfaceOpen(sid){
-    const seq=++_surfaceOpenSeq;
+    const token=WORKBENCH.begin('surface-open');
     _surfaceRequestedSid=sid||_surfaceRequestedSid;
     // Navigation must be optimistic: put the clicked card/tab on screen before
     // asking the server which ttyds are already alive.  The old order awaited
@@ -2031,15 +2037,14 @@
     const m=getTermModal();
     _revealTerm(m);
     if(sid){
-      if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);
-      _savedTermActive=sid;persistTermIntent('open',sid);
+      WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);
       addPendingTerm(sid);setActiveTerm(sid);
       showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),'阶段 1/3 · 检查现有终端',sid);
     }
     const restored=await restoreOpenTerminals(sid),list=restored.list||[];
     // location.hash assignment plus the explicit shell event can deliver the
     // same navigation twice. Only the latest invocation may finish it.
-    if(seq!==_surfaceOpenSeq)return;
+    if(!WORKBENCH.isCurrent(token))return;
     reconcileTermFrames(m,list);
     const target = sid && m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
     const ready = target && !target.dataset.pending;
@@ -2454,6 +2459,7 @@
   }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+    const openToken=WORKBENCH.begin('terminal-open');
     // In a native work surface the explicit card/tab click must beat the
     // persisted active tab restored a few hundred ms earlier during page load.
     if(document.body.classList.contains('surface-mode'))_surfaceRequestedSid=sid;
@@ -2463,7 +2469,7 @@
     // mounts the V3 workbench before constructing terminal DOM.
     if(await presentWorkbench(sid,{view:'terminal',name:row.name||'',band:row.band||''}))return;
     const m=getTermModal();
-    if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
+    if(sid.indexOf('new-')!==0){WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);}
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
     if(existing&&existing.dataset.pending){_revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);return;}
     // already have an iframe for this sid → reveal it instantly (same WS, scroll
@@ -2486,8 +2492,8 @@
         if(old) old.remove();                            // 死的 → 换一个真的
         const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
         const j=await r.json().catch(()=>({}));
-        if(r.ok && j.url){ addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); toast(t('tt_reconnected','终端已重连')); }
-        else { toast((j&&j.hint)||t('tt_reconnect_fail','终端无法重连')); }
+        if(r.ok && j.url){ addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid){setActiveTerm(sid);toast(t('tt_reconnected','终端已重连'));}else renderTermTabs(m.dataset.sid); }
+        else if(WORKBENCH.isCurrent(openToken)){ toast((j&&j.hint)||t('tt_reconnect_fail','终端无法重连')); }
       }catch(_){}
       return;
     }
@@ -2496,16 +2502,17 @@
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
-      if(r.ok&&j.url){ setTermLoadingStage(sid,t('tt_connecting','终端已启动 · 正在建立连接…'),t('tt_connecting_sub','阶段 2/3 · ttyd / WebSocket'));addTerm(sid,j.url,!!j.reused); setActiveTerm(sid); return; }
+      if(r.ok&&j.url){ setTermLoadingStage(sid,t('tt_connecting','终端已启动 · 正在建立连接…'),t('tt_connecting_sub','阶段 2/3 · ttyd / WebSocket'));addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);return; }
       m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
-      hideTermLoading();
+      hideTermLoading(sid);
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
-      toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
-    }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading();toast(t('tt_open_fail','打开终端失败')); }
+      if(WORKBENCH.isCurrent(openToken))toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
+    }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading(sid);if(WORKBENCH.isCurrent(openToken))toast(t('tt_open_fail','打开终端失败')); }
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
   // 先让服务端拿到 chat ttyd,再交给统一 workbench host；绝不在看板里另起旧 modal。
   async function openChat(e){ if(e&&e.stopPropagation)e.stopPropagation();
+    const openToken=WORKBENCH.begin('terminal-open');
     toast(t('chat_opening','正在打开闲聊会话…'));
     try{
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
@@ -2513,13 +2520,14 @@
       const chatKey=j.sid||j.token;
       if(r.ok&&j.url&&chatKey){
         CHAT_SID=chatKey; try{localStorage.setItem('strayChatSid',chatKey);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
-        if(!_savedTermTabs.includes(chatKey)) _savedTermTabs.push(chatKey);
-        _savedTermActive=chatKey;persistTermIntent('open',chatKey);
+        const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
+        WORKBENCH.dispatch({type:'TAB_OPEN',sid:chatKey,activate:current});persistTermIntent('open',chatKey);if(!current&&active)persistTermIntent('activate',active);
         updateChatBadge();   // 打开即已读 → 清掉未读点
+        if(!current)return;
         if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:'idle'}))return;
         const m=getTermModal();_revealTerm(m);
-        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(); setActiveTerm(chatKey); return; }
-        addTerm(chatKey,j.url,!!j.reused); setActiveTerm(chatKey); return;
+        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
+        addTerm(chatKey,j.url,!!j.reused);if(current)setActiveTerm(chatKey);else renderTermTabs(m.dataset.sid);return;
       }
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
@@ -2530,7 +2538,7 @@
   function showTermLoading(msg,sub,sid){ const m=document.getElementById('termModal'); if(!m)return;
     const o=m.querySelector('.term-loading'); if(!o)return;
     if(o.hidden||String(o.dataset.sid||'')!==String(sid||'')){o.dataset.started=String(performance.now());}
-    o.dataset.sid=sid||'';o.dataset.baseSub=sub||'';
+    o.dataset.sid=sid||'';o.dataset.baseSub=sub||'';if(sid)WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid,phase:'loading'});
     o.querySelector('.tl-msg').textContent=msg||t('tt_starting','正在启动终端…');o.hidden=false;
     const tick=()=>{const sec=Math.max(0,(performance.now()-Number(o.dataset.started||performance.now()))/1000);o.querySelector('.tl-sub').textContent=(o.dataset.baseSub||'')+' · '+sec.toFixed(1)+'s';};
     tick();clearInterval(_termLoadingTicker);_termLoadingTicker=setInterval(tick,200);
@@ -2617,7 +2625,7 @@
   function bindTermFrame(f,url,reused){
     delete f.dataset.pending;
     f.setAttribute('allow','clipboard-read; clipboard-write');
-    f.addEventListener('load',()=>{ setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));setTimeout(()=>hideTermLoading(f.dataset.sid),reused?200:1800);
+    f.addEventListener('load',()=>{WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));setTimeout(()=>hideTermLoading(f.dataset.sid),reused?200:1800);
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
         d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
@@ -2645,26 +2653,31 @@
   // 记住开着的终端 + 当前活动卡,存 localStorage(**同源跨窗共享**:大看板窗和悬浮工作面
   // 是同一 serve 源的两个 webview,共用 WKWebsiteDataStore → 一处开的终端组另一处召唤即同步)。
   // 刷新/换窗后 preWarmTerminals 后台预连(probe,只复活已在跑的),点「终端」/呼工作面秒开同一组。
-  let _savedTermTabs=[],_savedTermActive='',_termIntentEpoch=0,_termSyncSeq=0,_termRestoreSeq=0,_termIntentWrite=Promise.resolve();
   function _termsSave(){ try{ const m=document.getElementById('termModal'); if(!m)return;
-    const state={sids:_savedTermTabs.slice(-12),active:_savedTermActive||m.dataset.sid||''};
+    const tabs=WORKBENCH.tabs(),state={sids:tabs.sids.slice(-12),active:tabs.active||m.dataset.sid||''};
     localStorage.setItem('strayOpenTerms',JSON.stringify(state));
   }catch(_){} }
-  function persistTermIntent(action,sid){if(!sid||sid.indexOf('new-')===0)return Promise.resolve();_termIntentEpoch++;const payload=JSON.stringify({action,sid});_termIntentWrite=_termIntentWrite.catch(()=>null).then(()=>fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(()=>null);return _termIntentWrite;}
+  function persistTermIntent(action,sid){
+    if(!sid||sid.indexOf('new-')===0)return Promise.resolve();
+    // Foreground navigation always beats an older restore/poll response.
+    WORKBENCH.invalidate('terminal-restore');WORKBENCH.invalidate('terminal-sync');
+    const payload=JSON.stringify({action,sid});
+    return WORKBENCH.enqueue('terminal-tabs',()=>fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));
+  }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   async function serverTerminals(){ try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!r.ok)return null; const j=await r.json().catch(()=>null); return j&&Array.isArray(j.terminals)?j.terminals:null; }catch(_){return null;} }
-  async function serverTerminalTabs(){try{await _termIntentWrite.catch(()=>null);const r=await fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});return r.ok?await r.json():{sids:[],active:''};}catch(_){return{sids:[],active:''};}}
+  async function serverTerminalTabs(){try{await WORKBENCH.queued('terminal-tabs');const r=await fetch(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});return r.ok?await r.json():{sids:[],active:''};}catch(_){return{sids:[],active:''};}}
   async function restoreOpenTerminals(focusSid){
-    const seq=++_termRestoreSeq,intentEpoch=_termIntentEpoch;
+    const token=WORKBENCH.begin('terminal-restore');
     const [liveRaw,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]),live=liveRaw||[];
-    if(seq!==_termRestoreSeq||intentEpoch!==_termIntentEpoch)return{list:[],active:_savedTermActive||'',stale:true};
-    _savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||'';
-    if(focusSid&&!_savedTermTabs.includes(focusSid))_savedTermTabs.push(focusSid);
+    if(!WORKBENCH.isCurrent(token))return{list:[],active:WORKBENCH.tabs().active||'',stale:true};
+    const sids=[...new Set(state.sids||[])].slice(-12);if(focusSid&&!sids.includes(focusSid))sids.push(focusSid);
+    WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:focusSid||state.active||''});
     // Saved tabs are navigation intent, not a command to resume every Agent.
     // Only already-live ttyds are attached here; focusSid is started lazily by surfaceOpen.
-    const allowed=new Set(_savedTermTabs);if(focusSid)allowed.add(focusSid);
-    return{list:live.filter(t=>allowed.has(t.sid)),active:focusSid||_savedTermActive||''};
+    const tabs=WORKBENCH.tabs(),allowed=new Set(tabs.sids);if(focusSid)allowed.add(focusSid);
+    return{list:live.filter(t=>allowed.has(t.sid)),active:focusSid||tabs.active||''};
   }
   const _closingTerms=new Set();
   let _termChannel=null;
@@ -2686,11 +2699,11 @@
     if(!hadActive)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
     return opened;
   }
-  async function syncOpenTerminals(){const seq=++_termSyncSeq,intentEpoch=_termIntentEpoch;const [live,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]);if(live===null)return[];
+  async function syncOpenTerminals(){const token=WORKBENCH.begin('terminal-sync');const [live,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]);if(live===null)return[];
     // A newer reconciliation or foreground click/close owns the workbench.
-    if(seq!==_termSyncSeq||intentEpoch!==_termIntentEpoch)return[];
-    _savedTermTabs=[...new Set(state.sids||[])].slice(-12);_savedTermActive=state.active||_savedTermActive;
-    const allowed=new Set(_savedTermTabs);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
+    if(!WORKBENCH.isCurrent(token))return[];
+    WORKBENCH.commit(token,{type:'TABS_REPLACE',sids:state.sids||[],active:state.active||WORKBENCH.tabs().active});
+    const allowed=new Set(WORKBENCH.tabs().sids);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return list;
     const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,list);
     const requested=_surfaceRequestedSid;
@@ -2705,7 +2718,7 @@
     // tab —— localStorage 跨不过浏览器↔app,服务端跨得过。active(停在上次哪张)仍走 localStorage。
     if(window.__TAURI__&&!document.body.classList.contains('surface-mode'))return;
     const restored=await restoreOpenTerminals('');if(restored.stale)return;const list=restored.list||[];
-    if(!list.length&&!_savedTermTabs.length) return;
+    if(!list.length&&!WORKBENCH.tabs().sids.length) return;
     const m=getTermModal();
     if(m.style.display==='flex'&&m.style.visibility!=='hidden'){reconcileTermFrames(m,list);return;}
     // display:flex + visibility:hidden:iframe 拿到真实布局尺寸(xterm 不会 0 尺寸),
@@ -2723,7 +2736,7 @@
     }
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(frames.length){ setActiveTerm(frames.some(f=>f.dataset.sid===active)?active:frames[0].dataset.sid); hideTermLoading(); }
-    else if(_savedTermTabs.length){ renderTermTabs(active||_savedTermTabs[0]);m.style.display='none';m.style.visibility='';m.style.pointerEvents=''; }
+    else if(WORKBENCH.tabs().sids.length){ renderTermTabs(active||WORKBENCH.tabs().sids[0]);m.style.display='none';m.style.visibility='';m.style.pointerEvents=''; }
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
   }
   window.addEventListener('load',()=>setTimeout(preWarmTerminals,600));
@@ -2796,7 +2809,7 @@
     res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
     if(row&&row.id) loadReaderResources(row,res,la);
   }
-  const READER_CARDS={},READER_ITEMS={},READER_FRAMES=new Map(),READER_SOURCE=new Set(),READER_SAVE_QUEUES={};let READER_POLL=null;
+  const READER_CARDS={},READER_ITEMS={},READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',url:'↗'})[k]||'FILE'}
   function readerResRow(r){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
     const sm=resStLabel(resStatus(r),ty),st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):(r.status?`<span class="rc-st b-open">${esc(r.status)}</span>`:'');
@@ -2809,7 +2822,7 @@
       // Keep the initialization marker across polling snapshots.  Dropping it made every
       // other 4s refresh look like a first load and restore stale server state, so a tab
       // opened by the first click could disappear before its state save completed.
-      READER_CARDS[card]={...d,state:old.state||d.state||{},loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
+      READER_CARDS[card]={...d,loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
       const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div>`;
       let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
@@ -2825,7 +2838,7 @@
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
     }catch(_){}}
-  function currentReaderCard(){const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid);return row&&row.id||''}
+  function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
   function alignSurfaceResourceRail(){
     if(!document.body.classList.contains('surface-mode'))return;
     const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),id=m&&m.querySelector('.termidentity'),box=m&&m.querySelector('.termbox');
@@ -2833,9 +2846,9 @@
     const ir=id.getBoundingClientRect(),br=box.getBoundingClientRect();
     rail.style.top=Math.round(ir.top)+'px';rail.style.maxHeight=Math.max(120,Math.round(br.bottom-ir.top))+'px';rail.style.transform='none';
   }
-  function readerState(card){if(!card)return {open:[],active:null,mode:'hidden',ratio:.52};const c=READER_CARDS[card]||(READER_CARDS[card]={resources:[],state:{}});return c.state||(c.state={open:[],active:null,mode:'split',ratio:.52})}
-  function saveReaderState(card){const payload=JSON.stringify({card,state:readerState(card)}),prev=READER_SAVE_QUEUES[card]||Promise.resolve();return READER_SAVE_QUEUES[card]=prev.catch(()=>null).then(()=>fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(()=>null);}
-  function restoreReader(card,state){const c=READER_CARDS[card];if(!c)return;const valid=id=>!!READER_ITEMS[id];c.state={open:(state.open||[]).filter(valid),active:valid(state.active)?state.active:null,mode:state.mode||'split',ratio:state.ratio||.52};if(!c.state.open.includes(c.state.active))c.state.active=c.state.open[0]||null;renderReader(card);}
+  function readerState(card){return WORKBENCH.reader(card)}
+  function saveReaderState(card){const payload=JSON.stringify({card,state:WORKBENCH.readerSnapshot(card)});return WORKBENCH.enqueue('reader:'+card,()=>fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));}
+  function restoreReader(card,state){if(!READER_CARDS[card])return;const valid=id=>!!READER_ITEMS[id],open=(state.open||[]).filter(valid),active=valid(state.active)?state.active:(open[0]||null);WORKBENCH.dispatch({type:'READER_RESTORE',card,state:{open,active,mode:state.mode||'split',ratio:state.ratio||.52}});renderReader(card);}
 
   // Remote pages need the Chrome profile's first-party SSO session. A normal
   // Mac-IP:9876 iframe is third-party and can loop back to login forever. The
@@ -2869,10 +2882,10 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;const s=readerState(card);if(!s.open.includes(rid))s.open.push(rid);s.active=rid;s.mode='split';renderReader(card);saveReaderState(card);}
-  function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard(),s=readerState(card),i=s.open.indexOf(rid);s.open=s.open.filter(x=>x!==rid);if(s.active===rid)s.active=s.open[Math.max(0,i-1)]||s.open[0]||null;renderReader(card);saveReaderState(card);}
-  function hideReader(){const card=currentReaderCard(),s=readerState(card);s.mode='hidden';hideNativeResource();renderReader(card);saveReaderState(card);}
-  function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);s.mode=s.mode==='focus'?'split':'focus';renderReader(card);saveReaderState(card);}
+  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderState(card);}
+  function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderState(card);}
+  function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderState(card);}
+  function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);WORKBENCH.dispatch({type:'READER_MODE',card,mode:s.mode==='focus'?'split':'focus'});renderReader(card);saveReaderState(card);}
   function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true);}
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active];if(r&&r.url)openExternalUrl(r.url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=READER_ITEMS[id];return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
@@ -2886,17 +2899,17 @@
   // Seed from wall time so a cockpit reload cannot reuse request ids still
   // remembered by the native shell.  The multiplier leaves ample room for
   // same-millisecond open/hide transitions while staying a safe JS integer.
-  let NATIVE_RESOURCE_ID='',NATIVE_RESOURCE_EPOCH=Date.now()*1000,READER_RENDER_EPOCH=0;
-  function readerViewCurrent(card,rid,epoch){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return epoch===READER_RENDER_EPOCH&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
-  function hideNativeResource(){const requestId=++NATIVE_RESOURCE_EPOCH;NATIVE_RESOURCE_ID='';READER_RENDER_EPOCH++;try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer',{requestId}).catch(()=>{});}catch(_){}}
-  function positionNativeResource(){const card=currentReaderCard(),r=READER_ITEMS[readerState(card).active],b=nativeResourceBounds(),requestId=NATIVE_RESOURCE_EPOCH;if(!b||!r||r.type!=='url'||NATIVE_RESOURCE_ID!==r.id||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',{...b,requestId}).catch(()=>{});}
-  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card)return;const requestId=++NATIVE_RESOURCE_EPOCH,renderEpoch=++READER_RENDER_EPOCH,same=NATIVE_RESOURCE_ID===rid;const current=()=>requestId===NATIVE_RESOURCE_EPOCH&&readerViewCurrent(card,rid,renderEpoch);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current())NATIVE_RESOURCE_ID=rid;}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
-  function showReaderResource(rid,noSave){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||currentReaderCard()!==card)return;const s=readerState(card);s.active=rid;if(s.mode==='hidden')s.mode='split';READER_RENDER_EPOCH++;document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
+  let NATIVE_RESOURCE_ID='',NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');
+  function readerViewCurrent(card,rid,token){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return WORKBENCH.isCurrent(token)&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
+  function hideNativeResource(){NATIVE_RESOURCE_TOKEN=WORKBENCH.invalidate('reader-visible');NATIVE_RESOURCE_ID='';const requestId=NATIVE_RESOURCE_TOKEN.requestId;try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer',{requestId}).catch(()=>{});}catch(_){}}
+  function positionNativeResource(){const card=currentReaderCard(),r=READER_ITEMS[readerState(card).active],b=nativeResourceBounds(),requestId=NATIVE_RESOURCE_TOKEN.requestId;if(!b||!r||r.type!=='url'||NATIVE_RESOURCE_ID!==r.id||!WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN)||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',{...b,requestId}).catch(()=>{});}
+  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card)return;const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible'),requestId=token.requestId,same=NATIVE_RESOURCE_ID===rid;const current=()=>readerViewCurrent(card,rid,token);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current())NATIVE_RESOURCE_ID=rid;}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
+  function showReaderResource(rid,noSave){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||currentReaderCard()!==card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid});document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
     if(r.type==='url'&&window.__TAURI__?.core){showNativeResource(r);}
-    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
-    else{hideNativeResource();const fetchEpoch=READER_RENDER_EPOCH;body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(!readerViewCurrent(card,rid,fetchEpoch))return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>{if(readerViewCurrent(card,rid,fetchEpoch))body.innerHTML='<div class="readerempty">读取失败</div>';});}
+    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else{hideNativeResource();const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(!readerViewCurrent(card,rid,token))return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>{if(readerViewCurrent(card,rid,token))body.innerHTML='<div class="readerempty">读取失败</div>';});}
     renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true);toast('资料已自动更新');}}
@@ -3107,7 +3120,7 @@
     // card switch. Otherwise the previous card's MR visually follows the user
     // until the next card's async resource snapshot arrives.
     if(changed){hideNativeResource();const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody');if(pane)pane.hidden=true;if(body)body.classList.remove('reader-open','reader-focus');}
-    if(sid&&sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;}
+    if(sid)WORKBENCH.dispatch({type:'TAB_ACTIVATE',sid,remember:sid.indexOf('new-')!==0});
     const frames=[...m.querySelectorAll('.termstack iframe')];
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
@@ -3187,7 +3200,7 @@
     const activeRoot=familyRootSid(sid);
     const roots=[], seen=new Set();
     const pushRoot=rs=>{ if(rs&&!seen.has(rs)){ seen.add(rs); roots.push(rs); } };
-    for(const saved of _savedTermTabs) pushRoot(familyRootSid(saved));
+    for(const saved of WORKBENCH.tabs().sids) pushRoot(familyRootSid(saved));
     for(const f of frames) pushRoot(familyRootSid(f.dataset.sid));
     pushRoot(activeRoot);
     tabsEl.innerHTML=roots.map(rs=>{
@@ -3209,7 +3222,7 @@
   // close a whole 一级卡片 family: end every open terminal whose family root matches.
   function endTermFamily(e,rootSid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
-    const sids=[...new Set([..._savedTermTabs,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
+    const sids=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
       .filter(s=>familyRootSid(s)===rootSid);
     sids.forEach(s=>endTermOne(null,s));
   }
@@ -3218,8 +3231,7 @@
   // 结束某个终端视图:关 ttyd、保留 holder 中的 Agent 会话;只影响这一个,其余不动。
   async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
-    if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);const intentSaved=persistTermIntent('close',sid);
-    _savedTermTabs=_savedTermTabs.filter(s=>s!==sid);if(_savedTermActive===sid)_savedTermActive=_savedTermTabs.at(-1)||'';
+    if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);WORKBENCH.dispatch({type:'TAB_CLOSE',sid});const intentSaved=persistTermIntent('close',sid);
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
     const rest=[...m.querySelectorAll('.termstack iframe')];
@@ -3239,17 +3251,17 @@
   async function refreshCardSession(e,sid,name){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
     const label=name||sid.slice(0,8);
     if(!await confirmBox({title:`重新载入「${label}」？`,sub:'会重启这张卡在 Stray 里的终端和 Agent，再从磁盘上的最新会话历史恢复。\n\n如果你刚在命令行使用同一会话，请先退出外部 Codex / Claude，避免两个 Agent 同时写一份历史。',ok:'重新载入'}))return;
-    _closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
+    const openToken=WORKBENCH.begin('terminal-open');_closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
     const m=getTermModal();_revealTerm(m);
     const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
-    if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;_termsSave();persistTermIntent('activate',sid);
+    WORKBENCH.dispatch({type:'TAB_OPEN',sid});_termsSave();persistTermIntent('activate',sid);
     addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在同步最新会话历史…','重启 Stray Agent · 从 JSONL resume',sid);
     try{
       const r=await fetch(ORIGIN+'/api/terminal-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
       const j=await r.json().catch(()=>({}));
       if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
       setTermLoadingStage(sid,'已读取最新历史 · 正在连接终端…','等待 Codex / Claude 首帧');
-      addTerm(sid,j.url,!!j.reused);setActiveTerm(sid);announceTerminalsChanged();toast('✓ 已从最新历史重新载入');
+      addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);announceTerminalsChanged();if(WORKBENCH.isCurrent(openToken))toast('✓ 已从最新历史重新载入');
     }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('重新载入失败：'+((err&&err.message)||err),5000);}
     finally{_closingTerms.delete(sid);if(btn&&btn.isConnected)btn.classList.remove('busy');renderTermSide(m.dataset.sid);}
   }
@@ -3514,6 +3526,7 @@
   }
   async function startNewSession(cwd,opts){
     opts=opts||{};
+    const openToken=WORKBENCH.begin('terminal-open');
     // Native board cannot present a work surface until /api/new-session gives us
     // its token. Browser/LAN can show the shared V3 stage immediately for loading.
     const nativeBoard=!!(window.__TAURI__&&window.__TAURI__.core&&!document.body.classList.contains('surface-mode'));
@@ -3526,10 +3539,11 @@
       const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent()})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){
-        if(!_savedTermTabs.includes(j.token)) _savedTermTabs.push(j.token);
-        _savedTermActive=j.token;persistTermIntent('open',j.token);
+        const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
+        WORKBENCH.dispatch({type:'TAB_OPEN',sid:j.token,activate:current});persistTermIntent('open',j.token);if(!current&&active)persistTermIntent('activate',active);
+        if(!current){loadData();return;}
         if(await presentWorkbench(j.token,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'})){loadData();return;}
-        m=getTermModal();_revealTerm(m);addTerm(j.token,j.url);setActiveTerm(j.token);loadData();return;
+        m=getTermModal();_revealTerm(m);addTerm(j.token,j.url);if(current)setActiveTerm(j.token);else renderTermTabs(m.dataset.sid);loadData();return;
       }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }

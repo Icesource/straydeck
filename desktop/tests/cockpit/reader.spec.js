@@ -83,7 +83,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   // active one is brought into the horizontally scrollable viewport.
   await page.evaluate(() => { showTermLoading('stale chat');setActiveTerm('sid-1'); });
   await expect(page.locator('.term-loading')).toBeHidden();
-  await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);_savedTermTabs=Array.from({length:10},(_,i)=>`sid-${i+1}`);setActiveTerm('sid-10'); });
+  await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);WORKBENCH.dispatch({type:'TABS_REPLACE',sids:Array.from({length:10},(_,i)=>`sid-${i+1}`),active:'sid-10'});setActiveTerm('sid-10'); });
   await page.waitForTimeout(50);
   const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
   expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);
@@ -97,7 +97,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   if(process.env.STRAY_CAPTURE){await page.waitForTimeout(700);await page.screenshot({path:'/tmp/stray-v3-surface.png'});}
   await expect(resource).toContainText('guide.md');
   await resource.click();
-  expect(await page.evaluate(() => ({ current: currentReaderCard(), state: READER_CARDS['card-1'].state, paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
+  expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');
   await expect(page.locator('.readerdoc strong')).toHaveText('Codex');
   // Polling must preserve the local open-tab state instead of treating every

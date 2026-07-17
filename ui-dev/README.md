@@ -23,6 +23,19 @@ python3 ui-dev/mock-serve.py            # → http://127.0.0.1:9899
 或 `ui-dev/fixtures.py` → 刷新即见**(现读,不重启;改 `mock-serve.py` 本身才重启)。
 适合调卡片/分带/资源/子卡这些**网页**的样式与交互。
 
+#### 完全隔离的 Docker 验证
+
+状态内核可以放进独立容器、独立内存状态和独立端口，不读取真实 cache、JSONL、ttyd，
+也不会重启当前 9876 或桌面壳：
+
+```sh
+docker compose -f ui-dev/compose.state-kernel.yml up --build -d
+```
+
+本机打开 `http://127.0.0.1:19876`；同一局域网的 Windows 使用
+`http://<Mac-LAN-IP>:19876`。mock 故意给终端和阅读器响应加了短延迟，便于验证快速切卡时
+旧响应不会覆盖新状态。
+
 ### B. 整个软件层(真桌面壳 + 假数据)
 
 ```sh
