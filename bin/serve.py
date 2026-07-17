@@ -414,6 +414,8 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
 TERMINAL_TABS_JSON = CACHE_DIR / "terminal-tabs.json"
+_BROWSER_COOKIES = []
+_BROWSER_COOKIES_LOCK = threading.Lock()
 
 
 def _load_terminal_tabs() -> dict:
@@ -3723,6 +3725,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
         "/api/terminal-refresh": "_handle_terminal_refresh",
+        "/api/browser-cookies": "_handle_browser_cookies",
         "/api/prewarm": "_handle_prewarm",
         "/api/send": "_handle_send",
         "/api/suggest": "_handle_suggest",
@@ -3967,6 +3970,27 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             self._close_terminal(sid, kill_holder=True)
             _remember_terminal_tabs([sid], sid)
             return self._open_terminal(sid, {"sid": sid, "refreshed": True}, ttyd)
+
+    def _handle_browser_cookies(self, body: dict):
+        """Loopback-only bridge from the optional Chrome Companion to the
+        native inline WebView. Cookie values never leave this process over LAN."""
+        if not _is_loopback_host(self.client_address[0]):
+            return self._reply(403, {"error": "loopback only"})
+        global _BROWSER_COOKIES
+        if body.get("action") == "store":
+            clean = []
+            for c in (body.get("cookies") or [])[:500]:
+                if not isinstance(c, dict):
+                    continue
+                domain = str(c.get("domain") or "").lstrip(".").lower()
+                if domain != "alibaba-inc.com" and not domain.endswith(".alibaba-inc.com"):
+                    continue
+                clean.append({k: c.get(k) for k in ("name", "value", "domain", "path", "secure", "httpOnly")})
+            with _BROWSER_COOKIES_LOCK:
+                _BROWSER_COOKIES = clean
+            return self._reply(200, {"ok": True, "count": len(clean)})
+        with _BROWSER_COOKIES_LOCK:
+            return self._reply(200, {"ok": True, "cookies": list(_BROWSER_COOKIES)})
 
     def _handle_terminal_tabs(self, body: dict):
         action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()

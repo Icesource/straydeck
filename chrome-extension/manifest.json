@@ -1,12 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Stray Companion",
-  "version": "0.1.0",
-  "description": "Open Stray external resources in one reusable Chrome mini-browser.",
+  "version": "0.2.0",
+  "description": "Share Chrome SSO with Stray's inline resource reader.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzQTf9FB45il42Tdexm2WB5ztdHoLPL+bxpNvf3eClQKQZHRfPPvj9xSnGHvbtD6GzUaV1JdrtEp+ZuNoITxaeZonv9bH2GLr1EW3yxW8r6GiL4yvWZT58fTKeIPntYPuOe0Q3mjMpEGJyrDPj854kh+D8pRFCseVBeHTqxE2UZWuvuifXabFr6W9qBKigqNyC/uXveX5HxWBnFHdlNuwzjLOSUPOsFsjELcuRSCmpKOQLlhWBIzVR/ErW6nfEKbMRuslfTibdt0MOYxLfU2VOQAjoK5DTWksPIRuh+2EgWeXunqOBsCxc+01VGV9or7sLaNaJxZmaLmpy3cMwAERHQIDAQAB",
   "permissions": [
     "storage",
-    "tabs"
+    "tabs",
+    "cookies",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:9876/*",
+    "https://*.alibaba-inc.com/*"
   ],
   "background": {
     "service_worker": "background.js"

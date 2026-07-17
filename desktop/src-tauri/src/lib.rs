@@ -14,6 +14,7 @@ pub mod tray;
 
 use std::sync::Mutex;
 use std::time::Duration;
+use serde::Deserialize;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct HostState(Mutex<host::Host>);
@@ -568,8 +569,7 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        let _ = w.show(); // 在上次位置显示(拖过就停在拖到的地方;不复位居中——否则拖动白拖)
-        platform::ws_show(&w); // floating 层(低于输入法层),浮在 IDE 上 + 输入法弹得出
+        reassert_work_surface_layers(&app); // 暗幕与工作面作为一个原生窗口簇召回
         platform::make_key(&w); // 激活 app + 成 key → 终端可打字
         hide_dock(&app); // 工作面起来了,收掉恢复胶囊
         return;
@@ -615,19 +615,18 @@ fn open_work_surface(
         return;
     };
     platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
-    let _ = win.show();
-    platform::ws_show(&win);
+    reassert_work_surface_layers(&app);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
     // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正点击 Stray 之外由
     // install_ws_peek_monitor 的全局 mouse-down 处理；切焦/通知抖动不应关闭工作面。
-    let wfc = win.clone();
+    let wapp = app.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
             api.prevent_close();
-            let _ = wfc.hide();
+            hide_work_surface(&wapp);
         }
     });
 }
@@ -635,9 +634,7 @@ fn open_work_surface(
 /// surface 模式里点「关闭」→ 隐藏工作面面板(壳命令)。
 #[tauri::command]
 fn close_work_surface(app: tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.hide();
-    }
+    hide_work_surface(&app);
 }
 
 /// 失焦 → 工作面收起:直接隐藏(不缩窗)。原本想缩成右下角胶囊,但这种透明无边框窗在
@@ -645,12 +642,42 @@ fn close_work_surface(app: tauri::AppHandle) {
 /// 隐藏不需要 resize、绝对可靠;点灵动岛的卡再召回(窗保持原尺寸,show 即复位)。
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let _ = w.hide();
-    }
+    hide_work_surface(&app);
     // 点工作面收起时,顺手把灵动岛收回 L1(点工作面是【本 app 内】事件,岛的 collapse
     // 全局监听只对【别的 app】触发 → 不会自己收,这里显式通知)。
     let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
+}
+
+/// Hide the whole work-surface cluster atomically.  The inline resource is a
+/// native child WebView, so DOM-only close paths cannot be trusted to remove it
+/// or reset its visibility.  The scrim is hidden synchronously as well instead
+/// of waiting for the visibility poll.
+pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
+    }
+    if let Some(child) = app.get_webview(&resource_label(WS_LABEL)) {
+        let _ = child.hide();
+    }
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        let _ = w.hide();
+    }
+    if let Some(s) = app.get_webview_window(SCRIM_LABEL) {
+        let _ = s.hide();
+    }
+}
+
+/// Restore the native window ordering invariant: external app < scrim < work
+/// surface. Adding/focusing a child WKWebView can make AppKit reorder panels,
+/// so resource open explicitly repairs the two parent layers.
+fn reassert_work_surface_layers(app: &tauri::AppHandle) {
+    if let Some(s) = app.get_webview_window(SCRIM_LABEL) {
+        let _ = s.show();
+        platform::make_scrim(&s);
+    }
+    if let Some(w) = app.get_webview_window(WS_LABEL) {
+        platform::ws_show(&w);
+    }
 }
 
 /// 手动窗口拖动 —— External URL 下 Tauri 不注入 data-tauri-drag-region,且 start_dragging() 异步调用
@@ -698,13 +725,13 @@ fn summon_work_surface(
         let _ = w.eval("window.syncOpenTerminals&&window.syncOpenTerminals()");
         if w.is_visible().unwrap_or(false) {
             // 再按一次 = 隐藏(收起 → 收灵动岛 + 浮出恢复胶囊)
-            let _ = w.hide();
+            hide_work_surface(&app);
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
             set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-            let _ = w.show(); // 保持上次位置/卡/状态
-            platform::ws_show(&w);
+            reassert_work_surface_layers(&app); // 保持上次位置/卡/状态
+            let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
             platform::make_key(&w);
             hide_dock(&app);
         }
@@ -729,6 +756,29 @@ fn open_external(url: String) {
 /// 把远程资料作为原生子 WebView 嵌进调用方工作面的中央 reader。它在视觉上属于
 /// 工作面，但不是跨站 iframe，所以企业 SSO 仍处在顶层浏览上下文。每个工作面只保留
 /// 一个子 WebView，连续切 MR 只 navigate，不创建窗口或系统浏览器 tab。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserCookie {
+    name: String,
+    value: String,
+    domain: Option<String>,
+    path: Option<String>,
+    secure: Option<bool>,
+    http_only: Option<bool>,
+}
+
+fn apply_browser_cookies(webview: &tauri::Webview, cookies: Vec<BrowserCookie>) {
+    for c in cookies {
+        if c.name.is_empty() { continue; }
+        let mut b = tauri::webview::Cookie::build((c.name, c.value));
+        if let Some(domain) = c.domain.filter(|v| !v.is_empty()) { b = b.domain(domain); }
+        if let Some(path) = c.path.filter(|v| !v.is_empty()) { b = b.path(path); }
+        if let Some(secure) = c.secure { b = b.secure(secure); }
+        if let Some(http_only) = c.http_only { b = b.http_only(http_only); }
+        let _ = webview.set_cookie(b.build());
+    }
+}
+
 #[tauri::command]
 async fn open_resource_viewer(
     app: tauri::AppHandle,
@@ -738,24 +788,29 @@ async fn open_resource_viewer(
     y: f64,
     width: f64,
     height: f64,
+    cookies: Option<Vec<BrowserCookie>>,
 ) -> Result<(), String> {
     let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
     let label = resource_label(webview.window().label());
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(1.0), height.max(1.0));
     if let Some(child) = app.get_webview(&label) {
+        apply_browser_cookies(&child, cookies.unwrap_or_default());
         child.navigate(parsed).map_err(|e| e.to_string())?;
         child.set_position(pos).map_err(|e| e.to_string())?;
         child.set_size(size).map_err(|e| e.to_string())?;
         child.show().map_err(|e| e.to_string())?;
-        child.set_focus().map_err(|e| e.to_string())?;
+        reassert_work_surface_layers(&app);
         return Ok(());
     }
 
-    webview
+    let child = webview
         .window()
-        .add_child(WebviewBuilder::new(label, WebviewUrl::External(parsed)), pos, size)
+        .add_child(WebviewBuilder::new(label, WebviewUrl::External("about:blank".parse().unwrap())), pos, size)
         .map_err(|e| e.to_string())?;
+    apply_browser_cookies(&child, cookies.unwrap_or_default());
+    child.navigate(parsed).map_err(|e| e.to_string())?;
+    reassert_work_surface_layers(&app);
     Ok(())
 }
 
@@ -878,8 +933,8 @@ fn sync_tray(
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-        let _ = w.show(); // 在上次位置召回(拖过就停在拖到的地方)
-        platform::ws_show(&w);
+        reassert_work_surface_layers(&app); // 在上次位置召回(拖过就停在拖到的地方)
+        let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
         platform::make_key(&w);
     }
     hide_dock(&app);

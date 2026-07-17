@@ -133,6 +133,39 @@ def update_job(path, sub_sid, **fields):
         return dict(job)
 
 
+def claim_catchup_nudge(path, sub_sid, target_tip, _now=None):
+    """Atomically reserve one automatic catch-up message per target commit.
+
+    Auto-land retries frequently and HTTP requests may overlap.  Persisting the
+    target tip on the merge job prevents every retry from injecting the same
+    ``git merge <target>`` prompt into the sub-card session.
+    """
+    if not target_tip:
+        return False
+    with _locked(path):
+        doc = load(path)
+        job = next((j for j in doc["jobs"] if j.get("sub_sid") == sub_sid), None)
+        if not job or job.get("catchup_target_tip") == target_tip:
+            return False
+        job["catchup_target_tip"] = target_tip
+        job["catchup_sent_at"] = _now if _now is not None else time.time()
+        _dump(path, doc)
+        return True
+
+
+def release_catchup_nudge(path, sub_sid, target_tip):
+    """Release a reservation when delivery failed, allowing a later retry."""
+    with _locked(path):
+        doc = load(path)
+        job = next((j for j in doc["jobs"] if j.get("sub_sid") == sub_sid), None)
+        if not job or job.get("catchup_target_tip") != target_tip:
+            return False
+        job.pop("catchup_target_tip", None)
+        job.pop("catchup_sent_at", None)
+        _dump(path, doc)
+        return True
+
+
 def remove_job(path, sub_sid):
     with _locked(path):
         doc = load(path)

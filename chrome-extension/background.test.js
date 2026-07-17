@@ -12,8 +12,9 @@ function event(capture) {
 
 global.chrome = {
   runtime: {
-    getManifest: () => ({ version: '0.1.0' }),
+    getManifest: () => ({ version: '0.2.0' }),
     onMessageExternal: event(fn => { externalListener = fn; }),
+    onInstalled: event(() => {}), onStartup: event(() => {}),
   },
   storage: { local: {
     async get(keys) { return Object.fromEntries(keys.filter(k => k in state).map(k => [k, state[k]])); },
@@ -32,7 +33,10 @@ global.chrome = {
     async update(id, options) { updates.push({ id, options }); return { id, ...options }; },
   },
   action: { onClicked: event(() => {}) },
+  alarms: { create() {}, onAlarm: event(() => {}) },
+  cookies: { async getAll() { return []; }, onChanged: event(() => {}) },
 };
+global.fetch = async () => ({ ok: true });
 
 require('./background.js');
 
@@ -41,7 +45,7 @@ function message(body, sender = { url: 'http://mac.local:9876/' }) {
 }
 
 (async () => {
-  assert.deepStrictEqual(await message({ type: 'stray-companion-ping' }), { ok: true, version: '0.1.0' });
+  assert.deepStrictEqual(await message({ type: 'stray-companion-ping' }), { ok: true, version: '0.2.0' });
   assert.strictEqual((await message({ type: 'stray-companion-ping' }, { url: 'http://mac.local:9999/' })).ok, false);
   const first = await message({ type: 'stray-companion-open', url: 'https://code.example/mr/1' });
   assert.deepStrictEqual(first, { ok: true, windowId: 7, reused: false });

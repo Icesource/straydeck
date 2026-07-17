@@ -272,6 +272,10 @@ pub fn make_scrim(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: SCRIM_WINDOW_LEVEL];
+        // `show()` alone is not sufficient after a child WKWebView changes the
+        // key-view chain: the panel can remain visible but ordered behind the
+        // fullscreen host app. Re-order it every time the layer is reasserted.
+        let _: () = msg_send![ns, orderFrontRegardless];
     }
 }
 #[cfg(not(target_os = "macos"))]
@@ -584,7 +588,7 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
         // 工作面初始化/切 key window 自己也会短暂发 focus false，曾把刚打开的窗秒收。
         if let Some(win) = app.get_webview_window(crate::WS_LABEL) {
             if win.is_visible().unwrap_or(false) {
-                let _ = win.hide();
+                crate::hide_work_surface(&app);
                 let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
                 crate::show_dock(&app);
             }
