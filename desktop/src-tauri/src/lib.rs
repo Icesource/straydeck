@@ -447,7 +447,7 @@ fn toggle_widget_mode(app: tauri::AppHandle) {
     set_widget_mode(&app, !cur);
 }
 
-/// 点岛上的卡 → 召唤工作面:一个**非激活 · 浮全屏 · 透明**的专用面板,载
+/// 点岛上的卡 → 召唤工作面:一个**可激活 · 浮全屏 · 透明**的专用面板,载
 /// 后台 pre-warm 一张卡的终端:点卡瞬间就 POST /api/terminal,把 `claude --resume` 的冷启
 /// 提前到 webview/cockpit 还在加载时并行进行(fire-and-forget,不阻塞召唤)。serve 端对同一
 /// sid 有复用判定 → 之后 cockpit 自己那次 POST 命中复用、秒回。sid 已 sanitize(仅 [\w-]),
@@ -548,7 +548,7 @@ fn open_work_surface(
     .build() else {
         return;
     };
-    platform::make_float(&win); // 普通可激活窗 + floating 层(低于输入法层 → IME 弹得出)
+    platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
     let _ = win.show();
     platform::ws_show(&win);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字

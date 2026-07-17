@@ -10,6 +10,9 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **桌面工作面可在其他应用的全屏 Space 正常召出**：工作面改为可激活的
+  `NSPanel`，与暗幕一起进入当前 Space；仍保持低于输入法的 floating 层级并显式成为
+  key window，terminal 键盘输入不受影响。
 - **外部资源状态映射 4 处修正**(`60a3c2b`):`a1` 完成态 `FINISH` 现归一为已完成
   (此前只认 `FINISHED` → 漏档落 `pending` → 误显「待评审」);发布单 DP 的
   `pending` 标签按类型显示「发布中」而非「待评审」;`publish:<app>:<flow>` 发布单

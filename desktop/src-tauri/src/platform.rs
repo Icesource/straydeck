@@ -8,7 +8,8 @@ const COLLECTION_BEHAVIOR: u64 = (1 << 0) | (1 << 8);
 #[cfg(target_os = "macos")]
 const POPUP_WINDOW_LEVEL: i64 = 101;
 // NSFloatingWindowLevel — 浮在普通窗(IDE)之上,但【低于输入法候选框层(约 25)】,
-// 所以输入法弹得出来。工作面用这个(放弃浮在别人全屏之上 = 跳桌面再唤),岛仍用 101。
+// 所以输入法弹得出来。工作面靠 NSPanel + collection behavior 浮全屏，不靠 101 高层；
+// 岛仍用 101。
 #[cfg(target_os = "macos")]
 const WS_WINDOW_LEVEL: i64 = 3;
 // 蒙版层:压在工作面(3)正下方、普通窗(IDE,0)之上。浮到全屏 app 之上靠集合行为不靠层级。
@@ -181,21 +182,29 @@ pub fn allow_native_fullscreen(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn allow_native_fullscreen(_win: &tauri::WebviewWindow) {}
 
-/// 工作面 = NORMAL、可激活的窗(不是非激活面板)。WKWebView 只在 app 激活时收键盘,
-/// 所以工作面必须能激活(点它/显示时激活)才能在终端打字 —— 这跟灵动岛(只显示、永不抢
-/// 焦点 → 非激活面板)相反。窗用 floating 层(WS_WINDOW_LEVEL),浮在 IDE 之上但低于输入法
-/// 候选框层(101 会盖住输入法)。**不再追求浮在别人 app 的全屏之上**(那需要非激活面板,
-/// 和打字冲突);要在全屏里用就跳桌面再唤。
+/// 工作面 = 可激活的 NSPanel。普通 NSWindow 即使带 FullScreenAuxiliary 也进不了另一个
+/// app 的全屏 Space；NSPanel 才能和暗幕一样落到当前 Space。这里故意【不加】
+/// NSWindowStyleMaskNonactivatingPanel：显示后 `make_key` 仍会激活 app，让 WKWebView 和
+/// terminal 收到真键盘事件。层级保持 floating(3)，低于输入法候选框，避免旧版用 popup
+/// (101) 时把中文候选框盖住。
 #[cfg(target_os = "macos")]
 pub fn make_float(win: &tauri::WebviewWindow) {
-    use objc::runtime::{Object, NO};
-    use objc::{msg_send, sel, sel_impl};
+    use objc::runtime::{Class, Object, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
     let Ok(ptr) = win.ns_window() else { return };
     if ptr.is_null() {
         return;
     }
     let ns = ptr as *mut Object;
     unsafe {
+        // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars (the same
+        // layout-compatible technique used by make_panel), but unlike island/scrim this
+        // panel stays activating so the terminal remains a real keyboard target.
+        let _ = object_setClass(ns, class!(NSPanel) as *const Class);
+        let _: () = msg_send![ns, setFloatingPanel: YES];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: WS_WINDOW_LEVEL];
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
@@ -470,7 +479,7 @@ pub fn set_island_movable(_win: &tauri::WebviewWindow, _movable: bool) {}
 
 /// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
 /// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片
-/// 暗块)。工作面现在是普通窗(非借壳 NSPanel),Tauri set_size/set_position 可用。
+/// 暗块)。工作面虽借壳 NSPanel，但当前仅靠 hide/show，不再运行时 resize。
 /// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
 /// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
 #[cfg(target_os = "macos")]
