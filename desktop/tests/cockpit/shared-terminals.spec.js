@@ -24,6 +24,8 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       const u = String(url);
       if (u.includes('/api/data')) return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/live')) return okJson({ live: {} });
+      if (u.includes('/api/chat')) return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true });
+      if (u.includes('/api/new-session')) return okJson({ url: 'about:blank#new-card', token: 'new-card' });
       if (u.includes('/api/terminal-tabs')) {
         const b = JSON.parse((opts && opts.body) || '{}');
         if (b.action === 'open' || b.action === 'activate') { if (!window.__TAB_STATE.sids.includes(b.sid)) window.__TAB_STATE.sids.push(b.sid); window.__TAB_STATE.active = b.sid; }
@@ -137,7 +139,9 @@ test('saved tabs render dormant, only clicked tab resumes, and loading lives ins
   expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
   expect((await page.locator('.ttab').allTextContents()).join(' ')).not.toContain('prewarm-ghost');
 
-  await page.evaluate(() => { window.openTerminal(null, 'sleep-B'); });
+  // Deliberately leave the resume request pending: the assertion below is for
+  // the loading state that must be visible while openTerminal is still running.
+  await page.evaluate(() => { void window.openTerminal(null, 'sleep-B'); });
   await expect(page.locator('.ttab.on')).toContainText('sleep-B');
   await expect(page.locator('.term-loading')).toBeVisible();
   await expect(page.locator('.term-loading .tl-sub')).toContainText('阶段 1/3');
@@ -161,7 +165,7 @@ test('desktop board terminal click routes to the one native worksurface, never a
   await expect(page.locator('#termModal')).toHaveCount(0);
 });
 
-test('desktop native IPC rejection falls back to a working inline terminal', async ({ page }) => {
+test('desktop native IPC rejection falls back to the V3 workbench, never legacy modal geometry', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {
     document.querySelector('#termModal')?.remove();
@@ -170,7 +174,25 @@ test('desktop native IPC rejection falls back to a working inline terminal', asy
   });
   await expect(page.locator('#termModal')).toBeVisible();
   await expect(page.locator('iframe[data-sid="fallback-card"]')).toHaveCount(1);
+  await expect(page.locator('body')).toHaveClass(/surface-mode/);
+  await expect(page.locator('body')).toHaveClass(/board-surface-mode/);
+  expect(await page.locator('.ttab.on').evaluate(el => getComputedStyle(el).height)).toBe('40px');
   expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toContain('fallback-card');
+});
+
+test('desktop chat and new-session terminals use the same native worksurface host', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    window.__NATIVE_CALLS=[];
+    window.__TAURI__={core:{invoke:(cmd,args)=>{window.__NATIVE_CALLS.push({cmd,args});return Promise.resolve();}}};
+    await window.openChat(null);
+    await window.startNewSession('/tmp',{agent:'claude'});
+  });
+  expect(await page.evaluate(() => window.__NATIVE_CALLS)).toEqual([
+    {cmd:'open_work_surface',args:{sid:'chat-resident',view:'existing',name:'闲聊',band:'idle'}},
+    {cmd:'open_work_surface',args:{sid:'new-card',view:'existing',name:'新会话',band:'running'}},
+  ]);
+  await expect(page.locator('#termModal')).toHaveCount(0);
 });
 
 test('native surface keeps the explicitly clicked card active over persisted active state', async ({ page }) => {

@@ -466,6 +466,13 @@
      top of the terminal even though the native host window is correctly sized. */
   body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:224px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
   body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 250px);right:auto;top:calc(6.5vh + 82px);transform:none;height:auto;max-height:calc(87vh - 82px);margin:0}
+  /* On a phone or a very narrow LAN browser the three-column equation would
+     make the center width negative. Keep the same workbench component, collapse
+     only its auxiliary rails, and give the terminal the usable viewport. */
+  @media (max-width:700px){
+    body.surface-mode .termbox{left:8px;top:4vh;width:calc(100vw - 16px);height:92vh}
+    body.surface-mode .termside,body.surface-mode .termres{display:none}
+  }
   /* 毛玻璃面板上的子卡 pill / 资源 chip:底色更实一点 + 文字提亮加微投影 → 看得清。 */
   /* 两翼条目统一成「毛玻璃面板里的干净 hover 行」—— 不再 左=带框左色条 pill / 右=带底色块
      的两套。默认透明、hover 才亮一道底 + 微微右移(弹性);左翼子卡多一道极细左色条作层级
@@ -2385,23 +2392,40 @@
     const u=new URL(location.href);u.searchParams.delete('workbench');u.hash='';
     history.replaceState(null,'',u.toString());
   }
+  // ONE workbench host controller for every terminal-producing entry.
+  // - Tauri board → the single native worksurface window (Opt-1's exact host).
+  // - Browser/LAN or native IPC failure → the same V3 component as a board overlay.
+  // `view:'existing'` means the caller already created the ttyd (chat/new-session),
+  // so Rust must only present it and must not prewarm/resume it a second time.
+  async function presentWorkbench(sid,opts){
+    opts=opts||{};
+    if(document.body.classList.contains('surface-mode')){
+      if(sid)_surfaceRequestedSid=sid;
+      return false;
+    }
+    if(window.__TAURI__&&window.__TAURI__.core){
+      try{
+        await window.__TAURI__.core.invoke('open_work_surface',{
+          sid:sid,view:opts.view||'terminal',name:opts.name||'',band:opts.band||''
+        });
+        return true;
+      }catch(err){
+        toast('原生工作面不可用，已回退网页工作面：'+((err&&err.message)||err||'IPC rejected'),5000);
+      }
+    }
+    enterBoardSurface(sid||'');
+    return false;
+  }
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     // In a native work surface the explicit card/tab click must beat the
     // persisted active tab restored a few hundred ms earlier during page load.
     if(document.body.classList.contains('surface-mode'))_surfaceRequestedSid=sid;
-    // Desktop has ONE work surface: board clicks, hotkey and island all route
-    // to the same native `worksurface` window. The inline modal remains only
-    // for a normal browser, where no native window exists.
-    if(window.__TAURI__&&!document.body.classList.contains('surface-mode')){
-      const row=findRowForSid(sid)||{};try{await window.__TAURI__.core.invoke('open_work_surface',{sid,view:'terminal',name:row.name||'',band:row.band||''});return;}catch(err){toast('原生工作面不可用，已回退网页终端：'+((err&&err.message)||err||'IPC rejected'),5000);}
-    }
-    // HTTP/LAN cockpit: use the SAME V3-light component in-place.  Navigating
-    // to ?workbench=1 used to destroy the visible board and could trigger the
-    // browser's unsaved-changes warning; the browser surface is an overlay.
-    if(!window.__TAURI__&&!document.body.classList.contains('surface-mode')&&/^https?:$/.test(location.protocol)){
-      enterBoardSurface(sid);
-    }
+    const row=findRowForSid(sid)||{};
+    // All card entry points use the same host decision.  There is no legal
+    // "legacy terminal modal" path any more — even IPC failure/file dev/LAN
+    // mounts the V3 workbench before constructing terminal DOM.
+    if(await presentWorkbench(sid,{view:'terminal',name:row.name||'',band:row.band||''}))return;
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;persistTermIntent('open',sid);}
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
@@ -2444,17 +2468,20 @@
     }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading();toast(t('tt_open_fail','打开终端失败')); }
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
-  // 复用整套终端 UI(reveal/loading/addTerm),只是入口走 /api/chat。
+  // 先让服务端拿到 chat ttyd,再交给统一 workbench host；绝不在看板里另起旧 modal。
   async function openChat(e){ if(e&&e.stopPropagation)e.stopPropagation();
-    const m=getTermModal();
-    _revealTerm(m); showTermLoading(t('chat_opening','正在打开闲聊会话…'),t('chat_opening_sub','一条常驻会话 · 上下文一直保留 · 不进卡片'));
+    toast(t('chat_opening','正在打开闲聊会话…'));
     try{
       const r=await fetch(ORIGIN+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const j=await r.json().catch(()=>({}));
       const chatKey=j.sid||j.token;
       if(r.ok&&j.url&&chatKey){
         CHAT_SID=chatKey; try{localStorage.setItem('strayChatSid',chatKey);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
+        if(!_savedTermTabs.includes(chatKey)) _savedTermTabs.push(chatKey);
+        _savedTermActive=chatKey;persistTermIntent('open',chatKey);
         updateChatBadge();   // 打开即已读 → 清掉未读点
+        if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:'idle'}))return;
+        const m=getTermModal();_revealTerm(m);
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(); setActiveTerm(chatKey); return; }
         addTerm(chatKey,j.url,!!j.reused); setActiveTerm(chatKey); return;
       }
@@ -2650,6 +2677,13 @@
     // 先读 active(addTerm 会调 _termsSave 覆写 localStorage,循环里读就被冲成空了)。
     let active=_surfaceRequestedSid||restored.active||''; try{ active=active||((JSON.parse(localStorage.getItem('strayOpenTerms')||'{}'))||{}).active||''; }catch(_){}
     reconcileTermFrames(m,list);
+    // The user may reveal/select a terminal while this background prewarm is
+    // reconciling.  Once foreground intent exists, never steal its active tab
+    // or hide its per-session loading state with the stale restored `active`.
+    if(m.style.visibility!=='hidden'){
+      if(m.dataset.sid)renderTermTabs(m.dataset.sid);
+      return;
+    }
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(frames.length){ setActiveTerm(frames.some(f=>f.dataset.sid===active)?active:frames[0].dataset.sid); hideTermLoading(); }
     else if(_savedTermTabs.length){ renderTermTabs(active||_savedTermTabs[0]);m.style.display='none';m.style.visibility='';m.style.pointerEvents=''; }
@@ -3373,14 +3407,23 @@
   }
   async function startNewSession(cwd,opts){
     opts=opts||{};
-    const m=getTermModal(); m.style.display='flex';
+    // Native board cannot present a work surface until /api/new-session gives us
+    // its token. Browser/LAN can show the shared V3 stage immediately for loading.
+    const nativeBoard=!!(window.__TAURI__&&window.__TAURI__.core&&!document.body.classList.contains('surface-mode'));
+    let m=null;if(!nativeBoard){enterBoardSurface('');m=getTermModal();_revealTerm(m);}
     const agentLabel=(opts.agent||newSessionAgent())==='codex'?'Codex':'Claude';
-    showTermLoading(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…',
-      opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
+    const loadMsg=opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…',
+          loadSub=opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒');
+    if(nativeBoard)toast(loadMsg,5000);else showTermLoading(loadMsg,loadSub);
     try{
       const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent()})});
       const j=await r.json().catch(()=>({}));
-      if(r.ok&&j.url){ addTerm(j.token,j.url); setActiveTerm(j.token); loadData(); return; }  // DD-027: 占位卡即时上板
+      if(r.ok&&j.url){
+        if(!_savedTermTabs.includes(j.token)) _savedTermTabs.push(j.token);
+        _savedTermActive=j.token;persistTermIntent('open',j.token);
+        if(await presentWorkbench(j.token,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'})){loadData();return;}
+        m=getTermModal();_revealTerm(m);addTerm(j.token,j.url);setActiveTerm(j.token);loadData();return;
+      }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
       toast((j.error==='not a directory'?(LANG==='en'?'No such directory: ':'目录不存在:'):'')+(j.hint||j.error||t('to_newsess_fail','新建会话失败')));
