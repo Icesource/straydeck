@@ -3183,7 +3183,7 @@
     sids.forEach(s=>endTermOne(null,s));
   }
   // 关闭:只隐藏面板,所有 iframe + WebSocket 保持连接 → 各自的 claude 继续跑,秒回。
-  function hideTerm(){ if(document.body.classList.contains('board-surface-mode'))return exitBoardSurface();const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
+  function hideTerm(){ hideNativeResource();if(document.body.classList.contains('board-surface-mode'))return exitBoardSurface();const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
   // 结束某个终端视图:关 ttyd、保留 holder 中的 Agent 会话;只影响这一个,其余不动。
   async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
@@ -3603,7 +3603,7 @@
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
     if(window.__TAURI__){
       const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};
-      window.hideTerm=function(){ inv('close_work_surface'); };
+      window.hideTerm=function(){ hideNativeResource();inv('close_work_surface'); };
       // 半隐胶囊:右下角细条,显当前卡名 + 字形,点它复位。
       var cap=document.createElement('div'); cap.className='ws-cap';
       cap.innerHTML='<span class="wsc-dot"></span><span class="wsc-name"></span><span class="wsc-hint">⤢</span>';

@@ -82,3 +82,18 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);
   await expect(page.locator('.readerpane')).toBeHidden();
 });
+
+test('closing a workbench hides its native resource before dismissing the surface', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    window.__TAURI__ = { core: { invoke(command, args) {
+      window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
+    } } };
+  });
+  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'open_resource_viewer'))).toBe(true);
+  await page.evaluate(() => hideTerm());
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);
+  await expect(page.locator('#termModal')).toBeHidden();
+});
