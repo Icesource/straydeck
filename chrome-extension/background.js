@@ -2,6 +2,15 @@ const VIEWER_KEY = 'viewerWindowId';
 const BOUNDS_KEY = 'viewerBounds';
 const DEFAULT_BOUNDS = { width: 1180, height: 820 };
 
+async function syncAlibabaCookies() {
+  const cookies = await chrome.cookies.getAll({ domain: 'alibaba-inc.com' });
+  await fetch('http://127.0.0.1:9876/api/browser-cookies', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ action: 'store', cookies }),
+  });
+  return cookies.length;
+}
+
 function isTrustedStraySender(sender) {
   try {
     const url = new URL(sender && sender.url || '');
@@ -98,7 +107,13 @@ chrome.windows.onRemoved.addListener(async windowId => {
 });
 
 chrome.action.onClicked.addListener(async () => {
+  try { await syncAlibabaCookies(); } catch (_) {}
   const state = await storedViewer();
   const win = await existingWindow(state.id);
   if (win) await chrome.windows.update(win.id, { focused: true });
 });
+
+chrome.runtime.onInstalled.addListener(() => { syncAlibabaCookies().catch(() => {}); chrome.alarms.create('stray-cookie-sync', { periodInMinutes: 1 }); });
+chrome.runtime.onStartup.addListener(() => { syncAlibabaCookies().catch(() => {}); chrome.alarms.create('stray-cookie-sync', { periodInMinutes: 1 }); });
+chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'stray-cookie-sync') syncAlibabaCookies().catch(() => {}); });
+chrome.cookies.onChanged.addListener(info => { if ((info.cookie.domain || '').endsWith('alibaba-inc.com')) syncAlibabaCookies().catch(() => {}); });

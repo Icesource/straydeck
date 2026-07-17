@@ -74,4 +74,11 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerframe')).toHaveCount(0);
   await expect(page.locator('.readerpane')).toBeVisible();
   await expect(page.locator('.readertab')).toContainText('登录态 MR');
+  await page.locator('.readeractions button', { hasText: '聚焦' }).click();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.findLast?.(x => x.command === 'position_resource_viewer') || window.__TAURI_INVOKES.filter(x => x.command === 'position_resource_viewer').at(-1))).toBeTruthy();
+  const focused = await page.evaluate(() => window.__TAURI_INVOKES.filter(x => x.command === 'position_resource_viewer').at(-1).args);
+  expect(focused.width).toBeGreaterThan(args.width * 1.5);
+  await page.evaluate(() => { addTerm('other-card', 'about:blank', true); setActiveTerm('other-card'); });
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);
+  await expect(page.locator('.readerpane')).toBeHidden();
 });

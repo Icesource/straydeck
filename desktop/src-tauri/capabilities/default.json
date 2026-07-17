@@ -3,5 +3,25 @@
   "identifier": "default",
   "description": "Core capabilities for the always-on island + main cockpit window. Custom app commands (island_resize / open_work_surface / open_dashboard / get_base_url) are permitted by default; this grants the core event/window APIs the island script uses.",
   "windows": ["main", "island", "worksurface", "dock", "scrim"],
-  "permissions": ["core:default", "core:window:allow-start-dragging"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-get-base-url",
+    "allow-island-resize",
+    "allow-open-work-surface",
+    "allow-summon-work-surface",
+    "allow-close-work-surface",
+    "allow-peek-work-surface",
+    "allow-restore-work-surface",
+    "allow-open-dashboard",
+    "allow-open-external",
+    "allow-open-resource-viewer",
+    "allow-position-resource-viewer",
+    "allow-hide-resource-viewer",
+    "allow-get-widget-mode",
+    "allow-toggle-widget-mode",
+    "allow-sync-tray",
+    "allow-drag-begin",
+    "allow-drag-to"
+  ]
 }
