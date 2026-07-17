@@ -14,6 +14,7 @@ import sys
 import unittest
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "bin"))
@@ -112,6 +113,20 @@ class TestTerminalTabIntent(unittest.TestCase):
                 self.assertEqual(serve._load_terminal_tabs(), {"sids": ["a"], "active": "a"})
             finally:
                 serve.TERMINAL_TABS_JSON = old
+
+    def test_refresh_restarts_holder_and_preserves_tab_intent(self):
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._close_terminal = mock.Mock()
+        h._open_terminal = mock.Mock(return_value=(200, {"url": "/term/card"}))
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/ttyd"), \
+             mock.patch.object(serve, "_rekey_captured_terminals"), \
+             mock.patch.object(serve, "_remember_terminal_tabs") as remember:
+            result = h._handle_terminal_refresh({"sid": "card"})
+        self.assertEqual(result, (200, {"url": "/term/card"}))
+        h._close_terminal.assert_called_once_with("card", kill_holder=True)
+        remember.assert_called_once_with(["card"], "card")
+        h._open_terminal.assert_called_once_with("card", {"sid": "card", "refreshed": True}, "/opt/ttyd")
 
     def test_api_accepts_actions_not_stale_full_snapshots(self):
         with tempfile.TemporaryDirectory() as d:

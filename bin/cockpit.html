@@ -602,6 +602,10 @@
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
+  .ts-reload{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font:14px/1 var(--sans);opacity:.28;transition:opacity .12s,color .12s,background .12s,transform .18s}
+  .tside-item:hover .ts-reload,.tside-h:hover .ts-reload{opacity:.78}
+  .ts-reload:hover{opacity:1!important;color:var(--run);background:var(--run-bg);transform:rotate(35deg)}
+  .ts-reload.busy{opacity:1;color:var(--run);animation:spin .8s linear infinite;pointer-events:none}
   /* 密集侧栏:合并/落地按钮平时收起(不占名字宽度),hover 行时才浮现 */
   .tside-item .ts-merge{flex:none;font-size:10.5px;border-radius:5px;border:1px solid var(--hair);color:var(--ink-dim);
     max-width:0;padding:1px 0;border-width:0;opacity:0;overflow:hidden;white-space:nowrap;
@@ -2906,8 +2910,9 @@
       const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}</span>`+
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
+      const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
       return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
-        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+close+`</button>`; };
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+reload+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -2923,7 +2928,7 @@
     const rootSub=(fam.root.subtitle||'').trim();
     const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
     let html=`<div class="tside-context"><div class="ws-kicker">当前卡片家族</div><button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
-      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span><span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
@@ -3151,6 +3156,27 @@
       announceTerminalsChanged();
     }catch(err){ toast(t('tt_close_fail','终端关闭失败')+': '+((err&&err.message)||err)); }
     finally{ _closingTerms.delete(sid); await syncOpenTerminals(); }
+  }
+  // Explicit transcript re-sync. Unlike × (which only closes the ttyd view and
+  // keeps the live holder), this restarts Stray's Agent holder so Codex/Claude
+  // resumes from the newest JSONL written by an external CLI. The card and a
+  // sub-card's worktree/branch are deliberately left intact.
+  async function refreshCardSession(e,sid,name){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
+    const label=name||sid.slice(0,8);
+    if(!await confirmBox({title:`重新载入「${label}」？`,sub:'会重启这张卡在 Stray 里的终端和 Agent，再从磁盘上的最新会话历史恢复。\n\n如果你刚在命令行使用同一会话，请先退出外部 Codex / Claude，避免两个 Agent 同时写一份历史。',ok:'重新载入'}))return;
+    _closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
+    const m=getTermModal();_revealTerm(m);
+    const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
+    if(!_savedTermTabs.includes(sid))_savedTermTabs.push(sid);_savedTermActive=sid;_termsSave();persistTermIntent('activate',sid);
+    addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在同步最新会话历史…','重启 Stray Agent · 从 JSONL resume',sid);
+    try{
+      const r=await fetch(ORIGIN+'/api/terminal-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
+      setTermLoadingStage(sid,'已读取最新历史 · 正在连接终端…','等待 Codex / Claude 首帧');
+      addTerm(sid,j.url,!!j.reused);setActiveTerm(sid);announceTerminalsChanged();toast('✓ 已从最新历史重新载入');
+    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('重新载入失败：'+((err&&err.message)||err),5000);}
+    finally{_closingTerms.delete(sid);if(btn&&btn.isConnected)btn.classList.remove('busy');renderTermSide(m.dataset.sid);}
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is
   // nothing to merge. Sub-card branch merging (DD-031) is a different thing

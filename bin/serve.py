@@ -3637,6 +3637,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
+        "/api/terminal-refresh": "_handle_terminal_refresh",
         "/api/prewarm": "_handle_prewarm",
         "/api/send": "_handle_send",
         "/api/suggest": "_handle_suggest",
@@ -3860,6 +3861,27 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if sid:
             _forget_terminal_tab(sid)
         return self._reply(200, {"ok": True})
+
+    def _handle_terminal_refresh(self, body: dict):
+        """Discard Stray's current ttyd + Agent holder and resume the same card
+        from its newest on-disk transcript.
+
+        This is intentionally different from terminal-close: close preserves the
+        live holder for instant reattach, while refresh is the explicit recovery
+        path after the user continued the session in an external Codex/Claude CLI.
+        Card identity, sub-card worktree/branch and durable tab intent are untouched.
+        """
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
+        sid = (body.get("sid") or "").strip()
+        if not sid:
+            return self._reply(400, {"error": "sid required"})
+        _rekey_captured_terminals()
+        with _term_lock(sid):
+            self._close_terminal(sid, kill_holder=True)
+            _remember_terminal_tabs([sid], sid)
+            return self._open_terminal(sid, {"sid": sid, "refreshed": True}, ttyd)
 
     def _handle_terminal_tabs(self, body: dict):
         action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()
