@@ -29,17 +29,16 @@ async function mount(page) {
   await expect(page.locator('.reader-res', { hasText: '登录态 MR' })).toBeVisible();
 }
 
-test('without companion a remote resource reuses one top-level popup, never an iframe', async ({ page }) => {
+test('browser mode keeps a remote resource inside the workbench reader', async ({ page }) => {
   await mount(page);
   await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
-  const opened = await page.evaluate(() => window.__OPENED);
-  expect(opened[0][0]).toBe('https://code.example/mr/1');
-  expect(opened[0][1]).toBe('stray-resource-viewer');
-  await expect(page.locator('.readerpane')).toBeHidden();
-  await expect(page.locator('.readerframe')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await expect(page.locator('.readerpane')).toBeVisible();
+  await expect(page.locator('.readerframe')).toHaveCount(1);
+  await expect(page.locator('.readertab')).toContainText('登录态 MR');
 });
 
-test('with companion a remote resource is handed to the pinned extension', async ({ page }) => {
+test('an installed companion does not pull the resource out of the workbench', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__COMPANION_MESSAGES = [];
@@ -51,14 +50,12 @@ test('with companion a remote resource is handed to the pinned extension', async
   });
   await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
   const sent = await page.evaluate(() => window.__COMPANION_MESSAGES);
-  expect(sent).toHaveLength(1);
-  expect(sent[0].id).toBe('ahpahkdclnbgheabippiejdelgdpbcdd');
-  expect(sent[0].message).toMatchObject({ type: 'stray-companion-open', url: 'https://code.example/mr/1' });
+  expect(sent).toHaveLength(0);
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
-  await expect(page.locator('.readerframe')).toHaveCount(0);
+  await expect(page.locator('.readerframe')).toHaveCount(1);
 });
 
-test('Mac desktop hands a remote resource to its reusable native viewer', async ({ page }) => {
+test('Mac desktop embeds a first-party native webview in the reader bounds', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
@@ -67,10 +64,14 @@ test('Mac desktop hands a remote resource to its reusable native viewer', async 
     } } };
   });
   await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
-  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES)).toEqual([{
-    command: 'open_resource_viewer',
-    args: { url: 'https://code.example/mr/1', title: '登录态 MR' },
-  }]);
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer'))).toEqual(expect.objectContaining({
+    command: 'open_resource_viewer', args: expect.objectContaining({ url: 'https://code.example/mr/1' }),
+  }));
+  const args = await page.evaluate(() => window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer').args);
+  expect(args.width).toBeGreaterThan(300); expect(args.height).toBeGreaterThan(300);
+  expect(args.x).toBeGreaterThan(0); expect(args.y).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await expect(page.locator('.readerframe')).toHaveCount(0);
+  await expect(page.locator('.readerpane')).toBeVisible();
+  await expect(page.locator('.readertab')).toContainText('登录态 MR');
 });
