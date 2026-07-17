@@ -78,6 +78,23 @@ http://your-mac.local:9876/?k=<token>
   - 首次打开某条**老会话**的终端会重起一下(它的 ttyd 建于代理之前),之后秒回。
 - 看板、卡片、产出、发消息、spawn 全部可用。
 
+### 在 Windows Chrome 里复用一个 MR 小浏览器
+
+企业 SSO 在普通跨站 iframe 里可能因为第三方 Cookie 限制反复跳回登录页。可选的
+**Stray Companion** 会把 MR 等远程页面放进一个可复用的 Chrome popup；它是浏览器
+顶层页面，直接沿用 Windows Chrome 已有的登录态。本地 Markdown、HTML、源码、图片、
+PDF 和 git diff 仍在工作面内联打开。
+
+1. 在 Windows 下载 `http://your-mac.local:9876/stray-companion.zip`。
+2. 解压到一个长期保留的目录。
+3. 打开 `chrome://extensions`（Edge 用 `edge://extensions`），开启「开发者模式」。
+4. 点「加载已解压的扩展程序」，选择包含 `manifest.json` 的 `stray-companion` 目录。
+5. 刷新一次 Stray。之后点击任意远程资源都会打开或复用同一个小窗口；窗口最后的
+   位置和尺寸会保留。
+
+扩展不会把 Cookie 复制给 Mac，也不会保存凭证；远程页面只是运行在同一个 Chrome
+Profile 的普通顶层窗口里。
+
 ## 4. 加第二台机器(Win)
 
 在 Win 上同样 `stray --serve --lan`,记下它的地址 + token。
