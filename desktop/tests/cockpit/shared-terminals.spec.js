@@ -141,6 +141,54 @@ test('terminal SSE event reconciles a hidden/existing view without waiting for p
   await page.waitForFunction(() => document.querySelectorAll('#termModal iframe').length === 0);
 });
 
+test('a delayed terminal snapshot cannot resurrect or replace the tab clicked after it started', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    tabState: { sids: ['card-A'], active: 'card-A' },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="card-A"]'));
+  await page.evaluate(() => {
+    serverTerminals = () => new Promise(resolve => {
+      window.__RESOLVE_STALE_SYNC = () => resolve([{ sid: 'ghost-card', url: 'about:blank#ghost' }]);
+    });
+    serverTerminalTabs = () => Promise.resolve({ sids: ['ghost-card'], active: 'ghost-card' });
+    void syncOpenTerminals();
+  });
+  await page.evaluate(async () => { await window.openTerminal(null, 'clicked-later'); });
+  await page.evaluate(() => window.__RESOLVE_STALE_SYNC());
+  await page.waitForTimeout(50);
+
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'clicked-later');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /clicked-later/);
+  await expect(page.locator('iframe[data-sid="clicked-later"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="ghost-card"]')).toHaveCount(0);
+  expect((await page.locator('.ttab').allTextContents()).join(' ')).not.toContain('ghost-card');
+});
+
+test('rapid tab open then close is persisted in user order', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    await _termIntentWrite;
+    const originalFetch = window.fetch;
+    window.__INTENT_ORDER = [];
+    window.fetch = (url, opts) => {
+      const body = JSON.parse((opts && opts.body) || '{}');
+      if (String(url).includes('/api/terminal-tabs') && body.action) {
+        window.__INTENT_ORDER.push(body.action);
+        if (body.action === 'open') return new Promise(resolve => {
+          window.__RESOLVE_INTENT_OPEN = () => resolve({ ok: true, json: () => Promise.resolve({}) });
+        });
+      }
+      return originalFetch(url, opts);
+    };
+    persistTermIntent('open', 'ordered-card');
+    window.__CLOSE_INTENT = persistTermIntent('close', 'ordered-card');
+  });
+  await expect.poll(() => page.evaluate(() => window.__INTENT_ORDER)).toEqual(['open']);
+  await page.evaluate(async () => { window.__RESOLVE_INTENT_OPEN(); await window.__CLOSE_INTENT; });
+  expect(await page.evaluate(() => window.__INTENT_ORDER)).toEqual(['open', 'close']);
+});
+
 test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)', async ({ page }) => {
   // Regression: concurrent open paths (openTerminal checks the dup-guard BEFORE its
   // await, preWarmTerminals restores the same set) could both append an iframe for

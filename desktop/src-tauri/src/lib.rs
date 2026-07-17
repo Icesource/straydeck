@@ -12,6 +12,7 @@ pub mod host;
 pub mod platform;
 pub mod tray;
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 use serde::Deserialize;
@@ -22,6 +23,11 @@ struct HostState(Mutex<host::Host>);
 /// WKWebView takes focus even though it is still on screen. Keep the user's
 /// explicit show/hide intent as the work-surface source of truth.
 struct WorkSurfaceVisibility(std::sync::atomic::AtomicBool);
+/// Last native resource command accepted for each parent window.  A cookie
+/// lookup / navigation started for card A may finish after the user switched
+/// to card B; monotonically increasing request ids make that old command a
+/// no-op instead of letting its child WebView reappear over the new card.
+struct ResourceViewerEpoch(Mutex<HashMap<String, u64>>);
 /// Whether the current work surface was summoned over another application.
 /// When it is dismissed, AppKit must relinquish Stray's activation; otherwise
 /// the hidden dashboard becomes Stray's next key window and macOS jumps to it.
@@ -180,6 +186,7 @@ pub fn run() {
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
             app.manage(WorkSurfaceVisibility(std::sync::atomic::AtomicBool::new(false)));
+            app.manage(ResourceViewerEpoch(Mutex::new(HashMap::new())));
             app.manage(WorkSurfaceFromExternal(std::sync::atomic::AtomicBool::new(true)));
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
@@ -873,11 +880,13 @@ fn apply_browser_cookies(webview: &tauri::Webview, cookies: Vec<BrowserCookie>) 
 async fn open_resource_viewer(
     app: tauri::AppHandle,
     webview: tauri::Webview,
+    epochs: tauri::State<'_, ResourceViewerEpoch>,
     url: String,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+    request_id: u64,
     cookies: Option<Vec<BrowserCookie>>,
 ) -> Result<(), String> {
     let is_work_surface = webview.window().label() == WS_LABEL;
@@ -886,6 +895,10 @@ async fn open_resource_viewer(
     }
     let parsed = resource_url(&url).ok_or_else(|| "only http(s) resources are allowed".to_string())?;
     let label = resource_label(webview.window().label());
+    let mut epoch_map = epochs.0.lock().map_err(|_| "resource epoch lock poisoned".to_string())?;
+    let current = epoch_map.entry(label.clone()).or_insert(0);
+    if request_id < *current { return Ok(()); }
+    *current = request_id;
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(1.0), height.max(1.0));
     if let Some(child) = app.get_webview(&label) {
@@ -920,12 +933,17 @@ async fn open_resource_viewer(
 fn position_resource_viewer(
     app: tauri::AppHandle,
     webview: tauri::Webview,
+    epochs: tauri::State<'_, ResourceViewerEpoch>,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+    request_id: u64,
 ) -> Result<(), String> {
-    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+    let label = resource_label(webview.window().label());
+    let epoch_map = epochs.0.lock().map_err(|_| "resource epoch lock poisoned".to_string())?;
+    if epoch_map.get(&label).copied().unwrap_or(0) != request_id { return Ok(()); }
+    if let Some(child) = app.get_webview(&label) {
         child
             .set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)))
             .map_err(|e| e.to_string())?;
@@ -937,8 +955,13 @@ fn position_resource_viewer(
 }
 
 #[tauri::command]
-fn hide_resource_viewer(app: tauri::AppHandle, webview: tauri::Webview) -> Result<(), String> {
-    if let Some(child) = app.get_webview(&resource_label(webview.window().label())) {
+fn hide_resource_viewer(app: tauri::AppHandle, webview: tauri::Webview, epochs: tauri::State<'_, ResourceViewerEpoch>, request_id: u64) -> Result<(), String> {
+    let label = resource_label(webview.window().label());
+    let mut epoch_map = epochs.0.lock().map_err(|_| "resource epoch lock poisoned".to_string())?;
+    let current = epoch_map.entry(label.clone()).or_insert(0);
+    if request_id < *current { return Ok(()); }
+    *current = request_id;
+    if let Some(child) = app.get_webview(&label) {
         child.hide().map_err(|e| e.to_string())?;
     }
     Ok(())

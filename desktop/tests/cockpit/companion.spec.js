@@ -83,6 +83,43 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerpane')).toBeHidden();
 });
 
+test('a delayed MR open cannot reappear after switching to another card', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    window.__NATIVE_VISIBLE = false;
+    window.__NATIVE_EPOCH = 0;
+    window.__TAURI__ = { core: { invoke(command, args) {
+      window.__TAURI_INVOKES.push({ command, args });
+      if (command === 'open_resource_viewer') return new Promise(resolve => {
+        window.__RESOLVE_OLD_MR = () => {
+          if (args.requestId >= window.__NATIVE_EPOCH) { window.__NATIVE_EPOCH = args.requestId; window.__NATIVE_VISIBLE = true; }
+          resolve();
+        };
+      });
+      if (command === 'hide_resource_viewer' && args.requestId >= window.__NATIVE_EPOCH) {
+        window.__NATIVE_EPOCH = args.requestId; window.__NATIVE_VISIBLE = false;
+      }
+      return Promise.resolve();
+    } } };
+  });
+  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__RESOLVE_OLD_MR)).toBe('function');
+  await page.evaluate(() => { addTerm('other-card', 'about:blank#other', true); setActiveTerm('other-card'); });
+
+  const ids = await page.evaluate(() => {
+    const open = window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer');
+    const hide = window.__TAURI_INVOKES.findLast?.(x => x.command === 'hide_resource_viewer') || window.__TAURI_INVOKES.filter(x => x.command === 'hide_resource_viewer').at(-1);
+    return { open: open.args.requestId, hide: hide.args.requestId };
+  });
+  expect(ids.hide).toBeGreaterThan(ids.open);
+  await page.evaluate(() => window.__RESOLVE_OLD_MR());
+  await page.waitForTimeout(50);
+  expect(await page.evaluate(() => NATIVE_RESOURCE_ID)).toBe('');
+  expect(await page.evaluate(() => window.__NATIVE_VISIBLE)).toBe(false);
+  await expect(page.locator('.readerpane')).toBeHidden();
+});
+
 test('closing a workbench hides its native resource before dismissing the surface', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
