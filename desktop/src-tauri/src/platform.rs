@@ -347,6 +347,28 @@ pub fn ws_show(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn ws_show(_win: &tauri::WebviewWindow) {}
 
+/// Force a panel out of the Window Server ordering list. Tauri's `hide()` can
+/// leave a reclassified NSPanel onscreen after an embedded WKWebView has taken
+/// focus; AppKit `orderOut:` is the authoritative primitive for that case.
+#[cfg(target_os = "macos")]
+pub fn order_out(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _: () = msg_send![ns, orderOut: std::ptr::null::<Object>()];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn order_out(win: &tauri::WebviewWindow) {
+    let _ = win.hide();
+}
+
 /// Collapse the always-on island back to L1 when the user clicks ANYWHERE outside
 /// it (in any other app / the desktop). The island is a background non-activating
 /// panel so it never gets focus/blur events; a persistent global mouse-down

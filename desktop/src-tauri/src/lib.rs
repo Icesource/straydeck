@@ -664,13 +664,19 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
         }
         if let Some(child) = handle.get_webview(&resource_label(WS_LABEL)) {
-            let _ = child.hide();
+            // Destroy, do not merely hide, the child WKWebView. A focused child
+            // can keep its reclassified NSPanel ordered on screen even after
+            // Tauri reports the parent hidden. Reader state will recreate it on
+            // the next summon.
+            let _ = child.close();
         }
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
             let _ = w.hide();
+            platform::order_out(&w);
         }
         if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = s.hide();
+            platform::order_out(&s);
         }
     });
 }
