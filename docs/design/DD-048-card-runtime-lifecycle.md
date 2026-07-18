@@ -1,0 +1,613 @@
+# DD-048: 卡片运行时状态模型、生命周期与用户流程
+
+**Status**: Proposed — 只做设计，等待用户评审；评审通过前不实现、不合 `main`  
+**Date**: 2026-07-18  
+**Supersedes**: DD-030 中 `pending::<token> → card::<sid>`、失败占位卡 TTL 自动消失和“按 sid 才能打开”语义  
+**Completes**: DD-046（卡身份与 Session 解耦）、DD-047（工作面客户端状态内核）  
+**Keeps**: DD-020 的注意力分带目标、DD-033 的机械装配、DD-045 的多 Agent 接口
+
+---
+
+## 0. 结论先行
+
+Stray 目前的问题不是某一个 loading 或 terminal bug，而是五个不同概念被同一个 `sid/status`
+隐式代表：
+
+1. 卡片是否存在；
+2. Agent 会话是否创建并绑定；
+3. Agent 当前在做什么；
+4. webterminal 是否可交互；
+5. 用户是否打开了工作面。
+
+新模型把它们拆成正交状态，并确定唯一所有者：
+
+| 层 | 回答的问题 | 权威所有者 |
+|---|---|---|
+| Card | 这件工作是否存在、叫什么、在哪个仓库、是否归档 | Card Store |
+| Launch Attempt | 这一次启动进行到哪一步、为什么失败 | Card Store |
+| Session | 这张卡绑定了哪段 Claude/Codex 对话 | Card Store + Agent Hook |
+| Agent Turn | AI 在跑、等人、完成待看，还是可继续 | 当前 Session 的 live event |
+| Terminal | holder/ttyd/WebSocket 是否可交互 | Terminal Supervisor |
+| Workbench | 哪些卡被打开、当前 tab、reader 内容 | Workbench State |
+
+**硬原则**：
+
+- 卡在点击“创建”时就获得永久 `card_id`，永不因 sid 到达而改名。
+- 卡可以在没有 Session、没有 terminal、Agent 已退出时继续存在并可打开。
+- Session 可以恢复或换段；terminal 可以随时重建；二者都不是卡本身。
+- 关闭 tab 只关闭视图，不删除卡、不杀 Agent、不清 Session。
+- 失败启动永不静默消失。原卡原地显示失败阶段，可重试或删除。
+- “闲置”只表示一张**已经有可继续对话**的卡当前没有待办；没有 sid 的新卡绝不叫闲置。
+
+---
+
+## 1. 触发本设计的真实故障
+
+隔离 Docker 中创建新卡后，用户看到 terminal 变灰、无法输入；关闭 tab 后从看板重开，提示
+“没有关联对话”；新卡同时落入“闲置”。现场数据为：
+
+```text
+created-cards.json: token=new-028660f5, sid=null
+terminals.json:     token 对应 ttyd pid/port 仍在注册表
+live/:              没有该卡的 Session live 记录
+dashboard:          id=pending::new-028660f5, sessions=[]
+```
+
+这里没有一个状态能够表达“卡已创建，但 Agent/Session 没建立，terminal 看似存活却不可交互”。
+因此当前系统分别做出了三个局部正确、整体错误的判断：
+
+- 看板：没有 live 信号，只能按普通 `active` 卡落入闲置；
+- terminal：pid 仍在，所以认为可复用；
+- 重开：没有 sid，所以认为没有对话可 resume。
+
+请求日志持续返回 200，说明并非整个服务卡死，而是**多份状态已经分叉**。继续修单个 if/timeout
+只能改变下一次分叉的形状。
+
+当前状态源与目标归属：
+
+| 当前来源 | 当前承担的职责 | 问题 | 目标 |
+|---|---|---|---|
+| `cards.json`（`_cards.py`） | 稳定卡 id 与 Session 链 | 新建路径没有完整使用 | Card Store 的 `cards/sessions` |
+| `created-cards.json` | token、sid、父子、占位卡 | 同时像注册表、状态机和渲染源 | 只迁为 Card + Attempt，不再存在 |
+| `terminals.json` + `_TERMINALS` | pid/port/holder | pid alive 被误当 interactive | Terminal Supervisor 的 observed state |
+| `live/<sid>.json` | Agent turn 状态 | 无 sid 时整张卡无状态；旧 sid 可打架 | 当前 Session 的 attention 输入 |
+| `dashboard.json` | 卡片与状态 read model | 被当成部分权威源，刷新有交接 | 纯派生，只负责展示内容 |
+| `terminal-tabs.json/localStorage/DOM` | 工作面 tab | 多入口各自恢复、异步覆盖 | 单一 Workbench State + revision |
+
+---
+
+## 2. 领域对象与身份
+
+### 2.1 Card：用户工作的永久容器
+
+```jsonc
+{
+  "id": "card::<uuid4>",
+  "name": "排查 Flink UDF 依赖污染",
+  "agent": "codex",
+  "cwd": "/workspace/sandbox",
+  "parent_id": null,
+  "worktree": null,
+  "work_state": "active",
+  "created_at": "...",
+  "current_session_id": null,
+  "current_attempt_id": "attempt::<uuid4>",
+  "generation": 1
+}
+```
+
+- `card_id` 在 `CreateCard` 事务内生成，API 返回前已经持久化。
+- 旧卡的 `card::<sid>` 字符串原样保留，但从此只当不透明 id，不再从中解析 sid。
+- 主卡、子卡和自动发现卡使用同一个对象。子卡只多 `parent_id/worktree`，不另造生命周期。
+- 一张卡是一条连续工作线，可以由多个物理 Session 段续接；不是多个不相关任务的聚类。
+
+### 2.2 Session：可追加的对话段
+
+```jsonc
+{
+  "sid": "019f...",
+  "card_id": "card::<uuid4>",
+  "agent": "codex",
+  "source": "startup | resume | fork | external",
+  "ordinal": 1,
+  "transcript_path": "...",
+  "started_at": "...",
+  "ended_at": null
+}
+```
+
+- `ordinal` 最大的 Session 是 current；只有 current 参与实时分带和 terminal resume。
+- 历史 Session 不删除，卡片刷新/Agent fork 后仍能查看此前历史。
+- Hook 只知道 sid，因此 Store 维护 `sid → card_id` 唯一索引。
+
+### 2.3 Launch Attempt：每次启动的可审计过程
+
+```jsonc
+{
+  "id": "attempt::<uuid4>",
+  "card_id": "card::<uuid4>",
+  "generation": 1,
+  "launch_token": "launch::<uuid4>",
+  "phase": "waiting_session",
+  "phase_since": "...",
+  "error_code": null,
+  "error_detail": null
+}
+```
+
+重试会产生新 attempt 并递增 `card.generation`。旧 attempt 的迟到 Hook、pid 回报或 iframe
+事件因为 generation 不匹配而被记录但不能覆盖当前状态。
+
+### 2.4 Terminal Instance：可抛弃、可重建的适配器
+
+Terminal 不等于 Session。它由两层组成：
+
+1. **holder**：tmux 内运行 Agent，是对话进程的家；浏览器断开不应杀它；
+2. **adapter**：ttyd/WebSocket，把浏览器连接到 holder；坏了可以原地重建。
+
+```jsonc
+{
+  "id": "terminal::<uuid4>",
+  "card_id": "card::<uuid4>",
+  "attempt_id": "attempt::<uuid4>",
+  "session_id": "019f... | null",
+  "holder_phase": "starting | alive | exited | unknown",
+  "transport_phase": "absent | starting | connecting | interactive | disconnected | failed",
+  "pid": 123,
+  "port": 456,
+  "heartbeat_at": "..."
+}
+```
+
+pid 存活只证明进程存在，不能证明浏览器可输入。`interactive` 必须由真实 WebSocket + ttyd
+握手/首帧确认，而不是由“spawn 没报错”推断。
+
+---
+
+## 3. 五条正交状态轴
+
+### 3.1 工作状态 `work_state`（用户意图，持久）
+
+```text
+active ↔ parked ↔ completed → archived
+                  archived → active（用户恢复）
+任意非 deleted → deleting → deleted
+```
+
+- `completed` 是工作完成，不代表 terminal/Session 被删除。
+- `archived` 从主看板移出但可恢复。
+- `deleted` 是墓碑终态，只能由显式删除触发。
+
+### 3.2 启动阶段 `attempt.phase`（系统过程，持久）
+
+```text
+queued
+  → provisioning_worktree
+  → spawning_holder
+  → spawning_terminal
+  → starting_agent
+  → waiting_session
+  → ready
+
+任一非终态 → failed | cancelled
+failed → RetryLaunch → 新 attempt.queued
+```
+
+每一步都有 `phase_since` 和耗时。UI 不能再把五步压成一句无限期“正在恢复会话”。
+
+### 3.3 Session 绑定 `conversation_phase`（派生）
+
+| 值 | 定义 |
+|---|---|
+| `unbound` | 卡从未绑定 sid，且没有活跃 attempt |
+| `binding` | 当前 attempt 正在启动/等待 sid |
+| `bound` | `current_session_id` 存在且可找到 transcript/Agent 元数据 |
+| `broken` | 记录了 sid，但 transcript、Agent 或映射不一致 |
+
+### 3.4 Agent Turn `attention_phase`（当前 Session 实时状态）
+
+| 值 | 含义 |
+|---|---|
+| `not_started` | Agent/terminal 已可用，但用户还没发第一句 |
+| `running` | 已收到 UserPromptSubmit，尚未 Stop |
+| `needs_user` | 等授权、选择或补充输入 |
+| `done_unread` | Agent 完成一轮，用户尚未查看/确认 |
+| `idle` | 已查看且当前没有动作在执行，可随时继续 |
+| `ended` | Agent 进程退出，但 Session 可 resume |
+| `error` | Agent 级错误，需要用户处理或重试 |
+| `unknown` | 暂时没有可靠遥测；不能自动等同 idle |
+
+“用户已查看”的 acknowledgement 是显式事件，不能用“打开过页面”或定时器猜。
+
+### 3.5 Workbench View（用户视图，持久但不控制运行时）
+
+```jsonc
+{
+  "profile": "default",
+  "open_card_ids": ["card::A", "card::B"],
+  "active_card_id": "card::B",
+  "reader_by_card": {"card::B": {"open": [], "active": null, "mode": "hidden"}},
+  "revision": 42
+}
+```
+
+- Opt1、Opt3、桌面看板和 LAN 工作面读写同一份状态；last committed revision 胜出。
+- 原生窗口的“显示/隐藏”可以是当前设备本地状态，但 tab、active card、reader 属于全局工作面。
+- `TAB_CLOSE` 只改本表；不触发 `StopRuntime/DeleteCard/UnbindSession`。
+
+---
+
+## 4. 面向用户的显示状态（只派生，不反写）
+
+一个卡片最终只显示一个主状态，但主状态由上述轴按固定优先级派生：
+
+| 优先级 | 条件 | 看板分带 | 用户文案 |
+|---:|---|---|---|
+| 1 | `work_state=deleted` | 不显示 | — |
+| 2 | `work_state=archived` | 归档 | 已归档 |
+| 3 | 当前 attempt `failed` 且未绑定可用 Session | 等你 | 启动失败 · 可重试 |
+| 4 | attempt 正在进行 | AI在跑 | 正在启动 Codex（具体阶段/耗时） |
+| 5 | terminal 正在为打开的卡恢复 | 保持原分带 + badge | 终端重连中 |
+| 6 | `attention=needs_user` | 等你 | 等待你的输入/授权 |
+| 7 | `attention=not_started` | 等你 | 已就绪 · 等你开工 |
+| 8 | `attention=running` | AI在跑 | AI 正在处理 |
+| 9 | `attention=done_unread` | 待查看 | 已完成一轮 · 待查看 |
+| 10 | `work_state=parked` | 搁置 | 已搁置 |
+| 11 | `work_state=completed` | 完成 | 已完成 |
+| 12 | `conversation=bound` 且 attention 为 idle/ended/unknown | 闲置 | 可继续 |
+| 13 | `conversation=broken/unbound` | 等你 | 对话不可用 · 查看详情 |
+
+关键约束：
+
+- 新卡在 `ready + not_started` 时属于“等你开工”，不是闲置。
+- `unknown` 不得覆盖一个更新的 `running/needs_user/done_unread`。
+- terminal transport 失败不改变卡的工作状态和 Agent attention，只叠加可恢复 badge。
+- summary 是否生成只影响名称/概述丰富度，绝不决定卡是否可打开或落在哪个分带。
+
+---
+
+## 5. 生命周期与状态转换
+
+```mermaid
+stateDiagram-v2
+  [*] --> Creating: CreateCard / card_id 已落盘
+  Creating --> Starting: LaunchQueued
+  Starting --> ReadyForInput: SessionBound + TerminalInteractive + 无首轮输入
+  Starting --> Running: 有 seed prompt + UserPromptSubmit
+  Starting --> LaunchFailed: 任一启动阶段失败或超时
+  LaunchFailed --> Starting: RetryLaunch（新 attempt/generation）
+  ReadyForInput --> Running: UserPromptSubmit
+  Running --> NeedsUser: Permission/Elicitation
+  NeedsUser --> Running: UserInput
+  Running --> DoneUnread: Stop
+  DoneUnread --> Idle: Acknowledge
+  Idle --> Running: UserPromptSubmit
+  ReadyForInput --> Recovering: terminal 断连
+  Running --> Recovering: terminal 断连（Agent holder 可仍在运行）
+  Recovering --> ReadyForInput: adapter 重连，Agent 未开始
+  Recovering --> Running: adapter 重连，Agent 仍在跑
+  Recovering --> LaunchFailed: holder/Session 均不可恢复
+  Idle --> Archived: ArchiveCard
+  Archived --> Idle: RestoreCard
+  LaunchFailed --> Deleted: DeleteCard
+  Idle --> Deleted: DeleteCard
+```
+
+这张图是用户看到的合成状态。内部仍保留正交轴，避免从 `Recovering` 猜测 Agent 是否 running。
+
+### 5.1 超时不是删除
+
+建议默认阈值（可配置，先用于可观测，不直接杀进程）：
+
+| 阶段 | 软超时 | 行为 |
+|---|---:|---|
+| worktree | 10s | 显示阶段变慢，可展开日志 |
+| holder/ttyd spawn | 5s | 标记 failed，保留卡和诊断 |
+| terminal 首次连接 | 15s | 进入 disconnected，可重连 |
+| Agent SessionStart | 30s | 标记 waiting_session 超时，可重试/继续等待 |
+| Hook 后摘要 | 60s | 只显示“概述生成中”，不影响可用性 |
+
+晚到 sid 仍可绑定，但只有当前 generation/launch token 能把它设为 current。旧 attempt 的晚到
+Session 进入审计记录，不得抢占新 attempt。
+
+---
+
+## 6. 完整用户流程
+
+### 6.1 新建主卡（无初始 Prompt）
+
+1. 用户提交创建表单。
+2. 一个事务创建 `Card + LaunchAttempt + TabOpened`，立即返回 `card_id/attempt_id`。
+3. 前端在 100ms 级先显示 tab 和卡片；中央区域显示逐阶段启动进度。
+4. Supervisor 建 holder、ttyd，再启动 Agent。
+5. SessionStart 携 `launch_token/card_id/attempt_id/generation` 绑定 sid。
+6. ttyd 首帧确认后 terminal=`interactive`。
+7. 没有首轮输入，因此卡显示“已就绪 · 等你开工”，光标可输入。
+
+如果第 4–6 步失败，卡原地变为“启动失败”，显示失败阶段、耗时、简短错误、`重试`、`复制诊断`
+和 `删除卡片`。不变 id、不消失、不落闲置。
+
+### 6.2 新建带 seed Prompt 的卡/子卡
+
+前五步相同。Agent 接收 Prompt 后，UserPromptSubmit 把 attention 设为 running；SessionStart 迟到
+也不能把 running 降回 idle。子卡额外先创建 worktree；worktree 失败只让该 attempt 失败，不留下
+半张无主卡或静默复用主仓目录。
+
+### 6.3 关闭 tab，再从看板重开
+
+关闭：
+
+- 只提交 `CloseTab(card_id)`；
+- holder、Agent、Session 和卡片不变；
+- adapter 可以保持，或由资源策略回收，但这不影响重开语义。
+
+重开统一调用 `OpenCard(card_id)`，禁止前端自行提取 sid：
+
+| 卡片现场 | OpenCard 行为 |
+|---|---|
+| attempt 仍在启动、无 sid | 重新挂到同一个 attempt/adapter，展示当前阶段 |
+| sid 已绑定、holder alive | 新建/复用 adapter attach holder |
+| sid 已绑定、holder dead | 在新 holder 中 resume current Session |
+| attempt failed、无 sid | 打开失败详情页，允许原地 RetryLaunch |
+| Session 映射 broken | 打开恢复页：重新扫描、手动关联或重启 Session |
+| completed/archived 卡 | 默认只读历史；用户点“继续”后再 resume |
+
+“没有关联对话”只能作为只读历史卡的属性说明，不能作为用户创建卡的死路。
+
+### 6.4 terminal 变灰/断线
+
+1. 浏览器检测 WebSocket close，立即把 transport 标为 disconnected；tab 不消失。
+2. UI 覆盖一层轻量状态：“连接断开，正在重连 1/3”；下方给阶段与耗时。
+3. Supervisor 检查 holder：
+   - alive：重建 ttyd adapter，再 attach；
+   - exited + sid bound：resume Session；
+   - exited + sid unbound：当前 attempt failed。
+4. 自动恢复失败后保留 `立即重连 / 重启会话 / 复制诊断`，terminal 区域仍可操作。
+
+不能用灰色 iframe 作为状态；也不能只凭 pid alive 永久等待。
+
+### 6.5 刷新卡片
+
+“刷新”是显式的 `RefreshCard(card_id)`：
+
+- 重读 Session/JSONL/summary/live；
+- 对比 current Session 是否变化；
+- 若用户在外部命令行继续了同一对话，可追加 Session 段并切 current；
+- 保留 tab、reader、父子关系和卡名覆盖；
+- 不删除、不归档、不创建第二张卡。
+
+### 6.6 Stray 故障期间改用外部 CLI
+
+- 从 Stray 打开的 terminal 总是注入 `STRAY_CARD_ID/STRAY_ATTEMPT_ID/STRAY_LAUNCH_TOKEN`，可精确回绑。
+- 用户完全在外部启动的新 CLI Session 默认成为“自动发现卡”，不能仅凭 cwd 猜测并抢占现有卡。
+- 用户在原卡点“关联最新对话”时，展示候选 Session（agent/cwd/开始时间/第一句）并显式确认。
+- 若外部 CLI 是对当前 sid 的原地 resume，刷新会识别为同一 Session，无需新段。
+
+### 6.7 服务/桌面端重启
+
+1. Card Store 恢复所有 card/attempt/session/workbench desired state。
+2. Supervisor 对 holder/pid/port 做真实探活，不信任上次的 `alive` 字符串。
+3. 启动中 attempt 进入 recovering：找到对应 holder/Session 就继续，否则转 failed。
+4. 工作面先恢复 tab 壳与每卡 loading，再逐个懒恢复 active terminal；不能等 terminal 全好才显示 tab。
+5. Opt1/Opt3 读同一 workbench revision，不再各自恢复一份旧列表。
+
+### 6.8 归档、完成、删除
+
+- 完成：改变 work_state；Session 历史和继续入口仍在。
+- 归档：从默认看板隐藏，可恢复；不自动删 worktree。
+- 删除：二次确认后依次停止 adapter/holder、写墓碑、移除工作面 tab；子卡可选择是否清理 worktree/分支。
+- tab 上的 `×` 永远只是 CloseTab。删除只在明确菜单里出现并写“删除卡片”。
+
+---
+
+## 7. 单一状态源：`control-plane.sqlite`
+
+建议使用 Python 标准库 SQLite，不是为了规模，而是为了让“创建卡 + 创建 attempt + 打开 tab”、
+“绑定 sid + 更新 current + 反向索引”等跨对象变化成为一个事务。继续用多个 JSON 文件加锁无法防止
+进程在两次文件写之间崩溃。
+
+最小表：
+
+| 表 | 关键字段 |
+|---|---|
+| `cards` | id, name, agent, cwd, parent_id, work_state, current_session_id, current_attempt_id, generation |
+| `sessions` | sid, card_id, ordinal, agent, source, transcript_path, started/ended_at |
+| `launch_attempts` | id, card_id, generation, token, phase, phase_since, error_code/detail |
+| `terminal_instances` | id, card_id, attempt_id, sid, holder/transport phase, pid, port, heartbeat |
+| `attention` | card_id, sid, phase, reason, unread, updated_at |
+| `workbench_state` | profile, open_card_ids, active_card_id, reader_json, revision |
+| `events` | seq, card_id, attempt_id, type, payload_json, created_at |
+
+约束：
+
+- `sessions.sid UNIQUE`，一个物理 Session 同时只能属于一张卡。
+- `launch_attempts.token UNIQUE`，Hook 优先按 token 精确绑定，不以 cwd 猜测。
+- `cards.generation` 与 attempt generation 一致才允许写 current。
+- SQLite WAL + busy timeout；所有写操作只能经过同一个 `card_store` 模块。
+- `events` 是诊断审计，不是另一个权威源；表中的当前状态是快照真相。
+
+仍保留为文件的内容：Agent JSONL、`cache/sessions/`、`summaries/`、归档快照和用户文档。
+`dashboard.json` 降为可重建 read model，永远不能反向修改 Card Store。
+
+### 7.1 组件边界
+
+```mermaid
+flowchart LR
+  UI[Opt1 / Opt3 / LAN 同一工作面] -->|Commands| API[Card Coordinator API]
+  API --> STORE[(control-plane.sqlite)]
+  API --> SUP[Terminal Supervisor]
+  SUP --> HOLDER[tmux holder + Agent]
+  UI <-->|ttyd WebSocket| ADAPTER[Disposable ttyd adapter]
+  ADAPTER --> HOLDER
+  HOLDER -->|Hooks with card/attempt/token| HOOK[Hook adapter]
+  HOOK --> STORE
+  JSONL[Claude/Codex JSONL] --> PIPE[Extract / Summary / Assembly]
+  STORE --> PIPE
+  PIPE --> READ[Dashboard read model]
+  READ --> UI
+  STORE -->|SSE state events| UI
+```
+
+职责限制：
+
+- Assembly 只能丰富卡名、概述、资源和进展，不能铸新 id、改 current Session 或删除卡。
+- Hook 只能提交 Session/Turn 事件，不能直接操作 terminal/tab。
+- Supervisor 只管理进程与连接，不判断卡是否完成/归档。
+- Workbench kernel 只管理视图，不把 DOM/localStorage 当业务真相。
+
+---
+
+## 8. 命令与事件契约
+
+### 8.1 用户命令
+
+```text
+CreateCard(spec, idempotency_key) -> card_id, attempt_id
+RetryLaunch(card_id, expected_generation) -> attempt_id
+OpenCard(card_id)
+CloseTab(card_id)
+RefreshCard(card_id)
+ContinueCard(card_id)
+StopRuntime(card_id)          # 明确停止，不等于 CloseTab
+SetWorkState(card_id, state)
+ArchiveCard(card_id)
+RestoreCard(card_id)
+DeleteCard(card_id, cleanup_worktree)
+BindExternalSession(card_id, sid)
+```
+
+### 8.2 系统事件
+
+```text
+CardCreated
+LaunchQueued / WorktreeReady / HolderStarted / TerminalStarted
+TerminalConnecting / TerminalInteractive / TerminalDisconnected
+AgentStarted / SessionBound
+TurnStarted / TurnStopped / AttentionNeeded / AttentionAcknowledged
+RuntimeExited / LaunchFailed / LaunchCancelled
+TabOpened / TabActivated / TabClosed / ReaderChanged
+CardArchived / CardRestored / CardDeleted
+```
+
+所有命令有 idempotency key；所有异步事件带 `card_id + attempt_id + generation`。API 重试、双击、
+旧 iframe 回调和迟到 Hook 都必须安全。
+
+---
+
+## 9. 降级与恢复规则
+
+| 故障 | 不允许发生 | 正确降级 |
+|---|---|---|
+| SessionStart Hook 丢失 | 永久 pending/自动删卡 | attempt 保持 waiting_session；后台按启动前后 JSONL 差集 + agent/cwd/time 唯一匹配；歧义则人工关联 |
+| ttyd 退出 | 卡打不开/Session 被杀 | holder 保持；重建 adapter |
+| holder 退出 | 灰屏无限转圈 | sid 已绑定则 resume；未绑定则 attempt failed |
+| 页面刷新/切卡 | 旧请求抢回 tab/MR | Workbench request token + card generation 双重校验 |
+| 服务重启 | 信任旧 pid/丢 tab | 探活 reconcile；先恢复 tab 壳，再恢复运行时 |
+| summary 失败 | 卡不可打开/错误分带 | 只缺名称与概述；核心生命周期不受影响 |
+| 两次快速 Retry | 两个 Session 抢同一卡 | generation 最大者为 current；旧 attempt 自动取消并只留审计 |
+| 外部 CLI 同 cwd | 自动误绑现有卡 | 默认新卡；只有 launch token 或用户确认才能绑定 |
+| SQLite 暂时 busy | 丢事件 | 有界重试；Hook 失败事件写原子 inbox，Coordinator 后续消费 |
+
+后台 fallback 扫描不是第二套主流程，只在 Hook 未到时帮助定位候选；它不能无证据决定卡归属。
+
+---
+
+## 10. 可观测与诊断体验
+
+每张启动中/恢复中/失败卡都能展开一条本地时间线：
+
+```text
+00.00s  卡片已创建        card::...
+00.08s  worktree 已准备    /workspace/...
+00.21s  holder 已启动      tmux stray-card-...
+00.34s  ttyd 已监听        :33361
+00.52s  浏览器正在连接
+06.18s  Codex 已启动
+06.24s  对话已绑定          sid 019f...
+06.40s  terminal 可输入
+```
+
+失败时显示：
+
+- 失败阶段与 `error_code`（稳定机器码）；
+- 人类可读的一句话；
+- `重试`、`继续等待`（仅 waiting_session）、`复制诊断`、`删除卡片`；
+- 最近 20 条相关事件，不展示无关服务日志或敏感凭据。
+
+服务提供只读诊断接口：
+
+```text
+GET /api/cards/<card_id>/state
+GET /api/cards/<card_id>/events?limit=20
+GET /api/cards/<card_id>/diagnose
+```
+
+这样“慢在哪里”由产品直接回答，不再靠用户截图后人工翻五个文件。
+
+---
+
+## 11. 迁移策略（评审后才实施）
+
+不采用一次性大爆炸替换：
+
+1. **Schema + shadow importer**：从 `_cards.json/created-cards.json/dashboard.json` 构建只读 SQLite，逐卡对比，不改 UI。
+2. **创建链单写新 Store**：只让 Docker 新建卡走新模型；旧卡继续兼容读。
+3. **OpenCard 统一**：前端所有入口改按 `card_id` 打开，去掉自行找 sid。
+4. **Terminal Supervisor**：holder 与 adapter 拆开，加入 handshake/heartbeat/reconnect。
+5. **Hook/attention 接入**：精确 token 绑定；分带改读派生 public state。
+6. **Workbench 持久化迁入**：Opt1/Opt3/LAN 统一 revision。
+7. **旧文件退役**：稳定验收后停止写 `created-cards.json/terminals.json/terminal-tabs.json`，保留一次备份和回滚工具。
+
+迁移期间禁止对同一概念长期双写；每一阶段必须定义唯一 writer 和可回滚点。
+
+---
+
+## 12. 必须通过的端到端验收矩阵
+
+全部先在独立 Docker volume/端口使用真实 Codex 验证，再考虑 main：
+
+| 场景 | 验收结果 |
+|---|---|
+| 新建空卡 | tab 立即出现；逐阶段启动；就绪后在“等你”而非“闲置” |
+| 新建带 Prompt | sid 精确绑定；显示 AI在跑 → 待查看 |
+| 创建后立刻关 tab，sid 尚未到 | 看板重开同一卡并继续显示/连接同 attempt |
+| 启动中重启服务 | 原卡恢复或明确失败，不消失、不重复 |
+| kill ttyd，保留 holder | 自动重建 adapter，Session/Agent 不受影响 |
+| kill holder，保留 sid | 原卡原地 resume；历史不断链 |
+| 屏蔽 SessionStart Hook | fallback 找到唯一 Session 或明确要求人工关联，绝不永久 pending |
+| Retry A 后立即 Retry B | A 的迟到事件不能抢 B 的 current |
+| terminal 断线时切到另一卡 | A 恢复完成不能把界面抢回去 |
+| tab 关闭/重开 | 仅改变视图；卡、Session、Agent 状态不变 |
+| Opt1/Opt3/LAN 切换 | 打开 tab 集合与 active card 一致，无旧 tab 复活 |
+| 外部 CLI 产生新 Session | 默认自动发现为新卡；人工关联后才进入旧卡 |
+| 子卡创建/worktree 失败 | 子卡保留失败状态，可重试/删除；主卡和主仓不受影响 |
+| summary/assembly 停止 5 分钟 | 卡仍能创建、打开、输入和正确显示运行态 |
+| archive/restore/delete | 语义互不混淆；`×` 永远不删除 |
+
+除 E2E 外还需模型级 property tests：任意事件乱序/重复后，`card_id` 不变、一个 sid 只属一张卡、
+只有最新 generation 可成为 current、CloseTab 不改变 runtime、failed card 不会自动删除。
+
+---
+
+## 13. 明确不做
+
+- 不把 Stray 变成通用 Web IDE；terminal 仍是 Agent 的交互入口。
+- 不让 AI 决定生命周期、身份、绑定或恢复动作；AI 只生成名称/概述/进展。
+- 不通过更频繁轮询掩盖状态分裂；SSE/探活服务于观测，不是权威状态源。
+- 不把“重开”实现成无条件启动第二个 Agent；必须先 reconcile 当前 holder/Session。
+- 不再为 Claude/Codex 各维护一套卡片状态机；差异只存在于 Agent adapter。
+
+---
+
+## 14. 评审时需要确认的产品决策
+
+本文已经给出推荐默认值，用户评审主要确认以下体验是否符合直觉：
+
+1. 新建无 Prompt 卡就绪后进入“等你开工”，而不是闲置。
+2. 关闭 tab 永不停止 Agent；停止运行时必须是另一个明确动作。
+3. 启动失败卡永久保留到用户重试或删除，不再 15 分钟自动消失。
+4. completed/archived 卡默认只读，点“继续”才恢复 Agent。
+5. 外部 CLI 的同 cwd Session 不自动抢占旧卡，需 launch token 或人工确认。
+6. Opt1/Opt3/LAN 共用 tab 与 active card；原生窗口显隐仍是当前设备本地行为。
+
+这些决策确认后再拆实现卡；在此之前不继续堆修复补丁。
