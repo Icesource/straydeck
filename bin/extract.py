@@ -133,7 +133,9 @@ def extract_text_from_message(msg: Any) -> str:
 
 
 RECENT_PROMPT_LIMIT = 5
-EDITED_FILES_LIMIT = 20
+# Retain enough explicit file history for long-lived cards' curated resource
+# rail.  The rail applies its own material filter and display bound.
+EDITED_FILES_LIMIT = 200
 TASK_EVENTS_LIMIT = 20
 SENT_FILES_LIMIT = 30
 PROMPT_TRIM = 400
@@ -231,7 +233,9 @@ def apply_record(summary: SessionSummary, rec: dict[str, Any]) -> None:
                     # Track files touched by Write/Edit for concrete "what got done" signal.
                     if name in ("Write", "Edit", "NotebookEdit"):
                         fp = inp.get("file_path") or inp.get("notebook_path")
-                        if fp and fp not in summary.edited_files:
+                        if fp:
+                            if fp in summary.edited_files:
+                                summary.edited_files.remove(fp)
                             summary.edited_files.append(fp)
                             if len(summary.edited_files) > EDITED_FILES_LIMIT:
                                 summary.edited_files = summary.edited_files[-EDITED_FILES_LIMIT:]
