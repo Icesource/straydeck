@@ -90,6 +90,18 @@ def test_summarize_rollout_exec_apply_patch(tmp_path):
     assert cx.summarize_rollout(f)["edited_files"] == ["design/demo.html"]
 
 
+def test_edited_files_keep_recent_materials_on_long_lived_card(tmp_path, monkeypatch):
+    monkeypatch.setattr(cx, "_EDITED_FILES_LIMIT", 3)
+    calls = []
+    for path in ("old.md", "one.py", "two.py", "three.py", "old.md"):
+        calls.append({"type": "response_item", "payload": {
+            "type": "custom_tool_call", "name": "apply_patch",
+            "input": f"*** Begin Patch\n*** Update File: {path}\n*** End Patch",
+        }})
+    summary = cx.summarize_rollout(_write_rollout(tmp_path, calls))
+    assert summary["edited_files"] == ["two.py", "three.py", "old.md"]
+
+
 def test_session_id_falls_back_to_filename(tmp_path):
     f = _write_rollout(tmp_path, [
         {"type": "event_msg", "payload": {"type": "user_message", "message": "hi"}},

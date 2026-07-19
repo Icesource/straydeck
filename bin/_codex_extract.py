@@ -40,7 +40,12 @@ _PATCH_FILE_MARKERS = (
     "*** Move to: ",       # rename target of a preceding Update File
 )
 
-_EDITED_FILES_LIMIT = 20
+# Long-lived Stray cards routinely span more than twenty touched files.  This
+# list also feeds the curated resource rail, so a tiny cap silently forgets a
+# newly-created document once the card has accumulated enough source edits.
+# The reader still displays at most MAX_CURATED_FILES and filters for material
+# paths; this larger metadata window is memory, not mechanical UI collection.
+_EDITED_FILES_LIMIT = 200
 _RECENT_PROMPTS = 5
 _ASSISTANT_SUMMARY_MAX = 1500
 
@@ -75,6 +80,13 @@ def edited_files_from_exec(exec_input: str) -> list[str]:
         if path and path not in out:
             out.append(path)
     return out
+
+
+def _remember_edited(edited: list[str], path: str) -> None:
+    """Keep unique paths ordered by their most recent edit."""
+    if path in edited:
+        edited.remove(path)
+    edited.append(path)
 
 
 def _sid_from_filename(path: Path) -> str:
@@ -155,12 +167,10 @@ def summarize_rollout(path) -> dict:
                     tools.append(name)
                 if pt == "custom_tool_call" and name == "apply_patch":
                     for fp in edited_files_from_patch(p.get("input") or ""):
-                        if fp not in edited:
-                            edited.append(fp)
+                        _remember_edited(edited, fp)
                 elif pt == "custom_tool_call" and name == "exec":
                     for fp in edited_files_from_exec(p.get("input") or ""):
-                        if fp not in edited:
-                            edited.append(fp)
+                        _remember_edited(edited, fp)
 
     if not session_id:
         session_id = _sid_from_filename(path)
@@ -182,7 +192,7 @@ def summarize_rollout(path) -> dict:
         "recent_user_prompts": user_prompts[-_RECENT_PROMPTS:],
         "last_assistant_summary": last_assistant,
         "tools_used": tools,
-        "edited_files": edited[:_EDITED_FILES_LIMIT],
+        "edited_files": edited[-_EDITED_FILES_LIMIT:],
         # codex has no analog for these claude-specific signals:
         "recap": None,
         "task_events": [],
