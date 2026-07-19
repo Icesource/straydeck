@@ -22,6 +22,16 @@ def test_register_capture_remove():
         assert _created.load(p) == {}
 
 
+def test_capture_sid_is_first_write_wins():
+    """Inherited launch tokens must not let a later Codex worker steal a card."""
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "created-cards.json")
+        _created.register(p, "tok-1", name="真实会话", cwd="/r")
+        _created.capture_sid(p, "tok-1", "interactive-sid")
+        _created.capture_sid(p, "tok-1", "background-worker-sid")
+        assert _created.load(p)["tok-1"]["sid"] == "interactive-sid"
+
+
 def test_by_sid_and_registered_sids():
     doc = {"t1": {"sid": "s1", "parent": "P"}, "t2": {"sid": None}, "t3": {"sid": "s3"}}
     assert set(_created.registered_sids(doc)) == {"s1", "s3"}   # t2 (no sid) excluded

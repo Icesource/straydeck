@@ -31,6 +31,8 @@ class TestSessionStartNoDowngrade(unittest.TestCase):
         self.live.mkdir()
         self.mod.LIVE_DIR = self.live
         self.sid = "11111111-2222-3333-4444-555555555555"
+        self.binds = []
+        self.mod._bind_codex_sid = lambda sid, cwd: self.binds.append((sid, cwd))
 
     def _prev(self, status, status_since="2026-06-09T09:50:13Z"):
         (self.live / f"{self.sid}.json").write_text(json.dumps({
@@ -83,6 +85,20 @@ class TestSessionStartNoDowngrade(unittest.TestCase):
         self._prev("needs_you")
         self._fire("UserPromptSubmit")
         self.assertEqual(self._status()["status"], "running")
+
+    def test_codex_identity_binds_only_on_session_start(self):
+        self.mod.read_stdin_with_timeout = lambda *a, **k: json.dumps({
+            "session_id": self.sid, "hook_event_name": "SessionStart", "cwd": "/tmp/x",
+        })
+        self.mod.main(["--agent", "codex"])
+        self.assertEqual(self.binds, [(self.sid, "/tmp/x")])
+
+        for event in ("UserPromptSubmit", "Stop", "PermissionRequest"):
+            self.mod.read_stdin_with_timeout = lambda *a, event=event, **k: json.dumps({
+                "session_id": "later-worker", "hook_event_name": event, "cwd": "/tmp/x",
+            })
+            self.mod.main(["--agent", "codex"])
+        self.assertEqual(self.binds, [(self.sid, "/tmp/x")])
 
 
 if __name__ == "__main__":

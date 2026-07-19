@@ -101,11 +101,21 @@ def register(path, token, *, name="", cwd="", worktree_path=None,
 
 
 def capture_sid(path, token, sid):
-    """Backfill the captured child session_id. No-op if the token is gone."""
+    """Backfill the captured child session_id exactly once.
+
+    A launch token is inherited by every process the interactive Agent starts.
+    Codex can consequently emit later hook events carrying another rollout /
+    worker id under the same ``STRAY_CREATED_TOKEN``.  The first SessionStart
+    is the card identity; allowing a later event to overwrite it disconnects
+    the terminal, transcript and resources from the placeholder.
+
+    No-op when the token is gone or already owns a sid.  Repeating the same sid
+    stays idempotent.
+    """
     with _locked(path):
         d = load(path)
         ent = d.get(token)
-        if ent is not None:
+        if ent is not None and not ent.get("sid"):
             ent["sid"] = sid
             _atomic_dump(path, d)
     return d

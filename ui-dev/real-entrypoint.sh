@@ -30,7 +30,16 @@ try:
     cfg = json.loads(cfg_path.read_text())
 except Exception:
     cfg = {}
-cfg.update({"lang": "zh-CN", "version": 1, "default_agent": "codex", "codex_ingest": True})
+cfg.update({
+    "lang": "zh-CN",
+    "version": 1,
+    "default_agent": "codex",
+    "codex_ingest": True,
+    # Docker-only guided flow. The production 9876 config never receives this
+    # bit, so its toolbar and behavior stay unchanged.
+    "experience_mode": True,
+    "experience_workspace": "/workspace/sandbox",
+})
 cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
 
 # Makes the disposable repository a one-click suggestion in 新建任务 without

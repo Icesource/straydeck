@@ -30,6 +30,11 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       raw_title: 'guide.md', title: 'Agent 双路线设计', summary: '说明 Claude 与 Codex 的接棒边界。',
       subtitle: 'docs/guide.md', locator: 'docs/guide.md', status: '会话相关', mtime: 1,
       category: 'design', importance: 'primary', enrichment_state: 'ready',
+    }, {
+      id: 'rid-html', card_id: 'card-1', type: 'file', kind: 'html',
+      raw_title: 'resource-workbench.html', title: '资源工作面交互原型', summary: '可交互体验。',
+      subtitle: 'prototypes/resource-workbench.html', locator: 'prototypes/resource-workbench.html', status: '会话相关', mtime: 1,
+      category: 'prototype', importance: 'primary', enrichment_state: 'ready',
     }, { id: 'rid-diff', card_id: 'card-1', type: 'diff', kind: 'diff',
       title: 'claude-stray 工作区变更', subtitle: '. · 12 files', status: '未提交', mtime: 1,
     }];
@@ -49,7 +54,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   });
   await page.goto(COCKPIT);
   await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
-  await page.evaluate(async () => { document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal();addTerm('sid-1','about:blank',true);_revealTerm(modal);setActiveTerm('sid-1'); });
+  await page.evaluate(async () => { document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal(),frame=addTerm('sid-1','about:blank',true);frame.dataset.ready='1';_revealTerm(modal);setActiveTerm('sid-1'); });
 
   const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
   await expect(page.locator('.termside .ws-kicker')).toHaveText('当前卡片家族');
@@ -72,7 +77,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(resource).toContainText('设计');
   await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
-  await page.waitForTimeout(500); // let the one-shot V3 entrance animation settle
+  await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres'),i=box('.termidentity');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railIdentityGap:Math.round(r.top-i.top),railBottomOver:Math.round(r.bottom-c.bottom)}; });
   expect(geometry.left).toBe(248); expect(geometry.right).toBe(280);
   expect(geometry.center).toBeGreaterThanOrEqual(1370);
@@ -105,6 +110,11 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');
   await expect(page.locator('.readerdoc strong')).toHaveText('Codex');
+  // AI may replace the display title with Chinese. Preview addressing must
+  // still use the immutable locator/raw filename, never that friendly title.
+  await page.locator('.termres .reader-res', { hasText: '资源工作面交互原型' }).click();
+  await expect(page.locator('.readerbody iframe[data-rid="rid-html"]')).toHaveAttribute('src', /\/preview\/rid-html\/resource-workbench\.html$/);
+  await page.evaluate(() => closeReaderResource(null, 'rid-html'));
   // Polling must preserve the local open-tab state instead of treating every
   // other snapshot as a first load and restoring stale server state.
   const stableRail = await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres'),node=res.querySelector('.reader-res');window.__FIRST_READER_ROW=node;await loadReaderResources(row,res,[],true);await loadReaderResources(row,res,[],true);return res.querySelector('.reader-res')===node; });

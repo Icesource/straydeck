@@ -251,3 +251,7 @@ Codex 必须遵守同一 JSON 契约。
 - 实际 Markdown 首帧从 H1 显示“卡片资源 AI 友好化验收”；
 - 实际 Codex 后台返回“卡片资源 AI 化验收说明”、一句摘要、`guide / primary`；
 - 浏览器自动验证关键资料分组、语义标题/摘要/类别，以及中央 Markdown 阅读器均正常。
+- 真实新建链路完成 `new-*` → Codex `SessionStart` sid → terminal/tab 原子 rekey，关闭后可从看板恢复；
+- 真实 Codex 创建 Markdown 与 HTML 后，AI 中文标题只作为展示字段，reader 始终用不可变
+  `locator/raw_title` 定位文件，避免把中文标题误当路径导致 404；
+- 使用局域网 token URL 完成可见浏览器 E2E：Markdown 标题渲染、HTML 交互原型内嵌、无页面错误。

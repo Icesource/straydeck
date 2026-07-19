@@ -347,6 +347,9 @@
   .langseg span:not(.on):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent)}
   .newbtn{font-family:var(--sans);font-size:12.5px;font-weight:600;line-height:1;padding:7px 13px;border:1px solid color-mix(in srgb,var(--run) 55%,transparent);border-radius:7px;background:var(--run-bg);color:var(--run);cursor:pointer;white-space:nowrap}
   .newbtn:hover{border-color:var(--run);background:color-mix(in srgb,var(--run) 14%,transparent)}
+  .experiencebtn{font-family:var(--sans);font-size:12px;font-weight:600;line-height:1;padding:7px 12px;border:1px solid color-mix(in srgb,var(--needs) 58%,transparent);border-radius:7px;background:color-mix(in srgb,var(--needs) 10%,transparent);color:var(--needs);cursor:pointer;white-space:nowrap}
+  .experiencebtn:hover{border-color:var(--needs);background:color-mix(in srgb,var(--needs) 16%,transparent)}
+  .experiencebtn:disabled{opacity:.5;cursor:wait}
   /* new-session dialog */
   .nsdlg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
   .nsbox{width:min(520px,92vw);background:var(--bg-elev);border:1px solid var(--hair);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.5);padding:22px 22px 18px}
@@ -960,6 +963,7 @@
     <div class="brand"><span class="mark"></span><span class="name">claude-stray</span><span class="sub">· 注意力驾驶舱</span></div>
     <div class="hud" id="hud"></div>
     <div class="right">
+      <button class="experiencebtn" id="experienceBtn" hidden>▶ 体验资源智能层</button>
       <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Agent 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <div class="toolswrap">
@@ -1363,6 +1367,8 @@
     LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
     SYNC=(d&&d.sync)||{}; WORKER_OK=!(d&&d.worker&&d.worker.ok===false);
     CFG=(d&&d.config)||{};
+    const experienceBtn=document.getElementById('experienceBtn');
+    if(experienceBtn)experienceBtn.hidden=!CFG.experience_mode;
     LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
     document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
     LOADED=true; buildRows(); refreshUI(); applySyncBar(); setConn(true);
@@ -2625,15 +2631,33 @@
 
   function bindTermFrame(f,url,reused){
     delete f.dataset.pending;
+    delete f.dataset.ready;
     f.setAttribute('allow','clipboard-read; clipboard-write');
-    f.addEventListener('load',()=>{WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));setTimeout(()=>hideTermLoading(f.dataset.sid),reused?200:1800);
+    f.addEventListener('load',()=>{WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'frame_connected',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',()=>{_imeComposing=true;},true);
         d.addEventListener('compositionend',()=>{_imeComposing=false;},true);
       } }catch(_){}
       _applyThemeToFrame(f,_themeByKey(curTermTheme()));
+      // iframe load only means ttyd's HTML arrived; xterm/tmux/Codex can still
+      // be several seconds away.  Hiding the veil here exposed a blank but
+      // supposedly "connected" terminal and let the user's first keystrokes be
+      // overwritten by Codex's late initial paint.  Wait for real terminal text
+      // and nudge resize so tmux repaints a TUI that started just before the WS
+      // client attached.
+      let checks=0;const ready=()=>{
+        if(!f.isConnected)return;
+        let text='';try{const d=f.contentDocument,rows=d&&d.querySelector('.xterm-rows');text=((rows&&rows.textContent)||(d&&d.body&&d.body.innerText)||'').trim();}catch(_){}
+        if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);return;}
+        if(checks===0||checks===3||checks===10){try{const w=f.contentWindow;if(w)w.dispatchEvent(new w.Event('resize'));}catch(_){}}
+        if(checks++<100){setTimeout(ready,200);return;}
+        // Never trap the user behind an infinite veil. The phase text made the
+        // slow boundary visible for 20s; after that expose the ttyd and keep its
+        // identity as "connecting" so the failure remains diagnosable.
+        hideTermLoading(f.dataset.sid);toast('终端已连接，但 Agent 首帧仍未出现；可稍等或刷新卡片。',5000);
+      };setTimeout(ready,reused?40:120);
     },{once:true});
-    f.src=url; setTimeout(()=>hideTermLoading(f.dataset.sid),8000);
+    f.src=url;
   }
   function addPendingTerm(sid){
     const stack=getTermModal().querySelector('.termstack');let f=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
@@ -2913,7 +2937,7 @@
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
     if(r.type==='url'&&window.__TAURI__?.core){showNativeResource(r);}
-    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(r.title);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname,previewName=String(r.locator||r.raw_title||r.title||'').split('/').pop();src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(previewName);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
     else{hideNativeResource();const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(!readerViewCurrent(card,rid,token))return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>{if(readerViewCurrent(card,rid,token))body.innerHTML='<div class="readerempty">读取失败</div>';});}
     renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
@@ -3115,7 +3139,7 @@
     const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
     const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');
     const agent=((row&&row.agent)||'agent').toLowerCase();
-    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending);
+    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
     bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span>`;
     requestAnimationFrame(alignSurfaceResourceRail);
   }
@@ -3541,7 +3565,7 @@
           loadSub=opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒');
     if(nativeBoard)toast(loadMsg,5000);else showTermLoading(loadMsg,loadSub);
     try{
-      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent()})});
+      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent(),prompt:opts.prompt||''})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
@@ -3555,7 +3579,23 @@
       toast((j.error==='not a directory'?(LANG==='en'?'No such directory: ':'目录不存在:'):'')+(j.hint||j.error||t('to_newsess_fail','新建会话失败')));
     }catch(_){ hideTermLoading(); toast(t('to_newsess_fail','新建会话失败')); }
   }
+  async function startExperience(){
+    const b=document.getElementById('experienceBtn');if(b&&b.disabled)return;
+    if(b){b.disabled=true;b.textContent='正在启动真实 Codex…';}
+    const cwd=CFG.experience_workspace||'/workspace/sandbox';
+    const prompt=[
+      '这是 stray Docker 隔离环境中的真实体验任务。请直接在当前仓库完成，不要只给建议，也不要提交 git commit。',
+      '1. 创建 docs/resource-intelligence-experience.md，中文标题为「卡片资源智能层体验说明」，用简短段落说明：资料由会话机械采集，再由 AI 异步生成中文标题、摘要、分类和主次。',
+      '2. 创建 prototypes/resource-intelligence-experience.html，做一个可直接浏览的中文交互原型：包含“机械采集 → AI 理解 → 友好呈现”三步，并有一个可点击切换状态的小按钮。只用原生 HTML/CSS/JS。',
+      '3. 运行 git status --short 验证两个文件都处于工作区变更中。',
+      '最后明确回复 STRAY_EXPERIENCE_READY，并列出两个文件的绝对路径。'
+    ].join('\n');
+    toast('真实体验已启动：Codex 将生成 Markdown + HTML；完成后右侧会自动出现中文化资料。',6500);
+    try{await startNewSession(cwd,{agent:'codex',name:'资源智能层 · 真实体验',prompt});}
+    finally{setTimeout(()=>{if(b){b.disabled=false;b.textContent='↻ 再体验一次';}},1800);}
+  }
   (function(){ const nb=document.getElementById('newTaskBtn'); if(nb)nb.addEventListener('click',newSession); })();
+  (function(){ const b=document.getElementById('experienceBtn'); if(b)b.addEventListener('click',startExperience); })();
   (function(){ const b=document.getElementById('collapseAllBtn'); if(b)b.addEventListener('click',()=>{ OPEN.clear(); document.querySelectorAll('.row.open').forEach(r=>r.classList.remove('open')); toast(t('to_collapsed','已收起全部卡片')); }); })();
   // ── 键盘交互层 (交互优化) ──────────────────────────────────────────────
   // Esc 关掉最上层的弹层;不打字 / 不在内嵌终端里时,单键直驱高频操作。

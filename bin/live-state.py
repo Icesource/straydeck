@@ -139,11 +139,15 @@ def main(argv=None) -> int:
     if not session_id:
         return 0
 
+    event = payload.get("hook_event_name") or payload.get("source") or ""
+
     # DD-045/046: a '新建 codex 卡' is a placeholder with no sid (codex can't
-    # pre-mint one). The FIRST hook that carries the real sid binds it to that
-    # placeholder — SessionStart preferred, but any event works as a fallback.
+    # pre-mint one). Only the interactive rollout's SessionStart is allowed to
+    # establish identity. STRAY_CREATED_TOKEN is inherited by Codex children;
+    # binding on UserPromptSubmit/Stop let a later worker/turn overwrite the
+    # real sid and produced a terminal with no matching conversation/resources.
     # Best-effort; never break the hook chain.
-    if agent_name == "codex":
+    if agent_name == "codex" and event == "SessionStart":
         try:
             _bind_codex_sid(session_id, payload.get("cwd") or "")
         except Exception:
@@ -174,7 +178,6 @@ def main(argv=None) -> int:
     # (UserPromptSubmit → running) or the AI does (Stop). Otherwise merely
     # clicking a card to look at it silently demotes it to 闲置.
     # (用户 2026-06-18: 「等你」的卡点开一下就掉进「闲置」.)
-    event = payload.get("hook_event_name") or payload.get("source") or ""
     if event == "SessionStart" and prev.get("status") in ("needs_you", "done_unread"):
         return 0
 

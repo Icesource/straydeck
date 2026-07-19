@@ -49,6 +49,21 @@ bash ui-dev/import-history-snapshot.sh
 docker compose -f ui-dev/compose.state-kernel.yml down -v
 ```
 
+#### 一键体验真实新流程
+
+Docker 页面顶部会额外显示 `▶ 体验资源智能层`，这个入口只由容器配置开启，不会出现在生产
+9876。点击后会在 `/workspace/sandbox` 启动一个真实 Codex 会话，让它创建 Markdown 说明和
+HTML 交互原型；不使用 mock，也不提交 Git。体验时依次观察：
+
+1. tab 先出现，再在 tab 内显示 holder、ttyd、终端首帧和 Session 绑定进度；
+2. Codex 完成后，看板出现“卡片资源智能层体验”；
+3. 右侧资源栏先机械采集文件，再异步变成中文语义标题与摘要；
+4. 点击“资源智能层说明”和“资源智能层交互原型”，在中央工作面分别内嵌阅读 Markdown 和 HTML；
+5. 关闭 tab，再从看板点击该卡，确认同一会话可以恢复。
+
+导入的宿主历史只是隔离快照，容器里不存在对应的宿主工作目录时只用于查看；一键体验生成的
+卡片、JSONL、terminal 和文件全部位于容器私有卷，才是可反复操作的完整链路。
+
 ### B. 整个软件层(真桌面壳 + 假数据)
 
 ```sh

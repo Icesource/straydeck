@@ -310,6 +310,18 @@ stateDiagram-v2
 晚到 sid 仍可绑定，但只有当前 generation/launch token 能把它设为 current。旧 attempt 的晚到
 Session 进入审计记录，不得抢占新 attempt。
 
+### 5.4 创建 token 与真实 Session 的交接约束
+
+Codex 会把 `STRAY_CREATED_TOKEN` 继承给它启动的 hook、worker 和其他子进程。因此 token 到
+真实 sid 的捕获必须遵守 **first-write-wins**：只有第一个有效 `SessionStart` 可以完成绑定；后续
+`UserPromptSubmit`、`Stop`、资源 worker 或其他继承环境变量的进程不得覆盖它。否则卡、terminal、
+JSONL 和资源会分别指向不同 sid，表面表现为“新卡灰掉”“没有关联对话”或重开永久 loading。
+
+创建 API 返回临时身份后，服务端必须在同一个临界区先持久化 `TabOpened(new-*)`，再启动 holder。
+真实 `SessionStart` 到达时，terminal registry 与 durable tab state 一起从临时身份原子 rekey 到 sid。
+轮询同步不得删除仍处于该交接窗口的 tab；UI 是否 connected 以 ttyd/xterm 首帧为准，不能以 iframe
+的 HTML `load` 事件代替。
+
 ---
 
 ## 6. 完整用户流程
