@@ -40,6 +40,41 @@ def _under(path: Path, root: Path) -> bool:
         return False
 
 
+def _git_path(path: Path, flag: str) -> Path | None:
+    """Resolve a Git path for the repository containing *path*.
+
+    ``path`` may name a file.  Keeping this helper outside ``Registry`` makes
+    the resource boundary independently testable and, importantly, compares
+    linked worktrees by their shared common-dir rather than by pathname.
+    """
+    cwd = path if path.is_dir() else path.parent
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(cwd), "rev-parse", flag],
+            capture_output=True, text=True, timeout=5,
+        )
+    except Exception:
+        return None
+    raw = r.stdout.strip() if r.returncode == 0 else ""
+    if not raw:
+        return None
+    resolved = Path(raw)
+    if not resolved.is_absolute():
+        resolved = cwd / resolved
+    try:
+        return resolved.resolve()
+    except OSError:
+        return None
+
+
+def _git_root(path: Path) -> Path | None:
+    return _git_path(path, "--show-toplevel")
+
+
+def _git_common_dir(path: Path) -> Path | None:
+    return _git_path(path, "--git-common-dir")
+
+
 def _kind(path: Path) -> str:
     ext = path.suffix.lower()
     if ext in HTML_EXT:
@@ -184,14 +219,35 @@ class Registry:
             return cached[2]
         items: list[dict] = []
         seen: set[str] = set()
+        repos = self._repos(base)
+        allowed_git_common_dirs = {
+            common for repo in repos if (common := _git_common_dir(repo)) is not None
+        }
 
         def add_file(path: Path, source: str, status: str = ""):
             try:
                 p = path.expanduser().resolve()
             except OSError:
                 return False
-            if not _under(p, base) or not p.is_file():
+            if not p.is_file():
                 return False
+            resource_root = base
+            if _under(p, base):
+                subtitle = str(p.relative_to(base))
+            else:
+                # A session may intentionally work in a sibling linked
+                # worktree.  It is still the same repository and therefore a
+                # resource of this card.  Do not scan sibling worktrees: only
+                # accept files explicitly recorded by this session, and keep
+                # unrelated outside repositories outside the registry.
+                common = _git_common_dir(p)
+                worktree_root = _git_root(p)
+                if (source != "session" or common is None or
+                        common not in allowed_git_common_dirs or worktree_root is None or
+                        not _under(p, worktree_root)):
+                    return False
+                resource_root = worktree_root
+                subtitle = f"{worktree_root.name} · {p.relative_to(worktree_root)}"
             identity = "file:" + str(p)
             if identity in seen:
                 return False
@@ -199,9 +255,9 @@ class Registry:
             st = p.stat()
             items.append(self._put(card_id, identity, {
                 "type": "file", "kind": _kind(p), "title": p.name,
-                "subtitle": str(p.relative_to(base)), "path": str(p),
+                "subtitle": subtitle, "path": str(p),
                 "source": source, "status": status, "mtime": st.st_mtime,
-                "root": str(base),
+                "root": str(resource_root),
                 "size": st.st_size,
             }))
             return True
@@ -231,7 +287,6 @@ class Registry:
                 if add_file(p if p.is_absolute() else cwd / p, "session", "会话相关"):
                     curated_count += 1
 
-        repos = self._repos(base)
         for repo in repos:
             changed = dirty_files(repo)
             if not changed:

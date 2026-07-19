@@ -82,6 +82,43 @@ def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):
     assert files[0]["title"] == "file-0.md"
 
 
+def test_explicit_committed_document_in_linked_worktree_is_a_card_resource(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    git(root, "init"); git(root, "config", "user.email", "x@y"); git(root, "config", "user.name", "x")
+    (root / "README.md").write_text("base\n"); git(root, "add", "."); git(root, "commit", "-m", "init")
+    linked = tmp_path / "workspace-design"
+    git(root, "worktree", "add", "-b", "feature/design", str(linked))
+    doc = linked / "docs" / "design" / "DD-048.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("# Card lifecycle\n")
+    git(linked, "add", "."); git(linked, "commit", "-m", "docs")
+
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::linked", "artifacts": []}, str(root), [{
+        "cwd": str(linked), "opened_files": [str(doc)],
+    }])
+
+    files = [r for r in got["resources"] if r["type"] == "file"]
+    assert [r["title"] for r in files] == ["DD-048.md"]
+    assert files[0]["subtitle"] == "workspace-design · docs/design/DD-048.md"
+    content = reg.content(files[0]["id"], "card::linked")
+    assert content and content["text"] == "# Card lifecycle\n"
+
+
+def test_explicit_document_in_unrelated_repository_stays_outside_card_boundary(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    git(root, "init")
+    other = tmp_path / "unrelated"; other.mkdir()
+    git(other, "init")
+    doc = other / "foreign.md"; doc.write_text("not this card\n")
+
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::boundary", "artifacts": []}, str(root), [{
+        "cwd": str(other), "opened_files": [str(doc)],
+    }])
+    assert not [r for r in got["resources"] if r["type"] == "file"]
+
+
 def test_registry_rejects_unissued_path_and_persists_state(tmp_path):
     reg = _reader.Registry(tmp_path / "cache")
     assert reg.content("../../etc/passwd", "card::1") is None
