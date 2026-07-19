@@ -191,6 +191,67 @@ def dirty_files(repo: Path) -> list[dict]:
     return out
 
 
+def repo_change_stats(repo: Path, changed: list[dict] | None = None) -> dict:
+    """Per-file and aggregate stats for the current index/worktree vs HEAD."""
+    changed = changed if changed is not None else dirty_files(repo)
+    numstat: dict[str, tuple[int, int]] = {}
+    for line in _git(repo, "diff", "HEAD", "--numstat", "--").splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        add = int(parts[0]) if parts[0].isdigit() else 0
+        delete = int(parts[1]) if parts[1].isdigit() else 0
+        numstat[parts[2]] = (add, delete)
+    files = []
+    for entry in changed:
+        rel = entry["relative"]
+        add, delete = numstat.get(rel, (0, 0))
+        if entry["status"] == "??":
+            try:
+                if entry["path"].stat().st_size <= MAX_TEXT and _kind(entry["path"]) in {"text", "markdown", "html"}:
+                    add = len(entry["path"].read_text(errors="replace").splitlines())
+            except OSError:
+                pass
+        files.append({"status": entry["status"].strip() or "M", "path": rel,
+                      "additions": add, "deletions": delete})
+    return {"file_count": len(files), "additions": sum(x["additions"] for x in files),
+            "deletions": sum(x["deletions"] for x in files), "files": files}
+
+
+def branch_commits(repo: Path, limit: int = 50) -> dict | None:
+    """Commits made on a non-main card branch relative to its likely base."""
+    branch = _git(repo, "branch", "--show-current").strip()
+    if not branch or branch in {"main", "master"}:
+        return None
+    upstream = _git(repo, "rev-parse", "--abbrev-ref", "@{upstream}").strip()
+    candidates = [upstream, "main", "master", "origin/main", "origin/master"]
+    base = ""
+    for candidate in candidates:
+        if not candidate or candidate == branch:
+            continue
+        if _git(repo, "rev-parse", "--verify", candidate).strip():
+            base = candidate
+            break
+    if not base:
+        return None
+    count_raw = _git(repo, "rev-list", "--count", f"{base}..HEAD").strip()
+    try:
+        count = int(count_raw)
+    except ValueError:
+        return None
+    if count <= 0:
+        return None
+    records = []
+    fmt = "%H%x1f%h%x1f%an%x1f%aI%x1f%s"
+    for line in _git(repo, "log", f"--max-count={limit}", f"--format={fmt}", f"{base}..HEAD").splitlines():
+        parts = line.split("\x1f", 4)
+        if len(parts) == 5:
+            records.append(dict(zip(("hash", "short", "author", "date", "subject"), parts)))
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    return {"branch": branch, "base": base, "count": count, "head": head,
+            "commits": records}
+
+
 def _artifact_subtitle(artifact: dict) -> str:
     """Return the useful locator below a remote resource title.
 
@@ -332,25 +393,40 @@ class Registry:
 
         for repo in repos:
             changed = dirty_files(repo)
-            if not changed:
-                continue
             relrepo = "." if repo == base else str(repo.relative_to(base))
-            diff_id = "diff:" + str(repo)
-            diff_fingerprint = hashlib.sha1(json.dumps([
-                (e["status"], e["relative"],
-                 e["path"].stat().st_mtime_ns if e["path"].exists() else 0)
-                for e in changed
-            ], ensure_ascii=False).encode()).hexdigest()[:16]
-            items.append(self._put(card_id, diff_id, {
-                "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
-                "raw_title": f"{repo.name} 工作区变更",
-                "subtitle": f"{relrepo} · {len(changed)} files",
-                "locator": f"{relrepo} · {len(changed)} files", "repo": str(repo),
-                "source": "git", "status": "未提交",
-                # Include status/path plus nanosecond mtimes so deletions,
-                # renames and repeated edits all invalidate the open diff.
-                "mtime": diff_fingerprint, "fingerprint": diff_fingerprint,
-            }))
+            if changed:
+                stats = repo_change_stats(repo, changed)
+                diff_id = "diff:" + str(repo)
+                diff_fingerprint = hashlib.sha1(json.dumps([
+                    (e["status"], e["relative"],
+                     e["path"].stat().st_mtime_ns if e["path"].exists() else 0)
+                    for e in changed
+                ], ensure_ascii=False).encode()).hexdigest()[:16]
+                locator = (f"{relrepo} · {stats['file_count']} files · "
+                           f"+{stats['additions']} −{stats['deletions']}")
+                items.append(self._put(card_id, diff_id, {
+                    "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
+                    "raw_title": f"{repo.name} 工作区变更",
+                    "subtitle": locator, "locator": locator, "repo": str(repo),
+                    "source": "git", "status": "未提交", **stats,
+                    # Include status/path plus nanosecond mtimes so deletions,
+                    # renames and repeated edits all invalidate the open diff.
+                    "mtime": diff_fingerprint, "fingerprint": diff_fingerprint,
+                }))
+            history = branch_commits(repo)
+            if history:
+                identity = "commits:" + str(repo)
+                locator = (f"{history['branch']} · {history['count']} commits ahead "
+                           f"{history['base']}")
+                fingerprint = hashlib.sha1(
+                    f"{history['base']}:{history['head']}:{history['count']}".encode()).hexdigest()[:16]
+                items.append(self._put(card_id, identity, {
+                    "type": "commits", "kind": "commits", "title": f"{repo.name} 分支提交",
+                    "raw_title": f"{repo.name} 分支提交", "subtitle": locator,
+                    "locator": locator, "repo": str(repo), "source": "git",
+                    "status": f"{history['count']} 个", **history,
+                    "mtime": fingerprint, "fingerprint": fingerprint,
+                }))
         for art in card.get("artifacts") or []:
             url = art.get("url") or ""
             if not url.startswith(("http://", "https://")):
@@ -411,7 +487,18 @@ class Registry:
                 except OSError:
                     pass
             text = "\n".join(chunks)
-            return {"id": rid, "kind": "diff", "text": text[:MAX_DIFF],
+            stats = repo_change_stats(repo)
+            return {"id": rid, "kind": "diff", "text": text[:MAX_DIFF], **stats,
+                    "truncated": len(text) > MAX_DIFF, "mtime": item.get("mtime", 0)}
+        if item["type"] == "commits":
+            repo = Path(item["repo"])
+            history = branch_commits(repo) or item
+            text = _git(repo, "log", "--date=iso-local", "--stat",
+                        "--pretty=format:commit %H%nAuthor: %an%nDate:   %ad%n%n    %s%n",
+                        f"{history['base']}..HEAD", timeout=10)
+            return {"id": rid, "kind": "commits", "text": text[:MAX_DIFF],
+                    "commits": history.get("commits") or [], "branch": history.get("branch"),
+                    "base": history.get("base"), "count": history.get("count", 0),
                     "truncated": len(text) > MAX_DIFF, "mtime": item.get("mtime", 0)}
         if item["type"] != "file":
             return item

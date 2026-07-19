@@ -52,6 +52,32 @@ def test_edited_source_files_stay_in_diff_not_local_materials(tmp_path):
     assert any(r["type"] == "diff" for r in got["resources"])
 
 
+def test_diff_has_file_stats_and_feature_branch_has_commit_timeline(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    git(root, "init", "-b", "main"); git(root, "config", "user.email", "x@y"); git(root, "config", "user.name", "x")
+    (root / "base.txt").write_text("base\n"); git(root, "add", "."); git(root, "commit", "-m", "base")
+    git(root, "switch", "-c", "feature/card")
+    (root / "one.txt").write_text("one\ntwo\n"); git(root, "add", "."); git(root, "commit", "-m", "first card commit")
+    (root / "two.txt").write_text("three\n"); git(root, "add", "."); git(root, "commit", "-m", "second card commit")
+    (root / "one.txt").write_text("one\ntwo\nchanged\n")
+    (root / "new.md").write_text("# New\n\nline\n")
+
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::git", "artifacts": []}, str(root))
+    diff = next(r for r in got["resources"] if r["type"] == "diff")
+    commits = next(r for r in got["resources"] if r["type"] == "commits")
+    assert diff["file_count"] == 2
+    assert diff["additions"] == 4 and diff["deletions"] == 0
+    assert "+4 −0" in diff["subtitle"]
+    diff_content = reg.content(diff["id"], "card::git")
+    assert {f["path"] for f in diff_content["files"]} == {"one.txt", "new.md"}
+    assert commits["status"] == "2 个"
+    assert "2 commits ahead main" in commits["subtitle"]
+    history = reg.content(commits["id"], "card::git")
+    assert history["count"] == 2
+    assert "second card commit" in history["text"]
+
+
 def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
     reg = _reader.Registry(tmp_path / "cache")

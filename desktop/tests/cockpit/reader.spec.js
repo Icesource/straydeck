@@ -36,7 +36,10 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       subtitle: 'prototypes/resource-workbench.html', locator: 'prototypes/resource-workbench.html', status: '会话相关', mtime: 1,
       category: 'prototype', importance: 'primary', enrichment_state: 'ready',
     }, { id: 'rid-diff', card_id: 'card-1', type: 'diff', kind: 'diff',
-      title: 'claude-stray 工作区变更', subtitle: '. · 12 files', status: '未提交', mtime: 1,
+      title: 'claude-stray 工作区变更', subtitle: '. · 12 files · +184 −31', status: '未提交', mtime: 1,
+      file_count: 12, additions: 184, deletions: 31,
+    }, { id: 'rid-commits', card_id: 'card-1', type: 'commits', kind: 'commits',
+      title: 'claude-stray 分支提交', subtitle: 'feature/workbench · 3 commits ahead main', status: '3 个', mtime: 1,
     }];
     for(let i=1;i<=8;i++)resources.push({
       id:`rid-ref-${i}`,card_id:'card-1',type:'file',kind:'markdown',raw_title:`reference-${i}.md`,
@@ -50,7 +53,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       if (u.includes('/api/live')) return ok({ live: {} });
       if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources, state: {} });
       if (u.includes('/api/reader/content')) return u.includes('rid-diff')
-        ? ok({ id: 'rid-diff', kind: 'diff', text: 'diff --git a/a b/a\n+aligned', mtime: 1 })
+        ? ok({ id: 'rid-diff', kind: 'diff', text: 'diff --git a/a b/a\n+aligned', files: [{status:'M',path:'a',additions:1,deletions:0}], file_count:1, additions:1, deletions:0, mtime: 1 })
+        : u.includes('rid-commits') ? ok({ id:'rid-commits',kind:'commits',text:'commit abc\n    stabilize reader',count:1,mtime:1 })
         : ok({ id: 'rid-md', kind: 'markdown', text: '# 双路线\n\n**Codex** 接棒。', mtime: 1 });
       if (u.includes('/api/reader/state') && opts.method === 'POST') { window.__READER_SAVES.push(JSON.parse(opts.body)); return ok({}); }
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
@@ -79,9 +83,11 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres')).toContainText('待你处理');
   await expect(page.locator('.termres')).toContainText('已完成');
   await expect(page.locator('.termres')).toContainText('关键资料');
-  await expect(page.locator('.reader-more')).toContainText('更多资料 · 9');
+  await expect(page.locator('.reader-more')).toContainText('更多资料 · 6');
   await expect(page.locator('.reader-more')).not.toHaveAttribute('open', '');
-  await expect(page.locator('.reader-more .reader-res')).toHaveCount(9);
+  await expect(page.locator('.reader-more .reader-res')).toHaveCount(6);
+  await expect(page.locator('.reader-rail-scroll > .reader-res')).toHaveCount(8);
+  await expect(page.locator('.termres .reader-res', { hasText: 'claude-stray 分支提交' })).toContainText('3 个');
   await page.locator('.reader-more summary').click();
   await expect(page.locator('.reader-more')).toHaveAttribute('open', '');
   await expect(resource).toContainText('说明 Claude 与 Codex 的接棒边界。');
