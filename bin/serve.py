@@ -328,6 +328,20 @@ _TMUX_SOCKET = os.environ.get("STRAY_TMUX_SOCKET") or "stray"
 # STRAY_NO_BG=1: skip first-sync / update checks / derived scheduler (tests).
 _NO_BG = os.environ.get("STRAY_NO_BG") == "1"
 
+try:
+    import _resource_enrichment
+    _RESOURCE_ENRICHER = _resource_enrichment.ResourceEnricher(
+        CACHE_DIR,
+        enabled=(not _NO_BG and os.environ.get("STRAY_RESOURCE_AI", "1") != "0"),
+        # Resource copy is global derived data, not a turn in the card's old
+        # session.  Follow the configured background Agent so migrated Claude
+        # cards can still be enriched after the user switches to Codex.
+        worker_factory=lambda _card: _background_worker(),
+    )
+except Exception as _resource_enrichment_error:
+    print(f"[serve] resource enrichment unavailable: {_resource_enrichment_error}", file=sys.stderr)
+    _RESOURCE_ENRICHER = None
+
 LIVE_DIR = CACHE_DIR / "live"  # DD-015 Stage 1: per-session live status
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
@@ -3472,6 +3486,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, {"card_id": card_id, "root": root,
                                      "resources": [], "state": _READER.load_state(card_id)})
         data = _READER.collect(card, root, metas)
+        if _RESOURCE_ENRICHER is not None:
+            data["resources"] = _RESOURCE_ENRICHER.overlay_and_schedule(
+                card, data.get("resources") or [], _READER)
         data["state"] = _READER.load_state(card_id)
         return self._reply(200, data)
     def _handle_reader_content(self):

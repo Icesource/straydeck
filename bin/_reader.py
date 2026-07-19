@@ -7,9 +7,11 @@ becoming an arbitrary-file endpoint.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import threading
 import time
@@ -28,7 +30,8 @@ PDF_EXT = {".pdf"}
 VIEWABLE_EXT = TEXT_EXT | HTML_EXT | IMAGE_EXT | PDF_EXT
 MAX_TEXT = 2 * 1024 * 1024
 MAX_DIFF = 3 * 1024 * 1024
-MAX_CURATED_FILES = 8
+MAX_CURATED_FILES = 40
+TITLE_READ_BYTES = 64 * 1024
 _PRUNE = {"node_modules", "target", "build", "dist", ".idea", ".gradle", ".cache"}
 
 
@@ -106,6 +109,43 @@ def _is_material_path(path: Path) -> bool:
     if ext in {".txt", ".log", ".csv", ".tsv"}:
         return bool(parts & material_dirs) or path.name.lower().startswith(("readme", "notes"))
     return False
+
+
+def _document_title(path: Path, kind: str) -> str:
+    """Best-effort semantic title available before the AI worker returns."""
+    if kind not in {"markdown", "html"}:
+        return path.name
+    try:
+        text = path.read_bytes()[:TITLE_READ_BYTES].decode("utf-8", errors="replace")
+    except OSError:
+        return path.name
+    if kind == "markdown":
+        for line in text.splitlines():
+            match = re.match(r"^\s*#\s+(.+?)\s*#*\s*$", line)
+            if match:
+                title = re.sub(r"\s+", " ", match.group(1)).strip()
+                return title[:120] or path.name
+        return path.name
+    for pattern in (r"<title\b[^>]*>(.*?)</title\s*>", r"<h1\b[^>]*>(.*?)</h1\s*>"):
+        match = re.search(pattern, text, re.I | re.S)
+        if match:
+            title = re.sub(r"<[^>]+>", " ", match.group(1))
+            title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+            if title:
+                return title[:120]
+    return path.name
+
+
+def _file_fingerprint(path: Path, stat: os.stat_result | None = None) -> str:
+    """Cheap content-aware fingerprint for frequent resource polling."""
+    st = stat or path.stat()
+    digest = hashlib.sha256(f"{st.st_size}:{st.st_mtime_ns}:".encode())
+    try:
+        with path.open("rb") as stream:
+            digest.update(stream.read(TITLE_READ_BYTES))
+    except OSError:
+        pass
+    return digest.hexdigest()[:24]
 
 
 def discover_git_repos(root: str) -> list[Path]:
@@ -206,7 +246,8 @@ class Registry:
         stored = {**spec, "id": rid, "card_id": card_id, "identity": identity}
         with self._lock:
             self._items[rid] = stored
-        return {k: v for k, v in stored.items() if k not in {"path", "repo", "root"}}
+        return {k: v for k, v in stored.items()
+                if k not in {"path", "repo", "root", "identity"}}
 
     def collect(self, card: dict, root: str, session_meta: list[dict] | None = None) -> dict:
         card_id = card.get("id") or ""
@@ -253,12 +294,14 @@ class Registry:
                 return False
             seen.add(identity)
             st = p.stat()
+            raw_title = p.name
             items.append(self._put(card_id, identity, {
-                "type": "file", "kind": _kind(p), "title": p.name,
-                "subtitle": subtitle, "path": str(p),
+                "type": "file", "kind": _kind(p),
+                "raw_title": raw_title, "title": _document_title(p, _kind(p)),
+                "subtitle": subtitle, "locator": subtitle, "path": str(p),
                 "source": source, "status": status, "mtime": st.st_mtime,
                 "root": str(resource_root),
-                "size": st.st_size,
+                "size": st.st_size, "fingerprint": _file_fingerprint(p, st),
             }))
             return True
 
@@ -293,17 +336,20 @@ class Registry:
                 continue
             relrepo = "." if repo == base else str(repo.relative_to(base))
             diff_id = "diff:" + str(repo)
+            diff_fingerprint = hashlib.sha1(json.dumps([
+                (e["status"], e["relative"],
+                 e["path"].stat().st_mtime_ns if e["path"].exists() else 0)
+                for e in changed
+            ], ensure_ascii=False).encode()).hexdigest()[:16]
             items.append(self._put(card_id, diff_id, {
                 "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
-                "subtitle": f"{relrepo} · {len(changed)} files", "repo": str(repo),
+                "raw_title": f"{repo.name} 工作区变更",
+                "subtitle": f"{relrepo} · {len(changed)} files",
+                "locator": f"{relrepo} · {len(changed)} files", "repo": str(repo),
                 "source": "git", "status": "未提交",
                 # Include status/path plus nanosecond mtimes so deletions,
                 # renames and repeated edits all invalidate the open diff.
-                "mtime": hashlib.sha1(json.dumps([
-                    (e["status"], e["relative"],
-                     e["path"].stat().st_mtime_ns if e["path"].exists() else 0)
-                    for e in changed
-                ], ensure_ascii=False).encode()).hexdigest()[:16],
+                "mtime": diff_fingerprint, "fingerprint": diff_fingerprint,
             }))
         for art in card.get("artifacts") or []:
             url = art.get("url") or ""
@@ -313,9 +359,15 @@ class Registry:
             if identity in seen:
                 continue
             seen.add(identity)
+            fingerprint = hashlib.sha256(json.dumps({
+                "identity": identity, "url": url, "title": art.get("title") or "",
+                "status": art.get("status") or "", "ref_id": art.get("ref_id") or "",
+            }, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
             items.append(self._put(card_id, identity, {
                 "type": "url", "kind": "url", "title": art.get("title") or url,
-                "subtitle": _artifact_subtitle(art), "url": url, "source": "artifact",
+                "raw_title": art.get("title") or url,
+                "subtitle": _artifact_subtitle(art), "locator": _artifact_subtitle(art),
+                "url": url, "source": "artifact", "fingerprint": fingerprint,
                 "status": art.get("status") or "", "mtime": 0,
                 "resource_type": art.get("type") or "url",
                 "ref_id": art.get("ref_id") or "",

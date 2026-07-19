@@ -70,12 +70,12 @@ def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path
 
 def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
-    for i in range(12):
+    for i in range(52):
         (root / f"file-{i}.md").write_text(str(i))
     reg = _reader.Registry(tmp_path / "cache")
     got = reg.collect({"id": "card::curated", "artifacts": []}, str(root), [{
         "cwd": str(root), "opened_files": ["file-0.md"],
-        "edited_files": [f"file-{i}.md" for i in range(1, 12)],
+        "edited_files": [f"file-{i}.md" for i in range(1, 52)],
     }])
     files = [r for r in got["resources"] if r["type"] == "file"]
     assert len(files) == _reader.MAX_CURATED_FILES
@@ -99,10 +99,27 @@ def test_explicit_committed_document_in_linked_worktree_is_a_card_resource(tmp_p
     }])
 
     files = [r for r in got["resources"] if r["type"] == "file"]
-    assert [r["title"] for r in files] == ["DD-048.md"]
+    assert [r["title"] for r in files] == ["Card lifecycle"]
+    assert files[0]["raw_title"] == "DD-048.md"
     assert files[0]["subtitle"] == "workspace-design · docs/design/DD-048.md"
     content = reg.content(files[0]["id"], "card::linked")
     assert content and content["text"] == "# Card lifecycle\n"
+
+
+def test_document_titles_and_fingerprints_are_immediate_and_paths_stay_private(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    markdown = root / "opaque-name.md"; markdown.write_text("# 用户能看懂的设计标题\n\n内容\n")
+    prototype = root / "demo.html"; prototype.write_text("<title>资源工作面原型</title><h1>fallback</h1>")
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::titles", "artifacts": []}, str(root), [{
+        "cwd": str(root), "opened_files": [str(markdown), str(prototype)],
+    }])
+    files = {row["raw_title"]: row for row in got["resources"] if row["type"] == "file"}
+    assert files["opaque-name.md"]["title"] == "用户能看懂的设计标题"
+    assert files["demo.html"]["title"] == "资源工作面原型"
+    assert len(files["opaque-name.md"]["fingerprint"]) == 24
+    assert "identity" not in files["opaque-name.md"]
+    assert str(root) not in str(files["opaque-name.md"])
 
 
 def test_explicit_document_in_unrelated_repository_stays_outside_card_boundary(tmp_path):

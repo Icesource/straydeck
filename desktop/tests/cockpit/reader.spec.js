@@ -27,7 +27,9 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       resource_type: 'mr', ref_id: '28591662', title: '已沉淀排查手册', subtitle: 'mw-docs · !28591662', status: 'merged', url: 'https://example.test/mr/28591662', mtime: 0,
     }, {
       id: 'rid-md', card_id: 'card-1', type: 'file', kind: 'markdown',
-      title: 'guide.md', subtitle: 'docs/guide.md', status: '会话相关', mtime: 1,
+      raw_title: 'guide.md', title: 'Agent 双路线设计', summary: '说明 Claude 与 Codex 的接棒边界。',
+      subtitle: 'docs/guide.md', locator: 'docs/guide.md', status: '会话相关', mtime: 1,
+      category: 'design', importance: 'primary', enrichment_state: 'ready',
     }, { id: 'rid-diff', card_id: 'card-1', type: 'diff', kind: 'diff',
       title: 'claude-stray 工作区变更', subtitle: '. · 12 files', status: '未提交', mtime: 1,
     }];
@@ -49,7 +51,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
   await page.evaluate(async () => { document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal();addTerm('sid-1','about:blank',true);_revealTerm(modal);setActiveTerm('sid-1'); });
 
-  const resource = page.locator('.termres .reader-res', { hasText: 'guide.md' });
+  const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
   await expect(page.locator('.termside .ws-kicker')).toHaveText('当前卡片家族');
   await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
@@ -65,6 +67,9 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres')).toContainText('外部资源');
   await expect(page.locator('.termres')).toContainText('待你处理');
   await expect(page.locator('.termres')).toContainText('已完成');
+  await expect(page.locator('.termres')).toContainText('关键资料');
+  await expect(resource).toContainText('说明 Claude 与 Codex 的接棒边界。');
+  await expect(resource).toContainText('设计');
   await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
   await page.waitForTimeout(500); // let the one-shot V3 entrance animation settle
@@ -95,7 +100,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   expect(await page.locator('.reader-rail-scroll').evaluate(el => getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
   await expect(page.locator('.termres')).not.toContainText('??');
   if(process.env.STRAY_CAPTURE){await page.waitForTimeout(700);await page.screenshot({path:'/tmp/stray-v3-surface.png'});}
-  await expect(resource).toContainText('guide.md');
+  await expect(resource).toContainText('Agent 双路线设计');
   await resource.click();
   expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');
@@ -105,7 +110,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   const stableRail = await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres'),node=res.querySelector('.reader-res');window.__FIRST_READER_ROW=node;await loadReaderResources(row,res,[],true);await loadReaderResources(row,res,[],true);return res.querySelector('.reader-res')===node; });
   expect(stableRail).toBe(true);
   await expect(page.locator('.readertab')).toHaveCount(1);
-  await expect(page.locator('.readertab')).toContainText('guide.md');
+  await expect(page.locator('.readertab')).toContainText('Agent 双路线设计');
   await page.locator('.reader-source').click();
   await expect(page.locator('.readercode')).toContainText('# 双路线');
   await expect(page.locator('.reader-source')).toHaveText('预览');

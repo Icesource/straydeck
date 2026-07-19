@@ -455,6 +455,20 @@ flowchart LR
 - Supervisor 只管理进程与连接，不判断卡是否完成/归档。
 - Workbench kernel 只管理视图，不把 DOM/localStorage 当业务真相。
 
+### 7.2 与资源智能层的边界
+
+卡片生命周期与资源理解是两个模块。资源智能层由
+[DD-049](DD-049-card-resource-intelligence.md) 定义，通过以下窄契约接入：
+
+- DD-048 提供稳定 `card_id`、该卡的 Session 链和 `CardArchived/CardDeleted` 事件；
+- DD-049 把资源归属到 `card_id`，但不能修改 Card、Session、Attempt、Terminal 或 Workbench 状态；
+- Session 切段、terminal 重建、关闭 tab 都不能改变已经建立的资源归属；
+- 归档只隐藏默认入口，不删除资源索引；删除卡后资源展示元数据随卡墓碑化，源文件不由 Stray 删除；
+- AI enrichment 是可丢弃派生数据。它失败、超时或停用时，机械资源仍必须立即出现并可打开；
+- 资源状态（文件存在性、Git 状态、MR/Issue/部署状态）来自机械 provider，不能由 AI 反写。
+
+因此 DD-048 回答“工作及其运行时是否存在”，DD-049 回答“这张卡的资料怎样让人看懂”。
+
 ---
 
 ## 8. 命令与事件契约
