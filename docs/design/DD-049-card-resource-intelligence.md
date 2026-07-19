@@ -218,6 +218,14 @@ Codex 必须遵守同一 JSON 契约。
 排序使用稳定元组：`user.pinned → action_state → importance → category → last_mentioned`。AI 更新标题和
 摘要时不改变 resource id、reader tab 或当前打开内容。
 
+当总资源数超过 8 项，右栏进入密集模式：待处理远程资源最多直出 4 项、关键资料最多直出 4 项、
+代码变更最多直出 2 项；已完成远程资源、参考资料和各组溢出项进入默认折叠的“更多资料 · N”。
+自动轮询或 enrichment 更新不得重置用户对“更多资料”的展开状态。这里仅折叠展示，不截断候选池，
+因此任何资源仍可独立打开并保持自己的 reader tab。
+
+LAN 下的本地 HTML/图片/PDF preview 必须在自身 URL 携带当前 `k` token，不能只依赖页面首次加载
+种下的 cookie；这既覆盖浏览器清理/限制 cookie 的情况，也避免 iframe 单独导航时退回 401。
+
 ## 10. 成本和安全
 
 - 按内容 hash 缓存，按卡批处理，避免 per-file 调用；

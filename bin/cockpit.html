@@ -549,6 +549,15 @@
   body.surface-mode .reader-rail-scroll .reschip .rc-l{font-size:11px;line-height:1.35;text-shadow:none}
   body.surface-mode .reader-rail-scroll .reschip .rc-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;color:var(--ink-faint);margin-top:2px}
   body.surface-mode .reader-rail-scroll .reschip .rc-r{align-self:start;margin-top:2px}
+  body.surface-mode .reader-more{margin:7px 4px 9px;border:1px solid rgba(255,255,255,.065);border-radius:9px;background:rgba(255,255,255,.018);overflow:hidden}
+  body.surface-mode .reader-more>summary{display:flex;align-items:center;gap:6px;padding:9px 10px;list-style:none;cursor:pointer;color:var(--ink-dim);font:10.5px var(--mono);user-select:none}
+  body.surface-mode .reader-more>summary::-webkit-details-marker{display:none}
+  body.surface-mode .reader-more>summary:hover{color:var(--ink);background:rgba(255,255,255,.035)}
+  body.surface-mode .reader-more .more-count{color:var(--ink-faint)}
+  body.surface-mode .reader-more .more-chevron{margin-left:auto;transition:transform .16s;color:var(--ink-faint)}
+  body.surface-mode .reader-more[open] .more-chevron{transform:rotate(180deg)}
+  body.surface-mode .reader-more-body{padding:0 4px 5px;border-top:1px solid rgba(255,255,255,.05)}
+  body.surface-mode .reader-more-body .tr-sub{padding-top:8px}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink-faint);font-size:10px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
   body.surface-mode .termtabs{align-items:flex-end;gap:5px}
@@ -2843,6 +2852,13 @@
     const term=remote&&isResTerminal(r)?' term':'';
     const badge=remote?resLbl2(ty):(readerCategoryLabel(r.category)||readerKindLabel(r.kind)),sub=r.summary||r.subtitle||'',tip=[r.title,r.summary,r.locator||r.subtitle].filter(Boolean).join(' · ');
     return `<button class="reschip reader-res k-${esc(ty)}${term}" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)"><span class="rc-dot"></span><span class="rc-ty">${esc(badge)}</span><span class="rc-main"><span class="rc-l" title="${esc(tip)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.locator||r.subtitle||'')}">${esc(sub)}</span></span><span class="rc-r">${st}</span></button>`;}
+  function readerMoreGroup(label,items){return items.length?`<div class="tr-sub">${esc(label)} · ${items.length}</div>${items.map(readerResRow).join('')}`:''}
+  function readerPreviewUrl(r){
+    const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;
+    const previewName=String(r.locator||r.raw_title||r.title||'').split('/').pop();
+    const token=new URLSearchParams(location.search).get('k');
+    return location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(previewName)+(token?'?k='+encodeURIComponent(token):'');
+  }
   async function loadReaderResources(row,res,locs,quiet){
     const card=row.id;try{const q=await fetch(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card));if(!q.ok)return;const d=await q.json();
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);if(!modal||!active||active.id!==card)return;
@@ -2851,18 +2867,24 @@
       // other 4s refresh look like a first load and restore stale server state, so a tab
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
-      const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),primaryFiles=files.filter(x=>x.importance==='primary'),referenceFiles=files.filter(x=>x.importance!=='primary'),diffs=(d.resources||[]).filter(x=>x.type==='diff');
+      const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),primaryFiles=files.filter(x=>x.importance==='primary'),referenceFiles=files.filter(x=>x.importance!=='primary'),diffs=(d.resources||[]).filter(x=>x.type==='diff'),many=remote.length+files.length+diffs.length>8;
       const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div>`;
-      let rows='';if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal);
+      let rows='',more=[];if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal),direct=many?activeRemote.slice(0,4):activeRemote;
         rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
-        if(activeRemote.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+activeRemote.map(readerResRow).join('');
-        if(doneRemote.length)rows+=`<div class="tr-sub">${t('tr_done','已完成')}</div>`+doneRemote.map(readerResRow).join('');}
-      if(primaryFiles.length)rows+=`<div class="tr-h tr-h2">关键资料 <span class="tr-n">· ${primaryFiles.length}</span></div>`+primaryFiles.map(readerResRow).join('');
-      if(referenceFiles.length)rows+=`<div class="tr-h tr-h2">参考资料 <span class="tr-n">· ${referenceFiles.length}</span></div>`+referenceFiles.map(readerResRow).join('');
-      if(diffs.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length}</span></div>`+diffs.map(readerResRow).join('');
-      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">资源栏仍是入口与状态总览；阅读器只在中央工作区按需展开。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;
+        if(direct.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+direct.map(readerResRow).join('');
+        if(many){more.push([t('tr_active','待你处理'),activeRemote.slice(4)],[t('tr_done','已完成'),doneRemote]);}
+        else if(doneRemote.length)rows+=`<div class="tr-sub">${t('tr_done','已完成')}</div>`+doneRemote.map(readerResRow).join('');}
+      const directPrimary=many?primaryFiles.slice(0,4):primaryFiles;
+      if(directPrimary.length)rows+=`<div class="tr-h tr-h2">关键资料 <span class="tr-n">· ${primaryFiles.length}</span></div>`+directPrimary.map(readerResRow).join('');
+      if(many){more.push(['其他关键资料',primaryFiles.slice(4)],['参考资料',referenceFiles]);}
+      else if(referenceFiles.length)rows+=`<div class="tr-h tr-h2">参考资料 <span class="tr-n">· ${referenceFiles.length}</span></div>`+referenceFiles.map(readerResRow).join('');
+      const directDiffs=many?diffs.slice(0,2):diffs;
+      if(directDiffs.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length}</span></div>`+directDiffs.map(readerResRow).join('');
+      if(many)more.push(['其他代码变更',diffs.slice(2)]);
+      const moreCount=more.reduce((n,x)=>n+x[1].length,0);if(moreCount)rows+=`<details class="reader-more"><summary>更多资料 <span class="more-count">· ${moreCount}</span><span class="more-chevron">⌄</span></summary><div class="reader-more-body">${more.map(x=>readerMoreGroup(x[0],x[1])).join('')}</div></details>`;
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">优先展示待处理与关键资料；其余内容收进“更多资料”。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;
       const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
-      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0;res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll');if(next)next.scrollTop=top;}
+      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,moreOpen=!!res.querySelector('.reader-more[open]');res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll'),nextMore=res.querySelector('.reader-more');if(next)next.scrollTop=top;if(nextMore&&moreOpen)nextMore.open=true;}
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
@@ -2937,7 +2959,7 @@
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
     if(r.type==='url'&&window.__TAURI__?.core){showNativeResource(r);}
-    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname,previewName=String(r.locator||r.raw_title||r.title||'').split('/').pop();src=location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(previewName);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
+    else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{src=readerPreviewUrl(r);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
     else{hideNativeResource();const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');body.innerHTML='<div class="readerempty">正在读取…</div>';fetch(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid)).then(x=>x.json()).then(d=>{if(!readerViewCurrent(card,rid,token))return;const text=d.text||'';body.innerHTML=r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):codeHtml(text||'暂无可显示的文本变更',r.kind==='diff');body.dataset.mtime=String(d.mtime||0);}).catch(()=>{if(readerViewCurrent(card,rid,token))body.innerHTML='<div class="readerempty">读取失败</div>';});}
     renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}

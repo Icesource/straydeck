@@ -38,6 +38,12 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     }, { id: 'rid-diff', card_id: 'card-1', type: 'diff', kind: 'diff',
       title: 'claude-stray 工作区变更', subtitle: '. · 12 files', status: '未提交', mtime: 1,
     }];
+    for(let i=1;i<=8;i++)resources.push({
+      id:`rid-ref-${i}`,card_id:'card-1',type:'file',kind:'markdown',raw_title:`reference-${i}.md`,
+      title:`参考资料 ${i}`,summary:`长卡片积累的第 ${i} 份背景资料。`,subtitle:`docs/reference-${i}.md`,
+      locator:`docs/reference-${i}.md`,status:'会话相关',mtime:i+2,category:'reference',
+      importance:'reference',enrichment_state:'ready',
+    });
     window.fetch = (url, opts = {}) => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card, child] }] }, archived: [], config: { lang: 'zh' } });
@@ -52,7 +58,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     };
     window.EventSource = class { addEventListener() {} close() {} };
   });
-  await page.goto(COCKPIT);
+  await page.goto(COCKPIT+'?k=lan-token');
   await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
   await page.evaluate(async () => { document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal(),frame=addTerm('sid-1','about:blank',true);frame.dataset.ready='1';_revealTerm(modal);setActiveTerm('sid-1'); });
 
@@ -73,6 +79,11 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres')).toContainText('待你处理');
   await expect(page.locator('.termres')).toContainText('已完成');
   await expect(page.locator('.termres')).toContainText('关键资料');
+  await expect(page.locator('.reader-more')).toContainText('更多资料 · 9');
+  await expect(page.locator('.reader-more')).not.toHaveAttribute('open', '');
+  await expect(page.locator('.reader-more .reader-res')).toHaveCount(9);
+  await page.locator('.reader-more summary').click();
+  await expect(page.locator('.reader-more')).toHaveAttribute('open', '');
   await expect(resource).toContainText('说明 Claude 与 Codex 的接棒边界。');
   await expect(resource).toContainText('设计');
   await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
@@ -113,7 +124,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   // AI may replace the display title with Chinese. Preview addressing must
   // still use the immutable locator/raw filename, never that friendly title.
   await page.locator('.termres .reader-res', { hasText: '资源工作面交互原型' }).click();
-  await expect(page.locator('.readerbody iframe[data-rid="rid-html"]')).toHaveAttribute('src', /\/preview\/rid-html\/resource-workbench\.html$/);
+  await expect(page.locator('.readerbody iframe[data-rid="rid-html"]')).toHaveAttribute('src', /\/preview\/rid-html\/resource-workbench\.html\?k=lan-token$/);
   await page.evaluate(() => closeReaderResource(null, 'rid-html'));
   // Polling must preserve the local open-tab state instead of treating every
   // other snapshot as a first load and restoring stale server state.
