@@ -46,8 +46,22 @@ _PATCH_FILE_MARKERS = (
 # The reader still displays at most MAX_CURATED_FILES and filters for material
 # paths; this larger metadata window is memory, not mechanical UI collection.
 _EDITED_FILES_LIMIT = 200
+_MENTIONED_FILES_LIMIT = 100
 _RECENT_PROMPTS = 5
 _ASSISTANT_SUMMARY_MAX = 1500
+
+# Local resources are resolved and permission-checked later by ``_reader``.
+# Here we only retain path-shaped strings that the human or agent explicitly
+# named in conversational messages.  In particular, a second Codex run may
+# inspect an already-existing document without applying a patch; treating the
+# final answer's file list as card memory keeps that document visible instead
+# of collapsing everything into a single Git diff row.
+_FILE_PATH = re.compile(
+    r"(?<![\w.-])((?:~?/|\.{1,2}/)?(?:[\w.@+()-]+/)*"
+    r"[\w.@+()-]+\.(?:md|markdown|html?|txt|log|csv|tsv|json|ya?ml|toml|xml|"
+    r"pdf|png|jpe?g|gif|webp|svg|py|js|jsx|ts|tsx|java|kt|rs|go|sh|zsh|bash))"
+    r"(?=$|[\s`'\"，。；：、)\]}])", re.I,
+)
 
 
 def edited_files_from_patch(patch_text: str) -> list[str]:
@@ -87,6 +101,16 @@ def _remember_edited(edited: list[str], path: str) -> None:
     if path in edited:
         edited.remove(path)
     edited.append(path)
+
+
+def mentioned_files_from_text(text: str) -> list[str]:
+    """File paths explicitly named in user/assistant prose, in stable order."""
+    out: list[str] = []
+    for match in _FILE_PATH.finditer(text or ""):
+        path = match.group(1)
+        if path and path not in out:
+            out.append(path)
+    return out
 
 
 def _sid_from_filename(path: Path) -> str:
@@ -193,6 +217,8 @@ def summarize_rollout(path) -> dict:
         "last_assistant_summary": last_assistant,
         "tools_used": tools,
         "edited_files": edited[-_EDITED_FILES_LIMIT:],
+        "mentioned_files": mentioned_files_from_text(
+            "\n".join(user_prompts + agent_msgs))[-_MENTIONED_FILES_LIMIT:],
         # codex has no analog for these claude-specific signals:
         "recap": None,
         "task_events": [],

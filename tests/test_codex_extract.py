@@ -46,6 +46,18 @@ def test_edited_files_from_exec_wrapped_patch():
     assert cx.edited_files_from_exec(js) == ["docs/guide.md", "docs/manual.md"]
 
 
+def test_mentioned_files_from_user_and_agent_text():
+    text = (
+        "请查看 docs/resource-intelligence-experience.md 和普通名词。\n"
+        "完成：`/workspace/sandbox/prototypes/resource-intelligence-experience.html`。\n"
+        "同一路径 docs/resource-intelligence-experience.md 不重复。"
+    )
+    assert cx.mentioned_files_from_text(text) == [
+        "docs/resource-intelligence-experience.md",
+        "/workspace/sandbox/prototypes/resource-intelligence-experience.html",
+    ]
+
+
 # --------------------------------------------------------------------------- #
 # full rollout parse (synthetic, mirrors the real schema)
 # --------------------------------------------------------------------------- #
@@ -75,6 +87,7 @@ def test_summarize_rollout_core_fields(tmp_path):
     assert s["last_assistant_summary"] == "done."
     assert s["tools_used"] == ["shell_command", "apply_patch"]
     assert s["edited_files"] == ["f.py"]
+    assert s["mentioned_files"] == []
     # codex has no analog for these
     assert s["task_events"] == [] and s["sent_files"] == [] and s["recap"] is None
     assert s["is_automation"] is False
@@ -88,6 +101,18 @@ def test_summarize_rollout_exec_apply_patch(tmp_path):
         }
     }])
     assert cx.summarize_rollout(f)["edited_files"] == ["design/demo.html"]
+
+
+def test_summarize_rollout_keeps_existing_files_named_in_final_answer(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "event_msg", "payload": {"type": "user_message",
+         "message": "阅读 docs/guide.md"}},
+        {"type": "event_msg", "payload": {"type": "agent_message",
+         "message": "完成：`/work/prototypes/demo.html`"}},
+    ])
+    assert cx.summarize_rollout(f)["mentioned_files"] == [
+        "docs/guide.md", "/work/prototypes/demo.html",
+    ]
 
 
 def test_edited_files_keep_recent_materials_on_long_lived_card(tmp_path, monkeypatch):
