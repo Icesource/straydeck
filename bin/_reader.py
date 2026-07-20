@@ -470,7 +470,10 @@ class Registry:
         # workspace root.  Absolute paths stay server-side in ``_items``.
         result = {"card_id": card_id, "resources": items}
         with self._lock:
-            self._collect_cache[cache_key] = (now, str(base), result)
+            # TTL starts when the expensive scan finishes.  Starting it before
+            # a large workspace scan means a scan slower than the TTL is stale
+            # the instant it completes, causing the next poll to loop forever.
+            self._collect_cache[cache_key] = (time.monotonic(), str(base), result)
         return result
 
     def get(self, rid: str, card_id: str = "") -> dict | None:

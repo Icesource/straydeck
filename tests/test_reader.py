@@ -124,6 +124,7 @@ def test_overlapping_resource_polls_share_one_collection(tmp_path, monkeypatch):
         return []
 
     monkeypatch.setattr(reg, "_repos", slow_repos)
+    monkeypatch.setattr(_reader, "COLLECT_CACHE_SECONDS", 0.01)
     card = {"id": "card::overlap", "artifacts": []}
     results = []
     threads = [threading.Thread(target=lambda: results.append(reg.collect(card, str(root))))
@@ -135,6 +136,10 @@ def test_overlapping_resource_polls_share_one_collection(tmp_path, monkeypatch):
 
     assert calls == 1
     assert len(results) == 3
+    # Even though the scan itself exceeded the tiny TTL, the cache lifetime
+    # begins at completion, so an immediate next poll must still reuse it.
+    reg.collect(card, str(root))
+    assert calls == 1
 
 
 def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):
