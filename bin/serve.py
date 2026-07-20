@@ -359,7 +359,11 @@ _TERMINALS: dict = {}
 # 没有它两边都会看到"没有活终端"→ 各自 spawn 一个 ttyd(实测同一 sid 冒出 2~3 个)。
 # 串行之后:第一个真正 spawn 并注册,后到的直接看到条目、走 reused → 无缝接管,不争抢。
 # (用户 2026-07-09:「要避免用户并发,点击了一个终端要无缝衔接,不要并发争抢」)
-_TERM_FRESH_SEC = 15.0   # spawn 后这么久内视为「新生」,不因 holder 未就绪而被判陈旧
+# ttyd starts its child only after the first browser WebSocket attaches. Native
+# work-surface creation plus initial data loading can legitimately take longer
+# than 15s on a cold launch, so keep an unattached newborn long enough for the
+# work surface to claim it. Dead entries are still bounded and then reaped.
+_TERM_FRESH_SEC = 90.0
 _TERM_LOCKS: dict = {}
 _TERM_LOCKS_GUARD = threading.Lock()
 
@@ -490,6 +494,49 @@ def _replace_terminal_tab_identity(old_sid: str, new_sid: str) -> dict:
         tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
         tmp.replace(TERMINAL_TABS_JSON)
+        return doc
+
+
+def _sanitize_provisional_terminal_tabs() -> dict:
+    """Drop dead new-* intent and migrate tokens captured by SessionStart.
+
+    A provisional token is meaningful only while its ttyd exists or until it
+    acquires a real sid. Persisting a dead token creates a tab whose only
+    possible page is ``terminal not found`` after every refresh/restart.
+    """
+    _rekey_captured_terminals()
+    created = _created.load(str(CREATED_JSON)) if _created is not None else {}
+    with _cache_lock("terminal-tabs"):
+        old = _load_terminal_tabs()
+        out, dead, active = [], [], old.get("active") or ""
+        for token in old["sids"]:
+            if not token.startswith("new-"):
+                out.append(token)
+                continue
+            captured = (created.get(token) or {}).get("sid")
+            if captured:
+                out.append(captured)
+                if active == token:
+                    active = captured
+            elif token in _TERMINALS:
+                out.append(token)
+            else:
+                dead.append(token)
+                if active == token:
+                    active = ""
+        doc = {"sids": list(dict.fromkeys(out))[-12:], "active": active}
+        if doc["active"] not in doc["sids"]:
+            doc["active"] = doc["sids"][-1] if doc["sids"] else ""
+        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+        tmp.replace(TERMINAL_TABS_JSON)
+        # No ttyd and no captured sid means the launch cannot become a card.
+        # Remove its placeholder now instead of leaving a broken "准备中" card
+        # on the dashboard for the registry's generic 15-minute TTL.
+        if _created is not None:
+            for token in dead:
+                _created.remove(str(CREATED_JSON), token)
         return doc
 
 
@@ -4062,7 +4109,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         elif action == "close" and sid:
             doc = _forget_terminal_tab(sid)
         else:
-            doc = _load_terminal_tabs()
+            doc = _sanitize_provisional_terminal_tabs()
         return self._reply(200, doc)
 
     def _handle_terminals_list(self, body: dict):
@@ -4464,18 +4511,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             main_repo = cl0.get("main_repo") or cwd
             wt_path = os.path.realpath(os.path.join(main_repo, ".claude", "worktrees", wt_name))
             branch = "worktree-" + wt_name
-            # DD-022-B: create the worktree OURSELVES with git, then run plain
-            # interactive claude in it. `claude --worktree` is a "create + open in a
-            # NEW iTerm2/tmux window" command (verified 2026-06-09): embedded in our
-            # ttyd it just exits without creating the worktree. git worktree add is
-            # reliable, and plain `claude` works in the ttyd like the resume terminals.
-            mk = ("git -C " + shlex.quote(main_repo) + " worktree add -b "
-                  + shlex.quote(branch) + " " + shlex.quote(wt_path)
-                  + " || git -C " + shlex.quote(main_repo) + " worktree add "
-                  + shlex.quote(wt_path))
+            # Create the worktree BEFORE publishing a terminal/tab. ttyd starts
+            # its child only when a browser connects; placing `git worktree add`
+            # inside that child let a slow native work surface lose the newborn
+            # ttyd first, leaving a permanent new-* tab with no directory/session.
+            ok, wt_error, _created_now = _worktree.create_linked_worktree(
+                main_repo, wt_path, branch)
+            if not ok:
+                return self._reply(409, {"error": "worktree create failed",
+                                         "hint": wt_error, "path": wt_path})
             parts = (launcher_str.split()
                      + new_agent.start_flags(child_sid, prompt=prompt or None))
-            inner = (mk + " ; cd " + shlex.quote(wt_path) + " && "
+            inner = ("cd " + shlex.quote(wt_path) + " && "
                      + " ".join(shlex.quote(p) for p in parts))
         else:
             parts = (launcher_str.split()

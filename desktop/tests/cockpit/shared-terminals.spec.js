@@ -242,6 +242,19 @@ test('saved tabs render dormant, only clicked tab resumes, and loading lives ins
   await page.evaluate(() => window.__RESOLVE_TERM());
 });
 
+test('an optimistic pending iframe without a real owner cannot block terminal restore', async ({ page }) => {
+  await mount(page, { tabState: { sids: ['stale-pending'], active: 'stale-pending' } });
+  await page.evaluate(async () => {
+    addPendingTerm('stale-pending');
+    // Once the open succeeds the next reconciliation should see that ttyd.
+    window.__SERVER_TERMS = [{ sid: 'stale-pending', url: 'about:blank#stale-pending' }];
+    await openTerminal(null, 'stale-pending');
+  });
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS.filter(x => x === 'stale-pending').length)).toBe(1);
+  await expect(page.locator('iframe[data-sid="stale-pending"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="stale-pending"]')).not.toHaveAttribute('data-pending', '1');
+});
+
 test('desktop board terminal click routes to the one native worksurface, never an inline Opt 3 modal', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {

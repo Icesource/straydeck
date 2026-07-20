@@ -79,6 +79,24 @@ def test_slugify():
     assert len(s("a" * 80)) == 40                              # capped
 
 
+def test_create_linked_worktree_is_synchronous_and_idempotent():
+    with tempfile.TemporaryDirectory() as d:
+        def g(*a):
+            return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True)
+        assert g("init", "-q", "-b", "main").returncode == 0
+        g("config", "user.email", "t@t"); g("config", "user.name", "t")
+        open(os.path.join(d, "seed"), "w").write("x")
+        assert g("add", "-A").returncode == 0
+        assert g("commit", "-qm", "init").returncode == 0
+        wt = os.path.join(d, ".claude", "worktrees", "task-sync")
+        ok, error, created = _worktree.create_linked_worktree(
+            d, wt, "worktree-task-sync")
+        assert ok and not error and created and os.path.isdir(wt)
+        ok2, error2, created2 = _worktree.create_linked_worktree(
+            d, wt, "worktree-task-sync")
+        assert ok2 and not error2 and created2 is False
+
+
 def test_cache_reuses(monkeypatch=None):
     """code_location_for_cwd caches within the TTL (git not re-shelled)."""
     calls = {"n": 0}

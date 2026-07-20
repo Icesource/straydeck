@@ -2502,6 +2502,11 @@
     enterBoardSurface(sid||'');
     return false;
   }
+  // One real opener owns each sid. A pending iframe is only presentation state:
+  // surfaceOpen creates one optimistically before it knows whether a ttyd is live.
+  // Treating every pending iframe as an in-flight request made that placeholder
+  // permanently block the actual /api/terminal call (the 10s+ restore spinner).
+  const _openingTerminals=new Set();
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     const openToken=WORKBENCH.begin('terminal-open');
@@ -2516,7 +2521,11 @@
     const m=getTermModal();
     if(sid.indexOf('new-')!==0){WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);}
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
-    if(existing&&existing.dataset.pending){_revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);return;}
+    if(existing&&existing.dataset.pending){
+      _revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);
+      if(_openingTerminals.has(sid))return; // a real fetch owns this placeholder
+      existing.remove();                   // visual-only/stale placeholder: recover now
+    }
     // already have an iframe for this sid → reveal it instantly (same WS, scroll
     // preserved, zero re-resume). BUT that iframe may point at a ttyd that has since
     // died — then it sits at 「Reconnecting…」 forever. 主卡还能靠 tab 上的 × 把 iframe
@@ -2543,6 +2552,7 @@
       return;
     }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
+    _openingTerminals.add(sid);
     _revealTerm(m);addPendingTerm(sid);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 服务端启动 ttyd'),sid);
     try{
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
@@ -2553,6 +2563,7 @@
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
       if(WORKBENCH.isCurrent(openToken))toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
     }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading(sid);if(WORKBENCH.isCurrent(openToken))toast(t('tt_open_fail','打开终端失败')); }
+    finally{_openingTerminals.delete(sid);}
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
   // 先让服务端拿到 chat ttyd,再交给统一 workbench host；绝不在看板里另起旧 modal。
@@ -2686,6 +2697,16 @@
       let checks=0;const ready=()=>{
         if(!f.isConnected)return;
         let text='';try{const d=f.contentDocument,rows=d&&d.querySelector('.xterm-rows');text=((rows&&rows.textContent)||(d&&d.body&&d.body.innerText)||'').trim();}catch(_){}
+        // A proxy 404 is an HTML/JSON document too; its body text must never be
+        // mistaken for the first terminal frame. Remove the broken iframe and
+        // either reopen a real session or discard a dead ephemeral new-* tab.
+        if(text&&(/terminal not found|terminal not running/.test(text))){
+          const brokenSid=f.dataset.sid;f.remove();hideTermLoading(brokenSid);
+          WORKBENCH.dispatch({type:'TAB_CLOSE',sid:brokenSid});persistTermIntent('close',brokenSid);renderTermTabs();
+          if(String(brokenSid).indexOf('new-')!==0)setTimeout(()=>void openTerminal(null,brokenSid,true),0);
+          else toast('新会话终端未能启动，已移除失效标签；请重新新建任务。',6000);
+          return;
+        }
         if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);return;}
         if(checks===0||checks===3||checks===10){try{const w=f.contentWindow;if(w)w.dispatchEvent(new w.Event('resize'));}catch(_){}}
         if(checks++<100){setTimeout(ready,200);return;}
@@ -2721,7 +2742,10 @@
     localStorage.setItem('strayOpenTerms',JSON.stringify(state));
   }catch(_){} }
   function persistTermIntent(action,sid){
-    if(!sid||sid.indexOf('new-')===0)return Promise.resolve();
+    // new-* is server-created and must not be opened/activated from a stale
+    // browser snapshot, but closing a failed provisional tab must reach the
+    // shared server state or it comes back after every restart.
+    if(!sid||(sid.indexOf('new-')===0&&action!=='close'))return Promise.resolve();
     // Foreground navigation always beats an older restore/poll response.
     WORKBENCH.invalidate('terminal-restore');WORKBENCH.invalidate('terminal-sync');
     const payload=JSON.stringify({action,sid});

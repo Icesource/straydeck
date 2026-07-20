@@ -90,6 +90,38 @@ def code_location_for_cwd(cwd: str, _now=time.time):
     return info
 
 
+def create_linked_worktree(main_repo: str, path: str, branch: str, timeout=20):
+    """Create a linked worktree before an interactive Agent terminal is exposed.
+
+    Returning success from /api/new-session while `git worktree add` is still
+    buried inside ttyd means the operation may never run if the browser has not
+    attached yet. Keep this mechanical prerequisite synchronous and report its
+    real error to the caller. Returns ``(ok, error, created_now)``.
+    """
+    if os.path.isdir(path):
+        info = compute_code_location(path)
+        if info and os.path.realpath(info["main_repo"]) == os.path.realpath(main_repo):
+            return True, "", False
+        return False, "target exists but is not a linked worktree", False
+    try:
+        first = subprocess.run(
+            ["git", "-C", main_repo, "worktree", "add", "-b", branch, path],
+            capture_output=True, text=True, timeout=timeout)
+        if first.returncode == 0:
+            return True, "", True
+        # A retry with the existing branch handles a previous partial create or
+        # a branch kept after an intentionally removed worktree.
+        second = subprocess.run(
+            ["git", "-C", main_repo, "worktree", "add", path, branch],
+            capture_output=True, text=True, timeout=timeout)
+        if second.returncode == 0:
+            return True, "", True
+        error = (second.stderr or second.stdout or first.stderr or first.stdout).strip()
+        return False, error or "git worktree add failed", False
+    except Exception as exc:
+        return False, str(exc), False
+
+
 _MERGE_CACHE: dict = {}   # worktree_path -> (tip, index_mtime, ts, result)
 _MERGE_TTL = 8.0          # wall-clock ceiling so UNCOMMITTED edits surface too
 
