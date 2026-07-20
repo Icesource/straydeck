@@ -342,13 +342,19 @@ test('reopening a reused Opt 1 surface restores the xterm input target', async (
     const m=document.querySelector('#termModal'),f=m.querySelector('iframe[data-sid="card-A"]');
     f.contentDocument.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea>';
     const ta=f.contentDocument.querySelector('textarea');
-    ta.focus();m.style.display='none';ta.blur();m.style.display='';
+    window.__IME_REBIND={focus:0,blur:0};
+    ta.addEventListener('focus',()=>window.__IME_REBIND.focus++);
+    ta.addEventListener('blur',()=>window.__IME_REBIND.blur++);
+    // Reproduce the real WKWebView failure: orderOut drops AppKit's native text
+    // input client, but DOM focus remains stale on the helper textarea.
+    ta.focus();m.style.display='none';m.style.display='';
     window.restoreWorkSurfaceFocus();
   });
   await expect.poll(() => page.evaluate(() => {
     const f=document.querySelector('iframe[data-sid="card-A"]');
     return f.contentDocument.activeElement?.classList.contains('xterm-helper-textarea');
   })).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__IME_REBIND)).toEqual({focus:2,blur:1});
 });
 
 test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {

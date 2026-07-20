@@ -3161,20 +3161,29 @@
   // surface 专用:非激活面板需伸进 xterm 的 helper-textarea(并 xterm.focus())键盘才落到终端;
   // 多打几拍兜底(iframe 可能还在加载)。已聚焦输入区就跳过重复 focus —— 避免在 IME 组合中途
   // 把焦点挪走打断组合(否则中文全角标点如「（」第一下丢、要连按两次;ASCII 即时提交无组合不犯)。
-  function wsFocusTerm(f){
+  function wsFocusTerm(f,forceRebind){
+    // Hiding an NSPanel can leave WebKit's DOM focus on the textarea after
+    // AppKit has discarded the corresponding NSTextInputClient.  In that
+    // state `activeElement === ta` is stale, not proof that IME ownership is
+    // alive.  Opt-1 reuse asks for one deliberate blur/focus handoff after the
+    // native window has had a moment to become key again.
+    let needsRebind=!!forceRebind;
     const foc=()=>{
       if(_imeComposing){ return; }   // 组合中一律不 re-focus
       try{
         const d=f.contentDocument;
         if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
         const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
-        if(ta && d.activeElement===ta){ return; }
+        if(ta && d.activeElement===ta && !needsRebind){ return; }
+        if(ta && needsRebind){ try{ta.blur();}catch(_){} }
         try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){}
         if(ta) ta.focus();
         const t=f.contentWindow&&f.contentWindow.term; if(t&&t.focus) t.focus();
+        needsRebind=false;
       }catch(_){}
     };
-    foc(); [80,250,600,1200].forEach(d=>setTimeout(foc, d));
+    if(forceRebind)setTimeout(foc,80);else foc();
+    [250,600,1200].forEach(d=>setTimeout(foc, d));
   }
   // A native Opt-1 window is hidden and reused rather than reloaded. AppKit
   // drops WebKit's text-input ownership while the NSPanel is ordered out, but
@@ -3185,7 +3194,7 @@
     const sid=m.dataset.sid||'';
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
     if(!f)return;
-    wsFocusTerm(f);refitTermFrame(f);
+    wsFocusTerm(f,true);refitTermFrame(f);
   }
   window.restoreWorkSurfaceFocus=restoreWorkSurfaceFocus;
   // Header tabs (one per 一级卡片 family). Split out of setActiveTerm so the data
