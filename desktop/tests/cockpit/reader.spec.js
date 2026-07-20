@@ -143,6 +143,19 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.reader-source')).toHaveText('预览');
   await page.locator('.termres .reader-res', { hasText: 'claude-stray 工作区变更' }).click();
   await expect(page.locator('.readercode')).toContainText('+aligned');
+  await page.evaluate(() => {
+    const original=window.refitTermFrame;
+    window.__READER_TERM_REFITS=0;
+    window.refitTermFrame=(frame)=>{window.__READER_TERM_REFITS++;return original(frame);};
+  });
+  await page.locator('.readeractions button', { hasText: '收起' }).click();
+  await expect(page.locator('.readerpane')).toBeHidden();
+  expect(await page.evaluate(() => {
+    const stack=document.querySelector('#termModal .termstack').getBoundingClientRect();
+    const work=document.querySelector('#termModal .termwork').getBoundingClientRect();
+    return Math.abs(stack.width-work.width);
+  })).toBeLessThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => window.__READER_TERM_REFITS)).toBeGreaterThan(0);
   if(process.env.STRAY_CAPTURE) await page.screenshot({path:'/tmp/stray-v3-reader-code.png'});
   await expect.poll(() => page.evaluate(() => window.__READER_SAVES.length)).toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);
