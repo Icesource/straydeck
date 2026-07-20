@@ -315,6 +315,21 @@ test('native workbench owns its dim backdrop and backdrop click always dismisses
   await expect.poll(() => page.evaluate(() => window.__NATIVE_CALLS.some(x => x.cmd === 'peek_work_surface'))).toBe(true);
 });
 
+test('clicking workbench controls and webterminal content never dismisses Opt 1', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.locator('.ttab.on').click();
+  await page.locator('.termidentity').click();
+  await page.locator('iframe[data-sid="card-A"]').click({ position: { x: 20, y: 20 } });
+  expect(await page.evaluate(() => window.__NATIVE_CALLS.filter(x => x.cmd === 'peek_work_surface'))).toEqual([]);
+  await expect(page.locator('#termModal')).toBeVisible();
+});
+
 test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'child-card', url: 'about:blank#stale' }],

@@ -154,6 +154,8 @@ pub fn make_key(win: &tauri::WebviewWindow) {
     }
     let ns = ptr as *mut Object;
     unsafe {
+        let mask: u64 = msg_send![ns, styleMask];
+        let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
         // WKWebView 只在 app 激活时才处理键盘事件 —— 非激活面板光 makeKey 不够(P0 spike
         // 用 raw CGEvent「验证可打字」是假象:真键盘走的是 active-app 路由)。所以工作面
         // 显示时激活 app + 成 key window,终端才真能打字。面板的 canJoinAllSpaces + 浮全屏
@@ -257,6 +259,12 @@ pub fn make_float(win: &tauri::WebviewWindow) {
         // layout-compatible technique used by make_panel), but unlike island/scrim this
         // panel stays activating so the terminal remains a real keyboard target.
         let _ = object_setClass(ns, work_surface_panel_class() as *const Class);
+        // A work surface must be an *activating* panel.  AppKit can preserve the
+        // non-activating bit when a reused panel crosses fullscreen Spaces; in
+        // that state xterm still paints but NSTextInputClient/IME never becomes
+        // active.  Clear it explicitly both here and in `make_key`.
+        let mask: u64 = msg_send![ns, styleMask];
+        let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
         let _: () = msg_send![ns, setFloatingPanel: YES];
         let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
@@ -619,9 +627,17 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
     // (鼠标坐标确实落在工作面透明窗内)误判成「点在窗内」而不收。
     let handler = ConcreteBlock::new(move |_event: *mut Object| {
         use tauri::Emitter;
-        // 点到别的 app(含穿透到后面 IDE 那一下)→ 收起。不能依赖 Focused(false)：
-        // 工作面初始化/切 key window 自己也会短暂发 focus false，曾把刚打开的窗秒收。
-        if crate::work_surface_is_visible(&app) {
+        // WKWebView/ttyd and native child-webviews may be delivered by another
+        // WebKit process, so their mouse-down can also appear in a global event
+        // monitor.  The old unconditional branch consequently dismissed Opt-1
+        // when the user clicked *inside* the terminal.  Internal interaction
+        // keeps Stray active; a real click into another app deactivates it.
+        let active = unsafe {
+            let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let value: objc::runtime::BOOL = msg_send![nsapp, isActive];
+            value != objc::runtime::NO
+        };
+        if should_dismiss_global_click(crate::work_surface_is_visible(&app), active) {
             crate::hide_work_surface(&app);
             let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
             crate::show_dock(&app);
@@ -640,6 +656,26 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn install_ws_peek_monitor(_app: tauri::AppHandle) {}
+
+fn should_dismiss_global_click(work_surface_visible: bool, stray_app_active: bool) -> bool {
+    work_surface_visible && !stray_app_active
+}
+
+#[cfg(test)]
+mod work_surface_event_tests {
+    use super::should_dismiss_global_click;
+
+    #[test]
+    fn internal_webview_click_never_dismisses_the_active_work_surface() {
+        assert!(!should_dismiss_global_click(true, true));
+    }
+
+    #[test]
+    fn a_real_click_into_another_app_dismisses_only_a_visible_surface() {
+        assert!(should_dismiss_global_click(true, false));
+        assert!(!should_dismiss_global_click(false, false));
+    }
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn make_panel(_win: &tauri::WebviewWindow) {}

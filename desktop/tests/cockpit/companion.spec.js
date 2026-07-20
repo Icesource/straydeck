@@ -42,10 +42,15 @@ test('an installed companion does not pull the resource out of the workbench', a
   await mount(page);
   await page.evaluate(() => {
     window.__COMPANION_MESSAGES = [];
-    Object.defineProperty(window, 'chrome', { configurable: true, value: { runtime: {
+    const runtime = {
       lastError: null,
       sendMessage(id, message, callback) { window.__COMPANION_MESSAGES.push({ id, message }); callback({ ok: true, reused: true }); },
-    } } });
+    };
+    // System Chrome exposes a non-configurable window.chrome while bundled
+    // Chromium may not expose it at all. Mock only the runtime surface so this
+    // contract test is portable across both runners.
+    if (window.chrome) Object.defineProperty(window.chrome, 'runtime', { configurable: true, value: runtime });
+    else Object.defineProperty(window, 'chrome', { configurable: true, value: { runtime } });
     STRAY_COMPANION = true;
   });
   await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
