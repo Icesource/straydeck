@@ -32,6 +32,8 @@ MAX_TEXT = 2 * 1024 * 1024
 MAX_DIFF = 3 * 1024 * 1024
 MAX_CURATED_FILES = 40
 TITLE_READ_BYTES = 64 * 1024
+REPO_CACHE_SECONDS = 600
+COLLECT_CACHE_SECONDS = 30
 _PRUNE = {"node_modules", "target", "build", "dist", ".idea", ".gradle", ".cache"}
 
 
@@ -285,13 +287,17 @@ class Registry:
         # refreshes automatically while large workspaces stay cheap to watch.
         self._repo_cache: dict[str, tuple[float, list[Path]]] = {}
         self._collect_cache: dict[str, tuple[float, str, dict]] = {}
+        # A browser poll can overlap an initial scan of a large product
+        # workspace. Serialize the same card/root so one slow scan cannot
+        # multiply into a permanent CPU storm.
+        self._collect_locks: dict[str, threading.Lock] = {}
 
     def _repos(self, root: Path) -> list[Path]:
         key = str(root)
         now = time.monotonic()
         with self._lock:
             cached = self._repo_cache.get(key)
-        if cached and now - cached[0] < 60:
+        if cached and now - cached[0] < REPO_CACHE_SECONDS:
             return cached[1]
         repos = discover_git_repos(key)
         with self._lock:
@@ -311,13 +317,21 @@ class Registry:
                 if k not in {"path", "repo", "root", "identity"}}
 
     def collect(self, card: dict, root: str, session_meta: list[dict] | None = None) -> dict:
+        base = Path(root).expanduser().resolve()
+        cache_key = f"{card.get('id') or ''}\0{base}"
+        with self._lock:
+            key_lock = self._collect_locks.setdefault(cache_key, threading.Lock())
+        with key_lock:
+            return self._collect(card, str(base), session_meta)
+
+    def _collect(self, card: dict, root: str, session_meta: list[dict] | None = None) -> dict:
         card_id = card.get("id") or ""
         base = Path(root).expanduser().resolve()
         cache_key = f"{card_id}\0{base}"
         now = time.monotonic()
         with self._lock:
             cached = self._collect_cache.get(cache_key)
-        if cached and now - cached[0] < 4:
+        if cached and now - cached[0] < COLLECT_CACHE_SECONDS:
             return cached[2]
         items: list[dict] = []
         seen: set[str] = set()

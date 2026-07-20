@@ -1,6 +1,8 @@
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
@@ -105,6 +107,34 @@ def test_legacy_remote_resource_survives_missing_workspace(tmp_path):
     assert [(row["type"], row["title"], row["status"]) for row in got] == [
         ("url", "旧卡片评审", "pending"),
     ]
+
+
+def test_overlapping_resource_polls_share_one_collection(tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    reg = _reader.Registry(tmp_path / "cache")
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def slow_repos(_root):
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return []
+
+    monkeypatch.setattr(reg, "_repos", slow_repos)
+    card = {"id": "card::overlap", "artifacts": []}
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(reg.collect(card, str(root))))
+               for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert calls == 1
+    assert len(results) == 3
 
 
 def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):
