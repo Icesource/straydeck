@@ -162,6 +162,13 @@ pub fn make_key(win: &tauri::WebviewWindow) {
         // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
+        // orderOut keeps WebKit's old WKContentView as AppKit's first
+        // responder even though its NSTextInputContext has been discarded.
+        // DOM still reports xterm's textarea as focused, so JS blur/focus alone
+        // is not enough to bring the macOS candidate window back. End the stale
+        // native responder chain before making the reused panel key; the
+        // delayed xterm focus then installs a fresh NSTextInputClient.
+        let _: BOOL = msg_send![ns, makeFirstResponder: std::ptr::null::<Object>()];
         let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
         let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
         let is_key: BOOL = msg_send![ns, isKeyWindow];

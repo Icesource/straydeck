@@ -127,10 +127,21 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     const original=window.refitTermFrame;
     window.__READER_OPEN_REFITS=0;
     window.refitTermFrame=(frame)=>{window.__READER_OPEN_REFITS++;return original(frame);};
+    // Re-rendering the workbench while a slow document request is pending
+    // must not invalidate/restart that request forever.
+    const originalFetch=window.fetch;
+    window.fetch=(url,...args)=>{
+      const response=originalFetch(url,...args);
+      return String(url).includes('/api/reader/content')&&String(url).includes('rid-md')
+        ? new Promise((resolve,reject)=>setTimeout(()=>Promise.resolve(response).then(resolve,reject),250))
+        : response;
+    };
+    window.__READER_RENDER_SPAM=setInterval(()=>renderReader('card-1'),25);
   });
   await resource.click();
   expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');
+  await page.evaluate(() => clearInterval(window.__READER_RENDER_SPAM));
   await expect(page.locator('.readerdoc strong')).toHaveText('Codex');
   await expect.poll(() => page.evaluate(() => window.__READER_OPEN_REFITS)).toBeGreaterThan(0);
   const splitGeometry=await page.evaluate(() => {
