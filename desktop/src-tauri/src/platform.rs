@@ -177,21 +177,57 @@ pub fn make_key(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_key(_win: &tauri::WebviewWindow) {}
 
-/// Give activation back to the application that was frontmost before Opt+1.
-/// Without this, hiding Stray's key work-surface panel promotes its hidden/full-
-/// screen dashboard and unexpectedly switches the user to the Opt+3 Space.
+/// PID of the application that currently receives key events.
 #[cfg(target_os = "macos")]
-pub fn deactivate_app() {
+pub fn frontmost_application_pid() -> Option<i32> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
     unsafe {
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let application: *mut Object = msg_send![workspace, frontmostApplication];
+        if application.is_null() {
+            None
+        } else {
+            let pid: i32 = msg_send![application, processIdentifier];
+            (pid > 0).then_some(pid)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_application_pid() -> Option<i32> {
+    None
+}
+
+/// Return key-event ownership to the exact application that was frontmost
+/// before Opt-1. Merely deactivating Stray is ambiguous when Stray also owns a
+/// fullscreen dashboard: AppKit may select that dashboard and change Spaces.
+#[cfg(target_os = "macos")]
+pub fn restore_application(pid: i32) {
+    use objc::runtime::{Object, BOOL, NO};
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let application: *mut Object = msg_send![
+            class!(NSRunningApplication),
+            runningApplicationWithProcessIdentifier: pid
+        ];
+        if !application.is_null() {
+            // NSApplicationActivateIgnoringOtherApps. Do not include
+            // ActivateAllWindows: for a fullscreen app we want the exact active
+            // Space/window, not all of its windows raised across displays.
+            let activated: BOOL = msg_send![application, activateWithOptions: 2_u64];
+            if activated != NO {
+                return;
+            }
+        }
+        // The originating app may have quit while Opt-1 was open.
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         let _: () = msg_send![nsapp, deactivate];
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn deactivate_app() {}
+pub fn restore_application(_pid: i32) {}
 
 /// 大看板(③)专用:切换 app 的激活策略。
 ///
@@ -274,6 +310,59 @@ pub fn make_float(win: &tauri::WebviewWindow) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
+
+/// Reassert the activating/key-window contract whenever the user clicks inside
+/// the work surface. A reused NSPanel crossing fullscreen Spaces can remain
+/// visible while AppKit routes its WebKit child event before promoting Stray;
+/// that leaves the xterm textarea without an active NSTextInputContext, so
+/// Latin key events appear to work but the IME candidate panel never opens.
+#[cfg(target_os = "macos")]
+pub fn install_work_surface_input_activation(win: &tauri::WebviewWindow) {
+    use block::ConcreteBlock;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let window_number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+    let window_ptr = ptr as usize;
+    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
+    let handler = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
+        if !event.is_null() {
+            let event_number: i64 = unsafe { msg_send![event, windowNumber] };
+            if event_number == window_number {
+                let ns = window_ptr as *mut Object;
+                unsafe {
+                    let mask: u64 = msg_send![ns, styleMask];
+                    let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
+                    let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+                    let _: () = msg_send![nsapp, activateIgnoringOtherApps: objc::runtime::YES];
+                    let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
+                    let context: *mut Object =
+                        msg_send![class!(NSTextInputContext), currentInputContext];
+                    if !context.is_null() {
+                        let _: () = msg_send![context, activate];
+                    }
+                }
+            }
+        }
+        event
+    });
+    let handler = handler.copy();
+    unsafe {
+        let _monitor: *mut Object = msg_send![
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: MASK
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_work_surface_input_activation(_win: &tauri::WebviewWindow) {}
 
 /// 纯色暗幕 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
 /// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。仅压暗，不使用毛玻璃效果。

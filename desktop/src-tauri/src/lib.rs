@@ -28,10 +28,15 @@ struct WorkSurfaceVisibility(std::sync::atomic::AtomicBool);
 /// to card B; monotonically increasing request ids make that old command a
 /// no-op instead of letting its child WebView reappear over the new card.
 struct ResourceViewerEpoch(Mutex<HashMap<String, u64>>);
-/// Whether the current work surface was summoned over another application.
-/// When it is dismissed, AppKit must relinquish Stray's activation; otherwise
-/// the hidden dashboard becomes Stray's next key window and macOS jumps to it.
-struct WorkSurfaceFromExternal(std::sync::atomic::AtomicBool);
+/// Application that owned keyboard focus immediately before Opt-1.
+///
+/// A Boolean "came from outside" is not enough on macOS: after Stray hides its
+/// key panel, `NSApplication.deactivate()` is free to promote Stray's fullscreen
+/// dashboard. Keep the exact process instead and hand activation back to it.
+struct WorkSurfaceOrigin {
+    external: std::sync::atomic::AtomicBool,
+    frontmost_pid: std::sync::atomic::AtomicI32,
+}
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
 /// 灵动岛一旦渲染,就接管托盘计数(岛用富 band 规则 + 子卡上卷,数字才和菜单栏对得上)。
@@ -187,7 +192,10 @@ pub fn run() {
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
             app.manage(WorkSurfaceVisibility(std::sync::atomic::AtomicBool::new(false)));
             app.manage(ResourceViewerEpoch(Mutex::new(HashMap::new())));
-            app.manage(WorkSurfaceFromExternal(std::sync::atomic::AtomicBool::new(true)));
+            app.manage(WorkSurfaceOrigin {
+                external: std::sync::atomic::AtomicBool::new(true),
+                frontmost_pid: std::sync::atomic::AtomicI32::new(0),
+            });
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
@@ -456,11 +464,28 @@ fn remember_work_surface_origin(app: &tauri::AppHandle) {
         .get_webview_window(tray::MAIN_LABEL)
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
-    if let Some(state) = app.try_state::<WorkSurfaceFromExternal>() {
-        state
-            .0
-            .store(!board_focused, std::sync::atomic::Ordering::SeqCst);
+    let frontmost_pid = platform::frontmost_application_pid().unwrap_or(0);
+    let own_pid = std::process::id() as i32;
+    let external_pid = work_surface_origin_pid(board_focused, frontmost_pid, own_pid);
+    if let Some(state) = app.try_state::<WorkSurfaceOrigin>() {
+        state.external.store(
+            external_pid.is_some(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        state.frontmost_pid.store(
+            external_pid.unwrap_or(0),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
+}
+
+fn work_surface_origin_pid(
+    board_focused: bool,
+    frontmost_pid: i32,
+    own_pid: i32,
+) -> Option<i32> {
+    (!board_focused && frontmost_pid > 0 && frontmost_pid != own_pid)
+        .then_some(frontmost_pid)
 }
 
 /// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
@@ -665,6 +690,7 @@ fn open_work_surface(
         return;
     };
     platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
+    platform::install_work_surface_input_activation(&win);
     fit_work_surface_to_active_monitor(&app);
     show_work_surface(&app);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
@@ -708,10 +734,13 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
         state.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     let handle = app.clone();
-    let return_to_external = app
-        .try_state::<WorkSurfaceFromExternal>()
-        .map(|state| state.0.load(std::sync::atomic::Ordering::SeqCst))
-        .unwrap_or(false);
+    let return_to_pid = app.try_state::<WorkSurfaceOrigin>().and_then(|state| {
+        state
+            .external
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| state.frontmost_pid.load(std::sync::atomic::Ordering::SeqCst))
+            .filter(|pid| *pid > 0)
+    });
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
             let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
@@ -731,8 +760,8 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = s.hide();
             platform::order_out(&s);
         }
-        if return_to_external {
-            platform::deactivate_app();
+        if let Some(pid) = return_to_pid {
+            platform::restore_application(pid);
         }
     });
 }
@@ -1110,7 +1139,7 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
 
 #[cfg(test)]
 mod policy_tests {
-    use super::dashboard_requires_regular;
+    use super::{dashboard_requires_regular, work_surface_origin_pid};
 
     #[test]
     fn dashboard_fullscreen_pins_regular_even_when_unfocused() {
@@ -1121,6 +1150,14 @@ mod policy_tests {
     fn dashboard_focus_pins_regular_and_idle_board_does_not() {
         assert!(dashboard_requires_regular(true, false));
         assert!(!dashboard_requires_regular(false, false));
+    }
+
+    #[test]
+    fn work_surface_remembers_the_exact_external_frontmost_application() {
+        assert_eq!(work_surface_origin_pid(false, 4242, 9000), Some(4242));
+        assert_eq!(work_surface_origin_pid(true, 4242, 9000), None);
+        assert_eq!(work_surface_origin_pid(false, 9000, 9000), None);
+        assert_eq!(work_surface_origin_pid(false, 0, 9000), None);
     }
 
     #[cfg(target_os = "macos")]
