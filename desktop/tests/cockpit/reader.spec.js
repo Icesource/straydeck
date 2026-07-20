@@ -123,10 +123,24 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres')).not.toContainText('??');
   if(process.env.STRAY_CAPTURE){await page.waitForTimeout(700);await page.screenshot({path:'/tmp/stray-v3-surface.png'});}
   await expect(resource).toContainText('Agent 双路线设计');
+  await page.evaluate(() => {
+    const original=window.refitTermFrame;
+    window.__READER_OPEN_REFITS=0;
+    window.refitTermFrame=(frame)=>{window.__READER_OPEN_REFITS++;return original(frame);};
+  });
   await resource.click();
   expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');
   await expect(page.locator('.readerdoc strong')).toHaveText('Codex');
+  await expect.poll(() => page.evaluate(() => window.__READER_OPEN_REFITS)).toBeGreaterThan(0);
+  const splitGeometry=await page.evaluate(() => {
+    const f=document.querySelector('.termstack iframe[data-sid="sid-1"]');
+    const stack=document.querySelector('.termstack').getBoundingClientRect();
+    const work=document.querySelector('.termwork').getBoundingClientRect();
+    return {stack:stack.width,work:work.width,frame:f.getBoundingClientRect().width};
+  });
+  expect(splitGeometry.stack).toBeLessThan(splitGeometry.work * .55);
+  expect(Math.abs(splitGeometry.frame-splitGeometry.stack)).toBeLessThanOrEqual(1);
   // AI may replace the display title with Chinese. Preview addressing must
   // still use the immutable locator/raw filename, never that friendly title.
   await page.locator('.termres .reader-res', { hasText: '资源工作面交互原型' }).click();

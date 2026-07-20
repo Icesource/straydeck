@@ -2423,6 +2423,22 @@
       m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       wireTermTabScroller(m.querySelector('.termtabs'));
+      // The reader changes the terminal pane through flex layout.  Long-lived
+      // ttyd iframes do not reliably receive a browser resize event for that
+      // parent-only geometry change, leaving xterm at the old column count and
+      // visually clipping its right half.  Observe the actual terminal width
+      // and refit the active session whenever that width really changes.
+      const termstack=m.querySelector('.termstack');
+      if(termstack&&window.ResizeObserver){
+        let lastWidth=-1;
+        m._termstackResizeObserver=new ResizeObserver(entries=>{
+          const width=Math.round((entries[0]&&entries[0].contentRect.width)||termstack.getBoundingClientRect().width);
+          if(width===lastWidth)return;lastWidth=width;
+          const active=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);
+          if(active)refitTermFrame(active);
+        });
+        m._termstackResizeObserver.observe(termstack);
+      }
       m.querySelector('.termbox').addEventListener('animationend',alignSurfaceResourceRail);
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
