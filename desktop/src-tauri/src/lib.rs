@@ -690,7 +690,6 @@ fn open_work_surface(
         return;
     };
     platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
-    platform::install_work_surface_input_activation(&win);
     fit_work_surface_to_active_monitor(&app);
     show_work_surface(&app);
     platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
@@ -859,6 +858,7 @@ fn summon_work_surface(
             show_work_surface(&app); // 保持上次位置/卡/状态
             let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
             platform::make_key(&w);
+            let _ = w.eval("window.restoreWorkSurfaceFocus&&window.restoreWorkSurfaceFocus()");
             hide_dock(&app);
         }
     } else if !sanitize(&sid).is_empty() {
@@ -1091,6 +1091,7 @@ fn restore_work_surface(app: tauri::AppHandle) {
         show_work_surface(&app); // 在上次位置召回(拖过就停在拖到的地方)
         let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
         platform::make_key(&w);
+        let _ = w.eval("window.restoreWorkSurfaceFocus&&window.restoreWorkSurfaceFocus()");
     }
     hide_dock(&app);
 }

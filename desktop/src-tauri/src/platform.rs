@@ -311,59 +311,6 @@ pub fn make_float(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
 
-/// Reassert the activating/key-window contract whenever the user clicks inside
-/// the work surface. A reused NSPanel crossing fullscreen Spaces can remain
-/// visible while AppKit routes its WebKit child event before promoting Stray;
-/// that leaves the xterm textarea without an active NSTextInputContext, so
-/// Latin key events appear to work but the IME candidate panel never opens.
-#[cfg(target_os = "macos")]
-pub fn install_work_surface_input_activation(win: &tauri::WebviewWindow) {
-    use block::ConcreteBlock;
-    use objc::runtime::Object;
-    use objc::{class, msg_send, sel, sel_impl};
-
-    let Ok(ptr) = win.ns_window() else { return };
-    if ptr.is_null() {
-        return;
-    }
-    let window_number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
-    let window_ptr = ptr as usize;
-    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
-    let handler = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
-        if !event.is_null() {
-            let event_number: i64 = unsafe { msg_send![event, windowNumber] };
-            if event_number == window_number {
-                let ns = window_ptr as *mut Object;
-                unsafe {
-                    let mask: u64 = msg_send![ns, styleMask];
-                    let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
-                    let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-                    let _: () = msg_send![nsapp, activateIgnoringOtherApps: objc::runtime::YES];
-                    let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
-                    let context: *mut Object =
-                        msg_send![class!(NSTextInputContext), currentInputContext];
-                    if !context.is_null() {
-                        let _: () = msg_send![context, activate];
-                    }
-                }
-            }
-        }
-        event
-    });
-    let handler = handler.copy();
-    unsafe {
-        let _monitor: *mut Object = msg_send![
-            class!(NSEvent),
-            addLocalMonitorForEventsMatchingMask: MASK
-            handler: &*handler
-        ];
-    }
-    std::mem::forget(handler);
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn install_work_surface_input_activation(_win: &tauri::WebviewWindow) {}
-
 /// 纯色暗幕 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
 /// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。仅压暗，不使用毛玻璃效果。
 #[cfg(target_os = "macos")]

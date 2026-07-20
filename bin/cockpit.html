@@ -3176,6 +3176,18 @@
     };
     foc(); [80,250,600,1200].forEach(d=>setTimeout(foc, d));
   }
+  // A native Opt-1 window is hidden and reused rather than reloaded. AppKit
+  // drops WebKit's text-input ownership while the NSPanel is ordered out, but
+  // the DOM still claims the old helper textarea is active. Re-entering through
+  // Opt-1 therefore needs an explicit focus handoff even though no tab changed.
+  function restoreWorkSurfaceFocus(){
+    const m=document.getElementById('termModal');if(!m)return;
+    const sid=m.dataset.sid||'';
+    const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    if(!f)return;
+    wsFocusTerm(f);refitTermFrame(f);
+  }
+  window.restoreWorkSurfaceFocus=restoreWorkSurfaceFocus;
   // Header tabs (one per 一级卡片 family). Split out of setActiveTerm so the data
   // refresh loop can re-run it — otherwise the tab's status icon froze at whatever
   // band it had when the terminal opened (e.g. stays 进行中 after the card已转「等你」).

@@ -330,6 +330,27 @@ test('clicking workbench controls and webterminal content never dismisses Opt 1'
   await expect(page.locator('#termModal')).toBeVisible();
 });
 
+test('reopening a reused Opt 1 surface restores the xterm input target', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.evaluate(() => {
+    const m=document.querySelector('#termModal'),f=m.querySelector('iframe[data-sid="card-A"]');
+    f.contentDocument.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea>';
+    const ta=f.contentDocument.querySelector('textarea');
+    ta.focus();m.style.display='none';ta.blur();m.style.display='';
+    window.restoreWorkSurfaceFocus();
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const f=document.querySelector('iframe[data-sid="card-A"]');
+    return f.contentDocument.activeElement?.classList.contains('xterm-helper-textarea');
+  })).toBe(true);
+});
+
 test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'child-card', url: 'about:blank#stale' }],
