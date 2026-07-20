@@ -3789,6 +3789,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/agent": "_handle_agent",
         "/api/happy-register": "_handle_happy_register",
         "/api/reader/state": "_handle_reader_state_save",
+        "/api/reader/hide": "_handle_reader_hide",
         "/api/upload-image": "_handle_upload_image",
     }
 
@@ -3827,6 +3828,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if not card_id or self._reader_card(card_id) is None:
             return self._reply(404, {"error": "card not found"})
         return self._reply(200, _READER.save_state(card_id, body.get("state") or {}))
+
+    def _handle_reader_hide(self, body: dict):
+        if _READER is None:
+            return self._reply(503, {"error": "reader unavailable"})
+        card_id = (body.get("card") or body.get("card_id") or "").strip()
+        rid = (body.get("rid") or "").strip()
+        if not card_id or self._reader_card(card_id) is None:
+            return self._reply(404, {"error": "card not found"})
+        result = _READER.hide_resource(card_id, rid)
+        return self._reply(200 if result.get("ok") else 404, result)
 
     def _handle_resource_refresh(self, body: dict):
         """DD-035 S2: 手动『⟳ 实查』one card's external resources now (bypasses the

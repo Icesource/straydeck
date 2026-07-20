@@ -338,8 +338,16 @@ test('clicking workbench controls and webterminal content never dismisses Opt 1'
     nativeSurface: true,
   });
   await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.evaluate(() => {
+    const left=document.querySelector('.termside');left.hidden=false;left.innerHTML='<div class="tside-context">family header</div>';
+    const right=document.querySelector('.termres');right.hidden=false;right.innerHTML='<div class="reader-rail-head">rail header</div>';
+  });
   await page.locator('.ttab.on').click();
   await page.locator('.termidentity').click();
+  await page.evaluate(() => {
+    document.querySelector('.termside').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    document.querySelector('.termres').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  });
   await page.locator('iframe[data-sid="card-A"]').click({ position: { x: 20, y: 20 } });
   expect(await page.evaluate(() => window.__NATIVE_CALLS.filter(x => x.cmd === 'peek_work_surface'))).toEqual([]);
   await expect(page.locator('#termModal')).toBeVisible();

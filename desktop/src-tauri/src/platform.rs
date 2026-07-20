@@ -701,7 +701,12 @@ pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
 pub fn install_ws_peek_monitor(_app: tauri::AppHandle) {}
 
 fn should_dismiss_global_click(work_surface_visible: bool, stray_app_active: bool) -> bool {
-    work_surface_visible && !stray_app_active
+    // The work surface and its two translucent rails are non-activating
+    // panels. AppKit can therefore report a rail click while NSApp is still
+    // inactive, which made this global heuristic dismiss valid interaction.
+    // Backdrop/scrim and explicit close already own dismissal deterministically.
+    let _ = (work_surface_visible, stray_app_active);
+    false
 }
 
 #[cfg(test)]
@@ -714,8 +719,8 @@ mod work_surface_event_tests {
     }
 
     #[test]
-    fn a_real_click_into_another_app_dismisses_only_a_visible_surface() {
-        assert!(should_dismiss_global_click(true, false));
+    fn global_activity_heuristics_never_override_explicit_backdrop_dismissal() {
+        assert!(!should_dismiss_global_click(true, false));
         assert!(!should_dismiss_global_click(false, false));
     }
 }

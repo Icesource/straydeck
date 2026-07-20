@@ -278,22 +278,7 @@ pub fn run() {
             // 工作面失焦半隐:点工作面外(你的 IDE)→ 缩右下角半隐。
             platform::install_ws_peek_monitor(handle.clone());
 
-            // 3.5 恢复胶囊 —— 常隐的小面板;工作面一收起(失焦)就浮到底部中央,点它召回。
-            let dock = WebviewWindowBuilder::new(app, DOCK_LABEL, WebviewUrl::App("dock.html".into()))
-                .title("stray dock")
-                .inner_size(248.0, 46.0)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .resizable(false)
-                .skip_taskbar(true)
-                .visible(false)
-                .build()?;
-            platform::make_panel(&dock); // 非激活面板(点它只 invoke,不抢焦)+ 浮全屏
-            position_dock(&dock);
-
-            // 3.6 纯色暗幕 —— 工作面召唤时铺在它正下方，轻量压暗背景并接住「点工作面外 /
+            // 3.5 纯色暗幕 —— 工作面召唤时铺在它正下方，轻量压暗背景并接住「点工作面外 /
             //     穿透工作面透明缝隙」的点击来收起。它不使用 blur / NSVisualEffectView；
             //     毛玻璃仍然只属于左右两张小卡片。
             let (mw, mh, mx, my) = active_monitor_bounds(&handle);
@@ -491,30 +476,14 @@ fn work_surface_origin_pid(
 /// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
 pub struct DockLabel(pub Mutex<(String, String)>);
 
-/// 恢复胶囊定位:贴当前显示器底部中央。
-fn position_dock(win: &tauri::WebviewWindow) {
-    if let Ok(Some(mon)) = win.primary_monitor() {
-        let s = mon.scale_factor();
-        let (mw, mh) = (mon.size().width as f64 / s, mon.size().height as f64 / s);
-        let (mx, my) = (mon.position().x as f64 / s, mon.position().y as f64 / s);
-        let (dw, dh) = (248.0, 46.0);
-        let _ = win.set_position(LogicalPosition { x: mx + (mw - dw) / 2.0, y: my + mh - dh - 26.0 });
-    }
-}
 /// 工作面收起 → 浮出胶囊(重定位以防显示器变了 + 浮全屏,和灵动岛同款集合行为)。
 /// 显示前把当前卡名/分带 eval 进胶囊。
 pub(crate) fn show_dock(app: &tauri::AppHandle) {
+    // The persistent bottom restore capsule duplicated Option-1 and became
+    // visual residue across Spaces. Keep this compatibility hook as a strict
+    // hide so old call sites and upgrades cannot resurrect an existing dock.
     if let Some(d) = app.get_webview_window(DOCK_LABEL) {
-        if let Some(st) = app.try_state::<DockLabel>() {
-            if let Ok(g) = st.0.lock() {
-                let name = serde_json::to_string(&g.0).unwrap_or_else(|_| "\"工作面\"".into());
-                let band = serde_json::to_string(&g.1).unwrap_or_else(|_| "\"\"".into());
-                let _ = d.eval(&format!("window.dockSet&&window.dockSet({name},{band})"));
-            }
-        }
-        position_dock(&d);
-        let _ = d.show();
-        platform::show_over_fullscreen(&d);
+        let _ = d.hide();
     }
 }
 fn hide_dock(app: &tauri::AppHandle) {

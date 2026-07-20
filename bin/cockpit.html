@@ -469,7 +469,7 @@
      1640/1700px; without these properties a laptop viewport lays the rails on
      top of the terminal even though the native host window is correctly sized. */
   body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:248px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 280px);right:auto;top:calc(6.5vh + 82px);transform:none;height:auto;max-height:calc(87vh - 82px);margin:0}
+  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 280px);right:auto;top:6.5vh;transform:none;height:auto;max-height:87vh;margin:0}
   /* On a phone or a very narrow LAN browser the three-column equation would
      make the center width negative. Keep the same workbench component, collapse
      only its auxiliary rails, and give the terminal the usable viewport. */
@@ -519,7 +519,7 @@
   body.surface-mode .tside-empty{padding:8px 6px 10px}
   body.surface-mode .tside-add{margin:6px 0 0;height:31px;box-shadow:none}
   body.surface-mode .reader-rail-head .rail-title{font-size:14px;font-weight:650;color:var(--ink);margin-top:6px}
-  body.surface-mode .reader-rail-head .rail-sub{font:10.5px var(--mono);color:var(--ink-faint);margin-top:2px}
+  body.surface-mode .reader-rail-head .rail-sub{font:11.5px/1.45 var(--sans);color:rgba(224,225,232,.58);margin-top:3px}
   body.surface-mode .reader-rail-loading{padding:24px 14px;color:var(--ink-faint);font:10.5px/1.6 var(--mono)}
   body.surface-mode .termres{padding:0;width:280px;gap:0;overflow:hidden}
   body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
@@ -542,13 +542,16 @@
   body.surface-mode .reader-rail-scroll .tr-h{display:flex;gap:8px;align-items:center;margin:2px 6px 7px}
   body.surface-mode .reader-rail-scroll .tr-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
   body.surface-mode .reader-rail-scroll .tr-h .tr-n{order:2}
-  body.surface-mode .reader-rail-scroll .reschip{grid-template-columns:27px minmax(0,1fr) auto;column-gap:6px;min-height:44px;padding:8px;margin-bottom:2px;border-radius:7px}
+  body.surface-mode .reader-rail-scroll .reschip{grid-template-columns:27px minmax(0,1fr) auto;column-gap:7px;min-height:48px;padding:8px;margin-bottom:2px;border-radius:7px;position:relative}
   body.surface-mode .reader-rail-scroll .reschip .rc-dot{display:none}
   body.surface-mode .reader-rail-scroll .reschip .rc-ty{font-size:8.5px;margin-top:2px}
   body.surface-mode .reader-rail-scroll .reschip .rc-main{min-width:0;display:block}
-  body.surface-mode .reader-rail-scroll .reschip .rc-l{font-size:11px;line-height:1.35;text-shadow:none}
-  body.surface-mode .reader-rail-scroll .reschip .rc-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;color:var(--ink-faint);margin-top:2px}
+  body.surface-mode .reader-rail-scroll .reschip .rc-l{font-size:12px;line-height:1.4;text-shadow:none}
+  body.surface-mode .reader-rail-scroll .reschip .rc-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px;line-height:1.4;color:rgba(216,217,225,.53);margin-top:2px}
   body.surface-mode .reader-rail-scroll .reschip .rc-r{align-self:start;margin-top:2px}
+  body.surface-mode .reader-rail-scroll .reschip .rc-remove{position:absolute;right:5px;bottom:4px;width:19px;height:19px;padding:0;border:0;border-radius:5px;background:transparent;color:rgba(220,221,228,.34);font:15px/19px var(--sans);cursor:pointer;opacity:0;transition:opacity .14s,color .14s,background .14s}
+  body.surface-mode .reader-rail-scroll .reschip:hover .rc-remove,body.surface-mode .reader-rail-scroll .reschip .rc-remove:focus-visible{opacity:1}
+  body.surface-mode .reader-rail-scroll .reschip .rc-remove:hover{color:#f1b0aa;background:rgba(220,90,80,.14)}
   body.surface-mode .reader-more{margin:7px 4px 9px;border:1px solid rgba(255,255,255,.065);border-radius:9px;background:rgba(255,255,255,.018);overflow:hidden}
   body.surface-mode .reader-more>summary{display:flex;align-items:center;gap:6px;padding:9px 10px;list-style:none;cursor:pointer;color:var(--ink-dim);font:10.5px var(--mono);user-select:none}
   body.surface-mode .reader-more>summary::-webkit-details-marker{display:none}
@@ -558,7 +561,7 @@
   body.surface-mode .reader-more[open] .more-chevron{transform:rotate(180deg)}
   body.surface-mode .reader-more-body{padding:0 4px 5px;border-top:1px solid rgba(255,255,255,.05)}
   body.surface-mode .reader-more-body .tr-sub{padding-top:8px}
-  body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink-faint);font-size:10px;line-height:1.5;background:rgba(20,20,25,.28)}
+  body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:rgba(216,217,225,.46);font-size:10.5px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
   body.surface-mode .termtabs{align-items:flex-end;gap:5px}
   body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20;font:500 11.5px/1 var(--sans);gap:7px}
@@ -2422,6 +2425,13 @@
       const _dn=_d?' data-tauri-drag-region="false"':'';
       m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
+      // Side rails are real parts of the work surface. Keep all blank/header
+      // clicks inside them so neither the DOM backdrop nor native shell can
+      // mistake a non-actionable patch of glass for an outside click.
+      for(const rail of m.querySelectorAll('.termside,.termres')){
+        rail.addEventListener('pointerdown',ev=>ev.stopPropagation());
+        rail.addEventListener('click',ev=>ev.stopPropagation());
+      }
       wireTermTabScroller(m.querySelector('.termtabs'));
       // The reader changes the terminal pane through flex layout.  Long-lived
       // ttyd iframes do not reliably receive a browser resize event for that
@@ -2870,7 +2880,7 @@
     const st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):((r.type==='diff'||r.type==='commits')&&r.status?`<span class="rc-st ${r.type==='diff'?'b-open':'b-done'}">${esc(r.status)}</span>`:(aiPending?'<span class="rc-st rc-ai">理解中</span>':''));
     const term=remote&&isResTerminal(r)?' term':'';
     const badge=remote?resLbl2(ty):(readerCategoryLabel(r.category)||readerKindLabel(r.kind)),sub=r.summary||r.subtitle||'',tip=[r.title,r.summary,r.locator||r.subtitle].filter(Boolean).join(' · ');
-    return `<button class="reschip reader-res k-${esc(ty)}${term}" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)"><span class="rc-dot"></span><span class="rc-ty">${esc(badge)}</span><span class="rc-main"><span class="rc-l" title="${esc(tip)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.locator||r.subtitle||'')}">${esc(sub)}</span></span><span class="rc-r">${st}</span></button>`;}
+    return `<div class="reschip reader-res k-${esc(ty)}${term}" role="button" tabindex="0" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openReaderResource(this.dataset.rid)}"><span class="rc-dot"></span><span class="rc-ty">${esc(badge)}</span><span class="rc-main"><span class="rc-l" title="${esc(tip)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.locator||r.subtitle||'')}">${esc(sub)}</span></span><span class="rc-r">${st}</span><button class="rc-remove" title="从当前卡片隐藏这项资料" aria-label="隐藏 ${esc(r.title)}" onclick="hideReaderResource(event,'${esc(r.id)}')">×</button></div>`;}
   function readerMoreGroup(label,items){return items.length?`<div class="tr-sub">${esc(label)} · ${items.length}</div>${items.map(readerResRow).join('')}`:''}
   function readerPreviewUrl(r){
     const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;
@@ -2911,10 +2921,25 @@
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
   function alignSurfaceResourceRail(){
     if(!document.body.classList.contains('surface-mode'))return;
-    const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),id=m&&m.querySelector('.termidentity'),box=m&&m.querySelector('.termbox');
-    if(!rail||!id||!box)return;
-    const ir=id.getBoundingClientRect(),br=box.getBoundingClientRect();
-    rail.style.top=Math.round(ir.top)+'px';rail.style.maxHeight=Math.max(120,Math.round(br.bottom-ir.top))+'px';rail.style.transform='none';
+    const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),box=m&&m.querySelector('.termbox');
+    if(!rail||!box||rail.hidden)return;
+    const br=box.getBoundingClientRect();
+    rail.style.maxHeight=Math.max(120,Math.round(br.height))+'px';rail.style.transform='none';
+    const rh=Math.min(br.height,rail.getBoundingClientRect().height);
+    rail.style.top=Math.round(br.top+(br.height-rh)/2)+'px';
+  }
+  async function hideReaderResource(event,rid){
+    event&&event.preventDefault();event&&event.stopPropagation();
+    const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;
+    try{
+      const q=await fetch(ORIGIN+'/api/reader/hide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card,rid})});
+      if(!q.ok)throw new Error('HTTP '+q.status);
+      const snapshot=READER_CARDS[card];if(snapshot)snapshot.resources=(snapshot.resources||[]).filter(x=>x.id!==rid);
+      delete READER_ITEMS[rid];closeReaderResource(null,rid);
+      const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');
+      if(row&&res&&row.id===card){delete res.dataset.readerSig;await loadReaderResources(row,res,codeLocList(row),true);}
+      toast('已从当前卡片隐藏，可在原始会话历史中保留');
+    }catch(error){toast('隐藏资料失败：'+String(error&&error.message||error));}
   }
   function readerState(card){return WORKBENCH.reader(card)}
   function saveReaderState(card){const payload=JSON.stringify({card,state:WORKBENCH.readerSnapshot(card)});return WORKBENCH.enqueue('reader:'+card,()=>fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));}

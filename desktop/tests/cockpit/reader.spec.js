@@ -56,6 +56,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
         ? ok({ id: 'rid-diff', kind: 'diff', text: 'diff --git a/a b/a\n+aligned', files: [{status:'M',path:'a',additions:1,deletions:0}], file_count:1, additions:1, deletions:0, mtime: 1 })
         : u.includes('rid-commits') ? ok({ id:'rid-commits',kind:'commits',text:'commit abc\n    stabilize reader',count:1,mtime:1 })
         : ok({ id: 'rid-md', kind: 'markdown', text: '# 双路线\n\n**Codex** 接棒。', mtime: 1 });
+      if (u.includes('/api/reader/hide') && opts.method === 'POST') { const {rid}=JSON.parse(opts.body);const at=resources.findIndex(x=>x.id===rid);if(at>=0)resources.splice(at,1);return ok({ok:true}); }
       if (u.includes('/api/reader/state') && opts.method === 'POST') { window.__READER_SAVES.push(JSON.parse(opts.body)); return ok({}); }
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
       return ok({});
@@ -95,12 +96,14 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
   await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
   await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
-  const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres'),i=box('.termidentity');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railIdentityGap:Math.round(r.top-i.top),railBottomOver:Math.round(r.bottom-c.bottom)}; });
+  const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railCenterGap:Math.round((r.top+r.bottom-c.top-c.bottom)/2),railBottomOver:Math.round(r.bottom-c.bottom)}; });
   expect(geometry.left).toBe(248); expect(geometry.right).toBe(280);
   expect(geometry.center).toBeGreaterThanOrEqual(1370);
   // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
   expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
-  expect(Math.abs(geometry.railIdentityGap)).toBe(0); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
+  expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
+  const subtitleStyle=await resource.locator('.rc-sub').evaluate(el=>({font:getComputedStyle(el).fontSize,color:getComputedStyle(el).color}));
+  expect(subtitleStyle.font).toBe('10.5px');expect(subtitleStyle.color).not.toBe('rgba(0, 0, 0, 0)');
   await page.locator('.ttab.on > .tt-status:not(.ttd)').evaluate(el => el.classList.add('running'));
   const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el),d=getComputedStyle(el.querySelector('.tt-status'));return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:d.width,spin:d.animationName}; });
   expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'9px',spin:'spin'});
@@ -181,6 +184,9 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     return Math.abs(stack.width-work.width);
   })).toBeLessThanOrEqual(1);
   await expect.poll(() => page.evaluate(() => window.__READER_TERM_REFITS)).toBeGreaterThan(0);
+  await resource.hover();await expect(resource.locator('.rc-remove')).toBeVisible();
+  await resource.locator('.rc-remove').click();
+  await expect(page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' })).toHaveCount(0);
   if(process.env.STRAY_CAPTURE) await page.screenshot({path:'/tmp/stray-v3-reader-code.png'});
   await expect.poll(() => page.evaluate(() => window.__READER_SAVES.length)).toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);

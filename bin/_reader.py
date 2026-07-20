@@ -322,7 +322,13 @@ class Registry:
         with self._lock:
             key_lock = self._collect_locks.setdefault(cache_key, threading.Lock())
         with key_lock:
-            return self._collect(card, str(base), session_meta)
+            snapshot = self._collect(card, str(base), session_meta)
+        hidden = set(self.load_state(card.get("id") or "").get("hidden") or [])
+        if not hidden:
+            return snapshot
+        return {**snapshot, "resources": [
+            item for item in snapshot.get("resources") or [] if item.get("id") not in hidden
+        ]}
 
     def _collect(self, card: dict, root: str, session_meta: list[dict] | None = None) -> dict:
         card_id = card.get("id") or ""
@@ -545,13 +551,39 @@ class Registry:
                 doc = json.loads(self.state_file.read_text())
             except Exception:
                 doc = {}
+            previous = doc.get(card_id) if isinstance(doc.get(card_id), dict) else {}
             clean = {k: state.get(k) for k in ("open", "active", "mode", "ratio") if k in state}
+            hidden = state.get("hidden", previous.get("hidden", []))
+            clean["hidden"] = list(dict.fromkeys(
+                str(value) for value in (hidden or []) if str(value).strip()
+            ))
             clean["updated_at"] = time.time()
             doc[card_id] = clean
             tmp = self.state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
             os.replace(tmp, self.state_file)
         return clean
+
+    def hide_resource(self, card_id: str, rid: str) -> dict:
+        """Hide one issued resource from one card without deleting history."""
+        item = self.get(rid, card_id)
+        if not item:
+            return {"ok": False, "error": "resource not found"}
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            try:
+                doc = json.loads(self.state_file.read_text())
+            except Exception:
+                doc = {}
+            state = doc.get(card_id) if isinstance(doc.get(card_id), dict) else {}
+            state = {**state, "hidden": list(dict.fromkeys([
+                *(state.get("hidden") or []), rid,
+            ])), "updated_at": time.time()}
+            doc[card_id] = state
+            tmp = self.state_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+            os.replace(tmp, self.state_file)
+        return {"ok": True, "card_id": card_id, "rid": rid, "state": state}
 
     def file_response(self, rid: str, card_id: str = "") -> tuple[Path, str] | None:
         item = self.get(rid, card_id)
