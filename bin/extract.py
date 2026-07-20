@@ -76,6 +76,7 @@ class SessionSummary:
     recent_user_prompts: list[str] = field(default_factory=list)  # last 3 real prompts
     last_assistant_summary: str | None = None  # first paragraph of most recent text reply
     edited_files: list[str] = field(default_factory=list)  # unique Write/Edit targets
+    mentioned_files: list[str] = field(default_factory=list)  # explicit local paths in conversation
     task_events: list[str] = field(default_factory=list)  # "created: …" / "completed: …"
     is_automation: bool = False  # set true for self-referential classify/agent runs
     # Files the agent handed the user via SendUserFile. The terminal CLI can't render

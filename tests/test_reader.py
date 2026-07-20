@@ -52,6 +52,32 @@ def test_edited_source_files_stay_in_diff_not_local_materials(tmp_path):
     assert any(r["type"] == "diff" for r in got["resources"])
 
 
+def test_diff_has_file_stats_and_feature_branch_has_commit_timeline(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    git(root, "init", "-b", "main"); git(root, "config", "user.email", "x@y"); git(root, "config", "user.name", "x")
+    (root / "base.txt").write_text("base\n"); git(root, "add", "."); git(root, "commit", "-m", "base")
+    git(root, "switch", "-c", "feature/card")
+    (root / "one.txt").write_text("one\ntwo\n"); git(root, "add", "."); git(root, "commit", "-m", "first card commit")
+    (root / "two.txt").write_text("three\n"); git(root, "add", "."); git(root, "commit", "-m", "second card commit")
+    (root / "one.txt").write_text("one\ntwo\nchanged\n")
+    (root / "new.md").write_text("# New\n\nline\n")
+
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::git", "artifacts": []}, str(root))
+    diff = next(r for r in got["resources"] if r["type"] == "diff")
+    commits = next(r for r in got["resources"] if r["type"] == "commits")
+    assert diff["file_count"] == 2
+    assert diff["additions"] == 4 and diff["deletions"] == 0
+    assert "+4 −0" in diff["subtitle"]
+    diff_content = reg.content(diff["id"], "card::git")
+    assert {f["path"] for f in diff_content["files"]} == {"one.txt", "new.md"}
+    assert commits["status"] == "2 个"
+    assert "2 commits ahead main" in commits["subtitle"]
+    history = reg.content(commits["id"], "card::git")
+    assert history["count"] == 2
+    assert "second card commit" in history["text"]
+
+
 def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
     reg = _reader.Registry(tmp_path / "cache")
@@ -68,14 +94,27 @@ def test_remote_review_keeps_semantic_title_repo_number_and_real_status(tmp_path
     assert item["ref_id"] == "28591661"
 
 
+def test_legacy_remote_resource_survives_missing_workspace(tmp_path):
+    reg = _reader.Registry(tmp_path / "cache")
+    card = {"id": "card::legacy", "artifacts": [{
+        "type": "mr", "ref_id": "28591661", "title": "旧卡片评审",
+        "url": "https://code.example.test/group/repo/codereview/28591661",
+        "status": "pending",
+    }]}
+    got = reg.collect(card, str(tmp_path / "already-deleted-workspace"))["resources"]
+    assert [(row["type"], row["title"], row["status"]) for row in got] == [
+        ("url", "旧卡片评审", "pending"),
+    ]
+
+
 def test_curated_local_documents_are_bounded_and_prefer_opened_files(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
-    for i in range(12):
+    for i in range(52):
         (root / f"file-{i}.md").write_text(str(i))
     reg = _reader.Registry(tmp_path / "cache")
     got = reg.collect({"id": "card::curated", "artifacts": []}, str(root), [{
         "cwd": str(root), "opened_files": ["file-0.md"],
-        "edited_files": [f"file-{i}.md" for i in range(1, 12)],
+        "edited_files": [f"file-{i}.md" for i in range(1, 52)],
     }])
     files = [r for r in got["resources"] if r["type"] == "file"]
     assert len(files) == _reader.MAX_CURATED_FILES
@@ -99,11 +138,27 @@ def test_explicit_committed_document_in_linked_worktree_is_a_card_resource(tmp_p
     }])
 
     files = [r for r in got["resources"] if r["type"] == "file"]
-    assert [r["title"] for r in files] == ["DD-048.md"]
+    assert [r["title"] for r in files] == ["Card lifecycle"]
+    assert files[0]["raw_title"] == "DD-048.md"
     assert files[0]["subtitle"] == "workspace-design · docs/design/DD-048.md"
     content = reg.content(files[0]["id"], "card::linked")
     assert content and content["text"] == "# Card lifecycle\n"
 
+
+def test_document_titles_and_fingerprints_are_immediate_and_paths_stay_private(tmp_path):
+    root = tmp_path / "workspace"; root.mkdir()
+    markdown = root / "opaque-name.md"; markdown.write_text("# 用户能看懂的设计标题\n\n内容\n")
+    prototype = root / "demo.html"; prototype.write_text("<title>资源工作面原型</title><h1>fallback</h1>")
+    reg = _reader.Registry(tmp_path / "cache")
+    got = reg.collect({"id": "card::titles", "artifacts": []}, str(root), [{
+        "cwd": str(root), "opened_files": [str(markdown), str(prototype)],
+    }])
+    files = {row["raw_title"]: row for row in got["resources"] if row["type"] == "file"}
+    assert files["opaque-name.md"]["title"] == "用户能看懂的设计标题"
+    assert files["demo.html"]["title"] == "资源工作面原型"
+    assert len(files["opaque-name.md"]["fingerprint"]) == 24
+    assert "identity" not in files["opaque-name.md"]
+    assert str(root) not in str(files["opaque-name.md"])
 
 def test_explicit_document_in_unrelated_repository_stays_outside_card_boundary(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()

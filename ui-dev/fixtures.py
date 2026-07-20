@@ -121,3 +121,30 @@ def build_live():
         "s4":  {"status": "done_unread", "status_since": _iso(40)},
         # s5 无 live → 靠 sealed 落「已完成」;s6 无 live → 靠 parked_until 落「挂起」
     }
+
+
+def build_reader_resources(card_id, origin=""):
+    """Card-scoped reader fixtures for the isolated workbench sandbox."""
+    origin = origin.rstrip("/")
+    common = [{
+        "id": f"{card_id}-mr", "card_id": card_id, "type": "url", "kind": "url",
+        "resource_type": "mr", "ref_id": "!4821", "title": "登录表单校验重构",
+        "subtitle": "acme-web · !4821", "status": "approved",
+        "url": f"{origin}/mock/mr/{card_id}" if origin else f"/mock/mr/{card_id}", "mtime": 0,
+    }, {
+        "id": f"{card_id}-md", "card_id": card_id, "type": "file", "kind": "markdown",
+        "title": "workbench-state.md", "subtitle": "docs/design/workbench-state.md",
+        "status": "会话相关", "mtime": 1,
+    }, {
+        "id": f"{card_id}-diff", "card_id": card_id, "type": "diff", "kind": "diff",
+        "title": "acme 工作区变更", "subtitle": ". · 3 files", "status": "未提交", "mtime": 1,
+    }]
+    if card_id == "c2":
+        common[0].update({"title": "支付网关回调验签", "ref_id": "!4822", "subtitle": "acme-web · !4822"})
+    return common
+
+
+def reader_content(rid):
+    if rid.endswith("-diff"):
+        return "diff --git a/src/state.js b/src/state.js\n@@ -1,2 +1,3 @@\n+const activeCard = state.tabs.active\n-oldAsyncResult.mount()\n+kernel.commit(token, result)\n"
+    return "# Workbench State Kernel\n\n当前卡片、终端 tab 与资源阅读器共享一个状态源。\n\n```js\nconst token = state.begin('reader-visible')\nstate.commit(token, event)\n```\n"

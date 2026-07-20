@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const HTML = fs.readFileSync(path.resolve(__dirname, '../../../bin/cockpit.html'), 'utf8');
+const WORKBENCH_STATE = fs.readFileSync(path.resolve(__dirname, '../../../bin/workbench-state.js'), 'utf8');
 const TARGET_URL = 'http://stray.test/?k=lan-token';
 
 // This suite verifies the three-pane Windows/LAN desktop experience. Narrow
@@ -13,6 +14,7 @@ test.use({ viewport: { width: 1512, height: 945 } });
 test('LAN browser overlays the same V3-light workbench without leaving the board', async ({ page }) => {
   await page.route('http://stray.test/**', route => {
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
+    if (new URL(route.request().url()).pathname === '/workbench-state.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKBENCH_STATE });
     return route.fulfill({ status: 204, body: '' });
   });
   await page.addInitScript(() => {
@@ -75,6 +77,7 @@ test('LAN browser overlays the same V3-light workbench without leaving the board
 test('LAN chat also mounts the V3 workbench instead of creating a legacy terminal modal', async ({ page }) => {
   await page.route('http://stray.test/**', route => {
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
+    if (new URL(route.request().url()).pathname === '/workbench-state.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKBENCH_STATE });
     return route.fulfill({ status: 204, body: '' });
   });
   await page.addInitScript(() => {

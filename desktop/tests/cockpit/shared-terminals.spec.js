@@ -165,10 +165,25 @@ test('a delayed terminal snapshot cannot resurrect or replace the tab clicked af
   expect((await page.locator('.ttab').allTextContents()).join(' ')).not.toContain('ghost-card');
 });
 
+test('a slow terminal open may finish in background but cannot steal the newer active card', async ({ page }) => {
+  await mount(page, { deferredSid: 'slow-A' });
+  await page.evaluate(() => { void window.openTerminal(null, 'slow-A'); });
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('slow-A');
+  await page.evaluate(async () => { await window.openTerminal(null, 'fast-B'); });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'fast-B');
+  await page.evaluate(() => window.__RESOLVE_TERM());
+  await page.waitForTimeout(50);
+
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'fast-B');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /fast-B/);
+  await expect(page.locator('iframe[data-sid="slow-A"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="fast-B"]')).toHaveCount(1);
+});
+
 test('rapid tab open then close is persisted in user order', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {
-    await _termIntentWrite;
+    await WORKBENCH.queued('terminal-tabs');
     const originalFetch = window.fetch;
     window.__INTENT_ORDER = [];
     window.fetch = (url, opts) => {

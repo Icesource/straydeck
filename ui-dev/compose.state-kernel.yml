@@ -1,0 +1,34 @@
+services:
+  workbench-state-kernel:
+    build:
+      context: ..
+      dockerfile: ui-dev/Dockerfile.real
+    environment:
+      STRAY_BIND: 0.0.0.0
+      STRAY_PORTS: 9876
+      STRAY_CACHE_DIR: /data/cache
+      STRAY_PROJECTS_DIR: /data/claude-projects
+      STRAY_CODEX_INGEST: "1"
+      CODEX_HOME: /data/codex
+    ports:
+      - "19876:9876"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - state-kernel-cache:/data/cache
+      - state-kernel-codex:/data/codex
+      - state-kernel-workspace:/workspace
+      - state-kernel-claude-projects:/data/claude-projects
+      - ${HOME}/.codex/auth.json:/run/secrets/codex-auth.json:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9876/ping', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  state-kernel-cache:
+  state-kernel-codex:
+  state-kernel-workspace:
+  state-kernel-claude-projects:

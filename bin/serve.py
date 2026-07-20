@@ -70,6 +70,7 @@ DELETED_JSON = CACHE_DIR / "deleted_ids.json"
 PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (id+sessions -> wake_at)
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
+WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -327,6 +328,20 @@ _TMUX_SOCKET = os.environ.get("STRAY_TMUX_SOCKET") or "stray"
 # STRAY_NO_BG=1: skip first-sync / update checks / derived scheduler (tests).
 _NO_BG = os.environ.get("STRAY_NO_BG") == "1"
 
+try:
+    import _resource_enrichment
+    _RESOURCE_ENRICHER = _resource_enrichment.ResourceEnricher(
+        CACHE_DIR,
+        enabled=(not _NO_BG and os.environ.get("STRAY_RESOURCE_AI", "1") != "0"),
+        # Resource copy is global derived data, not a turn in the card's old
+        # session.  Follow the configured background Agent so migrated Claude
+        # cards can still be enriched after the user switches to Codex.
+        worker_factory=lambda _card: _background_worker(),
+    )
+except Exception as _resource_enrichment_error:
+    print(f"[serve] resource enrichment unavailable: {_resource_enrichment_error}", file=sys.stderr)
+    _RESOURCE_ENRICHER = None
+
 LIVE_DIR = CACHE_DIR / "live"  # DD-015 Stage 1: per-session live status
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
@@ -447,6 +462,30 @@ def _forget_terminal_tab(sid: str) -> dict:
         doc["sids"] = [s for s in doc["sids"] if s != sid]
         if doc.get("active") == sid:
             doc["active"] = doc["sids"][-1] if doc["sids"] else ""
+        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+        tmp.replace(TERMINAL_TABS_JSON)
+        return doc
+
+
+def _replace_terminal_tab_identity(old_sid: str, new_sid: str) -> dict:
+    """Atomically hand a pending Codex tab from its token to the real sid.
+
+    The ttyd registry already performs this handoff. The durable navigation
+    state must move in the same transaction or the next three-second cockpit
+    reconciliation removes the just-created tab even though its terminal and
+    Agent are healthy.
+    """
+    if not old_sid or not new_sid or old_sid == new_sid:
+        return _load_terminal_tabs()
+    with _cache_lock("terminal-tabs"):
+        doc = _load_terminal_tabs()
+        doc["sids"] = list(dict.fromkeys(
+            new_sid if sid == old_sid else sid for sid in doc["sids"]
+        ))[-12:]
+        if doc.get("active") == old_sid:
+            doc["active"] = new_sid
         TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
         tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
@@ -1079,6 +1118,7 @@ def _background_worker():
 def _rekey_captured_terminals() -> None:
     """Move token-keyed Codex card/chat terminals to captured real sids."""
     changed = False
+    rekeyed_tabs = []
     if _created is not None:
         for token, ent in _created.load(str(CREATED_JSON)).items():
             sid = ent.get("sid")
@@ -1086,6 +1126,7 @@ def _rekey_captured_terminals() -> None:
                 moved = _TERMINALS.pop(token)
                 moved["route_key"] = token
                 _TERMINALS[sid] = moved
+                rekeyed_tabs.append((token, sid))
                 changed = True
     for agent_name in ("claude", "codex"):
         ent = _chat.session_for(CACHE_DIR, agent_name) or {}
@@ -1094,9 +1135,12 @@ def _rekey_captured_terminals() -> None:
             moved = _TERMINALS.pop(token)
             moved["route_key"] = token
             _TERMINALS[sid] = moved
+            rekeyed_tabs.append((token, sid))
             changed = True
     if changed:
         _save_terminals()
+        for token, sid in rekeyed_tabs:
+            _replace_terminal_tab_identity(token, sid)
 
 
 def _happy_state() -> dict:
@@ -3467,10 +3511,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 pass
             root = root or _resume_cwd_for(sid)
         root = root or ((card.get("linked_cwds") or [""])[0])
-        if not root or not Path(root).expanduser().is_dir():
-            return self._reply(200, {"card_id": card_id, "root": root,
-                                     "resources": [], "state": _READER.load_state(card_id)})
+        # A legacy card's repository may have moved or been deleted while its
+        # MR/Issue/deployment artifacts are still valuable.  Registry.collect
+        # safely yields no local files for a missing root, but can still upgrade
+        # those remote artifacts into the new resource model.  Do not let an
+        # unavailable workspace erase an existing card's external resources.
+        root = root or str(CACHE_DIR / "missing-workspace")
         data = _READER.collect(card, root, metas)
+        if _RESOURCE_ENRICHER is not None:
+            data["resources"] = _RESOURCE_ENRICHER.overlay_and_schedule(
+                card, data.get("resources") or [], _READER)
         data["state"] = _READER.load_state(card_id)
         return self._reply(200, data)
     def _handle_reader_content(self):
@@ -3681,6 +3731,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_reader_preview(path)
         if path in ("/", "/index", "/index.html", "/cockpit", "/cockpit.html"):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
+        if path == "/workbench-state.js":
+            return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":
@@ -4451,6 +4503,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                              "name": "stray-" + term_key[:8], "based": True,
                              "happy": new_agent.name == "claude" and _happy_enabled()}
         _save_terminals()
+        # The server is the cross-window source of truth for open tabs. Record
+        # the provisional token now; SessionStart will atomically rekey it to
+        # the real Codex sid. Relying only on browser memory made a newly created
+        # terminal disappear on the next reconciliation tick.
+        _remember_terminal_tabs([term_key], term_key)
         if _created is not None:
             try:
                 _created.register(str(CREATED_JSON), token,

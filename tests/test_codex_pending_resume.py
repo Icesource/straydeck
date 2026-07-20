@@ -64,6 +64,9 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
     }
     monkeypatch.setattr(serve, "CREATED_JSON", created)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    tabs = tmp_path / "terminal-tabs.json"
+    tabs.write_text(json.dumps({"sids": ["other", "new-token"], "active": "new-token"}))
+    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tabs)
     monkeypatch.setattr(serve, "_TERMINALS", terminals)
     monkeypatch.setattr(serve, "_save_terminals", lambda: None)
 
@@ -71,6 +74,9 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
 
     assert "new-token" not in terminals
     assert terminals["codex-sid"]["route_key"] == "new-token"
+    assert json.loads(tabs.read_text()) == {
+        "sids": ["other", "codex-sid"], "active": "codex-sid",
+    }
     h = object.__new__(serve.Handler)
     assert h._term_url("codex-sid").startswith("/term/new-token/")
 
