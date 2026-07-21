@@ -837,7 +837,6 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = child.close();
         }
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
-            platform::release_work_surface_input(&w);
             let _ = w.hide();
             platform::order_out(&w);
         }

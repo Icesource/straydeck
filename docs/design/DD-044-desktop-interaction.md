@@ -168,7 +168,7 @@
 2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
 
 **2026-07-20 · 输入法生命周期收口**:
-- “Accessory + 可激活 NSPanel”只解决窗口能落在外部全屏 Space，不代表复用后的 WKWebView 自动重新取得 `NSTextInputClient`。`orderOut` 后 DOM 仍可能显示 textarea focused，但原生 first responder 已失效。
+- “Accessory + 可激活 NSPanel”负责让窗口落在外部全屏 Space，并让 WKWebView 持有 `NSTextInputClient`。隐藏/重开时不得把原生 first responder 强制清成 nil；`ea16f68` 的这项尝试会让拉丁字符仍可输入、但 macOS 中文候选窗消失，已按用户确认可用的 `d38230d` 行为回退。
 - 工作面显示/隐藏改为单一 generation 状态机。激活策略、暗幕、工作面层级、`makeKeyAndOrderFront` 和输入就绪事件都在同一个主线程事务中完成；旧 hide/show 回调不得作用于新 generation。移除暗幕轮询重排。
 - 工作面显示期间 Stray 临时成为 active app；收起后按召唤前记录的 PID 精确恢复原应用，不用无目标的 `NSApplication.deactivate()`。
 - 前端只在原生层确认 active + key 后做一次 xterm focus handoff。iframe 未加载时由 load 消费 pending generation；IME composition 期间延后。禁止用多轮 `setTimeout(focus)` 掩盖时序问题。

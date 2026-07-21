@@ -200,13 +200,11 @@ pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNative
         // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
-        // orderOut keeps WebKit's old WKContentView as AppKit's first
-        // responder even though its NSTextInputContext has been discarded.
-        // DOM still reports xterm's textarea as focused, so JS blur/focus alone
-        // is not enough to bring the macOS candidate window back. End the stale
-        // native responder chain before making the reused panel key; the
-        // delayed xterm focus then installs a fresh NSTextInputClient.
-        let _: BOOL = msg_send![ns, makeFirstResponder: std::ptr::null::<Object>()];
+        // Do not clear the native first responder here. The user-confirmed
+        // d38230d implementation preserved WKWebView's NSTextInputClient across
+        // an Opt-1 hide/show. Clearing it to nil (ea16f68) coincides exactly
+        // with the regression where Latin input still works but the macOS IME
+        // candidate window no longer appears.
         let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
         let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
         let is_key: BOOL = msg_send![ns, isKeyWindow];
@@ -240,25 +238,6 @@ pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNative
         has_input_context: true,
     }
 }
-
-#[cfg(target_os = "macos")]
-pub fn release_work_surface_input(win: &tauri::WebviewWindow) {
-    use objc::runtime::{Object, BOOL};
-    use objc::{msg_send, sel, sel_impl};
-    let Ok(ptr) = win.ns_window() else {
-        return;
-    };
-    if ptr.is_null() {
-        return;
-    }
-    unsafe {
-        let ns = ptr as *mut Object;
-        let _: BOOL = msg_send![ns, makeFirstResponder: std::ptr::null::<Object>()];
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn release_work_surface_input(_win: &tauri::WebviewWindow) {}
 
 #[cfg(target_os = "macos")]
 pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
