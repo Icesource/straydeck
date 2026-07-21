@@ -11,6 +11,8 @@ fn main() {
         "close_work_surface",
         "peek_work_surface",
         "restore_work_surface",
+        "request_work_surface_input",
+        "work_surface_focus_diagnostics",
         "open_dashboard",
         "open_external",
         "open_resource_viewer",

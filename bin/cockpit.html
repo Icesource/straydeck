@@ -1123,7 +1123,7 @@
   // Native work-surface focus is generation based. A pending generation is
   // consumed once the matching xterm iframe exists; no blind focus timer races
   // AppKit, terminal loading, or a newer Opt-1 invocation.
-  let _wsInputGeneration=0,_wsPendingInputGeneration=0;
+  let _wsInputGeneration=0,_wsPendingInputGeneration=0,_wsInputDispatch=0;
   function beginImeComposition(){_imeComposing=true;}
   function endImeComposition(){_imeComposing=false;drainWorkSurfaceInput();}
   // ── 【临时诊断,定位完即删】用户 2026-07-09:中文 IME 下 Shift+标点要按两次。只记录、不改行为。
@@ -3320,6 +3320,10 @@
   }
   function applyWorkSurfaceInput(generation){
     generation=Number(generation)||0;if(!generation||generation<_wsInputGeneration)return false;
+    // A hidden NSPanel can lose compositionend together with its old AppKit
+    // text client. A strictly newer native generation is a new summon, so that
+    // composition cannot still be valid and must not block the new focus claim.
+    if(generation>_wsInputGeneration)_imeComposing=false;
     _wsInputGeneration=generation;
     if(_imeComposing){_wsPendingInputGeneration=generation;return false;}
     const m=document.getElementById('termModal'),sid=m&&m.dataset.sid||'';
@@ -3328,7 +3332,13 @@
     _wsPendingInputGeneration=0;refitTermFrame(f);return true;
   }
   function drainWorkSurfaceInput(){if(_wsPendingInputGeneration)applyWorkSurfaceInput(_wsPendingInputGeneration);}
-  function onWorkSurfaceInputReady(event){const p=event&&event.payload||event||{};applyWorkSurfaceInput(p.generation);}
+  function onWorkSurfaceInputReady(event){
+    const p=event&&event.payload||event||{},generation=Number(p.generation)||0,dispatch=++_wsInputDispatch;
+    // Tauri delivers this while AppKit is still unwinding the make-key call.
+    // Rebinding synchronously can attach xterm to the retiring input context;
+    // one task boundary lets WKWebView observe the new key-window ownership.
+    setTimeout(()=>{if(dispatch===_wsInputDispatch)applyWorkSurfaceInput(generation);},0);
+  }
   window.onWorkSurfaceInputReady=onWorkSurfaceInputReady;
   // Native reader close and first page load both request the same main-thread
   // focus transaction. Browser/mock mode falls back to the current generation.
@@ -3787,7 +3797,11 @@
     // (穿透那一下激活后面 app → 工作面失焦 → 隐藏)。所以这里只管接得住的空白。
     document.addEventListener('mousedown', e=>{
       const t=e.target;
-      if(t && t.closest && t.closest('.termbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      // The two rails are first-class work-surface controls, including their
+      // blank padding and section headers. This listener runs in capture phase,
+      // before the rails' own stopPropagation handlers, so the containers
+      // themselves must be part of the safe hit region.
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。
@@ -3812,31 +3826,40 @@
     (function(){ let n=0; setInterval(()=>{ if(document.visibilityState!=='hidden')
       document.documentElement.style.setProperty('--ws-nudge',(n=n?0:1)?'0.4px':'0px'); }, 220); })();
     // 终端浮层「关闭」= 隐藏整个桌面工作面浮窗(不是只藏 modal 留空透明窗)。
-    if(window.__TAURI__){
-      const inv=(c)=>{try{window.__TAURI__.core.invoke(c);}catch(_){}};
-      window.hideTerm=function(){ hideNativeResource();inv('close_work_surface'); };
-      // Install before asking native code to reclaim input. The handshake covers
-      // the first-created WebView where the initial native event may have fired
-      // before cockpit finished loading.
-      try{
-        window.__TAURI__.event.listen('work-surface-input-ready',onWorkSurfaceInputReady)
-          .then(()=>window.__TAURI__.core.invoke('request_work_surface_input'));
-      }catch(_){}
-      // 半隐胶囊:右下角细条,显当前卡名 + 字形,点它复位。
-      var cap=document.createElement('div'); cap.className='ws-cap';
-      cap.innerHTML='<span class="wsc-dot"></span><span class="wsc-name"></span><span class="wsc-hint">⤢</span>';
-      document.body.appendChild(cap);
-      function wsPeekShow(){
-        var sid=getTermModal()&&getTermModal().dataset.sid, nm=sid||'', band='running';
-        try{ var fam=termFamily(sid); if(fam&&fam.root){ nm=fam.root.name||nm; band=fam.root.band||band; } }catch(_){}
-        cap.querySelector('.wsc-name').textContent=nm;
-        cap.querySelector('.wsc-dot').className='wsc-dot '+(band==='needs'?'needs':(band==='idle'||band==='done'?'idle':''));
-        document.body.classList.add('ws-peeked');
-      }
-      try{ window.__TAURI__.event.listen('ws-peeked', wsPeekShow); }catch(_){}
-    }else{
-      window.hideTerm=exitBoardSurface;
+    // 工作面是远程 URL WebView,Tauri bridge 有可能比页面脚本晚到。有限重试
+    // 避免冷启动永久漏掉 input-ready 监听,普通浏览器也不会无限轮询。
+    window.hideTerm=function(){
+      hideNativeResource();
+      try{const core=window.__TAURI__&&window.__TAURI__.core;if(core){core.invoke('close_work_surface');return;}}catch(_){}
+      exitBoardSurface();
+    };
+    var cap=document.createElement('div'); cap.className='ws-cap';
+    cap.innerHTML='<span class="wsc-dot"></span><span class="wsc-name"></span><span class="wsc-hint">⤢</span>';
+    document.body.appendChild(cap);
+    function wsPeekShow(){
+      var sid=getTermModal()&&getTermModal().dataset.sid, nm=sid||'', band='running';
+      try{ var fam=termFamily(sid); if(fam&&fam.root){ nm=fam.root.name||nm; band=fam.root.band||band; } }catch(_){}
+      cap.querySelector('.wsc-name').textContent=nm;
+      cap.querySelector('.wsc-dot').className='wsc-dot '+(band==='needs'?'needs':(band==='idle'||band==='done'?'idle':''));
+      document.body.classList.add('ws-peeked');
     }
+    let nativeBridgeInstalling=false,nativeBridgeInstalled=false;
+    function installSurfaceBridge(attempt){
+      if(nativeBridgeInstalled||nativeBridgeInstalling)return;
+      const api=window.__TAURI__;
+      if(!api||!api.core||!api.event){if(attempt<200)setTimeout(()=>installSurfaceBridge(attempt+1),50);return;}
+      nativeBridgeInstalling=true;
+      document.documentElement.classList.add('surface-host');
+      document.body.classList.remove('board-surface-mode');
+      try{api.event.listen('ws-peeked',wsPeekShow);}catch(_){}
+      try{
+        Promise.resolve(api.event.listen('work-surface-input-ready',onWorkSurfaceInputReady)).then(()=>{
+          nativeBridgeInstalling=false;nativeBridgeInstalled=true;
+          try{Promise.resolve(api.core.invoke('request_work_surface_input')).catch(()=>{});}catch(_){}
+        },()=>{nativeBridgeInstalling=false;setTimeout(()=>installSurfaceBridge(attempt+1),50);});
+      }catch(_){nativeBridgeInstalling=false;setTimeout(()=>installSurfaceBridge(attempt+1),50);}
+    }
+    installSurfaceBridge(0);
   }
   // Workbench scrollbars stay quiet at rest; a short-lived class also reveals
   // the thumb during wheel/trackpad scrolling when the pointer is not hovering

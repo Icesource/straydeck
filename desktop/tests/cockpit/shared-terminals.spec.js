@@ -9,8 +9,19 @@
 // set is restored from the server list and the active tab from localStorage.
 const { test, expect } = require('@playwright/test');
 const path = require('path');
+const fs = require('fs');
 
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
+
+test('remote work surface capability grants the native input handshake commands', async () => {
+  const root=path.resolve(__dirname,'../..','..');
+  const capability=JSON.parse(fs.readFileSync(path.join(root,'desktop/src-tauri/capabilities/remote.json'),'utf8'));
+  const build=fs.readFileSync(path.join(root,'desktop/src-tauri/build.rs'),'utf8');
+  for(const command of ['request_work_surface_input','work_surface_focus_diagnostics']){
+    expect(build).toContain(`"${command}"`);
+    expect(capability.permissions).toContain('allow-'+command.replaceAll('_','-'));
+  }
+});
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
 async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, hash = '', nativeSurface = false } = {}) {
@@ -348,7 +359,7 @@ test('native workbench owns its dim backdrop and backdrop click always dismisses
   await expect.poll(() => page.evaluate(() => window.__NATIVE_CALLS.some(x => x.cmd === 'peek_work_surface'))).toBe(true);
 });
 
-test('clicking workbench controls and webterminal content never dismisses Opt 1', async ({ page }) => {
+test('clicking either complete workbench rail and webterminal content never dismisses Opt 1', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
     activeSeed: 'card-A',
@@ -363,8 +374,19 @@ test('clicking workbench controls and webterminal content never dismisses Opt 1'
   await page.locator('.ttab.on').click();
   await page.locator('.termidentity').click();
   await page.evaluate(() => {
-    document.querySelector('.termside').dispatchEvent(new MouseEvent('click',{bubbles:true}));
-    document.querySelector('.termres').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    const left=document.querySelector('.termside'),right=document.querySelector('.termres');
+    left.hidden=false;left.innerHTML='<div class="tside-context">family header</div>';
+    right.hidden=false;right.innerHTML='<div class="reader-rail-head">rail header</div>';
+    // The dismissal listener is capture-phase mousedown. Dispatch the complete
+    // click sequence against both the container background and its header so a
+    // bubble-only click test cannot accidentally miss this regression.
+    for(const target of [
+      left,
+      left.querySelector('.tside-context'),
+      right,
+      right.querySelector('.reader-rail-head'),
+    ]) for(const type of ['pointerdown','mousedown','mouseup','click'])
+      target.dispatchEvent(new MouseEvent(type,{bubbles:true}));
   });
   await page.locator('iframe[data-sid="card-A"]').click({ position: { x: 20, y: 20 } });
   expect(await page.evaluate(() => window.__NATIVE_CALLS.filter(x => x.cmd === 'peek_work_surface'))).toEqual([]);
@@ -400,6 +422,24 @@ test('reopening a reused Opt 1 surface restores the xterm input target', async (
   expect(await page.evaluate(() => window.__IME_REBIND)).toEqual({focus:2,blur:1});
 });
 
+test('a late Tauri bridge still installs the native input handshake', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+  });
+  await page.evaluate(() => {
+    window.__NATIVE_CALLS=[];window.__NATIVE_EVENTS={};
+    window.__TAURI__={
+      core:{invoke:(cmd,args)=>{window.__NATIVE_CALLS.push({cmd,args});return Promise.resolve();}},
+      event:{listen:(name,fn)=>{window.__NATIVE_EVENTS[name]=fn;return Promise.resolve(()=>{});}},
+    };
+  });
+  await expect.poll(() => page.evaluate(() => window.__NATIVE_CALLS.map(x=>x.cmd))).toContain('request_work_surface_input');
+  await expect(page.locator('html')).toHaveClass(/surface-host/);
+  await expect(page.locator('body')).not.toHaveClass(/board-surface-mode/);
+});
+
 test('native input generations reject stale focus and defer during IME composition', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
@@ -408,7 +448,7 @@ test('native input generations reject stale focus and defer during IME compositi
     nativeSurface: true,
   });
   await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const f=document.querySelector('iframe[data-sid="card-A"]'),d=f.contentDocument;
     d.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea><input id="other">';
     const ta=d.querySelector('textarea'),other=d.querySelector('#other');
@@ -417,18 +457,46 @@ test('native input generations reject stale focus and defer during IME compositi
     ta.addEventListener('blur',()=>window.__COMPOSITION_FOCUS.blur++);
     ta.focus();
     onWorkSurfaceInputReady({payload:{generation:5}});
+    await new Promise(resolve=>setTimeout(resolve,0));
     other.focus();
     onWorkSurfaceInputReady({payload:{generation:4}});
+    await new Promise(resolve=>setTimeout(resolve,0));
     window.__STALE_INPUT_TARGET=d.activeElement.id;
     ta.focus();
     beginImeComposition();
     const before={...window.__COMPOSITION_FOCUS};
-    onWorkSurfaceInputReady({payload:{generation:6}});
+    onWorkSurfaceInputReady({payload:{generation:5}});
+    await new Promise(resolve=>setTimeout(resolve,0));
     window.__COMPOSING_DID_NOT_REFOCUS=JSON.stringify(before)===JSON.stringify(window.__COMPOSITION_FOCUS);
     endImeComposition();
   });
   expect(await page.evaluate(() => window.__STALE_INPUT_TARGET)).toBe('other');
   expect(await page.evaluate(() => window.__COMPOSING_DID_NOT_REFOCUS)).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const f=document.querySelector('iframe[data-sid="card-A"]');
+    return f.contentDocument.activeElement?.className;
+  })).toContain('xterm-helper-textarea');
+});
+
+test('a new Opt 1 generation clears composition state stranded by panel hide', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.evaluate(async () => {
+    const f=document.querySelector('iframe[data-sid="card-A"]'),d=f.contentDocument;
+    d.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea><input id="other">';
+    const ta=d.querySelector('textarea'),other=d.querySelector('#other');
+    onWorkSurfaceInputReady({payload:{generation:5}});
+    await new Promise(resolve=>setTimeout(resolve,0));
+    beginImeComposition();other.focus();
+    // Hiding the native panel can strand this flag because compositionend is
+    // never delivered. Generation 6 represents the next explicit summon.
+    onWorkSurfaceInputReady({payload:{generation:6}});
+  });
   await expect.poll(() => page.evaluate(() => {
     const f=document.querySelector('iframe[data-sid="card-A"]');
     return f.contentDocument.activeElement?.className;

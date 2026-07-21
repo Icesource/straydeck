@@ -212,8 +212,16 @@ pub fn run() {
                     } else if shortcut == &hk_dash {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
                     } else if shortcut == &hk_reload {
-                        // 重载所有 webview → 拿最新 cockpit.html(no-store);零 app 重启。
-                        for (_, w) in app.webview_windows() {
+                        // Reloading the reused work-surface WKWebView invalidates
+                        // its NSTextInputClient while the native NSPanel keeps
+                        // the old first-responder chain. That leaves macOS IME
+                        // with a stale mach port until the desktop shell exits.
+                        // Keep the live input surface intact; normal dashboard
+                        // and island views remain safe to hot reload.
+                        for (label, w) in app.webview_windows() {
+                            if label == WS_LABEL {
+                                continue;
+                            }
                             let _ = w.eval("location.reload()");
                         }
                     }
@@ -876,6 +884,44 @@ fn emit_work_surface_input_ready(app: &tauri::AppHandle, generation: u64) {
     );
 }
 
+fn work_surface_needs_input_retry(native: &platform::WorkSurfaceNativeFocus) -> bool {
+    !native.app_active || !native.key_window || !native.has_input_context
+}
+
+/// Changing NSApplicationActivationPolicy and activating over another app's
+/// fullscreen Space are not atomic inside AppKit. If the immediate claim loses
+/// that race, retry once after the policy transition settles. The generation
+/// guard prevents a delayed retry from resurrecting a surface the user hid.
+fn retry_work_surface_input(app: &tauri::AppHandle, generation: u64) {
+    let delayed = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(90));
+        let handle = delayed.clone();
+        let _ = delayed.run_on_main_thread(move || {
+            if !work_surface_generation_is(
+                &handle,
+                generation,
+                &[WorkSurfacePhase::Showing, WorkSurfacePhase::Visible],
+            ) {
+                return;
+            }
+            let Some(surface) = handle.get_webview_window(WS_LABEL) else {
+                return;
+            };
+            platform::make_float(&surface);
+            platform::ws_show(&surface);
+            let native = platform::claim_work_surface_input(&surface);
+            eprintln!(
+                "[shell] work surface generation={generation} input-retry {:?}",
+                native
+            );
+            if !work_surface_needs_input_retry(&native) {
+                emit_work_surface_input_ready(&handle, generation);
+            }
+        });
+    });
+}
+
 fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -893,7 +939,7 @@ fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) 
         fit_work_surface_to_active_monitor(&handle);
         if let Some(scrim) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = scrim.show();
-            platform::make_scrim(&scrim);
+            platform::show_scrim(&scrim);
         }
         let Some(surface) = handle.get_webview_window(WS_LABEL) else {
             cancel_work_surface_show(&handle, generation);
@@ -908,7 +954,11 @@ fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) 
             "[shell] work surface generation={generation} input-ready {:?}",
             native
         );
-        emit_work_surface_input_ready(&handle, generation);
+        if work_surface_needs_input_retry(&native) {
+            retry_work_surface_input(&handle, generation);
+        } else {
+            emit_work_surface_input_ready(&handle, generation);
+        }
     });
 }
 
@@ -936,7 +986,7 @@ fn reassert_work_surface_layers(app: &tauri::AppHandle) {
         }
         if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = s.show();
-            platform::make_scrim(&s);
+            platform::show_scrim(&s);
         }
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
             platform::ws_show(&w);
@@ -971,7 +1021,11 @@ fn request_work_surface_input(app: tauri::AppHandle) {
             "[shell] work surface generation={generation} input-reclaim {:?}",
             native
         );
-        emit_work_surface_input_ready(&handle, generation);
+        if work_surface_needs_input_retry(&native) {
+            retry_work_surface_input(&handle, generation);
+        } else {
+            emit_work_surface_input_ready(&handle, generation);
+        }
     });
 }
 
@@ -1335,8 +1389,8 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
 #[cfg(test)]
 mod policy_tests {
     use super::{
-        dashboard_requires_regular, work_surface_origin_pid, WorkSurfaceLifecycle,
-        WorkSurfacePhase,
+        dashboard_requires_regular, work_surface_needs_input_retry, work_surface_origin_pid,
+        WorkSurfaceLifecycle, WorkSurfacePhase,
     };
 
     fn hidden_lifecycle() -> WorkSurfaceLifecycle {
@@ -1356,6 +1410,37 @@ mod policy_tests {
     fn dashboard_focus_pins_regular_and_idle_board_does_not() {
         assert!(dashboard_requires_regular(true, false));
         assert!(!dashboard_requires_regular(false, false));
+    }
+
+    #[test]
+    fn native_focus_retry_is_required_when_activation_or_key_window_claim_loses() {
+        let healthy = crate::platform::WorkSurfaceNativeFocus {
+            activation_policy: 1,
+            app_active: true,
+            can_become_key: true,
+            key_window: true,
+            first_responder: "webview".into(),
+            has_input_context: true,
+        };
+        assert!(!work_surface_needs_input_retry(&healthy));
+        assert!(work_surface_needs_input_retry(
+            &crate::platform::WorkSurfaceNativeFocus {
+                app_active: false,
+                ..healthy.clone()
+            }
+        ));
+        assert!(work_surface_needs_input_retry(
+            &crate::platform::WorkSurfaceNativeFocus {
+                key_window: false,
+                ..healthy.clone()
+            }
+        ));
+        assert!(work_surface_needs_input_retry(
+            &crate::platform::WorkSurfaceNativeFocus {
+                has_input_context: false,
+                ..healthy
+            }
+        ));
     }
 
     #[test]

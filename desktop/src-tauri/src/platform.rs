@@ -199,7 +199,20 @@ pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNative
         // 显示时激活 app + 成 key window,终端才真能打字。面板的 canJoinAllSpaces + 浮全屏
         // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-        let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
+        // `-[NSApplication activateIgnoringOtherApps:]` is deprecated and can
+        // be ignored while an Accessory app is transitioning to Regular on top
+        // of another app's fullscreen Space. NSRunningApplication is the
+        // supported activation path and reports whether the request was
+        // accepted. Keep the legacy call only as a fallback for older macOS.
+        let running: *mut Object = msg_send![class!(NSRunningApplication), currentApplication];
+        let activated: BOOL = if running.is_null() {
+            NO
+        } else {
+            msg_send![running, activateWithOptions: 2_u64]
+        };
+        if activated == NO {
+            let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
+        }
         // Do not clear the native first responder here. The user-confirmed
         // d38230d implementation preserved WKWebView's NSTextInputClient across
         // an Opt-1 hide/show. Clearing it to nil (ea16f68) coincides exactly
@@ -430,8 +443,10 @@ pub fn make_float(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn make_float(_win: &tauri::WebviewWindow) {}
 
-/// 纯色暗幕 = 非激活面板(点它只 invoke 收工作面,不抢 key)+ 集合行为浮到全屏 app 之上 +
-/// 层级压在工作面正下方(SCRIM_WINDOW_LEVEL=2 < 工作面 3)。仅压暗，不使用毛玻璃效果。
+/// Configure the scrim as a non-activating panel without changing whether it is
+/// visible.  This function is also called during startup, while the full-screen
+/// scrim is deliberately hidden, so it must never order the window on screen.
+/// `show_scrim` owns the separate, explicit raise operation.
 #[cfg(target_os = "macos")]
 pub fn make_scrim(win: &tauri::WebviewWindow) {
     use objc::runtime::{Class, Object, NO};
@@ -451,14 +466,31 @@ pub fn make_scrim(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setHidesOnDeactivate: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: SCRIM_WINDOW_LEVEL];
-        // `show()` alone is not sufficient after a child WKWebView changes the
-        // key-view chain: the panel can remain visible but ordered behind the
-        // fullscreen host app. Re-order it every time the layer is reasserted.
-        let _: () = msg_send![ns, orderFrontRegardless];
     }
 }
 #[cfg(not(target_os = "macos"))]
 pub fn make_scrim(_win: &tauri::WebviewWindow) {}
+
+/// Raise an already-shown scrim on the current Space. Keeping this separate
+/// from `make_scrim` prevents the hidden startup scrim from becoming a
+/// full-screen transparent click shield.
+#[cfg(target_os = "macos")]
+pub fn show_scrim(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    make_scrim(win);
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _: () = msg_send![ns, orderFrontRegardless];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_scrim(_win: &tauri::WebviewWindow) {}
 
 /// Dismiss the work surface when Cocoa assigns a click to the scrim panel.
 ///

@@ -174,6 +174,30 @@
 - 前端只在原生层确认 active + key 后做一次 xterm focus handoff。iframe 未加载时由 load 消费 pending generation；IME composition 期间延后。禁止用多轮 `setTimeout(focus)` 掩盖时序问题。
 - `request_work_surface_input` 用于首次 WebView 握手和关闭原生 reader 后重新取得输入；`work_surface_focus_diagnostics` 暴露 phase/generation、激活策略、key window、first responder 和 input context，真机问题必须以这组原生状态定位，不能只断言 DOM `activeElement`。
 
+**2026-07-21 · 全屏中文输入法根因复盘（后续必须遵守）**:
+
+表面症状是“Opt 1 在其他全屏应用上无中文候选框、不能选中或输入”，真正根因却不在 xterm 或输入法：桌面壳启动时创建了 `visible(false)` 的全屏透明 scrim，但名为“配置窗口”的 `make_scrim()` 又无条件执行 `orderFrontRegardless`。结果是本应隐藏的 scrim 被送入 WindowServer 前台排序；再叠加 `CanJoinAllSpaces | FullScreenAuxiliary` 和不随失活隐藏，它成了跟随全屏 Space 的透明“幽灵点击盾”，同时扰乱 AppKit 的 key-window / `NSTextInputContext` 链。DOM 内的 textarea 甚至仍可能显示为 focused，因此纯浏览器测试会误判为正常。
+
+**窗口生命周期不变量**:
+- `make_*` / `configure_*` 函数只能设置窗口类型、level、collection behavior 和样式，**不得** `show`、`orderFront*`、`makeKey*` 或激活 app。“配置”与“呈现”必须是两个 API。
+- 启动期间 `visible(false)` 的 scrim 必须真正不在 WindowServer onscreen 列表中。只有显式召唤工作面时才允许 `show_scrim()` 执行 `orderFrontRegardless`；收起必须 `orderOut`。
+- scrim 始终低于工作面，工作面始终保持 `NSFloatingWindowLevel`(3)。不得用抬高 level 修复“盖不住全屏”，否则会再次覆盖原生输入法候选窗。
+- 显示顺序固定为：切激活策略 → 显示并排序 scrim → 显示工作面 → 成为 key window → 确认 input context → 通知 WebView 做一次 focus handoff。全部由一个 generation 保护，延时重试不得复活已隐藏的世代。
+- 不得在隐藏/重开时清空 WKWebView 的 first responder，不得热重载正在复用的工作面 WebView，不得用无界轮询或多个 blind focus timer “碰运气”。
+
+**诊断顺序（从 OS 向 DOM 下钻，不得反过来）**:
+1. 先查 WindowServer onscreen 窗口：冷启动后只能看到灵动岛，scrim/工作面不得可见。
+2. 再查桌面壳是否为当前真正运行的新二进制；`stray restart` 只重启 9876 serve，**不等于重启 Tauri 桌面壳**。
+3. 然后看 `work_surface_focus_diagnostics`：activation policy、app active、key window、first responder、input context。
+4. 最后才看 iframe/xterm textarea 的 DOM focus。`activeElement` 正常不能证明 macOS 候选窗正常。
+
+**桌面修改的最小真机验收矩阵**:
+- 冷启动 Stray，不召唤工作面：鼠标、键盘与中文输入法必须完全属于当前外部应用。
+- 在其他应用的全屏 Space 中首次召唤 Opt 1，输入中文、选候选词、提交。
+- 收起后再次召唤，重复中文输入；同时验证原应用焦点被准确归还。
+- 打开/收起资源 reader、切换卡片、点击左右栏、再关闭工作面，不得留下透明拦截窗。
+- 必须用真实 macOS 桌面壳验证候选窗；Playwright 只负责状态机、事件与 DOM 回归，不得代替原生验收。
+
 ## 五·补3 V3-light 卡片资料阅读器(2026-07-16 定稿)
 
 工作面不再只是 webterminal 容器,而是「当前卡片的轻量工作台」:左侧卡片族、中央终端、右侧资源栏都保留;点右侧资源后,资料在终端旁分栏展开。默认窗口为 **1860px × 87vh**(小屏自动留边),资源标题保持单行,左侧卡片族顶部对齐。V3-light 是首发视觉;已验收的 V2 原型保留在 `desktop/design/card-resource-workbench-v2.html`,后续只加视觉切换,不得复制业务逻辑或另建状态源。
@@ -205,6 +229,7 @@ V3-light 的生产对齐约束：顶部 session tab 只承载一级卡片族，�
 - **代码干净优雅模块化**,别在屎山叠屎山;能复用 cockpit/serve 就复用,别重写。
 - **界面简洁优雅不退步**,延续 cockpit 暗色暖橙气质。
 - **测试不能少**;每逻辑切片真跑、真截图自检。
+- **原生窗口事实高于 DOM 焦点**:全屏/输入法问题必须先查 WindowServer 可见窗口与 AppKit key/input context；启动时配置窗口绝不得顺便 `orderFront*`，详见“2026-07-21 · 全屏中文输入法根因复盘”。
 - **每逻辑切片一提交**,走驾驶舱「合并」落地(别 cd 回主仓、别 push main)。
 - spike 不成就**降级交付**,绝不卡死在一个未知上。
 - **工作面 window level 恒为 floating(3)、靠 Accessory 策略浮全屏**(见五·补2):抬高层级会挡输入法候选窗(Ghostty quick terminal 之鉴),绝不为「更靠上」去动它。

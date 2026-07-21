@@ -16,6 +16,8 @@
     "allow-close-work-surface",
     "allow-peek-work-surface",
     "allow-restore-work-surface",
+    "allow-request-work-surface-input",
+    "allow-work-surface-focus-diagnostics",
     "allow-open-dashboard",
     "allow-open-external",
     "allow-open-resource-viewer",
