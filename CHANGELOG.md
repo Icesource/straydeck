@@ -8,7 +8,40 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [v0.11.0] — 2026-07-21
+
+### Added
+
+- **Codex CLI 成为一等 Agent**：会话摄取、状态识别、新建/恢复、子卡、
+  hook 和 AI 总结全链路按卡片 agent 分派，Claude/Codex 可在同一驾驶舱并存。
+- **macOS 桌面注意力驾驶舱**：灵动岛、Opt 1 全屏悬浮工作面和 Opt 3
+  大看板组成三层交互；工作面可在其他应用的全屏 Space 上召出并输入。
+- **V3-light 卡片资料工作台**：保留卡片族、webterminal 和外部资源三栏，
+  支持 Markdown/HTML/源码/Git diff、MR 等远程页面的内联阅读与分屏/聚焦。
+- **卡片资源智能层**：从会话和工作区可证实地收集文档、变更、MR/Issue/
+  发布单与 Git commit 时间线，异步生成中文标题、摘要、分类和状态，
+  长时间运行的卡片以关键资料 + 更多资料控制密度。
+- **真实隔离验收环境**：Docker/19876 使用独立会话、cache、tmux 和工作目录，
+  可验证真实新建卡片、恢复会话和资源生命周期，不污染 9876 日常环境。
+
+### Changed
+
+- **工作面状态收敛为单一真源**：Opt 1、Opt 3 和 LAN 视图共享已打开 tab、
+  顺序、当前卡、资源 reader 与终端恢复状态；延迟异步结果不得在切卡后窃取前台。
+- **卡片运行时生命周期明确化**：卡片、Agent 会话、ttyd/tmux 终端和工作面视图
+  解耦；关闭 tab 不删卡，新建卡先显示再异步就绪，恢复与刷新使用最新会话历史。
+- **多子仓工作区被统一索引**：卡片关联 workspace root 后，可发现其下嵌套 Git 子仓，
+  并聚合展示每个子仓的工作区变更与代码位置。
+
 ### Fixed
+
+- **根治全屏应用下中文候选窗消失/前台无法点击**：启动时隐藏的全屏
+  scrim 不再被 `orderFrontRegardless` 误送入 WindowServer 前台；暗幕配置与显示分离，
+  工作面通过 generation 管理 AppKit key window、`NSTextInputContext` 和 WebView focus handoff。
+- **工作面左右栏点击不再误收起**，资源 reader 关闭后 terminal 几何尺寸会恢复，
+  转换卡片后迟到的 MR/资源窗不会跟到新卡。
+- **新建/恢复卡片不再长时间留在空白终端**：修复 terminal owner 交接、预热与点击竞态，
+  tab 立即出现并在 tab 内展示真实启动阶段。
 
 - **桌面工作面暗幕重新支持点击收起**：除 WKWebView `pointerdown` 外增加按 scrim
   窗口号过滤的原生 Cocoa 点击兜底，macOS 吞掉非激活面板第一击时也能可靠关闭；同时
