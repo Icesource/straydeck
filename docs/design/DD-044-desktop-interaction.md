@@ -21,7 +21,7 @@
 
 **本质**:把 cockpit 既有的终端浮层(`.termmask`:左 `.termside` 子卡家族 / 中 `.termbox` 终端标签+ttyd / 右 `.termres` 资源+代码位置)**单独拎成一个桌面浮窗、藏掉后面的大看板**。不重写,复用 cockpit 的 `openTerminal / renderTermSide / renderTermRes / renderTermTabs / setActiveTerm` 那套渲染。
 
-**窗体**:**非激活面板 · 浮于全屏**(同灵动岛家族,spike 已证可打字)——浮在一切之上含全屏 app,点进去能打字,不抢 app 焦点、不把你跳出全屏。
+**窗体**:**可激活 NSPanel · 浮于全屏**——浮在一切之上含全屏 app；显示期间 Stray 临时取得键盘/输入法所有权，收起后精确归还原应用，且不切离当前全屏 Space。
 
 **布局(四区)**:
 - **顶部**:① 终端标签栏(复用 `.termtabs`,**只收已打开终端的卡**,点标签切)+ ② 状态条(当前卡 · 卡点一句 · 操作按钮如 `合并`/`归档`)。
@@ -158,7 +158,7 @@
   - **灵动岛**:非激活面板 + `canJoinAllSpaces`(见 `make_panel`),**浮全屏与 app 策略无关**,Regular/Accessory 两态都常驻浮全屏 → 岛永远不需要为策略操心。
   - **看板 = 普通 Regular 主应用窗**:召唤看板(`open_dashboard` 显示)→ 同步切 **Regular**(Dock 图标 + Cmd+Tab + 绿灯原生全屏),只有 `FullScreenPrimary` 集合行为、**不加浮全屏行为 → 不浮在别人全屏上**。隐藏看板 → Accessory。
   - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **看板是当前前台窗或仍在原生全屏 → 保持 Regular**(macOS 激活策略属于整个 app,此时降 Accessory 会在后台把看板踢出全屏);**看板既未聚焦也未全屏 → Accessory**(浮到外部全屏之上、成 key 打字不跳桌面)。只在按召唤键这一稳定时刻读取 `is_focused` / `is_fullscreen`,绝不在窗口切换事件里读取过渡态。
-- **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程,和 `make_key` 一样),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
+- **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
 - **主窗 `on_window_event` 只留 `CloseRequested→hide+Accessory`,无 Focused/Resized 策略分支** → 纯划动完全不碰策略,看板稳在全屏。
 - **2026-07-15 收口后台掉全屏**:原先只看 `is_focused`,导致看板全屏后划去别的 app、再从外部召唤工作面时,整个 app 被降成 Accessory,看板就在用户看不到的 Space 里退出全屏。现在全屏本身也会钉住 Regular。窄取舍改为:这种情况下工作面优先保住看板全屏,可能切回 Stray 的全屏 Space,不承诺覆盖当前外部全屏。
 - API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_regular(app)`。
@@ -166,6 +166,13 @@
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
 2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
+
+**2026-07-20 · 输入法生命周期收口**:
+- “Accessory + 可激活 NSPanel”只解决窗口能落在外部全屏 Space，不代表复用后的 WKWebView 自动重新取得 `NSTextInputClient`。`orderOut` 后 DOM 仍可能显示 textarea focused，但原生 first responder 已失效。
+- 工作面显示/隐藏改为单一 generation 状态机。激活策略、暗幕、工作面层级、`makeKeyAndOrderFront` 和输入就绪事件都在同一个主线程事务中完成；旧 hide/show 回调不得作用于新 generation。移除暗幕轮询重排。
+- 工作面显示期间 Stray 临时成为 active app；收起后按召唤前记录的 PID 精确恢复原应用，不用无目标的 `NSApplication.deactivate()`。
+- 前端只在原生层确认 active + key 后做一次 xterm focus handoff。iframe 未加载时由 load 消费 pending generation；IME composition 期间延后。禁止用多轮 `setTimeout(focus)` 掩盖时序问题。
+- `request_work_surface_input` 用于首次 WebView 握手和关闭原生 reader 后重新取得输入；`work_surface_focus_diagnostics` 暴露 phase/generation、激活策略、key window、first responder 和 input context，真机问题必须以这组原生状态定位，不能只断言 DOM `activeElement`。
 
 ## 五·补3 V3-light 卡片资料阅读器(2026-07-16 定稿)
 

@@ -138,19 +138,57 @@ pub fn show_over_fullscreen(win: &tauri::WebviewWindow) {
     }
 }
 
-/// Make the panel the key window WITHOUT activating our app (same call the island
-/// uses on expand). A non-activating panel can be the system key window while its
-/// app stays inactive — so the work surface receives the user's keystrokes (→ you
-/// can type in the terminal) without stealing the active app or jumping out of its
-/// fullscreen Space. The grill's "点终端自然成 key" never fired because nothing ever
-/// made the work surface key; this does it explicitly.
+#[derive(Debug, Clone)]
+pub struct WorkSurfaceNativeFocus {
+    pub activation_policy: i64,
+    pub app_active: bool,
+    pub can_become_key: bool,
+    pub key_window: bool,
+    pub first_responder: String,
+    pub has_input_context: bool,
+}
+
 #[cfg(target_os = "macos")]
-pub fn make_key(win: &tauri::WebviewWindow) {
+unsafe fn object_class_name(value: *mut objc::runtime::Object) -> String {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    if value.is_null() {
+        return "nil".into();
+    }
+    let cls: *mut Object = msg_send![value, class];
+    let actual: *mut Object = msg_send![cls, description];
+    if actual.is_null() {
+        return "unknown".into();
+    }
+    let bytes: *const std::os::raw::c_char = msg_send![actual, UTF8String];
+    if bytes.is_null() {
+        "unknown".into()
+    } else {
+        std::ffi::CStr::from_ptr(bytes).to_string_lossy().into_owned()
+    }
+}
+
+/// Atomically claim AppKit keyboard/IME ownership for the reused work surface.
+/// The caller runs this on the main thread after ordering the surface onto the
+/// current Space.  Merely focusing xterm's DOM textarea cannot repair a stale
+/// WKContentView/NSTextInputClient left behind by `orderOut:`.
+#[cfg(target_os = "macos")]
+pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
     use objc::runtime::{Object, BOOL, NO, YES};
     use objc::{class, msg_send, sel, sel_impl};
-    let Ok(ptr) = win.ns_window() else { return };
+    let empty = || WorkSurfaceNativeFocus {
+        activation_policy: -1,
+        app_active: false,
+        can_become_key: false,
+        key_window: false,
+        first_responder: "unavailable".into(),
+        has_input_context: false,
+    };
+    let Ok(ptr) = win.ns_window() else {
+        return empty();
+    };
     if ptr.is_null() {
-        return;
+        return empty();
     }
     let ns = ptr as *mut Object;
     unsafe {
@@ -172,17 +210,112 @@ pub fn make_key(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
         let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
         let is_key: BOOL = msg_send![ns, isKeyWindow];
+        let app_active: BOOL = msg_send![nsapp, isActive];
+        let activation_policy: i64 = msg_send![nsapp, activationPolicy];
+        let responder: *mut Object = msg_send![ns, firstResponder];
+        let context: *mut Object = msg_send![class!(NSTextInputContext), currentInputContext];
+        let snapshot = WorkSurfaceNativeFocus {
+            activation_policy,
+            app_active: app_active != NO,
+            can_become_key: can_key != NO,
+            key_window: is_key != NO,
+            first_responder: object_class_name(responder),
+            has_input_context: !context.is_null(),
+        };
         if can_key == NO || is_key == NO {
-            eprintln!(
-                "[shell] work surface key failure: canBecomeKeyWindow={} isKeyWindow={}",
-                can_key != NO,
-                is_key != NO
-            );
+            eprintln!("[shell] work surface input claim failed: {:?}", snapshot);
         }
+        snapshot
     }
 }
 #[cfg(not(target_os = "macos"))]
-pub fn make_key(_win: &tauri::WebviewWindow) {}
+pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
+    let _ = win.set_focus();
+    WorkSurfaceNativeFocus {
+        activation_policy: -1,
+        app_active: true,
+        can_become_key: true,
+        key_window: true,
+        first_responder: "webview".into(),
+        has_input_context: true,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn release_work_surface_input(win: &tauri::WebviewWindow) {
+    use objc::runtime::{Object, BOOL};
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else {
+        return;
+    };
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let ns = ptr as *mut Object;
+        let _: BOOL = msg_send![ns, makeFirstResponder: std::ptr::null::<Object>()];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn release_work_surface_input(_win: &tauri::WebviewWindow) {}
+
+#[cfg(target_os = "macos")]
+pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
+    use objc::runtime::{Object, BOOL, NO};
+    use objc::{class, msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else {
+        return WorkSurfaceNativeFocus {
+            activation_policy: -1,
+            app_active: false,
+            can_become_key: false,
+            key_window: false,
+            first_responder: "unavailable".into(),
+            has_input_context: false,
+        };
+    };
+    if ptr.is_null() {
+        return WorkSurfaceNativeFocus {
+            activation_policy: -1,
+            app_active: false,
+            can_become_key: false,
+            key_window: false,
+            first_responder: "unavailable".into(),
+            has_input_context: false,
+        };
+    }
+    unsafe {
+        let ns = ptr as *mut Object;
+        let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
+        let is_key: BOOL = msg_send![ns, isKeyWindow];
+        let app_active: BOOL = msg_send![nsapp, isActive];
+        let activation_policy: i64 = msg_send![nsapp, activationPolicy];
+        let responder: *mut Object = msg_send![ns, firstResponder];
+        let context: *mut Object = msg_send![class!(NSTextInputContext), currentInputContext];
+        WorkSurfaceNativeFocus {
+            activation_policy,
+            app_active: app_active != NO,
+            can_become_key: can_key != NO,
+            key_window: is_key != NO,
+            first_responder: object_class_name(responder),
+            has_input_context: !context.is_null(),
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
+    let _ = win;
+    WorkSurfaceNativeFocus {
+        activation_policy: -1,
+        app_active: true,
+        can_become_key: true,
+        key_window: true,
+        first_responder: "webview".into(),
+        has_input_context: true,
+    }
+}
 
 /// PID of the application that currently receives key events.
 #[cfg(target_os = "macos")]
@@ -282,7 +415,7 @@ pub fn allow_native_fullscreen(_win: &tauri::WebviewWindow) {}
 
 /// 工作面 = 可激活的 NSPanel。普通 NSWindow 即使带 FullScreenAuxiliary 也进不了另一个
 /// app 的全屏 Space；NSPanel 才能和暗幕一样落到当前 Space。这里故意【不加】
-/// NSWindowStyleMaskNonactivatingPanel：显示后 `make_key` 仍会激活 app，让 WKWebView 和
+/// NSWindowStyleMaskNonactivatingPanel：显示后的 input claim 仍会激活 app，让 WKWebView 和
 /// terminal 收到真键盘事件。层级保持 floating(3)，低于输入法候选框，避免旧版用 popup
 /// (101) 时把中文候选框盖住。
 #[cfg(target_os = "macos")]
@@ -305,7 +438,7 @@ pub fn make_float(win: &tauri::WebviewWindow) {
         // A work surface must be an *activating* panel.  AppKit can preserve the
         // non-activating bit when a reused panel crosses fullscreen Spaces; in
         // that state xterm still paints but NSTextInputClient/IME never becomes
-        // active.  Clear it explicitly both here and in `make_key`.
+        // active. Clear it explicitly both here and in the input claim.
         let mask: u64 = msg_send![ns, styleMask];
         let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
         let _: () = msg_send![ns, setFloatingPanel: YES];

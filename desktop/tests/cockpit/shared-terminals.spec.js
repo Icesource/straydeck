@@ -22,9 +22,14 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__REFRESH_CALLS = [];
     if (nativeSurface) {
       window.__NATIVE_CALLS = [];
+      window.__NATIVE_EVENTS = {};
       window.__TAURI__ = {
-        core: { invoke: (cmd, args) => { window.__NATIVE_CALLS.push({ cmd, args }); return Promise.resolve(); } },
-        event: { listen: () => Promise.resolve(() => {}) },
+        core: { invoke: (cmd, args) => {
+          window.__NATIVE_CALLS.push({ cmd, args });
+          if (cmd === 'request_work_surface_input') queueMicrotask(() => window.__NATIVE_EVENTS['work-surface-input-ready']?.({ payload: { generation: 1 } }));
+          return Promise.resolve();
+        } },
+        event: { listen: (name, fn) => { window.__NATIVE_EVENTS[name] = fn; return Promise.resolve(() => delete window.__NATIVE_EVENTS[name]); } },
       };
     }
     if (activeSeed) localStorage.setItem('strayOpenTerms', JSON.stringify({ sids: [], active: activeSeed }));
@@ -391,6 +396,43 @@ test('reopening a reused Opt 1 surface restores the xterm input target', async (
     return f.contentDocument.activeElement?.classList.contains('xterm-helper-textarea');
   })).toBe(true);
   await expect.poll(() => page.evaluate(() => window.__IME_REBIND)).toEqual({focus:2,blur:1});
+  await page.waitForTimeout(1300);
+  expect(await page.evaluate(() => window.__IME_REBIND)).toEqual({focus:2,blur:1});
+});
+
+test('native input generations reject stale focus and defer during IME composition', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.evaluate(() => {
+    const f=document.querySelector('iframe[data-sid="card-A"]'),d=f.contentDocument;
+    d.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea><input id="other">';
+    const ta=d.querySelector('textarea'),other=d.querySelector('#other');
+    window.__COMPOSITION_FOCUS={focus:0,blur:0};
+    ta.addEventListener('focus',()=>window.__COMPOSITION_FOCUS.focus++);
+    ta.addEventListener('blur',()=>window.__COMPOSITION_FOCUS.blur++);
+    ta.focus();
+    onWorkSurfaceInputReady({payload:{generation:5}});
+    other.focus();
+    onWorkSurfaceInputReady({payload:{generation:4}});
+    window.__STALE_INPUT_TARGET=d.activeElement.id;
+    ta.focus();
+    beginImeComposition();
+    const before={...window.__COMPOSITION_FOCUS};
+    onWorkSurfaceInputReady({payload:{generation:6}});
+    window.__COMPOSING_DID_NOT_REFOCUS=JSON.stringify(before)===JSON.stringify(window.__COMPOSITION_FOCUS);
+    endImeComposition();
+  });
+  expect(await page.evaluate(() => window.__STALE_INPUT_TARGET)).toBe('other');
+  expect(await page.evaluate(() => window.__COMPOSING_DID_NOT_REFOCUS)).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const f=document.querySelector('iframe[data-sid="card-A"]');
+    return f.contentDocument.activeElement?.className;
+  })).toContain('xterm-helper-textarea');
 });
 
 test('card refresh keeps the tab but replaces its terminal from latest transcript', async ({ page }) => {

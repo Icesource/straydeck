@@ -15,27 +15,97 @@ pub mod tray;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
-use serde::Deserialize;
-use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use serde::{Deserialize, Serialize};
+use tauri::{
+    Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 struct HostState(Mutex<host::Host>);
-/// Tauri/AppKit can report a panel as not visible after an embedded child
-/// WKWebView takes focus even though it is still on screen. Keep the user's
-/// explicit show/hide intent as the work-surface source of truth.
-struct WorkSurfaceVisibility(std::sync::atomic::AtomicBool);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkSurfacePhase {
+    Hidden,
+    Showing,
+    Visible,
+    Hiding,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WorkSurfaceLifecycle {
+    generation: u64,
+    phase: WorkSurfacePhase,
+    origin_pid: Option<i32>,
+}
+
+impl WorkSurfaceLifecycle {
+    fn begin_show(&mut self, discovered_origin: Option<i32>) -> u64 {
+        if matches!(self.phase, WorkSurfacePhase::Showing | WorkSurfacePhase::Visible) {
+            return self.generation;
+        }
+        if self.phase != WorkSurfacePhase::Hiding || self.origin_pid.is_none() {
+            self.origin_pid = discovered_origin;
+        }
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.phase = WorkSurfacePhase::Showing;
+        self.generation
+    }
+
+    fn begin_hide(&mut self) -> Option<(u64, Option<i32>)> {
+        if matches!(self.phase, WorkSurfacePhase::Hidden | WorkSurfacePhase::Hiding) {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.phase = WorkSurfacePhase::Hiding;
+        Some((self.generation, self.origin_pid))
+    }
+
+    fn finish_show(&mut self, generation: u64) -> bool {
+        if self.generation != generation || self.phase != WorkSurfacePhase::Showing {
+            return false;
+        }
+        self.phase = WorkSurfacePhase::Visible;
+        true
+    }
+
+    fn finish_hide(&mut self, generation: u64) -> bool {
+        if self.generation != generation || self.phase != WorkSurfacePhase::Hiding {
+            return false;
+        }
+        self.phase = WorkSurfacePhase::Hidden;
+        self.origin_pid = None;
+        true
+    }
+}
+
+/// One authoritative lifecycle for the native work-surface cluster.  Every
+/// queued AppKit transaction carries `generation`; an old hide/show callback
+/// therefore cannot order out or refocus a newer Opt-1 invocation.
+struct WorkSurfaceController(Mutex<WorkSurfaceLifecycle>);
 /// Last native resource command accepted for each parent window.  A cookie
 /// lookup / navigation started for card A may finish after the user switched
 /// to card B; monotonically increasing request ids make that old command a
 /// no-op instead of letting its child WebView reappear over the new card.
 struct ResourceViewerEpoch(Mutex<HashMap<String, u64>>);
-/// Application that owned keyboard focus immediately before Opt-1.
-///
-/// A Boolean "came from outside" is not enough on macOS: after Stray hides its
-/// key panel, `NSApplication.deactivate()` is free to promote Stray's fullscreen
-/// dashboard. Keep the exact process instead and hand activation back to it.
-struct WorkSurfaceOrigin {
-    external: std::sync::atomic::AtomicBool,
-    frontmost_pid: std::sync::atomic::AtomicI32,
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkSurfaceInputReady {
+    generation: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkSurfaceFocusDiagnostics {
+    generation: u64,
+    phase: WorkSurfacePhase,
+    origin_pid: Option<i32>,
+    activation_policy: i64,
+    app_active: bool,
+    can_become_key: bool,
+    key_window: bool,
+    first_responder: String,
+    has_input_context: bool,
 }
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
@@ -158,6 +228,8 @@ pub fn run() {
             close_work_surface,
             peek_work_surface,
             restore_work_surface,
+            request_work_surface_input,
+            work_surface_focus_diagnostics,
             open_dashboard,
             open_external,
             open_resource_viewer,
@@ -190,12 +262,12 @@ pub fn run() {
             app.manage(BaseUrl(base_url.clone()));
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
-            app.manage(WorkSurfaceVisibility(std::sync::atomic::AtomicBool::new(false)));
+            app.manage(WorkSurfaceController(Mutex::new(WorkSurfaceLifecycle {
+                generation: 0,
+                phase: WorkSurfacePhase::Hidden,
+                origin_pid: None,
+            })));
             app.manage(ResourceViewerEpoch(Mutex::new(HashMap::new())));
-            app.manage(WorkSurfaceOrigin {
-                external: std::sync::atomic::AtomicBool::new(true),
-                frontmost_pid: std::sync::atomic::AtomicI32::new(0),
-            });
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
             let widget_on = load_widget_mode(&handle);
             app.manage(WidgetMode {
@@ -299,26 +371,9 @@ pub fn run() {
             // the work surface; it filters by the scrim's own window number, so
             // terminal/rail clicks are untouched.
             platform::install_scrim_dismiss(handle.clone(), &scrim);
-            // 暗幕显隐【镜像工作面可见性】的轮询:工作面从很多路径隐藏(关闭/失焦/peek/全局监听),
-            // 挂事件容易漏,轮询自愈(同灵动岛 hover 轮询套路)。工作面显→暗幕显;隐→暗幕隐。
-            let scrim_app = handle.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(120));
-                let app = scrim_app.clone();
-                let app2 = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    let ws_vis = work_surface_is_visible(&app2);
-                    if let Some(s) = app2.get_webview_window(SCRIM_LABEL) {
-                        let s_vis = s.is_visible().unwrap_or(false);
-                        if ws_vis && !s_vis {
-                            let _ = s.show();
-                            platform::make_scrim(&s); // show 后重贴层级/浮全屏
-                        } else if !ws_vis && s_vis {
-                            let _ = s.hide();
-                        }
-                    }
-                });
-            });
+            // 暗幕和工作面由同一个 generation 化主线程事务显隐。不要再用轮询
+            // “自愈”窗口层级：旧轮询可能在新一轮 makeKey 后 orderFront 暗幕，正是
+            // 复用工作面时 AppKit key/IME 所有权随机丢失的一条旁路。
 
             // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
             tray::build(&handle, widget_on)?;
@@ -444,24 +499,14 @@ fn fit_work_surface_to_active_monitor(app: &tauri::AppHandle) {
     }
 }
 
-fn remember_work_surface_origin(app: &tauri::AppHandle) {
+fn current_work_surface_origin(app: &tauri::AppHandle) -> Option<i32> {
     let board_focused = app
         .get_webview_window(tray::MAIN_LABEL)
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
     let frontmost_pid = platform::frontmost_application_pid().unwrap_or(0);
     let own_pid = std::process::id() as i32;
-    let external_pid = work_surface_origin_pid(board_focused, frontmost_pid, own_pid);
-    if let Some(state) = app.try_state::<WorkSurfaceOrigin>() {
-        state.external.store(
-            external_pid.is_some(),
-            std::sync::atomic::Ordering::SeqCst,
-        );
-        state.frontmost_pid.store(
-            external_pid.unwrap_or(0),
-            std::sync::atomic::Ordering::SeqCst,
-        );
-    }
+    work_surface_origin_pid(board_focused, frontmost_pid, own_pid)
 }
 
 fn work_surface_origin_pid(
@@ -471,6 +516,85 @@ fn work_surface_origin_pid(
 ) -> Option<i32> {
     (!board_focused && frontmost_pid > 0 && frontmost_pid != own_pid)
         .then_some(frontmost_pid)
+}
+
+fn begin_work_surface_show(app: &tauri::AppHandle) -> u64 {
+    let discovered_origin = current_work_surface_origin(app);
+    let Some(controller) = app.try_state::<WorkSurfaceController>() else {
+        return 0;
+    };
+    let Ok(mut state) = controller.0.lock() else {
+        return 0;
+    };
+    let generation = state.begin_show(discovered_origin);
+    eprintln!(
+        "[shell] work surface generation={} hidden->showing origin_pid={:?}",
+        generation, state.origin_pid
+    );
+    generation
+}
+
+fn begin_work_surface_hide(app: &tauri::AppHandle) -> Option<(u64, Option<i32>)> {
+    let controller = app.try_state::<WorkSurfaceController>()?;
+    let mut state = controller.0.lock().ok()?;
+    let transition = state.begin_hide()?;
+    eprintln!(
+        "[shell] work surface generation={} visible->hiding origin_pid={:?}",
+        state.generation, state.origin_pid
+    );
+    Some(transition)
+}
+
+fn work_surface_lifecycle(app: &tauri::AppHandle) -> WorkSurfaceLifecycle {
+    app.try_state::<WorkSurfaceController>()
+        .and_then(|controller| controller.0.lock().ok().map(|state| *state))
+        .unwrap_or(WorkSurfaceLifecycle {
+            generation: 0,
+            phase: WorkSurfacePhase::Hidden,
+            origin_pid: None,
+        })
+}
+
+fn work_surface_generation_is(
+    app: &tauri::AppHandle,
+    generation: u64,
+    phases: &[WorkSurfacePhase],
+) -> bool {
+    let state = work_surface_lifecycle(app);
+    state.generation == generation && phases.contains(&state.phase)
+}
+
+fn finish_work_surface_show(app: &tauri::AppHandle, generation: u64) -> bool {
+    let Some(controller) = app.try_state::<WorkSurfaceController>() else {
+        return false;
+    };
+    let Ok(mut state) = controller.0.lock() else {
+        return false;
+    };
+    state.finish_show(generation)
+}
+
+fn finish_work_surface_hide(app: &tauri::AppHandle, generation: u64) -> bool {
+    let Some(controller) = app.try_state::<WorkSurfaceController>() else {
+        return false;
+    };
+    let Ok(mut state) = controller.0.lock() else {
+        return false;
+    };
+    state.finish_hide(generation)
+}
+
+fn cancel_work_surface_show(app: &tauri::AppHandle, generation: u64) {
+    let Some(controller) = app.try_state::<WorkSurfaceController>() else {
+        return;
+    };
+    let Ok(mut state) = controller.0.lock() else {
+        return;
+    };
+    if state.generation == generation && state.phase == WorkSurfacePhase::Showing {
+        state.phase = WorkSurfacePhase::Hidden;
+        state.origin_pid = None;
+    }
 }
 
 /// 当前工作面的卡名/分带 —— 收起时给恢复胶囊显示用。
@@ -607,14 +731,12 @@ fn open_work_surface(
         prewarm_terminal(&base.0, &safe);
     }
     // Card clicks can also summon an already-created but currently hidden
-    // surface. Preserve where this invocation came from before make_key()
-    // activates Stray; switching cards inside an already-visible surface must
-    // not overwrite that origin.
-    if !work_surface_is_visible(&app) {
-        remember_work_surface_origin(&app);
-    }
-    // 看板在前台或仍在原生全屏 → 保持 Regular(看板不掉全屏);否则 → Accessory(浮外部全屏)。
-    set_policy(work_surface_regular(&app));
+    // surface. Preserve where this invocation came from before the native
+    // input claim activates Stray; switching cards inside an already-visible
+    // surface must not overwrite that origin.
+    let regular = work_surface_regular(&app);
+    let generation = current_visible_work_surface_generation(&app)
+        .unwrap_or_else(|| begin_work_surface_show(&app));
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
         if let Ok(mut g) = st.0.lock() {
@@ -630,8 +752,7 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        show_work_surface(&app); // 暗幕与工作面作为一个原生窗口簇召回
-        platform::make_key(&w); // 激活 app + 成 key → 终端可打字
+        present_work_surface(&app, generation, regular);
         hide_dock(&app); // 工作面起来了,收掉恢复胶囊
         return;
     }
@@ -656,12 +777,10 @@ fn open_work_surface(
     .position(px, py)
     .visible(false)
     .build() else {
+        cancel_work_surface_show(&app, generation);
         return;
     };
-    platform::make_float(&win); // 可激活 NSPanel:进外部全屏 Space，且 floating 层不挡 IME
-    fit_work_surface_to_active_monitor(&app);
-    show_work_surface(&app);
-    platform::make_key(&win); // 激活 app + 成 key → WKWebView 收键盘 → 终端可打字
+    present_work_surface(&app, generation, regular);
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
@@ -698,18 +817,15 @@ fn peek_work_surface(app: tauri::AppHandle) {
 /// or reset its visibility.  The scrim is hidden synchronously as well instead
 /// of waiting for the visibility poll.
 pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
-    if let Some(state) = app.try_state::<WorkSurfaceVisibility>() {
-        state.0.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
+    let Some((generation, return_to_pid)) = begin_work_surface_hide(app) else {
+        return;
+    };
     let handle = app.clone();
-    let return_to_pid = app.try_state::<WorkSurfaceOrigin>().and_then(|state| {
-        state
-            .external
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| state.frontmost_pid.load(std::sync::atomic::Ordering::SeqCst))
-            .filter(|pid| *pid > 0)
-    });
     let _ = app.run_on_main_thread(move || {
+        if !work_surface_generation_is(&handle, generation, &[WorkSurfacePhase::Hiding]) {
+            eprintln!("[shell] ignore stale work surface hide generation={generation}");
+            return;
+        }
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
             let _ = w.eval("window.hideNativeResource&&window.hideNativeResource()");
         }
@@ -721,6 +837,7 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = child.close();
         }
         if let Some(w) = handle.get_webview_window(WS_LABEL) {
+            platform::release_work_surface_input(&w);
             let _ = w.hide();
             platform::order_out(&w);
         }
@@ -728,24 +845,72 @@ pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
             let _ = s.hide();
             platform::order_out(&s);
         }
-        if let Some(pid) = return_to_pid {
+        if !finish_work_surface_hide(&handle, generation) {
+            eprintln!("[shell] abort stale work surface hide completion generation={generation}");
+            return;
+        }
+        if let Some(pid) = return_to_pid.filter(|pid| *pid > 0) {
             platform::restore_application(pid);
         }
+        eprintln!("[shell] work surface generation={generation} hidden");
     });
 }
 
 pub(crate) fn work_surface_is_visible(app: &tauri::AppHandle) -> bool {
-    app.try_state::<WorkSurfaceVisibility>()
-        .map(|state| state.0.load(std::sync::atomic::Ordering::SeqCst))
-        .unwrap_or(false)
+    matches!(
+        work_surface_lifecycle(app).phase,
+        WorkSurfacePhase::Showing | WorkSurfacePhase::Visible
+    )
 }
 
-fn show_work_surface(app: &tauri::AppHandle) {
-    if let Some(state) = app.try_state::<WorkSurfaceVisibility>() {
-        state.0.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-    fit_work_surface_to_active_monitor(app);
-    reassert_work_surface_layers(app);
+fn current_visible_work_surface_generation(app: &tauri::AppHandle) -> Option<u64> {
+    let state = work_surface_lifecycle(app);
+    matches!(state.phase, WorkSurfacePhase::Showing | WorkSurfacePhase::Visible)
+        .then_some(state.generation)
+}
+
+fn emit_work_surface_input_ready(app: &tauri::AppHandle, generation: u64) {
+    let _ = app.emit_to(
+        WS_LABEL,
+        "work-surface-input-ready",
+        WorkSurfaceInputReady { generation },
+    );
+}
+
+fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !work_surface_generation_is(
+            &handle,
+            generation,
+            &[WorkSurfacePhase::Showing, WorkSurfacePhase::Visible],
+        ) {
+            eprintln!("[shell] ignore stale work surface show generation={generation}");
+            return;
+        }
+        // Keep activation policy, native ordering and key-window acquisition in
+        // one AppKit transaction. No scrim poll or old hide callback may interleave.
+        platform::set_activation_policy(regular);
+        fit_work_surface_to_active_monitor(&handle);
+        if let Some(scrim) = handle.get_webview_window(SCRIM_LABEL) {
+            let _ = scrim.show();
+            platform::make_scrim(&scrim);
+        }
+        let Some(surface) = handle.get_webview_window(WS_LABEL) else {
+            cancel_work_surface_show(&handle, generation);
+            return;
+        };
+        platform::make_float(&surface);
+        let _ = surface.show();
+        platform::ws_show(&surface);
+        let native = platform::claim_work_surface_input(&surface);
+        let _ = finish_work_surface_show(&handle, generation);
+        eprintln!(
+            "[shell] work surface generation={generation} input-ready {:?}",
+            native
+        );
+        emit_work_surface_input_ready(&handle, generation);
+    });
 }
 
 /// Restore the native window ordering invariant: external app < scrim < work
@@ -756,11 +921,18 @@ fn reassert_work_surface_layers(app: &tauri::AppHandle) {
     // worker. AppKit window ordering is main-thread-only and traps the whole
     // process (SIGTRAP: "Must only be used from the main thread") if the raw
     // objc shims below are called from that worker.
+    let Some(generation) = current_visible_work_surface_generation(app) else {
+        return;
+    };
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         // A late resource-open completion must never resurrect a surface the
         // user has already dismissed via backdrop, close, or Option-1.
-        if !work_surface_is_visible(&handle) {
+        if !work_surface_generation_is(
+            &handle,
+            generation,
+            &[WorkSurfacePhase::Showing, WorkSurfacePhase::Visible],
+        ) {
             return;
         }
         if let Some(s) = handle.get_webview_window(SCRIM_LABEL) {
@@ -771,6 +943,64 @@ fn reassert_work_surface_layers(app: &tauri::AppHandle) {
             platform::ws_show(&w);
         }
     });
+}
+
+/// Web content calls this after installing its event listener, and again after
+/// closing a native reader that owned first responder. The native transaction
+/// is generation-guarded; the matching event performs exactly one xterm focus.
+#[tauri::command]
+fn request_work_surface_input(app: tauri::AppHandle) {
+    let Some(generation) = current_visible_work_surface_generation(&app) else {
+        return;
+    };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !work_surface_generation_is(
+            &handle,
+            generation,
+            &[WorkSurfacePhase::Showing, WorkSurfacePhase::Visible],
+        ) {
+            return;
+        }
+        let Some(surface) = handle.get_webview_window(WS_LABEL) else {
+            return;
+        };
+        platform::make_float(&surface);
+        platform::ws_show(&surface);
+        let native = platform::claim_work_surface_input(&surface);
+        eprintln!(
+            "[shell] work surface generation={generation} input-reclaim {:?}",
+            native
+        );
+        emit_work_surface_input_ready(&handle, generation);
+    });
+}
+
+#[tauri::command]
+fn work_surface_focus_diagnostics(app: tauri::AppHandle) -> WorkSurfaceFocusDiagnostics {
+    let state = work_surface_lifecycle(&app);
+    let native = app
+        .get_webview_window(WS_LABEL)
+        .map(|surface| platform::work_surface_input_snapshot(&surface))
+        .unwrap_or(platform::WorkSurfaceNativeFocus {
+            activation_policy: -1,
+            app_active: false,
+            can_become_key: false,
+            key_window: false,
+            first_responder: "missing-window".into(),
+            has_input_context: false,
+        });
+    WorkSurfaceFocusDiagnostics {
+        generation: state.generation,
+        phase: state.phase,
+        origin_pid: state.origin_pid,
+        activation_policy: native.activation_policy,
+        app_active: native.app_active,
+        can_become_key: native.can_become_key,
+        key_window: native.key_window,
+        first_responder: native.first_responder,
+        has_input_context: native.has_input_context,
+    }
 }
 
 /// 手动窗口拖动 —— External URL 下 Tauri 不注入 data-tauri-drag-region,且 start_dragging() 异步调用
@@ -822,12 +1052,10 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
-            remember_work_surface_origin(&app);
-            set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-            show_work_surface(&app); // 保持上次位置/卡/状态
+            let regular = work_surface_regular(&app);
+            let generation = begin_work_surface_show(&app);
             let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
-            platform::make_key(&w);
-            let _ = w.eval("window.restoreWorkSurfaceFocus&&window.restoreWorkSurfaceFocus()");
+            present_work_surface(&app, generation, regular);
             hide_dock(&app);
         }
     } else if !sanitize(&sid).is_empty() {
@@ -978,7 +1206,7 @@ fn resource_url(raw: &str) -> Option<tauri::Url> {
 /// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
 /// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
 ///
-/// **同步执行**(命令上下文在主线程,和 make_key 一样):必须在 show/focus 前切,否则 show
+/// **同步执行**(命令上下文在主线程):必须在 show/focus 前切,否则 show
 /// 那刻策略还没变、看板拉不到前台(⌥3 切不过去的旧 bug)。
 ///
 /// 【只由显式召唤动作调用,绝不挂 Focused/Resized 窗口事件】—— 那会在全屏 Space 间纯划动时
@@ -1055,12 +1283,10 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        remember_work_surface_origin(&app);
-        set_policy(work_surface_regular(&app)); // 看板前台/全屏→Regular;否则→Accessory(浮外部全屏)
-        show_work_surface(&app); // 在上次位置召回(拖过就停在拖到的地方)
+        let regular = work_surface_regular(&app);
+        let generation = begin_work_surface_show(&app);
         let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
-        platform::make_key(&w);
-        let _ = w.eval("window.restoreWorkSurfaceFocus&&window.restoreWorkSurfaceFocus()");
+        present_work_surface(&app, generation, regular);
     }
     hide_dock(&app);
 }
@@ -1109,7 +1335,18 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
 
 #[cfg(test)]
 mod policy_tests {
-    use super::{dashboard_requires_regular, work_surface_origin_pid};
+    use super::{
+        dashboard_requires_regular, work_surface_origin_pid, WorkSurfaceLifecycle,
+        WorkSurfacePhase,
+    };
+
+    fn hidden_lifecycle() -> WorkSurfaceLifecycle {
+        WorkSurfaceLifecycle {
+            generation: 0,
+            phase: WorkSurfacePhase::Hidden,
+            origin_pid: None,
+        }
+    }
 
     #[test]
     fn dashboard_fullscreen_pins_regular_even_when_unfocused() {
@@ -1128,6 +1365,38 @@ mod policy_tests {
         assert_eq!(work_surface_origin_pid(true, 4242, 9000), None);
         assert_eq!(work_surface_origin_pid(false, 9000, 9000), None);
         assert_eq!(work_surface_origin_pid(false, 0, 9000), None);
+    }
+
+    #[test]
+    fn stale_hide_cannot_complete_after_a_new_show_generation() {
+        let mut state = hidden_lifecycle();
+        let first_show = state.begin_show(Some(4242));
+        assert!(state.finish_show(first_show));
+        let (old_hide, _) = state.begin_hide().expect("visible surface hides");
+        let new_show = state.begin_show(None);
+
+        assert!(new_show > old_hide);
+        assert!(!state.finish_hide(old_hide));
+        assert_eq!(state.phase, WorkSurfacePhase::Showing);
+        assert_eq!(state.origin_pid, Some(4242));
+        assert!(state.finish_show(new_show));
+        assert_eq!(state.phase, WorkSurfacePhase::Visible);
+    }
+
+    #[test]
+    fn repeated_show_and_hide_are_idempotent_within_one_generation() {
+        let mut state = hidden_lifecycle();
+        let show = state.begin_show(Some(77));
+        assert_eq!(state.begin_show(Some(88)), show);
+        assert_eq!(state.origin_pid, Some(77));
+        assert!(state.finish_show(show));
+        assert_eq!(state.begin_show(Some(99)), show);
+
+        let hide = state.begin_hide().expect("first hide");
+        assert!(state.begin_hide().is_none());
+        assert!(state.finish_hide(hide.0));
+        assert_eq!(state.phase, WorkSurfacePhase::Hidden);
+        assert_eq!(state.origin_pid, None);
     }
 
     #[cfg(target_os = "macos")]
