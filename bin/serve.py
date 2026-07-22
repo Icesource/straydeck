@@ -1911,11 +1911,11 @@ def _agent_for_sid(sid: str) -> "object":
     # rollout is still stronger evidence than the legacy Claude default.
     if not name:
         try:
-            if _agent.agent_for("codex").transcript.find_session(sid) is not None:
+            if _agent.agent_for_identity("codex").transcript.find_session(sid) is not None:
                 name = "codex"
         except Exception:
             pass
-    return _agent.agent_for(name)
+    return _agent.agent_for_identity(name)
 
 
 def _codex_config_provider() -> str:

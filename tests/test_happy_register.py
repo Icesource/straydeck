@@ -229,8 +229,9 @@ class TestRegisterCandidates(unittest.TestCase):
             {"sessions": ["sid-claude"], "status": "needs_you"},
             {"sessions": ["sid-codex"], "status": "needs_you"},
         ])
-        serve._agent_for_sid = lambda sid: serve._agent.agent_for(
-            "codex" if sid == "sid-codex" else "claude")
+        serve._agent_for_sid = lambda sid: (
+            serve._agent.CodexAgent() if sid == "sid-codex"
+            else serve._agent.ClaudeAgent())
         self.assertEqual(serve._happy_register_candidates(), ["sid-claude"])
 
 
@@ -238,7 +239,7 @@ class TestRegisterOneAgentGuard(unittest.TestCase):
     def test_rejects_codex_before_spawning(self):
         original = serve._agent_for_sid
         try:
-            serve._agent_for_sid = lambda sid: serve._agent.agent_for("codex")
+            serve._agent_for_sid = lambda sid: serve._agent.CodexAgent()
             self.assertEqual(
                 serve._happy_register_one("codex-sid"),
                 {"sid": "codex-sid", "ok": False, "reason": "unsupported_agent"},

@@ -102,11 +102,14 @@ def test_holder_generating_maps_pane_to_status(monkey=None):
     serve._PANE_CACHE.clear()
     import subprocess as _sp
     real = serve.subprocess.run
+    real_which = serve.shutil.which
     def fake_run(args, **kw):
         out = ("footer ⏵⏵ bypass permissions on · esc to interrupt"
                if FAKE_PANE[0] else "footer ⏵⏵ bypass permissions on (shift+tab)\n❯ ")
         return types.SimpleNamespace(stdout=out, returncode=0)
     serve.subprocess.run = fake_run
+    serve.shutil.which = lambda command: (
+        "/test/bin/tmux" if command == "tmux" else real_which(command))
     try:
         FAKE_PANE[0] = True;  serve._PANE_CACHE.clear()
         assert serve._holder_generating("sid-x") is True      # 生成中
@@ -120,6 +123,7 @@ def test_holder_generating_maps_pane_to_status(monkey=None):
         assert serve._holder_generating("no-holder") is None  # 没 holder→未知
     finally:
         serve.subprocess.run = real
+        serve.shutil.which = real_which
         serve._TERMINALS.pop("sid-x", None)
 
 

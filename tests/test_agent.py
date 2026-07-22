@@ -20,6 +20,7 @@ from _agent import (  # noqa: E402
     ClaudeAgent,
     Transcript,
     agent_for,
+    agent_for_identity,
     default_agents,
 )
 
@@ -322,6 +323,13 @@ def test_default_agents_gated_on_which():
 def test_agent_for_codex_falls_back_when_cli_absent():
     assert agent_for("codex", which=lambda c: None).name == "claude"
     assert agent_for("codex", which=lambda c: "/x/codex").name == "codex"
+
+
+def test_agent_for_identity_does_not_depend_on_installed_cli():
+    """A persisted Codex sid must never become Claude on a host without Codex."""
+    assert agent_for_identity("codex").name == "codex"
+    assert agent_for_identity("claude").name == "claude"
+    assert agent_for_identity("unknown-legacy-value").name == "claude"
 
 
 def test_default_agent_name_from_config(tmp_path):

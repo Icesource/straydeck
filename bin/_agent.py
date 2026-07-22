@@ -516,3 +516,16 @@ def agent_for(name: str | None, which=shutil.which) -> Agent:
         if a.name == name:
             return a
     return ClaudeAgent()
+
+
+def agent_for_identity(name: str | None) -> Agent:
+    """Resolve persisted ownership without probing executables on this host.
+
+    Availability is a launch-time concern. Once durable state says a session
+    belongs to Codex, silently returning Claude because `codex` is absent would
+    build the wrong resume command and inspect the wrong transcript namespace.
+    Unknown legacy identities retain the Claude default.
+    """
+    if name == "codex":
+        return CodexAgent()
+    return ClaudeAgent()
