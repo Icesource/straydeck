@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 
+# macOS Finder metadata
+.DS_Store
+
 # 运行时缓存(会话/摘要/看板等,由 stray 生成,不入仓库)
 cache/
 
