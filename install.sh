@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One-line installer for claude-stray.
+# One-line installer for Straydeck (CLI: stray).
 #
 # Standard usage — clone the repo, then run this script in place:
 #
-#   git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
+#   git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 #
 # What it does:
 #   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
@@ -21,7 +21,7 @@
 #   NO_SKILL=1     skip SKILL install
 #
 # Source / docs:
-#   https://code.alibaba-inc.com/gonghuajian.ghj/claude-stray/blob/main/install.sh
+#   https://github.com/Icesource/straydeck/blob/main/install.sh
 
 set -euo pipefail
 
@@ -30,7 +30,7 @@ INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
 INSTALL_REF="${INSTALL_REF:-stable}"
 LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
-REPO_URL="${REPO_URL:-git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git}"
+REPO_URL="${REPO_URL:-https://github.com/Icesource/straydeck.git}"
 
 # --- pretty print -------------------------------------------------------------
 red()    { printf "\033[31m%s\033[0m\n" "$*"; }
@@ -149,7 +149,7 @@ fi
 # --- next steps --------------------------------------------------------------
 echo
 green "════════════════════════════════════════════════════════════"
-green "  claude-stray installed at $INSTALL_DIR"
+green "  Straydeck installed at $INSTALL_DIR"
 green "════════════════════════════════════════════════════════════"
 echo
 # Show a command that works right now: the bare name if ~/.local/bin is on

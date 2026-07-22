@@ -1,16 +1,17 @@
 <div align="center">
 
-<img src="docs/assets/hero.gif" alt="claude-stray — a board of Claude Code sessions, sorted by who's waiting on you; opening a card to its summary and resources, then resuming a session in an embedded terminal" width="840" />
+<img src="docs/assets/hero.gif" alt="Straydeck — a multi-agent attention cockpit that sorts sessions by who is waiting on you" width="840" />
 
-### An attention cockpit for parallel Claude Code sessions
+### A multi-agent attention cockpit for parallel coding sessions
 
 [![License](https://img.shields.io/badge/license-MIT-555?style=flat)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-555?style=flat&logo=apple)](#install)
-[![Requires Claude Code](https://img.shields.io/badge/requires-Claude%20Code-555?style=flat)](https://claude.com/code)
+[![CI](https://github.com/Icesource/straydeck/actions/workflows/ci.yml/badge.svg)](https://github.com/Icesource/straydeck/actions/workflows/ci.yml)
+[![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-555?style=flat)](#install)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
 
-**Don't stray in a sea of Claude Code sessions and context.**<br />
-claude-stray puts them all on one board, sorted by who's waiting — every session summarized by AI.
+**Don't stray in a sea of agent sessions and context.**<br />
+Straydeck puts them all on one board, sorted by who's waiting — every session summarized by AI.
 
 [**Install**](#install) &nbsp;&bull;&nbsp; [How it works](#how-it-works) &nbsp;&bull;&nbsp; [Discord](https://discord.gg/RcfCabvy2K) &nbsp;&bull;&nbsp; [Changelog](CHANGELOG.md) &nbsp;&bull;&nbsp; [中文文档](docs/README.zh-CN.md)
 
@@ -19,14 +20,14 @@ claude-stray puts them all on one board, sorted by who's waiting — every sessi
 ## Install
 
 ```bash
-git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
+git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
 Then run `stray --serve` and open `http://127.0.0.1:9876/`. No login. Nothing leaves your machine except the calls that write the summaries.
 
 The installer is plain shell — Claude Code isn't involved. It clones into `~/.claude-stray/`, adds the `stray` CLI, the `/stray` command, and the hooks that keep the board fresh. Read it first if you like: [`install.sh`](install.sh).
 
-> **Requirements:** **macOS**, and the **[Claude Code](https://claude.com/code) CLI** installed and logged in (a Pro/Max plan works — no API key needed). Also Python 3.9+ (already on macOS). **`tmux` and `ttyd`** drive the in-card terminal and sub-cards — if they're missing, the installer detects it and offers to install them for you.
+> **Requirements:** **macOS**, and at least one supported CLI — **[Claude Code](https://claude.com/code)** or **[OpenAI Codex](https://github.com/openai/codex)** — installed and logged in. Also Python 3.9+ (already on macOS). **`tmux` and `ttyd`** drive the in-card terminal and sub-cards; if they're missing, the installer detects it and offers to install them for you.
 
 ## What makes it different
 
@@ -42,20 +43,20 @@ The installer is plain shell — Claude Code isn't involved. It clones into `~/.
 
 ## It's not an orchestrator
 
-Two kinds of tools already live near this problem. claude-stray is neither — it sits above both.
+Two kinds of tools already live near this problem. Straydeck is neither — it sits above both.
 
-| | **Agent View** (built-in) | **Orchestrators** ([Superset](https://github.com/superset-sh/superset), [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal), [Claude Squad](https://github.com/smtg-ai/claude-squad)) | **claude-stray** |
+| | **Agent View** (built-in) | **Orchestrators** ([Superset](https://github.com/superset-sh/superset), [Conductor](https://conductor.build), [Crystal](https://github.com/stravu/crystal), [Claude Squad](https://github.com/smtg-ai/claude-squad)) | **Straydeck** |
 |---|---|---|---|
 | What it does | watches agents inside one session | launches and runs swarms of agents | reads the sessions you already run |
 | Where you work | in the session | inside it | your own terminal, or right inside a card |
 | Across all sessions | — | a per-task list | attention bands + AI memory |
 | Ecosystem | — | — | collects the MRs, issues, CRs, and releases each task touched |
 
-Use an orchestrator to launch agents. Use claude-stray to stay on top of the ones you already have. They work fine side by side.
+Use an orchestrator to launch agents. Use Straydeck to stay on top of the ones you already have. They work fine side by side.
 
 ## How it works
 
-The sessions Claude Code writes to `~/.claude/projects/` run through a small chain: **extract** (read new transcript bytes) → **summarize** (one AI pass: progress, tasks, resources, next step) → **classify** (lay out the board) → **serve** (the cockpit, with live status from hooks). Design notes are in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Claude Code and Codex write local session histories in different formats. Straydeck's agent adapters normalize them into a small chain: **extract** (read new transcript bytes) → **summarize** (one AI pass: progress, tasks, resources, next step) → **classify** (lay out the board) → **serve** (the cockpit, with live status from hooks). Design notes are in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The first launch summarizes your **last 10 days** of sessions into cards, with a live progress bar — a minute or two. On a Pro/Max plan that's a small slice of your Haiku quota (no separate bill); on an API key it's roughly **$0.3–0.5** for a handful of sessions. After that it updates on its own as you finish sessions.
 
@@ -115,7 +116,7 @@ There's a cooldown on classify, unchanged sessions are skipped, and every call s
 
 ```bash
 # manual install
-git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray
+git clone https://github.com/Icesource/straydeck.git ~/.claude-stray
 cd ~/.claude-stray && bash bin/install.sh
 bash bin/install-skill.sh    # optional: lets Claude Code answer "what am I working on?"
 ```

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.gif" alt="claude-stray：把 Claude Code 会话摆成一块看板，按谁在等你排序；点开卡片看总结和资源，再在内嵌终端里接回一条会话" width="840" />
+<img src="assets/hero.gif" alt="Straydeck：把多 Agent 会话摆成一块注意力看板，按谁在等你排序" width="840" />
 
 ### 并行 Claude Code 会话的注意力驾驶舱
 
@@ -10,7 +10,7 @@
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/RcfCabvy2K)
 
 **别让自己迷失在海量的 Claude Code 会话和上下文里。**<br />
-claude-stray 把它们放进同一块看板，按"谁在等你"排序——每条会话都有 AI 总结。
+Straydeck 把它们放进同一块看板，按"谁在等你"排序——每条会话都有 AI 总结。
 
 [**安装**](#安装) &nbsp;&bull;&nbsp; [工作原理](#工作原理) &nbsp;&bull;&nbsp; [Discord](https://discord.gg/RcfCabvy2K) &nbsp;&bull;&nbsp; [Changelog](../CHANGELOG.md) &nbsp;&bull;&nbsp; [English](../README.md)
 
@@ -19,7 +19,7 @@ claude-stray 把它们放进同一块看板，按"谁在等你"排序——每�
 ## 安装
 
 ```bash
-git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray && bash ~/.claude-stray/install.sh
+git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
 然后运行 `stray --serve`，打开 `http://127.0.0.1:9876/`。无需登录。除了写总结时调用 Anthropic，数据都不出你的电脑。
@@ -42,16 +42,16 @@ git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-
 
 ## 它不是 orchestrator
 
-这个问题旁边已经有两类工具，claude-stray 哪个都不是，它在两者之上。
+这个问题旁边已经有两类工具，Straydeck 哪个都不是，它在两者之上。
 
-| | **Agent View**（官方内置） | **Orchestrators**（[Superset](https://github.com/superset-sh/superset)、[Conductor](https://conductor.build)、[Crystal](https://github.com/stravu/crystal)、[Claude Squad](https://github.com/smtg-ai/claude-squad)） | **claude-stray** |
+| | **Agent View**（官方内置） | **Orchestrators**（[Superset](https://github.com/superset-sh/superset)、[Conductor](https://conductor.build)、[Crystal](https://github.com/stravu/crystal)、[Claude Squad](https://github.com/smtg-ai/claude-squad)） | **Straydeck** |
 |---|---|---|---|
 | 干什么 | 盯一条会话里的 agent | 拉起并运行一堆 agent | 读你已经在跑的会话 |
 | 你在哪干活 | 会话里 | 它里面 | 你自己的终端，或直接在卡片里 |
 | 跨所有会话 | — | 列一个按任务的清单 | 注意力分带 + AI 记忆 |
 | 生态 | — | — | 收集每个任务碰过的 MR、ISSUE、CR、发布单 |
 
-要拉起一堆 agent，用 orchestrator；要在你已经有的一堆会话里保持清醒，用 claude-stray。两者一起用也没问题。
+要拉起一堆 agent，用 orchestrator；要在你已经有的一堆会话里保持清醒，用 Straydeck。两者一起用也没问题。
 
 ## 工作原理
 
@@ -115,7 +115,7 @@ stray --help               # 全部参数
 
 ```bash
 # 手动安装
-git clone git@gitlab.alibaba-inc.com:gonghuajian.ghj/claude-stray.git ~/.claude-stray
+git clone https://github.com/Icesource/straydeck.git ~/.claude-stray
 cd ~/.claude-stray && bash bin/install.sh
 bash bin/install-skill.sh    # 可选:让 Claude Code 能直接回答"我这周在做什么"
 ```
