@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Canonical repository gate.  Keep this deterministic and non-destructive:
+# it must not start/restart the production serve, desktop shell, or launchd.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO"
+
+run() {
+  echo
+  echo "==> $*"
+  "$@"
+}
+
+run python3 -m pytest -q tests desktop/tests/test_desktop_feed.py
+run node --test desktop/tests/workbench-state.test.js chrome-extension/background.test.js
+run npm --prefix desktop test -- --reporter=line
+run cargo test --manifest-path desktop/src-tauri/Cargo.toml --no-default-features
+run git diff --check
+
+echo
+echo "ALL CHECKS PASSED"

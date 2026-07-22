@@ -170,7 +170,10 @@ class TestRegisterCandidates(unittest.TestCase):
         self._pidalive = serve._pid_alive
         self._holder = serve._holder_session_alive
         self._agent_for_sid = serve._agent_for_sid
-        serve.live_snapshot = lambda: self.live
+        # Production scopes the snapshot to the candidate sid hot-set.  Keep
+        # this double interface-compatible so the test exercises candidate
+        # policy instead of pinning an obsolete call signature.
+        serve.live_snapshot = lambda sids=None: self.live
         serve._TERMINALS = {}
         serve._pid_alive = lambda pid: True
         serve._holder_session_alive = lambda ent: True

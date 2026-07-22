@@ -9,6 +9,7 @@ Internal documentation. User-facing install/usage lives in the top-level
 | Doc | What it's for |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system actually works: pipeline stages, cache file shapes, concurrency, invariants |
+| [TESTING.md](TESTING.md) | Canonical test gate, layer boundaries, quality and removal policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Commit/PR conventions, doc conventions, when to write a design doc |
 | [RELEASE.md](RELEASE.md) | Branch model (`main` / `stable` / topic), SemVer rules, release checklist, hotfix path |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Decision trees for "card didn't update", "hook didn't fire", "AI gave wrong output" — backed by `stray --diagnose` |
@@ -19,6 +20,7 @@ Internal documentation. User-facing install/usage lives in the top-level
 
 ## Reading order
 
-- New contributor → ARCHITECTURE.md → CONTRIBUTING.md → DD-001
+- New contributor → ../AGENTS.md → ARCHITECTURE.md → DD-050 → CONTRIBUTING.md
 - Debugging a stuck card → TROUBLESHOOTING.md
-- Adding a feature → ROADMAP.md → design/README.md (write a DD if non-trivial)
+- Changing code during the debt freeze → DD-050 → TESTING.md
+- Adding a feature (after the freeze) → ROADMAP.md → design/README.md (write a DD if non-trivial)

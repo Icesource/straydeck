@@ -80,7 +80,11 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerpane')).toBeVisible();
   await expect(page.locator('.readertab')).toContainText('登录态 MR');
   await page.locator('.readeractions button', { hasText: '聚焦' }).click();
-  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.findLast?.(x => x.command === 'position_resource_viewer') || window.__TAURI_INVOKES.filter(x => x.command === 'position_resource_viewer').at(-1))).toBeTruthy();
+  // A split-view position call already exists before focus.  Wait for the
+  // later double-rAF layout update, not merely for "some position call".
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
+    .filter(x => x.command === 'position_resource_viewer').at(-1)?.args?.width || 0))
+    .toBeGreaterThan(args.width * 1.5);
   const focused = await page.evaluate(() => window.__TAURI_INVOKES.filter(x => x.command === 'position_resource_viewer').at(-1).args);
   expect(focused.width).toBeGreaterThan(args.width * 1.5);
   await page.evaluate(() => { addTerm('other-card', 'about:blank', true); setActiveTerm('other-card'); });

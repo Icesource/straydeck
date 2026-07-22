@@ -7,6 +7,8 @@
     "tauri": "tauri",
     "dev": "./dev/run-dev.sh",
     "build": "tauri build",
+    "test": "playwright test",
+    "test:cockpit": "playwright test tests/cockpit",
     "test:popover": "playwright test"
   },
   "devDependencies": {

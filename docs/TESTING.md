@@ -1,0 +1,97 @@
+# Testing strategy
+
+Stray crosses Python state/services, browser UI, ttyd/tmux processes and native
+macOS windows.  No single test runner can prove the whole product.  The goal is
+not maximum test count; it is explicit coverage of the failure boundaries that
+have historically caused data loss, stuck cards, stale tabs and lost input.
+
+## Canonical gate
+
+Run from the repository root:
+
+```bash
+bin/check
+```
+
+It is non-destructive and currently runs:
+
+1. Python model/service tests (`tests/` plus the desktop-feed contract);
+2. Node state-kernel and Chrome companion tests;
+3. all Playwright cockpit/island browser-contract tests;
+4. Rust desktop-host tests without optional defaults;
+5. `git diff --check`.
+
+Narrow commands are encouraged while iterating, but a narrow command is not a
+green repository.  `bin/test` remains the zero-dependency Python-only fallback.
+
+## Test layers and their limits
+
+| Layer | Proves | Does not prove |
+|---|---|---|
+| Python/Node/Rust unit and model | reducers, schemas, queues, lifecycle transitions, request contracts | browser layout, real processes, macOS focus |
+| Playwright browser contract | DOM flow, stale async rejection, reader/tab state, mocked Tauri command boundaries | actual NSPanel order, IME candidate windows, real ttyd |
+| Isolated process/E2E | file migration, terminal/process integration, create/resume flows | the user's production cache or all-Space native behavior |
+| Real macOS acceptance | Opt-1/full-screen Spaces, outside click, native reader, Chinese IME | exhaustive state-machine combinations |
+
+Passing a lower layer must never be described as proof of a higher layer.  In
+particular, Playwright can verify that a native command is issued with the right
+bounds; it cannot prove that Cocoa ordered the correct panel or preserved IME.
+
+## Quality rules
+
+- Start each test with the invariant in its name or comment.
+- Assert observable results at the owner boundary.  Do not duplicate production
+  implementation inside the test merely to compare two copies of the same bug.
+- Use bounded event/poll assertions for asynchronous UI.  Fixed sleeps create
+  both flakes and false confidence.  Poll the *new causal result*, not the mere
+  existence of an older callback.
+- Keep doubles interface-compatible.  If production adds an optional argument,
+  update the double rather than weakening the call site.
+- A regression test should fail on the faulty commit and pass on the repair.
+- Tests must not start/stop the production serve, mutate real cache, install
+  launchd jobs, or leave desktop windows/processes behind.
+
+## Removal and consolidation policy
+
+A test may be removed only when at least one condition is demonstrated in the
+same change:
+
+- an identical observable invariant is already covered at the same layer;
+- a stronger end-to-end/model property strictly subsumes it;
+- the behavior was intentionally removed and its DD/docs were updated;
+- the test only mirrored deleted implementation and never asserted behavior.
+
+Large files are a maintainability signal, not a deletion criterion.  Split them
+by domain while preserving cases and history.  Slow real-process scenarios may
+move out of the default gate only when a deterministic lower-level contract and
+an explicit scheduled/manual gate replace them.
+
+## 2026-07-22 audit baseline
+
+The initial audit on current `main` found broad, valuable regression coverage
+but no CI or single repository gate.  Two failures were test-quality defects:
+
+- Happy registration doubles still exposed the old zero-argument
+  `live_snapshot` interface after production added scoped hot-set reads.
+- the native reader-focus Playwright case accepted any old position callback,
+  then read it before the focus layout's double-animation-frame callback.
+
+Both tests protect real contracts and were repaired, not deleted.  The two
+`test_serial_queue` names are not duplicates: one is a pure queue unit test and
+one is a process-level merge scenario.  No test was removed in this audit
+because no candidate met the removal policy.
+
+The audit did remove one redundant *execution path*: Playwright's broad default
+discovery also loaded `workbench-state.test.js` after the same file had run in
+the Node layer.  `testMatch` now limits Playwright to `*.spec.js`; the state
+tests and all of their assertions remain, but run exactly once in their owner
+layer.
+
+Current structural follow-ups:
+
+- split the large shared-terminal browser suite by lifecycle/ownership concern;
+- add property tests for DD-048 event duplication and reordering;
+- add a controlled real-process create/open/reopen/restart matrix;
+- keep a short, recorded native macOS acceptance checklist for every desktop
+  lifecycle change;
+- wire `bin/check` into CI once a repository runner is available.

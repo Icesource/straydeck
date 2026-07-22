@@ -6,6 +6,10 @@ const { defineConfig } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: './tests',
+  // Node's pure state-kernel tests live beside the browser contracts as
+  // `*.test.js` and are run explicitly by bin/check.  Discover only browser
+  // specs here so a full gate does not execute the same Node suite twice.
+  testMatch: '**/*.spec.js',
   fullyParallel: true,
   reporter: 'list',
   use: {

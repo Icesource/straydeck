@@ -1,0 +1,139 @@
+# DD-050: 技术债收敛与功能冻结
+
+**Status**: Accepted — in progress
+**Date**: 2026-07-22
+**Baseline**: current `main` (do not infer architecture from `v0.11.0`)
+**Depends on**: DD-044, DD-048, DD-049
+
+## 1. 决策
+
+暂停产品功能迭代，先恢复可持续修改 Stray 的能力。冻结期间只允许正确性修复、DD-048
+状态迁移、既有职责模块化、测试/诊断/文档和安全工作。根目录 `AGENTS.md` 是跨 Agent
+的执行记忆，`docs/TESTING.md` 是测试事实源，`bin/check` 是统一仓库门禁。
+
+冻结不是重写项目。采用“先建护栏、再收状态、后拆模块”的渐进路线，每一阶段都保持
+`main` 可运行、旧数据可读、可回退。
+
+## 2. 为什么现在必须冻结
+
+近期故障表面分散在新卡灰屏、会话恢复慢、tab 复活、资源跨卡跳出、暗幕无法收起和全屏
+中文输入法，底层却反复指向同一组结构性问题：
+
+1. 卡片、Session、terminal、工作面和资源异步请求使用不同的隐式身份与时序；
+2. 多份 JSON、内存表、localStorage、DOM 与 Tauri 生命周期都承担过部分权威状态；
+3. `bin/serve.py` 和 `bin/cockpit.html` 聚合了过多横向职责，局部修复容易产生跨层副作用；
+4. 浏览器契约测试曾被误当成原生 AppKit/IME 的证明；
+5. 没有统一测试入口和 CI，局部绿色容易被误报为全链路绿色；
+6. README、ARCHITECTURE、设计索引和本地记忆对当前实现存在漂移。
+
+这使新增功能的边际成本不断上升：代码本身不一定复杂，但每次改变都需要猜测多个状态源和
+窗口生命周期。继续叠功能会放大债务。
+
+## 3. 当前架构判断
+
+值得保留的基础：
+
+- JSONL 提取、AI 派生总结、机械装配的分层方向正确；
+- Agent 适配、工作面状态内核、资源 Collector/Enricher、Tauri 原生窗口层已有清晰雏形；
+- 大量回归测试记录了真实故障，不应因文件大或数量多被机械清理；
+- DD-048 已给出 Card/Attempt/Session/Turn/Terminal/Workbench 的目标模型。
+
+主要债务：
+
+- `serve.py` 同时承担 HTTP、terminal supervisor、工作面状态、资源、LAN 与调度；
+- `cockpit.html` 同时承担样式、看板、终端、reader、Tauri bridge 和异步协调；
+- 当前控制面仍散落在 cards/created-cards/dashboard/terminals/tabs/reader/live 等文件；
+- 原生窗口配置、显示、激活曾经耦合，隐藏全屏 scrim 被错误 order 到屏幕上，造成焦点和
+  IME 假象；
+- 测试层很多，但缺少“每层能证明什么”的边界和单一门禁。
+
+结论：产品架构方向可救且值得继续，不需要换框架或整体重写；必须先统一控制面与事件契约，
+再围绕天然边界抽取模块。
+
+## 4. 收敛顺序
+
+### P0：可信基线
+
+- 修复现有红灯，不通过删除高价值测试换绿；
+- 建立 `bin/check`，记录测试分层和原生验收边界；
+- 建立 `AGENTS.md`，写入状态、窗口、IME、测试和变更硬约束；
+- 校准设计索引与当前 `main`，后续所有债务变更必须关联本 DD 或下游 DD。
+
+完成条件：全量门禁绿色，任一 Agent 能用一个命令复现。
+
+### P1：控制面单一事实源（DD-048）
+
+- 实现 `control-plane.sqlite` schema 与只读 importer；
+- 对旧 JSON 做 shadow read/write 和不变量比对，先不切 UI；
+- 统一 `OpenCard(card_id)`、Attempt 与 Terminal Supervisor 命令；
+- 引入 revision/generation/intent，拒绝迟到的 terminal/resource/tab 回调；
+- 验证既有卡片、子卡、Claude/Codex 历史和资源索引兼容迁移。
+
+完成条件：旧文件只作兼容输入或派生输出，不再与控制面竞争写权。
+
+### P2：按责任抽取热点
+
+后端优先抽取：
+
+1. Card/Attempt store；
+2. Terminal Supervisor；
+3. Workbench command/event API；
+4. Resource API/provider；
+5. HTTP route adapter。
+
+前端优先抽取：
+
+1. workbench reducer/store；
+2. terminal adapter；
+3. reader controller；
+4. board rendering；
+5. Tauri bridge。
+
+每次只抽一个责任，先用 characterization test 固定行为。禁止以“技术债”为名引入框架迁移。
+
+完成条件：`serve.py`/`cockpit.html` 不再是新增领域的默认落点，核心状态转换可在无 DOM/无
+HTTP 环境测试。
+
+### P3：可观测、性能与原生验收
+
+- 所有长加载展示阶段、耗时、owner、card id、generation 与最后错误；
+- 对 create/open/reopen/restart/resource race 建立真实隔离验收矩阵；
+- 固化 macOS Opt-1/full-screen/外部点击/中文 IME 验收，记录实际二进制版本；
+- 只在有测量证据时优化轮询、扫描和缓存。
+
+### P4：文档校准与解除冻结
+
+- 更新 README/ARCHITECTURE/ROADMAP，使 Claude/Codex、桌面工作面和新控制面与代码一致；
+- 归并重复 DD 编号的索引歧义，但保留历史文档；
+- 对照 `AGENTS.md` 的退出条件验收，并单独决策恢复哪项产品迭代。
+
+## 5. 测试审计决策
+
+首轮审计不按行数、文件年龄或运行时间删除测试。两个同名 `test_serial_queue` 分别覆盖纯队列
+和真实 merge 流程，不是重复。已发现的五个 Happy 红灯来自过时测试桩；reader 聚焦红灯来自
+等待了旧回调。这些用例保护真实契约，应修正 fixture/等待条件。
+
+后续按 `docs/TESTING.md` 执行：
+
+- 相同或更强层级有等价覆盖，才允许删除/合并；
+- 大文件先按责任拆分，不减少场景；
+- 固定 sleep、只判断“曾有回调”、镜像实现的断言需要重写；
+- 原生 IME/NSPanel 不得用 Playwright mock 冒充验收；
+- 慢 E2E 若移出默认门禁，必须有确定性契约测试和明确的替代运行计划。
+
+## 6. 风险与控制
+
+| 风险 | 控制 |
+|---|---|
+| 债务治理演变成长期重写 | 每阶段可独立落地；禁止框架迁移；保持兼容读 |
+| 状态迁移损坏历史卡 | shadow 比对、备份、幂等 importer、旧源只读回退 |
+| 为追求全绿弱化测试 | 删除需要等价覆盖证据；失败先分类产品/fixture/环境 |
+| 浏览器绿色掩盖原生错误 | 单列 macOS 真实验收，记录 build identity |
+| 冻结期无限延长 | 用 `AGENTS.md` 六项退出条件验收，不以“感觉干净”结束 |
+
+## 7. 非目标
+
+- 不在本轮加入新的产品能力或视觉版本；
+- 不整体迁移 React/Electron/其他后端框架；
+- 不一次性删除所有 JSON 或强制迁移用户数据；
+- 不用测试数量、覆盖率百分比或文件长度替代风险判断。
