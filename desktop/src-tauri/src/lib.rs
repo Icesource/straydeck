@@ -728,14 +728,16 @@ fn open_work_surface(
     if safe.is_empty() {
         return;
     }
-    // 性能:点卡瞬间就并行 pre-warm 这张卡的终端(后台 POST /api/terminal),让
-    // ttyd + tmux + `claude --resume` 的冷启和「建 webview + 载 cockpit + JS 延时」重叠,
-    // 而不是串在最后。等 cockpit 真去开终端时多半已 reused:true 秒回。幂等:serve 端已有
-    // 复用判定,重复 POST 无害;已在跑的卡直接命中复用、更快。
+    // 首次创建工作面时并行 pre-warm 这张卡，让 ttyd + tmux 冷启与 WebView 加载重叠。
+    // 已有工作面则不再由原生层重复 POST：其持久 iframe/registry 状态比 Rust 更清楚
+    // 这张卡是否已连接，surfaceOpen 会直接切 tab，冷卡才显式打开。旧逻辑每次从看板点
+    // 一个已经打开的终端也 prewarm，虽然服务端最终 reused，却制造了多余请求和“又在加载”
+    // 的竞态观感。
     // chat/new-session callers already own a live ttyd; presenting that terminal
     // must not also run the normal card-resume prewarm path.  Card clicks and
     // Opt-1's first fallback keep the existing prewarm behaviour.
-    if view.as_deref() != Some("existing") {
+    let surface_exists = app.get_webview_window(WS_LABEL).is_some();
+    if view.as_deref() != Some("existing") && !surface_exists {
         prewarm_terminal(&base.0, &safe);
     }
     // Card clicks can also summon an already-created but currently hidden
@@ -798,6 +800,7 @@ fn open_work_surface(
     win.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
             api.prevent_close();
+            eprintln!("[shell] work surface hide requested by window close event");
             hide_work_surface(&wapp);
         }
     });
@@ -806,6 +809,7 @@ fn open_work_surface(
 /// surface 模式里点「关闭」→ 隐藏工作面面板(壳命令)。
 #[tauri::command]
 fn close_work_surface(app: tauri::AppHandle) {
+    eprintln!("[shell] work surface hide requested by web close command");
     hide_work_surface(&app);
 }
 
@@ -814,6 +818,7 @@ fn close_work_surface(app: tauri::AppHandle) {
 /// 隐藏不需要 resize、绝对可靠;点灵动岛的卡再召回(窗保持原尺寸,show 即复位)。
 #[tauri::command]
 fn peek_work_surface(app: tauri::AppHandle) {
+    eprintln!("[shell] work surface hide requested by web peek command");
     hide_work_surface(&app);
     // 点工作面收起时,顺手把灵动岛收回 L1(点工作面是【本 app 内】事件,岛的 collapse
     // 全局监听只对【别的 app】触发 → 不会自己收,这里显式通知)。
@@ -885,7 +890,13 @@ fn emit_work_surface_input_ready(app: &tauri::AppHandle, generation: u64) {
 }
 
 fn work_surface_needs_input_retry(native: &platform::WorkSurfaceNativeFocus) -> bool {
-    !native.app_active || !native.key_window || !native.has_input_context
+    // NSTextInputContext is created by WKWebView only *after* the matching
+    // work-surface-input-ready event focuses xterm's hidden textarea. Treating
+    // its absence as a reason to withhold that event deadlocked the exact path
+    // that was supposed to create it (especially when another Stray window had
+    // a fullscreen Space). Native readiness ends at active-app + key-window;
+    // the web event owns the subsequent text-client binding.
+    !native.app_active || !native.key_window
 }
 
 /// Changing NSApplicationActivationPolicy and activating over another app's
@@ -1101,6 +1112,7 @@ fn summon_work_surface(
         let _ = w.eval("window.syncOpenTerminals&&window.syncOpenTerminals()");
         if work_surface_is_visible(&app) {
             // 再按一次 = 隐藏(收起 → 收灵动岛 + 浮出恢复胶囊)
+            eprintln!("[shell] work surface hide requested by summon toggle");
             hide_work_surface(&app);
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
@@ -1269,9 +1281,15 @@ fn set_policy(regular: bool) {
 }
 
 /// 召唤工作面时该用哪种策略:
-/// - **看板是当前前台窗或仍处于原生全屏 → 保持 Regular**。macOS 的激活策略属于整个 app;
-///   只要任一看板全屏 Space 还活着,降成 Accessory 就会在用户看不到的后台把它踢出全屏。
-/// - **看板既不在前台也不在全屏 → Accessory**,工作面可浮到当前外部全屏之上。
+/// - **看板当前聚焦 → 保持 Regular**，Opt-1 作为同一 app 的辅助面板出现。
+/// - **看板已经退到后台 → Accessory**，即便看板在另一个 Space 仍是原生全屏。
+///
+/// macOS 的输入法服务按 active application + current Space 绑定 text client。
+/// 后台全屏看板若继续把整个 Stray 钉在 Regular，工作面虽然能被
+/// `orderFrontRegardless` 画到另一个全屏 app 上，IME client 却仍归属于后台看板的
+/// fullscreen Space：英文键能进，中文候选窗不出现，并伴随 IMKCFRunLoopWakeUp 错误。
+/// Accessory 只在用户显式召唤工作面时切换；看板窗口本身不 hide、不 toggleFullscreen，
+/// 回到 Opt-3 时 open_dashboard 会显式恢复 Regular。
 ///
 /// 这里只在用户显式召唤工作面时读取状态,不在 Fullscreen/Focused 窗口事件的切换瞬间读取;
 /// 后者会拿到过渡态假值,是之前两版掉全屏 bug 的来源。
@@ -1289,8 +1307,8 @@ fn work_surface_regular(app: &tauri::AppHandle) -> bool {
     regular
 }
 
-fn dashboard_requires_regular(focused: bool, fullscreen: bool) -> bool {
-    focused || fullscreen
+fn dashboard_requires_regular(focused: bool, _fullscreen: bool) -> bool {
+    focused
 }
 
 #[cfg(test)]
@@ -1402,8 +1420,8 @@ mod policy_tests {
     }
 
     #[test]
-    fn dashboard_fullscreen_pins_regular_even_when_unfocused() {
-        assert!(dashboard_requires_regular(false, true));
+    fn background_fullscreen_dashboard_does_not_own_work_surface_ime_policy() {
+        assert!(!dashboard_requires_regular(false, true));
     }
 
     #[test]
@@ -1435,7 +1453,9 @@ mod policy_tests {
                 ..healthy.clone()
             }
         ));
-        assert!(work_surface_needs_input_retry(
+        // The web-side input-ready event creates WKWebView's text context, so
+        // context absence before that event must not suppress the event.
+        assert!(!work_surface_needs_input_retry(
             &crate::platform::WorkSurfaceNativeFocus {
                 has_input_context: false,
                 ..healthy

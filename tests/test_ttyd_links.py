@@ -20,3 +20,8 @@ def test_ttyd_weblink_handler_relays_embedded_clicks():
 def test_ttyd_weblink_patch_degrades_if_bundle_shape_changes():
     src = "no matching loader here"
     assert serve._patch_ttyd_weblink_handler(src) == (src, False)
+
+
+def test_embedded_ttyd_uses_common_loopback_writable_arguments():
+    args = serve._ttyd_server_args("/opt/ttyd", 12345)
+    assert args == ["/opt/ttyd", "-p", "12345", "-i", "127.0.0.1", "-W"]

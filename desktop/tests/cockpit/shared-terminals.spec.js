@@ -1,7 +1,8 @@
 // DD-044: the 9876 page, the desktop board, and the floating work surface are
 // three views of ONE terminal component. User tab intent is persisted by the
 // server (/api/terminal-tabs); live ttyds (/api/terminals) are only connections.
-// Prewarming a ttyd must never create a tab, and a dead ttyd must never erase one.
+// A ttyd is created only by an explicit open action; a dead ttyd must never erase
+// the user's durable tab intent.
 // Every view therefore restores the same durable tab set and lazily connects the
 // card the user actually selects.
 //
@@ -23,9 +24,15 @@ test('remote work surface capability grants the native input handshake commands'
   }
 });
 
+test('dashboard refresh never auto-creates ttyds for attention cards', async () => {
+  const source=fs.readFileSync(path.resolve(__dirname,'../../../bin/cockpit.html'),'utf8');
+  expect(source).not.toContain('preWarmAttention');
+  expect(source).not.toContain('_preWarmed');
+});
+
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, hash = '', nativeSurface = false } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, nativeSurface }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
@@ -55,6 +62,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
         const b = JSON.parse((opts && opts.body) || '{}');
         if (b.action === 'open' || b.action === 'activate') { if (!window.__TAB_STATE.sids.includes(b.sid)) window.__TAB_STATE.sids.push(b.sid); window.__TAB_STATE.active = b.sid; }
         if (b.action === 'close') window.__TAB_STATE.sids = window.__TAB_STATE.sids.filter(s => s !== b.sid);
+        if (deferredTabs && !b.action) return new Promise(resolve => { window.__RESOLVE_TABS = () => resolve({ ok: true, status: 200, json: () => Promise.resolve(window.__TAB_STATE) }); });
         return okJson(window.__TAB_STATE);
       }
       if (u.includes('/api/terminals')) {
@@ -79,7 +87,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, nativeSurface });
+  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface });
   await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -196,7 +204,7 @@ test('a slow terminal open may finish in background but cannot steal the newer a
   await expect(page.locator('iframe[data-sid="fast-B"]')).toHaveCount(1);
 });
 
-test('rapid tab open then close is persisted in user order', async ({ page }) => {
+test('rapid cross-window intents are independently sent with causal timestamps', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {
     await WORKBENCH.queued('terminal-tabs');
@@ -205,7 +213,7 @@ test('rapid tab open then close is persisted in user order', async ({ page }) =>
     window.fetch = (url, opts) => {
       const body = JSON.parse((opts && opts.body) || '{}');
       if (String(url).includes('/api/terminal-tabs') && body.action) {
-        window.__INTENT_ORDER.push(body.action);
+        window.__INTENT_ORDER.push(body);
         if (body.action === 'open') return new Promise(resolve => {
           window.__RESOLVE_INTENT_OPEN = () => resolve({ ok: true, json: () => Promise.resolve({}) });
         });
@@ -215,9 +223,11 @@ test('rapid tab open then close is persisted in user order', async ({ page }) =>
     persistTermIntent('open', 'ordered-card');
     window.__CLOSE_INTENT = persistTermIntent('close', 'ordered-card');
   });
-  await expect.poll(() => page.evaluate(() => window.__INTENT_ORDER)).toEqual(['open']);
+  await expect.poll(() => page.evaluate(() => window.__INTENT_ORDER.length)).toBe(2);
+  const intents = await page.evaluate(() => window.__INTENT_ORDER);
+  expect(intents.map(x => x.action)).toEqual(['open', 'close']);
+  expect(intents[1].issuedAt).toBeGreaterThanOrEqual(intents[0].issuedAt);
   await page.evaluate(async () => { window.__RESOLVE_INTENT_OPEN(); await window.__CLOSE_INTENT; });
-  expect(await page.evaluate(() => window.__INTENT_ORDER)).toEqual(['open', 'close']);
 });
 
 test('addTerm is idempotent — same sid twice → ONE iframe (no split-screen)', async ({ page }) => {
@@ -282,6 +292,20 @@ test('desktop board terminal click routes to the one native worksurface, never a
   await expect(page.locator('#termModal')).toHaveCount(0);
 });
 
+test('a Tauri bridge arriving after Opt 3 prewarm relinquishes all inline terminal sockets', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    tabState: { sids: ['card-A'], active: 'card-A' },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="card-A"]'));
+  await page.evaluate(async () => {
+    window.__TAURI__={core:{invoke:()=>Promise.resolve()}};
+    await window.syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal iframe.termframe')).toHaveCount(0);
+  await expect(page.locator('#termModal')).toBeHidden();
+});
+
 test('desktop native IPC rejection falls back to the V3 workbench, never legacy modal geometry', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {
@@ -343,6 +367,92 @@ test('native surface shows the clicked tab immediately while terminal restore is
 
   await page.evaluate(() => window.__RESOLVE_RESTORE());
   await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('slow-card');
+});
+
+test('native surface attaches a live ttyd before the durable tab queue finishes', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'live-card', url: 'about:blank#live' }],
+    tabState: { sids: ['live-card'], active: 'live-card' },
+    hash: '#surface=live-card',
+    deferredTabs: true,
+  });
+  await page.waitForFunction(() => typeof window.__RESOLVE_TABS === 'function');
+  await expect(page.locator('iframe[data-sid="live-card"]')).not.toHaveAttribute('data-pending', '1');
+  await expect(page.locator('iframe[data-sid="live-card"]')).toHaveAttribute('src', 'about:blank#live');
+  // Registry/iframe attachment is only phase 2. Keep the veil until xterm/tmux
+  // produces actual content, so users never see an unexplained black gap.
+  await expect(page.locator('.term-loading')).toBeVisible();
+  await expect(page.locator('.term-loading .tl-sub')).toContainText('阶段 3/3');
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="live-card"]')?.contentWindow?.location.hash==='#live');
+  await page.evaluate(() => {
+    const frame=document.querySelector('iframe[data-sid="live-card"]'),w=frame.contentWindow;
+    w.term={rows:1,options:{},buffer:{active:{viewportY:0,length:1,getLine:()=>({translateToString:()=> 'prompt ready'})}}};
+    // about:blank#live is a fragment-only navigation, so Chromium correctly
+    // emits no load event. Real /term/<sid>/ navigation does; dispatch its
+    // equivalent here to start bindTermFrame's readiness observer.
+    frame.dispatchEvent(new Event('load'));
+  });
+  await expect(page.locator('iframe[data-sid="live-card"]')).toHaveAttribute('data-ready', '1');
+  await expect(page.locator('.term-loading')).toBeHidden();
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+  await page.evaluate(() => window.__RESOLVE_TABS());
+});
+
+test('a cold foreground terminal starts before durable tab restore finishes', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [],
+    tabState: { sids: [], active: '' },
+    deferredTabs: true,
+    hash: '#surface=cold-card',
+  });
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('cold-card');
+  // The restore request is intentionally unresolved: terminal startup must not
+  // be downstream of navigation persistence from another window.
+  expect(await page.evaluate(() => typeof window.__RESOLVE_TABS)).toBe('function');
+});
+
+test('fresh Opt 1 paints the requested terminal before hydrating background ttyds', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [
+      { sid: 'visible-card', url: 'about:blank#visible' },
+      { sid: 'background-card', url: 'about:blank#background' },
+    ],
+    tabState: { sids: ['visible-card', 'background-card'], active: 'visible-card' },
+    hash: '#surface=visible-card',
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="visible-card"]')?.contentWindow?.location.hash==='#visible');
+  // Initial loadData, prewarm and terminal sync may all run while the visible
+  // card is cold. None may create the competing background tmux client yet.
+  await page.waitForTimeout(800);
+  await expect(page.locator('iframe[data-sid="background-card"]')).toHaveCount(0);
+  await page.evaluate(() => {
+    const frame=document.querySelector('iframe[data-sid="visible-card"]');
+    frame.contentWindow.term={rows:1,options:{},buffer:{active:{viewportY:0,length:1,getLine:()=>({translateToString:()=> 'visible first frame'})}}};
+    frame.dispatchEvent(new Event('load'));
+  });
+  await expect(page.locator('iframe[data-sid="visible-card"]')).toHaveAttribute('data-ready', '1');
+  await expect(page.locator('iframe[data-sid="background-card"]')).toHaveCount(1);
+});
+
+test('clicking a card already rendered in Opt 1 is a pure activation with no loading flash', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'live-card', url: 'about:blank#live' }],
+    tabState: { sids: ['live-card'], active: 'live-card' },
+    hash: '#surface=live-card',
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="live-card"]')?.contentWindow?.location.hash==='#live');
+  await page.evaluate(() => {
+    const frame=document.querySelector('iframe[data-sid="live-card"]');
+    frame.contentWindow.term={rows:1,options:{},buffer:{active:{viewportY:0,length:1,getLine:()=>({translateToString:()=> 'already painted'})}}};
+    frame.dispatchEvent(new Event('load'));
+    window.__LIVE_FRAME=frame;
+  });
+  await expect(page.locator('iframe[data-sid="live-card"]')).toHaveAttribute('data-ready', '1');
+  await expect(page.locator('.term-loading')).toBeHidden();
+  await page.evaluate(async () => { await window.surfaceOpen('live-card'); });
+  expect(await page.evaluate(() => document.querySelector('iframe[data-sid="live-card"]')===window.__LIVE_FRAME)).toBe(true);
+  await expect(page.locator('.term-loading')).toBeHidden();
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
 });
 
 test('native workbench owns its dim backdrop and backdrop click always dismisses it', async ({ page }) => {
@@ -514,4 +624,69 @@ test('card refresh keeps the tab but replaces its terminal from latest transcrip
   await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /refreshed-child-card/);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toContain('child-card');
   await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
+});
+
+test('local reader documents are cached independently across A → B → A', async ({ page }) => {
+  await mount(page, { hash: '#surface=reader-card' });
+  await page.evaluate(() => {
+    const originalFetch=window.fetch;window.__CONTENT_CALLS=[];
+    window.fetch=(url,opts)=>{const u=String(url);if(u.includes('/api/reader/content')){const rid=new URL(u).searchParams.get('rid');window.__CONTENT_CALLS.push(rid);return new Promise(resolve=>setTimeout(()=>resolve({ok:true,json:()=>Promise.resolve({text:rid==='doc-a'?'alpha cached':'beta cached',mtime:1})}),80));}return originalFetch(url,opts);};
+    DATA.rows=DATA.allRows=[{id:'card::reader-card',session:'reader-card',sessions:['reader-card'],name:'Reader'}];
+    const m=getTermModal();m.dataset.sid='reader-card';document.body.classList.add('surface-mode');WORKBENCH.dispatch({type:'TAB_OPEN',sid:'reader-card'});
+    READER_ITEMS['doc-a']={id:'doc-a',card_id:'card::reader-card',type:'file',kind:'text',title:'A'};
+    READER_ITEMS['doc-b']={id:'doc-b',card_id:'card::reader-card',type:'file',kind:'text',title:'B'};
+    openReaderResource('doc-a');
+  });
+  await expect(page.locator('.readerbody')).toContainText('alpha cached');
+  await page.evaluate(() => openReaderResource('doc-b'));
+  await expect(page.locator('.readerbody')).toContainText('beta cached');
+  await page.evaluate(() => openReaderResource('doc-a'));
+  await expect(page.locator('.readerbody')).toContainText('alpha cached');
+  expect(await page.evaluate(() => window.__CONTENT_CALLS)).toEqual(['doc-a','doc-b']);
+});
+
+test('per-card loading elapsed time survives switching A → B → A', async ({ page }) => {
+  await mount(page);
+  const elapsed=await page.evaluate(() => {
+    const m=getTermModal();document.body.classList.add('surface-mode');
+    addPendingTerm('wait-a');setActiveTerm('wait-a');showTermLoading('A','phase','wait-a');
+    _termLoadingStates.get('wait-a').started=performance.now()-5200;
+    addPendingTerm('wait-b');setActiveTerm('wait-b');showTermLoading('B','phase','wait-b');
+    setActiveTerm('wait-a');
+    return m.querySelector('.tl-sub').textContent;
+  });
+  expect(Number.parseFloat(elapsed.match(/([\d.]+)s/)?.[1]||'0')).toBeGreaterThan(5);
+});
+
+test('reader focus occupies the complete terminal work area', async ({ page }) => {
+  await mount(page, { hash: '#surface=reader-card' });
+  const geometry=await page.evaluate(() => {
+    DATA.rows=DATA.allRows=[{id:'card::reader-card',session:'reader-card',sessions:['reader-card'],name:'Reader'}];
+    const m=getTermModal();m.dataset.sid='reader-card';document.body.classList.add('surface-mode');WORKBENCH.dispatch({type:'TAB_OPEN',sid:'reader-card'});
+    READER_ITEMS['doc-focus']={id:'doc-focus',card_id:'card::reader-card',type:'file',kind:'text',title:'Focus'};
+    READER_CONTENT.set('doc-focus',{html:'<pre>focus content</pre>',mtime:1});openReaderResource('doc-focus');toggleReaderFocus();
+    const work=m.querySelector('.termwork').getBoundingClientRect(),pane=m.querySelector('.readerpane').getBoundingClientRect();
+    return {ratio:pane.width/work.width,stack:getComputedStyle(m.querySelector('.termstack')).display};
+  });
+  expect(geometry.ratio).toBeGreaterThan(.98);
+  expect(geometry.stack).toBe('none');
+});
+
+test('switching already-open terminal tabs reuses cached resource rails', async ({ page }) => {
+  await mount(page);
+  const requests=await page.evaluate(() => {
+    const originalFetch=window.fetch;window.__RESOURCE_CALLS=0;
+    window.fetch=(url,opts)=>{if(String(url).includes('/api/reader/resources'))window.__RESOURCE_CALLS++;return originalFetch(url,opts);};
+    DATA.rows=DATA.allRows=[
+      {id:'card::a',session:'card-a',sessions:['card-a'],name:'A'},
+      {id:'card::b',session:'card-b',sessions:['card-b'],name:'B'},
+    ];
+    READER_CARDS['card::a']={loaded:true,resources:[]};READER_CARDS['card::b']={loaded:true,resources:[]};
+    READER_HTML['card::a']='<div class="reader-rail-scroll">A rail</div>';READER_HTML['card::b']='<div class="reader-rail-scroll">B rail</div>';
+    const m=getTermModal();document.body.classList.add('surface-mode');m.style.display='flex';
+    setActiveTerm('card-a');setActiveTerm('card-b');setActiveTerm('card-a');
+    return window.__RESOURCE_CALLS;
+  });
+  expect(requests).toBe(0);
+  await expect(page.locator('.termres')).toContainText('A rail');
 });

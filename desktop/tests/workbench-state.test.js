@@ -19,6 +19,17 @@ test('late asynchronous commits are rejected by scope and owner', () => {
   assert.deepEqual(state.tabs(), { sids: ['real'], active: 'real' });
 });
 
+test('terminal opens for different cards do not cancel each other', () => {
+  const state = new WorkbenchStateKernel();
+  const cardA = state.begin('terminal-open', 'card-a');
+  const cardB = state.begin('terminal-open', 'card-b');
+  assert.equal(state.isCurrent(cardA), true);
+  assert.equal(state.isCurrent(cardB), true);
+  state.begin('terminal-open', 'card-b');
+  assert.equal(state.isCurrent(cardA), true);
+  assert.equal(state.isCurrent(cardB), false);
+});
+
 test('reader state is isolated per card', () => {
   const state = new WorkbenchStateKernel();
   state.dispatch({ type: 'READER_OPEN', card: 'card-a', rid: 'mr-a' });

@@ -516,6 +516,7 @@ pub fn install_scrim_dismiss(app: tauri::AppHandle, scrim: &tauri::WebviewWindow
         if !event.is_null() {
             let event_number: i64 = unsafe { msg_send![event, windowNumber] };
             if event_number == scrim_number {
+                eprintln!("[shell] work surface hide requested by native scrim click");
                 crate::hide_work_surface(&app);
                 let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
                 crate::show_dock(&app);

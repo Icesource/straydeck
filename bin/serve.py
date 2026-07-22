@@ -433,6 +433,8 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
 TERMINAL_TABS_JSON = CACHE_DIR / "terminal-tabs.json"
+_TERMINAL_TAB_INTENTS = {}
+_TERMINAL_TAB_INTENTS_LOCK = threading.Lock()
 _BROWSER_COOKIES = []
 _BROWSER_COOKIES_LOCK = threading.Lock()
 
@@ -471,6 +473,61 @@ def _forget_terminal_tab(sid: str) -> dict:
         tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
         tmp.replace(TERMINAL_TABS_JSON)
         return doc
+
+
+def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[dict, bool]:
+    """Apply one cross-window tab mutation in user-action order.
+
+    Opt1, Opt3 and the browser each own an independent JavaScript request queue.
+    Arrival order at this threaded server therefore is not user-action order: an
+    old ``activate`` from one surface can arrive after a newer ``close`` from
+    another and resurrect the tab.  The UI stamps the action when it is created,
+    before it enters a per-window queue.  Keep the newest stamp per sid and apply
+    the stamp check plus the JSON mutation under one lock so a stale request can
+    neither re-add a closed tab nor tear down a terminal that was reopened later.
+
+    Callers without a stamp retain arrival-order semantics for compatibility.
+    Equal duplicate closes are accepted because the UI deliberately sends the
+    same close intent to both /terminal-tabs and /terminal-close.
+    """
+    if action not in ("open", "activate", "close") or not sid:
+        return _load_terminal_tabs(), False
+    explicit_stamp = issued_at is not None
+    try:
+        stamp = float(issued_at)
+        if stamp <= 0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        explicit_stamp = False
+        stamp = time.time() * 1000.0
+    with _TERMINAL_TAB_INTENTS_LOCK:
+        previous = _TERMINAL_TAB_INTENTS.get(sid)
+        if previous:
+            previous_stamp, previous_action, previous_explicit = previous
+            # A page left open across the upgrade has no issuedAt at all. Once a
+            # versioned close exists, such legacy navigation is unknowably old;
+            # reject it rather than letting it resurrect the tab. Reloading that
+            # page produces versioned actions and a real later click works.
+            if (not explicit_stamp and previous_explicit
+                    and previous_action == "close" and action != "close"):
+                return _load_terminal_tabs(), False
+            if stamp < previous_stamp or (
+                    stamp == previous_stamp
+                    and previous_action == "close" and action != "close"):
+                return _load_terminal_tabs(), False
+        _TERMINAL_TAB_INTENTS[sid] = (stamp, action, explicit_stamp)
+        # Bound process-lifetime ordering metadata. Durable visible state still
+        # lives in terminal-tabs.json; queued browser requests do not survive a
+        # server restart, so this clock intentionally need not be persisted.
+        if len(_TERMINAL_TAB_INTENTS) > 512:
+            oldest = sorted(_TERMINAL_TAB_INTENTS,
+                            key=lambda key: _TERMINAL_TAB_INTENTS[key][0])[:128]
+            for key in oldest:
+                if key != sid:
+                    _TERMINAL_TAB_INTENTS.pop(key, None)
+        if action in ("open", "activate"):
+            return _remember_terminal_tabs([sid], sid), True
+        return _forget_terminal_tab(sid), True
 
 
 def _replace_terminal_tab_identity(old_sid: str, new_sid: str) -> dict:
@@ -679,6 +736,67 @@ def _holder_session_alive(ent: dict) -> bool:
     return True   # no holder → ttyd-alive is the best signal we have
 
 
+def _refresh_tmux_terminal(ent: dict) -> int:
+    """Force the ttyd-owned tmux client to replay its current screen.
+
+    ttyd shares one PTY among all browser WebSockets. A later WebSocket receives
+    only future PTY bytes, not the already-painted alternate screen, so a newly
+    opened Opt-1 can remain black until Codex happens to redraw. tmux still owns
+    the complete screen; ``refresh-client -R`` asks it to serialize that screen
+    back through ttyd without spawning/resuming anything.
+
+    Return the number of clients refreshed so the behavior is unit-testable.
+    """
+    if (ent or {}).get("holder") != "tmux":
+        return 0
+    name = (ent or {}).get("name") or ""
+    tmux = shutil.which("tmux")
+    if not name or not tmux:
+        return 0
+    try:
+        found = subprocess.run(
+            [tmux, "-L", _TMUX_SOCKET, "list-clients", "-t", name,
+             "-F", "#{client_tty}"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except Exception:
+        return 0
+    if found.returncode != 0:
+        return 0
+    count = 0
+    for tty in dict.fromkeys(line.strip() for line in found.stdout.splitlines() if line.strip()):
+        try:
+            refreshed = subprocess.run(
+                [tmux, "-L", _TMUX_SOCKET, "refresh-client", "-R", "-t", tty],
+                capture_output=True, timeout=3,
+            )
+            count += int(refreshed.returncode == 0)
+        except Exception:
+            pass
+    return count
+
+
+def _schedule_terminal_repaint(ent: dict) -> None:
+    """Repaint after a proxied ttyd WebSocket has completed its handshake."""
+    if (ent or {}).get("holder") != "tmux":
+        return
+    snapshot = dict(ent)
+
+    def repaint() -> None:
+        # The proxy cannot hand control back until the raw pump ends, so it
+        # cannot synchronously parse the upstream 101 boundary. The earliest
+        # repaint may race just ahead of ttyd registering the new browser and be
+        # lost to that browser. Repaint at three bounded points spanning the
+        # handshake; this only serializes tmux's existing screen and never sends
+        # input or restarts the holder.
+        for delay in (0.15, 0.45, 0.9):
+            time.sleep(delay)
+            _refresh_tmux_terminal(snapshot)
+
+    threading.Thread(target=repaint, daemon=True,
+                     name="ccw-terminal-repaint").start()
+
+
 def _classify_terminals(terminals: dict, pid_alive, holder_alive,
                        now=None, fresh_sec: float = None):
     """Pure split of the terminal registry into (keep, reap). An entry is reaped
@@ -866,7 +984,88 @@ def _holder_generating(sid: str):
     return False if (notgen_since and nowt - notgen_since >= PANE_WAIT_STABLE) else True
 
 
-def live_snapshot() -> dict:
+_DASHBOARD_SID_CACHE = {"mtime": -1, "sids": frozenset()}
+_UI_LIVE_CACHE = {"at": 0.0, "sids": frozenset(), "value": {}}
+_UI_LIVE_CACHE_LOCK = threading.Lock()
+
+
+def _dashboard_session_ids(mindmap: dict | None) -> frozenset[str]:
+    """Session ids that can actually be rendered by the current dashboard."""
+    found = set()
+    if not isinstance(mindmap, dict):
+        return frozenset()
+    for workspace in mindmap.get("workspaces") or []:
+        for card in (workspace or {}).get("initiatives") or []:
+            for sid in (card or {}).get("sessions") or []:
+                if sid:
+                    found.add(str(sid))
+            for key in ("origin_session", "parent_session_id"):
+                sid = (card or {}).get(key)
+                if sid:
+                    found.add(str(sid))
+    return frozenset(found)
+
+
+def _ui_live_session_ids() -> frozenset[str]:
+    """Hot set for browser live status; never scan the years-long live archive.
+
+    The live directory currently contains well over a thousand hook records.
+    Every Opt1/Opt3/browser SSE used to parse every file once per second even
+    though the UI can only display current dashboard cards. Add provisional and
+    open terminal identities so newborn/current work remains observable.
+    """
+    try:
+        mtime = DASHBOARD_JSON.stat().st_mtime_ns
+    except OSError:
+        mtime = 0
+    if _DASHBOARD_SID_CACHE["mtime"] != mtime:
+        try:
+            dashboard = json.loads(DASHBOARD_JSON.read_text())
+        except Exception:
+            dashboard = {}
+        _DASHBOARD_SID_CACHE.update(mtime=mtime,
+                                    sids=_dashboard_session_ids(dashboard))
+    found = set(_DASHBOARD_SID_CACHE["sids"])
+    found.update(str(sid) for sid in _TERMINALS if sid)
+    found.update(_load_terminal_tabs().get("sids") or [])
+    if _created is not None:
+        try:
+            for token, item in _created.load(str(CREATED_JSON)).items():
+                if token:
+                    found.add(str(token))
+                if (item or {}).get("sid"):
+                    found.add(str(item["sid"]))
+        except Exception:
+            pass
+    return frozenset(found)
+
+
+def _scoped_locations(locations: dict | None, session_ids) -> dict | None:
+    """Return only location rows reachable from the rendered dashboard."""
+    if not isinstance(locations, dict):
+        return None
+    by_sid = locations.get("by_session_id")
+    if not isinstance(by_sid, dict):
+        return locations
+    wanted = set(str(sid) for sid in (session_ids or []) if sid)
+    return {"version": locations.get("version", 1),
+            "by_session_id": {sid: by_sid[sid] for sid in wanted if sid in by_sid}}
+
+
+def _ui_live_snapshot() -> dict:
+    """Share one hot-set scan across every Opt1/Opt3/browser SSE client."""
+    sids = _ui_live_session_ids()
+    now = time.monotonic()
+    with _UI_LIVE_CACHE_LOCK:
+        if (_UI_LIVE_CACHE["sids"] == sids
+                and now - _UI_LIVE_CACHE["at"] < 1.0):
+            return _UI_LIVE_CACHE["value"]
+        value = live_snapshot(sids)
+        _UI_LIVE_CACHE.update(at=now, sids=sids, value=value)
+        return value
+
+
+def live_snapshot(sids=None) -> dict:
     """Per-session live status for the cockpit, keyed by session_id.
     Light staleness handling: a 'running' record untouched for >6h is
     likely a crashed turn (-> unknown); 'ended' records >1h old drop out."""
@@ -875,7 +1074,14 @@ def live_snapshot() -> dict:
     if not LIVE_DIR.is_dir():
         return out
     now = time.time()
-    for f in LIVE_DIR.glob("*.json"):
+    if sids is None:
+        files = LIVE_DIR.glob("*.json")
+    else:
+        files = (LIVE_DIR / (str(sid) + ".json") for sid in set(sids)
+                 if sid and Path(str(sid)).name == str(sid))
+    for f in files:
+        if not f.is_file():
+            continue
         try:
             rec = json.loads(f.read_text())
         except Exception:
@@ -1366,7 +1572,7 @@ def _happy_register_candidates(exclude=None, force: bool = False) -> list:
         d = json.loads(DASHBOARD_JSON.read_text())
     except Exception:
         return []
-    live = live_snapshot()
+    live = live_snapshot(_dashboard_session_ids(d))
     reg = _load_happy_registry()
     out = []
     seen = set()
@@ -1547,6 +1753,11 @@ def _patch_ttyd_weblink_handler(html: str) -> tuple[str, bool]:
         return f"{term}.loadAddon(new {addon}.WebLinksAddon({handler}))"
     patched, n = _TTYD_WEBLINK_LOAD_RE.subn(repl, html, count=1)
     return patched, bool(n)
+
+
+def _ttyd_server_args(ttyd: str, port: int) -> list[str]:
+    """Common embedded ttyd transport options."""
+    return [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W"]
 
 
 def _ttyd_patched_index():
@@ -2986,10 +3197,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         last_sig = None
         last_term_sig = None
         last_git_seq = _CODELOC_EVENT_SEQ[0]
+        try:
+            last_dashboard_mtime = DASHBOARD_JSON.stat().st_mtime_ns
+        except OSError:
+            last_dashboard_mtime = 0
         last_keepalive = time.time()
         try:
             while True:
-                snap = live_snapshot()
+                snap = _ui_live_snapshot()
                 sig = json.dumps(snap, sort_keys=True, ensure_ascii=False)
                 now = time.time()
                 if sig != last_sig:
@@ -3013,6 +3228,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                       + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                     last_git_seq = git_seq
+                    last_keepalive = now
+                try:
+                    dashboard_mtime = DASHBOARD_JSON.stat().st_mtime_ns
+                except OSError:
+                    dashboard_mtime = 0
+                if dashboard_mtime != last_dashboard_mtime:
+                    self.wfile.write(("event: dashboard\ndata: " + str(dashboard_mtime)
+                                      + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    last_dashboard_mtime = dashboard_mtime
                     last_keepalive = now
                 elif now - last_keepalive > 15:
                     self.wfile.write(b": keepalive\n\n")
@@ -3279,7 +3504,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(202, {"ok": True, "started": True, "register": dict(_HAPPY_PASS)})
 
     def _handle_live(self):
-        return self._reply(200, {"live": live_snapshot()})
+        return self._reply(200, {"live": _ui_live_snapshot()})
 
     def _handle_sent_files(self):
         """DD-040: files a session handed the user via SendUserFile (extract.py
@@ -3346,6 +3571,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._serve_file(Path(real))
 
     def _handle_data(self):
+        active_sid = ""
         try:
             _rekey_captured_terminals()
         except Exception:
@@ -3428,8 +3654,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             data["merge_jobs"] = jobs
         except Exception:
             data["merge_jobs"] = []
-        try: data["locations"] = json.load(open(LOCATIONS_JSON))
-        except Exception: data["locations"] = None
+        try:
+            locations = json.load(open(LOCATIONS_JSON))
+            wanted = set(_dashboard_session_ids(data.get("mindmap")))
+            if active_sid:
+                wanted.add(active_sid)
+            data["locations"] = _scoped_locations(locations, wanted)
+        except Exception:
+            data["locations"] = None
         # Archived items from cache/archive/<ws>/<id>.json — these are
         # outside dashboard.json so we surface them explicitly so the
         # browser's hot-refresh shows newly archived items immediately.
@@ -3678,6 +3910,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             if clen:
                 up.sendall(self.rfile.read(clen))
             client = self.connection
+            if is_ws:
+                # Joining ttyd's shared PTY does not replay bytes that were
+                # painted before this WebSocket existed. Ask the existing tmux
+                # holder for a full redraw once the 101 handshake settles.
+                _schedule_terminal_repaint(ent)
             if not is_ws:
                 # HTTP: read ttyd's response headers, inject our auth cookie (the
                 # raw pump bypasses _cors), then stream the body. The cookie lets
@@ -4055,10 +4292,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         """Kill the ttyd spawned for a session (called when the cockpit closes
         the terminal modal) so claude/ttyd processes don't pile up."""
         sid = (body.get("sid") or "").strip()
-        self._close_terminal(sid)
-        if sid:
-            _forget_terminal_tab(sid)
-        return self._reply(200, {"ok": True})
+        _doc, accepted = _apply_terminal_tab_intent(
+            "close", sid, body.get("issuedAt")) if sid else (_load_terminal_tabs(), False)
+        if accepted:
+            self._close_terminal(sid)
+        return self._reply(200, {"ok": True, "stale": bool(sid and not accepted)})
 
     def _handle_terminal_refresh(self, body: dict):
         """Discard Stray's current ttyd + Agent holder and resume the same card
@@ -4104,10 +4342,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
     def _handle_terminal_tabs(self, body: dict):
         action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()
-        if action in ("open", "activate") and sid:
-            doc = _remember_terminal_tabs([sid], sid)
-        elif action == "close" and sid:
-            doc = _forget_terminal_tab(sid)
+        if action in ("open", "activate", "close") and sid:
+            doc, _accepted = _apply_terminal_tab_intent(action, sid, body.get("issuedAt"))
         else:
             doc = _sanitize_provisional_terminal_tabs()
         return self._reply(200, doc)
@@ -4147,7 +4383,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             d = json.loads(DASHBOARD_JSON.read_text())
         except Exception:
             return self._reply(500, {"error": "no dashboard"})
-        live = live_snapshot()
+        live = live_snapshot(_dashboard_session_ids(d))
         try:
             cap = max(1, min(60, int(body.get("cap") or 10)))
         except Exception:
@@ -4259,7 +4495,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                       + " new-session -A -s " + shlex.quote(owned_holder))
             import socket
             s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-            args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+            args = [*_ttyd_server_args(ttyd, port),
                     "-b", f"/term/{sid}", "-t", "titleFixed=" + sid[:8],
                     "-t", "rendererType=dom", "-t", "rightClickSelectsWord=true",
                     *_ttyd_look()]
@@ -4340,7 +4576,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # -I patched index → suppresses the browser's own context menu so it no
         #   longer pops over the selection (the rightClickSelectsWord option alone
         #   does NOT stop it). Falls back to no -I if patching fails.
-        args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+        args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
                 "-t", "titleFixed=" + sid[:8],
                 "-t", "rendererType=dom",
@@ -4428,7 +4664,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         if token:
             child_env["STRAY_CHAT_TOKEN"] = token
-        args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+        args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",
                 "-t", "titleFixed=chat", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true",
@@ -4541,7 +4777,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
         child_env["STRAY_CREATED_TOKEN"] = token
-        args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
+        args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
                 "-t", "titleFixed=new", "-t", "rendererType=dom",
                 "-t", "rightClickSelectsWord=true",
