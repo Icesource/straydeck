@@ -97,6 +97,8 @@ HTTP 环境测试。
 ### P3：可观测、性能与原生验收
 
 - 所有长加载展示阶段、耗时、owner、card id、generation 与最后错误；
+- Agent hook 热路径以一次 stdin/一次解释器为硬约束；慢于 500ms 留证，
+  SessionStart/Stop 后台流水线单实例合并，避免并发 extract 反向拖慢前台；
 - 对 create/open/reopen/restart/resource race 建立真实隔离验收矩阵；
 - 固化 macOS Opt-1/full-screen/外部点击/中文 IME 验收，记录实际二进制版本；
 - 只在有测量证据时优化轮询、扫描和缓存。

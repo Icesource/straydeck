@@ -3,7 +3,8 @@
 # SessionStart) and from launchd. Returns immediately so the hook
 # never blocks the user.
 #
-# Forks bin/pipeline-run.sh with the current session id.
+# Enqueues the current session in bin/pipeline-trigger.sh; one detached owner
+# drains hook bursts through pipeline-run.sh without overlapping extractors.
 #
 # Also captures the current Claude Code session's cwd into
 # cache/session_locations.json — serve.py's resume-cwd fallback and the
@@ -25,34 +26,15 @@ else
 fi
 mkdir -p "$(dirname "$LOG")"
 
-# Slurp the hook stdin once. Both record-location.py (for pane info)
-# and pipeline-run.sh (for the session_id) need it. The hook delivers
+# Slurp the hook stdin once. lifecycle-hook.py records the same payload and
+# returns the session id used by pipeline-trigger.sh. The hook delivers
 # JSON like {"session_id": "...", "cwd": "...", "source": "Stop"}.
 PAYLOAD="$(cat 2>/dev/null || true)"
 
-# Extract session_id from the payload (best-effort).
-SID=$(printf '%s' "$PAYLOAD" | python3 -c "
-import json, sys
-try:
-    d = json.loads(sys.stdin.read())
-    sid = d.get('session_id') or ''
-    print(sid)
-except Exception:
-    pass
-" 2>/dev/null || echo "")
-
-# Record the terminal location for this session. Re-feeds the payload
-# to record-location.py via stdin so it can read the same fields.
-printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/record-location.py" 2>>"$LOG" || true
-
-# Record live session status (DD-015 Stage 1). Cheap, pure-disk, no AI —
-# Stop/SessionStart map to idle here; running/needs_you come from the
-# UserPromptSubmit/Notification hooks via live-hook.sh.
-if [ "${STRAY_AGENT:-claude}" = "codex" ]; then
-  printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/live-state.py" --agent codex 2>>"$LOG" || true
-else
-  printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/live-state.py" 2>>"$LOG" || true
-fi
+# SessionStart/Stop are synchronous Agent boundaries too. Decode stdin once,
+# record location + live state in one interpreter, and return the sid used by
+# the detached/coalesced pipeline trigger below.
+SID=$(printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/lifecycle-hook.py" 2>>"$LOG" || true)
 
 # Kill switch. Halts ONLY the expensive AI pipeline (the fork below) when cost
 # runs hot — the cheap, no-AI live-status + location recording ABOVE always runs,
@@ -67,12 +49,12 @@ fi
   echo "[hook] $(date -Iseconds) refresh-bg fired (pid=$$, sid=${SID:-?})" >> "$LOG"
 
   if [ -n "$SID" ]; then
-    bash "$REPO_ROOT/bin/pipeline-run.sh" --sid "$SID" >> "$LOG" 2>&1
+    bash "$REPO_ROOT/bin/pipeline-trigger.sh" --sid "$SID" >> "$LOG" 2>&1
   else
     # No session_id in payload — happens for some launchd triggers or
     # stdin-less invocations. Fall back to all-dirty sweep, which is a
     # no-op in steady state (mtime check skips already-summarized sessions).
-    bash "$REPO_ROOT/bin/pipeline-run.sh" --all-dirty >> "$LOG" 2>&1
+    bash "$REPO_ROOT/bin/pipeline-trigger.sh" --all-dirty >> "$LOG" 2>&1
   fi
 
   echo "[hook] $(date -Iseconds) refresh-bg finished" >> "$LOG"

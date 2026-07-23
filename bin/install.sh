@@ -228,7 +228,12 @@ def ensure_hook(event_name: str, cmd: str) -> None:
     for e in entries:  # dedupe by exact command
         if any(h.get("command") == cmd for h in e.get("hooks", [])):
             return
-    entries.append({"hooks": [{"type": "command", "command": cmd}]})
+    # A telemetry failure must never hold Agent input indefinitely. Normal
+    # warm runtime is sub-second; five seconds leaves ample cold-start headroom
+    # while giving every installation a hard upper bound.
+    entries.append({"hooks": [{
+        "type": "command", "command": cmd, "timeout": 5,
+    }]})
 
 ensure_hook("Stop", hook_cmd)
 ensure_hook("SessionStart", hook_cmd)

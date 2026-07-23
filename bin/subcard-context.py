@@ -79,18 +79,18 @@ def digest(parent_sid: str, created_doc: dict, live_lookup, told: dict) -> tuple
     return line, told
 
 
-def main() -> int:
-    payload = _read_stdin()
+def context_for_payload(payload: dict) -> str:
+    """Return context for one decoded prompt event and persist its dedupe state."""
     if (payload.get("hook_event_name") or "") not in ("", "UserPromptSubmit"):
-        return 0
+        return ""
     sid = payload.get("session_id") or os.environ.get("CLAUDE_SESSION_ID") or ""
     if not sid:
-        return 0
+        return ""
     cache = REPO_ROOT / "cache"
     try:
         created = json.loads((cache / "created-cards.json").read_text())
     except Exception:
-        return 0
+        return ""
     state_dir = cache / "subcard-notify"
     state_file = state_dir / f"{sid}.json"
     try:
@@ -106,6 +106,11 @@ def main() -> int:
         os.replace(tmp, state_file)
     except Exception:
         pass
+    return line
+
+
+def main() -> int:
+    line = context_for_payload(_read_stdin())
     if line:
         print(line)
     return 0

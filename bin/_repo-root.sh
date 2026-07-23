@@ -16,6 +16,13 @@ __stray_resolve_repo_root() {
     return
   fi
   here="$(cd "$(dirname "$0")/.." && pwd)"
+  # Main checkout: .git is a directory, so its root is already canonical.
+  # Avoid a git subprocess on every UserPromptSubmit. Linked worktrees use a
+  # .git *file* and still take the git-common-dir fallback below.
+  if [ -d "$here/.git" ]; then
+    printf '%s' "$here"
+    return
+  fi
   common="$(git -C "$here" rev-parse --git-common-dir 2>/dev/null || true)"
   if [ -n "$common" ]; then
     case "$common" in

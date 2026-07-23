@@ -36,6 +36,11 @@ def repo_root(start: "Path | str | None" = None) -> Path:
         return Path(env)
     here = (Path(start).resolve() if start
             else Path(__file__).resolve().parent.parent)
+    # A normal checkout owns a real .git directory, so it is already the main
+    # worktree.  Avoid a git subprocess on high-frequency hook paths.  Linked
+    # worktrees have a .git file and still need the shared-dir lookup below.
+    if (here / ".git").is_dir():
+        return here
     try:
         out = subprocess.run(
             ["git", "-C", str(here), "rev-parse", "--git-common-dir"],

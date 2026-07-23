@@ -24,6 +24,23 @@ It is non-destructive and currently runs:
 Narrow commands are encouraged while iterating, but a narrow command is not a
 green repository.  `bin/test` remains the zero-dependency Python-only fallback.
 
+### Feedback cadence
+
+Testing is intentionally incremental:
+
+1. During an edit, run only the owning regression test or test file.
+2. At a coherent checkpoint, run the affected component suite.
+3. Once the implementation is settled, run `bin/check` for handoff/merge.
+
+Do not run the complete gate after every small change. A narrow failure blocks
+escalation, so starting broader suites while the owner test is red only increases
+latency and noise. Conversely, a narrow green result must be described as a
+component result, not as a green repository.
+
+The isolated real-process gate is also boundary-driven. Reuse a warm testbox
+for mounted HTML changes, restart it for server-Python changes, and rebuild the
+image only after Dockerfile or image dependency changes.
+
 ## Test layers and their limits
 
 | Layer | Proves | Does not prove |
@@ -95,3 +112,12 @@ Current structural follow-ups:
 - keep a short, recorded native macOS acceptance checklist for every desktop
   lifecycle change;
 - wire `bin/check` into CI once a repository runner is available.
+
+## Hook performance regression
+
+High-frequency hook tests protect behavior and process shape rather than using
+flaky wall-clock assertions. `tests/test_codex_hook.py` verifies Claude's
+UserPromptSubmit wrapper starts one interpreter while preserving both context
+blocks; `tests/test_pipeline_trigger.py` verifies burst refresh events are
+serialized and fully drained. Local diagnosis may compare wall time against
+`cache/hook-performance.log`, whose default slow threshold is 500 ms.

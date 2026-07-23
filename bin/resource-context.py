@@ -116,21 +116,21 @@ def digest(artifacts, sidecar, eff_status, state: dict) -> tuple[str, dict]:
     return block, {"turns": 0, "snap": snap}
 
 
-def main() -> int:
-    payload = _read_stdin()
+def context_for_payload(payload: dict) -> str:
+    """Return resource context for one decoded prompt and persist cadence state."""
     if (payload.get("hook_event_name") or "") not in ("", "UserPromptSubmit"):
-        return 0
+        return ""
     sid = payload.get("session_id") or os.environ.get("CLAUDE_SESSION_ID") or ""
     if not sid:
-        return 0
+        return ""
     cache = REPO_ROOT / "cache"
     try:
         dash = json.loads((cache / "dashboard.json").read_text())
     except Exception:
-        return 0
+        return ""
     artifacts = _card_artifacts(dash, sid)
     if artifacts is None:
-        return 0
+        return ""
     # canonicalize identities + load the live-status sidecar so we read the SAME
     # statuses the cockpit panel shows. Imports are pure libs (no serve startup,
     # no network — the sidecar is the cached live result).
@@ -169,6 +169,11 @@ def main() -> int:
         os.replace(tmp, state_file)
     except Exception:
         pass
+    return block
+
+
+def main() -> int:
+    block = context_for_payload(_read_stdin())
     if block:
         print(block)
     return 0

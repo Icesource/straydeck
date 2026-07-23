@@ -48,15 +48,8 @@ def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
         return ""
 
 
-def main() -> int:
-    payload_str = read_stdin_with_timeout()
-    payload = {}
-    if payload_str:
-        try:
-            payload = json.loads(payload_str)
-        except json.JSONDecodeError:
-            payload = {}
-
+def record_payload(payload: dict) -> str:
+    """Persist one decoded lifecycle payload and return its session id."""
     session_id = (
         payload.get("session_id")
         or os.environ.get("CLAUDE_CODE_SESSION_ID")
@@ -65,7 +58,7 @@ def main() -> int:
     )
     if not session_id:
         # Without a session_id we can't key the record. Bail silently.
-        return 0
+        return ""
 
     cwd = payload.get("cwd") or os.environ.get("PWD") or os.getcwd()
 
@@ -97,6 +90,18 @@ def main() -> int:
         "by_session_id": by_id,
     }
     LOC_FILE.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    return session_id
+
+
+def main() -> int:
+    payload_str = read_stdin_with_timeout()
+    payload = {}
+    if payload_str:
+        try:
+            payload = json.loads(payload_str)
+        except json.JSONDecodeError:
+            payload = {}
+    record_payload(payload)
     return 0
 
 

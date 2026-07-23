@@ -9,16 +9,21 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "bin"))
+import _hook_runtime
+
 PAYLOAD: str | None = None
 
 
 def run(argv, *, env=None) -> str:
     try:
+        # SessionStart/Stop only. Keep subprocess off the input-critical
+        # UserPromptSubmit import path.
+        import subprocess
         r = subprocess.run(argv, input=PAYLOAD or "", text=True, capture_output=True,
                            timeout=8, env=env)
         return r.stdout or ""
@@ -52,13 +57,9 @@ def main() -> int:
         env["STRAY_AGENT"] = "codex"
         run(["bash", str(REPO_ROOT / "bin" / "refresh-bg.sh")], env=env)
     else:
-        run([sys.executable, str(REPO_ROOT / "bin" / "live-state.py"),
-             "--agent", "codex"])
+        contexts = _hook_runtime.dispatch(payload, "codex")
     if event == "UserPromptSubmit":
-        output = user_prompt_output([
-            run([sys.executable, str(REPO_ROOT / "bin" / "subcard-context.py")]),
-            run([sys.executable, str(REPO_ROOT / "bin" / "resource-context.py")]),
-        ])
+        output = user_prompt_output(contexts)
         if output:
             sys.stdout.write(output)
     return 0

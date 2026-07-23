@@ -77,6 +77,21 @@ invariant and add or update the smallest test that proves it.
 
 `docs/TESTING.md` is the detailed policy; `bin/check` is the canonical gate.
 
+- Use a three-rung test ladder; do not restart from the top after every edit:
+  1. **inner loop** — run the smallest owning test/file for the invariant just
+     changed (normally seconds);
+  2. **checkpoint** — after a coherent component is stable, run that component's
+     suite (Python hook tests, one Playwright spec, Rust host tests, etc.);
+  3. **handoff/merge** — run `bin/check` once after the code has settled, before
+     declaring the repository green, committing a requested delivery, or
+     merging to `main`.
+- A failed narrow test stops escalation. Fix it before starting a broader suite.
+  Re-running every green layer after each small patch is wasted feedback time.
+- Docker/real-Agent acceptance is required only when process, credential,
+  ttyd/tmux, hook-installation or control-plane boundaries changed. Keep the
+  isolated testbox warm; HTML changes need a refresh, server Python changes need
+  a container restart, and image rebuilds are only for Dockerfile/dependency
+  changes. Never use production `9876` as a test fixture.
 - Measure tests by protected invariant, not count.  Never delete a regression
   test merely because it is large, old or slow.
 - Delete/merge a test only when the same observable contract is covered at the
@@ -88,6 +103,26 @@ invariant and add or update the smallest test that proves it.
 - Every test layer has limits: unit/model, browser contract, isolated real
   process, and native macOS acceptance are complementary, not interchangeable.
 
+## Hook and development-loop performance invariants
+
+- `UserPromptSubmit` is synchronous input latency. Stray's entire owned path
+  must use one stdin read and one Python interpreter, with no Agent call,
+  network request, full JSONL extraction, repository scan or background wait.
+  Keep the warm target below 300 ms and record calls above 500 ms in
+  `cache/hook-performance.log`.
+- `SessionStart`/`Stop` synchronously persist only identity, location and live
+  state. Extraction, summarization and assembly are detached work.
+- Hook-driven content pipelines must enter through `pipeline-trigger.sh`.
+  Duplicate/burst events are durable markers drained by one owner; never launch
+  overlapping `extract.py` processes to make the UI look fresher.
+- When the development loop feels slow, measure before changing behavior:
+  baseline a no-op Python process, a git lookup, the hook itself, system load,
+  and the relevant E2E phase timings. Distinguish host saturation from Stray's
+  own critical path.
+- Keep validation proportional and report elapsed owner boundaries. Do not
+  spend minutes extending an already-proven local fix into an unrelated
+  credential, native-window or full-suite investigation without first handing
+  back the confirmed result and naming the new boundary.
 ## Debt-freeze exit criteria
 
 Feature work resumes only when all are true:

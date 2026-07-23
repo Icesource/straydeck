@@ -50,7 +50,8 @@ try:
 except Exception:
     # Hooks must never fail; fall back to the naive (pre-fix) derivation.
     REPO_ROOT = Path(__file__).resolve().parent.parent
-LIVE_DIR = REPO_ROOT / "cache" / "live"
+CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
+LIVE_DIR = CACHE_DIR / "live"
 
 # DD-045: the hook-event → status mapping is owned by the Agent seam so each
 # agent (claude / codex) owns its own mapping. Hard dependency — _agent is a
@@ -73,7 +74,8 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
     which would mint a conflicting card::<uuid4>). Best-effort; caller swallows."""
     import _created
     import _chat
-    created = REPO_ROOT / "cache" / "created-cards.json"
+    cache = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
+    created = cache / "created-cards.json"
     created_token = os.environ.get("STRAY_CREATED_TOKEN") or ""
     chat_token = os.environ.get("STRAY_CHAT_TOKEN") or ""
     if created_token:
@@ -81,9 +83,9 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
     else:
         _created.bind_pending_by_cwd(str(created), "codex", sid, cwd)
     if chat_token:
-        _chat.bind_pending_token(REPO_ROOT / "cache", "codex", chat_token, sid)
+        _chat.bind_pending_token(cache, "codex", chat_token, sid)
     else:
-        _chat.bind_pending(REPO_ROOT / "cache", "codex", sid, cwd)
+        _chat.bind_pending(cache, "codex", sid, cwd)
 
 
 def _agent_by_name(name: str):
@@ -116,28 +118,20 @@ def status_for(payload: dict, agent=None) -> tuple[str | None, str | None]:
     return (agent or _AGENT).status_for(payload)
 
 
-def main(argv=None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    agent_name = "claude"
-    if "--agent" in argv:
-        i = argv.index("--agent")
-        if i + 1 < len(argv):
-            agent_name = argv[i + 1]
+def record_payload(payload: dict, agent_name: str = "claude") -> None:
+    """Apply one already-decoded hook payload.
+
+    The callable form lets ``_hook_runtime`` own stdin and invoke live state,
+    sub-card context and resource context in one Python process.  Keep this
+    function free of stdout so Claude/Codex hook response formatting remains
+    owned by that dispatcher.
+    """
     agent = _agent_by_name(agent_name)
-
-    payload_str = read_stdin_with_timeout()
-    payload: dict = {}
-    if payload_str:
-        try:
-            payload = json.loads(payload_str)
-        except json.JSONDecodeError:
-            payload = {}
-
     session_id = (payload.get("session_id")
                   or os.environ.get("CLAUDE_CODE_SESSION_ID")
                   or os.environ.get("CLAUDE_SESSION_ID") or "")
     if not session_id:
-        return 0
+        return
 
     event = payload.get("hook_event_name") or payload.get("source") or ""
 
@@ -157,7 +151,7 @@ def main(argv=None) -> int:
     if status is None:
         # Event we don't act on (e.g. an auth_success notification) — leave
         # the existing record alone rather than clobbering it.
-        return 0
+        return
 
     now = _now()
     LIVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -179,7 +173,7 @@ def main(argv=None) -> int:
     # clicking a card to look at it silently demotes it to 闲置.
     # (用户 2026-06-18: 「等你」的卡点开一下就掉进「闲置」.)
     if event == "SessionStart" and prev.get("status") in ("needs_you", "done_unread"):
-        return 0
+        return
 
     record = {
         "session_id": session_id,
@@ -208,6 +202,24 @@ def main(argv=None) -> int:
             rec_path.write_text(json.dumps(record, ensure_ascii=False, indent=2))
         except Exception:
             pass
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    agent_name = "claude"
+    if "--agent" in argv:
+        i = argv.index("--agent")
+        if i + 1 < len(argv):
+            agent_name = argv[i + 1]
+
+    payload_str = read_stdin_with_timeout()
+    payload: dict = {}
+    if payload_str:
+        try:
+            payload = json.loads(payload_str)
+        except json.JSONDecodeError:
+            payload = {}
+    record_payload(payload, agent_name)
     return 0
 
 
