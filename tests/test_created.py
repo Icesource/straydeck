@@ -50,6 +50,26 @@ def test_link_sets_parent_on_card():
     assert "parent_session_id" not in inits["other"]
 
 
+def test_control_plane_card_id_survives_placeholder_to_real_card():
+    stable = "card::permanent"
+    doc = {"new-token": {
+        "sid": None, "card_id": stable, "name": "新卡", "created_at": 1,
+    }}
+    pending = {"workspaces": []}
+    _created.merge_into_mindmap(pending, doc, _now=2)
+    assert pending["workspaces"][0]["initiatives"][0]["id"] == stable
+
+    # SessionStart arrives and the mechanical assembler later emits card::<sid>.
+    # The registry/control-plane mapping corrects that derived id in place.
+    doc["new-token"]["sid"] = "real-sid"
+    real = {"workspaces": [{"initiatives": [
+        {"id": "card::real-sid", "sessions": ["real-sid"]},
+    ]}]}
+    _created.link(real, doc)
+    assert real["workspaces"][0]["initiatives"][0]["id"] == stable
+    assert _created.placeholder_id("new-token", doc["new-token"]) == stable
+
+
 def test_merge_shows_placeholder_until_real_card():
     doc = {"t1": {"sid": "s1", "name": "改鉴权", "cwd": "/r", "created_at": 100}}
     mm = {"workspaces": []}

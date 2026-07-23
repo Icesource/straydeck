@@ -88,6 +88,57 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
         _chat.bind_pending(cache, "codex", sid, cwd)
 
 
+def _shadow_control_event(sid: str, agent_name: str, event: str,
+                          status: str | None, reason: str | None) -> None:
+    """Mirror an Agent hook into DD-048 without making hooks depend on SQLite.
+
+    The legacy live JSON remains writable during P1. Any control-plane error is
+    intentionally swallowed here: hook failure must never break the Agent.
+    Docker acceptance sets STRAY_CONTROL_PLANE_REQUIRED for the server path and
+    verifies the resulting audit separately.
+    """
+    try:
+        import _control_plane
+        cache = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
+        store = _control_plane.default_store(cache)
+        created_token = os.environ.get("STRAY_CREATED_TOKEN") or ""
+        if event == "SessionStart" and created_token:
+            store.bind_session(
+                sid=sid, agent=agent_name, source="startup",
+                launch_token=created_token,
+                # Binding and attention are two projections of one hook, not
+                # one database command.  Give them separate idempotency keys
+                # so either can retry without suppressing the other.
+                event_id="hook::SessionStart::" + agent_name + "::" + sid + "::bind",
+            )
+        card_id = store.card_for_sid(sid)
+        if not card_id or status is None:
+            return
+        phase = {
+            "needs_you": "needs_user",
+            "done": "done_unread",
+            "done_unread": "done_unread",
+        }.get(status, status)
+        if phase not in _control_plane.ATTENTION_PHASES:
+            return
+        # Merely opening/resuming a session is not evidence that the user has
+        # acknowledged a completed or blocked turn.  Keep this invariant in
+        # the durable projection too (the legacy live JSON applies the same
+        # guard below).  Without it a delayed SessionStart callback can turn a
+        # visible "待查看/等你" card back into idle.
+        if event == "SessionStart":
+            current = store.card(card_id)
+            current_phase = (current.get("attention") or {}).get("phase") if current else None
+            if current_phase in ("needs_user", "done_unread"):
+                return
+        store.record_attention(
+            card_id=card_id, sid=sid, phase=phase, reason=reason,
+            event_id="hook::" + event + "::" + agent_name + "::" + sid,
+        )
+    except Exception:
+        pass
+
+
 def _agent_by_name(name: str):
     """Pick the mapping agent by name (no which-gating — this is a pure event
     map, the CLI need not be resolvable). codex hooks pass `--agent codex`;
@@ -152,6 +203,8 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
         # Event we don't act on (e.g. an auth_success notification) — leave
         # the existing record alone rather than clobbering it.
         return
+
+    _shadow_control_event(session_id, agent_name, event, status, reason)
 
     now = _now()
     LIVE_DIR.mkdir(parents=True, exist_ok=True)

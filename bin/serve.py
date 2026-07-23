@@ -82,6 +82,55 @@ SUMMARIES_DIR = CACHE_DIR / "summaries"  # Layer-1 per-session summaries
 MILESTONES_DIR = CACHE_DIR / "milestones"  # DD-037 per-session milestone contracts
 SYNC_STATUS_JSON = CACHE_DIR / "sync_status.json"  # first-sync health for the UI
 SYNC_LOG = CACHE_DIR / "sync.log"
+CONTROL_PLANE_DB = CACHE_DIR / "control-plane.sqlite"
+
+try:
+    import _control_plane
+except Exception as _control_plane_import_error:
+    print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
+    _control_plane = None
+
+
+def _control_store():
+    """Return a path-current Store without touching disk at module import.
+
+    Tests frequently replace ``CACHE_DIR`` after importing serve.py. Constructing
+    the Store lazily keeps those tests isolated and avoids creating production
+    files merely because a test imported the module.
+    """
+    if _control_plane is None:
+        return None
+    return _control_plane.Store(Path(CACHE_DIR) / "control-plane.sqlite")
+
+
+def _control_required() -> bool:
+    return os.environ.get("STRAY_CONTROL_PLANE_REQUIRED", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def _control_shadow_import() -> dict:
+    if _control_plane is None:
+        return {"ok": False, "error": "module unavailable"}
+    try:
+        result = _control_plane.import_legacy(CACHE_DIR)
+        return {"ok": True, **result}
+    except Exception as error:
+        if _control_required():
+            raise
+        print(f"[serve] control-plane shadow import failed: {error}", file=sys.stderr)
+        return {"ok": False, "error": str(error)}
+
+
+def _control_best_effort(operation, *, context: str = "control-plane"):
+    """Run a shadow write; Docker acceptance may promote failures to fatal."""
+    try:
+        return operation()
+    except Exception as error:
+        if _control_required():
+            raise
+        print(f"[serve] {context} shadow write failed: {error}", file=sys.stderr)
+        return None
 
 _UPLOAD_IMAGE_TYPES = {
     "image/png": (".png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
@@ -448,6 +497,82 @@ def _load_terminal_tabs() -> dict:
         return {"sids": [], "active": ""}
 
 
+def _control_authoritative() -> bool:
+    """Whether card workbench intent is owned exclusively by SQLite.
+
+    The Docker acceptance environment enables this before production cutover.
+    Legacy sid/token endpoints remain available, but become command adapters
+    instead of a second workbench writer.
+    """
+    return os.environ.get("STRAY_CONTROL_PLANE_AUTHORITATIVE", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def _write_terminal_tabs(doc: dict) -> dict:
+    clean = {
+        "sids": list(dict.fromkeys(str(sid) for sid in (doc.get("sids") or []) if sid))[-12:],
+        "active": str(doc.get("active") or ""),
+    }
+    if clean["active"] not in clean["sids"]:
+        clean["active"] = clean["sids"][-1] if clean["sids"] else ""
+    TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
+    tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2))
+    tmp.replace(TERMINAL_TABS_JSON)
+    return clean
+
+
+def _control_terminal_tabs_doc(store=None) -> dict:
+    """Compatibility projection: Card IDs in SQLite -> legacy sid/token tabs."""
+    store = store or _control_store()
+    if store is None:
+        return _load_terminal_tabs()
+    workbench = store.workbench()
+    identities = {}
+    for card_id in workbench.get("open_card_ids") or []:
+        state = store.public_state(card_id)
+        if not state:
+            continue
+        card, attempt = state["card"], state.get("attempt") or {}
+        identity = card.get("current_session_id") or attempt.get("token")
+        if identity:
+            identities[card_id] = str(identity)
+    sids = [identities[card_id] for card_id in workbench.get("open_card_ids") or []
+            if card_id in identities]
+    return {"sids": sids,
+            "active": identities.get(workbench.get("active_card_id"), "")}
+
+
+def _sync_terminal_tabs_from_control(store=None) -> dict:
+    """Rewrite the rollback JSON projection without feeding it back to SQLite."""
+    with _cache_lock("terminal-tabs"):
+        return _write_terminal_tabs(_control_terminal_tabs_doc(store))
+
+
+def _shadow_terminal_tabs(doc: dict) -> None:
+    """Project legacy sid/token navigation into card-id workbench state."""
+    if _control_authoritative():
+        # In authoritative mode JSON is an outward compatibility projection.
+        # Reading it back would reintroduce the dual-writer tab resurrection
+        # DD-048 exists to remove.
+        return
+    store = _control_store()
+    if store is None:
+        return
+    def sync():
+        mapping = {}
+        for identity in doc.get("sids") or []:
+            mapping[str(identity)] = (store.card_for_sid(str(identity))
+                                      or store.card_for_token(str(identity)))
+        opened = [mapping[str(identity)] for identity in doc.get("sids") or []
+                  if mapping.get(str(identity))]
+        active_legacy = str(doc.get("active") or "")
+        active = mapping.get(active_legacy)
+        return store.replace_workbench(opened, active)
+    _control_best_effort(sync, context="workbench tab projection")
+
+
 def _remember_terminal_tabs(sids, active="") -> dict:
     """Union user-opened tabs. Liveness never removes intent; only explicit × does."""
     with _cache_lock("terminal-tabs"):
@@ -456,9 +581,8 @@ def _remember_terminal_tabs(sids, active="") -> dict:
         if active:
             doc["active"] = str(active)
         TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
-        tmp.replace(TERMINAL_TABS_JSON)
+        _write_terminal_tabs(doc)
+        _shadow_terminal_tabs(doc)
         return doc
 
 
@@ -468,10 +592,8 @@ def _forget_terminal_tab(sid: str) -> dict:
         doc["sids"] = [s for s in doc["sids"] if s != sid]
         if doc.get("active") == sid:
             doc["active"] = doc["sids"][-1] if doc["sids"] else ""
-        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
-        tmp.replace(TERMINAL_TABS_JSON)
+        _write_terminal_tabs(doc)
+        _shadow_terminal_tabs(doc)
         return doc
 
 
@@ -525,6 +647,23 @@ def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[d
             for key in oldest:
                 if key != sid:
                     _TERMINAL_TAB_INTENTS.pop(key, None)
+        if _control_authoritative():
+            store = _control_store()
+            card_id = store.resolve_card_id(sid) if store is not None else None
+            if card_id:
+                current = store.workbench()
+                opened = current.get("open_card_ids") or []
+                active = current.get("active_card_id")
+                needs_write = ((action in ("open", "activate")
+                                and (card_id not in opened or active != card_id))
+                               or (action == "close" and card_id in opened))
+                if needs_write:
+                    store.apply_workbench(
+                        action, card_id,
+                        event_id=("legacy-tab::" + action + "::" + sid + "::"
+                                  + str(stamp)),
+                    )
+                return _sync_terminal_tabs_from_control(store), True
         if action in ("open", "activate"):
             return _remember_terminal_tabs([sid], sid), True
         return _forget_terminal_tab(sid), True
@@ -547,10 +686,8 @@ def _replace_terminal_tab_identity(old_sid: str, new_sid: str) -> dict:
         ))[-12:]
         if doc.get("active") == old_sid:
             doc["active"] = new_sid
-        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
-        tmp.replace(TERMINAL_TABS_JSON)
+        _write_terminal_tabs(doc)
+        _shadow_terminal_tabs(doc)
         return doc
 
 
@@ -593,7 +730,12 @@ def _sanitize_provisional_terminal_tabs() -> dict:
         # on the dashboard for the registry's generic 15-minute TTL.
         if _created is not None:
             for token in dead:
-                _created.remove(str(CREATED_JSON), token)
+                # DD-048 cards created under the transactional control plane
+                # survive a failed runtime. Legacy placeholders without a
+                # permanent card id retain the old cleanup behavior.
+                if not (created.get(token) or {}).get("card_id"):
+                    _created.remove(str(CREATED_JSON), token)
+        _shadow_terminal_tabs(doc)
         return doc
 
 
@@ -675,6 +817,55 @@ def _save_terminals() -> None:
         pass
 
 
+def _control_terminal_observed(identity: str, ent: dict, *,
+                               transport_phase: str,
+                               holder_phase: str | None = None,
+                               event_id: str | None = None) -> None:
+    """Mirror one supervisor observation without deriving card identity in UI.
+
+    ``terminals.json`` remains the rollback writer during the Docker shadow
+    period.  The control plane receives truthful lifecycle observations: spawn
+    means connecting, the proxied WebSocket's first upstream frame means
+    interactive, and explicit close/reaping means disconnected/failed.
+    """
+    store = _control_store()
+    if store is None or not isinstance(ent, dict):
+        return
+
+    def observe():
+        card_id = (ent.get("card_id") or store.resolve_card_id(identity)
+                   or store.resolve_card_id(ent.get("route_key") or ""))
+        if not card_id:
+            return None
+        state = store.public_state(card_id)
+        if not state:
+            return None
+        card = state["card"]
+        generation = int(ent.get("generation") or card.get("generation") or 0)
+        current_terminal = state.get("terminal") or {}
+        terminal_id = (ent.get("terminal_id") or current_terminal.get("id")
+                       or "terminal::runtime::" + str(identity))
+        ent["terminal_id"] = terminal_id
+        ent["card_id"] = card_id
+        ent["generation"] = generation
+        ent.setdefault("attempt_id", card.get("current_attempt_id"))
+        if holder_phase is None:
+            observed_holder = current_terminal.get("holder_phase") or "unknown"
+        else:
+            observed_holder = holder_phase
+        return store.upsert_terminal(
+            terminal_id=terminal_id, card_id=card_id,
+            attempt_id=ent.get("attempt_id") or card.get("current_attempt_id"),
+            session_id=card.get("current_session_id"), generation=generation,
+            route_key=ent.get("route_key") or identity,
+            holder_phase=observed_holder, transport_phase=transport_phase,
+            pid=ent.get("pid"), port=ent.get("port"),
+            heartbeat_at=_control_plane._now(), event_id=event_id,
+        )
+
+    _control_best_effort(observe, context="terminal lifecycle observation")
+
+
 def _load_terminals() -> None:
     """On startup, recover ttyds that survived a previous serve (their pid is
     still alive); drop the dead ones."""
@@ -683,8 +874,23 @@ def _load_terminals() -> None:
         d = json.loads(TERMINALS_JSON.read_text())
         _TERMINALS = {sid: e for sid, e in d.items()
                       if isinstance(e, dict) and _pid_alive(e.get("pid"))}
+        # Persist the filtered observation before DD-048 imports it.  Reading
+        # the stale file after filtering memory made dead ttyds look alive in
+        # SQLite and left launches in waiting_session forever.
+        if len(_TERMINALS) != len(d):
+            _save_terminals()
     except Exception:
         _TERMINALS = {}
+
+
+def _control_reconcile_startup() -> dict:
+    store = _control_store()
+    if store is None:
+        return {"disconnected_terminals": 0, "failed_attempts": 0}
+    return _control_best_effort(
+        lambda: store.reconcile_runtime(set(_TERMINALS)),
+        context="startup runtime reconciliation",
+    ) or {"disconnected_terminals": 0, "failed_attempts": 0}
 
 
 _TMUX_SESS_CACHE = [0.0, frozenset()]   # (ts, names)
@@ -859,6 +1065,13 @@ def _reap_dead_terminals() -> int:
     if not reap:
         return 0
     for sid, (reason, ent) in reap.items():
+        _control_terminal_observed(
+            sid, ent,
+            transport_phase="failed" if reason == "dead_holder" else "disconnected",
+            holder_phase="exited" if reason == "dead_holder" else "unknown",
+            event_id="terminal-reaped::" + str(ent.get("terminal_id") or sid)
+            + "::" + reason + "::" + str(ent.get("pid") or ""),
+        )
         if reason == "dead_holder":          # ttyd still up → kill it so it respawns clean
             try:
                 _kill_pid_verified(ent["pid"])
@@ -2622,6 +2835,27 @@ def _merge_pending_cards(mindmap: dict) -> int:
     return added
 
 
+def _ensure_created_mindmap(mindmap):
+    """Give newly-created cards a render container on a truly empty install.
+
+    ``dashboard.json`` does not exist until the first transcript is assembled.
+    Returning ``None`` in that window made ``_merge_pending_cards`` skip the
+    durable Card/Attempt entirely, even though creation had already committed.
+    Preserve the honest empty/onboarding response when no created card exists.
+    """
+    if isinstance(mindmap, dict):
+        return mindmap
+    if _created is None:
+        return mindmap
+    try:
+        created = _created.load(str(CREATED_JSON))
+    except Exception:
+        created = {}
+    if any(isinstance(entry, dict) for entry in (created or {}).values()):
+        return {"workspaces": []}
+    return mindmap
+
+
 def _summary_section(body: str, *titles: str) -> str | None:
     """Extract one H1 section body (e.g. '当前状态') from a Layer-1 summary.
     Returns the trimmed text up to the next '# ' header, or None."""
@@ -3431,12 +3665,139 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.wfile.write(svg)
         return
     def _handle_ping(self):
+        control = {"available": _control_plane is not None, "path": str(Path(CACHE_DIR) / "control-plane.sqlite")}
+        store = _control_store()
+        if store is not None:
+            try:
+                snap = store.snapshot()
+                control.update({"schema_version": snap["schema_version"],
+                                "audit_ok": store.audit()["ok"]})
+            except Exception as error:
+                control["error"] = str(error)
         return self._reply(200, {
             "service": "claude-stray", "version": 2,
             "can_write_disk": True,  # the server CAN write to cache/
             "terminal": shutil.which("ttyd") is not None,
             "ttyd": shutil.which("ttyd") is not None,
+            "control_plane": control,
         })
+    def _handle_control_plane(self):
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        try:
+            return self._reply(200, {"snapshot": store.snapshot(), "audit": store.audit()})
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+
+    def _handle_control_plane_import(self, _body: dict):
+        try:
+            result = _control_shadow_import()
+            status = 200 if result.get("ok") else 500
+            return self._reply(status, result)
+        except Exception as error:
+            return self._reply(500, {"ok": False, "error": str(error)})
+
+    def _handle_control_cards(self):
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        try:
+            return self._reply(200, {"cards": store.cards(),
+                                     "workbench": store.workbench()})
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+
+    def _control_card_id_from_query(self) -> str:
+        from urllib.parse import parse_qs
+        query = parse_qs(urlparse(self.path).query)
+        identity = str((query.get("card_id") or query.get("identity") or [""])[0])
+        store = _control_store()
+        return store.resolve_card_id(identity) if store is not None else ""
+
+    def _handle_control_card_state(self):
+        store = _control_store()
+        card_id = self._control_card_id_from_query()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not card_id:
+            return self._reply(404, {"error": "card not found"})
+        state = store.public_state(card_id)
+        return self._reply(200, state) if state else self._reply(404, {"error": "card not found"})
+
+    def _handle_control_card_events(self):
+        from urllib.parse import parse_qs
+        store = _control_store()
+        card_id = self._control_card_id_from_query()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not card_id:
+            return self._reply(404, {"error": "card not found"})
+        query = parse_qs(urlparse(self.path).query)
+        try:
+            limit = int((query.get("limit") or [20])[0])
+        except (TypeError, ValueError):
+            limit = 20
+        return self._reply(200, {"card_id": card_id,
+                                 "events": store.events(card_id, limit=limit)})
+
+    def _handle_card_open(self, body: dict):
+        """Unified OpenCard(card_id); legacy sid lookup is contained here."""
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        card_id = store.resolve_card_id(body.get("card_id") or body.get("identity") or "")
+        if not card_id:
+            return self._reply(404, {"error": "card not found"})
+        try:
+            wb = store.apply_workbench(
+                "open", card_id,
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {"error": "stale_revision", "detail": str(error),
+                                     "workbench": store.workbench()})
+        state = store.public_state(card_id)
+        card, attempt = state["card"], state.get("attempt") or {}
+        identity = card.get("current_session_id") or attempt.get("token") or ""
+        # Codex starts under a launch token and learns its SID from the hook.
+        # Rekey the live adapter before resolving the URL; otherwise the first
+        # card-first reopen after SessionBound sees a healthy ttyd only under
+        # its old token and incorrectly reports no terminal.
+        _rekey_captured_terminals()
+        terminal_key = identity if identity in _TERMINALS else str(attempt.get("token") or "")
+        terminal = _TERMINALS.get(terminal_key) if terminal_key else None
+        _sync_terminal_tabs_from_control(store)
+        return self._reply(200, {
+            "ok": True, "card_id": card_id, "identity": identity,
+            "url": self._term_url(terminal_key) if terminal else None,
+            "state": state, "workbench": wb,
+        })
+
+    def _handle_card_close(self, body: dict):
+        """CloseTab(card_id) changes desired view only; runtime is untouched."""
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        card_id = store.resolve_card_id(body.get("card_id") or body.get("identity") or "")
+        if not card_id:
+            return self._reply(404, {"error": "card not found"})
+        state = store.public_state(card_id)
+        try:
+            wb = store.apply_workbench(
+                "close", card_id,
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {"error": "stale_revision", "detail": str(error),
+                                     "workbench": store.workbench()})
+        card, attempt = state["card"], state.get("attempt") or {}
+        _sync_terminal_tabs_from_control(store)
+        return self._reply(200, {"ok": True, "card_id": card_id, "workbench": wb,
+                                 "runtime_preserved": True})
+
     def _handle_lan_get(self):
         """DD-040: current phone-access state for the cockpit toggle."""
         return self._reply(200, _lan_state())
@@ -3588,6 +3949,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
+        data["mindmap"] = _ensure_created_mindmap(data["mindmap"])
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -3612,6 +3974,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _apply_anchor_overrides(data.get("mindmap"))  # DD-037: instant 主标题
         except Exception:
             pass
+        # Stable Card identity must be established before any per-card
+        # enrichment.  Resource/status caches key by initiative id; correcting
+        # card::<sid> only at the end of the request caused one poll to attach
+        # those projections to the obsolete mechanical id.
+        _attach_parent_links(data.get("mindmap"))
         try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
@@ -3852,6 +4219,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/derived": "_handle_derived",
         "/api/weekly-report": "_handle_weekly_report",
         "/api/version": "_handle_version",
+        "/api/control-plane": "_handle_control_plane",
+        "/api/cards": "_handle_control_cards",
+        "/api/card-state": "_handle_control_card_state",
+        "/api/card-events": "_handle_control_card_events",
         "/api/reader/resources": "_handle_reader_resources",
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
@@ -3938,6 +4309,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             else:
                 # WebSocket: raw bidirectional pump until either side closes.
                 socks = [client, up]
+                interactive_marked = False
                 while True:
                     r, _, x = select.select(socks, [], socks, 30)
                     if x:
@@ -3954,6 +4326,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                             stop = True; break
                         if not data:
                             stop = True; break
+                        if s is up and not interactive_marked:
+                            interactive_marked = True
+                            ent["interactive"] = True
+                            _save_terminals()
+                            _control_terminal_observed(
+                                key, ent, transport_phase="interactive",
+                                holder_phase="alive",
+                                event_id="terminal-interactive::"
+                                + str(ent.get("terminal_id") or key),
+                            )
                         (up if s is client else client).sendall(data)
                     if stop:
                         break
@@ -4075,6 +4457,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
         "/api/upload-image": "_handle_upload_image",
+        "/api/control-plane/import": "_handle_control_plane_import",
+        "/api/cards/open": "_handle_card_open",
+        "/api/cards/close": "_handle_card_close",
     }
 
     def do_POST(self):
@@ -4286,6 +4671,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 run_cmd(["screen", "-S", name, "-X", "quit"])
             else:
                 run_cmd(["pkill", "-f", name])
+        _control_terminal_observed(
+            sid, ent, transport_phase="disconnected",
+            holder_phase="exited" if kill_holder else "alive",
+            event_id="terminal-closed::" + str(ent.get("terminal_id") or sid)
+            + "::" + str(time.time_ns()),
+        )
         _save_terminals()
 
     def _handle_terminal_close(self, body: dict):
@@ -4344,6 +4735,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()
         if action in ("open", "activate", "close") and sid:
             doc, _accepted = _apply_terminal_tab_intent(action, sid, body.get("issuedAt"))
+        elif _control_authoritative():
+            doc = _sync_terminal_tabs_from_control()
         else:
             doc = _sanitize_provisional_terminal_tabs()
         return self._reply(200, doc)
@@ -4464,6 +4857,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
                 and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
                 and (fresh or (_port_listening(ex.get("port")) and _holder_session_alive(ex)))):
+            _control_terminal_observed(
+                sid, ex, transport_phase="interactive" if ex.get("interactive") else "connecting",
+                holder_phase="alive" if _holder_session_alive(ex) else "starting")
             return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.
@@ -4516,6 +4912,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "based": True, "reattached": True,
             }
             _save_terminals()
+            _control_terminal_observed(
+                sid, _TERMINALS[sid], transport_phase="connecting",
+                holder_phase="alive")
             time.sleep(0.4)
             return self._reply(200, {"url": self._term_url(sid),
                                      "reused": True, "reattached": True})
@@ -4597,6 +4996,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                            "name": "stray-" + sid[:8], "based": True,
                            "happy": _ag.name == "claude" and _happy_enabled()}
         _save_terminals()
+        _control_terminal_observed(
+            sid, _TERMINALS[sid], transport_phase="connecting",
+            holder_phase="starting")
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "mode": mode})
 
@@ -4734,6 +5136,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         term_key = child_sid or token
         launcher_str = new_agent.launcher(happy=_happy_enabled())
         wt_path = ""   # the worktree dir we expect claude to create (for sid capture)
+        branch = ""
         if want_wt:
             cl0 = _worktree.compute_code_location(cwd) if _worktree else None
             if not cl0:
@@ -4747,6 +5150,32 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             main_repo = cl0.get("main_repo") or cwd
             wt_path = os.path.realpath(os.path.join(main_repo, ".claude", "worktrees", wt_name))
             branch = "worktree-" + wt_name
+        # DD-048: Card + LaunchAttempt + Workbench intent exist before any
+        # fallible process operation. Legacy UI still keys its terminal tab by
+        # sid/token during the shadow period, while this permanent card_id is
+        # already available to diagnostics and the future OpenCard command.
+        control_created = None
+        control = _control_store()
+        if control is not None:
+            parent_card_id = (control.card_for_sid(parent)
+                              or control.card_for_token(parent)) if parent else None
+            control_created = _control_best_effort(
+                lambda: control.create_card(
+                    name=(body.get("name") or "").strip(), agent=new_agent.name,
+                    cwd=cwd, parent_id=parent_card_id, worktree=wt_path or None,
+                    idempotency_key="new-session::" + token, launch_token=token,
+                ), context="create card")
+        control_payload = ({
+            "card_id": control_created["card_id"],
+            "attempt_id": control_created["attempt_id"],
+            "generation": control_created["generation"],
+        } if control_created else {})
+        if want_wt:
+            if control_created:
+                _control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "provisioning_worktree"), context="worktree phase")
             # Create the worktree BEFORE publishing a terminal/tab. ttyd starts
             # its child only when a browser connects; placing `git worktree add`
             # inside that child let a slow native work surface lose the newborn
@@ -4754,8 +5183,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             ok, wt_error, _created_now = _worktree.create_linked_worktree(
                 main_repo, wt_path, branch)
             if not ok:
+                if control_created:
+                    _control_best_effort(
+                        lambda: control.advance_attempt(
+                            control_created["attempt_id"], control_created["generation"],
+                            "failed", error_code="worktree_create_failed",
+                            error_detail=wt_error), context="worktree failure")
                 return self._reply(409, {"error": "worktree create failed",
-                                         "hint": wt_error, "path": wt_path})
+                                         "hint": wt_error, "path": wt_path,
+                                         **control_payload})
             parts = (launcher_str.split()
                      + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = ("cd " + shlex.quote(wt_path) + " && "
@@ -4786,16 +5222,29 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if idx:
             args += ["-I", idx]
         args += ["bash", "-lc", inner]
+        if control_created:
+            _control_best_effort(
+                lambda: control.advance_attempt(
+                    control_created["attempt_id"], control_created["generation"],
+                    "spawning_terminal"), context="terminal spawn phase")
         try:
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     env=child_env, start_new_session=True)
         except Exception as e:
-            return self._reply(500, {"error": str(e)})
+            if control_created:
+                _control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "failed", error_code="terminal_spawn_failed", error_detail=str(e)),
+                    context="terminal spawn failure")
+            return self._reply(500, {"error": str(e), **control_payload})
         _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
                              "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
                              # name 按 term_key(与 holder 一致;有路径把 name 当 holder 读)
                              "name": "stray-" + term_key[:8], "based": True,
-                             "happy": new_agent.name == "claude" and _happy_enabled()}
+                             "happy": new_agent.name == "claude" and _happy_enabled(),
+                             "terminal_id": "terminal::" + token,
+                             **control_payload}
         _save_terminals()
         # The server is the cross-window source of truth for open tabs. Record
         # the provisional token now; SessionStart will atomically rekey it to
@@ -4809,13 +5258,38 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                   worktree_path=wt_path or None,
                                   worktree_name=wt_name if want_wt else None,
                                   parent=parent or None,
-                                  initial_task=(body.get("prompt") or "").strip())
+                                  initial_task=(body.get("prompt") or "").strip(),
+                                  **control_payload)
                 _created.annotate(str(CREATED_JSON), token, agent=new_agent.name)
                 if child_sid is not None:
                     # claude: sid 是我们铸的(--session-id),t=0 确定,无捕获竞态。
                     _created.capture_sid(str(CREATED_JSON), token, child_sid)
             except Exception:
                 pass
+        if control_created:
+            if child_sid is not None:
+                _control_best_effort(
+                    lambda: control.bind_session(
+                        sid=child_sid, agent=new_agent.name, source="startup",
+                        launch_token=token,
+                        expected_generation=control_created["generation"],
+                        event_id="session-start::" + token + "::" + child_sid),
+                    context="pre-minted session bind")
+            else:
+                _control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "waiting_session"), context="waiting session phase")
+            _control_best_effort(
+                lambda: control.upsert_terminal(
+                    terminal_id="terminal::" + token,
+                    card_id=control_created["card_id"],
+                    attempt_id=control_created["attempt_id"],
+                    session_id=child_sid,
+                    generation=control_created["generation"],
+                    route_key=term_key, holder_phase="starting",
+                    transport_phase="connecting", pid=proc.pid, port=port),
+                context="terminal observed state")
         if child_sid is not None:
             # claude: key the terminal by sid directly, so a later "open terminal"
             # on the card reuses this live ttyd.
@@ -4834,7 +5308,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                  "sid": child_sid, "agent": new_agent.name,
                                  "cwd": cwd, "worktree": want_wt,
                                  "worktree_name": wt_name if want_wt else None,
-                                 "parent": parent or None})
+                                 "parent": parent or None, **control_payload})
 
     # (DD-033: /api/merge — the DD-016 card-merge endpoint — was retired.
     # Card = session; initiative_links.json is no longer read or written.)
@@ -6038,6 +6512,20 @@ def serve(open_browser: bool = True, lan: bool = False):
     # Recover embedded terminals that survived a previous serve (start_new_session
     # detaches them from our process group, so Ctrl-C restart doesn't kill them).
     _load_terminals()
+    # DD-048 P1 shadow migration. This is intentionally after terminal recovery
+    # so the imported observed-state snapshot includes only surviving adapters.
+    # Legacy JSON remains the serving path during this phase; the importer never
+    # mutates it and is fingerprint-idempotent across restarts.
+    control_import = _control_shadow_import()
+    if control_import.get("ok"):
+        imported = control_import.get("imported") or {}
+        print("[serve] control plane: schema ready; legacy shadow "
+              + ("updated " + json.dumps(imported, ensure_ascii=False, sort_keys=True)
+                 if control_import.get("changed") else "already current"))
+        reconciled = _control_reconcile_startup()
+        if any(reconciled.values()):
+            print("[serve] control plane: reconciled runtime "
+                  + json.dumps(reconciled, ensure_ascii=False, sort_keys=True))
     if _TERMINALS:
         print(f"[serve] recovered {len(_TERMINALS)} live terminal(s) across restart")
         # DD-040: recovered ttyds were launched with `-I <cache>/ttyd-index.html`

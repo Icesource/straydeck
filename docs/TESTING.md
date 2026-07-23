@@ -107,8 +107,10 @@ layer.
 Current structural follow-ups:
 
 - split the large shared-terminal browser suite by lifecycle/ownership concern;
-- add property tests for DD-048 event duplication and reordering;
-- add a controlled real-process create/open/reopen/restart matrix;
+- extend the existing DD-048 duplicate, stale-generation and revision tests
+  with broader generated event sequences;
+- extend the controlled real-process matrix from create/open/reopen to
+  restart, killed ttyd, killed holder and missing-hook recovery;
 - keep a short, recorded native macOS acceptance checklist for every desktop
   lifecycle change;
 - wire `bin/check` into CI once a repository runner is available.
@@ -121,3 +123,30 @@ UserPromptSubmit wrapper starts one interpreter while preserving both context
 blocks; `tests/test_pipeline_trigger.py` verifies burst refresh events are
 serialized and fully drained. Local diagnosis may compare wall time against
 `cache/hook-performance.log`, whose default slow threshold is 500 ms.
+
+## DD-048 isolated real-process gate
+
+The default gate intentionally does not need Codex/Claude credentials or start
+real Agents.  Lifecycle changes additionally run in the disposable testbox:
+
+```bash
+./bin/stray-testbox --code "$PWD"
+node test/testbox/control-plane-e2e.js
+```
+
+The testbox uses its own cache, home and `/workspace/sandbox`, serves on
+`127.0.0.1:19876`, and leaves production `9876` untouched.  The E2E asserts:
+
+1. the Card/Attempt/tab transaction exists before a Session;
+2. a real ttyd mounts;
+3. a real Codex `SessionStart` binds the launch token to the same card;
+4. a real turn reaches `done_unread`;
+5. close/reopen changes only Workbench state and preserves Card, Session and
+   Terminal identity;
+6. the final SQLite audit is clean.
+
+It prints phase timings so a slow run identifies the owner boundary.  Set
+`STRAY_TESTBOX_URL` for another isolated address and
+`STRAY_E2E_SCREENSHOT=/tmp/stray-e2e.png` only when a screenshot is useful.
+This is a manual real-process gate, not a substitute for `bin/check`, and must
+not be pointed at production.

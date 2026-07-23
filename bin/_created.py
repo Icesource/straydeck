@@ -77,6 +77,7 @@ def _atomic_dump(path, doc):
 
 def register(path, token, *, name="", cwd="", worktree_path=None,
              worktree_name=None, parent=None, initial_task="", base_branch=None,
+             card_id=None, attempt_id=None, generation=None,
              _now=None):
     """Register a created card under `token`. Atomic + lost-update safe.
     Re-registering the same token overwrites (idempotent).
@@ -94,6 +95,12 @@ def register(path, token, *, name="", cwd="", worktree_path=None,
             "parent": parent or None,
             "initial_task": (initial_task or "").strip(),
             "base_branch": (base_branch or "").strip() or None,
+            # DD-048 shadow migration: stable control-plane identities. Legacy
+            # readers ignore these additive fields; the importer uses them to
+            # enrich the same card instead of minting card::<sid> later.
+            "card_id": card_id or None,
+            "attempt_id": attempt_id or None,
+            "generation": int(generation) if generation is not None else None,
             "created_at": _now if _now is not None else time.time(),
         }
         _atomic_dump(path, d)
@@ -297,11 +304,37 @@ def link(mindmap, doc):
     if not mindmap or not doc:
         return 0
     by_session, by_worktree = _parent_indexes(doc)
-    if not by_session and not by_worktree:
+    identity_by_session, identity_by_worktree = {}, {}
+    for ent in (doc or {}).values():
+        if not isinstance(ent, dict) or not ent.get("card_id"):
+            continue
+        if ent.get("sid"):
+            identity_by_session[ent["sid"]] = ent["card_id"]
+        if ent.get("worktree_path"):
+            identity_by_worktree[os.path.realpath(ent["worktree_path"])] = ent["card_id"]
+    # Permanent Card identity is independent of family linkage.  A root card
+    # has no parent indexes at all, but still needs its mechanically assembled
+    # ``card::<sid>`` id rewritten to the control-plane id.
+    if (not by_session and not by_worktree
+            and not identity_by_session and not identity_by_worktree):
         return 0
     n = 0
     for ws in mindmap.get("workspaces", []) or []:
         for init in ws.get("initiatives", []) or []:
+            stable_id = next((identity_by_session[sid]
+                              for sid in (init.get("sessions") or [])
+                              if sid in identity_by_session), None)
+            if not stable_id:
+                candidates = []
+                worktree = (init.get("code_location") or {}).get("worktree")
+                if worktree:
+                    candidates.append(worktree)
+                candidates.extend(init.get("linked_cwds") or [])
+                stable_id = next((identity_by_worktree[os.path.realpath(path)]
+                                  for path in candidates
+                                  if path and os.path.realpath(path) in identity_by_worktree), None)
+            if stable_id:
+                init["id"] = stable_id
             parent = _card_parent(init, by_session, by_worktree)
             if parent:
                 init["parent_session_id"] = parent
@@ -355,7 +388,7 @@ def _placeholder_card(token, ent, now, started=True):
         repo = os.path.basename((ent.get("cwd") or "").rstrip("/"))
         prov = ("新卡 · " + repo) if repo else "新卡"
     return {
-        "id": "card::" + sid if sid else "pending::" + token,
+        "id": ent.get("card_id") or ("card::" + sid if sid else "pending::" + token),
         "name": prov[:60],
         # A freshly-created Codex card can spend a short window here before
         # extract/summarize materialize its real dashboard row.  Carry the
@@ -386,7 +419,7 @@ def placeholder_id(token, ent):
     """The id a placeholder renders with — card::<sid> once captured, else
     pending::<token>. The handle a delete/tombstone must target."""
     sid = ent.get("sid")
-    return ("card::" + sid) if sid else ("pending::" + token)
+    return ent.get("card_id") or (("card::" + sid) if sid else ("pending::" + token))
 
 
 def merge_into_mindmap(mindmap, doc, _now=None, tombstoned_ids=None, archived_sids=None,

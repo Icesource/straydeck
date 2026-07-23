@@ -298,6 +298,28 @@ class SubcardAPI:
                  + shlex.quote(wt_path) + " && exec "
                  + " ".join(shlex.quote(p) for p in agent_parts))
         inner = S._with_launch_token(inner, "STRAY_CREATED_TOKEN", token)
+        control = S._control_store()
+        control_created = None
+        if control is not None:
+            parent_card_id = (control.card_for_sid(attribution_parent)
+                              or control.card_for_token(attribution_parent)) if attribution_parent else None
+            control_created = S._control_best_effort(
+                lambda: control.create_card(
+                    name=name, agent=child_agent.name, cwd=cwd,
+                    parent_id=parent_card_id, worktree=wt_path,
+                    idempotency_key="subcard::" + token, launch_token=token,
+                    open_tab=False,
+                ), context="create subcard")
+            if control_created:
+                S._control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "provisioning_worktree"), context="subcard worktree phase")
+        control_payload = ({
+            "card_id": control_created["card_id"],
+            "attempt_id": control_created["attempt_id"],
+            "generation": control_created["generation"],
+        } if control_created else {})
         # Register BEFORE launch: Codex can emit SessionStart immediately, and
         # its hook needs this pending token in order to bind the real sid.
         if S._created is not None:
@@ -306,7 +328,8 @@ class SubcardAPI:
                                     worktree_path=wt_path, worktree_name=wt_name,
                                     parent=attribution_parent or None,
                                     initial_task=prompt or "",
-                                    base_branch=fork_base or None)
+                                    base_branch=fork_base or None,
+                                    **control_payload)
                 S._created.annotate(str(S.CREATED_JSON), token, agent=child_agent.name)
                 if child_sid:
                     S._created.capture_sid(str(S.CREATED_JSON), token, child_sid)
@@ -326,6 +349,11 @@ class SubcardAPI:
             # wrapped continuation back up — silently dropping table rows. Creating
             # wider than any real client makes that first attach a SHRINK instead,
             # which only re-wraps (splits) rows and never loses content.
+            if control_created:
+                S._control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "spawning_holder"), context="subcard holder phase")
             started = subprocess.run(
                 [tmux, "-L", S._TMUX_SOCKET, "-f", str(S._TMUX_CONF),
                  "new-session", "-d", "-x", "220", "-y", "50",
@@ -334,15 +362,30 @@ class SubcardAPI:
             if started.returncode != 0:
                 raise RuntimeError("tmux exited " + str(started.returncode))
         except Exception as e:
+            if control_created:
+                S._control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "failed", error_code="holder_spawn_failed", error_detail=str(e)),
+                    context="subcard holder failure")
             if S._created is not None:
                 try:
-                    S._created.remove(str(S.CREATED_JSON), token)
+                    # Preserve the failed card; the old implementation removed
+                    # it and made launch failures silently disappear.
+                    S._created.annotate(str(S.CREATED_JSON), token,
+                                        launch_failed=True,
+                                        launch_error="tmux start failed: " + str(e))
                 except Exception:
                     pass
-            return (500, {"error": "tmux start failed: " + str(e)})
+            return (500, {"error": "tmux start failed: " + str(e), **control_payload})
         # a ttyd that ATTACHES to that tmux when the cockpit opens the sub-card
         port = None
         if ttyd:
+            if control_created:
+                S._control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "spawning_terminal"), context="subcard terminal phase")
             import socket as _socket
             s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
             # `-A` attaches to the LIVE holder (the running claude) if it exists;
@@ -379,7 +422,9 @@ class SubcardAPI:
                 # would miss it and leak the claude inside as a zombie.
                 S._TERMINALS[token] = {"port": port, "pid": tproc.pid,
                                        "holder": "tmux", "name": holder,
-                                       "spawned_at": time.time(), "based": True}
+                                       "spawned_at": time.time(), "based": True,
+                                       "terminal_id": "terminal::" + token,
+                                       **control_payload}
                 S._save_terminals()
             except Exception:
                 port = None
@@ -398,6 +443,29 @@ class SubcardAPI:
                 on_capture(child_sid)
             except Exception:
                 pass
+        if control_created:
+            if child_sid:
+                S._control_best_effort(
+                    lambda: control.bind_session(
+                        sid=child_sid, agent=child_agent.name, source="startup",
+                        launch_token=token,
+                        expected_generation=control_created["generation"],
+                        event_id="session-start::" + token + "::" + child_sid),
+                    context="subcard pre-minted session bind")
+            else:
+                S._control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "waiting_session"), context="subcard waiting session")
+            if port:
+                S._control_best_effort(
+                    lambda: control.upsert_terminal(
+                        terminal_id="terminal::" + token,
+                        card_id=control_created["card_id"],
+                        attempt_id=control_created["attempt_id"], session_id=child_sid,
+                        generation=control_created["generation"], route_key=term_key,
+                        holder_phase="alive", transport_phase="connecting",
+                        pid=tproc.pid, port=port), context="subcard terminal state")
         # 父←子信息同步是惰性的(bin/subcard-context.py 在父卡下一轮 UserPromptSubmit
         # 时把子卡动态作为上下文带入),不在这里 push。
 
@@ -424,7 +492,7 @@ class SubcardAPI:
         url = ("http://127.0.0.1:" + str(port) + "/") if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
                    "parent": attribution_parent, "url": url, "token": token,
-                   "sid": child_sid, "agent": child_agent.name}
+                   "sid": child_sid, "agent": child_agent.name, **control_payload}
         if child_agent.name == "claude" and not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")

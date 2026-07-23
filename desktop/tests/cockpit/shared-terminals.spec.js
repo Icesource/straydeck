@@ -31,8 +31,8 @@ test('dashboard refresh never auto-creates ttyds for attention cards', async () 
 });
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
@@ -57,7 +57,19 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       if (u.includes('/api/data')) { window.__DATA_URLS.push(u); return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } }); }
       if (u.includes('/api/live')) return okJson({ live: {} });
       if (u.includes('/api/chat')) return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true });
-      if (u.includes('/api/new-session')) return okJson({ url: 'about:blank#new-card', token: 'new-card' });
+      if (u.includes('/api/new-session')) {
+        const response = newSessionResponse || { url: 'about:blank#new-card', token: 'new-card' };
+        const route = response.sid || response.token;
+        // Production publishes the ttyd and authoritative active-card state
+        // before /api/new-session returns. Mirror that boundary so a later
+        // reconciliation can expose token/sid routing mistakes.
+        if (route && response.url && !window.__SERVER_TERMS.some(t => t.sid === route)) {
+          window.__SERVER_TERMS.push({ sid: route, url: response.url });
+        }
+        if (route && !window.__TAB_STATE.sids.includes(route)) window.__TAB_STATE.sids.push(route);
+        if (route) window.__TAB_STATE.active = route;
+        return okJson(response);
+      }
       if (u.includes('/api/terminal-tabs')) {
         const b = JSON.parse((opts && opts.body) || '{}');
         if (b.action === 'open' || b.action === 'activate') { if (!window.__TAB_STATE.sids.includes(b.sid)) window.__TAB_STATE.sids.push(b.sid); window.__TAB_STATE.active = b.sid; }
@@ -87,7 +99,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface });
+  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse });
   await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -334,6 +346,34 @@ test('desktop chat and new-session terminals use the same native worksurface hos
     {cmd:'open_work_surface',args:{sid:'new-card',view:'existing',name:'新会话',band:'running'}},
   ]);
   await expect(page.locator('#termModal')).toHaveCount(0);
+});
+
+test('a fresh Claude card routes its first prompt to the pre-minted sid, never the previous card', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'DD-048', url: 'about:blank#old' }],
+    tabState: { sids: ['DD-048'], active: 'DD-048' },
+    deferredRestore: true,
+    newSessionResponse: {
+      url: 'about:blank#fresh-claude',
+      token: 'new-launch-only',
+      sid: 'fresh-claude',
+      agent: 'claude',
+    },
+  });
+  await page.waitForFunction(() => typeof window.__RESOLVE_RESTORE === 'function');
+  await page.evaluate(async () => {
+    await window.startNewSession('/tmp', { agent: 'claude', name: 'fresh' });
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'fresh-claude');
+  // The page-load restore for DD-048 finishes only after the new card is
+  // active. Its late iframe must be born hidden and must not become the xterm
+  // that receives the fresh card's first prompt.
+  await page.evaluate(() => window.__RESOLVE_RESTORE());
+  await expect(page.locator('iframe[data-sid="DD-048"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="fresh-claude"]')).not.toHaveClass(/off/);
+  await expect(page.locator('iframe[data-sid="DD-048"]')).toHaveClass(/off/);
+  await expect(page.locator('iframe[data-sid="new-launch-only"]')).toHaveCount(0);
+  expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-claude');
 });
 
 test('native surface keeps the explicitly clicked card active over persisted active state', async ({ page }) => {

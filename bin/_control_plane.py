@@ -1,0 +1,1287 @@
+"""DD-048 control-plane store.
+
+The control plane owns durable *runtime identity and intent*.  Agent JSONL,
+summaries, source files and ``dashboard.json`` remain filesystem artifacts;
+they are deliberately not copied into this database.
+
+The module is path-injectable and stdlib-only so tests and the Docker testbox
+can use a disposable database.  Each public write opens its own SQLite
+connection and uses ``BEGIN IMMEDIATE``.  This keeps hooks, the HTTP server and
+background reconciliation safe across processes without sharing Python state.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+
+SCHEMA_VERSION = 1
+CARD_PREFIX = "card::"
+ATTEMPT_PREFIX = "attempt::"
+TERMINAL_PREFIX = "terminal::"
+
+WORK_STATES = frozenset({
+    "active", "parked", "completed", "archived", "deleting", "deleted",
+})
+LEGACY_WORK_STATES = {
+    "active": "active", "idle": "active", "running": "active",
+    "needs_you": "active", "done_unread": "active",
+    "parked": "parked", "paused": "parked", "shelved": "parked",
+    "done": "completed", "complete": "completed", "completed": "completed",
+    "archived": "archived", "deleted": "deleted",
+}
+ATTEMPT_PHASES = frozenset({
+    "queued", "provisioning_worktree", "spawning_holder",
+    "spawning_terminal", "starting_agent", "waiting_session", "ready",
+    "failed", "cancelled",
+})
+HOLDER_PHASES = frozenset({"starting", "alive", "exited", "unknown"})
+TRANSPORT_PHASES = frozenset({
+    "absent", "starting", "connecting", "interactive", "disconnected", "failed",
+})
+ATTENTION_PHASES = frozenset({
+    "not_started", "running", "needs_user", "done_unread", "idle", "ended",
+    "error", "unknown",
+})
+SESSION_SOURCES = frozenset({"startup", "resume", "fork", "compact", "external", "import"})
+
+
+class ControlPlaneError(RuntimeError):
+    pass
+
+
+class ConflictError(ControlPlaneError):
+    pass
+
+
+class StaleGenerationError(ControlPlaneError):
+    pass
+
+
+class StaleRevisionError(ControlPlaneError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _iso(value: Any) -> str:
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    text = str(value or "").strip()
+    return text or _now()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _loads(value: Any, default: Any) -> Any:
+    try:
+        parsed = json.loads(value)
+        return parsed
+    except (TypeError, ValueError):
+        return default
+
+
+def _read_json(path: Path, default: Any) -> Any:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return parsed
+    except (OSError, ValueError):
+        return default
+
+
+def _legacy_pending_card_id(token: str) -> str:
+    """Stable mapping for a pre-session legacy token, idempotent across imports."""
+    return CARD_PREFIX + str(uuid.uuid5(uuid.NAMESPACE_URL, "stray-created:" + token))
+
+
+def _card_id_for_sid(sid: str) -> str:
+    return CARD_PREFIX + sid
+
+
+class Store:
+    def __init__(self, path: os.PathLike[str] | str, *, busy_timeout_ms: int = 5000):
+        self.path = Path(path)
+        self.busy_timeout_ms = int(busy_timeout_ms)
+
+    def connect(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(self.path), timeout=max(self.busy_timeout_ms / 1000, 0.1))
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys=ON")
+        con.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+        # WAL is persistent and safe to request repeatedly.  It lets readers
+        # inspect state while a hook or HTTP command commits a short write.
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=FULL")
+        return con
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        con = self.connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def initialize(self) -> None:
+        with self.transaction() as con:
+            version = int(con.execute("PRAGMA user_version").fetchone()[0])
+            if version > SCHEMA_VERSION:
+                raise ControlPlaneError(
+                    f"control plane schema {version} is newer than supported {SCHEMA_VERSION}")
+            if version == 0:
+                con.executescript(
+                    """
+                    CREATE TABLE cards (
+                      id TEXT PRIMARY KEY,
+                      name TEXT NOT NULL DEFAULT '',
+                      agent TEXT NOT NULL DEFAULT 'claude',
+                      cwd TEXT NOT NULL DEFAULT '',
+                      parent_id TEXT REFERENCES cards(id),
+                      worktree TEXT,
+                      work_state TEXT NOT NULL DEFAULT 'active',
+                      current_session_id TEXT,
+                      current_attempt_id TEXT,
+                      generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),
+                      legacy_token TEXT UNIQUE,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sessions (
+                      sid TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      ordinal INTEGER NOT NULL,
+                      agent TEXT NOT NULL,
+                      source TEXT NOT NULL,
+                      transcript_path TEXT,
+                      started_at TEXT NOT NULL,
+                      ended_at TEXT,
+                      UNIQUE(card_id, ordinal)
+                    );
+
+                    CREATE TABLE launch_attempts (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      generation INTEGER NOT NULL CHECK(generation > 0),
+                      token TEXT NOT NULL UNIQUE,
+                      idempotency_key TEXT UNIQUE,
+                      phase TEXT NOT NULL,
+                      phase_since TEXT NOT NULL,
+                      error_code TEXT,
+                      error_detail TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL,
+                      UNIQUE(card_id, generation)
+                    );
+
+                    CREATE TABLE terminal_instances (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      attempt_id TEXT REFERENCES launch_attempts(id) ON DELETE SET NULL,
+                      session_id TEXT REFERENCES sessions(sid) ON DELETE SET NULL,
+                      generation INTEGER NOT NULL DEFAULT 0,
+                      route_key TEXT,
+                      holder_phase TEXT NOT NULL DEFAULT 'unknown',
+                      transport_phase TEXT NOT NULL DEFAULT 'absent',
+                      pid INTEGER,
+                      port INTEGER,
+                      heartbeat_at TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX terminal_card_idx ON terminal_instances(card_id, generation);
+
+                    CREATE TABLE attention (
+                      card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+                      sid TEXT REFERENCES sessions(sid) ON DELETE SET NULL,
+                      phase TEXT NOT NULL DEFAULT 'unknown',
+                      reason TEXT,
+                      unread INTEGER NOT NULL DEFAULT 0,
+                      updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE workbench_state (
+                      profile TEXT PRIMARY KEY,
+                      open_card_ids TEXT NOT NULL DEFAULT '[]',
+                      active_card_id TEXT,
+                      reader_json TEXT NOT NULL DEFAULT '{}',
+                      revision INTEGER NOT NULL DEFAULT 0,
+                      updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE events (
+                      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                      event_id TEXT NOT NULL UNIQUE,
+                      card_id TEXT REFERENCES cards(id) ON DELETE CASCADE,
+                      attempt_id TEXT REFERENCES launch_attempts(id) ON DELETE SET NULL,
+                      generation INTEGER,
+                      type TEXT NOT NULL,
+                      payload_json TEXT NOT NULL DEFAULT '{}',
+                      created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX event_card_idx ON events(card_id, seq);
+
+                    CREATE TABLE legacy_imports (
+                      source TEXT PRIMARY KEY,
+                      fingerprint TEXT NOT NULL,
+                      imported_at TEXT NOT NULL,
+                      details_json TEXT NOT NULL DEFAULT '{}'
+                    );
+                    """
+                )
+                con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            con.execute(
+                "INSERT OR IGNORE INTO workbench_state"
+                "(profile, open_card_ids, active_card_id, reader_json, revision, updated_at) "
+                "VALUES('default', '[]', NULL, '{}', 0, ?)", (_now(),))
+
+    @staticmethod
+    def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        return dict(row) if row is not None else None
+
+    def _event(self, con: sqlite3.Connection, event_type: str, *, card_id: str | None,
+               attempt_id: str | None = None, generation: int | None = None,
+               payload: dict[str, Any] | None = None, event_id: str | None = None,
+               created_at: str | None = None) -> bool:
+        eid = event_id or "event::" + str(uuid.uuid4())
+        cur = con.execute(
+            "INSERT OR IGNORE INTO events"
+            "(event_id, card_id, attempt_id, generation, type, payload_json, created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (eid, card_id, attempt_id, generation, event_type, _json(payload or {}),
+             created_at or _now()),
+        )
+        return cur.rowcount == 1
+
+    @staticmethod
+    def _event_row(con: sqlite3.Connection,
+                   event_id: str | None) -> sqlite3.Row | None:
+        """Return an already committed command/event before touching state.
+
+        Event identity is the idempotency boundary for hook and runtime
+        callbacks.  The lookup deliberately happens *before* the projection
+        write: doing ``UPDATE ...`` followed by ``INSERT OR IGNORE events``
+        prevents duplicate audit rows, but still lets a retried old callback
+        roll the current projection backwards.
+        """
+        if not event_id:
+            return None
+        return con.execute(
+            "SELECT * FROM events WHERE event_id=?", (event_id,),
+        ).fetchone()
+
+    def create_card(self, *, name: str = "", agent: str = "claude", cwd: str = "",
+                    parent_id: str | None = None, worktree: str | None = None,
+                    idempotency_key: str, card_id: str | None = None,
+                    launch_token: str | None = None, open_tab: bool = True,
+                    created_at: str | None = None) -> dict[str, Any]:
+        """Atomically create Card + Attempt + optional Workbench tab.
+
+        Repeating an idempotency key returns the original identities without
+        incrementing generation or emitting another event.
+        """
+        if not idempotency_key:
+            raise ValueError("idempotency_key is required")
+        self.initialize()
+        now = created_at or _now()
+        with self.transaction() as con:
+            prior = con.execute(
+                "SELECT a.*, c.id AS resolved_card_id FROM launch_attempts a "
+                "JOIN cards c ON c.id=a.card_id WHERE a.idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if prior:
+                return {
+                    "card_id": prior["resolved_card_id"], "attempt_id": prior["id"],
+                    "generation": prior["generation"], "token": prior["token"],
+                    "created": False,
+                }
+            cid = card_id or CARD_PREFIX + str(uuid.uuid4())
+            attempt_id = ATTEMPT_PREFIX + str(uuid.uuid4())
+            token = launch_token or "launch::" + str(uuid.uuid4())
+            con.execute(
+                "INSERT INTO cards"
+                "(id,name,agent,cwd,parent_id,worktree,work_state,generation,legacy_token,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?, 'active',1,?,?,?)",
+                (cid, (name or "").strip(), agent or "claude", cwd or "", parent_id,
+                 worktree, token, now, now),
+            )
+            con.execute(
+                "INSERT INTO launch_attempts"
+                "(id,card_id,generation,token,idempotency_key,phase,phase_since,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,'queued',?,?,?)",
+                (attempt_id, cid, 1, token, idempotency_key, now, now, now),
+            )
+            con.execute("UPDATE cards SET current_attempt_id=? WHERE id=?", (attempt_id, cid))
+            if open_tab:
+                self._apply_workbench_locked(con, "default", "open", cid)
+            self._event(con, "CardCreated", card_id=cid, attempt_id=attempt_id,
+                        generation=1, payload={"agent": agent or "claude", "cwd": cwd or ""})
+            self._event(con, "LaunchQueued", card_id=cid, attempt_id=attempt_id, generation=1)
+            return {"card_id": cid, "attempt_id": attempt_id, "generation": 1,
+                    "token": token, "created": True}
+
+    def retry_launch(self, card_id: str, expected_generation: int, *,
+                     idempotency_key: str, launch_token: str | None = None) -> dict[str, Any]:
+        if not idempotency_key:
+            raise ValueError("idempotency_key is required")
+        self.initialize()
+        with self.transaction() as con:
+            prior = con.execute(
+                "SELECT id,card_id,generation,token FROM launch_attempts WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if prior:
+                return {**dict(prior), "attempt_id": prior["id"], "created": False}
+            card = con.execute("SELECT generation FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(card["generation"]) != int(expected_generation):
+                raise StaleGenerationError(
+                    f"expected generation {expected_generation}, current {card['generation']}")
+            generation = int(card["generation"]) + 1
+            now = _now()
+            aid = ATTEMPT_PREFIX + str(uuid.uuid4())
+            token = launch_token or "launch::" + str(uuid.uuid4())
+            con.execute(
+                "UPDATE launch_attempts SET phase='cancelled',updated_at=? "
+                "WHERE card_id=? AND generation=? AND phase NOT IN ('ready','failed','cancelled')",
+                (now, card_id, expected_generation),
+            )
+            con.execute(
+                "INSERT INTO launch_attempts"
+                "(id,card_id,generation,token,idempotency_key,phase,phase_since,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,'queued',?,?,?)",
+                (aid, card_id, generation, token, idempotency_key, now, now, now),
+            )
+            con.execute(
+                "UPDATE cards SET generation=?,current_attempt_id=?,updated_at=? WHERE id=?",
+                (generation, aid, now, card_id),
+            )
+            self._event(con, "LaunchQueued", card_id=card_id, attempt_id=aid,
+                        generation=generation, payload={"retry": True})
+            return {"card_id": card_id, "attempt_id": aid, "generation": generation,
+                    "token": token, "created": True}
+
+    def advance_attempt(self, attempt_id: str, generation: int, phase: str, *,
+                        error_code: str | None = None, error_detail: str | None = None,
+                        event_id: str | None = None) -> bool:
+        if phase not in ATTEMPT_PHASES:
+            raise ValueError(f"invalid attempt phase: {phase}")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            row = con.execute(
+                "SELECT a.*,c.generation AS current_generation,c.current_attempt_id "
+                "FROM launch_attempts a JOIN cards c ON c.id=a.card_id WHERE a.id=?",
+                (attempt_id,),
+            ).fetchone()
+            if not row:
+                raise KeyError(attempt_id)
+            if (int(row["generation"]) != int(generation)
+                    or int(row["current_generation"]) != int(generation)
+                    or row["current_attempt_id"] != attempt_id):
+                raise StaleGenerationError(f"attempt {attempt_id} is no longer current")
+            now = _now()
+            con.execute(
+                "UPDATE launch_attempts SET phase=?,phase_since=?,error_code=?,error_detail=?,updated_at=? "
+                "WHERE id=?",
+                (phase, now, error_code, error_detail, now, attempt_id),
+            )
+            event_type = "LaunchFailed" if phase == "failed" else (
+                "LaunchCancelled" if phase == "cancelled" else
+                "".join(part.title() for part in phase.split("_")))
+            return self._event(
+                con, event_type, card_id=row["card_id"], attempt_id=attempt_id,
+                generation=generation, payload={"phase": phase, "error_code": error_code,
+                                                "error_detail": error_detail},
+                event_id=event_id,
+            )
+
+    def bind_session(self, *, sid: str, agent: str, source: str = "startup",
+                     card_id: str | None = None, launch_token: str | None = None,
+                     expected_generation: int | None = None,
+                     transcript_path: str | None = None, started_at: str | None = None,
+                     event_id: str | None = None) -> dict[str, Any]:
+        if not sid:
+            raise ValueError("sid is required")
+        if source not in SESSION_SOURCES:
+            source = "startup"
+        self.initialize()
+        with self.transaction() as con:
+            prior_event = self._event_row(con, event_id)
+            if prior_event:
+                payload = _loads(prior_event["payload_json"], {})
+                return {
+                    "card_id": prior_event["card_id"],
+                    "sid": payload.get("sid") or sid,
+                    "generation": prior_event["generation"],
+                    "attempt_id": prior_event["attempt_id"],
+                }
+            attempt = None
+            if launch_token:
+                attempt = con.execute(
+                    "SELECT * FROM launch_attempts WHERE token=?", (launch_token,)
+                ).fetchone()
+                if not attempt:
+                    raise KeyError(launch_token)
+                if card_id and card_id != attempt["card_id"]:
+                    raise ConflictError("launch token belongs to another card")
+                card_id = attempt["card_id"]
+            if not card_id:
+                raise ValueError("card_id or launch_token is required")
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            generation = int(attempt["generation"] if attempt else card["generation"])
+            if expected_generation is not None and int(expected_generation) != generation:
+                raise StaleGenerationError(
+                    f"expected generation {expected_generation}, event belongs to {generation}")
+            # A late event may be kept in the event audit, but cannot become current.
+            if generation != int(card["generation"]):
+                self._event(con, "StaleSessionObserved", card_id=card_id,
+                            attempt_id=attempt["id"] if attempt else None,
+                            generation=generation, payload={"sid": sid}, event_id=event_id)
+                raise StaleGenerationError(f"session event generation {generation} is stale")
+            if attempt and attempt["phase"] == "ready" and card["current_session_id"]:
+                if card["current_session_id"] != sid:
+                    raise ConflictError(
+                        f"launch token {launch_token} already bound to {card['current_session_id']}")
+            existing = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
+            if existing and existing["card_id"] != card_id:
+                raise ConflictError(f"session {sid} already belongs to {existing['card_id']}")
+            now = started_at or _now()
+            if not existing:
+                ordinal = int(con.execute(
+                    "SELECT COALESCE(MAX(ordinal),0)+1 FROM sessions WHERE card_id=?",
+                    (card_id,),
+                ).fetchone()[0])
+                con.execute(
+                    "INSERT INTO sessions"
+                    "(sid,card_id,ordinal,agent,source,transcript_path,started_at) VALUES(?,?,?,?,?,?,?)",
+                    (sid, card_id, ordinal, agent or card["agent"], source,
+                     transcript_path, now),
+                )
+            con.execute(
+                "UPDATE cards SET current_session_id=?,updated_at=? WHERE id=?",
+                (sid, _now(), card_id),
+            )
+            con.execute(
+                "UPDATE terminal_instances SET session_id=?,updated_at=? "
+                "WHERE card_id=? AND generation=? AND session_id IS NULL",
+                (sid, _now(), card_id, generation),
+            )
+            if attempt:
+                con.execute(
+                    "UPDATE launch_attempts SET phase='ready',phase_since=?,updated_at=? WHERE id=?",
+                    (_now(), _now(), attempt["id"]),
+                )
+            self._event(con, "SessionBound", card_id=card_id,
+                        attempt_id=attempt["id"] if attempt else card["current_attempt_id"],
+                        generation=generation, payload={"sid": sid, "agent": agent, "source": source},
+                        event_id=event_id)
+            return {"card_id": card_id, "sid": sid, "generation": generation,
+                    "attempt_id": attempt["id"] if attempt else card["current_attempt_id"]}
+
+    def record_attention(self, *, card_id: str, sid: str | None, phase: str,
+                         reason: str | None = None, unread: bool | None = None,
+                         generation: int | None = None, event_id: str | None = None) -> bool:
+        if phase not in ATTENTION_PHASES:
+            raise ValueError(f"invalid attention phase: {phase}")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if generation is not None and int(generation) != int(card["generation"]):
+                raise StaleGenerationError(f"attention generation {generation} is stale")
+            if sid:
+                owner = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
+                if owner and owner["card_id"] != card_id:
+                    raise ConflictError(f"session {sid} belongs to another card")
+                if card["current_session_id"] and card["current_session_id"] != sid:
+                    raise StaleGenerationError(
+                        f"session {sid} is historical; current is {card['current_session_id']}")
+            now = _now()
+            unread_value = int(unread if unread is not None else phase == "done_unread")
+            con.execute(
+                "INSERT INTO attention(card_id,sid,phase,reason,unread,updated_at) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(card_id) DO UPDATE SET sid=excluded.sid,phase=excluded.phase,"
+                "reason=excluded.reason,unread=excluded.unread,updated_at=excluded.updated_at",
+                (card_id, sid, phase, reason, unread_value, now),
+            )
+            event_type = {
+                "running": "TurnStarted", "done_unread": "TurnStopped",
+                "needs_user": "AttentionNeeded", "idle": "AttentionAcknowledged",
+            }.get(phase, "AttentionChanged")
+            return self._event(con, event_type, card_id=card_id,
+                               attempt_id=card["current_attempt_id"],
+                               generation=int(card["generation"]),
+                               payload={"sid": sid, "phase": phase, "reason": reason},
+                               event_id=event_id)
+
+    def upsert_terminal(self, *, terminal_id: str, card_id: str, generation: int,
+                        attempt_id: str | None = None, session_id: str | None = None,
+                        route_key: str | None = None, holder_phase: str = "unknown",
+                        transport_phase: str = "absent", pid: int | None = None,
+                        port: int | None = None, heartbeat_at: str | None = None,
+                        event_id: str | None = None) -> bool:
+        if holder_phase not in HOLDER_PHASES or transport_phase not in TRANSPORT_PHASES:
+            raise ValueError("invalid terminal phase")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(generation) != int(card["generation"]):
+                raise StaleGenerationError(f"terminal generation {generation} is stale")
+            now = _now()
+            con.execute(
+                "INSERT INTO terminal_instances"
+                "(id,card_id,attempt_id,session_id,generation,route_key,holder_phase,transport_phase,"
+                "pid,port,heartbeat_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET attempt_id=excluded.attempt_id,"
+                "session_id=excluded.session_id,route_key=excluded.route_key,"
+                "holder_phase=excluded.holder_phase,transport_phase=excluded.transport_phase,"
+                "pid=excluded.pid,port=excluded.port,heartbeat_at=excluded.heartbeat_at,"
+                "updated_at=excluded.updated_at",
+                (terminal_id, card_id, attempt_id, session_id, generation, route_key,
+                 holder_phase, transport_phase, pid, port, heartbeat_at, now, now),
+            )
+            event_type = {
+                "interactive": "TerminalInteractive", "connecting": "TerminalConnecting",
+                "disconnected": "TerminalDisconnected", "failed": "TerminalDisconnected",
+            }.get(transport_phase, "TerminalChanged")
+            return self._event(con, event_type, card_id=card_id, attempt_id=attempt_id,
+                               generation=generation,
+                               payload={"terminal_id": terminal_id, "holder": holder_phase,
+                                        "transport": transport_phase, "pid": pid, "port": port},
+                               event_id=event_id)
+
+    def reconcile_runtime(self, live_route_keys: set[str]) -> dict[str, int]:
+        """Reconcile durable observed state with adapters recovered at startup.
+
+        Process registries are crash-prone observations, never desired state.
+        A server restart must therefore turn missing adapters into explicit
+        ``disconnected`` terminals and must fail an unbound launch that can no
+        longer produce a SessionStart.  Bound cards remain reopenable: losing
+        their ttyd is not losing their conversation.
+        """
+        self.initialize()
+        live = {str(value) for value in live_route_keys if value}
+        changed_terminals = 0
+        failed_attempts = 0
+        with self.transaction() as con:
+            for terminal in con.execute(
+                    "SELECT * FROM terminal_instances WHERE transport_phase "
+                    "NOT IN ('disconnected','failed')"):
+                route = str(terminal["route_key"] or "")
+                if route in live:
+                    continue
+                now = _now()
+                con.execute(
+                    "UPDATE terminal_instances SET holder_phase='exited',"
+                    "transport_phase='disconnected',heartbeat_at=?,updated_at=? WHERE id=?",
+                    (now, now, terminal["id"]),
+                )
+                self._event(
+                    con, "TerminalDisconnected", card_id=terminal["card_id"],
+                    attempt_id=terminal["attempt_id"], generation=terminal["generation"],
+                    payload={"terminal_id": terminal["id"], "route_key": route,
+                             "reason": "not_recovered_after_restart"},
+                )
+                changed_terminals += 1
+
+            rows = con.execute(
+                "SELECT a.*,c.current_session_id,c.current_attempt_id "
+                "FROM launch_attempts a JOIN cards c ON c.id=a.card_id "
+                "WHERE a.id=c.current_attempt_id AND a.phase NOT IN ('ready','failed','cancelled')"
+            ).fetchall()
+            for attempt in rows:
+                if attempt["current_session_id"]:
+                    # Session binding is the successful launch boundary even if
+                    # a legacy phase write was lost during the crash.
+                    now = _now()
+                    con.execute(
+                        "UPDATE launch_attempts SET phase='ready',phase_since=?,"
+                        "error_code=NULL,error_detail=NULL,updated_at=? WHERE id=?",
+                        (now, now, attempt["id"]),
+                    )
+                    self._event(
+                        con, "LaunchReconciledReady", card_id=attempt["card_id"],
+                        attempt_id=attempt["id"], generation=attempt["generation"],
+                        payload={"reason": "session_already_bound"},
+                    )
+                    continue
+                routes = {
+                    str(row[0] or "") for row in con.execute(
+                        "SELECT route_key FROM terminal_instances "
+                        "WHERE card_id=? AND generation=?",
+                        (attempt["card_id"], attempt["generation"]),
+                    )
+                }
+                if routes & live:
+                    continue
+                now = _now()
+                con.execute(
+                    "UPDATE launch_attempts SET phase='failed',phase_since=?,"
+                    "error_code='runtime_lost_after_restart',"
+                    "error_detail='launch adapter was not recovered',updated_at=? WHERE id=?",
+                    (now, now, attempt["id"]),
+                )
+                self._event(
+                    con, "LaunchFailed", card_id=attempt["card_id"],
+                    attempt_id=attempt["id"], generation=attempt["generation"],
+                    payload={"phase": "failed", "error_code": "runtime_lost_after_restart"},
+                )
+                failed_attempts += 1
+        return {"disconnected_terminals": changed_terminals,
+                "failed_attempts": failed_attempts}
+
+    def _apply_workbench_locked(self, con: sqlite3.Connection, profile: str, action: str,
+                                card_id: str | None, *, reader: dict[str, Any] | None = None,
+                                expected_revision: int | None = None) -> dict[str, Any]:
+        row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
+        if not row:
+            con.execute(
+                "INSERT INTO workbench_state VALUES(?, '[]', NULL, '{}', 0, ?)",
+                (profile, _now()),
+            )
+            row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
+        revision = int(row["revision"])
+        if expected_revision is not None and int(expected_revision) != revision:
+            raise StaleRevisionError(f"expected revision {expected_revision}, current {revision}")
+        opened = [x for x in _loads(row["open_card_ids"], []) if isinstance(x, str)]
+        active = row["active_card_id"]
+        readers = _loads(row["reader_json"], {})
+        if action in ("open", "activate"):
+            if not card_id:
+                raise ValueError("card_id is required")
+            if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+                raise KeyError(card_id)
+            opened = [x for x in opened if x != card_id] + [card_id]
+            active = card_id
+        elif action == "close":
+            opened = [x for x in opened if x != card_id]
+            if active == card_id:
+                active = opened[-1] if opened else None
+        elif action == "reader":
+            if not card_id:
+                raise ValueError("card_id is required")
+            readers[card_id] = reader or {}
+        elif action != "replace":
+            raise ValueError(f"invalid workbench action: {action}")
+        new_revision = revision + 1
+        con.execute(
+            "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,reader_json=?,"
+            "revision=?,updated_at=? WHERE profile=?",
+            (_json(opened), active, _json(readers), new_revision, _now(), profile),
+        )
+        return {"profile": profile, "open_card_ids": opened, "active_card_id": active,
+                "reader_by_card": readers, "revision": new_revision}
+
+    def apply_workbench(self, action: str, card_id: str | None = None, *,
+                        profile: str = "default", reader: dict[str, Any] | None = None,
+                        expected_revision: int | None = None,
+                        event_id: str | None = None) -> dict[str, Any]:
+        self.initialize()
+        with self.transaction() as con:
+            if event_id and con.execute("SELECT 1 FROM events WHERE event_id=?", (event_id,)).fetchone():
+                return self._workbench_row(con, profile)
+            state = self._apply_workbench_locked(
+                con, profile, action, card_id, reader=reader,
+                expected_revision=expected_revision)
+            event_type = {"open": "TabOpened", "activate": "TabActivated",
+                          "close": "TabClosed", "reader": "ReaderChanged"}.get(
+                              action, "WorkbenchChanged")
+            self._event(con, event_type, card_id=card_id,
+                        payload={"profile": profile, "revision": state["revision"]},
+                        event_id=event_id)
+            return state
+
+    def replace_workbench(self, open_card_ids: list[str], active_card_id: str | None, *,
+                          profile: str = "default", event_id: str | None = None) -> dict[str, Any]:
+        """Shadow-import an already committed legacy tab set as one revision."""
+        self.initialize()
+        with self.transaction() as con:
+            if event_id and con.execute("SELECT 1 FROM events WHERE event_id=?", (event_id,)).fetchone():
+                return self._workbench_row(con, profile)
+            known = {row[0] for row in con.execute("SELECT id FROM cards")}
+            opened = list(dict.fromkeys(cid for cid in open_card_ids if cid in known))
+            active = active_card_id if active_card_id in opened else (opened[-1] if opened else None)
+            current = self._workbench_row(con, profile)
+            if (current["open_card_ids"] == opened and current["active_card_id"] == active):
+                return current
+            revision = int(current["revision"]) + 1
+            con.execute(
+                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,revision=?,updated_at=? "
+                "WHERE profile=?",
+                (_json(opened), active, revision, _now(), profile),
+            )
+            self._event(con, "WorkbenchImported", card_id=active,
+                        payload={"profile": profile, "revision": revision, "open": opened},
+                        event_id=event_id)
+            return {**current, "open_card_ids": opened, "active_card_id": active,
+                    "revision": revision}
+
+    def _workbench_row(self, con: sqlite3.Connection, profile: str) -> dict[str, Any]:
+        row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
+        if not row:
+            return {"profile": profile, "open_card_ids": [], "active_card_id": None,
+                    "reader_by_card": {}, "revision": 0}
+        return {"profile": profile,
+                "open_card_ids": _loads(row["open_card_ids"], []),
+                "active_card_id": row["active_card_id"],
+                "reader_by_card": _loads(row["reader_json"], {}),
+                "revision": int(row["revision"])}
+
+    def workbench(self, profile: str = "default") -> dict[str, Any]:
+        self.initialize()
+        with self.connect() as con:
+            return self._workbench_row(con, profile)
+
+    def resolve_card_id(self, identity: str) -> str | None:
+        """Resolve an opaque card id, Session id, or launch token.
+
+        This is the only compatibility seam legacy sid/token callers need. New
+        callers should keep the returned card id and never infer one from a sid.
+        """
+        identity = str(identity or "")
+        if not identity:
+            return None
+        self.initialize()
+        with self.connect() as con:
+            if con.execute("SELECT 1 FROM cards WHERE id=?", (identity,)).fetchone():
+                return identity
+            row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (identity,)).fetchone()
+            if row:
+                return row["card_id"]
+            row = con.execute(
+                "SELECT card_id FROM launch_attempts WHERE token=?", (identity,)
+            ).fetchone()
+            return row["card_id"] if row else None
+
+    def cards(self, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+        """Return the small control-plane projection, not transcript content."""
+        self.initialize()
+        where = "" if include_deleted else "WHERE c.work_state != 'deleted'"
+        with self.connect() as con:
+            return [dict(row) for row in con.execute(
+                "SELECT c.*,a.phase AS attempt_phase,a.phase_since,a.error_code,a.error_detail,"
+                "n.phase AS attention_phase,n.reason AS attention_reason,n.unread "
+                "FROM cards c LEFT JOIN launch_attempts a ON a.id=c.current_attempt_id "
+                "LEFT JOIN attention n ON n.card_id=c.id " + where +
+                " ORDER BY c.updated_at DESC,c.id"
+            )]
+
+    def events(self, card_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        self.initialize()
+        limit = max(1, min(int(limit), 200))
+        with self.connect() as con:
+            out = []
+            for row in con.execute(
+                    "SELECT * FROM events WHERE card_id=? ORDER BY seq DESC LIMIT ?",
+                    (card_id, limit)):
+                item = dict(row)
+                item["payload"] = _loads(item.pop("payload_json", "{}"), {})
+                out.append(item)
+            return out
+
+    def public_state(self, card_id: str) -> dict[str, Any] | None:
+        """One inspectable state document used by OpenCard and diagnostics."""
+        card = self.card(card_id)
+        if not card:
+            return None
+        attempt = next((row for row in reversed(card["attempts"])
+                        if row["id"] == card.get("current_attempt_id")), None)
+        terminal = next((row for row in reversed(card["terminals"])
+                         if int(row["generation"]) == int(card["generation"])), None)
+        if card.get("current_session_id"):
+            conversation = "bound"
+        elif attempt and attempt["phase"] not in ("failed", "cancelled"):
+            conversation = "binding"
+        elif attempt and attempt["phase"] == "failed":
+            conversation = "unbound"
+        else:
+            conversation = "unbound"
+        return {
+            "card": card,
+            "attempt": attempt,
+            "terminal": terminal,
+            "conversation_phase": conversation,
+            "attention_phase": (card.get("attention") or {}).get("phase") or "unknown",
+            "events": self.events(card_id),
+        }
+
+    def card(self, card_id: str) -> dict[str, Any] | None:
+        self.initialize()
+        with self.connect() as con:
+            card = self._row(con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone())
+            if not card:
+                return None
+            card["sessions"] = [dict(x) for x in con.execute(
+                "SELECT * FROM sessions WHERE card_id=? ORDER BY ordinal", (card_id,))]
+            card["attempts"] = [dict(x) for x in con.execute(
+                "SELECT * FROM launch_attempts WHERE card_id=? ORDER BY generation", (card_id,))]
+            card["terminals"] = [dict(x) for x in con.execute(
+                "SELECT * FROM terminal_instances WHERE card_id=? ORDER BY created_at", (card_id,))]
+            card["attention"] = self._row(con.execute(
+                "SELECT * FROM attention WHERE card_id=?", (card_id,)).fetchone())
+            return card
+
+    def card_for_sid(self, sid: str) -> str | None:
+        self.initialize()
+        with self.connect() as con:
+            row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
+            return row["card_id"] if row else None
+
+    def card_for_token(self, token: str) -> str | None:
+        self.initialize()
+        with self.connect() as con:
+            row = con.execute("SELECT card_id FROM launch_attempts WHERE token=?", (token,)).fetchone()
+            return row["card_id"] if row else None
+
+    def snapshot(self) -> dict[str, Any]:
+        self.initialize()
+        with self.connect() as con:
+            tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
+                      "attention", "events")
+            counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
+                      for name in tables}
+            return {"schema_version": int(con.execute("PRAGMA user_version").fetchone()[0]),
+                    "counts": counts, "workbench": self._workbench_row(con, "default")}
+
+    def audit(self) -> dict[str, Any]:
+        self.initialize()
+        errors: list[dict[str, Any]] = []
+        with self.connect() as con:
+            fk = [dict(x) for x in con.execute("PRAGMA foreign_key_check")]
+            for row in fk:
+                errors.append({"code": "foreign_key", **row})
+            for row in con.execute(
+                "SELECT c.id,c.current_session_id FROM cards c LEFT JOIN sessions s "
+                "ON s.sid=c.current_session_id WHERE c.current_session_id IS NOT NULL AND s.sid IS NULL"):
+                errors.append({"code": "missing_current_session", **dict(row)})
+            for row in con.execute(
+                "SELECT c.id,c.current_attempt_id FROM cards c LEFT JOIN launch_attempts a "
+                "ON a.id=c.current_attempt_id WHERE c.current_attempt_id IS NOT NULL AND a.id IS NULL"):
+                errors.append({"code": "missing_current_attempt", **dict(row)})
+            for row in con.execute(
+                "SELECT c.id,c.generation,a.generation AS attempt_generation FROM cards c "
+                "JOIN launch_attempts a ON a.id=c.current_attempt_id "
+                "WHERE c.generation != a.generation"):
+                errors.append({"code": "generation_mismatch", **dict(row)})
+            wb = self._workbench_row(con, "default")
+            known = {row[0] for row in con.execute("SELECT id FROM cards")}
+            for cid in wb["open_card_ids"]:
+                if cid not in known:
+                    errors.append({"code": "unknown_open_card", "card_id": cid})
+            for row in con.execute("SELECT source,details_json FROM legacy_imports"):
+                details = _loads(row["details_json"], {})
+                for conflict in details.get("conflicts") or []:
+                    errors.append({"code": "legacy_conflict", "source": row["source"],
+                                   **conflict})
+            return {"ok": not errors, "errors": errors, "snapshot": self.snapshot()}
+
+
+def _dashboard_cards(doc: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(doc, dict):
+        return out
+    for ws in doc.get("workspaces") or []:
+        if not isinstance(ws, dict):
+            continue
+        for card in ws.get("initiatives") or []:
+            if isinstance(card, dict):
+                item = dict(card)
+                item.setdefault("_workspace_cwd", ws.get("cwd") or "")
+                out.append(item)
+    return out
+
+
+def _legacy_fingerprint(paths: list[Path]) -> str:
+    h = hashlib.sha256()
+    for path in sorted(paths, key=lambda p: str(p)):
+        h.update(str(path).encode())
+        try:
+            st = path.stat()
+            h.update(f"{st.st_size}:{st.st_mtime_ns}".encode())
+            h.update(path.read_bytes())
+        except OSError:
+            h.update(b"missing")
+    return h.hexdigest()
+
+
+def import_legacy(cache_dir: os.PathLike[str] | str,
+                  db_path: os.PathLike[str] | str | None = None) -> dict[str, Any]:
+    """Idempotently project legacy JSON state into the control plane.
+
+    This function never writes, renames or prunes a legacy file.  Imported rows
+    use deterministic identities so it is safe to run at every startup during
+    the shadow period.
+    """
+    cache = Path(cache_dir)
+    store = Store(db_path or cache / "control-plane.sqlite")
+    store.initialize()
+    paths = [cache / name for name in (
+        "cards.json", "created-cards.json", "dashboard.json", "terminals.json",
+        "terminal-tabs.json", "parked.json", "deleted_ids.json",
+    )]
+    archive_dir = cache / "archive"
+    if archive_dir.is_dir():
+        paths.extend(sorted(archive_dir.rglob("*.json")))
+    live_dir = cache / "live"
+    if live_dir.is_dir():
+        paths.extend(sorted(live_dir.glob("*.json")))
+    fingerprint = _legacy_fingerprint(paths)
+    source = "legacy-json-v1"
+    with store.connect() as con:
+        prior = con.execute("SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
+                            (source,)).fetchone()
+        if prior and prior["fingerprint"] == fingerprint:
+            result = _loads(prior["details_json"], {})
+            result.update({"changed": False, "fingerprint": fingerprint})
+            return result
+
+    cards_doc = _read_json(cache / "cards.json", {})
+    created_doc = _read_json(cache / "created-cards.json", {})
+    dashboard_doc = _read_json(cache / "dashboard.json", {})
+    terminals_doc = _read_json(cache / "terminals.json", {})
+    tabs_doc = _read_json(cache / "terminal-tabs.json", {})
+    parked_doc = _read_json(cache / "parked.json", {})
+    deleted_doc = _read_json(cache / "deleted_ids.json", [])
+    dashboard_cards = _dashboard_cards(dashboard_doc)
+
+    archive_cards: list[dict[str, Any]] = []
+    if archive_dir.is_dir():
+        for path in sorted(archive_dir.rglob("*.json")):
+            record = _read_json(path, {})
+            initiative = record.get("initiative") if isinstance(record, dict) else None
+            if not isinstance(initiative, dict):
+                continue
+            item = dict(initiative)
+            item["_workspace_cwd"] = record.get("from_workspace") or ""
+            item["_archived_at"] = record.get("archived_at")
+            archive_cards.append(item)
+
+    sid_to_card: dict[str, str] = {}
+    card_specs: dict[str, dict[str, Any]] = {}
+    with store.connect() as con:
+        existing_token_cards = {
+            row["token"]: row["card_id"]
+            for row in con.execute("SELECT token,card_id FROM launch_attempts")
+        }
+    for cid, ent in (cards_doc.items() if isinstance(cards_doc, dict) else []):
+        if not isinstance(ent, dict):
+            continue
+        card_specs[cid] = {
+            "name": ent.get("name") or "", "agent": ent.get("agent") or "claude",
+            "cwd": ent.get("cwd") or "", "parent_id": ent.get("parent"),
+            "worktree": ent.get("worktree_path"), "created_at": _iso(ent.get("created_at")),
+        }
+        for session in ent.get("sessions") or []:
+            if isinstance(session, dict) and session.get("sid"):
+                sid_to_card[str(session["sid"])] = cid
+    for card in dashboard_cards:
+        cid = str(card.get("id") or "")
+        sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        if not cid:
+            cid = _card_id_for_sid(sessions[-1]) if sessions else ""
+        if not cid:
+            continue
+        spec = card_specs.setdefault(cid, {})
+        spec.update({
+            "name": spec.get("name") or card.get("name") or "",
+            "agent": spec.get("agent") or card.get("agent") or "claude",
+            "cwd": spec.get("cwd") or (card.get("linked_cwds") or [card.get("_workspace_cwd") or ""])[0],
+            "work_state": LEGACY_WORK_STATES.get(str(card.get("status") or ""), "active"),
+            "created_at": spec.get("created_at") or _iso(card.get("created_at") or card.get("last_activity_at")),
+        })
+        for sid in sessions:
+            sid_to_card.setdefault(sid, cid)
+    for card in archive_cards:
+        cid = str(card.get("id") or "")
+        sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        if not cid:
+            cid = _card_id_for_sid(sessions[-1]) if sessions else ""
+        if not cid:
+            continue
+        spec = card_specs.setdefault(cid, {})
+        spec.update({
+            "name": spec.get("name") or card.get("name") or "",
+            "agent": spec.get("agent") or card.get("agent") or "claude",
+            "cwd": spec.get("cwd") or (card.get("linked_cwds") or
+                                         [card.get("_workspace_cwd") or ""])[0],
+            "work_state": "archived",
+            "created_at": spec.get("created_at") or _iso(
+                card.get("created_at") or card.get("last_activity_at") or
+                card.get("_archived_at")),
+        })
+        for sid in sessions:
+            sid_to_card.setdefault(sid, cid)
+    for token, ent in (created_doc.items() if isinstance(created_doc, dict) else []):
+        if not isinstance(ent, dict):
+            continue
+        sid = str(ent.get("sid") or "")
+        # Once an unbound legacy token has been assigned a permanent card id,
+        # the later arrival of its SID must enrich that card in place instead
+        # of reminting it as card::<sid>.
+        cid = str(ent.get("card_id") or "") or existing_token_cards.get(str(token))
+        cid = cid or (sid_to_card.get(sid) if sid else None)
+        cid = cid or (_card_id_for_sid(sid) if sid else _legacy_pending_card_id(str(token)))
+        if sid:
+            sid_to_card[sid] = cid
+        spec = card_specs.setdefault(cid, {})
+        spec.update({
+            "name": spec.get("name") or ent.get("name") or ent.get("initial_task") or "",
+            "agent": ent.get("agent") or spec.get("agent") or "claude",
+            "cwd": ent.get("cwd") or spec.get("cwd") or "",
+            "parent_legacy": ent.get("parent"),
+            "worktree": ent.get("worktree_path") or spec.get("worktree"),
+            "created_at": spec.get("created_at") or _iso(ent.get("created_at")),
+            "legacy_token": str(token),
+        })
+
+    if isinstance(deleted_doc, list):
+        deleted_ids = {str(item.get("id") if isinstance(item, dict) else item)
+                       for item in deleted_doc}
+    elif isinstance(deleted_doc, dict):
+        deleted_ids = {str(item.get("id")) for item in deleted_doc.get("initiatives") or []
+                       if isinstance(item, dict) and item.get("id")}
+        # Compatibility with the oldest {card_id: metadata} form.
+        if not deleted_ids and "initiatives" not in deleted_doc:
+            deleted_ids = {str(key) for key in deleted_doc}
+    else:
+        deleted_ids = set()
+    parked_ids = set(parked_doc.keys()) if isinstance(parked_doc, dict) else set()
+    imported = {"cards": 0, "sessions": 0, "attempts": 0, "terminals": 0,
+                "attention": 0, "tabs": 0, "archived": len(archive_cards)}
+    conflicts: list[dict[str, Any]] = []
+    now = _now()
+    with store.transaction() as con:
+        # Parents in old files are usually SIDs. Resolve only when known; an
+        # unresolved organic parent is represented by its stable legacy card id.
+        parent_placeholders: dict[str, dict[str, Any]] = {}
+        for cid, spec in list(card_specs.items()):
+            parent = spec.get("parent_id") or spec.get("parent_legacy")
+            if parent:
+                parent = sid_to_card.get(str(parent), _card_id_for_sid(str(parent)))
+                if parent not in card_specs:
+                    parent_placeholders[parent] = {
+                        "name": "", "agent": "claude", "cwd": "", "created_at": now,
+                    }
+        card_specs.update(parent_placeholders)
+        # Insert identities first and parent edges second.  Legacy source order
+        # is arbitrary, while SQLite enforces that every parent already exists.
+        for cid, spec in list(card_specs.items()):
+            work_state = "deleted" if cid in deleted_ids else (
+                "parked" if cid in parked_ids else spec.get("work_state", "active"))
+            con.execute(
+                "INSERT INTO cards"
+                "(id,name,agent,cwd,parent_id,worktree,work_state,generation,legacy_token,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "name=CASE WHEN cards.name='' THEN excluded.name ELSE cards.name END,"
+                "agent=excluded.agent,cwd=CASE WHEN cards.cwd='' THEN excluded.cwd ELSE cards.cwd END,"
+                "parent_id=COALESCE(cards.parent_id,excluded.parent_id),"
+                "worktree=COALESCE(cards.worktree,excluded.worktree),"
+                "legacy_token=COALESCE(cards.legacy_token,excluded.legacy_token),updated_at=excluded.updated_at",
+                (cid, spec.get("name") or "", spec.get("agent") or "claude",
+                 spec.get("cwd") or "", None, spec.get("worktree"), work_state,
+                 spec.get("legacy_token"), spec.get("created_at") or now, now),
+            )
+            imported["cards"] += 1
+        for cid, spec in list(card_specs.items()):
+            parent = spec.get("parent_id") or spec.get("parent_legacy")
+            parent_id = sid_to_card.get(str(parent), _card_id_for_sid(str(parent))) if parent else None
+            if parent_id:
+                con.execute("UPDATE cards SET parent_id=? WHERE id=?", (parent_id, cid))
+
+        # Import explicit card-registry sessions first, then dashboard/created
+        # sessions not already represented. A SID collision is reported by the
+        # audit rather than silently moved between cards.
+        session_rows: list[tuple[str, str, str, str, str | None, str]] = []
+        for cid, ent in (cards_doc.items() if isinstance(cards_doc, dict) else []):
+            if not isinstance(ent, dict):
+                continue
+            for ses in ent.get("sessions") or []:
+                if isinstance(ses, dict) and ses.get("sid"):
+                    session_rows.append((str(ses["sid"]), cid, ses.get("agent") or ent.get("agent") or "claude",
+                                         ses.get("from") or "import", ses.get("transcript_path"),
+                                         _iso(ses.get("started_at"))))
+        for sid, cid in sid_to_card.items():
+            if sid:
+                session_rows.append((sid, cid, card_specs.get(cid, {}).get("agent") or "claude",
+                                     "import", None, card_specs.get(cid, {}).get("created_at") or now))
+        seen_sessions: set[str] = set()
+        for sid, cid, agent, source_name, transcript, started in session_rows:
+            if cid not in card_specs:
+                continue
+            if sid in seen_sessions:
+                prior_cid = next((row[1] for row in session_rows
+                                  if row[0] == sid), cid)
+                if prior_cid != cid:
+                    conflicts.append({"kind": "session_owner", "sid": sid,
+                                      "kept_card_id": prior_cid, "ignored_card_id": cid})
+                continue
+            seen_sessions.add(sid)
+            owner = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
+            if owner and owner["card_id"] != cid:
+                conflicts.append({"kind": "session_owner", "sid": sid,
+                                  "kept_card_id": owner["card_id"], "ignored_card_id": cid})
+                continue
+            if not owner:
+                ordinal = int(con.execute(
+                    "SELECT COALESCE(MAX(ordinal),0)+1 FROM sessions WHERE card_id=?", (cid,)
+                ).fetchone()[0])
+                con.execute(
+                    "INSERT INTO sessions(sid,card_id,ordinal,agent,source,transcript_path,started_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (sid, cid, ordinal, agent, source_name if source_name in SESSION_SOURCES else "import",
+                     transcript, started),
+                )
+            con.execute("UPDATE cards SET current_session_id=? WHERE id=?", (sid, cid))
+            imported["sessions"] += 1
+
+        for token, ent in (created_doc.items() if isinstance(created_doc, dict) else []):
+            if not isinstance(ent, dict):
+                continue
+            sid = str(ent.get("sid") or "")
+            cid = sid_to_card.get(sid) if sid else _legacy_pending_card_id(str(token))
+            if not cid or not con.execute("SELECT 1 FROM cards WHERE id=?", (cid,)).fetchone():
+                continue
+            existing = con.execute("SELECT * FROM launch_attempts WHERE token=?", (str(token),)).fetchone()
+            if existing:
+                aid, generation = existing["id"], int(existing["generation"])
+            else:
+                generation = int(con.execute("SELECT generation FROM cards WHERE id=?", (cid,)).fetchone()[0]) + 1
+                aid = ATTEMPT_PREFIX + str(uuid.uuid5(uuid.NAMESPACE_URL, "stray-attempt:" + str(token)))
+                phase = "ready" if sid else "waiting_session"
+                created_at = _iso(ent.get("created_at"))
+                con.execute(
+                    "INSERT INTO launch_attempts"
+                    "(id,card_id,generation,token,idempotency_key,phase,phase_since,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    (aid, cid, generation, str(token), "legacy::" + str(token), phase,
+                     created_at, created_at, now),
+                )
+            con.execute(
+                "UPDATE cards SET generation=MAX(generation,?),current_attempt_id=?,updated_at=? WHERE id=?",
+                (generation, aid, now, cid),
+            )
+            imported["attempts"] += 1
+
+        # Terminal registry is observed state. Legacy ttyd entries have no
+        # handshake bit, so import them as connecting rather than interactive.
+        if isinstance(terminals_doc, dict):
+            for key, ent in terminals_doc.items():
+                if not isinstance(ent, dict):
+                    continue
+                cid = sid_to_card.get(str(key)) or store_card_for_token_locked(con, str(key))
+                if not cid:
+                    continue
+                card = con.execute("SELECT generation,current_attempt_id,current_session_id FROM cards WHERE id=?",
+                                   (cid,)).fetchone()
+                tid = (str(ent.get("terminal_id") or "") or TERMINAL_PREFIX
+                       + str(uuid.uuid5(uuid.NAMESPACE_URL, "stray-terminal:" + str(key))))
+                con.execute(
+                    "INSERT INTO terminal_instances"
+                    "(id,card_id,attempt_id,session_id,generation,route_key,holder_phase,transport_phase,"
+                    "pid,port,heartbeat_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET pid=excluded.pid,port=excluded.port,"
+                    "route_key=excluded.route_key,updated_at=excluded.updated_at",
+                    (tid, cid, card["current_attempt_id"], card["current_session_id"],
+                     int(card["generation"]), ent.get("route_key") or str(key), "unknown", "connecting",
+                     ent.get("pid"), ent.get("port"), None,
+                     _iso(ent.get("spawned_at")), now),
+                )
+                imported["terminals"] += 1
+
+        for path in sorted(live_dir.glob("*.json")) if live_dir.is_dir() else []:
+            rec = _read_json(path, {})
+            if not isinstance(rec, dict):
+                continue
+            sid = str(rec.get("session_id") or path.stem)
+            cid = sid_to_card.get(sid)
+            if not cid:
+                continue
+            status = str(rec.get("status") or "unknown")
+            phase = {"needs_you": "needs_user", "done": "done_unread",
+                     "done_unread": "done_unread"}.get(status, status)
+            if phase not in ATTENTION_PHASES:
+                phase = "unknown"
+            con.execute(
+                "INSERT INTO attention(card_id,sid,phase,reason,unread,updated_at) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(card_id) DO UPDATE SET sid=excluded.sid,phase=excluded.phase,"
+                "reason=excluded.reason,unread=excluded.unread,updated_at=excluded.updated_at",
+                (cid, sid, phase, rec.get("reason"), int(phase == "done_unread"),
+                 _iso(rec.get("updated_at"))),
+            )
+            imported["attention"] += 1
+
+        if isinstance(tabs_doc, dict):
+            open_ids: list[str] = []
+            for legacy in tabs_doc.get("sids") or []:
+                cid = sid_to_card.get(str(legacy)) or store_card_for_token_locked(con, str(legacy))
+                if cid and cid not in open_ids:
+                    open_ids.append(cid)
+            active_legacy = str(tabs_doc.get("active") or "")
+            active = sid_to_card.get(active_legacy) or store_card_for_token_locked(con, active_legacy)
+            if active not in open_ids:
+                active = open_ids[-1] if open_ids else None
+            row = con.execute("SELECT revision FROM workbench_state WHERE profile='default'").fetchone()
+            con.execute(
+                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,revision=?,updated_at=? "
+                "WHERE profile='default'",
+                (_json(open_ids), active, int(row["revision"]) + 1, now),
+            )
+            imported["tabs"] = len(open_ids)
+
+        details = {"changed": True, "fingerprint": fingerprint, "imported": imported,
+                   "conflicts": conflicts}
+        con.execute(
+            "INSERT INTO legacy_imports(source,fingerprint,imported_at,details_json) VALUES(?,?,?,?) "
+            "ON CONFLICT(source) DO UPDATE SET fingerprint=excluded.fingerprint,"
+            "imported_at=excluded.imported_at,details_json=excluded.details_json",
+            (source, fingerprint, now, _json(details)),
+        )
+        store._event(con, "LegacyImported", card_id=None, payload={"imported": imported},
+                     event_id="legacy-import::" + fingerprint)
+
+    audit = store.audit()
+    return {"changed": True, "fingerprint": fingerprint, "imported": imported,
+            "conflicts": conflicts,
+            "audit": {"ok": audit["ok"], "errors": audit["errors"]}}
+
+
+def store_card_for_token_locked(con: sqlite3.Connection, token: str) -> str | None:
+    if not token:
+        return None
+    row = con.execute("SELECT card_id FROM launch_attempts WHERE token=?", (token,)).fetchone()
+    return row["card_id"] if row else None
+
+
+def default_store(cache_dir: os.PathLike[str] | str) -> Store:
+    return Store(Path(cache_dir) / "control-plane.sqlite")

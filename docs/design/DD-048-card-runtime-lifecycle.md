@@ -1,6 +1,6 @@
 # DD-048: 卡片运行时状态模型、生命周期与用户流程
 
-**Status**: Accepted design — 生命周期重构仍待后续单独实现
+**Status**: Accepted — P1 已在隔离 19876 实现，生产切换待验收
 **Date**: 2026-07-18
 **Supersedes**: DD-030 中 `pending::<token> → card::<sid>`、失败占位卡 TTL 自动消失和“按 sid 才能打开”语义
 **Completes**: DD-046（卡身份与 Session 解耦）、DD-047（工作面客户端状态内核）
@@ -572,19 +572,56 @@ GET /api/cards/<card_id>/diagnose
 
 ---
 
-## 11. 迁移策略（评审后才实施）
+## 11. 迁移策略与当前进度
 
 不采用一次性大爆炸替换：
 
-1. **Schema + shadow importer**：从 `_cards.json/created-cards.json/dashboard.json` 构建只读 SQLite，逐卡对比，不改 UI。
-2. **创建链单写新 Store**：只让 Docker 新建卡走新模型；旧卡继续兼容读。
-3. **OpenCard 统一**：前端所有入口改按 `card_id` 打开，去掉自行找 sid。
+1. **Schema + shadow importer**：从 `_cards.json/created-cards.json/dashboard.json` 构建 SQLite，逐卡审计。
+2. **创建链单写新 Store**：先只让 Docker 新建卡走新模型；旧卡继续兼容读。
+3. **OpenCard 统一**：所有新 API 按 `card_id` 打开，旧 sid/token 入口只作有序兼容适配。
 4. **Terminal Supervisor**：holder 与 adapter 拆开，加入 handshake/heartbeat/reconnect。
 5. **Hook/attention 接入**：精确 token 绑定；分带改读派生 public state。
 6. **Workbench 持久化迁入**：Opt1/Opt3/LAN 统一 revision。
 7. **旧文件退役**：稳定验收后停止写 `created-cards.json/terminals.json/terminal-tabs.json`，保留一次备份和回滚工具。
 
 迁移期间禁止对同一概念长期双写；每一阶段必须定义唯一 writer 和可回滚点。
+
+### 11.1 2026-07-23 隔离 P1 检查点
+
+以下能力已经在 Docker `19876` 的 authoritative 模式实现，但尚未切换生产 `9876`：
+
+- `bin/_control_plane.py` 使用 Python 标准库 SQLite，启用 WAL、`busy_timeout`、事务和
+  schema version，统一持久化 Card、Attempt、Session、Terminal、Attention、Workbench
+  与审计事件；
+- `bin/control-plane.py` 提供 import、audit、snapshot、cards、state、events 诊断命令；
+- legacy importer 幂等读取旧卡、创建占位、归档、删除和工作面数据；旧 JSON 在隔离模式
+  只作兼容输入或派生输出；
+- 新建路径先原子提交稳定 `card_id + attempt + workbench tab`，再启动 ttyd/Agent；失败
+  不会让卡片消失；
+- Codex/Claude Hook 按 launch token 绑定真实 sid，generation 与事件 identity 拒绝迟到
+  或重复事件；
+- `OpenCard/CloseTab` 使用 workbench revision；关闭只改视图，重开保持同一 Card、
+  Session 和 Terminal；
+- 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端。
+
+隔离环境的真实 Codex 浏览器链路由
+`test/testbox/control-plane-e2e.js` 固化。2026-07-23 的一次实测为：
+
+```text
+创建持久卡壳           1.506s
+挂载真实 ttyd          0.126s
+绑定 Codex SessionStart 5.000s
+完成真实 Codex 首轮     2.622s
+关闭并重开 tab          0.040s
+```
+
+链路最终保持同一 `card_id`、sid 和 terminal，attention 为 `done_unread`，
+control-plane audit 无错误。这里的 5 秒来自 Codex 启动到 Hook 到达，不是 ttyd 或前端
+挂载；后续加载诊断应按这些阶段展示，不能再合并成一句“正在恢复”。
+
+生产切换仍需用户在 19876 验收。未验收前不得把 authoritative flag 打到 9876，也不得
+借本阶段重启生产桌面壳。Terminal Supervisor 的 holder/adapter 完整拆分、心跳重建和
+其余验收矩阵仍属于后续 P1/P2。
 
 ---
 

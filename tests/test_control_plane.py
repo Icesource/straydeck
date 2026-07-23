@@ -1,0 +1,468 @@
+"""DD-048 transactional control-plane invariants."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+
+from _control_plane import (  # noqa: E402
+    ConflictError,
+    StaleGenerationError,
+    StaleRevisionError,
+    Store,
+    import_legacy,
+)
+
+
+@pytest.fixture
+def store(tmp_path):
+    value = Store(tmp_path / "control-plane.sqlite")
+    value.initialize()
+    return value
+
+
+def test_schema_initializes_with_wal_and_one_default_workbench(store):
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert con.execute("SELECT COUNT(*) FROM workbench_state").fetchone()[0] == 1
+    assert store.audit()["ok"] is True
+
+
+def test_create_card_is_one_atomic_idempotent_command(store):
+    first = store.create_card(
+        name="修复恢复竞态", agent="codex", cwd="/repo",
+        idempotency_key="http-request-1", launch_token="new-token-1",
+    )
+    repeated = store.create_card(
+        name="重复提交不应覆盖", agent="claude", cwd="/other",
+        idempotency_key="http-request-1", launch_token="other-token",
+    )
+
+    assert first["created"] is True
+    assert repeated == {**first, "created": False}
+    card = store.card(first["card_id"])
+    assert card["name"] == "修复恢复竞态"
+    assert card["agent"] == "codex"
+    assert card["generation"] == 1
+    assert card["current_attempt_id"] == first["attempt_id"]
+    assert card["attempts"][0]["phase"] == "queued"
+    assert store.workbench()["open_card_ids"] == [first["card_id"]]
+    assert store.workbench()["active_card_id"] == first["card_id"]
+    assert store.snapshot()["counts"]["cards"] == 1
+
+
+def test_create_rolls_back_card_attempt_and_tab_together(store):
+    with pytest.raises(Exception):
+        store.create_card(
+            name="坏子卡", parent_id="card::missing", idempotency_key="bad-parent",
+        )
+    snapshot = store.snapshot()
+    assert snapshot["counts"]["cards"] == 0
+    assert snapshot["counts"]["launch_attempts"] == 0
+    assert snapshot["workbench"]["open_card_ids"] == []
+
+
+def test_concurrent_duplicate_create_has_one_card_and_attempt(store):
+    results = []
+    errors = []
+
+    def create():
+        try:
+            results.append(store.create_card(
+                name="并发创建", idempotency_key="same-request", launch_token="same-token",
+            ))
+        except Exception as error:  # pragma: no cover - assertion below reports it
+            errors.append(error)
+
+    threads = [threading.Thread(target=create) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert len({item["card_id"] for item in results}) == 1
+    assert sum(item["created"] for item in results) == 1
+    assert store.snapshot()["counts"]["cards"] == 1
+    assert store.snapshot()["counts"]["launch_attempts"] == 1
+
+
+def test_launch_token_is_first_session_write_wins(store):
+    created = store.create_card(
+        agent="codex", idempotency_key="create", launch_token="new-codex",
+    )
+    bound = store.bind_session(
+        sid="interactive-sid", agent="codex", launch_token="new-codex",
+        expected_generation=1, event_id="session-start-1",
+    )
+    assert bound["card_id"] == created["card_id"]
+    # Repeating the same hook is idempotent.
+    assert store.bind_session(
+        sid="interactive-sid", agent="codex", launch_token="new-codex",
+        expected_generation=1, event_id="session-start-1",
+    )["sid"] == "interactive-sid"
+    # A worker inheriting STRAY_CREATED_TOKEN cannot steal current ownership.
+    with pytest.raises(ConflictError):
+        store.bind_session(
+            sid="background-worker", agent="codex", launch_token="new-codex",
+            expected_generation=1,
+        )
+    assert store.card(created["card_id"])["current_session_id"] == "interactive-sid"
+
+
+def test_session_binding_attaches_same_generation_terminal(store):
+    created = store.create_card(
+        idempotency_key="create", launch_token="new-terminal-bind",
+    )
+    store.upsert_terminal(
+        terminal_id="terminal::pending", card_id=created["card_id"], generation=1,
+        attempt_id=created["attempt_id"], route_key="new-terminal-bind",
+        holder_phase="alive", transport_phase="interactive",
+    )
+    store.bind_session(
+        sid="bound-terminal-sid", agent="codex", launch_token="new-terminal-bind",
+    )
+    terminal = store.public_state(created["card_id"])["terminal"]
+    assert terminal["session_id"] == "bound-terminal-sid"
+
+
+def test_one_sid_cannot_belong_to_two_cards(store):
+    a = store.create_card(idempotency_key="a", launch_token="token-a")
+    b = store.create_card(idempotency_key="b", launch_token="token-b")
+    store.bind_session(sid="same", agent="claude", launch_token="token-a")
+    with pytest.raises(ConflictError):
+        store.bind_session(sid="same", agent="claude", launch_token="token-b")
+    assert store.card_for_sid("same") == a["card_id"]
+    assert store.card(b["card_id"])["current_session_id"] is None
+
+
+def test_retry_generation_rejects_late_attempt_session_terminal_and_attention(store):
+    created = store.create_card(idempotency_key="create", launch_token="attempt-a")
+    retry = store.retry_launch(
+        created["card_id"], 1, idempotency_key="retry", launch_token="attempt-b",
+    )
+    assert retry["generation"] == 2
+
+    with pytest.raises(StaleGenerationError):
+        store.advance_attempt(created["attempt_id"], 1, "ready")
+    with pytest.raises(StaleGenerationError):
+        store.bind_session(
+            sid="late-a", agent="codex", launch_token="attempt-a",
+            expected_generation=1,
+        )
+    with pytest.raises(StaleGenerationError):
+        store.upsert_terminal(
+            terminal_id="terminal::old", card_id=created["card_id"], generation=1,
+            attempt_id=created["attempt_id"], transport_phase="interactive",
+        )
+    with pytest.raises(StaleGenerationError):
+        store.record_attention(
+            card_id=created["card_id"], sid=None, phase="running", generation=1,
+        )
+
+    store.bind_session(
+        sid="current-b", agent="codex", launch_token="attempt-b",
+        expected_generation=2,
+    )
+    assert store.card(created["card_id"])["current_session_id"] == "current-b"
+
+
+def test_duplicate_event_is_a_noop_and_does_not_duplicate_audit(store):
+    created = store.create_card(idempotency_key="create")
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="running",
+        event_id="hook::one",
+    ) is True
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="running",
+        event_id="hook::one",
+    ) is False
+    with store.connect() as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM events WHERE event_id='hook::one'"
+        ).fetchone()[0] == 1
+
+
+def test_retried_old_attention_event_cannot_roll_projection_back(store):
+    created = store.create_card(idempotency_key="create")
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="idle",
+        event_id="hook::session-start",
+    ) is True
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="done_unread",
+        event_id="hook::stop",
+    ) is True
+
+    # A retried callback is a complete no-op.  Checking event identity only
+    # after the UPSERT would incorrectly leave the projection at ``idle``.
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="idle",
+        event_id="hook::session-start",
+    ) is False
+    assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
+
+
+def test_retried_old_terminal_event_cannot_replace_interactive_state(store):
+    created = store.create_card(idempotency_key="create")
+    terminal = "terminal::one"
+    assert store.upsert_terminal(
+        terminal_id=terminal, card_id=created["card_id"], generation=1,
+        transport_phase="connecting", event_id="runtime::connecting",
+    ) is True
+    assert store.upsert_terminal(
+        terminal_id=terminal, card_id=created["card_id"], generation=1,
+        transport_phase="interactive", event_id="runtime::interactive",
+    ) is True
+    assert store.upsert_terminal(
+        terminal_id=terminal, card_id=created["card_id"], generation=1,
+        transport_phase="connecting", event_id="runtime::connecting",
+    ) is False
+    assert store.public_state(created["card_id"])["terminal"]["transport_phase"] == "interactive"
+
+
+def test_retried_old_attempt_event_cannot_replace_ready_state(store):
+    created = store.create_card(idempotency_key="create")
+    assert store.advance_attempt(
+        created["attempt_id"], 1, "waiting_session", event_id="launch::waiting",
+    ) is True
+    assert store.advance_attempt(
+        created["attempt_id"], 1, "ready", event_id="launch::ready",
+    ) is True
+    assert store.advance_attempt(
+        created["attempt_id"], 1, "waiting_session", event_id="launch::waiting",
+    ) is False
+    assert store.public_state(created["card_id"])["attempt"]["phase"] == "ready"
+
+
+def test_startup_reconciliation_fails_only_unbound_launches_without_runtime(store):
+    lost = store.create_card(idempotency_key="lost", launch_token="lost-route")
+    store.advance_attempt(lost["attempt_id"], 1, "waiting_session")
+    store.upsert_terminal(
+        terminal_id="terminal::lost", card_id=lost["card_id"], generation=1,
+        attempt_id=lost["attempt_id"], route_key="lost-route",
+        holder_phase="starting", transport_phase="connecting",
+    )
+    alive = store.create_card(idempotency_key="alive", launch_token="live-route")
+    store.advance_attempt(alive["attempt_id"], 1, "waiting_session")
+    store.upsert_terminal(
+        terminal_id="terminal::alive", card_id=alive["card_id"], generation=1,
+        attempt_id=alive["attempt_id"], route_key="live-route",
+        holder_phase="alive", transport_phase="connecting",
+    )
+    bound = store.create_card(idempotency_key="bound", launch_token="bound-route")
+    store.bind_session(sid="bound-sid", agent="codex", launch_token="bound-route")
+    store.upsert_terminal(
+        terminal_id="terminal::bound", card_id=bound["card_id"], generation=1,
+        attempt_id=bound["attempt_id"], session_id="bound-sid", route_key="bound-route",
+        holder_phase="alive", transport_phase="interactive",
+    )
+
+    result = store.reconcile_runtime({"live-route"})
+
+    assert result == {"disconnected_terminals": 2, "failed_attempts": 1}
+    lost_state = store.public_state(lost["card_id"])
+    assert lost_state["attempt"]["phase"] == "failed"
+    assert lost_state["attempt"]["error_code"] == "runtime_lost_after_restart"
+    assert lost_state["terminal"]["transport_phase"] == "disconnected"
+    assert store.public_state(alive["card_id"])["attempt"]["phase"] == "waiting_session"
+    bound_state = store.public_state(bound["card_id"])
+    assert bound_state["conversation_phase"] == "bound"
+    assert bound_state["attempt"]["phase"] == "ready"
+    assert bound_state["terminal"]["transport_phase"] == "disconnected"
+
+
+def test_workbench_revision_and_event_identity_prevent_tab_resurrection(store):
+    a = store.create_card(idempotency_key="a", open_tab=False)
+    b = store.create_card(idempotency_key="b", open_tab=False)
+    opened = store.apply_workbench("open", a["card_id"], expected_revision=0,
+                                   event_id="intent-a-open")
+    assert opened["revision"] == 1
+    opened_b = store.apply_workbench("open", b["card_id"], expected_revision=1,
+                                     event_id="intent-b-open")
+    closed_a = store.apply_workbench("close", a["card_id"],
+                                     expected_revision=2, event_id="intent-a-close")
+    assert closed_a["open_card_ids"] == [b["card_id"]]
+
+    with pytest.raises(StaleRevisionError):
+        store.apply_workbench("open", a["card_id"], expected_revision=opened["revision"],
+                              event_id="late-a-open")
+    assert store.workbench()["open_card_ids"] == [b["card_id"]]
+
+    duplicate = store.apply_workbench("open", b["card_id"],
+                                      expected_revision=opened_b["revision"],
+                                      event_id="intent-b-open")
+    assert duplicate == store.workbench()
+    assert duplicate["revision"] == closed_a["revision"]
+
+
+def test_card_identity_and_public_state_are_card_first(store):
+    created = store.create_card(
+        name="稳定身份", agent="codex", idempotency_key="create",
+        launch_token="new-stable", open_tab=False,
+    )
+    store.bind_session(sid="sid-stable", agent="codex", launch_token="new-stable")
+    store.upsert_terminal(
+        terminal_id="terminal::stable", card_id=created["card_id"],
+        attempt_id=created["attempt_id"], session_id="sid-stable", generation=1,
+        route_key="sid-stable", holder_phase="alive", transport_phase="interactive",
+    )
+
+    assert store.resolve_card_id(created["card_id"]) == created["card_id"]
+    assert store.resolve_card_id("sid-stable") == created["card_id"]
+    assert store.resolve_card_id("new-stable") == created["card_id"]
+    state = store.public_state(created["card_id"])
+    assert state["conversation_phase"] == "bound"
+    assert state["terminal"]["transport_phase"] == "interactive"
+    assert store.cards()[0]["id"] == created["card_id"]
+    assert store.events(created["card_id"])
+
+
+def test_legacy_done_status_maps_to_completed_work_state(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    _write_json(cache / "dashboard.json", {"workspaces": [{
+        "cwd": "/repo", "initiatives": [{
+            "id": "card::done", "name": "完成卡", "status": "done", "sessions": ["done-sid"],
+        }],
+    }]})
+    import_legacy(cache)
+    assert Store(cache / "control-plane.sqlite").card("card::done")["work_state"] == "completed"
+
+
+def _write_json(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_legacy_import_is_read_only_idempotent_and_preserves_relationships(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    _write_json(cache / "cards.json", {
+        "card::stable": {
+            "name": "稳定主卡", "agent": "codex", "cwd": "/repo",
+            "sessions": [{"sid": "sid-main", "agent": "codex", "from": "startup",
+                          "started_at": "2026-07-01T00:00:00Z"}],
+        }
+    })
+    _write_json(cache / "created-cards.json", {
+        "new-main": {"sid": "sid-main", "name": "稳定主卡", "agent": "codex",
+                     "cwd": "/repo", "created_at": 10},
+        "new-child": {"sid": "sid-child", "name": "子卡", "agent": "claude",
+                      "cwd": "/repo", "worktree_path": "/repo/.claude/worktrees/child",
+                      "parent": "sid-main", "created_at": 20},
+        "new-unbound": {"sid": None, "name": "仍在启动", "agent": "codex",
+                        "cwd": "/repo", "created_at": 30},
+    })
+    _write_json(cache / "dashboard.json", {
+        "workspaces": [{"cwd": "/repo", "initiatives": [
+            {"id": "card::stable", "name": "稳定主卡", "sessions": ["sid-main"]},
+            {"id": "card::sid-child", "name": "子卡", "sessions": ["sid-child"]},
+        ]}]
+    })
+    _write_json(cache / "terminals.json", {
+        "sid-main": {"pid": 12, "port": 8001, "spawned_at": 40},
+        "new-unbound": {"pid": 13, "port": 8002, "spawned_at": 41},
+    })
+    _write_json(cache / "terminal-tabs.json", {
+        "sids": ["sid-main", "new-unbound"], "active": "new-unbound",
+    })
+    _write_json(cache / "live" / "sid-main.json", {
+        "session_id": "sid-main", "status": "needs_you", "reason": "等授权",
+        "updated_at": "2026-07-01T00:01:00Z",
+    })
+    legacy_paths = [path for path in cache.rglob("*.json")]
+    before = {path: _digest(path) for path in legacy_paths}
+
+    first = import_legacy(cache)
+    second = import_legacy(cache)
+
+    assert first["changed"] is True and first["audit"]["ok"] is True
+    assert second["changed"] is False
+    assert before == {path: _digest(path) for path in legacy_paths}
+
+    store = Store(cache / "control-plane.sqlite")
+    main = store.card("card::stable")
+    child = store.card("card::sid-child")
+    assert main["current_session_id"] == "sid-main"
+    assert main["attention"]["phase"] == "needs_user"
+    assert child["parent_id"] == "card::stable"
+    assert child["worktree"] == "/repo/.claude/worktrees/child"
+    unbound_id = store.card_for_token("new-unbound")
+    assert unbound_id and store.card(unbound_id)["current_session_id"] is None
+    assert store.card(unbound_id)["attempts"][0]["phase"] == "waiting_session"
+    assert store.workbench()["open_card_ids"] == ["card::stable", unbound_id]
+    assert store.workbench()["active_card_id"] == unbound_id
+    assert store.snapshot()["counts"]["terminal_instances"] == 2
+
+
+def test_import_reacts_to_changed_legacy_input_without_duplicate_rows(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    created = cache / "created-cards.json"
+    _write_json(created, {
+        "new-one": {"sid": None, "name": "新卡", "agent": "codex", "created_at": 1},
+    })
+    import_legacy(cache)
+    store = Store(cache / "control-plane.sqlite")
+    cid = store.card_for_token("new-one")
+    assert cid
+
+    doc = json.loads(created.read_text())
+    doc["new-one"]["sid"] = "real-sid"
+    _write_json(created, doc)
+    result = import_legacy(cache)
+
+    assert result["changed"] is True
+    assert store.card_for_token("new-one") == cid
+    assert store.card_for_sid("real-sid") == cid
+    assert store.snapshot()["counts"]["cards"] == 1
+    assert store.snapshot()["counts"]["launch_attempts"] == 1
+    assert store.snapshot()["counts"]["sessions"] == 1
+    assert store.audit()["ok"] is True
+
+
+def test_import_reads_real_archive_and_deleted_document_shapes(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    _write_json(cache / "dashboard.json", {
+        "workspaces": [{"cwd": "/repo", "initiatives": [
+            {"id": "card::deleted", "name": "待删除", "sessions": ["sid-deleted"]},
+        ]}]
+    })
+    _write_json(cache / "archive" / "repo" / "archived.json", {
+        "archived_at": "2026-07-02T00:00:00Z", "from_workspace": "/repo",
+        "initiative": {
+            "id": "card::archived", "name": "历史归档卡",
+            "sessions": ["sid-archived"], "last_activity_at": "2026-07-01T00:00:00Z",
+        },
+    })
+    _write_json(cache / "deleted_ids.json", {
+        "version": 1,
+        "initiatives": [{"id": "card::deleted", "sessions": ["sid-deleted"]}],
+    })
+
+    result = import_legacy(cache)
+    store = Store(cache / "control-plane.sqlite")
+
+    assert result["imported"]["archived"] == 1
+    assert store.card("card::archived")["work_state"] == "archived"
+    assert store.card_for_sid("sid-archived") == "card::archived"
+    assert store.card("card::deleted")["work_state"] == "deleted"
+    assert {row["id"] for row in store.cards()} == {"card::archived"}
+    assert {row["id"] for row in store.cards(include_deleted=True)} == {
+        "card::archived", "card::deleted",
+    }

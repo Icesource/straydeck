@@ -71,6 +71,12 @@
 
 完成条件：旧文件只作兼容输入或派生输出，不再与控制面竞争写权。
 
+**2026-07-23 进度**：P1 的 SQLite schema/importer、稳定 Card 创建、Session Hook 绑定、
+Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `19876` authoritative
+模式实现；模型/HTTP/Hook 测试与真实 Codex create → bind → complete → close → reopen
+链路通过。生产 `9876` 尚未切换，完整 Terminal Supervisor 重建矩阵仍未完成，因此 P1
+不能标记为整体完成。
+
 ### P2：按责任抽取热点
 
 后端优先抽取：

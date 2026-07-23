@@ -2775,18 +2775,26 @@
     f.src=url;
   }
   function addPendingTerm(sid){
-    const stack=getTermModal().querySelector('.termstack');let f=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
+    const modal=getTermModal(),stack=modal.querySelector('.termstack');let f=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
     if(f)return f;
-    f=document.createElement('iframe');f.className='termframe';f.dataset.sid=sid;f.dataset.pending='1';stack.appendChild(f);return f;
+    f=document.createElement('iframe');f.className='termframe';f.dataset.sid=sid;f.dataset.pending='1';
+    // A late restore may append an older card after the user has already
+    // selected a newer one. New frames must inherit visibility from the
+    // authoritative active sid at creation time; waiting for another
+    // setActiveTerm call leaves the late iframe stacked above the active xterm.
+    if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
+    stack.appendChild(f);return f;
   }
   function addTerm(sid,url,reused){
-    const stack=getTermModal().querySelector('.termstack');
+    const modal=getTermModal(),stack=modal.querySelector('.termstack');
     // 幂等:同一个 sid 已有 iframe 就不再追加。多路径并发开同一终端(openTerminal 在 await 前查
     // 守卫、addTerm 在 await 后追加,期间 preWarmTerminals 也在恢复同组)会绕过各自的守卫 → 追加出
     // 第二个 iframe → setActiveTerm 两个都 display:block → 并排「分屏」。这里兜底。
     const old=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
     if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);return old;}
-    const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid;stack.appendChild(f);bindTermFrame(f,url,reused);
+    const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid;
+    if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
+    stack.appendChild(f);bindTermFrame(f,url,reused);
     _termsSave();
     return f;
   }
@@ -3791,11 +3799,20 @@
       const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent(),prompt:opts.prompt||''})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){
+        // Claude pre-mints a durable session id, while `token` is only the
+        // launch-attempt correlation key. The terminal registry and
+        // authoritative workbench are already keyed by that sid when this
+        // response arrives. Activating the token here split the UI in two:
+        // WORKBENCH/server selected the new sid, but termModal + keyboard focus
+        // remained on the previously visible iframe, so the first prompt was
+        // sent to the old card. Codex has no pre-minted sid and correctly keeps
+        // using its token until SessionStart rekeys it.
+        const route=j.sid||j.token;
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
-        WORKBENCH.dispatch({type:'TAB_OPEN',sid:j.token,activate:current});persistTermIntent('open',j.token);if(!current&&active)persistTermIntent('activate',active);
+        WORKBENCH.dispatch({type:'TAB_OPEN',sid:route,activate:current});persistTermIntent('open',route);if(!current&&active)persistTermIntent('activate',active);
         if(!current){loadData();return;}
-        if(await presentWorkbench(j.token,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'})){loadData();return;}
-        m=getTermModal();_revealTerm(m);addTerm(j.token,j.url);if(current)setActiveTerm(j.token);else renderTermTabs(m.dataset.sid);loadData();return;
+        if(await presentWorkbench(route,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'})){loadData();return;}
+        m=getTermModal();_revealTerm(m);addTerm(route,j.url);if(current)setActiveTerm(route);else renderTermTabs(m.dataset.sid);loadData();return;
       }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }

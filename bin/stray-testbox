@@ -7,10 +7,10 @@
 # The code is MOUNTED (not copied): edit cockpit.html → just refresh; edit
 # serve.py → re-run this. Switching branches = point --code elsewhere.
 #
-#   stray-testbox                 # test the current worktree, seeded mock cards
+#   stray-testbox                 # real empty state at port 19876
 #   stray-testbox --code <path>   # test a specific worktree
-#   stray-testbox --port 9898     # use a different port (default 9899)
-#   stray-testbox --no-seed       # start with an empty cache (no mock cards)
+#   stray-testbox --port 19877    # use a different port (default 19876)
+#   stray-testbox --seed          # opt into the legacy visual fixture
 #   stray-testbox --rebuild       # force-rebuild the env image
 #   stray-testbox --stop          # stop & remove the test-box
 #
@@ -27,8 +27,8 @@ SELF_REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
 TESTBOX="$SELF_REPO/test/testbox"
 
 CODE=""
-PORT=9899
-SEED=1
+PORT=19876
+SEED=0
 REBUILD=0
 STOP=0
 NAME="stray-testbox"
@@ -106,7 +106,14 @@ CACHE="$(mktemp -d -t stray-testbox-cache)"
 if [ "$SEED" -eq 1 ]; then
   python3 "$TESTBOX/seed.py" "$CACHE" >/dev/null
 else
-  printf '{"lang":"zh-CN","version":1}' > "$CACHE/config.json"
+  # Keep all cards/history isolated, but mirror the host's selected Agent so a
+  # real test-box does not silently fall back to Claude when production uses
+  # Codex (especially when the organization disables Claude Code access).
+  HOST_CONFIG="$CODE/cache/config.json"
+  [ -f "$HOST_CONFIG" ] || HOST_CONFIG="$SELF_REPO/cache/config.json"
+  DEFAULT_AGENT="$(sed -n 's/.*"default_agent"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOST_CONFIG" 2>/dev/null | head -n 1)"
+  case "$DEFAULT_AGENT" in claude|codex) ;; *) DEFAULT_AGENT="claude" ;; esac
+  printf '{"lang":"zh-CN","version":1,"default_agent":"%s"}' "$DEFAULT_AGENT" > "$CACHE/config.json"
 fi
 
 # --- 5. proxy passthrough (so claude reaches the API through your VPN/proxy) --
@@ -121,17 +128,34 @@ fi
 # INTO the container below, so the host copies aren't needed after that.
 trap 'rm -f "$CREDS"; rm -rf "$CACHE"' EXIT
 
-# --- 6. run detached (only the code is bind-mounted) -------------------------
+# --- 6. create while stopped, then copy state/credentials --------------------
+# Starting first and copying cache second used to race serve.py's startup
+# importer and produced an intermittently empty/stuck board.
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" --network host \
+docker create --name "$NAME" --network host \
   "${PROXY_ARGS[@]}" \
   -e "STRAY_PORTS=$PORT" -e "STRAY_BIND=" \
+  -e "STRAY_CONTROL_PLANE_REQUIRED=1" \
+  -e "STRAY_CONTROL_PLANE_AUTHORITATIVE=1" \
+  -e "STRAY_CODEX_BYPASS_HOOK_TRUST=1" \
   -v "$CODE/bin:/app/bin:ro" \
   "$IMAGE" >/dev/null
 
-# --- 7. copy seed + credentials INTO the container (no host mounts to leak) ---
+# --- 7. copy state + credentials before first process starts ------------------
 docker cp "$CACHE/." "$NAME:/app/cache/" >/dev/null
-[ "$HAVE_CREDS" -eq 1 ] && docker cp "$CREDS" "$NAME:/root/.claude/.credentials.json" >/dev/null
+[ "$HAVE_CREDS" -eq 1 ] && docker cp "$CREDS" "$NAME:/home/stray/.claude/.credentials.json" >/dev/null
+# Claude's OAuth secret lives in the Keychain export above, but the native CLI
+# decides whether to enter first-run theme/login onboarding from ~/.claude.json.
+# Copy both halves of the local login state: credentials without this file still
+# leaves a fresh container blocked at "Choose the text style / Select login
+# method", so the ttyd holder exits before a card can accept its first prompt.
+if [ -f "$HOME/.claude.json" ]; then
+  docker cp "$HOME/.claude.json" "$NAME:/home/stray/.claude.json" >/dev/null
+fi
+if [ -f "$HOME/.codex/auth.json" ]; then
+  docker cp "$HOME/.codex/auth.json" "$NAME:/home/stray/.codex/auth.json" >/dev/null
+fi
+docker start "$NAME" >/dev/null
 
 # --- 8. wait for health, then report -----------------------------------------
 for _ in $(seq 1 20); do
@@ -143,8 +167,10 @@ echo "  ✅ test-box up:  http://localhost:$PORT"
 echo "  code under test: $CODE/bin  (mounted read-only)"
 echo "                   • edit cockpit.html → just refresh the page"
 echo "                   • edit serve.py     → re-run stray-testbox"
-[ "$SEED" -eq 1 ] && echo "  cache: seeded mock cards"
+[ "$SEED" -eq 1 ] && echo "  cache: legacy visual fixture" || echo "  cache: isolated real empty state"
 [ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credentials loaded (AI features work)" \
   || echo "  claude: no credentials (UI only)"
+[ -f "$HOME/.claude.json" ] && echo "          local onboarding/account state loaded"
+[ -f "$HOME/.codex/auth.json" ] && echo "  codex: credentials loaded"
 echo
 echo "  stop & clean up:  stray-testbox --stop"

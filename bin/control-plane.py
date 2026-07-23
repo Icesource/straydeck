@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Inspect and migrate Stray's DD-048 control plane.
+
+The command is deliberately offline-friendly and never mutates legacy JSON.
+It is useful both for a disposable Docker testbox and for diagnosing a real
+cache before the UI is switched to the new authority.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+from _control_plane import Store, import_legacy
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="control-plane.py")
+    parser.add_argument(
+        "--cache", default=os.environ.get("STRAY_CACHE_DIR") or "cache",
+        help="Stray cache directory (default: STRAY_CACHE_DIR or ./cache)",
+    )
+    parser.add_argument("--db", help="override control-plane.sqlite path")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("import", help="idempotently import legacy read-only state")
+    sub.add_parser("audit", help="check relational/runtime invariants")
+    sub.add_parser("snapshot", help="print table counts and workbench state")
+    sub.add_parser("cards", help="list the small card control projection")
+    state = sub.add_parser("state", help="inspect one card by card id, SID, or token")
+    state.add_argument("identity")
+    events = sub.add_parser("events", help="show recent card events")
+    events.add_argument("identity")
+    events.add_argument("--limit", type=int, default=20)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    cache = Path(args.cache).expanduser().resolve()
+    db = Path(args.db).expanduser().resolve() if args.db else cache / "control-plane.sqlite"
+    store = Store(db)
+    if args.command == "import":
+        value = import_legacy(cache, db)
+    elif args.command == "audit":
+        value = store.audit()
+    elif args.command == "snapshot":
+        value = store.snapshot()
+    elif args.command == "cards":
+        value = {"cards": store.cards(include_deleted=True), "workbench": store.workbench()}
+    else:
+        card_id = store.resolve_card_id(args.identity)
+        if not card_id:
+            print(json.dumps({"error": "card not found", "identity": args.identity}, ensure_ascii=False))
+            return 2
+        value = (store.public_state(card_id) if args.command == "state" else
+                 {"card_id": card_id, "events": store.events(card_id, limit=args.limit)})
+    print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
+    if args.command == "audit" and not value.get("ok"):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

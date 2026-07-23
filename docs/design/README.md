@@ -28,7 +28,7 @@ for when to write one.
 | [DD-016](DD-016-identity-model.md) | Stable initiative identity: session_id atom + persisted membership; AI as labeler | **Proposed — design-stage** (after DD-015 Stage 1) |
 | [DD-017](DD-017-cr-watcher.md) | CR/MR watcher: poll review state → tasks, auto-triage new comments to AI | **Proposed — idea-stage** (good first POC for DD-007) |
 | [DD-018](DD-018-session-interaction-model.md) | Session interaction: companion (observe/inject/jump) vs host (cockpit-native terminal) | **Accepted** (companion) · **Proposed** (host, long-term) |
-| [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **Proposed — isolated implementation only** |
+| [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **P1 implemented on isolated 19876 — production cutover pending acceptance** |
 | [DD-049](DD-049-card-resource-intelligence.md) | Card resource collection and asynchronous AI-friendly presentation | **Implemented — accepted on isolated port 19876** |
 | [DD-050](DD-050-technical-debt-convergence.md) | Technical-debt convergence and feature freeze | **Accepted — in progress** |
 

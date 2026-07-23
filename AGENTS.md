@@ -41,8 +41,9 @@ invariant and add or update the smallest test that proves it.
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
 - `dashboard.json` is a derived view, not the control plane.  DD-048's
-  `control-plane.sqlite` is the accepted migration target; migrate by shadow
-  read/write and invariant checks, not a flag-day rewrite.
+  `control-plane.sqlite` is the accepted migration target.  Its P1
+  implementation is authoritative only in the isolated `19876` testbox until
+  user acceptance; do not enable it on production `9876` by inference.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
 
@@ -123,6 +124,10 @@ invariant and add or update the smallest test that proves it.
   spend minutes extending an already-proven local fix into an unrelated
   credential, native-window or full-suite investigation without first handing
   back the confirmed result and naming the new boundary.
+- For DD-048 real lifecycle changes, run
+  `node test/testbox/control-plane-e2e.js` against the isolated testbox and use
+  its phase timings before guessing where startup is slow.
+
 ## Debt-freeze exit criteria
 
 Feature work resumes only when all are true:

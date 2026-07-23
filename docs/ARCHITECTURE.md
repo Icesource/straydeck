@@ -8,9 +8,9 @@ After reading this doc you should be able to:
 - Trace a real user action down to the code path
 - Know where to add a feature or fix a bug
 
-> Last refreshed for the 3-layer pipeline (P14/P15). Earlier
-> single-script orchestration (`refresh.sh` + `aggregate.py`) was
-> retired in `2ae5071`.
+> Last refreshed for the 3-layer content pipeline plus the isolated DD-048
+> runtime control plane. Earlier single-script orchestration
+> (`refresh.sh` + `aggregate.py`) was retired in `2ae5071`.
 
 ---
 
@@ -66,20 +66,30 @@ card-vanishing/renaming race bugs.
 
 | Concept | Physical form | Created by |
 |---|---|---|
-| **session** | One jsonl file = one Claude Code conversation | Claude Code (automatic) |
-| **initiative (card)** | Exactly one session = "one piece of work" (DD-033; id = `card::<sid>`) | mechanical assembly (Layer 2) |
+| **session** | One jsonl file = one Claude/Codex conversation segment | Agent (automatic) |
+| **initiative (card)** | Stable work container; may have an ordered Session chain (DD-048) | control plane for new cards; legacy assembly/importer for old cards |
 | **workspace** | One repo/dir = container of initiatives | mechanical (session cwd; a worktree folds into its main repo) |
 
-Example: 5 Claude Code sessions in `~/Code/hsf/ops-portal`, working on
+Example: 5 Agent sessions in `~/Code/hsf/ops-portal`, working on
 "ChangeFlow refactor" and "App doc iteration":
 
 - **workspace** `ops-portal`
   - **initiative** `ops-portal-changeflow-cleanup` (3 of 5 sessions)
   - **initiative** `ops-portal-app-doc-version-no` (2 of 5 sessions)
 
-An initiative can span multiple cwds (e.g. one feature touching
+An initiative can span multiple Session segments and cwds (e.g. one feature touching
 frontend + backend + skill files). AI picks the **most semantically
 fitting** cwd as primary; others go under `linked_cwds`.
+
+The content pipeline and runtime control plane have different ownership:
+
+- `cache/dashboard.json` is a rebuildable presentation/read model enriched by
+  extraction and AI summaries.
+- `cache/control-plane.sqlite` owns runtime identity and transitions for Card,
+  Launch Attempt, Session, Terminal, Attention and Workbench.
+- legacy JSON files are migration inputs or compatibility projections in the
+  isolated P1 implementation; they must not become competing writers.
+- production cutover is pending acceptance on the isolated `19876` testbox.
 
 ---
 
@@ -95,8 +105,10 @@ claude-stray/
 │   ├── uninstall.sh
 │   │
 │   ├── pipeline-run.sh           # 3-layer orchestrator (the "core")
-│   ├── refresh-bg.sh             # Non-blocking hook wrapper around pipeline-run.sh
-│   ├── live-hook.sh              # Alternative hook that pushes live telemetry
+│   ├── pipeline-trigger.sh       # Hook fan-in: durable markers + one pipeline owner
+│   ├── refresh-bg.sh             # Minimal lifecycle write + detached pipeline enqueue
+│   ├── live-hook.sh              # One-process prompt telemetry/context entry
+│   ├── _hook_runtime.py          # Shared Claude/Codex synchronous hook runtime
 │   ├── layer2-trigger.sh         # Coalesce wrapper for Layer 2 (mkdir lock + pending marker)
 │   │
 │   ├── extract.py                # Layer 0: jsonl → cache/sessions/<sid>.json (incremental)
@@ -104,6 +116,8 @@ claude-stray/
 │   ├── classify.py               # Layer 2: cache/summaries/*.md → cache/dashboard.json
 │   │
 │   ├── _created.py               # DD-030: card creation registry (fcntl-locked, atomic)
+│   ├── _control_plane.py         # DD-048: SQLite Card/Attempt/Session/Terminal/Workbench owner
+│   ├── control-plane.py          # DD-048 import/audit/snapshot diagnostic CLI
 │   ├── _merge.py                 # DD-031: sub-card merge orchestration (queue + landing plan)
 │   ├── _subcards.py              # DD-025: sub-card registration (spawn/list/close)
 │   ├── _worktree.py              # Worktree lifecycle helpers (create/clean up git worktrees)
@@ -131,10 +145,12 @@ claude-stray/
 │   └── (classify-cross-session.md removed by DD-033 — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
+├── test/testbox/                 # isolated real-Agent Docker acceptance on :19876
 │
 ├── cache/                        # Runtime state, gitignored
 │   ├── config.json               # {lang: zh-CN}
-│   ├── dashboard.json            # Main output
+│   ├── dashboard.json            # Derived presentation/read model
+│   ├── control-plane.sqlite      # DD-048 runtime authority (isolated P1)
 │   ├── dashboard.html            # Rendered artifact
 │   ├── mindmap-tree.html         # Rendered artifact (markmap)
 │   ├── sessions/                 # Layer 0 output: <sid>.json per session
@@ -176,7 +192,8 @@ graph TD
     mm --> prun["pipeline-run.sh<br/>(via --refresh)"]
 
     bg --> rec["record-location.py"]
-    bg --> prun
+    bg --> ptrig["pipeline-trigger.sh<br/>single owner + pending markers"]
+    ptrig --> prun
 
     prun --> ext["extract.py"]
     prun --> sum["summarize.py"]
@@ -210,6 +227,14 @@ Two most important paths:
 
 1. **Data collection**: `jsonl → extract.py → cache/sessions/`
 2. **Summarize + assembly**: `cache/sessions/ → summarize.py (AI) → cache/summaries/ → classify.py/_assemble.py (mechanical) → cache/dashboard.json`
+
+The latency-sensitive hook path is separate: Claude's `live-hook.sh` and
+Codex's `codex-hook.py` decode the payload once through `_hook_runtime.py`,
+persist live state, and derive sub-card/resource context in the same Python
+process. UserPromptSubmit never runs the content pipeline. SessionStart/Stop
+record location/live state synchronously, then enqueue detached pipeline work
+through `pipeline-trigger.sh`; bursts are drained sequentially rather than
+starting overlapping extractors.
 
 ---
 

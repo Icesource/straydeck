@@ -292,6 +292,8 @@ class CodexAgent(Agent):
         argv: list[str] = []
         if skip_perms:
             argv.append("--dangerously-bypass-approvals-and-sandbox")
+        if os.environ.get("STRAY_CODEX_BYPASS_HOOK_TRUST") == "1":
+            argv.append("--dangerously-bypass-hook-trust")
         argv += self.inject_identity_flags(identity)
         if prompt:
             argv.append(str(prompt))
@@ -301,6 +303,8 @@ class CodexAgent(Agent):
         argv: list[str] = []
         if skip_perms:
             argv.append("--dangerously-bypass-approvals-and-sandbox")
+        if os.environ.get("STRAY_CODEX_BYPASS_HOOK_TRUST") == "1":
+            argv.append("--dangerously-bypass-hook-trust")
         return argv + ["resume", str(sid)]
 
     def inject_identity_flags(self, identity: str | None) -> list[str]:
