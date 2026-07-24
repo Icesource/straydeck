@@ -50,9 +50,10 @@ invariant and add or update the smallest test that proves it.
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
 - `dashboard.json` is a derived view, not the control plane.  DD-048's
-  `control-plane.sqlite` is the accepted migration target.  Its P1
-  implementation is authoritative only in the isolated `19876` testbox until
-  user acceptance; do not enable it on production `9876` by inference.
+  `control-plane.sqlite` is the accepted runtime authority.  Production `9876`
+  was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
+  `cache/config.json` persists the authoritative/required decision while
+  environment variables remain the Docker/CI override.
 - User Card commands (park/unpark/archive/restore/delete) must commit
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before

@@ -77,9 +77,10 @@ Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `198
 恢复同一 Session 的真实测试；真实 Codex create/bind/complete/close/reopen、浏览器首句隔离和
 缺失 SessionStart 唯一恢复链路均通过。Card 挂起/归档/恢复与 Reader 已改为解析稳定 Card
 并提交 SQLite `work_state`，补充了无 dashboard transcript 的真实浏览器动作验收，避免
-“接口成功但 UI/主状态未变”和资源永久“正在整理”。生产 `9876` 尚未切换，旧源退役与用户验收仍未完成，
-因此 P1 不能标记为整体完成。真实 Claude E2E 因账号订阅不可用延后，adapter/Hook 契约继续
-作为默认门禁。
+“接口成功但 UI/主状态未变”和资源永久“正在整理”。生产已在 19876 用户验收后完成
+audited importer 与 authoritative cutover；旧源现为兼容投影/回滚输入。真实 Claude E2E
+因账号订阅不可用延后，adapter/Hook 契约继续作为默认门禁。旧 JSON writer 的最终退役仍
+属于 P1 收尾，因此本阶段尚未整体关闭。
 
 ### P2：按责任抽取热点
 

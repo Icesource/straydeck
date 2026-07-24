@@ -21,6 +21,24 @@ def _handler():
     return value
 
 
+def test_control_plane_cutover_flags_persist_in_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.delenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", raising=False)
+    monkeypatch.delenv("STRAY_CONTROL_PLANE_REQUIRED", raising=False)
+    (tmp_path / "config.json").write_text(json.dumps({
+        "control_plane_authoritative": True,
+        "control_plane_required": True,
+    }))
+
+    assert serve._control_authoritative() is True
+    assert serve._control_required() is True
+
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "0")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_REQUIRED", "false")
+    assert serve._control_authoritative() is False
+    assert serve._control_required() is False
+
+
 def test_open_and_close_are_card_first_and_close_preserves_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")

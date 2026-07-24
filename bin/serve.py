@@ -106,9 +106,26 @@ def _control_store():
     return _control_plane.Store(Path(CACHE_DIR) / "control-plane.sqlite")
 
 
+def _control_config_flag(env_name: str, config_name: str) -> bool:
+    """Resolve a control-plane cutover flag with an explicit env override.
+
+    Docker and CI keep using environment variables. A real installation needs
+    an accepted cutover to survive an ordinary ``stray serve`` or reboot, so
+    production can persist the same decision in ``cache/config.json``.
+    """
+    raw = os.environ.get(env_name)
+    if raw is not None:
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        config = json.loads((CACHE_DIR / "config.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return False
+    return bool(config.get(config_name))
+
+
 def _control_required() -> bool:
-    return os.environ.get("STRAY_CONTROL_PLANE_REQUIRED", "").strip().lower() in (
-        "1", "true", "yes", "on",
+    return _control_config_flag(
+        "STRAY_CONTROL_PLANE_REQUIRED", "control_plane_required",
     )
 
 
@@ -507,8 +524,8 @@ def _control_authoritative() -> bool:
     Legacy sid/token endpoints remain available, but become command adapters
     instead of a second workbench writer.
     """
-    return os.environ.get("STRAY_CONTROL_PLANE_AUTHORITATIVE", "").strip().lower() in (
-        "1", "true", "yes", "on",
+    return _control_config_flag(
+        "STRAY_CONTROL_PLANE_AUTHORITATIVE", "control_plane_authoritative",
     )
 
 

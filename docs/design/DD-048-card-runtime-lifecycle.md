@@ -1,7 +1,7 @@
 # DD-048: 卡片运行时状态模型、生命周期与用户流程
 
-**Status**: Accepted — P1 已在隔离 19876 实现，生产切换待验收
-**Date**: 2026-07-18（2026-07-24 更新隔离验收事实）
+**Status**: Accepted — P1 已通过隔离验收并切换生产 9876
+**Date**: 2026-07-18（2026-07-24 更新生产切换事实）
 **Supersedes**: DD-030 中 `pending::<token> → card::<sid>`、失败占位卡 TTL 自动消失和“按 sid 才能打开”语义
 **Completes**: DD-046（卡身份与 Session 解耦）、DD-047（工作面客户端状态内核）
 **Keeps**: DD-020 的注意力分带目标、DD-033 的机械装配、DD-045 的多 Agent 接口
@@ -600,9 +600,9 @@ GET /api/cards/<card_id>/diagnose
 
 迁移期间禁止对同一概念长期双写；每一阶段必须定义唯一 writer 和可回滚点。
 
-### 11.1 2026-07-24 隔离 P1 检查点
+### 11.1 2026-07-24 P1 验收与生产切换
 
-以下能力已经在 Docker `19876` 的 authoritative 模式实现，但尚未切换生产 `9876`：
+以下能力先在 Docker `19876` 的 authoritative 模式实现并验收，随后切换生产 `9876`：
 
 - `bin/_control_plane.py` 使用 Python 标准库 SQLite，启用 WAL、`busy_timeout`、事务和
   schema version，统一持久化 Card、Attempt、Session、Terminal、Attention、Workbench
@@ -649,9 +649,13 @@ control-plane-card-actions-e2e:
 control-plane audit 均无错误。耗时来自真实 Codex 启动/生成而非前端挂载，加载诊断必须继续
 按 owner 阶段展示，不能合并成一句“正在恢复”。
 
-生产切换仍需用户在 19876 验收。未验收前不得把 authoritative flag 打到 9876，也不得
-借本阶段重启生产桌面壳。真实 Claude E2E 因当前账号订阅/登录不可用而明确延后；Claude
-adapter、Hook、状态映射和启动 argv 契约仍属于默认门禁，恢复凭证后补跑同一真实矩阵。
+用户完成 19876 验收后，生产切换先完整备份 cache，再在副本预演 importer。正式导入得到
+125 张 Card、108 个 Session、14 个 LaunchAttempt 和 5 个工作面 tab，0 冲突且 audit
+通过；旧 JSON 原样保留作兼容投影与回滚输入。`cache/config.json` 持久化
+`control_plane_authoritative/control_plane_required`，普通 `stray serve` 重启不会退回
+shadow 模式，环境变量仍可为 Docker/CI 显式覆盖。真实 Claude E2E 因当前账号订阅/登录
+不可用而明确延后；Claude adapter、Hook、状态映射和启动 argv 契约仍属于默认门禁，恢复
+凭证后补跑同一真实矩阵。
 
 ---
 

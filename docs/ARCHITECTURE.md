@@ -88,8 +88,9 @@ The content pipeline and runtime control plane have different ownership:
 - `cache/control-plane.sqlite` owns runtime identity and transitions for Card,
   Launch Attempt, Session, Terminal, Attention and Workbench.
 - legacy JSON files are migration inputs or compatibility projections in the
-  isolated P1 implementation; they must not become competing writers.
-- production cutover is pending acceptance on the isolated `19876` testbox.
+  P1 implementation; they must not become competing writers.
+- production `9876` uses the authoritative control plane after isolated
+  `19876` acceptance and an audited, idempotent legacy import on 2026-07-24.
 
 ---
 
@@ -148,9 +149,9 @@ claude-stray/
 ├── test/testbox/                 # isolated real-Agent Docker acceptance on :19876
 │
 ├── cache/                        # Runtime state, gitignored
-│   ├── config.json               # {lang: zh-CN}
+│   ├── config.json               # language, agent and local cutover settings
 │   ├── dashboard.json            # Derived presentation/read model
-│   ├── control-plane.sqlite      # DD-048 runtime authority (isolated P1)
+│   ├── control-plane.sqlite      # DD-048 runtime authority
 │   ├── dashboard.html            # Rendered artifact
 │   ├── mindmap-tree.html         # Rendered artifact (markmap)
 │   ├── sessions/                 # Layer 0 output: <sid>.json per session
