@@ -376,6 +376,35 @@ test('a fresh Claude card routes its first prompt to the pre-minted sid, never t
   expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-claude');
 });
 
+test('captured Codex sid stays active when its token iframe is reconciled', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'old-card', url: 'about:blank#old' }],
+    tabState: { sids: ['old-card'], active: 'old-card' },
+    newSessionResponse: {
+      url: 'about:blank#fresh-token',
+      token: 'fresh-token',
+      agent: 'codex',
+    },
+  });
+  await page.evaluate(async () => {
+    await window.openTerminal(null, 'old-card');
+    await window.startNewSession('/tmp', { agent: 'codex', name: 'fresh' });
+    window.__SERVER_TERMS = [
+      { sid: 'old-card', url: 'about:blank#old' },
+      { sid: 'fresh-sid', url: 'about:blank#fresh-sid' },
+    ];
+    window.__TAB_STATE = {
+      sids: ['old-card', 'fresh-sid'],
+      active: 'fresh-sid',
+    };
+    await window.syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'fresh-sid');
+  await expect(page.locator('iframe[data-sid="fresh-sid"]')).not.toHaveClass(/off/);
+  await expect(page.locator('iframe[data-sid="old-card"]')).toHaveClass(/off/);
+  expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-sid');
+});
+
 test('native surface keeps the explicitly clicked card active over persisted active state', async ({ page }) => {
   await mount(page, {
     serverTerms: [

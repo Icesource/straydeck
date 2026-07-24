@@ -149,6 +149,25 @@ def test_not_started_flag_and_provisional_name():
     assert all(not c.get("_not_started") for w in mm2["workspaces"] for c in w["initiatives"])
 
 
+def test_unbound_interactive_control_card_is_not_started():
+    """Codex can be ready for input before it mints a SID/JSONL."""
+    doc = {
+        "new-abc": {
+            "sid": None, "card_id": "card::stable", "cwd": "/r/myrepo",
+            "created_at": 1, "agent": "codex",
+        },
+    }
+    mm = {"workspaces": []}
+    _created.merge_into_mindmap(
+        mm, doc, _now=2, started_sids=set(),
+        ready_for_input_ids={"card::stable"},
+    )
+    card = mm["workspaces"][0]["initiatives"][0]
+    assert card["id"] == "card::stable"
+    assert card["_not_started"] is True
+    assert "第一句" in card["progress"]
+
+
 def test_merge_honors_archive_so_no_ghost():
     """归档复活 bug:真卡被归档离开 dashboard 后,注册表条目曾重新叠加出一张
     幽灵「准备中」卡。归档的 sid 必须既不合并又标记 stale(调用方清源)。"""

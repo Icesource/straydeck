@@ -1,7 +1,7 @@
 # DD-048: 卡片运行时状态模型、生命周期与用户流程
 
 **Status**: Accepted — P1 已在隔离 19876 实现，生产切换待验收
-**Date**: 2026-07-18
+**Date**: 2026-07-18（2026-07-24 更新隔离验收事实）
 **Supersedes**: DD-030 中 `pending::<token> → card::<sid>`、失败占位卡 TTL 自动消失和“按 sid 才能打开”语义
 **Completes**: DD-046（卡身份与 Session 解耦）、DD-047（工作面客户端状态内核）
 **Keeps**: DD-020 的注意力分带目标、DD-033 的机械装配、DD-045 的多 Agent 接口
@@ -304,7 +304,7 @@ stateDiagram-v2
 | worktree | 10s | 显示阶段变慢，可展开日志 |
 | holder/ttyd spawn | 5s | 标记 failed，保留卡和诊断 |
 | terminal 首次连接 | 15s | 进入 disconnected，可重连 |
-| Agent SessionStart | 30s | 标记 waiting_session 超时，可重试/继续等待 |
+| Agent SessionStart | 30s | 显示 waiting_session 变慢；若空白 Codex TUI 已可交互，保持可输入且不判失败 |
 | Hook 后摘要 | 60s | 只显示“概述生成中”，不影响可用性 |
 
 晚到 sid 仍可绑定，但只有当前 generation/launch token 能把它设为 current。旧 attempt 的晚到
@@ -322,6 +322,17 @@ JSONL 和资源会分别指向不同 sid，表面表现为“新卡灰掉”“�
 轮询同步不得删除仍处于该交接窗口的 tab；UI 是否 connected 以 ttyd/xterm 首帧为准，不能以 iframe
 的 HTML `load` 事件代替。
 
+Codex 0.144.6 的空白 TUI 在用户发送第一句前不会创建 rollout，因此此时客观上没有 sid 可绑定。
+这不是启动失败：Card/Attempt/Terminal 已存在，`conversation_phase=binding`，而终端首帧可让
+`attention_phase=not_started`。第一句必须继续按唯一 launch token 路由到该 holder；rollout
+出现后，主路径仍由 `SessionStart` 绑定。若 Hook 丢失，后台只允许用
+`agent + 真实 cwd + launch 时间窗 + 未被占用 sid` 做唯一匹配；零个或多个候选都不得猜测。
+
+holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。特别是新卡第一句，发送 API
+必须确认 tmux pane 中存在正确 Agent 后代进程和真实 TUI prompt surface；否则返回可重试的
+`agent_starting`，由客户端有界重试。把第一句提前写进启动 shell 会得到 HTTP 200，却会静默丢失
+用户输入，这是创建链路的一级数据完整性故障。
+
 ---
 
 ## 6. 完整用户流程
@@ -332,9 +343,11 @@ JSONL 和资源会分别指向不同 sid，表面表现为“新卡灰掉”“�
 2. 一个事务创建 `Card + LaunchAttempt + TabOpened`，立即返回 `card_id/attempt_id`。
 3. 前端在 100ms 级先显示 tab 和卡片；中央区域显示逐阶段启动进度。
 4. Supervisor 建 holder、ttyd，再启动 Agent。
-5. SessionStart 携 `launch_token/card_id/attempt_id/generation` 绑定 sid。
-6. ttyd 首帧确认后 terminal=`interactive`。
-7. 没有首轮输入，因此卡显示“已就绪 · 等你开工”，光标可输入。
+5. ttyd 首帧和真实 Agent prompt 确认后 terminal=`interactive`，卡显示“已就绪 · 等你开工”。
+6. Claude 可以在首句前由 SessionStart 绑定 sid；空白 Codex 此时保持 token 路由和
+   conversation=`binding`，不是失败或闲置。
+7. 用户第一句只发给当前 card 的 holder。Codex 创建 rollout 后，SessionStart 携
+   `launch_token/card_id/attempt_id/generation` 绑定 sid；若 Hook 缺失则走唯一匹配降级。
 
 如果第 4–6 步失败，卡原地变为“启动失败”，显示失败阶段、耗时、简短错误、`重试`、`复制诊断`
 和 `删除卡片`。不变 id、不消失、不落闲置。
@@ -524,7 +537,7 @@ CardArchived / CardRestored / CardDeleted
 
 | 故障 | 不允许发生 | 正确降级 |
 |---|---|---|
-| SessionStart Hook 丢失 | 永久 pending/自动删卡 | attempt 保持 waiting_session；后台按启动前后 JSONL 差集 + agent/cwd/time 唯一匹配；歧义则人工关联 |
+| SessionStart Hook 丢失 | 永久 pending/自动删卡 | attempt 保持 waiting_session；第一句仍按 token 路由；rollout 出现后按 agent/真实 cwd/launch time/未占用 sid 唯一匹配，歧义则人工关联 |
 | ttyd 退出 | 卡打不开/Session 被杀 | holder 保持；重建 adapter |
 | holder 退出 | 灰屏无限转圈 | sid 已绑定则 resume；未绑定则 attempt failed |
 | 页面刷新/切卡 | 旧请求抢回 tab/MR | Workbench request token + card generation 双重校验 |
@@ -534,7 +547,8 @@ CardArchived / CardRestored / CardDeleted
 | 外部 CLI 同 cwd | 自动误绑现有卡 | 默认新卡；只有 launch token 或用户确认才能绑定 |
 | SQLite 暂时 busy | 丢事件 | 有界重试；Hook 失败事件写原子 inbox，Coordinator 后续消费 |
 
-后台 fallback 扫描不是第二套主流程，只在 Hook 未到时帮助定位候选；它不能无证据决定卡归属。
+后台 fallback 扫描不是第二套主流程，只在 Hook 未到时帮助定位候选；它不能无证据决定卡归属，
+也不能因为空白 Codex 尚未生成 rollout 就把一个已可交互的卡标成失败。
 
 ---
 
@@ -586,7 +600,7 @@ GET /api/cards/<card_id>/diagnose
 
 迁移期间禁止对同一概念长期双写；每一阶段必须定义唯一 writer 和可回滚点。
 
-### 11.1 2026-07-23 隔离 P1 检查点
+### 11.1 2026-07-24 隔离 P1 检查点
 
 以下能力已经在 Docker `19876` 的 authoritative 模式实现，但尚未切换生产 `9876`：
 
@@ -602,26 +616,34 @@ GET /api/cards/<card_id>/diagnose
   或重复事件；
 - `OpenCard/CloseTab` 使用 workbench revision；关闭只改视图，重开保持同一 Card、
   Session 和 Terminal；
-- 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端。
+- Terminal Supervisor 已把 holder 与 adapter 分开：ttyd 退出时重挂 adapter，不 resume
+  Agent；holder 退出时才 resume 同一 durable Session，并保持每张卡只有一个 driver；
+- 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端；
+- 缺失 SessionStart 时，Codex 第一条消息仍由 launch token 精确路由，随后用唯一 rollout
+  证据恢复 sid；新卡输入在真实 TUI prompt 出现前返回可重试 `agent_starting`，不再静默丢首句。
 
-隔离环境的真实 Codex 浏览器链路由
-`test/testbox/control-plane-e2e.js` 固化。2026-07-23 的一次实测为：
+隔离环境的真实 Codex 浏览器/进程链路由四个脚本固化。2026-07-24 当前实现的实测为：
 
 ```text
-创建持久卡壳           1.506s
-挂载真实 ttyd          0.126s
-绑定 Codex SessionStart 5.000s
-完成真实 Codex 首轮     2.622s
-关闭并重开 tab          0.040s
+control-plane-e2e:
+  创建 2.116s；挂载 ttyd 0.110s；SessionStart 绑定 4.668s；
+  首轮完成 2.839s；关闭/重开 0.021s
+control-plane-ui-e2e:
+  浏览器创建空卡 0.446s；提交首句 0.330s；只绑定并完成新卡 7.734s
+control-plane-recovery-e2e:
+  kill ttyd 后重挂 2.616s；kill holder 后 resume 同一 sid 2.473s
+control-plane-missing-hook-e2e:
+  token 路由首句 0.868s；唯一 rollout 恢复 sid 0.243s；
+  通过恢复 sid 继续输入 0.316s；真实回合完成 8.396s
 ```
 
-链路最终保持同一 `card_id`、sid 和 terminal，attention 为 `done_unread`，
-control-plane audit 无错误。这里的 5 秒来自 Codex 启动到 Hook 到达，不是 ttyd 或前端
-挂载；后续加载诊断应按这些阶段展示，不能再合并成一句“正在恢复”。
+四条链路最终均保持稳定 `card_id`，没有旧卡抢首句、重复 driver 或 stale tab；每次
+control-plane audit 均无错误。耗时来自真实 Codex 启动/生成而非前端挂载，加载诊断必须继续
+按 owner 阶段展示，不能合并成一句“正在恢复”。
 
 生产切换仍需用户在 19876 验收。未验收前不得把 authoritative flag 打到 9876，也不得
-借本阶段重启生产桌面壳。Terminal Supervisor 的 holder/adapter 完整拆分、心跳重建和
-其余验收矩阵仍属于后续 P1/P2。
+借本阶段重启生产桌面壳。真实 Claude E2E 因当前账号订阅/登录不可用而明确延后；Claude
+adapter、Hook、状态映射和启动 argv 契约仍属于默认门禁，恢复凭证后补跑同一真实矩阵。
 
 ---
 

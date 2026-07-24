@@ -30,33 +30,46 @@ class TestClassifyTerminals(unittest.TestCase):
         self.holder = lambda ent: bool(ent.get("holder_ok"))
 
     def test_keep_only_when_whole_chain_alive(self):
-        reg = {"s1": {"pid": 100, "holder_ok": True}}
+        reg = {"s1": {"pid": 100, "holder": "tmux", "holder_ok": True,
+                      "based": True}}
         keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
         self.assertIn("s1", keep)
         self.assertEqual(reap, {})
 
-    def test_dead_ttyd_is_reaped(self):
-        reg = {"s1": {"pid": 0, "holder_ok": True}}
+    def test_dead_ttyd_with_live_holder_is_retained_for_reattach(self):
+        reg = {"s1": {"pid": 0, "holder": "tmux", "holder_ok": True,
+                      "based": True}}
+        keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
+        self.assertIn("s1", keep)
+        self.assertEqual(reap, {})
+
+    def test_dead_ttyd_without_holder_is_reaped(self):
+        reg = {"s1": {"pid": 0, "holder": "tmux", "holder_ok": False,
+                      "based": True}}
         keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
         self.assertEqual(keep, {})
-        self.assertEqual(reap["s1"][0], "dead_ttyd")
+        self.assertEqual(reap["s1"][0], "dead_adapter")
 
     def test_live_ttyd_dead_holder_is_reaped_as_blank(self):
         # THE bug: ttyd alive but holder gone → blank terminal → '打不开'.
-        reg = {"s1": {"pid": 100, "holder_ok": False}}
+        reg = {"s1": {"pid": 100, "holder": "tmux", "holder_ok": False,
+                      "based": True}}
         keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
         self.assertEqual(keep, {})
         self.assertEqual(reap["s1"][0], "dead_holder")
 
     def test_mixed_registry_partitions_correctly(self):
         reg = {
-            "good": {"pid": 100, "holder_ok": True},
-            "deadttyd": {"pid": 0, "holder_ok": True},
-            "blank": {"pid": 100, "holder_ok": False},
+            "good": {"pid": 100, "holder": "tmux", "holder_ok": True,
+                     "based": True},
+            "deadttyd": {"pid": 0, "holder": "tmux", "holder_ok": True,
+                         "based": True},
+            "blank": {"pid": 100, "holder": "tmux", "holder_ok": False,
+                      "based": True},
         }
         keep, reap = serve._classify_terminals(reg, self.alive, self.holder)
-        self.assertEqual(set(keep), {"good"})
-        self.assertEqual(set(reap), {"deadttyd", "blank"})
+        self.assertEqual(set(keep), {"good", "deadttyd"})
+        self.assertEqual(set(reap), {"blank"})
 
 
 class TestHolderSessionAlive(unittest.TestCase):
@@ -69,6 +82,116 @@ class TestHolderSessionAlive(unittest.TestCase):
         # can't probe a nameless holder → treat as dead so we respawn, never
         # reuse a terminal we can't verify.
         self.assertFalse(serve._holder_session_alive({"holder": "tmux", "name": ""}))
+
+    def test_forced_probe_bypasses_short_tmux_cache(self):
+        with mock.patch.object(
+                serve, "_tmux_sessions", return_value=frozenset()) as sessions:
+            self.assertFalse(serve._holder_session_alive(
+                {"holder": "tmux", "name": "stray-card"}, force=True))
+        sessions.assert_called_once_with(force=True)
+
+
+class TestHolderAgentInputReady(unittest.TestCase):
+    def test_agent_process_shapes_cover_codex_claude_and_happy_adapters(self):
+        self.assertTrue(serve._argv_is_agent(("codex",), "codex"))
+        self.assertTrue(serve._argv_is_agent(
+            ("node", "/opt/@openai/codex/bin/codex"), "codex"))
+        self.assertTrue(serve._argv_is_agent(("claude",), "claude"))
+        self.assertTrue(serve._argv_is_agent(("happy", "claude"), "claude"))
+        self.assertTrue(serve._argv_is_agent(
+            ("node", "/opt/@anthropic-ai/claude-code/cli.js"), "claude"))
+        self.assertFalse(serve._argv_is_agent(("codex",), "claude"))
+        self.assertFalse(serve._argv_is_agent(("claude",), "codex"))
+
+    def test_process_snapshot_keeps_later_rows_after_malformed_command(self):
+        result = mock.Mock(
+            stdout='101 1 broken "quote\n102 1 claude --resume sid\n')
+        with mock.patch.object(serve.Path, "is_dir", return_value=False), \
+             mock.patch.object(serve.subprocess, "run", return_value=result):
+            rows = serve._process_rows()
+        self.assertEqual(rows[101], (1, ("broken", '"quote')))
+        self.assertEqual(rows[102], (1, ("claude", "--resume", "sid")))
+
+    def test_codex_descendant_after_startup_grace_is_ready(self):
+        rows = {
+            100: (1, ("bash", "-lc", "codex")),
+            101: (100, ("node", "/usr/local/bin/codex")),
+            102: (101, ("/opt/@openai/codex/bin/codex",)),
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"):
+            self.assertTrue(serve._holder_agent_input_ready(
+                {
+                    "holder": "tmux", "name": "stray-new",
+                    "agent": "codex", "spawned_at": 10, "new_card": True,
+                },
+                now=12, rows=rows, pane_pid=100,
+                captured_pane="  › Find and fix a bug\n",
+            ))
+
+    def test_launch_shell_or_too_young_agent_rejects_input(self):
+        shell_only = {100: (1, ("bash", "-lc", "codex"))}
+        codex = {
+            **shell_only,
+            101: (100, ("node", "/usr/local/bin/codex")),
+        }
+        ent = {
+            "holder": "tmux", "name": "stray-new",
+            "agent": "codex", "spawned_at": 10,
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"):
+            self.assertFalse(serve._holder_agent_input_ready(
+                ent, now=12, rows=shell_only, pane_pid=100))
+            self.assertFalse(serve._holder_agent_input_ready(
+                ent, now=10.5, rows=codex, pane_pid=100))
+
+    def test_unrelated_agent_process_is_not_a_holder_descendant(self):
+        rows = {
+            100: (1, ("bash",)),
+            200: (1, ("node", "/usr/local/bin/codex")),
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"):
+            self.assertFalse(serve._holder_agent_input_ready(
+                {
+                    "holder": "tmux", "name": "stray-new",
+                    "agent": "codex", "spawned_at": 10,
+                },
+                now=12, rows=rows, pane_pid=100,
+            ))
+
+    def test_new_card_waits_for_real_tui_prompt_not_only_process(self):
+        rows = {
+            100: (1, ("bash",)),
+            101: (100, ("node", "/usr/local/bin/codex")),
+        }
+        ent = {
+            "holder": "tmux", "name": "stray-new", "new_card": True,
+            "agent": "codex", "spawned_at": 10,
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"):
+            self.assertFalse(serve._holder_agent_input_ready(
+                ent, now=12, rows=rows, pane_pid=100,
+                captured_pane="OpenAI Codex is starting\n"))
+            self.assertTrue(serve._holder_agent_input_ready(
+                ent, now=12, rows=rows, pane_pid=100,
+                captured_pane="  › Implement {feature}\n"))
+            self.assertTrue(serve._holder_agent_input_ready(
+                {**ent, "input_started": True},
+                now=12, rows=rows, pane_pid=100, captured_pane=""))
+
+
+class TestPidAlive(unittest.TestCase):
+    def test_reaped_child_is_not_alive_even_while_pid_was_addressable(self):
+        with mock.patch.object(serve.os, "waitpid", return_value=(42, 0)), \
+             mock.patch.object(serve.os, "kill") as kill:
+            self.assertFalse(serve._pid_alive(42))
+        kill.assert_not_called()
+
+    def test_live_child_falls_through_to_kernel_probe(self):
+        with mock.patch.object(serve.os, "waitpid", return_value=(0, 0)), \
+             mock.patch.object(serve.os, "kill") as kill, \
+             mock.patch.object(serve.Path, "read_text", side_effect=OSError):
+            self.assertTrue(serve._pid_alive(42))
+        kill.assert_called_once_with(42, 0)
 
 
 class TestTerminalRepaint(unittest.TestCase):
@@ -119,6 +242,86 @@ class TestTerminalVisible(unittest.TestCase):
                  "spawned_at": 99, "holder_ok": False}
         self.assertFalse(self.visible(fresh))
         self.assertFalse(self.visible({**fresh, "holder": "tmux", "based": False}))
+
+
+class TestTerminalRecovery(unittest.TestCase):
+    def test_dead_adapter_with_live_holder_is_reattached_without_resume(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        entry = {
+            "pid": 0, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+        }
+        recovered = {**entry, "pid": 99, "port": 789, "reattached": True}
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.object(serve, "_pid_alive", return_value=False), \
+                 mock.patch.object(serve, "_holder_session_alive", return_value=True), \
+                 mock.patch.object(serve, "_terminal_holder", return_value="tmux"), \
+                 mock.patch.object(serve, "_spawn_holder_adapter",
+                                   return_value=recovered) as spawn, \
+                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_control_terminal_observed"):
+                status, payload = handler._open_terminal(
+                    "sid", {"sid": "sid"}, "/opt/ttyd",
+                )
+        finally:
+            serve._TERMINALS = old
+        assert status == 200
+        assert payload["reattached"] is True
+        spawn.assert_called_once_with("/opt/ttyd", "sid", entry)
+
+    def test_reaper_retains_holder_identity_when_only_ttyd_dies(self):
+        old = serve._TERMINALS
+        entry = {
+            "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+        }
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.object(serve, "_pid_alive", return_value=False), \
+                 mock.patch.object(serve, "_holder_session_alive", return_value=True), \
+                 mock.patch.object(serve, "_terminal_holder", return_value="tmux"), \
+                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_control_terminal_observed") as observed:
+                assert serve._reap_dead_terminals() == 0
+                retained = serve._TERMINALS["sid"]
+        finally:
+            serve._TERMINALS = old
+        assert retained["name"] == "stray-token"
+        assert retained["pid"] is None
+        assert retained["port"] is None
+        assert retained["adapter_status"] == "disconnected"
+        observed.assert_called_once()
+
+
+class TestTerminalSend(unittest.TestCase):
+    def test_starting_agent_returns_retryable_conflict_without_sending_keys(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        serve._TERMINALS = {
+            "new-card": {
+                "holder": "tmux", "name": "stray-new", "agent": "codex",
+            },
+        }
+        has_session = mock.Mock(returncode=0)
+        try:
+            with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
+                 mock.patch.object(serve.subprocess, "run",
+                                   return_value=has_session) as run, \
+                 mock.patch.object(serve, "_holder_agent_input_ready",
+                                   return_value=False):
+                status, payload = handler._handle_send({
+                    "sid": "new-card", "text": "first prompt",
+                })
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "agent_starting")
+        self.assertTrue(payload["retryable"])
+        self.assertEqual(run.call_count, 1)
 
 
 class TestTerminalTabIntent(unittest.TestCase):

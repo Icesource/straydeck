@@ -37,6 +37,15 @@ invariant and add or update the smallest test that proves it.
   kill an agent or erase its session.  A terminal is disposable and rebuildable.
 - A session has at most one live driver.  Resume only a dead session; inject or
   focus an existing live one.
+- Codex does not create a rollout/sid for a blank TUI before its first prompt.
+  A blank interactive Codex card may therefore be terminal-ready while its
+  conversation is still binding. Route its first prompt by the unique launch
+  token, then bind the sid from SessionStart or a unique cwd/time/unclaimed
+  rollout fallback; never fail or guess from cwd alone.
+- A tmux holder, ttyd pid, WebSocket or iframe load is not proof that an Agent
+  can receive input. New-card sends must wait for the real Agent descendant and
+  TUI prompt surface; otherwise return a retryable starting state. An HTTP 200
+  that writes the first prompt into a launch shell is silent data loss.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
@@ -125,8 +134,14 @@ invariant and add or update the smallest test that proves it.
   credential, native-window or full-suite investigation without first handing
   back the confirmed result and naming the new boundary.
 - For DD-048 real lifecycle changes, run
-  `node test/testbox/control-plane-e2e.js` against the isolated testbox and use
-  its phase timings before guessing where startup is slow.
+  `control-plane-e2e.js`, `control-plane-ui-e2e.js`,
+  `control-plane-recovery-e2e.js` and
+  `control-plane-missing-hook-e2e.js` against the isolated testbox and use their
+  phase timings before guessing where startup is slow.
+- Real Agent login is an environment capability. An unavailable Claude account
+  may defer only Claude's real launch matrix; it must not block Codex E2E, and
+  it never permits skipping Claude adapter, hook, status, transcript or process
+  contract tests.
 
 ## Debt-freeze exit criteria
 

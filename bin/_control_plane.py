@@ -581,7 +581,12 @@ class Store:
                                         "transport": transport_phase, "pid": pid, "port": port},
                                event_id=event_id)
 
-    def reconcile_runtime(self, live_route_keys: set[str]) -> dict[str, int]:
+    def reconcile_runtime(
+        self,
+        live_route_keys: set[str],
+        *,
+        live_holder_route_keys: set[str] | None = None,
+    ) -> dict[str, int]:
         """Reconcile durable observed state with adapters recovered at startup.
 
         Process registries are crash-prone observations, never desired state.
@@ -592,6 +597,11 @@ class Store:
         """
         self.initialize()
         live = {str(value) for value in live_route_keys if value}
+        live_holders = {
+            str(value) for value in (
+                live if live_holder_route_keys is None else live_holder_route_keys
+            ) if value
+        }
         changed_terminals = 0
         failed_attempts = 0
         with self.transaction() as con:
@@ -603,9 +613,10 @@ class Store:
                     continue
                 now = _now()
                 con.execute(
-                    "UPDATE terminal_instances SET holder_phase='exited',"
+                    "UPDATE terminal_instances SET holder_phase=?,"
                     "transport_phase='disconnected',heartbeat_at=?,updated_at=? WHERE id=?",
-                    (now, now, terminal["id"]),
+                    ("alive" if route in live_holders else "exited",
+                     now, now, terminal["id"]),
                 )
                 self._event(
                     con, "TerminalDisconnected", card_id=terminal["card_id"],
@@ -643,7 +654,7 @@ class Store:
                         (attempt["card_id"], attempt["generation"]),
                     )
                 }
-                if routes & live:
+                if routes & live_holders:
                     continue
                 now = _now()
                 con.execute(

@@ -39,6 +39,10 @@ except Exception:
 def command(value):
     return {'type': 'command', 'command': value, 'timeout': 5}
 
+# This image is itself the disposable security boundary.  Real Claude launches
+# intentionally use bypass mode so acceptance must be seeded before the first
+# holder starts; an interactive disclaimer would consume the card's prompt.
+doc['skipDangerousModePermissionPrompt'] = True
 doc['hooks'] = {
     'Stop': [{'hooks': [command('bash /app/bin/refresh-bg.sh')]}],
     'SessionStart': [{'hooks': [command('bash /app/bin/refresh-bg.sh')]}],

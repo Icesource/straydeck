@@ -423,7 +423,7 @@ def placeholder_id(token, ent):
 
 
 def merge_into_mindmap(mindmap, doc, _now=None, tombstoned_ids=None, archived_sids=None,
-                       started_sids=None):
+                       started_sids=None, ready_for_input_ids=None):
     """Append a 准备中 placeholder for each registry entry not yet backed by a real
     card. Returns (added, stale_tokens). DURABLE: an entry is stale ONLY if it's a
     failed launch (no sid past TTL) OR the user tombstoned its placeholder; a
@@ -440,6 +440,7 @@ def merge_into_mindmap(mindmap, doc, _now=None, tombstoned_ids=None, archived_si
     now = _now if _now is not None else time.time()
     tomb = tombstoned_ids or set()
     arch = archived_sids or set()
+    ready = {str(value) for value in (ready_for_input_ids or set()) if value}
     real_sids, real_wts = _real_sids_wts(mindmap)
     workspaces = mindmap.setdefault("workspaces", [])
     added, stale = 0, []
@@ -461,8 +462,12 @@ def merge_into_mindmap(mindmap, doc, _now=None, tombstoned_ids=None, archived_si
             continue
         if _has_real_card(ent, real_sids, real_wts):
             continue                     # real card exists → don't show placeholder (but KEEP entry)
-        started = (started_sids is None) or (not ent.get("sid")) \
-            or (ent["sid"] in started_sids)
+        ready_for_first_prompt = any(str(value) in ready for value in (
+            token, ent.get("card_id"), ent.get("sid"),
+        ) if value)
+        started = (False if ready_for_first_prompt else
+                   (started_sids is None) or (not ent.get("sid"))
+                   or (ent["sid"] in started_sids))
         _place(workspaces, _placeholder_card(token, ent, now, started=started), ent)
         added += 1
     return added, stale

@@ -92,6 +92,7 @@ fi
 
 # --- 3. export OAuth credentials (macOS Keychain) to a temp file -------------
 CREDS="$(mktemp -t stray-testbox-creds)"
+CLAUDE_STATE=""
 HAVE_CREDS=0
 if [ "$(uname)" = "Darwin" ] && command -v security >/dev/null; then
   if security find-generic-password -s "Claude Code-credentials" -w > "$CREDS" 2>/dev/null \
@@ -110,30 +111,38 @@ else
   # real test-box does not silently fall back to Claude when production uses
   # Codex (especially when the organization disables Claude Code access).
   HOST_CONFIG="$CODE/cache/config.json"
-  [ -f "$HOST_CONFIG" ] || HOST_CONFIG="$SELF_REPO/cache/config.json"
-  DEFAULT_AGENT="$(sed -n 's/.*"default_agent"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOST_CONFIG" 2>/dev/null | head -n 1)"
+  if [ ! -f "$HOST_CONFIG" ]; then
+    HOST_CONFIG="$SELF_REPO/cache/config.json"
+  fi
+  if [ ! -f "$HOST_CONFIG" ]; then
+    # Linked development worktrees normally have no runtime cache. Resolve the
+    # main checkout through the shared .git directory and mirror production's
+    # selected Agent instead of silently changing the test to Claude.
+    GIT_COMMON="$(git -C "$CODE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    [ -n "$GIT_COMMON" ] && HOST_CONFIG="$(dirname "$GIT_COMMON")/cache/config.json"
+  fi
+  DEFAULT_AGENT=""
+  if [ -f "$HOST_CONFIG" ]; then
+    DEFAULT_AGENT="$(sed -n 's/.*"default_agent"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOST_CONFIG" 2>/dev/null | head -n 1 || true)"
+  fi
   case "$DEFAULT_AGENT" in claude|codex) ;; *) DEFAULT_AGENT="claude" ;; esac
   printf '{"lang":"zh-CN","version":1,"default_agent":"%s"}' "$DEFAULT_AGENT" > "$CACHE/config.json"
 fi
 
 # --- 5. proxy passthrough (so claude reaches the API through your VPN/proxy) --
 PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
-PROXY_ARGS=()
-if [ -n "$PROXY" ]; then
-  PROXY_ARGS=(-e "HTTPS_PROXY=$PROXY" -e "HTTP_PROXY=$PROXY"
-              -e "NO_PROXY=localhost,127.0.0.1,::1,downloads.claude.ai")
-fi
 
 # Clean up the host-side temp files (creds + seed) on exit — they get copied
 # INTO the container below, so the host copies aren't needed after that.
-trap 'rm -f "$CREDS"; rm -rf "$CACHE"' EXIT
+trap 'rm -f "$CREDS" "${CLAUDE_STATE:-}"; rm -rf "$CACHE"' EXIT
 
 # --- 6. create while stopped, then copy state/credentials --------------------
 # Starting first and copying cache second used to race serve.py's startup
 # importer and produced an intermittently empty/stuck board.
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker create --name "$NAME" --network host \
-  "${PROXY_ARGS[@]}" \
+  -e "HTTPS_PROXY=$PROXY" -e "HTTP_PROXY=$PROXY" \
+  -e "NO_PROXY=localhost,127.0.0.1,::1,downloads.claude.ai" \
   -e "STRAY_PORTS=$PORT" -e "STRAY_BIND=" \
   -e "STRAY_CONTROL_PLANE_REQUIRED=1" \
   -e "STRAY_CONTROL_PLANE_AUTHORITATIVE=1" \
@@ -150,7 +159,23 @@ docker cp "$CACHE/." "$NAME:/app/cache/" >/dev/null
 # leaves a fresh container blocked at "Choose the text style / Select login
 # method", so the ttyd holder exits before a card can accept its first prompt.
 if [ -f "$HOME/.claude.json" ]; then
-  docker cp "$HOME/.claude.json" "$NAME:/home/stray/.claude.json" >/dev/null
+  CLAUDE_STATE="$(mktemp -t stray-testbox-claude-state)"
+  python3 - "$HOME/.claude.json" "$CLAUDE_STATE" <<'PY'
+import json
+import sys
+
+source, target = sys.argv[1:3]
+with open(source, encoding="utf-8") as handle:
+    state = json.load(handle)
+project = state.setdefault("projects", {}).setdefault("/workspace/sandbox", {})
+project["hasTrustDialogAccepted"] = True
+project["hasCompletedProjectOnboarding"] = True
+state["bypassPermissionsModeAccepted"] = True
+with open(target, "w", encoding="utf-8") as handle:
+    json.dump(state, handle, ensure_ascii=False)
+PY
+  chmod 600 "$CLAUDE_STATE"
+  docker cp "$CLAUDE_STATE" "$NAME:/home/stray/.claude.json" >/dev/null
 fi
 if [ -f "$HOME/.codex/auth.json" ]; then
   docker cp "$HOME/.codex/auth.json" "$NAME:/home/stray/.codex/auth.json" >/dev/null
@@ -168,9 +193,9 @@ echo "  code under test: $CODE/bin  (mounted read-only)"
 echo "                   • edit cockpit.html → just refresh the page"
 echo "                   • edit serve.py     → re-run stray-testbox"
 [ "$SEED" -eq 1 ] && echo "  cache: legacy visual fixture" || echo "  cache: isolated real empty state"
-[ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credentials loaded (AI features work)" \
-  || echo "  claude: no credentials (UI only)"
+[ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credential files copied (runtime login/subscription not implied)" \
+  || echo "  claude: no credentials (adapter/UI tests only)"
 [ -f "$HOME/.claude.json" ] && echo "          local onboarding/account state loaded"
-[ -f "$HOME/.codex/auth.json" ] && echo "  codex: credentials loaded"
+[ -f "$HOME/.codex/auth.json" ] && echo "  codex: credential file copied (verified only by a real E2E)"
 echo
 echo "  stop & clean up:  stray-testbox --stop"

@@ -132,21 +132,44 @@ real Agents.  Lifecycle changes additionally run in the disposable testbox:
 ```bash
 ./bin/stray-testbox --code "$PWD"
 node test/testbox/control-plane-e2e.js
+node test/testbox/control-plane-ui-e2e.js
+node test/testbox/control-plane-recovery-e2e.js
+node test/testbox/control-plane-missing-hook-e2e.js
 ```
 
 The testbox uses its own cache, home and `/workspace/sandbox`, serves on
 `127.0.0.1:19876`, and leaves production `9876` untouched.  The E2E asserts:
 
 1. the Card/Attempt/tab transaction exists before a Session;
-2. a real ttyd mounts;
+2. a real ttyd mounts and first input waits for the real Agent prompt surface;
 3. a real Codex `SessionStart` binds the launch token to the same card;
-4. a real turn reaches `done_unread`;
-5. close/reopen changes only Workbench state and preserves Card, Session and
+4. the browser sends a new blank card's first prompt only to that card;
+5. killed ttyd reattaches to the live holder, while a killed holder resumes the
+   same durable Session with one driver;
+6. a missing SessionStart keeps first-input token routing, then binds only a
+   unique rollout candidate;
+7. close/reopen changes only Workbench state and preserves Card, Session and
    Terminal identity;
-6. the final SQLite audit is clean.
+8. every scenario ends with a clean SQLite audit.
 
 It prints phase timings so a slow run identifies the owner boundary.  Set
 `STRAY_TESTBOX_URL` for another isolated address and
 `STRAY_E2E_SCREENSHOT=/tmp/stray-e2e.png` only when a screenshot is useful.
 This is a manual real-process gate, not a substitute for `bin/check`, and must
 not be pointed at production.
+
+Real-Agent credentials are environment capabilities, not product assertions.
+Run every available Agent's real matrix, but do not make an unavailable account
+block another Agent:
+
+- Codex credentials available: all four real scenarios above are mandatory.
+- Claude credentials/subscription unavailable: defer only Claude's real launch
+  matrix. Claude adapter argv, hook mapping, status mapping, transcript and
+  process-shape contracts in the normal Python gate remain mandatory.
+- Login expired, quota and subscription failures must fail fast as environment
+  failures; they must never be reported as a lifecycle pass or retried for
+  minutes.
+
+The single-driver invariant is per card/Session. A testbox may legitimately
+contain several live tmux holders belonging to different cards; global process
+count is not the invariant.

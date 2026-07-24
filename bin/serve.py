@@ -90,6 +90,9 @@ except Exception as _control_plane_import_error:
     print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
     _control_plane = None
 
+import _terminal_supervisor
+import _session_recovery
+
 
 def _control_store():
     """Return a path-current Store without touching disk at module import.
@@ -741,7 +744,30 @@ def _sanitize_provisional_terminal_tabs() -> dict:
 
 def _pid_alive(pid) -> bool:
     try:
-        os.kill(int(pid), 0)
+        pid = int(pid)
+    except Exception:
+        return False
+    # ttyd is normally our child.  A terminated child remains addressable by
+    # kill(pid, 0) while it is a zombie, so reap it before asking the kernel
+    # whether the numeric pid exists.  Treating zombies as live made OpenCard
+    # reuse a dead adapter until Python happened to collect its Popen object.
+    try:
+        waited, _status = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            return False
+    except (ChildProcessError, OSError):
+        pass
+    # Testbox/Linux can identify a zombie even when the process is not our
+    # child.  This is a cheap file read and avoids forking `ps` on every poll.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        tail = stat[stat.rfind(")") + 2:].split()
+        if tail and tail[0] == "Z":
+            return False
+    except Exception:
+        pass
+    try:
+        os.kill(pid, 0)
         return True
     except Exception:
         return False
@@ -853,7 +879,7 @@ def _control_terminal_observed(identity: str, ent: dict, *,
             observed_holder = current_terminal.get("holder_phase") or "unknown"
         else:
             observed_holder = holder_phase
-        return store.upsert_terminal(
+        changed = store.upsert_terminal(
             terminal_id=terminal_id, card_id=card_id,
             attempt_id=ent.get("attempt_id") or card.get("current_attempt_id"),
             session_id=card.get("current_session_id"), generation=generation,
@@ -862,22 +888,92 @@ def _control_terminal_observed(identity: str, ent: dict, *,
             pid=ent.get("pid"), port=ent.get("port"),
             heartbeat_at=_control_plane._now(), event_id=event_id,
         )
+        # A newborn terminal's first real upstream WebSocket frame is the
+        # earliest trustworthy "the user can type now" boundary. Codex does
+        # not mint its SID until the first prompt, so conversation_phase may
+        # correctly remain `binding` here; attention is nevertheless
+        # `not_started`, not an indefinite generic startup state.
+        if (transport_phase == "interactive" and ent.get("new_card")
+                and state.get("attention_phase") == "unknown"):
+            store.record_attention(
+                card_id=card_id, sid=card.get("current_session_id"),
+                phase="not_started", generation=generation,
+                event_id=("terminal-ready-for-input::" + terminal_id
+                          + "::" + str(generation)),
+            )
+        return changed
 
     _control_best_effort(observe, context="terminal lifecycle observation")
 
 
+def _control_fail_unbound_attempt(identity: str, ent: dict, *, reason: str) -> None:
+    """Make a lost pre-SessionStart launch explicit instead of spinning forever."""
+    store = _control_store()
+    if store is None:
+        return
+
+    def fail():
+        card_id = (ent.get("card_id") or store.resolve_card_id(identity)
+                   or store.resolve_card_id(ent.get("route_key") or ""))
+        state = store.public_state(card_id) if card_id else None
+        if not state or state["card"].get("current_session_id"):
+            return None
+        attempt = state.get("attempt") or {}
+        if attempt.get("phase") in ("ready", "failed", "cancelled") or not attempt.get("id"):
+            return None
+        return store.advance_attempt(
+            attempt["id"], int(attempt["generation"]), "failed",
+            error_code="terminal_holder_exited",
+            error_detail=reason,
+            event_id="terminal-holder-exited::" + attempt["id"],
+        )
+
+    _control_best_effort(fail, context="terminal launch failure")
+
+
+def _observe_terminal_chain(
+        ent: dict, *, now: float | None = None, force_holder_probe: bool = False):
+    observed_at = time.time() if now is None else now
+    process_alive = _pid_alive((ent or {}).get("pid"))
+    fresh = process_alive and (
+        observed_at - float((ent or {}).get("spawned_at") or 0)
+    ) < _TERM_FRESH_SEC
+    return _terminal_supervisor.observe(
+        ent,
+        pid_alive=lambda _pid: process_alive and (
+            fresh or _port_listening((ent or {}).get("port"))
+        ),
+        holder_alive=lambda value: _holder_session_alive(
+            value, force=force_holder_probe),
+        expected_holder=_terminal_holder(),
+        now=observed_at,
+        fresh_sec=_TERM_FRESH_SEC,
+    )
+
+
 def _load_terminals() -> None:
-    """On startup, recover ttyds that survived a previous serve (their pid is
-    still alive); drop the dead ones."""
+    """Recover surviving adapters and holder-only chains after a server restart."""
     global _TERMINALS
     try:
         d = json.loads(TERMINALS_JSON.read_text())
-        _TERMINALS = {sid: e for sid, e in d.items()
-                      if isinstance(e, dict) and _pid_alive(e.get("pid"))}
-        # Persist the filtered observation before DD-048 imports it.  Reading
-        # the stale file after filtering memory made dead ttyds look alive in
-        # SQLite and left launches in waiting_session forever.
-        if len(_TERMINALS) != len(d):
+        recovered = {}
+        for sid, raw in d.items():
+            if not isinstance(raw, dict):
+                continue
+            ent = dict(raw)
+            observation = _observe_terminal_chain(ent)
+            if not observation.retains_registry:
+                continue
+            if observation.status == _terminal_supervisor.HOLDER_ONLY:
+                ent["last_adapter_pid"] = ent.get("pid")
+                ent["pid"] = None
+                ent["port"] = None
+                ent["interactive"] = False
+                ent["adapter_status"] = "disconnected"
+            recovered[sid] = ent
+        _TERMINALS = recovered
+        # Persist truthful observations before the DD-048 legacy importer.
+        if _TERMINALS != d:
             _save_terminals()
     except Exception:
         _TERMINALS = {}
@@ -887,8 +983,20 @@ def _control_reconcile_startup() -> dict:
     store = _control_store()
     if store is None:
         return {"disconnected_terminals": 0, "failed_attempts": 0}
+    def routes(predicate):
+        values = set()
+        for route, ent in _TERMINALS.items():
+            if not predicate(ent or {}):
+                continue
+            values.add(str(route))
+            if (ent or {}).get("route_key"):
+                values.add(str(ent["route_key"]))
+        return values
+
+    adapters = routes(lambda ent: _pid_alive(ent.get("pid")))
+    holders = routes(_holder_session_alive)
     return _control_best_effort(
-        lambda: store.reconcile_runtime(set(_TERMINALS)),
+        lambda: store.reconcile_runtime(adapters, live_holder_route_keys=holders),
         context="startup runtime reconciliation",
     ) or {"disconnected_terminals": 0, "failed_attempts": 0}
 
@@ -897,13 +1005,13 @@ _TMUX_SESS_CACHE = [0.0, frozenset()]   # (ts, names)
 _TMUX_SESS_TTL = 2.0
 
 
-def _tmux_sessions() -> frozenset:
+def _tmux_sessions(*, force: bool = False) -> frozenset:
     """All live tmux session names, in ONE `list-sessions` (memoized ~2s).
     Was one `has-session` fork PER registry entry — /api/terminals is called by
     every view on every poll, so 8 entries meant 8 forks each time (~0.5s).
     (用户 2026-07-09:页面/终端被拖死。)"""
     now = time.time()
-    if now - _TMUX_SESS_CACHE[0] < _TMUX_SESS_TTL:
+    if not force and now - _TMUX_SESS_CACHE[0] < _TMUX_SESS_TTL:
         return _TMUX_SESS_CACHE[1]
     names: frozenset = frozenset()
     tmux = shutil.which("tmux")
@@ -920,7 +1028,7 @@ def _tmux_sessions() -> frozenset:
     return names
 
 
-def _holder_session_alive(ent: dict) -> bool:
+def _holder_session_alive(ent: dict, *, force: bool = False) -> bool:
     """Is the tmux/screen holder session INSIDE a ttyd still present? A ttyd whose
     holder died (claude exited / the whole tmux server crashed / OOM) keeps
     running but its `tmux attach` target is gone, so it serves a BLANK terminal —
@@ -932,7 +1040,7 @@ def _holder_session_alive(ent: dict) -> bool:
     if h == "tmux":
         if not name:
             return False
-        return name in _tmux_sessions()
+        return name in _tmux_sessions(force=force)
     if h == "screen":
         try:
             return subprocess.run(["screen", "-S", name, "-X", "select", "."],
@@ -940,6 +1048,154 @@ def _holder_session_alive(ent: dict) -> bool:
         except Exception:
             return False
     return True   # no holder → ttyd-alive is the best signal we have
+
+
+def _process_rows() -> dict[int, tuple[int, tuple[str, ...]]]:
+    """Small cross-platform process snapshot for one-shot input readiness.
+
+    Linux testboxes do not necessarily ship ``ps``; macOS has no procfs. Keep
+    both readers here so `/api/send` can reject input while the tmux holder
+    still contains only its launch shell.
+    """
+    rows: dict[int, tuple[int, tuple[str, ...]]] = {}
+    proc = Path("/proc")
+    if proc.is_dir():
+        for item in proc.iterdir():
+            if not item.name.isdigit():
+                continue
+            try:
+                raw = (item / "cmdline").read_bytes().split(b"\0")
+                argv = tuple(
+                    value.decode(errors="replace") for value in raw if value
+                )
+                tail = (item / "stat").read_text().split(") ", 1)[1].split()
+                rows[int(item.name)] = (int(tail[1]), argv)
+            except (OSError, ValueError, IndexError):
+                continue
+        return rows
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,command="],
+            capture_output=True, text=True, timeout=3,
+        )
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(None, 2)
+            if len(parts) != 3:
+                continue
+            try:
+                argv = tuple(shlex.split(parts[2]))
+            except ValueError:
+                # One malformed/unmatched command line must not discard the
+                # rest of the process snapshot. The fallback still preserves
+                # argv[0], which is sufficient for native Agent launchers.
+                argv = tuple(parts[2].split())
+            try:
+                rows[int(parts[0])] = (int(parts[1]), argv)
+            except ValueError:
+                continue
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return rows
+
+
+def _argv_is_agent(argv: tuple[str, ...], expected: str = "") -> bool:
+    if not argv:
+        return False
+    executable = os.path.basename(argv[0]).lower()
+    values = tuple(str(value).lower() for value in argv)
+    codex = (
+        executable == "codex"
+        or (
+            executable in ("node", "node.exe")
+            and any(
+                os.path.basename(value) in ("codex", "codex.exe")
+                or "/@openai/codex/" in value
+                for value in values[1:]
+            )
+        )
+    )
+    claude = (
+        executable in ("claude", "claude.exe", "happy", "happy.exe")
+        or (
+            executable in ("node", "node.exe")
+            and any(
+                os.path.basename(value) in ("claude", "claude.exe", "happy", "happy.exe")
+                or "/@anthropic-ai/claude-code/" in value
+                for value in values[1:]
+            )
+        )
+    )
+    if expected == "codex":
+        return codex
+    if expected == "claude":
+        return claude
+    return codex or claude
+
+
+def _holder_agent_input_ready(ent: dict, *, now: float | None = None,
+                              rows: dict | None = None,
+                              pane_pid: int | None = None,
+                              captured_pane: str | None = None) -> bool:
+    """The holder exists only after tmux starts; that is earlier than the TUI.
+
+    Sending keys during this gap returns success but feeds the launch shell or
+    splash screen, silently losing a new card's first prompt. Require a real
+    Agent descendant and a short bounded startup age before accepting input.
+    """
+    if (ent or {}).get("holder") != "tmux":
+        return False
+    name = str((ent or {}).get("name") or "")
+    tmux = shutil.which("tmux")
+    if not name or not tmux:
+        return False
+    if pane_pid is None:
+        try:
+            result = subprocess.run(
+                [tmux, "-L", _TMUX_SOCKET, "display-message", "-p", "-t", name,
+                 "#{pane_pid}"],
+                capture_output=True, text=True, timeout=3,
+            )
+            if result.returncode != 0:
+                return False
+            pane_pid = int(result.stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+    process_rows = _process_rows() if rows is None else rows
+    descendants = {int(pane_pid)}
+    changed = True
+    while changed:
+        changed = False
+        for pid, (parent, _argv) in process_rows.items():
+            if parent in descendants and pid not in descendants:
+                descendants.add(pid)
+                changed = True
+    expected = str((ent or {}).get("agent") or "")
+    agent_found = any(
+        _argv_is_agent(process_rows[pid][1], expected)
+        for pid in descendants if pid in process_rows
+    )
+    age = (time.time() if now is None else now) - float(
+        (ent or {}).get("spawned_at") or 0
+    )
+    if not agent_found or age < 1.0:
+        return False
+    if not (ent or {}).get("new_card") or (ent or {}).get("input_started"):
+        return True
+    # A process can exist while the full-screen TUI is still painting its
+    # splash. For the first input on a new card, require the actual prompt
+    # glyph. Both supported adapters expose one of these markers.
+    if captured_pane is None:
+        try:
+            capture = subprocess.run(
+                [tmux, "-L", _TMUX_SOCKET, "capture-pane", "-p", "-t", name],
+                capture_output=True, text=True, timeout=3,
+            )
+            if capture.returncode != 0:
+                return False
+            captured_pane = capture.stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return bool(re.search(r"(?m)^[ \t]*[›❯][ \t]+", captured_pane or ""))
 
 
 def _refresh_tmux_terminal(ent: dict) -> int:
@@ -1004,7 +1260,7 @@ def _schedule_terminal_repaint(ent: dict) -> None:
 
 
 def _classify_terminals(terminals: dict, pid_alive, holder_alive,
-                       now=None, fresh_sec: float = None):
+                       now=None, fresh_sec: float = None, expected_holder=None):
     """Pure split of the terminal registry into (keep, reap). An entry is reaped
     when its ttyd is dead OR its ttyd is alive but the holder session is gone (a
     blank terminal that only leaks a port).
@@ -1023,14 +1279,15 @@ def _classify_terminals(terminals: dict, pid_alive, holder_alive,
         fresh_sec = _TERM_FRESH_SEC
     keep, reap = {}, {}
     for sid, ent in terminals.items():
-        if not pid_alive(ent.get("pid")):
-            reap[sid] = ("dead_ttyd", ent)
-            continue
-        fresh = (now - float(ent.get("spawned_at") or 0)) < fresh_sec
-        if not holder_alive(ent) and not fresh:
-            reap[sid] = ("dead_holder", ent)
-        else:
+        observation = _terminal_supervisor.observe(
+            ent, pid_alive=pid_alive, holder_alive=holder_alive,
+            expected_holder=expected_holder if expected_holder is not None else ent.get("holder"),
+            now=now, fresh_sec=fresh_sec,
+        )
+        if observation.retains_registry:
             keep[sid] = ent
+        else:
+            reap[sid] = (observation.status, ent)
     return keep, reap
 
 
@@ -1061,18 +1318,53 @@ def _reap_dead_terminals() -> int:
     open respawn a clean terminal. Returns how many were reaped. Cheap + safe to
     call periodically. (用户 2026-06-18: serve 没事但 tmux/webterminal 挂了。)"""
     global _TERMINALS
-    keep, reap = _classify_terminals(_TERMINALS, _pid_alive, _holder_session_alive)
-    if not reap:
+    keep, reap = {}, {}
+    changed = False
+    for sid, raw in list(_TERMINALS.items()):
+        ent = dict(raw)
+        observation = _observe_terminal_chain(ent)
+        if observation.holder_alive and not ent.get("holder_observed_alive"):
+            ent["holder_observed_alive"] = True
+            changed = True
+        if observation.status in (
+                _terminal_supervisor.HEALTHY, _terminal_supervisor.NEWBORN):
+            keep[sid] = ent
+            continue
+        if observation.status == _terminal_supervisor.HOLDER_ONLY:
+            if ent.get("adapter_status") != "disconnected":
+                last_pid = ent.get("pid")
+                if observation.needs_adapter_stop:
+                    try:
+                        _kill_pid_verified(last_pid)
+                    except Exception:
+                        pass
+                ent["last_adapter_pid"] = last_pid
+                ent["pid"] = None
+                ent["port"] = None
+                ent["interactive"] = False
+                ent["adapter_status"] = "disconnected"
+                _control_terminal_observed(
+                    sid, ent, transport_phase="disconnected", holder_phase="alive",
+                    event_id="terminal-adapter-lost::"
+                    + str(ent.get("terminal_id") or sid) + "::" + str(last_pid or ""),
+                )
+                changed = True
+            keep[sid] = ent
+            continue
+        reap[sid] = (observation.status, ent)
+
+    if not reap and not changed:
         return 0
     for sid, (reason, ent) in reap.items():
         _control_terminal_observed(
             sid, ent,
-            transport_phase="failed" if reason == "dead_holder" else "disconnected",
-            holder_phase="exited" if reason == "dead_holder" else "unknown",
+            transport_phase="failed",
+            holder_phase="exited",
             event_id="terminal-reaped::" + str(ent.get("terminal_id") or sid)
             + "::" + reason + "::" + str(ent.get("pid") or ""),
         )
-        if reason == "dead_holder":          # ttyd still up → kill it so it respawns clean
+        _control_fail_unbound_attempt(sid, ent, reason=reason)
+        if _pid_alive(ent.get("pid")):
             try:
                 _kill_pid_verified(ent["pid"])
             except Exception:
@@ -1080,7 +1372,6 @@ def _reap_dead_terminals() -> int:
     _TERMINALS = keep
     _save_terminals()
     return len(reap)
-    _save_terminals()
 
 
 _JSONL_PATH_CACHE: dict = {}
@@ -1583,6 +1874,7 @@ def _background_worker():
 
 def _rekey_captured_terminals() -> None:
     """Move token-keyed Codex card/chat terminals to captured real sids."""
+    _recover_unbound_codex_sessions()
     changed = False
     rekeyed_tabs = []
     if _created is not None:
@@ -1607,6 +1899,71 @@ def _rekey_captured_terminals() -> None:
         _save_terminals()
         for token, sid in rekeyed_tabs:
             _replace_terminal_tab_identity(token, sid)
+
+
+def _recover_unbound_codex_sessions() -> list[tuple[str, str]]:
+    """Fallback-bind a uniquely matching Codex rollout when SessionStart is lost.
+
+    The live token-owned holder is mandatory evidence.  Matching is further
+    restricted by cwd and the attempt's launch window; multiple candidates are
+    deliberately left unbound for manual diagnosis instead of guessing.
+    """
+    store = _control_store()
+    if store is None:
+        return []
+    try:
+        pending = [
+            card for card in store.cards()
+            if card.get("agent") == "codex"
+            and not card.get("current_session_id")
+            and card.get("attempt_phase") == "waiting_session"
+        ]
+        if not pending:
+            return []
+        paths = _agent.agent_for("codex").transcript.iter_sessions()
+        claimed = {
+            str(card.get("current_session_id"))
+            for card in store.cards()
+            if card.get("current_session_id")
+        }
+    except Exception:
+        return []
+    recovered = []
+    for card in pending:
+        state = store.public_state(card["id"])
+        attempt = (state or {}).get("attempt") or {}
+        token = str(attempt.get("token") or "")
+        ent = _TERMINALS.get(token)
+        if (not token or not ent or not ent.get("new_card")
+                or not _holder_session_alive(ent)):
+            continue
+        match = _session_recovery.unique_codex_candidate(
+            paths,
+            cwd=card.get("cwd") or "",
+            launch_started_at=attempt.get("created_at") or "",
+            claimed_sids=claimed,
+            now_epoch=time.time(),
+        )
+        if match.status != "unique" or match.candidate is None:
+            continue
+        candidate = match.candidate
+        try:
+            store.bind_session(
+                sid=candidate.sid, agent="codex", source="startup",
+                launch_token=token,
+                expected_generation=int(attempt["generation"]),
+                transcript_path=candidate.transcript_path,
+                started_at=candidate.started_at,
+                event_id=("fallback-session::" + str(attempt["id"])
+                          + "::" + candidate.sid),
+            )
+            if _created is not None:
+                _created.capture_sid(str(CREATED_JSON), token, candidate.sid)
+            claimed.add(candidate.sid)
+            recovered.append((token, candidate.sid))
+        except Exception:
+            continue
+    return recovered
 
 
 def _happy_state() -> dict:
@@ -2100,6 +2457,64 @@ def _ttyd_patched_index():
         if proc is not None:
             try: proc.terminate()
             except Exception: pass
+
+
+def _holder_attach_command(ent: dict) -> str | None:
+    """Build an attach-only command; never starts a second Agent driver."""
+    holder = (ent or {}).get("holder")
+    name = str((ent or {}).get("name") or "")
+    if not name:
+        return None
+    if holder == "tmux":
+        _ensure_tmux_conf()
+        return (
+            "tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
+            + " new-session -A -s " + shlex.quote(name)
+        )
+    if holder == "screen":
+        return "screen -e ^Tt -d -R -S " + shlex.quote(name)
+    return None
+
+
+def _spawn_holder_adapter(ttyd: str, identity: str, ent: dict) -> dict:
+    """Replace only ttyd while preserving the existing live holder/Agent."""
+    attach = _holder_attach_command(ent)
+    if not attach:
+        raise RuntimeError("live terminal holder cannot be reattached")
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    args = [
+        *_ttyd_server_args(ttyd, port),
+        "-b", f"/term/{identity}",
+        "-t", "titleFixed=" + identity[:8],
+        "-t", "rendererType=dom",
+        "-t", "rightClickSelectsWord=true",
+        *_ttyd_look(),
+    ]
+    idx = _ttyd_patched_index()
+    if idx:
+        args += ["-I", idx]
+    args += ["bash", "-lc", attach]
+    proc = subprocess.Popen(
+        args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")},
+        start_new_session=True,
+    )
+    return {
+        **ent,
+        "port": port,
+        "pid": proc.pid,
+        "spawned_at": time.time(),
+        "based": True,
+        "reattached": True,
+        "interactive": False,
+        "adapter_status": "connecting",
+        "route_key": identity,
+    }
 
 
 def _agent_for_sid(sid: str) -> "object":
@@ -2823,9 +3238,31 @@ def _merge_pending_cards(mindmap: dict) -> int:
         s = ent.get("sid") if isinstance(ent, dict) else None
         if s and _session_jsonl_exists(s):
             started.add(s)
+    # DD-048 separates identity binding from user readiness. In particular a
+    # blank Codex terminal can be interactive before it has a SID/JSONL. Let
+    # the compatibility card projection consume the durable attention fact so
+    # it says "等你开工" instead of spinning in "准备中".
+    ready_for_input = set()
+    store = _control_store()
+    if store is not None:
+        try:
+            for card in store.cards():
+                if card.get("attention_phase") == "not_started":
+                    ready_for_input.add(str(card["id"]))
+        except Exception:
+            pass
+    for token, ent in doc.items():
+        if not isinstance(ent, dict):
+            continue
+        if str(ent.get("card_id") or "") in ready_for_input:
+            ready_for_input.update(
+                value for value in (str(token), str(ent.get("sid") or ""))
+                if value
+            )
     added, stale = _created.merge_into_mindmap(mindmap, doc, tombstoned_ids=tomb,
                                                archived_sids=_archived_sids(),
-                                               started_sids=started)
+                                               started_sids=started,
+                                               ready_for_input_ids=ready_for_input)
     if stale:
         try:
             for k in stale:
@@ -4608,12 +5045,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                           capture_output=True, timeout=5).returncode != 0:
             return self._reply(409, {"error": "terminal_gone",
                 "hint": "原终端已结束。用卡片上的『终端』resume 这个会话,而不是注入。"})
+        if not _holder_agent_input_ready(ent):
+            return self._reply(409, {
+                "error": "agent_starting",
+                "hint": "Agent 仍在启动，终端尚不能安全接收输入，请稍后重试。",
+                "retryable": True,
+            })
         try:
             subprocess.run([tmux, "-L", _TMUX_SOCKET, "send-keys", "-t", holder,
                             "-l", text], capture_output=True, timeout=5, check=True)
             time.sleep(0.3)   # let the TUI ingest the paste before submitting
             subprocess.run([tmux, "-L", _TMUX_SOCKET, "send-keys", "-t", holder,
                             "Enter"], capture_output=True, timeout=5, check=True)
+            ent["input_started"] = True
+            _save_terminals()
         except Exception as e:
             return self._reply(500, {"error": "send-keys failed: " + str(e)})
         return self._reply(200, {"ok": True})
@@ -4843,74 +5288,54 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     def _open_terminal(self, sid: str, body: dict, ttyd: str):
         """真正的开终端,已在 _term_lock(sid) 保护下:复用 → probe → 拆陈旧 → spawn。"""
         ex = _TERMINALS.get(sid)
-        # Reuse a live ttyd (survives serve restart) — but ONLY if its holder
-        # type still matches what we'd spawn now AND the holder session INSIDE it
-        # is still alive. A stale terminal from an older holder (abduco era → black
-        # TUIs) is dropped; so is a ttyd whose tmux holder died (claude exited /
-        # tmux server crashed) — reusing that returns a URL to a BLANK terminal,
-        # the '终端打不开' bug. Both → fall through and respawn a clean one.
-        # 新生宽限期(用户 2026-07-09):刚 spawn 的终端,tmux holder 要几百毫秒才起来。
-        # 若此时后到的请求(预热 vs 你的点击)拿 _holder_session_alive 去判,会误判"陈旧"→
-        # 把刚起的那个拆掉重开 —— 表面上还是一个 ttyd,实则一杀一建,白等且抖动。
-        # 故:spawn 后 _TERM_FRESH_SEC 内,只要 ttyd 进程还活着就直接复用,不查 holder。
-        fresh = (time.time() - float(ex.get("spawned_at") or 0)) < _TERM_FRESH_SEC if ex else False
-        if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
-                and ex.get("based")           # DD-040: pre-proxy ttyd (no -b) → respawn
-                and (fresh or (_port_listening(ex.get("port")) and _holder_session_alive(ex)))):
-            _control_terminal_observed(
-                sid, ex, transport_phase="interactive" if ex.get("interactive") else "connecting",
-                holder_phase="alive" if _holder_session_alive(ex) else "starting")
+        # Compatibility recovery: older reapers dropped the ttyd entry even
+        # though the original token-named holder remained alive. Recover its
+        # name from the create registry before making any resume decision.
+        if ex is None and _created is not None and _terminal_holder() == "tmux":
+            sessions = _tmux_sessions()
+            for token, created in _created.load(str(CREATED_JSON)).items():
+                if (created or {}).get("sid") != sid:
+                    continue
+                candidates = ("stray-" + sid[:8], "stray-" + str(token)[:8])
+                holder_name = next((name for name in candidates if name in sessions), "")
+                if holder_name:
+                    ex = {
+                        "holder": "tmux", "name": holder_name, "based": True,
+                        "route_key": str(token), "pid": None, "port": None,
+                        "spawned_at": 0, "adapter_status": "disconnected",
+                    }
+                    _TERMINALS[sid] = ex
+                break
+
+        # A user open is a correctness boundary, not a dashboard poll.  Bypass
+        # the short tmux-session cache so a holder killed milliseconds ago is
+        # never mistaken for a reusable live Agent.
+        observation = _observe_terminal_chain(
+            ex or {}, force_holder_probe=True)
+        resumable = not sid.startswith("new-") and _session_jsonl_exists(sid)
+        action = _terminal_supervisor.open_action(
+            observation, probe=bool(body.get("probe")), resumable=resumable,
+        )
+        if action == _terminal_supervisor.REUSE:
+            # REUSE changes no lifecycle fact. Spawn and the first proxied
+            # WebSocket frame already persisted connecting/interactive; writing
+            # another observation here only creates duplicate timeline events.
             return self._reply(200, {"url": self._term_url(sid), "reused": True})
         # probe=true: pre-warm path (page-refresh reconnect) — ONLY reveal an
         # already-live terminal; never resume/spawn anything as a side effect.
-        if body.get("probe"):
+        if action == _terminal_supervisor.MISS:
             return self._reply(404, {"error": "no live terminal", "probe": "miss"})
-        if ex:  # stale/mismatched — tear it down before respawning
-            try:
-                _kill_pid_verified(ex["pid"])
-            except Exception:
-                pass
-            run_cmd(["pkill", "-f", "stray-" + sid[:8]])
-            _TERMINALS.pop(sid, None)
-            _save_terminals()
 
-        # A Stray-owned sub-card may still have its ORIGINAL Codex running in
-        # the token-named tmux holder even when its ttyd died or was reaped.
-        # Reattach that holder instead of `codex resume <sid>`: resuming would
-        # create a second driver for the same rollout and fork its history.
-        owned_token = None
-        if _created is not None:
-            for token, cent in _created.load(str(CREATED_JSON)).items():
-                if (cent or {}).get("sid") == sid and (cent or {}).get("worktree_path"):
-                    owned_token = token
-                    break
-        owned_holder = "stray-" + owned_token[:8] if owned_token else ""
-        if owned_holder and owned_holder in _tmux_sessions():
-            _ensure_tmux_conf()
-            attach = ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
-                      + " new-session -A -s " + shlex.quote(owned_holder))
-            import socket
-            s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-            args = [*_ttyd_server_args(ttyd, port),
-                    "-b", f"/term/{sid}", "-t", "titleFixed=" + sid[:8],
-                    "-t", "rendererType=dom", "-t", "rightClickSelectsWord=true",
-                    *_ttyd_look()]
-            idx = _ttyd_patched_index()
-            if idx:
-                args += ["-I", idx]
-            args += ["bash", "-lc", attach]
+        if action == _terminal_supervisor.REATTACH:
+            if observation.needs_adapter_stop:
+                try:
+                    _kill_pid_verified(ex.get("pid"))
+                except Exception:
+                    pass
             try:
-                proc = subprocess.Popen(
-                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env={k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")},
-                    start_new_session=True)
-            except Exception as e:
-                return self._reply(500, {"error": str(e)})
-            _TERMINALS[sid] = {
-                "port": port, "pid": proc.pid, "holder": "tmux",
-                "spawned_at": time.time(), "name": owned_holder,
-                "based": True, "reattached": True,
-            }
+                _TERMINALS[sid] = _spawn_holder_adapter(ttyd, sid, ex)
+            except Exception as error:
+                return self._reply(500, {"error": str(error), "recovery": "reattach"})
             _save_terminals()
             _control_terminal_observed(
                 sid, _TERMINALS[sid], transport_phase="connecting",
@@ -4918,6 +5343,23 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             time.sleep(0.4)
             return self._reply(200, {"url": self._term_url(sid),
                                      "reused": True, "reattached": True})
+
+        if ex:
+            if observation.needs_adapter_stop:
+                try:
+                    _kill_pid_verified(ex.get("pid"))
+                except Exception:
+                    pass
+            _TERMINALS.pop(sid, None)
+            _save_terminals()
+
+        if action == _terminal_supervisor.FAIL:
+            _control_fail_unbound_attempt(sid, ex or {}, reason=observation.status)
+            return self._reply(409, {
+                "error": "session not started",
+                "hint": "该会话还没有可恢复的对话，原卡已保留并显示启动失败",
+                "sid": sid,
+            })
         # Single-driver caveat (DD-018): resuming a session that's ALSO live in
         # another terminal forks its jsonl — the two copies diverge and can
         # conflict. We no longer gate every open on this: it fired on nearly
@@ -4933,7 +5375,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # 落盘,或 'new-…' 占位 token),resume 必然报 "No conversation found" 并立刻退出 → ttyd
         # 显示 [exited]。任何调用方(预热 / 前端自愈 / 工作面恢复)都可能撞上,故在此统一拦住:
         # 不 spawn 一个注定退出的终端,直接告诉调用方「这条会话还没开始」。
-        if sid.startswith("new-") or not _session_jsonl_exists(sid):
+        if not resumable:
             return self._reply(409, {"error": "session not started",
                                      "hint": "该会话还没有对话记录,无法 resume", "sid": sid})
         # DD-018: resume-only. This browser terminal is the SEED for the future
@@ -4994,11 +5436,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
                            "spawned_at": time.time(),
                            "name": "stray-" + sid[:8], "based": True,
-                           "happy": _ag.name == "claude" and _happy_enabled()}
-        _save_terminals()
+                           "happy": _ag.name == "claude" and _happy_enabled(),
+                           "agent": _ag.name}
         _control_terminal_observed(
             sid, _TERMINALS[sid], transport_phase="connecting",
             holder_phase="starting")
+        # The control-plane observation fills durable card/attempt/terminal
+        # identity back into the compatibility registry. Persist afterwards;
+        # saving first produced a process that worked until the next server
+        # restart, then reopened as an anonymous terminal.
+        _save_terminals()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "mode": mode})
 
@@ -5083,7 +5530,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _TERMINALS[term_key] = {"port": port, "pid": proc.pid, "holder": holder_name,
                                 "spawned_at": time.time(),
                                 "name": "stray-" + term_key[:8], "based": True,
-                                "happy": chat_agent.name == "claude" and _happy_enabled()}
+                                "happy": chat_agent.name == "claude" and _happy_enabled(),
+                                "agent": chat_agent.name}
         _save_terminals()
         time.sleep(0.4)
         return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
@@ -5243,6 +5691,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                              # name 按 term_key(与 holder 一致;有路径把 name 当 holder 读)
                              "name": "stray-" + term_key[:8], "based": True,
                              "happy": new_agent.name == "claude" and _happy_enabled(),
+                             "agent": new_agent.name,
+                             "new_card": True,
+                             "input_started": bool(prompt),
                              "terminal_id": "terminal::" + token,
                              **control_payload}
         _save_terminals()

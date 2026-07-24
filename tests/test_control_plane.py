@@ -281,6 +281,26 @@ def test_startup_reconciliation_fails_only_unbound_launches_without_runtime(stor
     assert bound_state["terminal"]["transport_phase"] == "disconnected"
 
 
+def test_startup_reconciliation_preserves_unbound_launch_with_live_holder(store):
+    created = store.create_card(idempotency_key="holder", launch_token="holder-route")
+    store.advance_attempt(created["attempt_id"], 1, "waiting_session")
+    store.upsert_terminal(
+        terminal_id="terminal::holder", card_id=created["card_id"], generation=1,
+        attempt_id=created["attempt_id"], route_key="holder-route",
+        holder_phase="alive", transport_phase="interactive",
+    )
+
+    result = store.reconcile_runtime(
+        set(), live_holder_route_keys={"holder-route"},
+    )
+
+    assert result == {"disconnected_terminals": 1, "failed_attempts": 0}
+    state = store.public_state(created["card_id"])
+    assert state["attempt"]["phase"] == "waiting_session"
+    assert state["terminal"]["holder_phase"] == "alive"
+    assert state["terminal"]["transport_phase"] == "disconnected"
+
+
 def test_workbench_revision_and_event_identity_prevent_tab_resurrection(store):
     a = store.create_card(idempotency_key="a", open_tab=False)
     b = store.create_card(idempotency_key="b", open_tab=False)

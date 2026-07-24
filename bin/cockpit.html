@@ -2857,19 +2857,27 @@
       if(_termHydrationQueue.size)_termHydrationTimer=setTimeout(run,180);};
     if(!_termHydrationTimer)_termHydrationTimer=setTimeout(run,180);
   }
-  function reconcileTermFrames(m,list){
+  function reconcileTermFrames(m,list,preferredActive){
     if(!m||!Array.isArray(list))return [];
     const live=new Set(list.map(t=>t&&t.sid).filter(s=>s&&!_closingTerms.has(s)));
+    // SessionStart rekeys a fresh Codex terminal from launch token -> SID.
+    // During that handoff the token iframe disappears while an older card's
+    // iframe may still exist. The server's terminal-tab state has already made
+    // the captured SID active; prefer it over the first surviving old frame or
+    // the workbench visibly jumps backwards and the next keystroke can hit the
+    // wrong card.
+    const preferred=preferredActive&&live.has(preferredActive)?preferredActive:'';
     // serve 是唯一真源。只加不减会让大看板与隐藏工作面永久保留不同旧快照。
     let changed=false;
     m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[];
-    for(const t of list){const sid=t&&t.sid;if(!sid||_closingTerms.has(sid)||!t.url)continue;const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(!f||f.dataset.pending){if(document.body.classList.contains('surface-mode')&&sid!==(_foregroundTerminalPending||m.dataset.sid)){queueBackgroundTerminal(m,t);continue;}addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
+    for(const t of list){const sid=t&&t.sid;if(!sid||_closingTerms.has(sid)||!t.url)continue;const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(!f||f.dataset.pending){if(document.body.classList.contains('surface-mode')&&sid!==(preferred||_foregroundTerminalPending||m.dataset.sid)){queueBackgroundTerminal(m,t);continue;}addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     if(!frames.length){const tabs=m.querySelector('.termtabs');if(tabs)tabs.innerHTML='';return opened;}
+    const hasPreferred=preferred&&frames.some(f=>f.dataset.sid===preferred);
     const hadActive=frames.some(f=>f.dataset.sid===m.dataset.sid);
-    const cur=hadActive?m.dataset.sid:frames[0].dataset.sid;
-    if(!hadActive)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
+    const cur=hasPreferred?preferred:(hadActive?m.dataset.sid:frames[0].dataset.sid);
+    if(m.dataset.sid!==cur)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
     return opened;
   }
   function releaseNativeBoardTerminals(){
@@ -2890,7 +2898,7 @@
     if(!WORKBENCH.isCurrent(token))return[];
     WORKBENCH.commit(token,{type:'TABS_REPLACE',sids:state.sids||[],active:state.active||WORKBENCH.tabs().active});
     const allowed=new Set(WORKBENCH.tabs().sids);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
-    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list));
+    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list),state.active||'');
     const requested=_surfaceRequestedSid;
     if(requested&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(requested)}"]`)){
       if(m.dataset.sid!==requested)setActiveTerm(requested);else renderTermTabs(requested);

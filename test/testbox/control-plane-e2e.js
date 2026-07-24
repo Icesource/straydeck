@@ -1,11 +1,53 @@
 #!/usr/bin/env node
 
 const { performance } = require('node:perf_hooks');
-const { chromium } = require('../../desktop/node_modules/playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+function loadPlaywright() {
+  const candidates = [
+    process.env.STRAY_PLAYWRIGHT_MODULE,
+    path.resolve(__dirname, '../../desktop/node_modules/playwright'),
+  ].filter(Boolean);
+
+  try {
+    const commonDir = execFileSync(
+      'git',
+      [
+        '-C',
+        __dirname,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    candidates.push(
+      path.join(path.dirname(commonDir), 'desktop/node_modules/playwright'),
+    );
+  } catch {
+    // A source archive has no shared worktree dependency directory.
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return require(candidate);
+  }
+  throw new Error(
+    'Playwright is unavailable. Run `npm install` in desktop/, or set ' +
+      'STRAY_PLAYWRIGHT_MODULE to an installed Playwright module.',
+  );
+}
+
+const { chromium } = loadPlaywright();
 
 const base = process.env.STRAY_TESTBOX_URL || 'http://127.0.0.1:19876';
+const agent = process.env.STRAY_E2E_AGENT || 'codex';
+if (!['claude', 'codex'].includes(agent)) {
+  throw new Error(`STRAY_E2E_AGENT must be claude or codex, got ${agent}`);
+}
 const screenshot = process.env.STRAY_E2E_SCREENSHOT;
-const marker = `STRAY_DD048_READY_${Date.now()}`;
+const marker = `STRAY_DD048_${agent.toUpperCase()}_READY_${Date.now()}`;
 const timings = [];
 
 const wait = milliseconds =>
@@ -46,6 +88,18 @@ async function json(response, label) {
   return response.json();
 }
 
+function assertAgentEnvironment(text) {
+  if (/login expired|not logged in|run \/login/i.test(text)) {
+    throw new Error(
+      `${agent} credentials in the testbox are expired; authenticate on the ` +
+      'host and recreate the testbox',
+    );
+  }
+  if (/usage limit|rate limit|quota exceeded/i.test(text)) {
+    throw new Error(`${agent} testbox account cannot run the acceptance turn`);
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
@@ -59,8 +113,8 @@ async function main() {
         await context.request.post(`${base}/api/new-session`, {
           data: {
             cwd: '/workspace/sandbox',
-            name: 'DD-048 真实生命周期 E2E',
-            agent: 'codex',
+            name: `DD-048 ${agent} 真实生命周期 E2E`,
+            agent,
             prompt: `Reply exactly ${marker} and do not modify files.`,
           },
         }),
@@ -74,10 +128,28 @@ async function main() {
       ),
       'read initial card state',
     );
-    if (
-      stateBefore.conversation_phase !== 'binding' ||
-      stateBefore.attempt.phase !== 'waiting_session'
-    ) {
+    const initialAttemptPhase = stateBefore.attempt?.phase;
+    const initialStateIsDurable =
+      stateBefore.card?.id === created.card_id &&
+      (
+        (
+          stateBefore.conversation_phase === 'binding' &&
+          [
+            'queued',
+            'provisioning_worktree',
+            'spawning_holder',
+            'spawning_terminal',
+            'starting_agent',
+            'waiting_session',
+          ].includes(initialAttemptPhase)
+        ) ||
+        (
+          stateBefore.conversation_phase === 'bound' &&
+          initialAttemptPhase === 'ready' &&
+          stateBefore.card.current_session_id
+        )
+      );
+    if (!initialStateIsDurable) {
       throw new Error(
         `card was not durable before runtime: ${JSON.stringify(stateBefore)}`,
       );
@@ -92,9 +164,10 @@ async function main() {
       await poll('xterm mount', async () => terminal.locator('.xterm').count());
     });
 
-    const bound = await timed('bind real Codex SessionStart', async () =>
+    const bound = await timed(`bind real ${agent} SessionStart`, async () =>
       poll('SessionStart bind', async () => {
         const text = await terminal.locator('body').innerText().catch(() => '');
+        assertAgentEnvironment(text);
         if (/do you trust|trust this (folder|directory|project)/i.test(text)) {
           throw new Error(
             'testbox Codex project is not trusted; rebuild the testbox image',
@@ -110,11 +183,12 @@ async function main() {
       }),
     );
 
-    const completed = await timed('complete real Codex turn', async () =>
+    const completed = await timed(`complete real ${agent} turn`, async () =>
       poll(
         'real prompt completion',
         async () => {
           const text = await terminal.locator('body').innerText().catch(() => '');
+          assertAgentEnvironment(text);
           const state = await json(
             await context.request.get(
               `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
@@ -195,6 +269,7 @@ async function main() {
         {
           ok: true,
           base,
+          agent,
           card_id: created.card_id,
           session_id: bound.card.current_session_id,
           terminal_id: completed.terminal.id,

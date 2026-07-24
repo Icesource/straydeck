@@ -36,7 +36,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
     assert store.card_for_sid("sid-hook") == created["card_id"]
-    assert store.public_state(created["card_id"])["attention_phase"] == "idle"
+    assert store.public_state(created["card_id"])["attention_phase"] == "not_started"
 
     payload["hook_event_name"] = "UserPromptSubmit"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)

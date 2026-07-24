@@ -71,11 +71,13 @@
 
 完成条件：旧文件只作兼容输入或派生输出，不再与控制面竞争写权。
 
-**2026-07-23 进度**：P1 的 SQLite schema/importer、稳定 Card 创建、Session Hook 绑定、
+**2026-07-24 进度**：P1 的 SQLite schema/importer、稳定 Card 创建、Session Hook 绑定、
 Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `19876` authoritative
-模式实现；模型/HTTP/Hook 测试与真实 Codex create → bind → complete → close → reopen
-链路通过。生产 `9876` 尚未切换，完整 Terminal Supervisor 重建矩阵仍未完成，因此 P1
-不能标记为整体完成。
+模式实现；Terminal Supervisor 已区分 holder/adapter 并通过 kill ttyd 重挂、kill holder
+恢复同一 Session 的真实测试；真实 Codex create/bind/complete/close/reopen、浏览器首句隔离和
+缺失 SessionStart 唯一恢复链路均通过。生产 `9876` 尚未切换，旧源退役与用户验收仍未完成，
+因此 P1 不能标记为整体完成。真实 Claude E2E 因账号订阅不可用延后，adapter/Hook 契约继续
+作为默认门禁。
 
 ### P2：按责任抽取热点
 

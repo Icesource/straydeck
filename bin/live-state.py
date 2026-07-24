@@ -129,8 +129,14 @@ def _shadow_control_event(sid: str, agent_name: str, event: str,
         if event == "SessionStart":
             current = store.card(card_id)
             current_phase = (current.get("attention") or {}).get("phase") if current else None
-            if current_phase in ("needs_user", "done_unread"):
+            if current_phase in ("not_started", "needs_user", "done_unread"):
                 return
+            # A SessionStart belonging to a freshly-created card establishes
+            # identity, not user activity. Until UserPromptSubmit arrives the
+            # truthful attention state is "ready, waiting for the first
+            # prompt", even though Codex has only just minted its SID.
+            if created_token:
+                phase = "not_started"
         store.record_attention(
             card_id=card_id, sid=sid, phase=phase, reason=reason,
             event_id="hook::" + event + "::" + agent_name + "::" + sid,

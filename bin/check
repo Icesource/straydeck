@@ -12,7 +12,19 @@ run() {
   "$@"
 }
 
-run python3 -m pytest -q tests desktop/tests/test_desktop_feed.py
+if python3 -c 'import pytest' >/dev/null 2>&1; then
+  PYTEST=(python3 -m pytest)
+elif command -v uv >/dev/null 2>&1; then
+  # Keep the canonical gate reproducible on clean worktrees/CI without asking
+  # contributors to mutate their system Python. uv reuses its package cache,
+  # so this is also fast after the first run.
+  PYTEST=(uv run --with pytest python -m pytest)
+else
+  echo "pytest is unavailable; install pytest or uv" >&2
+  exit 2
+fi
+
+run "${PYTEST[@]}" -q tests desktop/tests/test_desktop_feed.py
 run node --test desktop/tests/workbench-state.test.js chrome-extension/background.test.js
 run npm --prefix desktop test -- --reporter=line
 run cargo test --manifest-path desktop/src-tauri/Cargo.toml --no-default-features
