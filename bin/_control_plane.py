@@ -733,6 +733,63 @@ class Store:
                         event_id=event_id)
             return state
 
+    def set_work_state(self, card_id: str, state: str, *,
+                       close_workbench: bool | None = None,
+                       profile: str = "default",
+                       event_id: str | None = None) -> dict[str, Any]:
+        """Commit one user-visible Card lifecycle transition.
+
+        Card commands must update the control plane before compatibility files
+        are projected back to legacy readers.  Keeping this write here prevents
+        ``/api/park`` or ``/api/archive`` from reporting success while the
+        authoritative Card remains active.
+        """
+        state = str(state or "").strip().lower()
+        if state not in WORK_STATES:
+            raise ValueError(f"invalid work state: {state}")
+        self.initialize()
+        with self.transaction() as con:
+            prior_event = self._event_row(con, event_id)
+            if prior_event:
+                row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+                if not row:
+                    raise KeyError(card_id)
+                return dict(row)
+            row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not row:
+                raise KeyError(card_id)
+            previous = str(row["work_state"] or "active")
+            should_close = (
+                state in {"parked", "archived", "deleting", "deleted"}
+                if close_workbench is None else bool(close_workbench)
+            )
+            if previous != state:
+                con.execute(
+                    "UPDATE cards SET work_state=?,updated_at=? WHERE id=?",
+                    (state, _now(), card_id),
+                )
+            if should_close:
+                current = self._workbench_row(con, profile)
+                if card_id in current["open_card_ids"]:
+                    self._apply_workbench_locked(con, profile, "close", card_id)
+            event_type = {
+                "active": "CardActivated",
+                "parked": "CardParked",
+                "completed": "CardCompleted",
+                "archived": "CardArchived",
+                "deleting": "CardDeleting",
+                "deleted": "CardDeleted",
+            }[state]
+            if previous != state:
+                self._event(
+                    con, event_type, card_id=card_id,
+                    payload={"previous": previous, "state": state},
+                    event_id=event_id,
+                )
+            return dict(con.execute(
+                "SELECT * FROM cards WHERE id=?", (card_id,),
+            ).fetchone())
+
     def replace_workbench(self, open_card_ids: list[str], active_card_id: str | None, *,
                           profile: str = "default", event_id: str | None = None) -> dict[str, Any]:
         """Shadow-import an already committed legacy tab set as one revision."""

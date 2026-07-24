@@ -3231,6 +3231,18 @@ def _merge_pending_cards(mindmap: dict) -> int:
         tomb = {x.get("id") for x in (dd.get("initiatives") or []) if x.get("id")}
     except Exception:
         pass
+    # DD-048: lifecycle state is authoritative in SQLite.  A compatibility
+    # registry entry must not resurrect an archived/deleted Card merely because
+    # its old dashboard row is absent.
+    store = _control_store()
+    if store is not None:
+        try:
+            tomb.update(
+                str(card["id"]) for card in store.cards(include_deleted=True)
+                if card.get("work_state") in {"archived", "deleting", "deleted"}
+            )
+        except Exception:
+            pass
     # 待开工检测:Claude 看 project jsonl,Codex 看 date-sharded rollout. 不能只
     # 扫 PROJECTS_DIR,否则已开工的 Codex 卡会永远显示「待开工」。
     started = set()
@@ -3243,7 +3255,6 @@ def _merge_pending_cards(mindmap: dict) -> int:
     # the compatibility card projection consume the durable attention fact so
     # it says "等你开工" instead of spinning in "准备中".
     ready_for_input = set()
-    store = _control_store()
     if store is not None:
         try:
             for card in store.cards():
@@ -4416,6 +4427,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # card::<sid> only at the end of the request caused one poll to attach
         # those projections to the obsolete mechanical id.
         _attach_parent_links(data.get("mindmap"))
+        # DD-048 Cards live in SQLite/created-cards before dashboard.json has a
+        # transcript row. Merge them before every user-state/resource overlay
+        # so park, archive filtering and the reader all observe the same Card.
+        try:
+            _merge_pending_cards(data.get("mindmap"))
+        except Exception:
+            pass
+        _attach_parent_links(data.get("mindmap"))
         try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
@@ -4428,18 +4447,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _DASHBOARD_LAST_VIEW[0] = time.time()           # DD-035: keep the poll awake
         except Exception:
             pass
-        # DD-027: merge in placeholder cards for work created since the last
-        # pipeline run, so the dashboard shows it INSTANTLY (marked _pending →
-        # "准备中"). Once the real card arrives (aligned by session_id /
-        # worktree path) the placeholder is dropped + pruned from the file.
-        try:
-            _merge_pending_cards(data.get("mindmap"))
-        except Exception:
-            pass
-        # Parent/child identity is a structural invariant.  Repair legacy
-        # dashboards after placeholders are merged, in its own failure boundary;
-        # never let a git/resource/status error promote a child to a main card.
-        _attach_parent_links(data.get("mindmap"))
         # Sync health for the empty/first-run state + configured AI worker.
         data["sync"] = _read_sync_status()
         worker = _background_worker()
@@ -4558,7 +4565,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         try:
             doc = json.loads(DASHBOARD_JSON.read_text())
         except Exception:
-            return None
+            doc = {}
         for ws in doc.get("workspaces", []) or []:
             for card in ws.get("initiatives", []) or []:
                 if card.get("id") == card_id:
@@ -4571,7 +4578,39 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     _attach_resource_identity(wrapper)
                     _attach_resource_status(wrapper)
                     return card
-        return None
+        # A newly-created DD-048 Card exists before dashboard.json has a
+        # transcript-derived row.  Build the same minimal compatibility
+        # projection from the authoritative Card instead of returning 404 and
+        # leaving the resource rail in an eternal loading state.
+        store = _control_store()
+        if store is None:
+            return None
+        try:
+            resolved = store.resolve_card_id(card_id)
+            state = store.card(resolved) if resolved else None
+        except Exception:
+            state = None
+        if not state:
+            return None
+        sessions = [row.get("sid") for row in state.get("sessions") or [] if row.get("sid")]
+        cwd = state.get("worktree") or state.get("cwd") or ""
+        card = {
+            "id": state["id"],
+            "name": state.get("name") or "新任务",
+            "agent": state.get("agent") or "claude",
+            "status": state.get("work_state") or "active",
+            "sessions": sessions,
+            "origin_session": sessions[0] if sessions else None,
+            "session": state.get("current_session_id") or (sessions[-1] if sessions else None),
+            "linked_cwds": [cwd] if cwd else [],
+            "code_location": {
+                "main_repo": state.get("cwd") or cwd,
+                "worktree": state.get("worktree"),
+            },
+            "artifacts": [],
+            "_pending": not bool(sessions),
+        }
+        return card
     def _handle_reader_resources(self):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
@@ -5874,7 +5913,33 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         return list(i.get("sessions") or [])
         except Exception:
             pass
+        store = _control_store()
+        if store is not None:
+            try:
+                resolved = store.resolve_card_id(iid)
+                card = store.card(resolved) if resolved else None
+                return [row["sid"] for row in (card or {}).get("sessions") or []
+                        if row.get("sid")]
+            except Exception:
+                pass
         return []
+
+    def _control_work_state(self, identity: str, state: str, *,
+                            close_workbench: bool | None = None):
+        """Update the authoritative Card when this identity is known.
+
+        Legacy-only cards remain supported: absence from SQLite is a clean
+        no-op and their compatibility files continue to drive the old path.
+        """
+        store = _control_store()
+        if store is None:
+            return None
+        resolved = store.resolve_card_id(identity)
+        if not resolved:
+            return None
+        return store.set_work_state(
+            resolved, state, close_workbench=close_workbench,
+        )
 
     def _handle_delete(self, body: dict):
         iid = (body.get("id") or "").strip()
@@ -5896,6 +5961,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["version"] = 1
                 doc["updated_at"] = now
                 DELETED_JSON.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
+            self._control_work_state(iid, "deleted")
             # DD-030: a deleted card must also leave the created-cards registry, else
             # it's re-shown as a 准备中 placeholder / re-exempted next render. Match by
             # the placeholder id too (a no-sid 准备中 card is `pending::<token>`, a
@@ -6009,6 +6075,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["parked"] = entries
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
+            self._control_work_state(iid, "parked")
             return self._reply(200, {"ok": True})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
@@ -6029,6 +6096,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["parked"] = entries
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
+            self._control_work_state(iid, "active", close_workbench=False)
             return self._reply(200, {"ok": True})
         except Exception as e:
             return self._reply(500, {"error": str(e)})
@@ -6068,7 +6136,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            d = json.loads(DASHBOARD_JSON.read_text())
+            try:
+                d = json.loads(DASHBOARD_JSON.read_text())
+            except Exception:
+                d = {}
             found = fws = None
             for ws in d.get("workspaces", []):
                 for i in (ws.get("initiatives") or []):
@@ -6077,14 +6148,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 if found:
                     break
             if not found:
+                found = self._reader_card(iid)
+            if not found:
                 return self._reply(404, {"error": "not found"})
-            ws_name = fws.get("name") or "unknown"
+            linked = found.get("linked_cwds") or []
+            ws_name = ((fws or {}).get("name") or
+                       Path((linked or [""])[0]).name or "unknown")
             with _cache_lock("overrides"):
                 ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 payload = {"archived_at": now, "archived_by": "user",
                            "from_workspace": ws_name, "initiative": found}
                 (ws_dir / f"{iid}.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False))
+            self._control_work_state(iid, "archived")
             # DD-030: an archived card must also leave the created-cards registry,
             # else it re-merges as a ghost 准备中 placeholder (same as the delete path).
             if _created is not None:
@@ -6131,11 +6207,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                             break
             if rec is None:
                 return self._reply(404, {"error": "not archived", "id": iid})
+            self._control_work_state(iid, "active", close_workbench=False)
             init = rec.get("initiative") or {}
             ws_name = rec.get("from_workspace") or "unknown"
             if init.get("id"):
                 try:
-                    d = json.loads(DASHBOARD_JSON.read_text())
+                    try:
+                        d = json.loads(DASHBOARD_JSON.read_text())
+                    except Exception:
+                        d = {"workspaces": []}
                     present = any(i.get("id") == iid
                                   for w in d.get("workspaces", [])
                                   for i in (w.get("initiatives") or []))

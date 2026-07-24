@@ -1230,7 +1230,9 @@
         merge_status:init.merge_status||null,
         tasks_total:tasks.length, tasks_pending:tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
-        session:(init.sessions||[])[0]||init.origin_session||null,
+        // A blank Codex Card has no SID yet; its launch token remains the live
+        // terminal route until SessionStart binds the conversation.
+        session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         retrans_failed:!!init.retrans_failed,
         parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
@@ -1252,7 +1254,7 @@
         band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
-        session:(init.sessions||[])[0]||init.origin_session||null,
+        session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
         subtitle:init.subtitle||null,   // DD-037
         next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
@@ -3025,8 +3027,19 @@
     const token=new URLSearchParams(location.search).get('k');
     return location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(previewName)+(token?'?k='+encodeURIComponent(token):'');
   }
+  function readerLoadError(card,res,message){
+    const h=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div><div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
+    READER_HTML[card]=h;res.innerHTML=h;res.hidden=false;
+  }
+  function retryReaderResources(card){
+    const m=document.getElementById('termModal'),res=m&&m.querySelector('.termres');
+    const row=(DATA.allRows||DATA.rows||[]).find(item=>item.id===card);
+    if(!m||!res||!row)return;
+    delete READER_LOADS[card];delete res.dataset.readerSig;
+    loadReaderResources(row,res,codeLocList(row),false);
+  }
   function loadReaderResources(row,res,locs,quiet){
-    const card=row.id;if(READER_LOADS[card])return READER_LOADS[card];const flight=(async()=>{try{const q=await fetchDeadline(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card),{},4000);if(!q.ok)return;const d=await q.json();
+    const card=row.id;if(READER_LOADS[card])return READER_LOADS[card];const flight=(async()=>{try{const q=await fetchDeadline(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card),{},4000);if(!q.ok){readerLoadError(card,res,q.status===404?'卡片资料尚未建立':'资料读取失败 · HTTP '+q.status);return;}const d=await q.json();
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);if(!modal||!active||active.id!==card)return;
       const old=READER_CARDS[card]||{},previous={};(d.resources||[]).forEach(x=>previous[x.id]=READER_ITEMS[x.id]);
       // Keep the initialization marker across polling snapshots.  Dropping it made every
@@ -3055,7 +3068,7 @@
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
-    }catch(_){}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
+    }catch(error){readerLoadError(card,res,'资料读取超时，请重试');}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
   function alignSurfaceResourceRail(){
     if(!document.body.classList.contains('surface-mode'))return;

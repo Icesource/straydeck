@@ -621,8 +621,14 @@ GET /api/cards/<card_id>/diagnose
 - 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端；
 - 缺失 SessionStart 时，Codex 第一条消息仍由 launch token 精确路由，随后用唯一 rollout
   证据恢复 sid；新卡输入在真实 TUI prompt 出现前返回可重试 `agent_starting`，不再静默丢首句。
+- 挂起、解挂、归档、恢复和删除统一提交 SQLite `work_state`，再维护旧
+  `parked.json/cache/archive` 兼容投影；尚未进入 `dashboard.json` 的新卡也可执行；
+- 新卡投影先合入再附加挂起/资源覆盖，空白 Codex 卡在 SessionStart 前保留 launch token
+  作为可重开的 terminal route；
+- 资源读取可从稳定 Card 投影工作，不再只查 `dashboard.json`；404、超时会显示可重试
+  失败态，不再永久停在“正在整理”。
 
-隔离环境的真实 Codex 浏览器/进程链路由四个脚本固化。2026-07-24 当前实现的实测为：
+隔离环境的真实 Codex 浏览器/进程链路由五个脚本固化。2026-07-24 当前实现的实测为：
 
 ```text
 control-plane-e2e:
@@ -635,9 +641,11 @@ control-plane-recovery-e2e:
 control-plane-missing-hook-e2e:
   token 路由首句 0.868s；唯一 rollout 恢复 sid 0.243s；
   通过恢复 sid 继续输入 0.316s；真实回合完成 8.396s
+control-plane-card-actions-e2e:
+  无 Agent 启动开销；真实浏览器依次验证资源、挂起、解挂、归档、恢复与删除
 ```
 
-四条链路最终均保持稳定 `card_id`，没有旧卡抢首句、重复 driver 或 stale tab；每次
+五条链路最终均保持稳定 `card_id`，没有旧卡抢首句、重复 driver 或 stale tab；每次
 control-plane audit 均无错误。耗时来自真实 Codex 启动/生成而非前端挂载，加载诊断必须继续
 按 owner 阶段展示，不能合并成一句“正在恢复”。
 
@@ -667,6 +675,8 @@ adapter、Hook、状态映射和启动 argv 契约仍属于默认门禁，恢复
 | 外部 CLI 产生新 Session | 默认自动发现为新卡；人工关联后才进入旧卡 |
 | 子卡创建/worktree 失败 | 子卡保留失败状态，可重试/删除；主卡和主仓不受影响 |
 | summary/assembly 停止 5 分钟 | 卡仍能创建、打开、输入和正确显示运行态 |
+| 新卡尚无 dashboard transcript | 可挂起/归档/读资源；空白 Codex 刷新后仍可由 token 重开 |
+| reader 返回 404/超时 | 显示明确失败与重试；不得永久“正在整理” |
 | archive/restore/delete | 语义互不混淆；`×` 永远不删除 |
 
 除 E2E 外还需模型级 property tests：任意事件乱序/重复后，`card_id` 不变、一个 sid 只属一张卡、

@@ -135,6 +135,7 @@ node test/testbox/control-plane-e2e.js
 node test/testbox/control-plane-ui-e2e.js
 node test/testbox/control-plane-recovery-e2e.js
 node test/testbox/control-plane-missing-hook-e2e.js
+node test/testbox/control-plane-card-actions-e2e.js
 ```
 
 The testbox uses its own cache, home and `/workspace/sandbox`, serves on
@@ -150,7 +151,9 @@ The testbox uses its own cache, home and `/workspace/sandbox`, serves on
    unique rollout candidate;
 7. close/reopen changes only Workbench state and preserves Card, Session and
    Terminal identity;
-8. every scenario ends with a clean SQLite audit.
+8. a Card without a dashboard transcript can load resources and visibly
+   park/unpark/archive/restore/delete through the same browser command path;
+9. every scenario ends with a clean SQLite audit.
 
 It prints phase timings so a slow run identifies the owner boundary.  Set
 `STRAY_TESTBOX_URL` for another isolated address and
@@ -162,7 +165,8 @@ Real-Agent credentials are environment capabilities, not product assertions.
 Run every available Agent's real matrix, but do not make an unavailable account
 block another Agent:
 
-- Codex credentials available: all four real scenarios above are mandatory.
+- Codex credentials available: the four real-Agent scenarios above are
+  mandatory; the fast Card-command scenario is always mandatory.
 - Claude credentials/subscription unavailable: defer only Claude's real launch
   matrix. Claude adapter argv, hook mapping, status mapping, transcript and
   process-shape contracts in the normal Python gate remain mandatory.

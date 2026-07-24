@@ -71,6 +71,34 @@ def test_create_rolls_back_card_attempt_and_tab_together(store):
     assert snapshot["workbench"]["open_card_ids"] == []
 
 
+def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store):
+    created = store.create_card(
+        name="生命周期卡", idempotency_key="create-lifecycle",
+    )
+    card_id = created["card_id"]
+
+    parked = store.set_work_state(
+        card_id, "parked", event_id="command::park",
+    )
+    assert parked["work_state"] == "parked"
+    assert store.workbench()["open_card_ids"] == []
+    assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
+
+    # Retrying the same command is a no-op and cannot duplicate the audit row.
+    repeated = store.set_work_state(
+        card_id, "parked", event_id="command::park",
+    )
+    assert repeated["work_state"] == "parked"
+    assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
+
+    store.set_work_state(card_id, "active", close_workbench=False)
+    assert store.card(card_id)["work_state"] == "active"
+    with pytest.raises(ValueError):
+        store.set_work_state(card_id, "made-up")
+    with pytest.raises(KeyError):
+        store.set_work_state("card::missing", "archived")
+
+
 def test_concurrent_duplicate_create_has_one_card_and_attempt(store):
     results = []
     errors = []

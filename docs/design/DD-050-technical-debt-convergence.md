@@ -75,7 +75,9 @@
 Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `19876` authoritative
 模式实现；Terminal Supervisor 已区分 holder/adapter 并通过 kill ttyd 重挂、kill holder
 恢复同一 Session 的真实测试；真实 Codex create/bind/complete/close/reopen、浏览器首句隔离和
-缺失 SessionStart 唯一恢复链路均通过。生产 `9876` 尚未切换，旧源退役与用户验收仍未完成，
+缺失 SessionStart 唯一恢复链路均通过。Card 挂起/归档/恢复与 Reader 已改为解析稳定 Card
+并提交 SQLite `work_state`，补充了无 dashboard transcript 的真实浏览器动作验收，避免
+“接口成功但 UI/主状态未变”和资源永久“正在整理”。生产 `9876` 尚未切换，旧源退役与用户验收仍未完成，
 因此 P1 不能标记为整体完成。真实 Claude E2E 因账号订阅不可用延后，adapter/Hook 契约继续
 作为默认门禁。
 

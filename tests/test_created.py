@@ -57,7 +57,10 @@ def test_control_plane_card_id_survives_placeholder_to_real_card():
     }}
     pending = {"workspaces": []}
     _created.merge_into_mindmap(pending, doc, _now=2)
-    assert pending["workspaces"][0]["initiatives"][0]["id"] == stable
+    projected = pending["workspaces"][0]["initiatives"][0]
+    assert projected["id"] == stable
+    assert projected["session"] == "new-token"
+    assert projected["sessions"] == []
 
     # SessionStart arrives and the mechanical assembler later emits card::<sid>.
     # The registry/control-plane mapping corrects that derived id in place.

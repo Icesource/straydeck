@@ -191,3 +191,57 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect.poll(() => page.evaluate(() => window.__READER_SAVES.length)).toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);
 });
+
+test('resource failures leave a truthful retry state instead of整理 forever', async ({ page }) => {
+  await page.addInitScript(() => {
+    const ok = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    const card = {
+      id: 'card-missing-resources',
+      name: '资源失败态',
+      agent: 'codex',
+      status: 'active',
+      sessions: ['sid-missing-resources'],
+      artifacts: [],
+      last_activity_at: new Date().toISOString(),
+    };
+    window.fetch = url => {
+      const value = String(url);
+      if (value.includes('/api/data')) {
+        return ok({
+          mindmap: { workspaces: [{ name: 'ws', initiatives: [card] }] },
+          archived: [],
+          config: { lang: 'zh' },
+        });
+      }
+      if (value.includes('/api/reader/resources')) {
+        return Promise.resolve({
+          ok: false,
+          status: 404,
+          json: () => Promise.resolve({ error: 'card not found' }),
+        });
+      }
+      if (value.includes('/api/live')) return ok({ live: {} });
+      if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      return ok({});
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
+  await page.evaluate(async () => {
+    document.body.classList.add('surface-mode');
+    await loadData();
+    const modal = getTermModal();
+    const frame = addTerm('sid-missing-resources', 'about:blank', true);
+    frame.dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('sid-missing-resources');
+  });
+
+  await expect(page.locator('.termres')).toContainText('卡片资料尚未建立');
+  await expect(page.locator('.termres')).toContainText('重试');
+  await expect(page.locator('.termres')).not.toContainText('正在整理');
+});

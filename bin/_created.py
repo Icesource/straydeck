@@ -403,6 +403,10 @@ def _placeholder_card(token, ent, now, started=True):
                      else "卡片已创建,正在准备(AI 总结稍后补充)…"),
         "tasks": [],
         "sessions": [sid] if sid else [],
+        # Before Codex emits SessionStart the launch token is the live terminal
+        # route. Keep it as the compatibility handle so a page refresh can
+        # reopen the blank Card; ``sessions`` still contains real SIDs only.
+        "session": sid or token,
         "linked_cwds": [ent.get("cwd")] if ent.get("cwd") else [],
         "last_activity_at": _iso(ent.get("created_at") or now),
         "code_location": cl,

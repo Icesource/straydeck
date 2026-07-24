@@ -176,3 +176,50 @@ def test_empty_install_gets_real_mindmap_shell_only_after_card_creation(tmp_path
         "new-empty": {"card_id": "card::permanent", "sid": None, "cwd": "/repo"},
     }))
     assert serve._ensure_created_mindmap(None) == {"workspaces": []}
+
+
+def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setattr(serve, "ARCHIVE_DIR", tmp_path / "archive")
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", tmp_path / "dashboard.json")
+    monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
+    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    (tmp_path / "created-cards.json").write_text("{}")
+    store = serve._control_store()
+    created = store.create_card(
+        name="还没有 dashboard 的新卡", agent="codex", cwd=str(tmp_path / "repo"),
+        idempotency_key="create-card-actions", launch_token="new-card-actions",
+    )
+    card_id = created["card_id"]
+    h = _handler()
+
+    projected = h._reader_card(card_id)
+    assert projected["id"] == card_id
+    assert projected["name"] == "还没有 dashboard 的新卡"
+    assert projected["linked_cwds"] == [str(tmp_path / "repo")]
+
+    status, parked = h._handle_park({
+        "id": card_id,
+        "wake_at": "2030-02-02T01:00:00Z",
+        "note": "等评审",
+    })
+    assert status == 200 and parked["ok"] is True
+    assert store.card(card_id)["work_state"] == "parked"
+    parked_doc = json.loads((tmp_path / "parked.json").read_text())
+    assert parked_doc["parked"][0]["id"] == card_id
+
+    status, archived = h._handle_archive({"id": card_id})
+    assert status == 200 and archived["ok"] is True
+    assert store.card(card_id)["work_state"] == "archived"
+    records = list((tmp_path / "archive").glob("*/*.json"))
+    assert len(records) == 1
+    assert json.loads(records[0].read_text())["initiative"]["id"] == card_id
+
+    status, restored = h._handle_unarchive({"id": card_id})
+    assert status == 200 and restored["ok"] is True
+    assert store.card(card_id)["work_state"] == "active"
+    dashboard = json.loads((tmp_path / "dashboard.json").read_text())
+    assert dashboard["workspaces"][0]["initiatives"][0]["id"] == card_id

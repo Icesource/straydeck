@@ -53,6 +53,15 @@ invariant and add or update the smallest test that proves it.
   `control-plane.sqlite` is the accepted migration target.  Its P1
   implementation is authoritative only in the isolated `19876` testbox until
   user acceptance; do not enable it on production `9876` by inference.
+- User Card commands (park/unpark/archive/restore/delete) must commit
+  `cards.work_state` first; legacy override/archive files are compatibility
+  projections.  A handler must resolve a stable Card even before
+  `dashboard.json` contains a transcript-derived row.
+- Merge newly-created Card projections before attaching parked/resource/status
+  overlays.  A success response whose authoritative state/read model does not
+  change is a failed lifecycle command.
+- Resource loading has a bounded terminal state: ready, empty, or an explicit
+  retryable error.  Never leave a non-200/timeout rendered as “正在整理”.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
 
