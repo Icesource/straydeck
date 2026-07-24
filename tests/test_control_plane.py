@@ -353,6 +353,25 @@ def test_workbench_revision_and_event_identity_prevent_tab_resurrection(store):
     assert duplicate["revision"] == closed_a["revision"]
 
 
+def test_workbench_activation_never_reorders_existing_tabs(store):
+    a = store.create_card(idempotency_key="stable-order-a", open_tab=False)
+    b = store.create_card(idempotency_key="stable-order-b", open_tab=False)
+    c = store.create_card(idempotency_key="stable-order-c", open_tab=False)
+    card_ids = [a["card_id"], b["card_id"], c["card_id"]]
+
+    for card_id in card_ids:
+        store.apply_workbench("open", card_id)
+    assert store.workbench()["open_card_ids"] == card_ids
+
+    store.apply_workbench("activate", a["card_id"])
+    store.apply_workbench("open", b["card_id"])
+    store.apply_workbench("activate", c["card_id"])
+
+    workbench = store.workbench()
+    assert workbench["open_card_ids"] == card_ids
+    assert workbench["active_card_id"] == c["card_id"]
+
+
 def test_card_identity_and_public_state_are_card_first(store):
     created = store.create_card(
         name="稳定身份", agent="codex", idempotency_key="create",

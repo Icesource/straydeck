@@ -10,6 +10,15 @@ test('tabs have one authoritative ordered state', () => {
   assert.deepEqual(state.tabs(), { sids: ['a'], active: 'a' });
 });
 
+test('activating or reopening an existing tab never changes its position', () => {
+  const state = new WorkbenchStateKernel();
+  state.dispatch({ type: 'TABS_REPLACE', sids: ['a', 'b', 'c'], active: 'c' });
+  state.dispatch({ type: 'TAB_ACTIVATE', sid: 'a' });
+  state.dispatch({ type: 'TAB_OPEN', sid: 'b' });
+  state.dispatch({ type: 'TAB_ACTIVATE', sid: 'c' });
+  assert.deepEqual(state.tabs(), { sids: ['a', 'b', 'c'], active: 'c' });
+});
+
 test('late asynchronous commits are rejected by scope and owner', () => {
   const state = new WorkbenchStateKernel();
   const old = state.begin('terminal-sync');

@@ -693,7 +693,12 @@ class Store:
                 raise ValueError("card_id is required")
             if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
                 raise KeyError(card_id)
-            opened = [x for x in opened if x != card_id] + [card_id]
+            # Tab order is explicit user layout, not most-recently-used order.
+            # Activating/reopening an existing tab must only change ``active``;
+            # otherwise the next workbench reconciliation visibly moves every
+            # clicked tab to the far right.
+            if card_id not in opened:
+                opened.append(card_id)
             active = card_id
         elif action == "close":
             opened = [x for x in opened if x != card_id]

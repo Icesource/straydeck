@@ -232,6 +232,8 @@ failed → RetryLaunch → 新 attempt.queued
 ```
 
 - Opt1、Opt3、桌面看板和 LAN 工作面读写同一份状态；last committed revision 胜出。
+- `open_card_ids` 是用户可见的稳定排列，不是最近使用（MRU）列表：只允许首次打开追加；
+  激活、重连、恢复和重复打开已有 tab 只能更新 `active_card_id`，不得改变数组顺序。
 - 原生窗口的“显示/隐藏”可以是当前设备本地状态，但 tab、active card、reader 属于全局工作面。
 - `TAB_CLOSE` 只改本表；不触发 `StopRuntime/DeleteCard/UnbindSession`。
 

@@ -49,6 +49,10 @@ invariant and add or update the smallest test that proves it.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
+- Workbench tab order is durable user layout, not most-recently-used order.
+  Opening a new tab may append it; activating, reconnecting, restoring or
+  reopening an existing tab may change only the active id and must never move
+  that tab.
 - `dashboard.json` is a derived view, not the control plane.  DD-048's
   `control-plane.sqlite` is the accepted runtime authority.  Production `9876`
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
