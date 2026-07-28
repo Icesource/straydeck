@@ -55,7 +55,16 @@ def landing_state(job):
     target = (job or {}).get("target_branch")
     sub_branch = "worktree-" + ((job or {}).get("sub_slug") or "")
     wip = (job or {}).get("wip_block") or ""
-    off = {"ready": False, "landable": False, "reason": "", "wip_block": wip}
+    land_error = (job or {}).get("land_error") or ""
+    land_error_kind = (job or {}).get("land_error_kind") or ""
+    off = {
+        "ready": False,
+        "landable": False,
+        "reason": "",
+        "wip_block": wip,
+        "land_error": land_error,
+        "land_error_kind": land_error_kind,
+    }
     if not (wt and main_repo and target):
         return off
     if wt._git(main_repo, "rev-parse", "--verify", "--quiet", sub_branch) is None:
@@ -63,7 +72,47 @@ def landing_state(job):
     ready = wt._git(main_repo, "merge-base", "--is-ancestor", target, sub_branch) is not None
     if not ready:
         return dict(off, reason="子卡正在把 " + target + " 合并进来")
-    return {"ready": True, "landable": True, "reason": "可落地", "wip_block": wip}
+    return {
+        "ready": True,
+        "landable": True,
+        "reason": "可落地",
+        "wip_block": wip,
+        "land_error": land_error,
+        "land_error_kind": land_error_kind,
+    }
+
+
+def classify_land_failure(blob: str) -> dict:
+    """Turn Git's mixed stdout/stderr into one stable, user-facing failure.
+
+    `_git2` intentionally preserves both streams. Git often prints the useful
+    `fatal:` line to stderr and then `Updating old..new` to stdout; selecting
+    the last combined line therefore hid the real cause and left the cockpit
+    stuck on “合并中…”. Keep a machine kind for rendering while retaining the
+    precise diagnostic for logs/tooltips.
+    """
+    text = (blob or "").strip()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lower = text.lower()
+    if "index.lock" in lower and ("file exists" in lower or "unable to create" in lower):
+        return {
+            "kind": "git_lock",
+            "message": "Git 索引被锁定，落地会自动重试",
+            "detail": next((line for line in lines if "index.lock" in line.lower()),
+                           "Git index.lock exists"),
+        }
+    if "would be overwritten" in lower or "local changes" in lower or "please commit" in lower:
+        return {
+            "kind": "wip_conflict",
+            "message": "主卡同文件改动挡住落地",
+            "detail": next((line for line in lines if "local changes" in line.lower()
+                           or "would be overwritten" in line.lower()), text),
+        }
+    preferred = next(
+        (line for line in lines if line.lower().startswith(("fatal:", "error:"))),
+        lines[-1] if lines else "Git fast-forward 失败",
+    )
+    return {"kind": "git_error", "message": preferred[:300], "detail": text[:1200]}
 
 
 def repo_probably_trusted(main_repo: str, projects: dict | None = None) -> bool:
@@ -845,7 +894,8 @@ class SubcardAPI:
             # sub must re-absorb it. Re-nudge + clear any stale wip_block.
             target_tip = (S._worktree._git(main_repo, "rev-parse", target) or "").strip()
             S._merge.update_job(str(S.MERGE_JOBS_JSON), sid, wip_block=None,
-                                land_error=None, catchup_target_tip=target_tip,
+                                land_error=None, land_error_kind=None,
+                                land_error_detail=None, catchup_target_tip=target_tip,
                                 catchup_sent_at=time.time())
             self._nudge_sub_session(sid, self._merge_instruction(target)) or \
                 self._resume_sub_with(sid, self._merge_instruction(target))
@@ -953,6 +1003,7 @@ class SubcardAPI:
             out, err = S._worktree._git2(main_repo, "push", ".", sub_branch + ":" + target, timeout=40)
         if out is None:
             blob = (err or "")
+            failure = classify_land_failure(blob)
             # sub already contains target (readiness passed above), so a refusal
             # here is a same-file WIP conflict in the main checkout, NOT a
             # stale base. Record it on the job for the UI; do NOT nudge the sub.
@@ -962,7 +1013,10 @@ class SubcardAPI:
                 files = [l.strip().lstrip(". \t") for l in blob.splitlines()
                          if l.startswith("\t")]
                 S._merge.update_job(str(S.MERGE_JOBS_JSON), job["sub_sid"],
-                                    wip_block=("、".join(files[:4]) or "若干文件"))
+                                    wip_block=("、".join(files[:4]) or "若干文件"),
+                                    land_error=failure["message"],
+                                    land_error_kind=failure["kind"],
+                                    land_error_detail=failure["detail"])
                 return self._reply(409, {"wip_blocked": True,
                     "files": files,
                     "reason": "主卡(" + target + ")有未提交改动挡住落地:" + ("、".join(files[:4]) or ""),
@@ -975,13 +1029,16 @@ class SubcardAPI:
                 return self._land_blocked_catchup(
                     job, "目标分支刚刚前进了,这次落地不再是 fast-forward —— 已让子卡追上",
                     self._merge_instruction(target))
-            detail = (blob.strip().splitlines() or ["Git fast-forward 失败"])[-1]
             S._merge.update_job(str(S.MERGE_JOBS_JSON), job["sub_sid"],
-                                land_error=detail[:300])
+                                land_error=failure["message"],
+                                land_error_kind=failure["kind"],
+                                land_error_detail=failure["detail"])
             return self._reply(409, {
                 "land_failed": True, "catchup_sent": False,
                 "error": "目标分支仍是子卡祖先，但 Git 无法完成 fast-forward",
-                "detail": detail[:300], "hint": "不会重复通知子卡；stray 将稍后重试落地"})
+                "kind": failure["kind"],
+                "detail": failure["detail"],
+                "hint": failure["message"] + "；stray 将稍后重试落地"})
         # DD-034(用户决策): the sub-card SURVIVES landing. It may keep working
         # on the same branch; the user closes it with × when truly done. No
         # teardown, no auto-close — just clear the job and advance the queue.

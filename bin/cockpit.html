@@ -2333,6 +2333,12 @@
       if(mj.state==='queued') return `<span class="sr-merge busy" title="${esc(t('mj_queued_t','排队中 — 前面还有合并在进行(串行)'))}">${t('mj_queued','排队中…')}</span>`;
       const wb=(mj.land||{}).wip_block;
       if(wb) return `<span class="sr-merge warn" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked — it auto-lands after you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 在主卡 git stash 后会自动落地`)}">${t('mj_landblock','落地受阻')}</span>`;
+      const le=(mj.land||{}).land_error||mj.land_error;
+      const lk=(mj.land||{}).land_error_kind||mj.land_error_kind;
+      if(le){
+        const label=lk==='git_lock'?(LANG==='en'?'Git locked':'Git 锁阻断'):(LANG==='en'?'Land blocked':'落地受阻');
+        return `<span class="sr-merge warn" title="${esc(le)}">${label}</span>`;
+      }
       return `<span class="sr-merge busy" title="${esc(LANG==='en'?`the sub-card is merging ${mj.target_branch||'the target'} into itself; stray auto-lands it back — nothing for you to do`:`子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管`)}">${t('mj_merging','合并中…')}</span>`;
     }
     // 已合并(没有任何未合并提交,ahead=0)→ 没东西可合,不渲染按钮;徽章

@@ -8,6 +8,7 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "bin"))
 import _merge  # noqa: E402
+import _subcard_api  # noqa: E402
 
 
 def test_merge_branch():
@@ -32,6 +33,22 @@ def test_landing_plan():
     assert f(True, True) == "blocked_wip"             # checked out here, WIP → refuse
     assert f(False, False) == "ff_ref"                # not checked out → advance ref
     assert f(False, True) == "ff_ref"                 # main dirty irrelevant when not on target
+
+
+def test_land_failure_prefers_real_git_error_over_updating_banner():
+    locked = _subcard_api.classify_land_failure(
+        "fatal: Unable to create '/repo/.git/index.lock': File exists.\n"
+        "Updating aaa..bbb\n"
+    )
+    assert locked["kind"] == "git_lock"
+    assert "索引" in locked["message"]
+    assert "index.lock" in locked["detail"]
+
+    other = _subcard_api.classify_land_failure(
+        "fatal: cannot update the ref 'ORIG_HEAD'\nUpdating aaa..bbb\n"
+    )
+    assert other["kind"] == "git_error"
+    assert other["message"].startswith("fatal:")
 
 
 def test_serial_queue():
