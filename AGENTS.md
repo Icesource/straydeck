@@ -12,8 +12,23 @@ the behavior on current `main`.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
    DD-044. Read DD-050 when changing the technical-debt program itself.
-3. Run the narrow test while iterating, then `bin/check` before declaring the
-   repository green.  Never restart production as part of a test.
+3. Validate in proportion to risk: start with the smallest owning check and
+   escalate only when the changed boundary requires it. Run `bin/check` only
+   when making a full-repository green claim, not merely because a commit is
+   being created. Never restart production as part of a test.
+
+## Commit autonomy
+
+- The Agent may decide when a coherent change is ready to commit. Routine local
+  commits do not require a separate confirmation round.
+- Commit only the files that belong to that coherent change. Preserve and leave
+  unstaged unrelated user or parallel-work changes.
+- Choose validation by risk according to `docs/TESTING.md`; creating a commit
+  does not itself require the full repository gate.
+- Ask before committing only when ownership is ambiguous, the commit would mix
+  unrelated user changes, history must be rewritten, or the user explicitly
+  requested no commit. Pushing, publishing and releasing remain separate
+  external actions and require their own authorization.
 
 ## Architecture invariants
 
@@ -96,16 +111,26 @@ the behavior on current `main`.
 
 ## Testing policy
 
-`docs/TESTING.md` is the detailed policy; `bin/check` is the canonical gate.
+`docs/TESTING.md` is the detailed policy. `bin/check` is the canonical
+full-repository gate, not a default pre-commit hook.
 
 - Use a three-rung test ladder; do not restart from the top after every edit:
   1. **inner loop** — run the smallest owning test/file for the invariant just
      changed (normally seconds);
   2. **checkpoint** — after a coherent component is stable, run that component's
      suite (Python hook tests, one Playwright spec, Rust host tests, etc.);
-  3. **handoff/merge** — run `bin/check` once after the code has settled, before
-     declaring the repository green, committing a requested delivery, or
-     merging to `main`.
+  3. **full integration** — run `bin/check` once after a broad or cross-layer
+     change has settled, before a release, or before explicitly declaring the
+     whole repository green. A commit, including a requested commit, is not by
+     itself a reason to run the full gate.
+- Choose the stopping rung by changed risk, not by the existence of a commit:
+  documentation-only changes normally need `git diff --check`; a focused
+  single-owner repair needs its regression test; a component change needs its
+  component suite; process, schema, lifecycle, credential and native-window
+  boundaries additionally need their documented isolated/native acceptance.
+- Safe commits may be validated in batches by CI or at an integration
+  checkpoint. Report exactly what was checked; never describe a narrow green
+  result as a green repository.
 - A failed narrow test stops escalation. Fix it before starting a broader suite.
   Re-running every green layer after each small patch is wasted feedback time.
 - Docker/real-Agent acceptance is required only when process, credential,

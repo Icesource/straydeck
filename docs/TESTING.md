@@ -5,7 +5,7 @@ macOS windows.  No single test runner can prove the whole product.  The goal is
 not maximum test count; it is explicit coverage of the failure boundaries that
 have historically caused data loss, stuck cards, stale tabs and lost input.
 
-## Canonical gate
+## Canonical full-repository gate
 
 Run from the repository root:
 
@@ -21,8 +21,10 @@ It is non-destructive and currently runs:
 4. Rust desktop-host tests without optional defaults;
 5. `git diff --check`.
 
-Narrow commands are encouraged while iterating, but a narrow command is not a
-green repository.  `bin/test` remains the zero-dependency Python-only fallback.
+`bin/check` is how a developer or CI makes the explicit claim that the entire
+repository is green. It is not a default pre-commit hook and the act of creating
+a commit does not require it. Narrow commands are the normal development path;
+`bin/test` remains the zero-dependency Python-only fallback.
 
 ### Feedback cadence
 
@@ -30,12 +32,31 @@ Testing is intentionally incremental:
 
 1. During an edit, run only the owning regression test or test file.
 2. At a coherent checkpoint, run the affected component suite.
-3. Once the implementation is settled, run `bin/check` for handoff/merge.
+3. Run `bin/check` once for a broad/cross-layer integration checkpoint, a
+   release, or an explicit full-repository green claim.
 
 Do not run the complete gate after every small change. A narrow failure blocks
 escalation, so starting broader suites while the owner test is red only increases
 latency and noise. Conversely, a narrow green result must be described as a
 component result, not as a green repository.
+
+### Risk-proportional validation
+
+The validation scope follows the changed boundary, not the commit command:
+
+| Change | Expected validation |
+|---|---|
+| Documentation, comments or metadata only | `git diff --check` and a relevant doc/schema linter if one exists |
+| Pure reducer/model or focused bug repair | the smallest owning regression test |
+| One browser, Python, Node or Rust component | owning test plus that component's checkpoint suite |
+| Process, schema, lifecycle, credential or ttyd/tmux boundary | owning tests plus the isolated real-process acceptance for that boundary |
+| macOS window, full-screen or IME behavior | Rust/browser contracts plus the focused real-macOS acceptance |
+| Broad/cross-layer integration or release candidate | `bin/check` once, followed by any boundary-specific acceptance it cannot prove |
+
+Safe commits may be accumulated and checked by CI or at the next integration
+checkpoint. Do not spend minutes running unrelated suites for a documentation
+commit or a proven local repair. When handing work back, name the tests actually
+run and whether a full-repository claim was made.
 
 The isolated real-process gate is also boundary-driven. Reuse a warm testbox
 for mounted HTML changes, restart it for server-Python changes, and rebuild the
