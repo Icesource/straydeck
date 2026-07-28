@@ -88,7 +88,33 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
         _chat.bind_pending(cache, "codex", sid, cwd)
 
 
-def _shadow_control_event(sid: str, agent_name: str, event: str,
+def _hook_event_id(payload: dict, sid: str, agent_name: str, event: str) -> str | None:
+    """Return an idempotency key for one causal hook occurrence.
+
+    A session contains many turns, so ``event + sid`` is not unique: using it
+    caused every UserPromptSubmit/Stop after the first turn to be discarded by
+    the control plane. Codex supplies a stable ``turn_id``. Claude currently
+    does not, so use the transcript's cheap file identity (metadata only, never
+    read the JSONL) as the best stable per-turn fingerprint. If neither signal
+    exists, prefer an un-keyed event over silently losing all later turns.
+    """
+    prefix = "hook::" + event + "::" + agent_name + "::" + sid
+    if event == "SessionStart":
+        return prefix
+    turn_id = str(payload.get("turn_id") or "").strip()
+    if turn_id:
+        return prefix + "::turn::" + turn_id
+    transcript = str(payload.get("transcript_path") or "").strip()
+    if transcript:
+        try:
+            stat = os.stat(transcript)
+            return prefix + f"::transcript::{stat.st_size}:{stat.st_mtime_ns}"
+        except OSError:
+            pass
+    return None
+
+
+def _shadow_control_event(payload: dict, sid: str, agent_name: str, event: str,
                           status: str | None, reason: str | None) -> None:
     """Mirror an Agent hook into DD-048 without making hooks depend on SQLite.
 
@@ -139,7 +165,7 @@ def _shadow_control_event(sid: str, agent_name: str, event: str,
                 phase = "not_started"
         store.record_attention(
             card_id=card_id, sid=sid, phase=phase, reason=reason,
-            event_id="hook::" + event + "::" + agent_name + "::" + sid,
+            event_id=_hook_event_id(payload, sid, agent_name, event),
         )
     except Exception:
         pass
@@ -210,7 +236,7 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
         # the existing record alone rather than clobbering it.
         return
 
-    _shadow_control_event(session_id, agent_name, event, status, reason)
+    _shadow_control_event(payload, session_id, agent_name, event, status, reason)
 
     now = _now()
     LIVE_DIR.mkdir(parents=True, exist_ok=True)
