@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { WorkbenchStateKernel } = require('../../bin/workbench-state.js');
+const {
+  WorkbenchStateKernel,
+  buildResourceRailModel,
+  matchesResourceQuery,
+} = require('../../bin/workbench-state.js');
 
 test('tabs have one authoritative ordered state', () => {
   const state = new WorkbenchStateKernel();
@@ -59,4 +63,48 @@ test('persistence operations for one state stream stay ordered', async () => {
   release();
   await close;
   assert.deepEqual(seen, ['open', 'close']);
+});
+
+test('resource rail uses stable external object types instead of AI or status buckets', () => {
+  const resources = [
+    { id: 'mr-done', type: 'url', resource_type: 'mr', status: 'merged', importance: 'reference' },
+    { id: 'issue-open', type: 'url', resource_type: 'issue', status: 'open', importance: 'primary' },
+    { id: 'mr-open', type: 'url', resource_type: 'mr', status: 'approved', importance: 'primary' },
+    { id: 'cr-done', type: 'url', resource_type: 'cr', status: 'closed' },
+    { id: 'unknown-link', type: 'url', resource_type: 'wiki' },
+    { id: 'guide', type: 'file', kind: 'markdown', importance: 'primary' },
+    { id: 'diff', type: 'diff', kind: 'diff' },
+    { id: 'commits', type: 'commits', kind: 'commits' },
+  ];
+
+  const model = buildResourceRailModel(resources);
+  assert.deepEqual(model.externalGroups.map(group => [
+    group.type,
+    group.items.map(item => item.id),
+  ]), [
+    ['mr', ['mr-done', 'mr-open']],
+    ['issue', ['issue-open']],
+    ['cr', ['cr-done']],
+    ['other', ['unknown-link']],
+  ]);
+  assert.deepEqual(model.localMaterials.map(item => item.id), ['guide']);
+  assert.equal(model.localSearchEnabled, false);
+  assert.deepEqual(model.codeChanges.map(item => item.id), ['diff', 'commits']);
+  assert.equal(buildResourceRailModel(Array.from(
+    { length: 21 },
+    (_, index) => ({ id: `file-${index}`, type: 'file' }),
+  )).localSearchEnabled, true);
+});
+
+test('local material search matches friendly titles and mechanical locators', () => {
+  const resource = {
+    title: '卡片资源智能层',
+    raw_title: 'DD-049-card-resource-intelligence.md',
+    locator: 'docs/design/DD-049-card-resource-intelligence.md',
+    summary: '资源事实与展示分离。',
+  };
+  assert.equal(matchesResourceQuery(resource, '智能层'), true);
+  assert.equal(matchesResourceQuery(resource, 'docs/design'), true);
+  assert.equal(matchesResourceQuery(resource, '事实与展示'), true);
+  assert.equal(matchesResourceQuery(resource, 'terminal supervisor'), false);
 });

@@ -542,6 +542,15 @@
   body.surface-mode .reader-rail-scroll .tr-h{display:flex;gap:8px;align-items:center;margin:2px 6px 7px}
   body.surface-mode .reader-rail-scroll .tr-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
   body.surface-mode .reader-rail-scroll .tr-h .tr-n{order:2}
+  body.surface-mode .reader-type-group{margin-bottom:9px}
+  body.surface-mode .reader-type-group .tr-h{font-size:9.5px;margin-bottom:3px}
+  body.surface-mode .reader-type-group[data-resource-type="mr"] .tr-h,
+  body.surface-mode .reader-type-group[data-resource-type="pr"] .tr-h{color:var(--mr)}
+  body.surface-mode .reader-type-group[data-resource-type="issue"] .tr-h{color:var(--needs)}
+  body.surface-mode .reader-type-group[data-resource-type="cr"] .tr-h{color:var(--cr)}
+  body.surface-mode .reader-type-group[data-resource-type="deployment"] .tr-h{color:var(--run)}
+  body.surface-mode .reader-type-group[data-resource-type="doc"] .tr-h{color:var(--cd)}
+  body.surface-mode .reader-domain-separator{height:1px;margin:11px 6px;background:rgba(255,255,255,.065)}
   body.surface-mode .reader-rail-scroll .reschip{grid-template-columns:27px minmax(0,1fr) auto;column-gap:7px;min-height:48px;padding:8px;margin-bottom:2px;border-radius:7px;position:relative}
   body.surface-mode .reader-rail-scroll .reschip .rc-dot{display:none}
   body.surface-mode .reader-rail-scroll .reschip .rc-ty{font-size:8.5px;margin-top:2px}
@@ -549,18 +558,27 @@
   body.surface-mode .reader-rail-scroll .reschip .rc-l{font-size:12px;line-height:1.4;text-shadow:none}
   body.surface-mode .reader-rail-scroll .reschip .rc-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px;line-height:1.4;color:rgba(216,217,225,.53);margin-top:2px}
   body.surface-mode .reader-rail-scroll .reschip .rc-r{align-self:start;margin-top:2px}
+  body.surface-mode .reader-rail-scroll .reader-simple-row{grid-template-columns:minmax(0,1fr) auto;min-height:34px;padding:0 7px;column-gap:8px}
+  body.surface-mode .reader-rail-scroll .reader-simple-row .rc-l{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:34px;font-size:11.5px;word-break:normal}
+  body.surface-mode .reader-rail-scroll .reader-simple-row .rc-r{align-self:center;margin:0;transition:opacity .12s}
+  body.surface-mode .reader-rail-scroll .reader-simple-row .rc-st{font-size:9.5px}
   body.surface-mode .reader-rail-scroll .reschip .rc-remove{position:absolute;right:5px;bottom:4px;width:19px;height:19px;padding:0;border:0;border-radius:5px;background:transparent;color:rgba(220,221,228,.34);font:15px/19px var(--sans);cursor:pointer;opacity:0;transition:opacity .14s,color .14s,background .14s}
   body.surface-mode .reader-rail-scroll .reschip:hover .rc-remove,body.surface-mode .reader-rail-scroll .reschip .rc-remove:focus-visible{opacity:1}
+  body.surface-mode .reader-rail-scroll .reader-simple-row:hover .rc-r{opacity:0}
   body.surface-mode .reader-rail-scroll .reschip .rc-remove:hover{color:#f1b0aa;background:rgba(220,90,80,.14)}
-  body.surface-mode .reader-more{margin:7px 4px 9px;border:1px solid rgba(255,255,255,.065);border-radius:9px;background:rgba(255,255,255,.018);overflow:hidden}
-  body.surface-mode .reader-more>summary{display:flex;align-items:center;gap:6px;padding:9px 10px;list-style:none;cursor:pointer;color:var(--ink-dim);font:10.5px var(--mono);user-select:none}
-  body.surface-mode .reader-more>summary::-webkit-details-marker{display:none}
-  body.surface-mode .reader-more>summary:hover{color:var(--ink);background:rgba(255,255,255,.035)}
-  body.surface-mode .reader-more .more-count{color:var(--ink-faint)}
-  body.surface-mode .reader-more .more-chevron{margin-left:auto;transition:transform .16s;color:var(--ink-faint)}
-  body.surface-mode .reader-more[open] .more-chevron{transform:rotate(180deg)}
-  body.surface-mode .reader-more-body{padding:0 4px 5px;border-top:1px solid rgba(255,255,255,.05)}
-  body.surface-mode .reader-more-body .tr-sub{padding-top:8px}
+  body.surface-mode .reader-materials{margin:0 4px 10px;border:1px solid rgba(255,255,255,.065);border-radius:9px;background:rgba(255,255,255,.018);overflow:hidden}
+  body.surface-mode .reader-materials>summary{display:flex;align-items:center;gap:6px;padding:9px 10px;list-style:none;cursor:pointer;color:var(--ink-dim);font:10.5px var(--mono);user-select:none}
+  body.surface-mode .reader-materials>summary::-webkit-details-marker{display:none}
+  body.surface-mode .reader-materials>summary:hover{color:var(--ink);background:rgba(255,255,255,.035)}
+  body.surface-mode .reader-materials .material-count{color:var(--ink-faint)}
+  body.surface-mode .reader-materials .material-chevron{margin-left:auto;transition:transform .16s;color:var(--ink-faint)}
+  body.surface-mode .reader-materials[open] .material-chevron{transform:rotate(180deg)}
+  body.surface-mode .reader-material-body{padding:7px 4px 5px;border-top:1px solid rgba(255,255,255,.05)}
+  body.surface-mode .reader-material-search{box-sizing:border-box;width:calc(100% - 8px);height:30px;margin:0 4px 6px;padding:0 9px;border:1px solid rgba(255,255,255,.09);border-radius:6px;background:rgba(0,0,0,.12);color:var(--ink);outline:none;font-size:10.5px}
+  body.surface-mode .reader-material-search:focus{border-color:color-mix(in srgb,var(--run) 52%,transparent)}
+  body.surface-mode .reader-material-search::placeholder{color:var(--ink-faint)}
+  body.surface-mode .reader-material-row[hidden]{display:none}
+  body.surface-mode .reader-material-empty{padding:12px 8px;color:var(--ink-faint);font-size:10.5px;text-align:center}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:rgba(216,217,225,.46);font-size:10.5px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
   body.surface-mode .termtabs{align-items:flex-end;gap:5px}
@@ -3000,7 +3018,7 @@
       res.hidden=false;
       if(res.dataset.readerCard!==row.id){
         res.dataset.readerCard=row.id;res.dataset.readerSig=READER_SIG[row.id]||'';
-        res.innerHTML=READER_HTML[row.id]||`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div><div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
+        res.innerHTML=READER_HTML[row.id]||readerRailHead()+`<div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
         if(READER_HTML[row.id]){requestAnimationFrame(alignSurfaceResourceRail);queueMicrotask(()=>renderReader(row.id));}
       }
       if(!READER_CARDS[row.id])loadReaderResources(row,res,la);return;
@@ -3013,14 +3031,26 @@
   }
   const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',commits:'●',url:'↗'})[k]||'FILE'}
-  function readerCategoryLabel(k){return ({design:'设计',guide:'手册',research:'调研',prototype:'原型',result:'结果',review:'评审',delivery:'交付',change:'变更',reference:'参考'})[k]||''}
-  function readerResRow(r){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
+  function readerRailHead(){return `<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源</div><div class="rail-sub">按对象类型分组 · 点击在中央展开</div></div>`}
+  function readerResRow(r,domain){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
     const sm=resStLabel(resStatus(r),ty),aiPending=r.enrichment_state==='pending'||r.enrichment_state==='updating';
-    const st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):((r.type==='diff'||r.type==='commits')&&r.status?`<span class="rc-st ${r.type==='diff'?'b-open':'b-done'}">${esc(r.status)}</span>`:(aiPending?'<span class="rc-st rc-ai">理解中</span>':''));
+    const st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):((r.type==='diff'||r.type==='commits')&&r.status?`<span class="rc-st ${r.type==='diff'?'b-open':'b-done'}">${esc(r.status)}</span>`:(aiPending?'<span class="rc-st rc-ai">理解中</span>':`<span class="rc-st">${esc(readerKindLabel(r.kind))}</span>`));
     const term=remote&&isResTerminal(r)?' term':'';
-    const badge=remote?resLbl2(ty):(readerCategoryLabel(r.category)||readerKindLabel(r.kind)),sub=r.summary||r.subtitle||'',tip=[r.title,r.summary,r.locator||r.subtitle].filter(Boolean).join(' · ');
-    return `<div class="reschip reader-res k-${esc(ty)}${term}" role="button" tabindex="0" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openReaderResource(this.dataset.rid)}"><span class="rc-dot"></span><span class="rc-ty">${esc(badge)}</span><span class="rc-main"><span class="rc-l" title="${esc(tip)}">${esc(r.title)}</span><span class="rc-sub" title="${esc(r.locator||r.subtitle||'')}">${esc(sub)}</span></span><span class="rc-r">${st}</span><button class="rc-remove" title="从当前卡片隐藏这项资料" aria-label="隐藏 ${esc(r.title)}" onclick="hideReaderResource(event,'${esc(r.id)}')">×</button></div>`;}
-  function readerMoreGroup(label,items){return items.length?`<div class="tr-sub">${esc(label)} · ${items.length}</div>${items.map(readerResRow).join('')}`:''}
+    const scope=domain||'resource',tip=[r.title,r.summary,r.locator||r.subtitle].filter(Boolean).join(' · ');
+    return `<div class="reschip reader-res reader-simple-row reader-${esc(scope)}-row k-${esc(ty)}${term}" role="button" tabindex="0" data-rid="${esc(r.id)}" onclick="openReaderResource(this.dataset.rid)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openReaderResource(this.dataset.rid)}"><span class="rc-main"><span class="rc-l" title="${esc(tip)}">${esc(r.title)}</span></span><span class="rc-r">${st}</span><button class="rc-remove" title="从当前卡片隐藏这项资料" aria-label="隐藏 ${esc(r.title)}" onclick="hideReaderResource(event,'${esc(r.id)}')">×</button></div>`;}
+  function readerTypeGroup(type,items){
+    if(!items.length)return '';
+    return `<section class="reader-type-group" data-resource-type="${esc(type)}"><div class="tr-h">${esc(resLbl(type))} <span class="tr-n">· ${items.length}</span></div>${items.map(item=>readerResRow(item,'external')).join('')}</section>`;}
+  function readerMaterialsHtml(items,searchEnabled){
+    if(!items.length)return '';
+    const search=searchEnabled?`<input class="reader-material-search" type="search" placeholder="搜索本地资料…" aria-label="搜索本地资料" oninput="filterReaderMaterials(this)">`:'';
+    return `<div class="reader-domain-separator"></div><details class="reader-materials"><summary><b>本地资料</b><span class="material-count">· ${items.length}</span><span class="material-chevron">⌄</span></summary><div class="reader-material-body">${search}${items.map(item=>readerResRow(item,'material')).join('')}<div class="reader-material-empty" hidden>没有匹配的本地资料</div></div></details>`;}
+  function filterReaderMaterials(input){
+    const box=input&&input.closest('.reader-materials');if(!box)return;
+    const query=input.value.trim().toLowerCase();let visible=0;
+    box.querySelectorAll('.reader-material-row').forEach(row=>{const match=StrayWorkbenchState.matchesResourceQuery(READER_ITEMS[row.dataset.rid],query);row.hidden=!match;if(match)visible++;});
+    const empty=box.querySelector('.reader-material-empty');if(empty)empty.hidden=visible!==0;
+  }
   function readerPreviewUrl(r){
     const alt=location.hostname==='127.0.0.1'?'localhost':location.hostname==='localhost'?'127.0.0.1':location.hostname;
     const previewName=String(r.locator||r.raw_title||r.title||'').split('/').pop();
@@ -3028,7 +3058,7 @@
     return location.protocol+'//'+alt+(location.port?':'+location.port:'')+'/preview/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(previewName)+(token?'?k='+encodeURIComponent(token):'');
   }
   function readerLoadError(card,res,message){
-    const h=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div><div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
+    const h=readerRailHead()+`<div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
     READER_HTML[card]=h;res.innerHTML=h;res.hidden=false;
   }
   function retryReaderResources(card){
@@ -3046,25 +3076,14 @@
       // other 4s refresh look like a first load and restore stale server state, so a tab
       // opened by the first click could disappear before its state save completed.
       READER_CARDS[card]={...d,loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
-      const remote=sortRes((d.resources||[]).filter(x=>x.type==='url')),files=(d.resources||[]).filter(x=>x.type==='file'),primaryFiles=files.filter(x=>x.importance==='primary'),referenceFiles=files.filter(x=>x.importance!=='primary'),diffs=(d.resources||[]).filter(x=>x.type==='diff'),commits=(d.resources||[]).filter(x=>x.type==='commits'),many=remote.length+files.length+diffs.length+commits.length>8;
-      const head=`<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源与代码位置</div><div class="rail-sub">点击资料，在中央工作区展开</div></div>`;
-      let rows='',more=[];if(remote.length){const activeRemote=remote.filter(x=>!isResTerminal(x)),doneRemote=remote.filter(isResTerminal),direct=many?activeRemote.slice(0,4):activeRemote;
-        rows=`<div class="tr-h">${t('sec_resources','外部资源')} <span class="tr-n">· ${remote.length}</span></div>`;
-        if(direct.length)rows+=`<div class="tr-sub">${t('tr_active','待你处理')}</div>`+direct.map(readerResRow).join('');
-        if(many){more.push([t('tr_active','待你处理'),activeRemote.slice(4)],[t('tr_done','已完成'),doneRemote]);}
-        else if(doneRemote.length)rows+=`<div class="tr-sub">${t('tr_done','已完成')}</div>`+doneRemote.map(readerResRow).join('');}
-      const rankedFiles=primaryFiles.concat(referenceFiles),directPrimary=many?rankedFiles.slice(0,5):primaryFiles;
-      if(directPrimary.length)rows+=`<div class="tr-h tr-h2">关键资料 <span class="tr-n">· ${directPrimary.length}</span></div>`+directPrimary.map(readerResRow).join('');
-      if(many){more.push(['其他资料',rankedFiles.slice(5)]);}
-      else if(referenceFiles.length)rows+=`<div class="tr-h tr-h2">参考资料 <span class="tr-n">· ${referenceFiles.length}</span></div>`+referenceFiles.map(readerResRow).join('');
-      const directDiffs=many?diffs.slice(0,2):diffs,directCommits=many?commits.slice(0,2):commits;
-      if(directDiffs.length||directCommits.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${diffs.length+commits.length}</span></div>`+directDiffs.map(readerResRow).join('')+directCommits.map(readerResRow).join('');
-      if(many)more.push(['其他代码变更',diffs.slice(2).concat(commits.slice(2))]);
-      const moreCount=more.reduce((n,x)=>n+x[1].length,0);if(moreCount)rows+=`<details class="reader-more"><summary>更多资料 <span class="more-count">· ${moreCount}</span><span class="more-chevron">⌄</span></summary><div class="reader-more-body">${more.map(x=>readerMoreGroup(x[0],x[1])).join('')}</div></details>`;
-      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">优先展示待处理与关键资料；其余内容收进“更多资料”。</div>`;const h=head+`<div class="reader-rail-scroll">${rows}</div>`+foot;
+      const rail=StrayWorkbenchState.buildResourceRailModel(d.resources||[]);
+      let rows=rail.externalGroups.map(group=>readerTypeGroup(group.type,group.items)).join('');
+      rows+=readerMaterialsHtml(rail.localMaterials,rail.localSearchEnabled);
+      if(rail.codeChanges.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${rail.codeChanges.length}</span></div>`+rail.codeChanges.map(item=>readerResRow(item,'change')).join('');
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">状态只改变行内标记，不改变资源所属分组。</div>`;const h=readerRailHead()+`<div class="reader-rail-scroll">${rows}</div>`+foot;
       const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
       READER_HTML[card]=h;READER_SIG[card]=sig;
-      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,moreOpen=!!res.querySelector('.reader-more[open]');res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll'),nextMore=res.querySelector('.reader-more');if(next)next.scrollTop=top;if(nextMore&&moreOpen)nextMore.open=true;}
+      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,materials=res.querySelector('.reader-materials'),materialsOpen=!!(materials&&materials.open),search=materials&&materials.querySelector('.reader-material-search'),query=search&&search.value||'';res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll'),nextMaterials=res.querySelector('.reader-materials'),nextSearch=nextMaterials&&nextMaterials.querySelector('.reader-material-search');if(next)next.scrollTop=top;if(nextMaterials&&materialsOpen)nextMaterials.open=true;if(nextSearch&&query){nextSearch.value=query;filterReaderMaterials(nextSearch);}}
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}

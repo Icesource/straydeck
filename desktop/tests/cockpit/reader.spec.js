@@ -26,6 +26,18 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       id: 'rid-done', card_id: 'card-1', type: 'url', kind: 'url',
       resource_type: 'mr', ref_id: '28591662', title: '已沉淀排查手册', subtitle: 'mw-docs · !28591662', status: 'merged', url: 'https://example.test/mr/28591662', mtime: 0,
     }, {
+      id: 'rid-issue', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'issue', ref_id: '82910041', title: '长跑卡片资源过载', status: 'open', url: 'https://example.test/issue/82910041', mtime: 0,
+    }, {
+      id: 'rid-cr', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'cr', ref_id: '34600001', title: 'Opt-1 生产切换', status: 'approved', url: 'https://example.test/cr/34600001', mtime: 0,
+    }, {
+      id: 'rid-deploy', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'deployment', ref_id: '155000211', title: '控制面权威模式发布', status: 'pending', url: 'https://example.test/deploy/155000211', mtime: 0,
+    }, {
+      id: 'rid-doc', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'doc', ref_id: 'DD-049', title: '卡片资源智能层决策', status: '', url: 'https://example.test/docs/DD-049', mtime: 0,
+    }, {
       id: 'rid-md', card_id: 'card-1', type: 'file', kind: 'markdown',
       raw_title: 'guide.md', title: 'Agent 双路线设计', summary: '说明 Claude 与 Codex 的接棒边界。',
       subtitle: 'docs/guide.md', locator: 'docs/guide.md', status: '会话相关', mtime: 1,
@@ -41,12 +53,13 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     }, { id: 'rid-commits', card_id: 'card-1', type: 'commits', kind: 'commits',
       title: 'claude-stray 分支提交', subtitle: 'feature/workbench · 3 commits ahead main', status: '3 个', mtime: 1,
     }];
-    for(let i=1;i<=8;i++)resources.push({
+    for(let i=1;i<=20;i++)resources.push({
       id:`rid-ref-${i}`,card_id:'card-1',type:'file',kind:'markdown',raw_title:`reference-${i}.md`,
       title:`参考资料 ${i}`,summary:`长卡片积累的第 ${i} 份背景资料。`,subtitle:`docs/reference-${i}.md`,
       locator:`docs/reference-${i}.md`,status:'会话相关',mtime:i+2,category:'reference',
       importance:'reference',enrichment_state:'ready',
     });
+    window.__READER_RESOURCES = resources;
     window.fetch = (url, opts = {}) => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card, child] }] }, archived: [], config: { lang: 'zh' } });
@@ -77,24 +90,48 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
   const sameTabAnimation = await page.evaluate(() => { const f=document.querySelector('.termstack iframe[data-sid="sid-1"]');f.style.animation='none';setActiveTerm('sid-1');return f.style.animation; });
   expect(sameTabAnimation).not.toContain('termSwap');
-  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('claude-stray · !28591661');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).not.toContainText('claude-stray · !28591661');
+  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' }).locator('.rc-l')).toHaveAttribute('title', /claude-stray · !28591661/);
   await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('已通过');
-  await expect(page.locator('.termres .reader-res', { hasText: '补齐资源工作面层级' })).toContainText('MR');
-  await expect(page.locator('.termres')).toContainText('外部资源');
-  await expect(page.locator('.termres')).toContainText('待你处理');
-  await expect(page.locator('.termres')).toContainText('已完成');
-  await expect(page.locator('.termres')).toContainText('关键资料');
-  await expect(page.locator('.reader-more')).toContainText('更多资料 · 6');
-  await expect(page.locator('.reader-more')).not.toHaveAttribute('open', '');
-  await expect(page.locator('.reader-more .reader-res')).toHaveCount(6);
-  await expect(page.locator('.reader-rail-scroll > .reader-res')).toHaveCount(8);
+  await expect(page.locator('.reader-type-group')).toHaveCount(5);
+  await expect(page.locator('.reader-type-group').nth(0).locator('.tr-h')).toContainText('MR · 2');
+  await expect(page.locator('.reader-type-group').nth(1).locator('.tr-h')).toContainText('ISSUE · 1');
+  await expect(page.locator('.reader-type-group').nth(2).locator('.tr-h')).toContainText('CR · 1');
+  await expect(page.locator('.reader-type-group').nth(3).locator('.tr-h')).toContainText('DEPLOY · 1');
+  await expect(page.locator('.reader-type-group').nth(4).locator('.tr-h')).toContainText('DOC · 1');
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"] .reader-external-row')).toHaveCount(2);
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"]')).toContainText('已沉淀排查手册');
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"]')).toContainText('已合并');
+  await expect(page.locator('.reader-external-row')).toHaveCount(6);
+  await expect(page.locator('.reader-external-row .rc-ty')).toHaveCount(0);
+  await expect(page.locator('.termres')).not.toContainText('待你处理');
+  await expect(page.locator('.termres')).not.toContainText('关键资料');
+  await expect(page.locator('.termres')).not.toContainText('更多资料');
+  await expect(page.locator('.reader-materials')).not.toHaveAttribute('open', '');
+  await expect(page.locator('.reader-materials summary')).toContainText(/本地资料\s*· 22/);
+  await expect(page.locator('.reader-material-row')).toHaveCount(22);
+  await expect(page.locator('.reader-material-search')).toHaveCount(1);
   await expect(page.locator('.termres .reader-res', { hasText: 'claude-stray 分支提交' })).toContainText('3 个');
-  await page.locator('.reader-more summary').click();
-  await expect(page.locator('.reader-more')).toHaveAttribute('open', '');
-  await expect(resource).toContainText('说明 Claude 与 Codex 的接棒边界。');
-  await expect(resource).toContainText('设计');
-  await expect(page.locator('.termres .reader-res', { hasText: '已沉淀排查手册' })).toContainText('已合并');
-  await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源与代码位置');
+  await page.locator('.reader-materials summary').click();
+  await expect(page.locator('.reader-materials')).toHaveAttribute('open', '');
+  await page.locator('.reader-material-search').fill('Agent 双路线');
+  await expect(page.locator('.reader-material-row:visible')).toHaveCount(1);
+  await expect(page.locator('.reader-material-row:visible')).toContainText('Agent 双路线设计');
+  await page.evaluate(async () => {
+    window.__READER_RESOURCES.find(item => item.id === 'rid-done').status = 'closed';
+    const row = findRowForSid('sid-1'), rail = document.querySelector('.termres');
+    delete rail.dataset.readerSig;
+    await loadReaderResources(row, rail, codeLocList(row), true);
+  });
+  await expect(page.locator('.reader-materials')).toHaveAttribute('open', '');
+  await expect(page.locator('.reader-material-search')).toHaveValue('Agent 双路线');
+  await expect(page.locator('.reader-material-row:visible')).toHaveCount(1);
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"]')).toContainText('已关闭');
+  await page.locator('.reader-material-search').fill('');
+  await expect(page.locator('.reader-material-row:visible')).toHaveCount(22);
+  await expect(resource.locator('.rc-sub')).toHaveCount(0);
+  await expect(page.locator('.reader-rail-head .rail-title')).toHaveText('外部资源');
+  await expect(page.locator('.reader-rail-head .rail-sub')).toHaveText('按对象类型分组 · 点击在中央展开');
   await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railCenterGap:Math.round((r.top+r.bottom-c.top-c.bottom)/2),railBottomOver:Math.round(r.bottom-c.bottom)}; });
   expect(geometry.left).toBe(248); expect(geometry.right).toBe(280);
@@ -102,8 +139,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
   expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
   expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
-  const subtitleStyle=await resource.locator('.rc-sub').evaluate(el=>({font:getComputedStyle(el).fontSize,color:getComputedStyle(el).color}));
-  expect(subtitleStyle.font).toBe('10.5px');expect(subtitleStyle.color).not.toBe('rgba(0, 0, 0, 0)');
+  const resourceStyle=await resource.locator('.rc-l').evaluate(el=>({font:getComputedStyle(el).fontSize,whiteSpace:getComputedStyle(el).whiteSpace,lineHeight:getComputedStyle(el).lineHeight}));
+  expect(resourceStyle).toEqual({font:'11.5px',whiteSpace:'nowrap',lineHeight:'34px'});
   await page.locator('.ttab.on > .tt-status:not(.ttd)').evaluate(el => el.classList.add('running'));
   const tabStyle = await page.locator('.ttab.on').evaluate(el => { const s=getComputedStyle(el),d=getComputedStyle(el.querySelector('.tt-status'));return {height:s.height,font:s.fontSize,weight:s.fontWeight,gap:s.gap,border:s.borderTopColor,bg:s.backgroundColor,dot:d.width,spin:d.animationName}; });
   expect(tabStyle).toMatchObject({height:'40px',font:'11.5px',weight:'500',gap:'7px',bg:'rgb(29, 29, 36)',dot:'9px',spin:'spin'});
@@ -141,6 +178,9 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     };
     window.__READER_RENDER_SPAM=setInterval(()=>renderReader('card-1'),25);
   });
+  if (!(await page.locator('.reader-materials').evaluate(el => el.open))) {
+    await page.locator('.reader-materials summary').click();
+  }
   await resource.click();
   expect(await page.evaluate(() => ({ current: currentReaderCard(), state: WORKBENCH.readerSnapshot('card-1'), paneHidden: document.querySelector('.readerpane').hidden }))).toEqual({ current: 'card-1', state: { open: ['rid-md'], active: 'rid-md', mode: 'split', ratio: .52 }, paneHidden: false });
   await expect(page.locator('.readerdoc h1')).toHaveText('双路线');

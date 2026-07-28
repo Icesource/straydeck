@@ -8,6 +8,40 @@
   const unique = values => [...new Set((values || []).filter(Boolean).map(String))];
   const clone = value => JSON.parse(JSON.stringify(value));
   const defaultReader = () => ({ open: [], active: null, mode: 'hidden', ratio: 0.52 });
+  const RESOURCE_TYPE_ORDER = Object.freeze(['mr', 'pr', 'issue', 'cr', 'deployment', 'doc', 'other']);
+
+  function resourceObjectType(resource) {
+    if (!resource || resource.type !== 'url') return '';
+    const type = String(resource.resource_type || 'other').toLowerCase();
+    return RESOURCE_TYPE_ORDER.includes(type) ? type : 'other';
+  }
+
+  function buildResourceRailModel(resources) {
+    const items = Array.isArray(resources) ? resources.filter(Boolean) : [];
+    const remote = items.filter(item => item.type === 'url');
+    const localMaterials = items.filter(item => item.type === 'file');
+    return {
+      externalGroups: RESOURCE_TYPE_ORDER.map(type => ({
+        type,
+        items: remote.filter(item => resourceObjectType(item) === type),
+      })).filter(group => group.items.length),
+      localMaterials,
+      localSearchEnabled: localMaterials.length > 20,
+      codeChanges: items.filter(item => item.type === 'diff' || item.type === 'commits'),
+    };
+  }
+
+  function matchesResourceQuery(resource, query) {
+    const needle = String(query || '').trim().toLowerCase();
+    if (!needle) return true;
+    return [
+      resource && resource.title,
+      resource && resource.raw_title,
+      resource && resource.locator,
+      resource && resource.subtitle,
+      resource && resource.summary,
+    ].filter(Boolean).join(' ').toLowerCase().includes(needle);
+  }
 
   function normalizeReader(input) {
     const state = input || {};
@@ -178,5 +212,11 @@
     }
   }
 
-  return { WorkbenchStateKernel, normalizeReader };
+  return {
+    WorkbenchStateKernel,
+    normalizeReader,
+    RESOURCE_TYPE_ORDER,
+    buildResourceRailModel,
+    matchesResourceQuery,
+  };
 });
