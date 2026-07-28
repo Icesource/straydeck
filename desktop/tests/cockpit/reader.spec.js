@@ -21,11 +21,11 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     const child = { id: 'card-child', name: '生产界面对齐', agent: 'codex', status: 'active',
       sessions: ['sid-child'], parent_session_id: 'sid-1', artifacts: [], last_activity_at: new Date().toISOString() };
     const resources = [{
-      id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url',
-      resource_type: 'mr', ref_id: '28591661', title: '补齐资源工作面层级', subtitle: 'claude-stray · !28591661', status: 'approved', url: 'https://example.test/mr/28591661', mtime: 0,
-    }, {
       id: 'rid-done', card_id: 'card-1', type: 'url', kind: 'url',
       resource_type: 'mr', ref_id: '28591662', title: '已沉淀排查手册', subtitle: 'mw-docs · !28591662', status: 'merged', url: 'https://example.test/mr/28591662', mtime: 0,
+    }, {
+      id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url',
+      resource_type: 'mr', ref_id: '28591661', title: '补齐资源工作面层级', subtitle: 'claude-stray · !28591661', status: 'approved', url: 'https://example.test/mr/28591661', mtime: 0,
     }, {
       id: 'rid-issue', card_id: 'card-1', type: 'url', kind: 'url',
       resource_type: 'issue', ref_id: '82910041', title: '长跑卡片资源过载', status: 'open', url: 'https://example.test/issue/82910041', mtime: 0,
@@ -107,6 +107,8 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.reader-type-group').nth(3).locator('.tr-h')).toContainText('DEPLOY · 1');
   await expect(page.locator('.reader-type-group').nth(4).locator('.tr-h')).toContainText('DOC · 1');
   await expect(page.locator('.reader-type-group[data-resource-type="mr"] .reader-external-row')).toHaveCount(2);
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"] .reader-external-row').nth(0)).toContainText('补齐资源工作面层级');
+  await expect(page.locator('.reader-type-group[data-resource-type="mr"] .reader-external-row').nth(1)).toContainText('已沉淀排查手册');
   await expect(page.locator('.reader-type-group[data-resource-type="mr"]')).toContainText('已沉淀排查手册');
   await expect(page.locator('.reader-type-group[data-resource-type="mr"]')).toContainText('已合并');
   await expect(page.locator('.reader-external-row')).toHaveCount(6);

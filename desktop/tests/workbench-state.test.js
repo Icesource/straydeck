@@ -65,11 +65,14 @@ test('persistence operations for one state stream stay ordered', async () => {
   assert.deepEqual(seen, ['open', 'close']);
 });
 
-test('resource rail uses stable external object types instead of AI or status buckets', () => {
+test('resource rail groups by stable object type and sinks settled rows within each group', () => {
   const resources = [
-    { id: 'mr-done', type: 'url', resource_type: 'mr', status: 'merged', importance: 'reference' },
+    { id: 'mr-review-a', type: 'url', resource_type: 'mr', status: 'pending', importance: 'reference' },
+    { id: 'mr-done', type: 'url', resource_type: 'mr', status: 'merged', importance: 'primary' },
     { id: 'issue-open', type: 'url', resource_type: 'issue', status: 'open', importance: 'primary' },
-    { id: 'mr-open', type: 'url', resource_type: 'mr', status: 'approved', importance: 'primary' },
+    { id: 'mr-approved', type: 'url', resource_type: 'mr', status: 'approved', importance: 'reference' },
+    { id: 'mr-review-b', type: 'url', resource_type: 'mr', status: 'pending', importance: 'primary' },
+    { id: 'mr-closed', type: 'url', resource_type: 'mr', status: 'closed' },
     { id: 'cr-done', type: 'url', resource_type: 'cr', status: 'closed' },
     { id: 'unknown-link', type: 'url', resource_type: 'wiki' },
     { id: 'guide', type: 'file', kind: 'markdown', importance: 'primary' },
@@ -82,7 +85,7 @@ test('resource rail uses stable external object types instead of AI or status bu
     group.type,
     group.items.map(item => item.id),
   ]), [
-    ['mr', ['mr-done', 'mr-open']],
+    ['mr', ['mr-review-a', 'mr-approved', 'mr-review-b', 'mr-done', 'mr-closed']],
     ['issue', ['issue-open']],
     ['cr', ['cr-done']],
     ['other', ['unknown-link']],

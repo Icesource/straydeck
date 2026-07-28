@@ -9,11 +9,23 @@
   const clone = value => JSON.parse(JSON.stringify(value));
   const defaultReader = () => ({ open: [], active: null, mode: 'hidden', ratio: 0.52 });
   const RESOURCE_TYPE_ORDER = Object.freeze(['mr', 'pr', 'issue', 'cr', 'deployment', 'doc', 'other']);
+  const SETTLED_RESOURCE_STATUSES = Object.freeze([
+    'merged', 'closed', 'wontfix', 'released', 'stale', 'live',
+  ]);
 
   function resourceObjectType(resource) {
     if (!resource || resource.type !== 'url') return '';
     const type = String(resource.resource_type || 'other').toLowerCase();
     return RESOURCE_TYPE_ORDER.includes(type) ? type : 'other';
+  }
+
+  function activeResourcesFirst(resources) {
+    const active = [], settled = [];
+    for (const resource of resources || []) {
+      const status = String(resource && resource.status || '').toLowerCase();
+      (SETTLED_RESOURCE_STATUSES.includes(status) ? settled : active).push(resource);
+    }
+    return [...active, ...settled];
   }
 
   function buildResourceRailModel(resources) {
@@ -23,7 +35,7 @@
     return {
       externalGroups: RESOURCE_TYPE_ORDER.map(type => ({
         type,
-        items: remote.filter(item => resourceObjectType(item) === type),
+        items: activeResourcesFirst(remote.filter(item => resourceObjectType(item) === type)),
       })).filter(group => group.items.length),
       localMaterials,
       localSearchEnabled: localMaterials.length > 20,
