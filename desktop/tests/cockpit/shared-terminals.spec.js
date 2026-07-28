@@ -30,6 +30,25 @@ test('dashboard refresh never auto-creates ttyds for attention cards', async () 
   expect(source).not.toContain('_preWarmed');
 });
 
+test('only the visible terminal may report a slow first frame', async ({ page }) => {
+  await mount(page);
+  const state = await page.evaluate(() => {
+    const modal = window.getTermModal();
+    modal.dataset.sid = 'visible-card';
+    const visible = document.createElement('iframe');
+    visible.dataset.sid = 'visible-card';
+    const background = document.createElement('iframe');
+    background.dataset.sid = 'background-card';
+    background.className = 'off';
+    modal.querySelector('.termstack').append(visible, background);
+    return {
+      visible: window.isForegroundTermFrame(visible),
+      background: window.isForegroundTermFrame(background),
+    };
+  });
+  expect(state).toEqual({ visible: true, background: false });
+});
+
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
 async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
   await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {

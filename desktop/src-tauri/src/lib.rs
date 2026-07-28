@@ -1282,16 +1282,20 @@ fn set_policy(regular: bool) {
 
 /// 召唤工作面时该用哪种策略:
 /// - **看板当前聚焦 → 保持 Regular**，Opt-1 作为同一 app 的辅助面板出现。
-/// - **从 Finder 桌面召唤且看板仍在原生全屏 → 保持 Regular**。把整个
-///   app 降成 Accessory 会让后台看板失去持有全屏 Space 的资格。
-/// - **从其他应用召唤 → Accessory**，即便看板在另一个 Space 仍是原生全屏。
+/// - **Finder 桌面 + 后台全屏看板 → 保持 Regular**。把整个 app 从 Regular
+///   降成 Accessory 会让 WindowServer 把主窗从独立 fullscreen Space 搬回
+///   desktop Space；此时 `is_fullscreen()` / AXFullScreen 仍可能返回 true，
+///   不能据此误判全屏仍被保留。
+/// - **其他应用在前台 → Accessory**，工作面才能浮在该应用的 fullscreen
+///   Space 上，并正确取得输入法上下文。
 ///
 /// macOS 的输入法服务按 active application + current Space 绑定 text client。
 /// 后台全屏看板若继续把整个 Stray 钉在 Regular，工作面虽然能被
 /// `orderFrontRegardless` 画到另一个全屏 app 上，IME client 却仍归属于后台看板的
 /// fullscreen Space：英文键能进，中文候选窗不出现，并伴随 IMKCFRunLoopWakeUp 错误。
-/// Accessory 只在用户显式召唤工作面时切换；看板窗口本身不 hide、不 toggleFullscreen，
-/// 回到 Opt-3 时 open_dashboard 会显式恢复 Regular。
+/// Accessory 只在用户显式召唤工作面时切换；看板窗口本身不 hide、不
+/// toggleFullscreen。Finder 桌面是例外，因为此时没有外部 fullscreen app
+/// 需要 Accessory 浮层能力，保住 Opt-3 的独立 Space 优先。
 ///
 /// 这里只在用户显式召唤工作面时读取状态,不在 Fullscreen/Focused 窗口事件的切换瞬间读取;
 /// 后者会拿到过渡态假值,是之前两版掉全屏 bug 的来源。
@@ -1431,7 +1435,7 @@ mod policy_tests {
     }
 
     #[test]
-    fn desktop_origin_preserves_the_background_fullscreen_dashboard() {
+    fn desktop_origin_preserves_the_background_fullscreen_dashboard_policy() {
         assert!(dashboard_requires_regular(false, true, true));
     }
 
