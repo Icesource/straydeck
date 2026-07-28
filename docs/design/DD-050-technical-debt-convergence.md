@@ -82,6 +82,14 @@ audited importer 与 authoritative cutover；旧源现为兼容投影/回滚输�
 因账号订阅不可用延后，adapter/Hook 契约继续作为默认门禁。旧 JSON writer 的最终退役仍
 属于 P1 收尾，因此本阶段尚未整体关闭。
 
+**2026-07-28 补充**：生产暴露了 checkout、长驻 serve/desktop 与短命 Hook 的 release
+并不原子。新 Hook 曾热迁移旧服务正在使用的 SQLite，导致终端 WebSocket 被附带的控制面
+异常截断；另有 Codex SessionStart 只进入兼容 registry、未绑定 SQLite，随后被误判为
+`terminal_holder_exited`。P1 收尾因此增加以下硬条件：普通 Hook 禁止 schema migration；
+serve 启动/显式维护是唯一 migration owner；关键 SessionStart 事件可经版本中立 inbox
+重放；transport 先转发、状态观察失败不得影响连接；migration/import 必须能收敛已捕获
+SID 与误失败 attempt；生产切换必须核对 serve/desktop/Hook build identity。
+
 ### P2：按责任抽取热点
 
 后端优先抽取：

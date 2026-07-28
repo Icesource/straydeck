@@ -168,6 +168,24 @@ unsafe fn object_class_name(value: *mut objc::runtime::Object) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
+unsafe fn nsstring_value(value: *mut objc::runtime::Object) -> Option<String> {
+    use objc::{msg_send, sel, sel_impl};
+    if value.is_null() {
+        return None;
+    }
+    let bytes: *const std::os::raw::c_char = msg_send![value, UTF8String];
+    if bytes.is_null() {
+        None
+    } else {
+        Some(
+            std::ffi::CStr::from_ptr(bytes)
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+}
+
 /// Atomically claim AppKit keyboard/IME ownership for the reused work surface.
 /// The caller runs this on the main thread after ordering the surface onto the
 /// current Space.  Merely focusing xterm's DOM textarea cannot repair a stale
@@ -328,6 +346,31 @@ pub fn frontmost_application_pid() -> Option<i32> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost_application_pid() -> Option<i32> {
+    None
+}
+
+/// Bundle identifier of the application that owns the current Space.
+///
+/// This is intentionally sampled only during an explicit Opt-1 invocation.
+/// Window focus/fullscreen callbacks observe transitional AppKit state and must
+/// not use this helper to drive activation policy.
+#[cfg(target_os = "macos")]
+pub fn frontmost_application_bundle_id() -> Option<String> {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let application: *mut Object = msg_send![workspace, frontmostApplication];
+        if application.is_null() {
+            return None;
+        }
+        let identifier: *mut Object = msg_send![application, bundleIdentifier];
+        nsstring_value(identifier)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_application_bundle_id() -> Option<String> {
     None
 }
 

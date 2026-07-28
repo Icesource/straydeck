@@ -90,6 +90,24 @@ except Exception as _control_plane_import_error:
     print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
     _control_plane = None
 
+try:
+    import _runtime_identity
+    _RUNTIME_IDENTITY = _runtime_identity.process_identity(
+        REPO_ROOT,
+        component="serve",
+        schema_supported=(
+            _control_plane.SCHEMA_VERSION if _control_plane is not None else None
+        ),
+    )
+except Exception as _runtime_identity_error:
+    print(f"[serve] runtime identity unavailable: {_runtime_identity_error}",
+          file=sys.stderr)
+    _runtime_identity = None
+    _RUNTIME_IDENTITY = {
+        "component": "serve", "pid": os.getpid(),
+        "error": str(_runtime_identity_error),
+    }
+
 import _terminal_supervisor
 import _session_recovery
 
@@ -133,7 +151,10 @@ def _control_shadow_import() -> dict:
     if _control_plane is None:
         return {"ok": False, "error": "module unavailable"}
     try:
-        result = _control_plane.import_legacy(CACHE_DIR)
+        # Schema ownership belongs to the newly-starting serve process. Agent
+        # hooks and helper CLIs may run newer working-tree code while the old
+        # production process is still alive; they must never migrate its DB.
+        result = _control_plane.import_legacy(CACHE_DIR, allow_migrate=True)
         return {"ok": True, **result}
     except Exception as error:
         if _control_required():
@@ -543,25 +564,50 @@ def _write_terminal_tabs(doc: dict) -> dict:
     return clean
 
 
+def _chat_tab_identity(tab_ref: str) -> str:
+    if not str(tab_ref).startswith("chat::"):
+        return ""
+    agent = str(tab_ref).split("::", 1)[1]
+    if agent not in ("claude", "codex"):
+        return ""
+    session = _chat.session_for(CACHE_DIR, agent) or {}
+    return str(session.get("sid") or session.get("token") or "")
+
+
+def _chat_tab_ref_for_identity(identity: str) -> str:
+    identity = str(identity or "")
+    if not identity:
+        return ""
+    for agent in ("claude", "codex"):
+        session = _chat.session_for(CACHE_DIR, agent) or {}
+        if identity in (str(session.get("sid") or ""),
+                        str(session.get("token") or "")):
+            return "chat::" + agent
+    return ""
+
+
 def _control_terminal_tabs_doc(store=None) -> dict:
-    """Compatibility projection: Card IDs in SQLite -> legacy sid/token tabs."""
+    """Compatibility projection: typed SQLite tabs -> legacy sid/token tabs."""
     store = store or _control_store()
     if store is None:
         return _load_terminal_tabs()
     workbench = store.workbench()
     identities = {}
-    for card_id in workbench.get("open_card_ids") or []:
-        state = store.public_state(card_id)
-        if not state:
-            continue
-        card, attempt = state["card"], state.get("attempt") or {}
-        identity = card.get("current_session_id") or attempt.get("token")
+    tab_refs = workbench.get("open_tab_refs") or workbench.get("open_card_ids") or []
+    for tab_ref in tab_refs:
+        identity = _chat_tab_identity(tab_ref)
+        if not identity:
+            state = store.public_state(tab_ref)
+            if not state:
+                continue
+            card, attempt = state["card"], state.get("attempt") or {}
+            identity = card.get("current_session_id") or attempt.get("token")
         if identity:
-            identities[card_id] = str(identity)
-    sids = [identities[card_id] for card_id in workbench.get("open_card_ids") or []
-            if card_id in identities]
+            identities[tab_ref] = str(identity)
+    sids = [identities[tab_ref] for tab_ref in tab_refs if tab_ref in identities]
     return {"sids": sids,
-            "active": identities.get(workbench.get("active_card_id"), "")}
+            "active": identities.get(
+                workbench.get("active_tab_ref") or workbench.get("active_card_id"), "")}
 
 
 def _sync_terminal_tabs_from_control(store=None) -> dict:
@@ -670,19 +716,22 @@ def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[d
         if _control_authoritative():
             store = _control_store()
             card_id = store.resolve_card_id(sid) if store is not None else None
-            if card_id:
+            system_ref = _chat_tab_ref_for_identity(sid)
+            if card_id or system_ref:
                 current = store.workbench()
-                opened = current.get("open_card_ids") or []
-                active = current.get("active_card_id")
+                target = card_id or system_ref
+                opened = current.get("open_tab_refs") or current.get("open_card_ids") or []
+                active = current.get("active_tab_ref") or current.get("active_card_id")
                 needs_write = ((action in ("open", "activate")
-                                and (card_id not in opened or active != card_id))
-                               or (action == "close" and card_id in opened))
+                                and (target not in opened or active != target))
+                               or (action == "close" and target in opened))
                 if needs_write:
-                    store.apply_workbench(
-                        action, card_id,
-                        event_id=("legacy-tab::" + action + "::" + sid + "::"
-                                  + str(stamp)),
-                    )
+                    event_id = ("legacy-tab::" + action + "::" + sid + "::"
+                                + str(stamp))
+                    if card_id:
+                        store.apply_workbench(action, card_id, event_id=event_id)
+                    else:
+                        store.apply_system_tab(action, system_ref, event_id=event_id)
                 return _sync_terminal_tabs_from_control(store), True
         if action in ("open", "activate"):
             return _remember_terminal_tabs([sid], sid), True
@@ -930,6 +979,67 @@ def _control_fail_unbound_attempt(identity: str, ent: dict, *, reason: str) -> N
         return
 
     def fail():
+        # The legacy create registry is still a durable compatibility inbox
+        # while DD-048 rolls through existing installations.  Codex only puts
+        # a SID here after SessionStart; Claude pre-mints one, so require its
+        # transcript as proof.  Once that proof exists, a dead/missing ttyd is
+        # merely a disposable view failure and must never overwrite the
+        # successful launch with terminal_holder_exited.
+        captured_token = ""
+        captured = None
+        if _created is not None:
+            try:
+                for token, value in _created.load(str(CREATED_JSON)).items():
+                    if not isinstance(value, dict):
+                        continue
+                    aliases = {
+                        str(token), str(value.get("sid") or ""),
+                        str(value.get("card_id") or ""),
+                    }
+                    if str(identity) in aliases or str(ent.get("route_key") or "") in aliases:
+                        captured_token, captured = str(token), value
+                        break
+            except Exception:
+                captured = None
+        captured_sid = str((captured or {}).get("sid") or "")
+        captured_agent = str((captured or {}).get("agent") or ent.get("agent") or "")
+        session_proven = bool(
+            captured_sid
+            and (
+                captured_agent == "codex"
+                or _session_jsonl_exists(captured_sid)
+            )
+        )
+        if session_proven:
+            try:
+                state_card = (
+                    (captured or {}).get("card_id")
+                    or ent.get("card_id")
+                    or store.resolve_card_id(identity)
+                )
+                store.bind_session(
+                    sid=captured_sid,
+                    agent=captured_agent or "claude",
+                    source="startup",
+                    card_id=state_card,
+                    launch_token=captured_token or None,
+                    event_id=(
+                        "compat-captured-session::"
+                        + (captured_token or str(state_card))
+                        + "::" + captured_sid
+                    ),
+                )
+            except Exception as error:
+                # A schema-version mismatch may temporarily prevent the
+                # authoritative write.  The captured SID remains durable and
+                # startup import will converge it; never replace stronger
+                # SessionStart evidence with a false launch failure.
+                print(
+                    "[serve] deferred captured session bind before terminal "
+                    f"failure: {error}",
+                    file=sys.stderr,
+                )
+            return None
         card_id = (ent.get("card_id") or store.resolve_card_id(identity)
                    or store.resolve_card_id(ent.get("route_key") or ""))
         state = store.public_state(card_id) if card_id else None
@@ -1232,6 +1342,10 @@ def _refresh_tmux_terminal(ent: dict) -> int:
     tmux = shutil.which("tmux")
     if not name or not tmux:
         return 0
+    # Existing tmux servers do not re-read the generated config. Enforce the
+    # layout option before repainting so a narrower Opt-1 client can immediately
+    # become the authoritative terminal width.
+    _ensure_tmux_window_size()
     try:
         found = subprocess.run(
             [tmux, "-L", _TMUX_SOCKET, "list-clients", "-t", name,
@@ -1274,6 +1388,26 @@ def _schedule_terminal_repaint(ent: dict) -> None:
 
     threading.Thread(target=repaint, daemon=True,
                      name="ccw-terminal-repaint").start()
+
+
+def _forward_terminal_ws_chunk(data: bytes, *, from_upstream: bool,
+                               client, upstream, interactive_marked: bool,
+                               on_first_upstream) -> bool:
+    """Forward transport bytes before recording any control-plane observation.
+
+    The upstream's first bytes are ttyd's HTTP 101 response. A schema mismatch,
+    locked SQLite file, or stale runtime observation must never suppress that
+    handshake and turn every terminal into an unexplained black screen.
+    """
+    (client if from_upstream else upstream).sendall(data)
+    if from_upstream and not interactive_marked:
+        try:
+            on_first_upstream()
+        except Exception as error:
+            print(f"[serve] terminal observation after WS handshake failed: {error}",
+                  file=sys.stderr)
+        return True
+    return interactive_marked
 
 
 def _classify_terminals(terminals: dict, pid_alive, holder_alive,
@@ -1891,6 +2025,7 @@ def _background_worker():
 
 def _rekey_captured_terminals() -> None:
     """Move token-keyed Codex card/chat terminals to captured real sids."""
+    _bind_captured_sessions()
     _recover_unbound_codex_sessions()
     changed = False
     rekeyed_tabs = []
@@ -1916,6 +2051,65 @@ def _rekey_captured_terminals() -> None:
         _save_terminals()
         for token, sid in rekeyed_tabs:
             _replace_terminal_tab_identity(token, sid)
+
+
+def _bind_captured_sessions() -> list[tuple[str, str]]:
+    """Drain SessionStart facts captured by the compatibility registry.
+
+    Hooks and the long-running server may briefly execute different releases.
+    ``created-cards.json`` is the version-neutral inbox both releases already
+    understand.  Let the running server consume its SID using the server's own
+    loaded Store/schema instead of requiring a newer hook to mutate SQLite
+    directly.  This closes the rolling-upgrade gap without guessing by cwd.
+    """
+    store = _control_store()
+    if store is None or _created is None:
+        return []
+    try:
+        created = _created.load(str(CREATED_JSON))
+    except Exception:
+        return []
+    bound = []
+    for token, ent in created.items():
+        if not isinstance(ent, dict):
+            continue
+        sid = str(ent.get("sid") or "")
+        agent = str(ent.get("agent") or "")
+        if not sid or not (agent == "codex" or _session_jsonl_exists(sid)):
+            continue
+        try:
+            card_id = (
+                ent.get("card_id")
+                or store.card_for_token(str(token))
+                or store.card_for_sid(sid)
+            )
+            state = store.public_state(card_id) if card_id else None
+            if not state:
+                continue
+            if state["card"].get("current_session_id") == sid:
+                continue
+            attempt = state.get("attempt") or {}
+            store.bind_session(
+                sid=sid,
+                agent=agent or state["card"].get("agent") or "claude",
+                source="startup",
+                card_id=card_id,
+                launch_token=str(token) if attempt.get("token") == str(token) else None,
+                expected_generation=(
+                    int(attempt["generation"]) if attempt.get("generation") is not None
+                    else None
+                ),
+                event_id=(
+                    "compat-created-session::" + str(token) + "::" + sid
+                ),
+            )
+            bound.append((str(token), sid))
+        except Exception as error:
+            print(
+                f"[serve] deferred compatibility session bind for {token}: {error}",
+                file=sys.stderr,
+            )
+    return bound
 
 
 def _recover_unbound_codex_sessions() -> list[tuple[str, str]]:
@@ -2254,13 +2448,14 @@ def _build_tmux_conf() -> str:
     转发给 claude 让它自己滚;shell 提示符才进 copy-mode 翻 tmux 历史。别自己覆盖 WheelUpPane
     强制 copy-mode —— 在备用屏上就是空的 `0/0`,更糟)。复制:裸拖→copy-mode copy-pipe 到系统
     剪贴板;Shift+拖→浏览器原生选区(patched ttyd 复制)。无剪贴板工具→OSC52。history-limit
-    50000 防长 TUI 重绘把历史顶掉;window-size largest 防多客户端宽度抖动/回流。"""
+    50000 防长 TUI 重绘把历史顶掉;window-size latest 让最近实际交互的客户端决定列宽。
+    同一会话常同时挂着宽 Ghostty 和窄 Opt-1；largest 会让窄工作面只显示逻辑终端左半截。"""
     clip = ("pbcopy" if sys.platform == "darwin"
             else "wl-copy" if shutil.which("wl-copy")
             else "xclip -selection clipboard" if shutil.which("xclip")
             else "")
     lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
-             "set -g history-limit 50000", "set -g window-size largest"]
+             "set -g history-limit 50000", "set -g window-size latest"]
     if clip:
         for tbl in ("copy-mode", "copy-mode-vi"):
             lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -2281,6 +2476,29 @@ def _ensure_tmux_conf() -> None:
             _TMUX_CONF.write_text(conf)
     except Exception:
         pass
+
+
+def _ensure_tmux_window_size() -> bool:
+    """Apply the visible-client sizing contract to a live, socket-scoped server.
+
+    ``-f`` is only read when tmux creates a server, so merely updating the config
+    leaves all existing production sessions on the old ``largest`` default.
+    Updating this one global window option is safe because every holder on the
+    selected ``STRAY_TMUX_SOCKET`` belongs to the same workbench contract; test
+    and Docker environments use their own socket.
+    """
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return False
+    try:
+        result = subprocess.run(
+            [tmux, "-L", _TMUX_SOCKET, "set-option", "-gw",
+             "window-size", "latest"],
+            capture_output=True, timeout=3,
+        )
+    except Exception:
+        return False
+    return result.returncode == 0
 
 
 def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
@@ -2305,8 +2523,9 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
         inner = _happy_path_prefix() + "unset TMUX TMUX_PANE; " + inner
     if h == "tmux":
         # 写 tmux 配置文件供 -f 在新会话加载(鼠标/历史/复制;滚轮交给 tmux 默认)。
-        # 只写文件、绝不 source 进共享服务器(见 _ensure_tmux_conf 的告诫)。
+        # live server 只同步 window-size 这一项；不 source 鼠标/复制绑定。
         _ensure_tmux_conf()
+        _ensure_tmux_window_size()
         return ("tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
                 + " new-session -A -s " + shlex.quote(name)
                 + " bash -lc " + shlex.quote(inner), h)
@@ -4141,6 +4360,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 control["error"] = str(error)
         return self._reply(200, {
             "service": "claude-stray", "version": 2,
+            "runtime": _RUNTIME_IDENTITY,
             "can_write_disk": True,  # the server CAN write to cache/
             "terminal": shutil.which("ttyd") is not None,
             "ttyd": shutil.which("ttyd") is not None,
@@ -4819,8 +5039,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                             stop = True; break
                         if not data:
                             stop = True; break
-                        if s is up and not interactive_marked:
-                            interactive_marked = True
+
+                        def mark_interactive():
                             ent["interactive"] = True
                             _save_terminals()
                             _control_terminal_observed(
@@ -4829,7 +5049,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                 event_id="terminal-interactive::"
                                 + str(ent.get("terminal_id") or key),
                             )
-                        (up if s is client else client).sendall(data)
+
+                        interactive_marked = _forward_terminal_ws_chunk(
+                            data,
+                            from_upstream=s is up,
+                            client=client,
+                            upstream=up,
+                            interactive_marked=interactive_marked,
+                            on_first_upstream=mark_interactive,
+                        )
                     if stop:
                         break
         except Exception:
@@ -7044,6 +7272,14 @@ def _update_recheck_loop(stop_event) -> None:
 
 def serve(open_browser: bool = True, lan: bool = False):
     global BIND
+    if _runtime_identity is not None:
+        try:
+            _runtime_identity.persist(
+                Path(CACHE_DIR) / "runtime-serve.json", _RUNTIME_IDENTITY,
+            )
+        except Exception as error:
+            print(f"[serve] cannot persist runtime identity: {error}",
+                  file=sys.stderr)
     # DD-040: resolve the bind host(s). Primary stays loopback when possible;
     # the optional secondary is the LAN IP a phone reaches. Any non-loopback
     # listener mints/loads the token that gates every remote request.

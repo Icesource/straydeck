@@ -23,6 +23,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--db", help="override control-plane.sqlite path")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("migrate", help="explicitly upgrade the SQLite schema")
     sub.add_parser("import", help="idempotently import legacy read-only state")
     sub.add_parser("audit", help="check relational/runtime invariants")
     sub.add_parser("snapshot", help="print table counts and workbench state")
@@ -40,8 +41,13 @@ def main(argv: list[str] | None = None) -> int:
     cache = Path(args.cache).expanduser().resolve()
     db = Path(args.db).expanduser().resolve() if args.db else cache / "control-plane.sqlite"
     store = Store(db)
-    if args.command == "import":
-        value = import_legacy(cache, db)
+    if args.command == "migrate":
+        store.initialize(allow_migrate=True)
+        with store.connect() as con:
+            value = {"ok": True, "schema_version": int(
+                con.execute("PRAGMA user_version").fetchone()[0])}
+    elif args.command == "import":
+        value = import_legacy(cache, db, allow_migrate=True)
     elif args.command == "audit":
         value = store.audit()
     elif args.command == "snapshot":

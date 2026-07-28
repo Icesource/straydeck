@@ -23,10 +23,12 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+LEGACY_IMPORT_VERSION = 2
 CARD_PREFIX = "card::"
 ATTEMPT_PREFIX = "attempt::"
 TERMINAL_PREFIX = "terminal::"
+SYSTEM_TAB_REFS = frozenset({"chat::claude", "chat::codex"})
 
 WORK_STATES = frozenset({
     "active", "parked", "completed", "archived", "deleting", "deleted",
@@ -93,6 +95,22 @@ def _loads(value: Any, default: Any) -> Any:
         return default
 
 
+def _merge_card_tab_refs(current_refs: list[str],
+                         open_card_ids: list[str]) -> list[str]:
+    """Refresh Card membership without moving durable system-tab layout."""
+    pending_cards = list(dict.fromkeys(open_card_ids))
+    merged: list[str] = []
+    for ref in current_refs:
+        if ref in SYSTEM_TAB_REFS:
+            if ref not in merged:
+                merged.append(ref)
+        elif ref in pending_cards:
+            merged.append(ref)
+            pending_cards.remove(ref)
+    merged.extend(pending_cards)
+    return merged
+
+
 def _read_json(path: Path, default: Any) -> Any:
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
@@ -140,7 +158,15 @@ class Store:
         finally:
             con.close()
 
-    def initialize(self) -> None:
+    def initialize(self, *, allow_migrate: bool = False) -> None:
+        """Create a new store, or validate an existing store's schema.
+
+        Existing databases are migrated only by the serve startup boundary (or
+        an explicit maintenance command). Agent hooks import this module from
+        the live working tree, which may be newer than the still-running
+        production server. Letting an ordinary hook auto-migrate that server's
+        database makes old in-memory code reject the new schema mid-session.
+        """
         with self.transaction() as con:
             version = int(con.execute("PRAGMA user_version").fetchone()[0])
             if version > SCHEMA_VERSION:
@@ -222,6 +248,8 @@ class Store:
                       profile TEXT PRIMARY KEY,
                       open_card_ids TEXT NOT NULL DEFAULT '[]',
                       active_card_id TEXT,
+                      open_tab_refs TEXT NOT NULL DEFAULT '[]',
+                      active_tab_ref TEXT,
                       reader_json TEXT NOT NULL DEFAULT '{}',
                       revision INTEGER NOT NULL DEFAULT 0,
                       updated_at TEXT NOT NULL
@@ -248,10 +276,61 @@ class Store:
                     """
                 )
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                version = SCHEMA_VERSION
+            if version < 2:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # v1 modelled every workbench tab as a Card. Resident chat is
+                # deliberately not a Card, so the authoritative projection
+                # erased it on the next reconciliation. v2 stores one ordered
+                # typed tab list while retaining card-only compatibility fields.
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(workbench_state)")
+                }
+                if "open_tab_refs" not in columns:
+                    con.execute(
+                        "ALTER TABLE workbench_state "
+                        "ADD COLUMN open_tab_refs TEXT NOT NULL DEFAULT '[]'")
+                if "active_tab_ref" not in columns:
+                    con.execute(
+                        "ALTER TABLE workbench_state ADD COLUMN active_tab_ref TEXT")
+                # Also repairs an interrupted/backward-compatible migration:
+                # additive columns may already exist while user_version remains
+                # at v1 so the old process can continue serving. Preserve typed
+                # system tabs already written by the interrupted v2 process,
+                # then merge the v1 Card projection into their durable order.
+                for row in con.execute(
+                    "SELECT profile,open_card_ids,active_card_id,"
+                    "open_tab_refs,active_tab_ref FROM workbench_state"
+                ).fetchall():
+                    open_cards = [
+                        value for value in _loads(row["open_card_ids"], [])
+                        if isinstance(value, str)
+                    ]
+                    current_refs = [
+                        value for value in _loads(row["open_tab_refs"], [])
+                        if isinstance(value, str)
+                    ]
+                    tab_refs = _merge_card_tab_refs(current_refs, open_cards)
+                    active_ref = row["active_tab_ref"]
+                    if active_ref not in tab_refs:
+                        active_ref = row["active_card_id"]
+                    if active_ref not in tab_refs:
+                        active_ref = tab_refs[-1] if tab_refs else None
+                    con.execute(
+                        "UPDATE workbench_state SET open_tab_refs=?,"
+                        "active_tab_ref=? WHERE profile=?",
+                        (_json(tab_refs), active_ref, row["profile"]),
+                    )
+                con.execute("PRAGMA user_version=2")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
-                "(profile, open_card_ids, active_card_id, reader_json, revision, updated_at) "
-                "VALUES('default', '[]', NULL, '{}', 0, ?)", (_now(),))
+                "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
+                " reader_json, revision, updated_at) "
+                "VALUES('default', '[]', NULL, '[]', NULL, '{}', 0, ?)", (_now(),))
 
     @staticmethod
     def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -674,35 +753,43 @@ class Store:
 
     def _apply_workbench_locked(self, con: sqlite3.Connection, profile: str, action: str,
                                 card_id: str | None, *, reader: dict[str, Any] | None = None,
+                                tab_ref: str | None = None,
                                 expected_revision: int | None = None) -> dict[str, Any]:
         row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
         if not row:
             con.execute(
-                "INSERT INTO workbench_state VALUES(?, '[]', NULL, '{}', 0, ?)",
+                "INSERT INTO workbench_state"
+                "(profile,open_card_ids,active_card_id,open_tab_refs,active_tab_ref,"
+                "reader_json,revision,updated_at) "
+                "VALUES(?, '[]', NULL, '[]', NULL, '{}', 0, ?)",
                 (profile, _now()),
             )
             row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
         revision = int(row["revision"])
         if expected_revision is not None and int(expected_revision) != revision:
             raise StaleRevisionError(f"expected revision {expected_revision}, current {revision}")
-        opened = [x for x in _loads(row["open_card_ids"], []) if isinstance(x, str)]
-        active = row["active_card_id"]
+        opened = [x for x in _loads(row["open_tab_refs"], []) if isinstance(x, str)]
+        active = row["active_tab_ref"]
         readers = _loads(row["reader_json"], {})
         if action in ("open", "activate"):
-            if not card_id:
-                raise ValueError("card_id is required")
-            if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
-                raise KeyError(card_id)
+            target = tab_ref or card_id
+            if not target:
+                raise ValueError("card_id or tab_ref is required")
+            if target in SYSTEM_TAB_REFS:
+                pass
+            elif not con.execute("SELECT 1 FROM cards WHERE id=?", (target,)).fetchone():
+                raise KeyError(target)
             # Tab order is explicit user layout, not most-recently-used order.
             # Activating/reopening an existing tab must only change ``active``;
             # otherwise the next workbench reconciliation visibly moves every
             # clicked tab to the far right.
-            if card_id not in opened:
-                opened.append(card_id)
-            active = card_id
+            if target not in opened:
+                opened.append(target)
+            active = target
         elif action == "close":
-            opened = [x for x in opened if x != card_id]
-            if active == card_id:
+            target = tab_ref or card_id
+            opened = [x for x in opened if x != target]
+            if active == target:
                 active = opened[-1] if opened else None
         elif action == "reader":
             if not card_id:
@@ -710,14 +797,20 @@ class Store:
             readers[card_id] = reader or {}
         elif action != "replace":
             raise ValueError(f"invalid workbench action: {action}")
+        opened_cards = [ref for ref in opened if ref.startswith(CARD_PREFIX)]
+        active_card = active if active in opened_cards else None
         new_revision = revision + 1
         con.execute(
-            "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,reader_json=?,"
-            "revision=?,updated_at=? WHERE profile=?",
-            (_json(opened), active, _json(readers), new_revision, _now(), profile),
+            "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,"
+            "open_tab_refs=?,active_tab_ref=?,reader_json=?,revision=?,updated_at=? "
+            "WHERE profile=?",
+            (_json(opened_cards), active_card, _json(opened), active, _json(readers),
+             new_revision, _now(), profile),
         )
-        return {"profile": profile, "open_card_ids": opened, "active_card_id": active,
-                "reader_by_card": readers, "revision": new_revision}
+        return {"profile": profile, "open_card_ids": opened_cards,
+                "active_card_id": active_card, "open_tab_refs": opened,
+                "active_tab_ref": active, "reader_by_card": readers,
+                "revision": new_revision}
 
     def apply_workbench(self, action: str, card_id: str | None = None, *,
                         profile: str = "default", reader: dict[str, Any] | None = None,
@@ -736,6 +829,36 @@ class Store:
             self._event(con, event_type, card_id=card_id,
                         payload={"profile": profile, "revision": state["revision"]},
                         event_id=event_id)
+            return state
+
+    def apply_system_tab(self, action: str, tab_ref: str, *,
+                         profile: str = "default",
+                         expected_revision: int | None = None,
+                         event_id: str | None = None) -> dict[str, Any]:
+        """Open/activate/close a durable non-card workbench tab."""
+        if tab_ref not in SYSTEM_TAB_REFS:
+            raise ValueError(f"invalid system tab: {tab_ref}")
+        if action not in {"open", "activate", "close"}:
+            raise ValueError(f"invalid system tab action: {action}")
+        self.initialize()
+        with self.transaction() as con:
+            if event_id and con.execute(
+                    "SELECT 1 FROM events WHERE event_id=?", (event_id,)).fetchone():
+                return self._workbench_row(con, profile)
+            state = self._apply_workbench_locked(
+                con, profile, action, None, tab_ref=tab_ref,
+                expected_revision=expected_revision)
+            self._event(
+                con, {
+                    "open": "SystemTabOpened",
+                    "activate": "SystemTabActivated",
+                    "close": "SystemTabClosed",
+                }[action],
+                card_id=None,
+                payload={"profile": profile, "revision": state["revision"],
+                         "tab_ref": tab_ref},
+                event_id=event_id,
+            )
             return state
 
     def set_work_state(self, card_id: str, state: str, *,
@@ -808,26 +931,38 @@ class Store:
             current = self._workbench_row(con, profile)
             if (current["open_card_ids"] == opened and current["active_card_id"] == active):
                 return current
+            tab_refs = _merge_card_tab_refs(current["open_tab_refs"], opened)
+            system_refs = [ref for ref in tab_refs if ref in SYSTEM_TAB_REFS]
+            active_ref = active
+            if not active_ref and current["active_tab_ref"] in system_refs:
+                active_ref = current["active_tab_ref"]
+            if active_ref not in tab_refs:
+                active_ref = tab_refs[-1] if tab_refs else None
             revision = int(current["revision"]) + 1
             con.execute(
-                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,revision=?,updated_at=? "
-                "WHERE profile=?",
-                (_json(opened), active, revision, _now(), profile),
+                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,"
+                "open_tab_refs=?,active_tab_ref=?,revision=?,updated_at=? WHERE profile=?",
+                (_json(opened), active, _json(tab_refs), active_ref,
+                 revision, _now(), profile),
             )
             self._event(con, "WorkbenchImported", card_id=active,
                         payload={"profile": profile, "revision": revision, "open": opened},
                         event_id=event_id)
             return {**current, "open_card_ids": opened, "active_card_id": active,
+                    "open_tab_refs": tab_refs, "active_tab_ref": active_ref,
                     "revision": revision}
 
     def _workbench_row(self, con: sqlite3.Connection, profile: str) -> dict[str, Any]:
         row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
         if not row:
             return {"profile": profile, "open_card_ids": [], "active_card_id": None,
+                    "open_tab_refs": [], "active_tab_ref": None,
                     "reader_by_card": {}, "revision": 0}
         return {"profile": profile,
                 "open_card_ids": _loads(row["open_card_ids"], []),
                 "active_card_id": row["active_card_id"],
+                "open_tab_refs": _loads(row["open_tab_refs"], []),
+                "active_tab_ref": row["active_tab_ref"],
                 "reader_by_card": _loads(row["reader_json"], {}),
                 "revision": int(row["revision"])}
 
@@ -997,6 +1132,10 @@ def _dashboard_cards(doc: Any) -> list[dict[str, Any]]:
 
 def _legacy_fingerprint(paths: list[Path]) -> str:
     h = hashlib.sha256()
+    # Importer semantics are part of the projection fingerprint. Otherwise a
+    # release that fixes convergence logic can incorrectly reuse the previous
+    # release's "already imported" result when no legacy JSON file changed.
+    h.update(f"legacy-import-v{LEGACY_IMPORT_VERSION}\0".encode())
     for path in sorted(paths, key=lambda p: str(p)):
         h.update(str(path).encode())
         try:
@@ -1009,7 +1148,8 @@ def _legacy_fingerprint(paths: list[Path]) -> str:
 
 
 def import_legacy(cache_dir: os.PathLike[str] | str,
-                  db_path: os.PathLike[str] | str | None = None) -> dict[str, Any]:
+                  db_path: os.PathLike[str] | str | None = None, *,
+                  allow_migrate: bool = False) -> dict[str, Any]:
     """Idempotently project legacy JSON state into the control plane.
 
     This function never writes, renames or prunes a legacy file.  Imported rows
@@ -1018,7 +1158,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
     """
     cache = Path(cache_dir)
     store = Store(db_path or cache / "control-plane.sqlite")
-    store.initialize()
+    store.initialize(allow_migrate=allow_migrate)
     paths = [cache / name for name in (
         "cards.json", "created-cards.json", "dashboard.json", "terminals.json",
         "terminal-tabs.json", "parked.json", "deleted_ids.json",
@@ -1030,7 +1170,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
     if live_dir.is_dir():
         paths.extend(sorted(live_dir.glob("*.json")))
     fingerprint = _legacy_fingerprint(paths)
-    source = "legacy-json-v1"
+    source = f"legacy-json-v{LEGACY_IMPORT_VERSION}"
     with store.connect() as con:
         prior = con.execute("SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
                             (source,)).fetchone()
@@ -1061,12 +1201,21 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             archive_cards.append(item)
 
     sid_to_card: dict[str, str] = {}
+    # Identity hints and proof that an Agent session actually started are not
+    # the same thing. Claude pre-mints a SID before launch; Codex only writes a
+    # SID here from SessionStart. Explicit registry/dashboard/archive rows and
+    # sessions already committed to SQLite are also valid proof.
+    proven_sids: set[str] = set()
     card_specs: dict[str, dict[str, Any]] = {}
     with store.connect() as con:
         existing_token_cards = {
             row["token"]: row["card_id"]
             for row in con.execute("SELECT token,card_id FROM launch_attempts")
         }
+        existing_session_sids = {
+            row["sid"] for row in con.execute("SELECT sid FROM sessions")
+        }
+        proven_sids.update(existing_session_sids)
     for cid, ent in (cards_doc.items() if isinstance(cards_doc, dict) else []):
         if not isinstance(ent, dict):
             continue
@@ -1077,7 +1226,9 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         }
         for session in ent.get("sessions") or []:
             if isinstance(session, dict) and session.get("sid"):
-                sid_to_card[str(session["sid"])] = cid
+                sid = str(session["sid"])
+                sid_to_card[sid] = cid
+                proven_sids.add(sid)
     for card in dashboard_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
@@ -1095,6 +1246,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         })
         for sid in sessions:
             sid_to_card.setdefault(sid, cid)
+            proven_sids.add(sid)
     for card in archive_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
@@ -1115,6 +1267,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         })
         for sid in sessions:
             sid_to_card.setdefault(sid, cid)
+            proven_sids.add(sid)
     for token, ent in (created_doc.items() if isinstance(created_doc, dict) else []):
         if not isinstance(ent, dict):
             continue
@@ -1127,6 +1280,8 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         cid = cid or (_card_id_for_sid(sid) if sid else _legacy_pending_card_id(str(token)))
         if sid:
             sid_to_card[sid] = cid
+            if str(ent.get("agent") or "").lower() == "codex":
+                proven_sids.add(sid)
         spec = card_specs.setdefault(cid, {})
         spec.update({
             "name": spec.get("name") or ent.get("name") or ent.get("initial_task") or "",
@@ -1205,7 +1360,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                                          ses.get("from") or "import", ses.get("transcript_path"),
                                          _iso(ses.get("started_at"))))
         for sid, cid in sid_to_card.items():
-            if sid:
+            if sid and sid in proven_sids:
                 session_rows.append((sid, cid, card_specs.get(cid, {}).get("agent") or "claude",
                                      "import", None, card_specs.get(cid, {}).get("created_at") or now))
         seen_sessions: set[str] = set()
@@ -1251,7 +1406,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             else:
                 generation = int(con.execute("SELECT generation FROM cards WHERE id=?", (cid,)).fetchone()[0]) + 1
                 aid = ATTEMPT_PREFIX + str(uuid.uuid5(uuid.NAMESPACE_URL, "stray-attempt:" + str(token)))
-                phase = "ready" if sid else "waiting_session"
+                phase = "ready" if sid in proven_sids else "waiting_session"
                 created_at = _iso(ent.get("created_at"))
                 con.execute(
                     "INSERT INTO launch_attempts"
@@ -1259,6 +1414,23 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                     "VALUES(?,?,?,?,?,?,?,?,?)",
                     (aid, cid, generation, str(token), "legacy::" + str(token), phase,
                      created_at, created_at, now),
+                )
+            if sid in proven_sids:
+                # SessionStart is the successful launch boundary.  During a
+                # rolling upgrade an old serve process can mark the still
+                # unbound attempt failed after a newer hook has already
+                # captured the real Codex SID in created-cards.json.  The
+                # compatibility import must converge that split state instead
+                # of preserving the false terminal_holder_exited failure.
+                con.execute(
+                    "UPDATE launch_attempts SET phase='ready',phase_since=?,"
+                    "error_code=NULL,error_detail=NULL,updated_at=? WHERE id=?",
+                    (now, now, aid),
+                )
+                con.execute(
+                    "UPDATE terminal_instances SET session_id=?,updated_at=? "
+                    "WHERE card_id=? AND generation=? AND session_id IS NULL",
+                    (sid, now, cid, generation),
                 )
             con.execute(
                 "UPDATE cards SET generation=MAX(generation,?),current_attempt_id=?,updated_at=? WHERE id=?",
@@ -1323,12 +1495,32 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             active_legacy = str(tabs_doc.get("active") or "")
             active = sid_to_card.get(active_legacy) or store_card_for_token_locked(con, active_legacy)
             if active not in open_ids:
-                active = open_ids[-1] if open_ids else None
-            row = con.execute("SELECT revision FROM workbench_state WHERE profile='default'").fetchone()
+                active = None
+            row = con.execute(
+                "SELECT open_tab_refs,active_tab_ref,revision "
+                "FROM workbench_state WHERE profile='default'",
+            ).fetchone()
+            current_refs = [
+                ref for ref in _loads(row["open_tab_refs"], [])
+                if isinstance(ref, str)
+            ]
+            # In authoritative mode terminal-tabs.json is only a compatibility
+            # projection and cannot describe resident non-card tabs. Preserve
+            # those refs (and their position) while refreshing the Card subset.
+            tab_refs = _merge_card_tab_refs(current_refs, open_ids)
+            active_ref = active
+            if (not active_ref and row["active_tab_ref"] in SYSTEM_TAB_REFS
+                    and row["active_tab_ref"] in tab_refs):
+                active_ref = row["active_tab_ref"]
+            if active_ref not in tab_refs:
+                active_ref = tab_refs[-1] if tab_refs else None
+            active = active_ref if active_ref in open_ids else None
             con.execute(
-                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,revision=?,updated_at=? "
+                "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,"
+                "open_tab_refs=?,active_tab_ref=?,revision=?,updated_at=? "
                 "WHERE profile='default'",
-                (_json(open_ids), active, int(row["revision"]) + 1, now),
+                (_json(open_ids), active, _json(tab_refs), active_ref,
+                 int(row["revision"]) + 1, now),
             )
             imported["tabs"] = len(open_ids)
 

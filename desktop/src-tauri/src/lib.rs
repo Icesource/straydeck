@@ -1282,7 +1282,9 @@ fn set_policy(regular: bool) {
 
 /// 召唤工作面时该用哪种策略:
 /// - **看板当前聚焦 → 保持 Regular**，Opt-1 作为同一 app 的辅助面板出现。
-/// - **看板已经退到后台 → Accessory**，即便看板在另一个 Space 仍是原生全屏。
+/// - **从 Finder 桌面召唤且看板仍在原生全屏 → 保持 Regular**。把整个
+///   app 降成 Accessory 会让后台看板失去持有全屏 Space 的资格。
+/// - **从其他应用召唤 → Accessory**，即便看板在另一个 Space 仍是原生全屏。
 ///
 /// macOS 的输入法服务按 active application + current Space 绑定 text client。
 /// 后台全屏看板若继续把整个 Stray 钉在 Regular，工作面虽然能被
@@ -1299,16 +1301,20 @@ fn work_surface_regular(app: &tauri::AppHandle) -> bool {
     };
     let focused = board.is_focused().unwrap_or(false);
     let fullscreen = board.is_fullscreen().unwrap_or(false);
-    let regular = dashboard_requires_regular(focused, fullscreen);
+    let frontmost_bundle = platform::frontmost_application_bundle_id();
+    let desktop_origin = frontmost_bundle.as_deref() == Some("com.apple.finder");
+    let regular = dashboard_requires_regular(focused, fullscreen, desktop_origin);
     eprintln!(
-        "[shell] work-surface policy: focused={focused} fullscreen={fullscreen} -> {}",
+        "[shell] work-surface policy: focused={focused} fullscreen={fullscreen} \
+         origin={} desktop={desktop_origin} -> {}",
+        frontmost_bundle.as_deref().unwrap_or("unknown"),
         if regular { "Regular" } else { "Accessory" }
     );
     regular
 }
 
-fn dashboard_requires_regular(focused: bool, _fullscreen: bool) -> bool {
-    focused
+fn dashboard_requires_regular(focused: bool, fullscreen: bool, desktop_origin: bool) -> bool {
+    focused || (fullscreen && desktop_origin)
 }
 
 #[cfg(test)]
@@ -1420,14 +1426,19 @@ mod policy_tests {
     }
 
     #[test]
-    fn background_fullscreen_dashboard_does_not_own_work_surface_ime_policy() {
-        assert!(!dashboard_requires_regular(false, true));
+    fn external_app_owns_work_surface_ime_policy_even_with_background_fullscreen_dashboard() {
+        assert!(!dashboard_requires_regular(false, true, false));
+    }
+
+    #[test]
+    fn desktop_origin_preserves_the_background_fullscreen_dashboard() {
+        assert!(dashboard_requires_regular(false, true, true));
     }
 
     #[test]
     fn dashboard_focus_pins_regular_and_idle_board_does_not() {
-        assert!(dashboard_requires_regular(true, false));
-        assert!(!dashboard_requires_regular(false, false));
+        assert!(dashboard_requires_regular(true, false, false));
+        assert!(!dashboard_requires_regular(false, false, true));
     }
 
     #[test]

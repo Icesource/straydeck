@@ -15,6 +15,8 @@ sys.path.insert(0, str(REPO / "bin"))
 
 from _control_plane import (  # noqa: E402
     ConflictError,
+    ControlPlaneError,
+    SCHEMA_VERSION,
     StaleGenerationError,
     StaleRevisionError,
     Store,
@@ -31,10 +33,47 @@ def store(tmp_path):
 
 def test_schema_initializes_with_wal_and_one_default_workbench(store):
     with store.connect() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert con.execute("SELECT COUNT(*) FROM workbench_state").fetchone()[0] == 1
     assert store.audit()["ok"] is True
+
+
+def test_existing_schema_requires_explicit_migration_and_interrupted_additive_migration_recovers(
+        tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    current = Store(path)
+    current.initialize()
+    with current.connect() as con:
+        con.execute(
+            "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,"
+            "open_tab_refs=?,active_tab_ref=?",
+            ('["card::old"]', "card::old",
+             '["chat::codex","card::old"]', "chat::codex"),
+        )
+        # Reproduce the production incident: a newer helper added compatible
+        # columns, then the running old serve still needed the v1 version gate.
+        con.execute("PRAGMA user_version=1")
+
+    newer = Store(path)
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        newer.initialize()
+    with newer.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 1
+        row = con.execute(
+            "SELECT open_card_ids,open_tab_refs FROM workbench_state"
+        ).fetchone()
+        assert row["open_card_ids"] == '["card::old"]'
+
+    newer.initialize(allow_migrate=True)
+    with newer.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        row = con.execute(
+            "SELECT open_card_ids,active_card_id,open_tab_refs,active_tab_ref "
+            "FROM workbench_state"
+        ).fetchone()
+        assert json.loads(row["open_tab_refs"]) == ["chat::codex", "card::old"]
+        assert row["active_tab_ref"] == "chat::codex"
 
 
 def test_create_card_is_one_atomic_idempotent_command(store):
@@ -372,6 +411,66 @@ def test_workbench_activation_never_reorders_existing_tabs(store):
     assert workbench["active_card_id"] == c["card_id"]
 
 
+def test_resident_chat_and_cards_share_one_stable_typed_tab_order(store):
+    a = store.create_card(idempotency_key="typed-a", open_tab=False)
+    b = store.create_card(idempotency_key="typed-b", open_tab=False)
+
+    store.apply_workbench("open", a["card_id"])
+    store.apply_system_tab("open", "chat::codex")
+    store.apply_workbench("open", b["card_id"])
+    expected = [a["card_id"], "chat::codex", b["card_id"]]
+    assert store.workbench()["open_tab_refs"] == expected
+
+    store.apply_system_tab("activate", "chat::codex")
+    state = store.workbench()
+    assert state["open_tab_refs"] == expected
+    assert state["active_tab_ref"] == "chat::codex"
+    assert state["active_card_id"] is None
+
+    projected = store.replace_workbench(
+        [a["card_id"], b["card_id"]], b["card_id"])
+    assert projected["open_tab_refs"] == expected
+
+    store.apply_system_tab("close", "chat::codex")
+    state = store.workbench()
+    assert state["open_tab_refs"] == [a["card_id"], b["card_id"]]
+    assert state["open_card_ids"] == [a["card_id"], b["card_id"]]
+    assert state["active_tab_ref"] == b["card_id"]
+
+
+def test_legacy_import_refreshes_card_projection_without_erasing_system_tabs(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    store = Store(cache / "control-plane.sqlite")
+    store.initialize()
+    a = store.create_card(
+        idempotency_key="legacy-tab-a", launch_token="legacy-token-a",
+        open_tab=False,
+    )
+    b = store.create_card(
+        idempotency_key="legacy-tab-b", launch_token="legacy-token-b",
+        open_tab=False,
+    )
+    store.apply_workbench("open", a["card_id"])
+    store.apply_system_tab("open", "chat::codex")
+    store.apply_workbench("open", b["card_id"])
+    store.apply_system_tab("activate", "chat::codex")
+    _write_json(cache / "terminal-tabs.json", {
+        "sids": ["legacy-token-a", "legacy-token-b"],
+        # A system tab has no Card identity in the legacy file.
+        "active": "sid-resident-chat",
+    })
+
+    import_legacy(cache)
+
+    state = store.workbench()
+    assert state["open_tab_refs"] == [
+        a["card_id"], "chat::codex", b["card_id"],
+    ]
+    assert state["active_tab_ref"] == "chat::codex"
+    assert state["open_card_ids"] == [a["card_id"], b["card_id"]]
+
+
 def test_card_identity_and_public_state_are_card_first(store):
     created = store.create_card(
         name="稳定身份", agent="codex", idempotency_key="create",
@@ -500,6 +599,88 @@ def test_import_reacts_to_changed_legacy_input_without_duplicate_rows(tmp_path):
     assert store.snapshot()["counts"]["launch_attempts"] == 1
     assert store.snapshot()["counts"]["sessions"] == 1
     assert store.audit()["ok"] is True
+
+
+def test_import_repairs_false_failed_attempt_after_captured_codex_session(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    created = cache / "created-cards.json"
+    terminals = cache / "terminals.json"
+    store = Store(cache / "control-plane.sqlite")
+    store.initialize()
+    launch = store.create_card(
+        name="新卡", agent="codex", cwd="/repo",
+        idempotency_key="create-new-one", launch_token="new-one",
+    )
+    cid = launch["card_id"]
+    store.upsert_terminal(
+        terminal_id="terminal::new-one", card_id=cid,
+        attempt_id=launch["attempt_id"], generation=launch["generation"],
+        route_key="new-one", holder_phase="alive",
+        transport_phase="interactive", pid=12, port=8001,
+    )
+    store.advance_attempt(
+        launch["attempt_id"], launch["generation"], "failed",
+        error_code="terminal_holder_exited", error_detail="dead_adapter",
+    )
+    _write_json(terminals, {
+        "new-one": {"pid": 12, "port": 8001, "spawned_at": 2},
+    })
+    _write_json(created, {
+        "new-one": {
+            "sid": "captured-codex-sid", "name": "新卡",
+            "agent": "codex", "card_id": cid, "created_at": 1,
+        },
+    })
+    _write_json(terminals, {
+        "captured-codex-sid": {
+            "pid": 12, "port": 8001, "spawned_at": 2,
+            "route_key": "new-one",
+        },
+    })
+    import_legacy(cache)
+
+    repaired = store.card(cid)
+    assert repaired["current_session_id"] == "captured-codex-sid"
+    assert repaired["attempts"][0]["phase"] == "ready"
+    assert repaired["attempts"][0]["error_code"] is None
+    assert repaired["attempts"][0]["error_detail"] is None
+    assert repaired["terminals"][0]["session_id"] == "captured-codex-sid"
+
+
+def test_import_does_not_bind_preminted_claude_sid_without_session_evidence(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    created = cache / "created-cards.json"
+    card_id = "card::preminted-claude"
+    _write_json(created, {
+        "new-claude": {
+            "sid": "preminted-claude-sid", "card_id": card_id,
+            "name": "尚未启动", "agent": "claude", "cwd": "/repo",
+            "created_at": 1,
+        },
+    })
+
+    import_legacy(cache)
+    store = Store(cache / "control-plane.sqlite")
+    waiting = store.card(card_id)
+    assert waiting["current_session_id"] is None
+    assert waiting["attempts"][0]["phase"] == "waiting_session"
+    assert store.card_for_sid("preminted-claude-sid") is None
+
+    # A transcript-derived dashboard row is proof that SessionStart really
+    # happened. The next idempotent import binds the same stable Card.
+    _write_json(cache / "dashboard.json", {
+        "workspaces": [{"cwd": "/repo", "initiatives": [{
+            "id": card_id, "name": "尚未启动",
+            "agent": "claude", "sessions": ["preminted-claude-sid"],
+        }]}],
+    })
+    import_legacy(cache)
+    ready = store.card(card_id)
+    assert ready["current_session_id"] == "preminted-claude-sid"
+    assert ready["attempts"][0]["phase"] == "ready"
+    assert store.card_for_sid("preminted-claude-sid") == card_id
 
 
 def test_import_reads_real_archive_and_deleted_document_shapes(tmp_path):

@@ -58,6 +58,15 @@ invariant and add or update the smallest test that proves it.
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
   `cache/config.json` persists the authoritative/required decision while
   environment variables remain the Docker/CI override.
+- A long-running serve process and short-lived hooks may load different source
+  revisions from the same checkout.  Ordinary hooks must never migrate the
+  production schema; only explicit serve startup/maintenance owns migration.
+  SessionStart facts must also enter the version-neutral compatibility inbox so
+  the running serve can bind them with its own loaded schema.  Before a
+  production restart, compare serve/desktop/hook build identity instead of
+  assuming the checkout and running processes are the same release. `GET /ping`
+  exposes the loaded serve identity and startup persists the same record in
+  `cache/runtime-serve.json`; deployment must match its source digest to disk.
 - User Card commands (park/unpark/archive/restore/delete) must commit
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
