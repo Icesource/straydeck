@@ -550,7 +550,6 @@
   body.surface-mode .reader-type-group[data-resource-type="cr"] .tr-h{color:var(--cr)}
   body.surface-mode .reader-type-group[data-resource-type="deployment"] .tr-h{color:var(--run)}
   body.surface-mode .reader-type-group[data-resource-type="doc"] .tr-h{color:var(--cd)}
-  body.surface-mode .reader-domain-separator{height:1px;margin:11px 6px;background:rgba(255,255,255,.065)}
   body.surface-mode .reader-rail-scroll .reschip{grid-template-columns:27px minmax(0,1fr) auto;column-gap:7px;min-height:48px;padding:8px;margin-bottom:2px;border-radius:7px;position:relative}
   body.surface-mode .reader-rail-scroll .reschip .rc-dot{display:none}
   body.surface-mode .reader-rail-scroll .reschip .rc-ty{font-size:8.5px;margin-top:2px}
@@ -566,19 +565,25 @@
   body.surface-mode .reader-rail-scroll .reschip:hover .rc-remove,body.surface-mode .reader-rail-scroll .reschip .rc-remove:focus-visible{opacity:1}
   body.surface-mode .reader-rail-scroll .reader-simple-row:hover .rc-r{opacity:0}
   body.surface-mode .reader-rail-scroll .reschip .rc-remove:hover{color:#f1b0aa;background:rgba(220,90,80,.14)}
-  body.surface-mode .reader-materials{margin:0 4px 10px;border:1px solid rgba(255,255,255,.065);border-radius:9px;background:rgba(255,255,255,.018);overflow:hidden}
-  body.surface-mode .reader-materials>summary{display:flex;align-items:center;gap:6px;padding:9px 10px;list-style:none;cursor:pointer;color:var(--ink-dim);font:10.5px var(--mono);user-select:none}
+  body.surface-mode .reader-materials{margin:10px 0 9px;border:0;border-radius:0;background:transparent;overflow:visible}
+  body.surface-mode .reader-materials>summary{display:flex;align-items:center;gap:8px;min-height:25px;padding:0 6px 3px;list-style:none;cursor:pointer;color:var(--ink-dim);font:700 9.5px var(--mono);letter-spacing:.08em;user-select:none}
   body.surface-mode .reader-materials>summary::-webkit-details-marker{display:none}
-  body.surface-mode .reader-materials>summary:hover{color:var(--ink);background:rgba(255,255,255,.035)}
+  body.surface-mode .reader-materials>summary::after{content:'';order:3;flex:1;height:1px;background:rgba(255,255,255,.055)}
+  body.surface-mode .reader-materials>summary:hover{color:var(--ink);background:transparent}
   body.surface-mode .reader-materials .material-count{color:var(--ink-faint)}
-  body.surface-mode .reader-materials .material-chevron{margin-left:auto;transition:transform .16s;color:var(--ink-faint)}
+  body.surface-mode .reader-materials .material-chevron{order:4;margin-left:0;font-size:10px;transition:transform .16s;color:var(--ink-faint)}
   body.surface-mode .reader-materials[open] .material-chevron{transform:rotate(180deg)}
-  body.surface-mode .reader-material-body{padding:7px 4px 5px;border-top:1px solid rgba(255,255,255,.05)}
+  body.surface-mode .reader-material-body{padding:4px 0 2px;border-top:0}
   body.surface-mode .reader-material-search{box-sizing:border-box;width:calc(100% - 8px);height:30px;margin:0 4px 6px;padding:0 9px;border:1px solid rgba(255,255,255,.09);border-radius:6px;background:rgba(0,0,0,.12);color:var(--ink);outline:none;font-size:10.5px}
   body.surface-mode .reader-material-search:focus{border-color:color-mix(in srgb,var(--run) 52%,transparent)}
   body.surface-mode .reader-material-search::placeholder{color:var(--ink-faint)}
   body.surface-mode .reader-material-row[hidden]{display:none}
   body.surface-mode .reader-material-empty{padding:12px 8px;color:var(--ink-faint);font-size:10.5px;text-align:center}
+  body.surface-mode .reader-rail-scroll .reschip.loc{grid-template-columns:18px minmax(0,1fr) 18px;column-gap:5px;min-height:34px;padding:0 7px;margin-bottom:0;border-radius:7px;align-items:center}
+  body.surface-mode .reader-rail-scroll .reschip.loc .rc-ic2{font-size:9px;text-align:center;color:rgba(216,217,225,.36)}
+  body.surface-mode .reader-rail-scroll .reschip.loc .rc-l{font-size:10.5px;line-height:34px;color:rgba(224,225,232,.72);text-shadow:none}
+  body.surface-mode .reader-rail-scroll .reschip.loc .rc-copy{font-size:10px;opacity:0;transition:opacity .12s,color .12s}
+  body.surface-mode .reader-rail-scroll .reschip.loc:hover .rc-copy,body.surface-mode .reader-rail-scroll .reschip.loc:focus-visible .rc-copy{opacity:1;color:var(--ink-dim)}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:rgba(216,217,225,.46);font-size:10.5px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:48px;box-sizing:border-box;padding:0 10px;align-items:flex-end;gap:5px}
   body.surface-mode .termtabs{align-items:flex-end;gap:5px}
@@ -3044,7 +3049,7 @@
   function readerMaterialsHtml(items,searchEnabled){
     if(!items.length)return '';
     const search=searchEnabled?`<input class="reader-material-search" type="search" placeholder="搜索本地资料…" aria-label="搜索本地资料" oninput="filterReaderMaterials(this)">`:'';
-    return `<div class="reader-domain-separator"></div><details class="reader-materials" ontoggle="requestAnimationFrame(alignSurfaceResourceRail)"><summary><b>本地资料</b><span class="material-count">· ${items.length}</span><span class="material-chevron">⌄</span></summary><div class="reader-material-body">${search}${items.map(item=>readerResRow(item,'material')).join('')}<div class="reader-material-empty" hidden>没有匹配的本地资料</div></div></details>`;}
+    return `<details class="reader-materials" ontoggle="requestAnimationFrame(alignSurfaceResourceRail)"><summary><b>本地资料</b><span class="material-count">· ${items.length}</span><span class="material-chevron">⌄</span></summary><div class="reader-material-body">${search}${items.map(item=>readerResRow(item,'material')).join('')}<div class="reader-material-empty" hidden>没有匹配的本地资料</div></div></details>`;}
   function filterReaderMaterials(input){
     const box=input&&input.closest('.reader-materials');if(!box)return;
     const query=input.value.trim().toLowerCase();let visible=0;
@@ -3094,6 +3099,12 @@
     if(!document.body.classList.contains('surface-mode'))return;
     const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),box=m&&m.querySelector('.termbox');
     if(!rail||!box||rail.hidden)return;
+    if(!rail._readerAlignObserver&&typeof ResizeObserver==='function'){
+      rail._readerAlignObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{
+        if(rail.isConnected&&!rail.hidden)alignSurfaceResourceRail();
+      }));
+      rail._readerAlignObserver.observe(rail);
+    }
     const br=box.getBoundingClientRect();
     rail.style.maxHeight=Math.max(120,Math.round(br.height))+'px';rail.style.transform='none';
     const rh=Math.min(br.height,rail.getBoundingClientRect().height);

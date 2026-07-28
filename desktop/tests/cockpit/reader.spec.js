@@ -15,6 +15,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     const card = {
       id: 'card-1', name: 'stray 长期主卡', agent: 'codex', status: 'active', level: 1,
       sessions: ['sid-1'], artifacts: [], progress: '已完成资源数据收敛。',
+      code_location: { branch: 'feature/card-1', worktree: '/work/demo/.claude/worktrees/card-1', is_worktree: true },
       last_activity_at: new Date().toISOString(),
     };
     const child = { id: 'card-child', name: '生产界面对齐', agent: 'codex', status: 'active',
@@ -117,7 +118,20 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.reader-materials summary')).toContainText(/本地资料\s*· 22/);
   await expect(page.locator('.reader-material-row')).toHaveCount(22);
   await expect(page.locator('.reader-material-search')).toHaveCount(1);
+  const collapsedMaterialsStyle = await page.locator('.reader-materials').evaluate(el => {
+    const box=getComputedStyle(el),summary=getComputedStyle(el.querySelector('summary'));
+    return {border:box.borderTopWidth,radius:box.borderRadius,background:box.backgroundColor,summaryHeight:summary.height};
+  });
+  expect(collapsedMaterialsStyle).toEqual({border:'0px',radius:'0px',background:'rgba(0, 0, 0, 0)',summaryHeight:'25px'});
   await expect(page.locator('.termres .reader-res', { hasText: 'claude-stray 分支提交' })).toContainText('3 个');
+  await expect(page.locator('.reader-rail-scroll .reschip.loc')).toHaveCount(2);
+  const locationStyle = await page.locator('.reader-rail-scroll .reschip.loc').first().evaluate(el => {
+    const row=getComputedStyle(el),copy=getComputedStyle(el.querySelector('.rc-copy'));
+    return {height:row.height,columns:row.gridTemplateColumns,copyOpacity:copy.opacity};
+  });
+  expect(locationStyle.height).toBe('34px');
+  expect(locationStyle.columns.split(' ').length).toBe(3);
+  expect(locationStyle.copyOpacity).toBe('0');
   await page.locator('.reader-materials summary').click();
   await expect(page.locator('.reader-materials')).toHaveAttribute('open', '');
   await page.locator('.reader-material-search').fill('Agent 双路线');
@@ -208,7 +222,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await page.evaluate(() => closeReaderResource(null, 'rid-html'));
   // Polling must preserve the local open-tab state instead of treating every
   // other snapshot as a first load and restoring stale server state.
-  const stableRail = await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres'),node=res.querySelector('.reader-res');window.__FIRST_READER_ROW=node;await loadReaderResources(row,res,[],true);await loadReaderResources(row,res,[],true);return res.querySelector('.reader-res')===node; });
+  const stableRail = await page.evaluate(async () => { const row=findRowForSid('sid-1'),res=document.querySelector('.termres'),node=res.querySelector('.reader-res'),locs=codeLocList(row);window.__FIRST_READER_ROW=node;await loadReaderResources(row,res,locs,true);await loadReaderResources(row,res,locs,true);return res.querySelector('.reader-res')===node; });
   expect(stableRail).toBe(true);
   await expect(page.locator('.readertab')).toHaveCount(1);
   await expect(page.locator('.readertab')).toContainText('Agent 双路线设计');
