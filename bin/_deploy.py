@@ -86,6 +86,11 @@ def smoke(timeout: float = 20.0) -> tuple[bool, str]:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("STRAY_", "TMUX", "ZELLIJ"))}
     env.update({
+        # _repo_root normally resolves linked worktrees back to the main
+        # checkout so runtime state has one owner. A candidate smoke is the
+        # deliberate exception: it must serve and fingerprint the worktree
+        # being validated, while cache/projects remain isolated below.
+        "STRAY_REPO_ROOT": str(REPO),
         "STRAY_CACHE_DIR": os.path.join(tmp, "cache"),
         "STRAY_PROJECTS_DIR": os.path.join(tmp, "projects"),
         "STRAY_PORTS": str(port),
