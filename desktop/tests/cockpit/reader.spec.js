@@ -60,11 +60,17 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
       importance:'reference',enrichment_state:'ready',
     });
     window.__READER_RESOURCES = resources;
+    let readerResourceLoads = 0;
     window.fetch = (url, opts = {}) => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card, child] }] }, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/live')) return ok({ live: {} });
-      if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources, state: {} });
+      if (u.includes('/api/reader/resources')) {
+        const response = ok({ card_id: 'card-1', resources, state: {} });
+        return ++readerResourceLoads === 1
+          ? new Promise(resolve => setTimeout(() => resolve(response), 4250))
+          : response;
+      }
       if (u.includes('/api/reader/content')) return u.includes('rid-diff')
         ? ok({ id: 'rid-diff', kind: 'diff', text: 'diff --git a/a b/a\n+aligned', files: [{status:'M',path:'a',additions:1,deletions:0}], file_count:1, additions:1, deletions:0, mtime: 1 })
         : u.includes('rid-commits') ? ok({ id:'rid-commits',kind:'commits',text:'commit abc\n    stabilize reader',count:1,mtime:1 })

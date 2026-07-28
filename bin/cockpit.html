@@ -3044,7 +3044,7 @@
   function readerMaterialsHtml(items,searchEnabled){
     if(!items.length)return '';
     const search=searchEnabled?`<input class="reader-material-search" type="search" placeholder="搜索本地资料…" aria-label="搜索本地资料" oninput="filterReaderMaterials(this)">`:'';
-    return `<div class="reader-domain-separator"></div><details class="reader-materials"><summary><b>本地资料</b><span class="material-count">· ${items.length}</span><span class="material-chevron">⌄</span></summary><div class="reader-material-body">${search}${items.map(item=>readerResRow(item,'material')).join('')}<div class="reader-material-empty" hidden>没有匹配的本地资料</div></div></details>`;}
+    return `<div class="reader-domain-separator"></div><details class="reader-materials" ontoggle="requestAnimationFrame(alignSurfaceResourceRail)"><summary><b>本地资料</b><span class="material-count">· ${items.length}</span><span class="material-chevron">⌄</span></summary><div class="reader-material-body">${search}${items.map(item=>readerResRow(item,'material')).join('')}<div class="reader-material-empty" hidden>没有匹配的本地资料</div></div></details>`;}
   function filterReaderMaterials(input){
     const box=input&&input.closest('.reader-materials');if(!box)return;
     const query=input.value.trim().toLowerCase();let visible=0;
@@ -3068,8 +3068,9 @@
     delete READER_LOADS[card];delete res.dataset.readerSig;
     loadReaderResources(row,res,codeLocList(row),false);
   }
+  const READER_RESOURCE_TIMEOUT_MS=60000;
   function loadReaderResources(row,res,locs,quiet){
-    const card=row.id;if(READER_LOADS[card])return READER_LOADS[card];const flight=(async()=>{try{const q=await fetchDeadline(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card),{},4000);if(!q.ok){readerLoadError(card,res,q.status===404?'卡片资料尚未建立':'资料读取失败 · HTTP '+q.status);return;}const d=await q.json();
+    const card=row.id;if(READER_LOADS[card])return READER_LOADS[card];const flight=(async()=>{try{const q=await fetchDeadline(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);if(!q.ok){readerLoadError(card,res,q.status===404?'卡片资料尚未建立':'资料读取失败 · HTTP '+q.status);return;}const d=await q.json();
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);if(!modal||!active||active.id!==card)return;
       const old=READER_CARDS[card]||{},previous={};(d.resources||[]).forEach(x=>previous[x.id]=READER_ITEMS[x.id]);
       // Keep the initialization marker across polling snapshots.  Dropping it made every
