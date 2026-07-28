@@ -266,9 +266,10 @@ class TestTerminalRepaint(unittest.TestCase):
             self.assertEqual(serve._refresh_tmux_terminal({"holder": "screen"}), 0)
         run.assert_not_called()
 
-    def test_tmux_contract_uses_latest_visible_client_instead_of_largest(self):
+    def test_tmux_contract_uses_smallest_client_so_no_attached_view_is_clipped(self):
         conf = serve._build_tmux_conf()
-        self.assertIn("set -g window-size latest", conf)
+        self.assertIn("set -g window-size smallest", conf)
+        self.assertNotIn("window-size latest", conf)
         self.assertNotIn("window-size largest", conf)
 
     def test_live_tmux_contract_updates_the_socket_scoped_global_option(self):
@@ -280,7 +281,7 @@ class TestTerminalRepaint(unittest.TestCase):
             self.assertTrue(serve._ensure_tmux_window_size())
         self.assertEqual(run.call_args.args[0], [
             "/opt/bin/tmux", "-L", serve._TMUX_SOCKET,
-            "set-option", "-gw", "window-size", "latest",
+            "set-option", "-gw", "window-size", "smallest",
         ])
 
 

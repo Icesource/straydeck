@@ -2720,6 +2720,10 @@
     if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
     menu.hidden=true; }
 
+  function isForegroundTermFrame(f){
+    const m=f&&f.closest&&f.closest('#termModal');
+    return !!(m&&m.dataset.sid===f.dataset.sid&&!f.classList.contains('off'));
+  }
   function bindTermFrame(f,url,reused){
     delete f.dataset.pending;
     delete f.dataset.ready;
@@ -2770,7 +2774,15 @@
         // Do not turn a truthful loading state into an unexplained black screen.
         // Keep waiting for the real first frame; after 20s make the slow boundary
         // explicit while the server-side WS attach repaint continues.
-        if(checks>=100&&!warned){warned=true;setTermLoadingStage(f.dataset.sid,'终端已连接 · 正在请求 tmux 重绘…','首帧尚未到达，保持当前会话，不会重新 resume');toast('终端连接已建立，正在等待 tmux 重绘当前画面。',5000);}
+        // Background hydration deliberately attaches durable tabs one by one.
+        // Hidden xterm iframes have no useful viewport and may not expose text
+        // until activated; they must never emit a global "repainting" toast or
+        // replace the active card's loading status.  If this frame later becomes
+        // foreground, the next bounded poll reports the wait inline exactly once.
+        if(checks>=100&&!warned&&isForegroundTermFrame(f)){
+          warned=true;
+          setTermLoadingStage(f.dataset.sid,'终端已连接 · 正在请求 tmux 重绘…','首帧尚未到达，保持当前会话，不会重新 resume');
+        }
         setTimeout(ready,checks<100?200:500);
       };setTimeout(ready,reused?40:120);
     },{once:true});

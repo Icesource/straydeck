@@ -1282,9 +1282,9 @@ fn set_policy(regular: bool) {
 
 /// 召唤工作面时该用哪种策略:
 /// - **看板当前聚焦 → 保持 Regular**，Opt-1 作为同一 app 的辅助面板出现。
-/// - **从 Finder 桌面召唤且看板仍在原生全屏 → 保持 Regular**。把整个
-///   app 降成 Accessory 会让后台看板失去持有全屏 Space 的资格。
-/// - **从其他应用召唤 → Accessory**，即便看板在另一个 Space 仍是原生全屏。
+/// - **看板未聚焦 → Accessory**，无论来自其他应用还是 Finder 桌面。后台全屏
+///   看板必须保持原样；在 Finder 上切回 Regular 会激活 Stray 的全屏主窗，
+///   正是 Opt-1 把 Opt-3 拉出/切离全屏的触发条件。
 ///
 /// macOS 的输入法服务按 active application + current Space 绑定 text client。
 /// 后台全屏看板若继续把整个 Stray 钉在 Regular，工作面虽然能被
@@ -1313,8 +1313,8 @@ fn work_surface_regular(app: &tauri::AppHandle) -> bool {
     regular
 }
 
-fn dashboard_requires_regular(focused: bool, fullscreen: bool, desktop_origin: bool) -> bool {
-    focused || (fullscreen && desktop_origin)
+fn dashboard_requires_regular(focused: bool, _fullscreen: bool, _desktop_origin: bool) -> bool {
+    focused
 }
 
 #[cfg(test)]
@@ -1431,8 +1431,8 @@ mod policy_tests {
     }
 
     #[test]
-    fn desktop_origin_preserves_the_background_fullscreen_dashboard() {
-        assert!(dashboard_requires_regular(false, true, true));
+    fn desktop_origin_does_not_activate_the_background_fullscreen_dashboard() {
+        assert!(!dashboard_requires_regular(false, true, true));
     }
 
     #[test]

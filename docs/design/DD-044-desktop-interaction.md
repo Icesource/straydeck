@@ -157,10 +157,10 @@
   - **默认策略**:启动 Accessory(此刻只有岛,免多余 Dock 图标)。
   - **灵动岛**:非激活面板 + `canJoinAllSpaces`(见 `make_panel`),**浮全屏与 app 策略无关**,Regular/Accessory 两态都常驻浮全屏 → 岛永远不需要为策略操心。
   - **看板 = 普通 Regular 主应用窗**:召唤看板(`open_dashboard` 显示)→ 同步切 **Regular**(Dock 图标 + Cmd+Tab + 绿灯原生全屏),只有 `FullScreenPrimary` 集合行为、**不加浮全屏行为 → 不浮在别人全屏上**。隐藏看板 → Accessory。
-  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **看板是当前前台窗或仍在原生全屏 → 保持 Regular**(macOS 激活策略属于整个 app,此时降 Accessory 会在后台把看板踢出全屏);**看板既未聚焦也未全屏 → Accessory**(浮到外部全屏之上、成 key 打字不跳桌面)。只在按召唤键这一稳定时刻读取 `is_focused` / `is_fullscreen`,绝不在窗口切换事件里读取过渡态。
+  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— **只有看板正聚焦时保持 Regular**；看板未聚焦时一律 Accessory，包括 Finder 桌面。曾为“后台看板仍全屏 + Finder 桌面”保留 Regular，但显式激活 Stray 会把 Opt-3 的全屏主窗带到前台并破坏用户当前 Space，表现为从桌面 Opt-1 后看板退出/切离全屏。Accessory 召唤只展示 `fullScreenAuxiliary` 工作面，不主动激活后台看板。只在按召唤键这一稳定时刻读取状态，绝不在窗口切换事件里读取过渡态。
 - **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
 - **主窗 `on_window_event` 只留 `CloseRequested→hide+Accessory`,无 Focused/Resized 策略分支** → 纯划动完全不碰策略,看板稳在全屏。
-- **2026-07-15 收口后台掉全屏**:原先只看 `is_focused`,导致看板全屏后划去别的 app、再从外部召唤工作面时,整个 app 被降成 Accessory,看板就在用户看不到的 Space 里退出全屏。现在全屏本身也会钉住 Regular。窄取舍改为:这种情况下工作面优先保住看板全屏,可能切回 Stray 的全屏 Space,不承诺覆盖当前外部全屏。
+- **2026-07-28 实机纠偏**:07-15 曾因担心后台掉全屏而让 `fullscreen && Finder` 钉住 Regular；真实路径证明这反而会在桌面召唤 Opt-1 时激活 Stray 主窗、破坏 Opt-3 的全屏状态。最终契约回到“仅看板正聚焦才 Regular”。外部全屏应用和 Finder 桌面都走 Accessory，既不切 Space，也不主动激活后台看板；这条必须用真实 macOS 全屏验收，不能只凭 `is_fullscreen()` 推演。
 - API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_regular(app)`。
 
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:

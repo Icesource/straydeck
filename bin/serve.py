@@ -2448,14 +2448,15 @@ def _build_tmux_conf() -> str:
     转发给 claude 让它自己滚;shell 提示符才进 copy-mode 翻 tmux 历史。别自己覆盖 WheelUpPane
     强制 copy-mode —— 在备用屏上就是空的 `0/0`,更糟)。复制:裸拖→copy-mode copy-pipe 到系统
     剪贴板;Shift+拖→浏览器原生选区(patched ttyd 复制)。无剪贴板工具→OSC52。history-limit
-    50000 防长 TUI 重绘把历史顶掉;window-size latest 让最近实际交互的客户端决定列宽。
-    同一会话常同时挂着宽 Ghostty 和窄 Opt-1；largest 会让窄工作面只显示逻辑终端左半截。"""
+    50000 防长 TUI 重绘把历史顶掉;window-size smallest 让每个已连接客户端都能看全。
+    同一会话常同时挂着宽命令行和窄 Opt-1；largest/latest 都可能让宽客户端接管逻辑
+    网格，导致窄工作面只显示左半截。smallest 的代价只是宽端暂时多出空白，不会裁内容。"""
     clip = ("pbcopy" if sys.platform == "darwin"
             else "wl-copy" if shutil.which("wl-copy")
             else "xclip -selection clipboard" if shutil.which("xclip")
             else "")
     lines = ["set -g status off", "set -g mouse on", "set -g escape-time 10",
-             "set -g history-limit 50000", "set -g window-size latest"]
+             "set -g history-limit 50000", "set -g window-size smallest"]
     if clip:
         for tbl in ("copy-mode", "copy-mode-vi"):
             lines.append("bind -T " + tbl + " MouseDragEnd1Pane send-keys -X "
@@ -2493,7 +2494,7 @@ def _ensure_tmux_window_size() -> bool:
     try:
         result = subprocess.run(
             [tmux, "-L", _TMUX_SOCKET, "set-option", "-gw",
-             "window-size", "latest"],
+            "window-size", "smallest"],
             capture_output=True, timeout=3,
         )
     except Exception:
