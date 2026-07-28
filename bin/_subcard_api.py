@@ -338,7 +338,7 @@ class SubcardAPI:
         try:
             if not S._TMUX_CONF.exists():
                 S._TMUX_CONF.write_text("set -g status off\nset -g mouse off\nset -g escape-time 10\n"
-                                        "set -g history-limit 50000\nset -g window-size largest\n")
+                                        "set -g history-limit 50000\nset -g window-size latest\n")
         except Exception:
             pass
         try:

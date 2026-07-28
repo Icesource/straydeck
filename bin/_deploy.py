@@ -37,6 +37,11 @@ from pathlib import Path
 
 LABEL = "com.claude-stray.serve"
 REPO = Path(__file__).resolve().parent.parent
+BIN_DIR = Path(__file__).resolve().parent
+if str(BIN_DIR) not in sys.path:
+    sys.path.insert(0, str(BIN_DIR))
+from _runtime_identity import source_identity
+
 SERVE = REPO / "bin" / "serve.py"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 LOG_DIR = Path.home() / "Library" / "Logs" / "claude-stray"
@@ -92,6 +97,7 @@ def smoke(timeout: float = 20.0) -> tuple[bool, str]:
     log = open(os.path.join(tmp, "smoke.log"), "w+")
     proc = subprocess.Popen([sys.executable, str(SERVE), "--no-open"],
                             env=env, stdout=log, stderr=subprocess.STDOUT)
+    expected_digest = source_identity(REPO)["source_digest"]
     try:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -102,7 +108,19 @@ def smoke(timeout: float = 20.0) -> tuple[bool, str]:
                 with urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/ping", timeout=2) as r:
                     if r.status == 200:
-                        return True, f"healthy on :{port}"
+                        payload = json.load(r)
+                        actual = ((payload.get("runtime") or {})
+                                  .get("source_digest"))
+                        if actual != expected_digest:
+                            return False, (
+                                "candidate answered /ping with the wrong "
+                                f"source digest: expected {expected_digest[:12]}, "
+                                f"got {str(actual)[:12]}"
+                            )
+                        return True, (
+                            f"healthy on :{port}, release "
+                            f"{expected_digest[:12]}"
+                        )
             except Exception:
                 pass
             time.sleep(0.4)
@@ -239,6 +257,25 @@ def _wait_ping(port: int = 9876, timeout: float = 45.0) -> bool:
     return False
 
 
+def _wait_release(port: int = 9876, timeout: float = 45.0) -> bool:
+    """Wait for the exact on-disk release, not merely any listener on the port."""
+    expected = source_identity(REPO)["source_digest"]
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/ping", timeout=2) as response:
+                payload = json.load(response)
+                if (response.status == 200
+                        and (payload.get("runtime") or {}).get("source_digest")
+                        == expected):
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return False
+
+
 # ---------------------------------------------------------------- command ----
 
 def cmd_restart() -> int:
@@ -262,10 +299,11 @@ def cmd_restart() -> int:
     if not ok:
         print(f"✗ kickstart 失败:{detail}", file=sys.stderr)
         return 1
-    if _wait_ping():
-        print("✓ 生产实例已重启,:9876/ping 正常。")
+    if _wait_release():
+        digest = source_identity(REPO)["source_digest"][:12]
+        print(f"✓ 生产实例已重启,:9876 运行 release {digest}。")
         return 0
-    print("✗ 重启后 :9876/ping 没通 —— 看日志 "
+    print("✗ 重启后 :9876 未运行当前磁盘 release —— 看日志 "
           f"{LOG_DIR/'serve.err.log'}(launchd KeepAlive 会持续重试)",
           file=sys.stderr)
     return 1
@@ -282,8 +320,9 @@ def cmd_install() -> int:
         print(f"✗ 安装 launchd 失败:{detail}", file=sys.stderr)
         return 1
     print(f"✓ launchd 托管已安装:{detail}")
-    if _wait_ping():
-        print("✓ 生产实例已在托管下运行,:9876/ping 正常。")
+    if _wait_release():
+        digest = source_identity(REPO)["source_digest"][:12]
+        print(f"✓ 生产实例已在托管下运行,:9876 release {digest}。")
         return 0
     print(f"… 已 bootstrap,但 :9876 还没就绪(若 9876 被占用,先停掉旧实例;"
           f"launchd 会自动接管)。日志:{LOG_DIR/'serve.err.log'}")
@@ -293,11 +332,13 @@ def cmd_install() -> int:
 def cmd_status() -> int:
     sup = is_supervised()
     up = _wait_ping(timeout=2)
+    current = _wait_release(timeout=2) if up else False
     print(f"launchd 托管 : {'已安装' if sup else '未安装'}  ({PLIST})")
     print(f":9876/ping  : {'正常' if up else '没通'}")
+    print(f"运行版本    : {'当前磁盘 release' if current else '不一致或不可识别'}")
     if sup:
         subprocess.run(["launchctl", "print", f"{_domain()}/{LABEL}"])
-    return 0 if (sup and up) else 1
+    return 0 if (sup and up and current) else 1
 
 
 def main(argv: list[str]) -> int:

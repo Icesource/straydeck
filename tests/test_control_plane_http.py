@@ -21,6 +21,16 @@ def _handler():
     return value
 
 
+def test_ping_exposes_loaded_release_identity(monkeypatch):
+    monkeypatch.setattr(serve, "_control_store", lambda: None)
+    status, payload = _handler()._handle_ping()
+    assert status == 200
+    assert payload["runtime"]["component"] == "serve"
+    assert payload["runtime"]["pid"] > 0
+    assert len(payload["runtime"]["source_digest"]) == 64
+    assert payload["runtime"]["control_plane_schema_supported"] == 2
+
+
 def test_control_plane_cutover_flags_persist_in_config(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.delenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", raising=False)
@@ -133,6 +143,48 @@ def test_legacy_tab_endpoint_is_an_ordered_adapter_to_sqlite(tmp_path, monkeypat
     )
     assert accepted is False and stale["sids"] == []
     assert store.workbench()["revision"] == revision
+
+
+def test_resident_chat_survives_authoritative_workbench_reconciliation(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    serve._TERMINAL_TAB_INTENTS.clear()
+    store = serve._control_store()
+    card = store.create_card(
+        idempotency_key="chat-neighbor", launch_token="new-chat-neighbor",
+        open_tab=False,
+    )
+    serve._chat.write_session(
+        tmp_path, "codex", sid="sid-resident-chat", token="new-chat-token",
+    )
+
+    chat_doc, accepted = serve._apply_terminal_tab_intent(
+        "open", "sid-resident-chat", issued_at=100,
+    )
+    assert accepted is True
+    assert chat_doc == {
+        "sids": ["sid-resident-chat"], "active": "sid-resident-chat",
+    }
+    assert store.workbench()["open_tab_refs"] == ["chat::codex"]
+
+    # Legacy card projection may refresh after extraction. It may update the
+    # Card subset, but must not erase the resident system tab.
+    store.replace_workbench([card["card_id"]], card["card_id"])
+    assert store.workbench()["open_tab_refs"] == [
+        "chat::codex", card["card_id"],
+    ]
+    assert serve._control_terminal_tabs_doc(store)["sids"] == [
+        "sid-resident-chat", "new-chat-neighbor",
+    ]
+
+    closed, accepted = serve._apply_terminal_tab_intent(
+        "close", "sid-resident-chat", issued_at=200,
+    )
+    assert accepted is True
+    assert closed["sids"] == ["new-chat-neighbor"]
+    assert store.workbench()["open_tab_refs"] == [card["card_id"]]
 
 
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):

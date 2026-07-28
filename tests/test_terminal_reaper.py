@@ -195,14 +195,64 @@ class TestPidAlive(unittest.TestCase):
 
 
 class TestTerminalRepaint(unittest.TestCase):
+    def test_ws_handshake_is_forwarded_before_control_plane_observation(self):
+        events = []
+
+        class Socket:
+            def __init__(self, name):
+                self.name = name
+
+            def sendall(self, data):
+                events.append(("send", self.name, data))
+
+        def broken_observation():
+            events.append(("observe",))
+            raise RuntimeError("new schema is unavailable to old serve")
+
+        marked = serve._forward_terminal_ws_chunk(
+            b"HTTP/1.1 101 Switching Protocols\r\n\r\n",
+            from_upstream=True,
+            client=Socket("client"),
+            upstream=Socket("upstream"),
+            interactive_marked=False,
+            on_first_upstream=broken_observation,
+        )
+
+        self.assertTrue(marked)
+        self.assertEqual(events[0][0:2], ("send", "client"))
+        self.assertEqual(events[1], ("observe",))
+
+    def test_client_ws_bytes_never_trigger_upstream_observation(self):
+        sent = []
+        upstream = mock.Mock()
+        upstream.sendall.side_effect = lambda data: sent.append(data)
+        observation = mock.Mock()
+
+        marked = serve._forward_terminal_ws_chunk(
+            b"user input",
+            from_upstream=False,
+            client=mock.Mock(),
+            upstream=upstream,
+            interactive_marked=False,
+            on_first_upstream=observation,
+        )
+
+        self.assertFalse(marked)
+        self.assertEqual(sent, [b"user input"])
+        observation.assert_not_called()
+
     def test_tmux_repaint_targets_each_client_without_restarting_holder(self):
         listed = mock.Mock(return_value=mock.Mock(
             returncode=0, stdout="/dev/ttys001\n/dev/ttys002\n/dev/ttys001\n"))
         refreshed = mock.Mock(return_value=mock.Mock(returncode=0))
         with mock.patch.object(serve.shutil, "which", return_value="/opt/bin/tmux"), \
-             mock.patch.object(serve.subprocess, "run", side_effect=[listed(), refreshed(), refreshed()]) as run:
+             mock.patch.object(serve, "_ensure_tmux_window_size",
+                               return_value=True) as sizing, \
+             mock.patch.object(serve.subprocess, "run",
+                               side_effect=[listed(), refreshed(), refreshed()]) as run:
             count = serve._refresh_tmux_terminal({"holder": "tmux", "name": "stray-card"})
         self.assertEqual(count, 2)
+        sizing.assert_called_once_with()
         self.assertEqual(run.call_args_list[0].args[0], [
             "/opt/bin/tmux", "-L", serve._TMUX_SOCKET, "list-clients", "-t",
             "stray-card", "-F", "#{client_tty}"])
@@ -215,6 +265,23 @@ class TestTerminalRepaint(unittest.TestCase):
         with mock.patch.object(serve.subprocess, "run") as run:
             self.assertEqual(serve._refresh_tmux_terminal({"holder": "screen"}), 0)
         run.assert_not_called()
+
+    def test_tmux_contract_uses_latest_visible_client_instead_of_largest(self):
+        conf = serve._build_tmux_conf()
+        self.assertIn("set -g window-size latest", conf)
+        self.assertNotIn("window-size largest", conf)
+
+    def test_live_tmux_contract_updates_the_socket_scoped_global_option(self):
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(serve.shutil, "which",
+                               return_value="/opt/bin/tmux"), \
+             mock.patch.object(serve.subprocess, "run",
+                               return_value=completed) as run:
+            self.assertTrue(serve._ensure_tmux_window_size())
+        self.assertEqual(run.call_args.args[0], [
+            "/opt/bin/tmux", "-L", serve._TMUX_SOCKET,
+            "set-option", "-gw", "window-size", "latest",
+        ])
 
 
 class TestTerminalVisible(unittest.TestCase):
@@ -296,6 +363,88 @@ class TestTerminalRecovery(unittest.TestCase):
         observed.assert_called_once()
 
 
+class TestUnboundAttemptFailure(unittest.TestCase):
+    def test_captured_codex_session_defers_false_failure_during_schema_mismatch(self):
+        store = mock.Mock()
+        store.bind_session.side_effect = RuntimeError("schema version mismatch")
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "real-codex-sid",
+                "card_id": "card::one",
+                "agent": "codex",
+            },
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created), \
+             mock.patch.object(serve, "_session_jsonl_exists") as transcript:
+            serve._control_fail_unbound_attempt(
+                "real-codex-sid",
+                {"card_id": "card::one", "route_key": "new-card"},
+                reason="dead_adapter",
+            )
+
+        store.bind_session.assert_called_once()
+        store.advance_attempt.assert_not_called()
+        transcript.assert_not_called()
+
+
+class TestCapturedSessionInbox(unittest.TestCase):
+    def test_running_server_binds_captured_codex_sid_with_its_own_store(self):
+        store = mock.Mock()
+        store.card_for_token.return_value = "card::one"
+        store.public_state.return_value = {
+            "card": {
+                "id": "card::one", "agent": "codex",
+                "current_session_id": None,
+            },
+            "attempt": {
+                "token": "new-card", "generation": 4,
+            },
+        }
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "real-codex-sid",
+                "card_id": "card::one",
+                "agent": "codex",
+            },
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created), \
+             mock.patch.object(serve, "_session_jsonl_exists") as transcript:
+            assert serve._bind_captured_sessions() == [
+                ("new-card", "real-codex-sid"),
+            ]
+
+        store.bind_session.assert_called_once_with(
+            sid="real-codex-sid",
+            agent="codex",
+            source="startup",
+            card_id="card::one",
+            launch_token="new-card",
+            expected_generation=4,
+            event_id="compat-created-session::new-card::real-codex-sid",
+        )
+        transcript.assert_not_called()
+
+    def test_preminted_claude_sid_waits_for_real_transcript(self):
+        store = mock.Mock()
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "preminted-claude-sid",
+                "card_id": "card::one",
+                "agent": "claude",
+            },
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created), \
+             mock.patch.object(serve, "_session_jsonl_exists", return_value=False):
+            assert serve._bind_captured_sessions() == []
+        store.bind_session.assert_not_called()
+
+
 class TestTerminalSend(unittest.TestCase):
     def test_starting_agent_returns_retryable_conflict_without_sending_keys(self):
         handler = object.__new__(serve.Handler)
@@ -328,6 +477,19 @@ class TestTerminalTabIntent(unittest.TestCase):
     def setUp(self):
         with serve._TERMINAL_TAB_INTENTS_LOCK:
             serve._TERMINAL_TAB_INTENTS.clear()
+        # These characterize the legacy JSON adapter. Never let the developer's
+        # production cache/config promote them into the authoritative SQLite
+        # path merely because serve.py was imported from the real worktree.
+        self.control_authoritative = mock.patch.object(
+            serve, "_control_authoritative", return_value=False)
+        self.control_authoritative.start()
+        self.control_store = mock.patch.object(
+            serve, "_control_store", return_value=None)
+        self.control_store.start()
+
+    def tearDown(self):
+        self.control_store.stop()
+        self.control_authoritative.stop()
 
     def test_liveness_never_forgets_tabs_only_explicit_close_does(self):
         with tempfile.TemporaryDirectory() as d:

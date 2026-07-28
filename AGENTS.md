@@ -5,29 +5,30 @@ Read it before changing code.  If local `CLAUDE.md`, an old design document,
 and this file disagree, prefer this file plus the newest accepted DD and verify
 the behavior on current `main`.
 
-## Current mode: technical-debt convergence
-
-Product feature work is frozen.  Until the exit criteria in
-`docs/design/DD-050-technical-debt-convergence.md` are met, allowed changes are:
-
-- correctness and lifecycle repairs;
-- state-model migration described by DD-048;
-- extraction of existing code into owned modules without behavior expansion;
-- test, observability, tooling and documentation work;
-- security or data-loss fixes.
-
-Do not hide a feature inside a "cleanup" change.  A repair must name the broken
-invariant and add or update the smallest test that proves it.
-
 ## Required reading and preflight
 
 1. Run `git status --short` and inspect recent `main` commits.  Preserve user
    changes and never assume an old release tag is the current architecture.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
-   DD-044; for the debt program read DD-050.
-3. Run the narrow test while iterating, then `bin/check` before declaring the
-   repository green.  Never restart production as part of a test.
+   DD-044. Read DD-050 when changing the technical-debt program itself.
+3. Validate in proportion to risk: start with the smallest owning check and
+   escalate only when the changed boundary requires it. Run `bin/check` only
+   when making a full-repository green claim, not merely because a commit is
+   being created. Never restart production as part of a test.
+
+## Commit autonomy
+
+- The Agent may decide when a coherent change is ready to commit. Routine local
+  commits do not require a separate confirmation round.
+- Commit only the files that belong to that coherent change. Preserve and leave
+  unstaged unrelated user or parallel-work changes.
+- Choose validation by risk according to `docs/TESTING.md`; creating a commit
+  does not itself require the full repository gate.
+- Ask before committing only when ownership is ambiguous, the commit would mix
+  unrelated user changes, history must be rewritten, or the user explicitly
+  requested no commit. Pushing, publishing and releasing remain separate
+  external actions and require their own authorization.
 
 ## Architecture invariants
 
@@ -58,6 +59,15 @@ invariant and add or update the smallest test that proves it.
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
   `cache/config.json` persists the authoritative/required decision while
   environment variables remain the Docker/CI override.
+- A long-running serve process and short-lived hooks may load different source
+  revisions from the same checkout.  Ordinary hooks must never migrate the
+  production schema; only explicit serve startup/maintenance owns migration.
+  SessionStart facts must also enter the version-neutral compatibility inbox so
+  the running serve can bind them with its own loaded schema.  Before a
+  production restart, compare serve/desktop/hook build identity instead of
+  assuming the checkout and running processes are the same release. `GET /ping`
+  exposes the loaded serve identity and startup persists the same record in
+  `cache/runtime-serve.json`; deployment must match its source digest to disk.
 - User Card commands (park/unpark/archive/restore/delete) must commit
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
@@ -92,23 +102,35 @@ invariant and add or update the smallest test that proves it.
   module; a surgical repair may stay local when extraction would increase risk.
 - Prefer explicit commands/events and pure reducers over another timer, global
   variable, localStorage key or opportunistic retry.
-- Do not perform broad framework rewrites during the freeze.  Extract one
-  bounded responsibility at a time with characterization tests.
+- Do not hide a feature inside a "cleanup" change. A repair must name the
+  broken invariant and add or update the smallest test that proves it.
+- Broad framework rewrites require an accepted DD. Extract one bounded
+  responsibility at a time with characterization tests.
 - Keep production cache, launchd jobs, ports and desktop windows untouched by
   automated tests.  Use temporary directories, mocks, or the isolated testbox.
 
 ## Testing policy
 
-`docs/TESTING.md` is the detailed policy; `bin/check` is the canonical gate.
+`docs/TESTING.md` is the detailed policy. `bin/check` is the canonical
+full-repository gate, not a default pre-commit hook.
 
 - Use a three-rung test ladder; do not restart from the top after every edit:
   1. **inner loop** — run the smallest owning test/file for the invariant just
      changed (normally seconds);
   2. **checkpoint** — after a coherent component is stable, run that component's
      suite (Python hook tests, one Playwright spec, Rust host tests, etc.);
-  3. **handoff/merge** — run `bin/check` once after the code has settled, before
-     declaring the repository green, committing a requested delivery, or
-     merging to `main`.
+  3. **full integration** — run `bin/check` once after a broad or cross-layer
+     change has settled, before a release, or before explicitly declaring the
+     whole repository green. A commit, including a requested commit, is not by
+     itself a reason to run the full gate.
+- Choose the stopping rung by changed risk, not by the existence of a commit:
+  documentation-only changes normally need `git diff --check`; a focused
+  single-owner repair needs its regression test; a component change needs its
+  component suite; process, schema, lifecycle, credential and native-window
+  boundaries additionally need their documented isolated/native acceptance.
+- Safe commits may be validated in batches by CI or at an integration
+  checkpoint. Report exactly what was checked; never describe a narrow green
+  result as a green repository.
 - A failed narrow test stops escalation. Fix it before starting a broader suite.
   Re-running every green layer after each small patch is wasted feedback time.
 - Docker/real-Agent acceptance is required only when process, credential,
@@ -156,18 +178,3 @@ invariant and add or update the smallest test that proves it.
   may defer only Claude's real launch matrix; it must not block Codex E2E, and
   it never permits skipping Claude adapter, hook, status, transcript or process
   contract tests.
-
-## Debt-freeze exit criteria
-
-Feature work resumes only when all are true:
-
-1. `bin/check` is green and is the documented merge gate.
-2. DD-048 has one authoritative runtime store and the legacy sources are either
-   migrated or explicitly read-only compatibility inputs.
-3. Card create/open/close/reopen/restart and stale async resource flows pass the
-   acceptance matrix without silent disappearance or duplicate drivers.
-4. Native full-screen open/hide/reopen, outside click and Chinese IME pass on a
-   real macOS build with no hidden onscreen scrim.
-5. `serve.py` and `cockpit.html` have named extraction seams and no new domain is
-   added directly to either monolith.
-6. Architecture, testing and active DD status match current `main`.
