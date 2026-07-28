@@ -5,27 +5,13 @@ Read it before changing code.  If local `CLAUDE.md`, an old design document,
 and this file disagree, prefer this file plus the newest accepted DD and verify
 the behavior on current `main`.
 
-## Current mode: technical-debt convergence
-
-Product feature work is frozen.  Until the exit criteria in
-`docs/design/DD-050-technical-debt-convergence.md` are met, allowed changes are:
-
-- correctness and lifecycle repairs;
-- state-model migration described by DD-048;
-- extraction of existing code into owned modules without behavior expansion;
-- test, observability, tooling and documentation work;
-- security or data-loss fixes.
-
-Do not hide a feature inside a "cleanup" change.  A repair must name the broken
-invariant and add or update the smallest test that proves it.
-
 ## Required reading and preflight
 
 1. Run `git status --short` and inspect recent `main` commits.  Preserve user
    changes and never assume an old release tag is the current architecture.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
-   DD-044; for the debt program read DD-050.
+   DD-044. Read DD-050 when changing the technical-debt program itself.
 3. Run the narrow test while iterating, then `bin/check` before declaring the
    repository green.  Never restart production as part of a test.
 
@@ -101,8 +87,10 @@ invariant and add or update the smallest test that proves it.
   module; a surgical repair may stay local when extraction would increase risk.
 - Prefer explicit commands/events and pure reducers over another timer, global
   variable, localStorage key or opportunistic retry.
-- Do not perform broad framework rewrites during the freeze.  Extract one
-  bounded responsibility at a time with characterization tests.
+- Do not hide a feature inside a "cleanup" change. A repair must name the
+  broken invariant and add or update the smallest test that proves it.
+- Broad framework rewrites require an accepted DD. Extract one bounded
+  responsibility at a time with characterization tests.
 - Keep production cache, launchd jobs, ports and desktop windows untouched by
   automated tests.  Use temporary directories, mocks, or the isolated testbox.
 
@@ -165,18 +153,3 @@ invariant and add or update the smallest test that proves it.
   may defer only Claude's real launch matrix; it must not block Codex E2E, and
   it never permits skipping Claude adapter, hook, status, transcript or process
   contract tests.
-
-## Debt-freeze exit criteria
-
-Feature work resumes only when all are true:
-
-1. `bin/check` is green and is the documented merge gate.
-2. DD-048 has one authoritative runtime store and the legacy sources are either
-   migrated or explicitly read-only compatibility inputs.
-3. Card create/open/close/reopen/restart and stale async resource flows pass the
-   acceptance matrix without silent disappearance or duplicate drivers.
-4. Native full-screen open/hide/reopen, outside click and Chinese IME pass on a
-   real macOS build with no hidden onscreen scrim.
-5. `serve.py` and `cockpit.html` have named extraction seams and no new domain is
-   added directly to either monolith.
-6. Architecture, testing and active DD status match current `main`.
