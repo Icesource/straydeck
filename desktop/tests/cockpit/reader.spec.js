@@ -236,6 +236,7 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await page.evaluate(() => {
     const original=window.refitTermFrame;
     window.__READER_TERM_REFITS=0;
+    window.__TTYD_FIT_CALLS=0;
     window.refitTermFrame=(frame)=>{window.__READER_TERM_REFITS++;return original(frame);};
   });
   await page.locator('.readeractions button', { hasText: '收起' }).click();
@@ -246,6 +247,20 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     return Math.abs(stack.width-work.width);
   })).toBeLessThanOrEqual(1);
   await expect.poll(() => page.evaluate(() => window.__READER_TERM_REFITS)).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const fakeFrame={
+      dataset:{},
+      classList:{contains:()=>false},
+      getClientRects:()=>[{}],
+      contentWindow:{
+        term:{fit:()=>window.__TTYD_FIT_CALLS++},
+        Event:window.Event,
+        dispatchEvent:()=>{},
+      },
+    };
+    refitTermFrame(fakeFrame);
+  });
+  await expect.poll(() => page.evaluate(() => window.__TTYD_FIT_CALLS)).toBeGreaterThan(0);
   await resource.hover();await expect(resource.locator('.rc-remove')).toBeVisible();
   await resource.locator('.rc-remove').click();
   await expect(page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' })).toHaveCount(0);

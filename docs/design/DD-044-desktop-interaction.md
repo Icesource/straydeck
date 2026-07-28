@@ -21,7 +21,7 @@
 
 **本质**:把 cockpit 既有的终端浮层(`.termmask`:左 `.termside` 子卡家族 / 中 `.termbox` 终端标签+ttyd / 右 `.termres` 资源+代码位置)**单独拎成一个桌面浮窗、藏掉后面的大看板**。不重写,复用 cockpit 的 `openTerminal / renderTermSide / renderTermRes / renderTermTabs / setActiveTerm` 那套渲染。
 
-**窗体**:**可激活 NSPanel · 浮于全屏**——浮在一切之上含全屏 app；显示期间 Stray 临时取得键盘/输入法所有权，收起后精确归还原应用，且不切离当前全屏 Space。
+**窗体**:**按上下文选择输入模式的 NSPanel · 浮于全屏**——普通场景用 activating panel，由 Stray 临时取得键盘/输入法所有权；后台 Opt-3 仍占原生全屏 Space 时用 non-activating panel，只取得工作面的 key-window 所有权，避免激活整个 Stray 把用户切回看板 Space。收起后精确归还原应用。
 
 **布局(四区)**:
 - **顶部**:① 终端标签栏(复用 `.termtabs`,**只收已打开终端的卡**,点标签切)+ ② 状态条(当前卡 · 卡点一句 · 操作按钮如 `合并`/`归档`)。
@@ -61,7 +61,7 @@
 
 **透明度/浮全屏映射**:
 - 灵动岛:半透,浮全屏(只显示+hover,不收键盘 → 复用 popover 的 NSPanel 机制,已验证可行)。
-- 工作面浮窗:**可激活 NSPanel**(要读/打字/管理),开在当前 Space(含外部应用全屏 Space)。
+- 工作面浮窗:**可取得 key window 的 NSPanel**(要读/打字/管理),开在当前 Space(含外部应用全屏 Space)；是否激活整个 app 由一次召唤的 presentation 决定。
 - 裸终端态:半透 + 浮全屏 + 可打字 —— **唯一技术未知**(见五·spike)。
 - cockpit 大看板:普通窗。
 
@@ -126,7 +126,7 @@
 
 **P4 裸终端:已实现**(`open_bare_terminal`:POST /api/terminal → 非激活、浮全屏、可打字的浮窗;岛上终端图标触发)。组件级全部验证(ttyd-in-WKWebView 渲染、面板浮全屏、key 面板收键盘 spike、/api/terminal curl 通、岛→invoke 沙箱通);**完整「点终端图标→裸终端浮出」可视化 e2e 受测试环境所限未单独截到**(多实例叠岛 + 裸 binary 启动渲染怪癖,均为测试法问题非代码问题),留更干净的 harness 复验。半透明(让 ttyd 本身透)= 后续打磨。
 
-**工作面浮窗:已实现**(2026-06-27,grill 定稿 + 用户验原型):专用面板载 `cockpit#surface=<sid>`(cockpit 加 surface 模式藏大看板、只留终端浮层 → 样式=main:浮动子卡家族[git 徽章 ✎未提交/⎌N未合并/✓已合并 + 合并按钮]/中央终端/浮动资源+代码位置/底部缩略条)。工作面是可激活 NSPanel：`CanJoinAllSpaces | FullScreenAuxiliary` 让它进入外部应用全屏 Space，floating(3) 层低于输入法候选框；使用覆写 `canBecomeKeyWindow=YES` 的专属子类（直接把 TaoWindow 改成原生 NSPanel 会丢掉 Tao 的可聚焦覆写，表现为输入法有候选但无法提交），显示后显式激活并成为 key window，让 WKWebView/terminal 收到键盘。单实例切卡、关闭联动；失焦直接隐藏，由恢复胶囊召回。
+**工作面浮窗:已实现**(2026-06-27,grill 定稿 + 用户验原型，2026-07-28 补全全屏看板共存策略):专用面板载 `cockpit#surface=<sid>`(cockpit 加 surface 模式藏大看板、只留终端浮层 → 样式=main:浮动子卡家族[git 徽章 ✎未提交/⎌N未合并/✓已合并 + 合并按钮]/中央终端/浮动资源+代码位置/底部缩略条)。`CanJoinAllSpaces | FullScreenAuxiliary` 让它进入外部应用全屏 Space，floating(3) 层低于输入法候选框；使用覆写 `canBecomeKeyWindow=YES` 的专属子类。普通场景显示后显式激活并成为 key window；后台 Opt-3 仍处于原生全屏时保持 app Regular，工作面改用 non-activating panel 成为 key window，避免选择 Opt-3 自己的 Space。单实例切卡、关闭联动；收起时恢复来源应用。
 - **坑**:① 工作面浮窗**铺满全屏**时透明 webview 按 1x 渲染(只画左上 1/4)→ 改 84% 居中即正常 2x;② 左侧 `.termside` 子卡面板原无背景,浮在 IDE 上透字 → surface 模式补磨砂面板底;③ Tauri set_size 对借壳 NSPanel 无效 → 用 objc setFrame。
 - **待用户真机验**:① 真 9876 上子卡/git徽章/资源的丰富度;② 真全屏 IDE 上召唤不跳出全屏 + 终端打字;③ 点半隐小窗复位手感。
 
@@ -157,20 +157,21 @@
   - **默认策略**:启动 Accessory(此刻只有岛,免多余 Dock 图标)。
   - **灵动岛**:非激活面板 + `canJoinAllSpaces`(见 `make_panel`),**浮全屏与 app 策略无关**,Regular/Accessory 两态都常驻浮全屏 → 岛永远不需要为策略操心。
   - **看板 = 普通 Regular 主应用窗**:召唤看板(`open_dashboard` 显示)→ 同步切 **Regular**(Dock 图标 + Cmd+Tab + 绿灯原生全屏),只有 `FullScreenPrimary` 集合行为、**不加浮全屏行为 → 不浮在别人全屏上**。隐藏看板 → Accessory。
-  - **工作面按上下文切**:`set_policy(work_surface_regular(app))` —— 看板正聚焦时保持 Regular；外部应用在前台时用 Accessory，让工作面浮在它的 fullscreen Space 并取得输入法上下文；**Finder 桌面 + 后台全屏看板时保持 Regular**。后一个例外不是由 `is_fullscreen()` 单独推演出来的：2026-07-28 真机通过 WindowServer Space 归属确认，把 app 降为 Accessory 会将主窗从独立 fullscreen Space 搬回 desktop Space 1，而 `is_fullscreen()` / AXFullScreen 仍错误地保持 true。只在按召唤键这一稳定时刻读取状态，绝不在窗口切换事件里读取过渡态。
+  - **工作面按看板状态切**:`work_surface_presentation(app)` 同时决定 app 策略和工作面的输入模式。看板正聚焦时保持 Regular + activating panel；后台看板仍处于原生全屏时保持 Regular + non-activating panel；只有看板非全屏且外部应用在前台时用 Accessory + activating panel。2026-07-28 真机通过 WindowServer Space 归属确认：只要后台看板仍是原生全屏，把整个 app 降为 Accessory 就可能将主窗从独立 fullscreen Space 搬回普通 Space，而 `is_fullscreen()` / AXFullScreen 仍错误地保持 true；反过来，保持 Regular 后再激活整个 Stray 又会选中看板自己的 Space。工作面进入来源 fullscreen Space 并取得 key window 是 `NSPanel + CanJoinAllSpaces + FullScreenAuxiliary + NonactivatingPanel` 的窗口级职责，不能再用破坏看板 Space 的全局策略切换代替。一次召唤选定的 presentation 必须随 generation 贯穿显示、90ms 重试和输入 reclaim，异步阶段不得重算。只在按召唤键这一稳定时刻读取状态，绝不在窗口切换事件里读取过渡态。
+  - **多显示器目标**:Opt-1 是键盘动作，工作面优先跟随前台应用 key window 所在显示器；鼠标可能停在另一块显示器，不能作为唯一依据。Finder 桌面没有可靠 key window 时才回退鼠标位置。
 - **⌥3 切看板必须同步切策略**:`set_policy` 同步执行(命令在主线程),**在 `show/focus` 之前**。旧 bug 是策略切换走了异步主线程队列、show 那刻还是 Accessory → 看板拉不到前台。
 - **主窗 `on_window_event` 只留 `CloseRequested→hide+Accessory`,无 Focused/Resized 策略分支** → 纯划动完全不碰策略,看板稳在全屏。
-- **2026-07-28 Space 归属纠偏**:仅检查 `is_fullscreen()` / AXFullScreen 得出的结论不可靠。真实失败现场中两个标志仍是 true，但 `CGSCopySpacesForWindows` 已显示 Opt-3 主窗从独立 fullscreen Space 被搬回 desktop Space 1，视觉上就是退出全屏。最终契约是：外部应用前台走 Accessory；Finder 桌面且 Opt-3 仍全屏时保持 Regular。原生验收必须同时检查 WindowServer Space 归属和截图，不能再用一个布尔标志替代用户可见行为。
-- API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_regular(app)`。
+- **2026-07-28 Space 归属纠偏**:仅检查 `is_fullscreen()` / AXFullScreen 得出的结论不可靠。真实失败现场中两个标志仍是 true，但 `CGSCopySpacesForWindows` 已显示 Opt-3 主窗从独立 fullscreen Space 被搬回 desktop Space 1，视觉上就是退出全屏。最终契约是：Opt-3 只要仍全屏就保持整个 App 为 Regular，不因 Finder 或外部应用来源而降级。原生验收必须同时检查 WindowServer Space 归属和截图，不能再用一个布尔标志替代用户可见行为。
+- API:`platform::set_activation_policy(bool)` + `allow_native_fullscreen(win)`;`set_policy(bool)` / `work_surface_presentation(app)`。
 
 **⚠️ 两个不能动的窗口常量(踩坑攒出来的,谁抬谁踩雷)**:
 1. **工作面 window level 恒 = `NSFloatingWindowLevel`(3),绝不抬高**。抬高(曾用 101 `NSPopUpMenuWindowLevel`)会把**输入法候选窗**盖在下面 → 全屏下能打字但输入法不显示。**Ghostty quick terminal 就栽在这**:层级抬太高把输入法挡死了。floating=3 刚好够高能靠 fullScreenAuxiliary 浮上去、又足够低让输入法候选窗渲染在它之上。
-2. **靠 Accessory 策略浮全屏,不靠抬层级**。「浮到全屏上」这一半是 accessory(激活不切 Space)+ `fullScreenAuxiliary` 达成的,**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
+2. **靠窗口级 fullscreenAuxiliary/non-activating 能力浮全屏,不靠抬层级**。普通场景可用 Accessory + activating panel；后台 Opt-3 仍全屏时必须保持 Regular + non-activating panel。两者都依赖 `fullScreenAuxiliary`，**不是**靠 window level。别为了「更靠上」去抬 level 或加更高的 collectionBehavior —— 会重新撞上「挡输入法」的坑。
 
 **2026-07-20 · 输入法生命周期收口**:
-- “Accessory + 可激活 NSPanel”负责让窗口落在外部全屏 Space，并让 WKWebView 持有 `NSTextInputClient`。隐藏/重开时不得把原生 first responder 强制清成 nil；`ea16f68` 的这项尝试会让拉丁字符仍可输入、但 macOS 中文候选窗消失，已按用户确认可用的 `d38230d` 行为回退。
+- 普通场景由“Accessory + activating NSPanel”让窗口落在外部全屏 Space；后台 Opt-3 仍全屏时由“Regular + non-activating NSPanel”保留看板 Space 并让工作面取得 key window。两条路径都不得在隐藏/重开时把原生 first responder 强制清成 nil；`ea16f68` 的这项尝试会让拉丁字符仍可输入、但 macOS 中文候选窗消失，已按用户确认可用的 `d38230d` 行为回退。
 - 工作面显示/隐藏改为单一 generation 状态机。激活策略、暗幕、工作面层级、`makeKeyAndOrderFront` 和输入就绪事件都在同一个主线程事务中完成；旧 hide/show 回调不得作用于新 generation。移除暗幕轮询重排。
-- 工作面显示期间 Stray 临时成为 active app；收起后按召唤前记录的 PID 精确恢复原应用，不用无目标的 `NSApplication.deactivate()`。
+- activating presentation 显示期间 Stray 临时成为 active app；non-activating presentation 不改变 active app。两者收起后都按召唤前记录的 PID 精确恢复原应用，不用无目标的 `NSApplication.deactivate()`。
 - 前端只在原生层确认 active + key 后做一次 xterm focus handoff。iframe 未加载时由 load 消费 pending generation；IME composition 期间延后。禁止用多轮 `setTimeout(focus)` 掩盖时序问题。
 - `request_work_surface_input` 用于首次 WebView 握手和关闭原生 reader 后重新取得输入；`work_surface_focus_diagnostics` 暴露 phase/generation、激活策略、key window、first responder 和 input context，真机问题必须以这组原生状态定位，不能只断言 DOM `activeElement`。
 

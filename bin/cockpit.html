@@ -3464,11 +3464,17 @@
   }catch(_){} }); }
   // A terminal may be preloaded while the modal is hidden or still using the
   // legacy board geometry. xterm can retain that first (occasionally 1-column)
-  // fit after V3 becomes wide. Re-emit resize after reveal/activation so ttyd's
-  // FitAddon derives cols/rows from the real iframe without restarting tmux.
+  // fit after V3 becomes wide. ttyd exposes its real FitAddon as term.fit();
+  // call that owned API first, then keep a same-realm resize event as the
+  // compatibility fallback. A parent-realm Event alone is not a reliable fit
+  // signal for a long-lived iframe and left the main card on stale tmux cols.
   function refitTermFrame(f){if(!f||f.dataset.pending)return;const fit=()=>{
     if(f.classList.contains('off')||!f.getClientRects().length)return;
-    try{f.contentWindow&&f.contentWindow.dispatchEvent(new Event('resize'));}catch(_){}
+    try{
+      const win=f.contentWindow,term=win&&win.term;
+      if(term&&typeof term.fit==='function')term.fit();
+      if(win)win.dispatchEvent(new win.Event('resize'));
+    }catch(_){}
   };requestAnimationFrame(fit);setTimeout(fit,90);setTimeout(fit,260);}
   // surface 专用:原生层确认 App active + NSPanel key 后，单次把焦点交给 xterm。
   // iframe 尚未加载时只记录 pending generation，由 load/setActiveTerm 消费；不再用

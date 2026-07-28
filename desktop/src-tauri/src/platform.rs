@@ -188,10 +188,16 @@ unsafe fn nsstring_value(value: *mut objc::runtime::Object) -> Option<String> {
 
 /// Atomically claim AppKit keyboard/IME ownership for the reused work surface.
 /// The caller runs this on the main thread after ordering the surface onto the
-/// current Space.  Merely focusing xterm's DOM textarea cannot repair a stale
+/// current Space. Activating presentations claim NSApplication + key-window
+/// ownership. A background fullscreen dashboard instead uses a non-activating
+/// panel so key-window ownership does not select the dashboard's own Space.
+/// Merely focusing xterm's DOM textarea cannot repair a stale
 /// WKContentView/NSTextInputClient left behind by `orderOut:`.
 #[cfg(target_os = "macos")]
-pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
+pub fn claim_work_surface_input(
+    win: &tauri::WebviewWindow,
+    activate_app: bool,
+) -> WorkSurfaceNativeFocus {
     use objc::runtime::{Object, BOOL, NO, YES};
     use objc::{class, msg_send, sel, sel_impl};
     let empty = || WorkSurfaceNativeFocus {
@@ -211,25 +217,28 @@ pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNative
     let ns = ptr as *mut Object;
     unsafe {
         let mask: u64 = msg_send![ns, styleMask];
-        let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
-        // WKWebView 只在 app 激活时才处理键盘事件 —— 非激活面板光 makeKey 不够(P0 spike
-        // 用 raw CGEvent「验证可打字」是假象:真键盘走的是 active-app 路由)。所以工作面
-        // 显示时激活 app + 成 key window,终端才真能打字。面板的 canJoinAllSpaces + 浮全屏
-        // 集合行为让它仍落在当前 Space(含全屏),激活不切 Space。
+        let next_mask = if activate_app {
+            mask & !NS_NONACTIVATING_PANEL
+        } else {
+            mask | NS_NONACTIVATING_PANEL
+        };
+        let _: () = msg_send![ns, setStyleMask: next_mask];
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         // `-[NSApplication activateIgnoringOtherApps:]` is deprecated and can
         // be ignored while an Accessory app is transitioning to Regular on top
         // of another app's fullscreen Space. NSRunningApplication is the
         // supported activation path and reports whether the request was
         // accepted. Keep the legacy call only as a fallback for older macOS.
-        let running: *mut Object = msg_send![class!(NSRunningApplication), currentApplication];
-        let activated: BOOL = if running.is_null() {
-            NO
-        } else {
-            msg_send![running, activateWithOptions: 2_u64]
-        };
-        if activated == NO {
-            let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
+        if activate_app {
+            let running: *mut Object = msg_send![class!(NSRunningApplication), currentApplication];
+            let activated: BOOL = if running.is_null() {
+                NO
+            } else {
+                msg_send![running, activateWithOptions: 2_u64]
+            };
+            if activated == NO {
+                let _: () = msg_send![nsapp, activateIgnoringOtherApps: YES];
+            }
         }
         // Do not clear the native first responder here. The user-confirmed
         // d38230d implementation preserved WKWebView's NSTextInputClient across
@@ -258,7 +267,10 @@ pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNative
     }
 }
 #[cfg(not(target_os = "macos"))]
-pub fn claim_work_surface_input(win: &tauri::WebviewWindow) -> WorkSurfaceNativeFocus {
+pub fn claim_work_surface_input(
+    win: &tauri::WebviewWindow,
+    _activate_app: bool,
+) -> WorkSurfaceNativeFocus {
     let _ = win.set_focus();
     WorkSurfaceNativeFocus {
         activation_policy: -1,
@@ -374,6 +386,45 @@ pub fn frontmost_application_bundle_id() -> Option<String> {
     None
 }
 
+/// Resolve the display containing the current key window before Stray
+/// activates itself and return the same model-based name Tao exposes through
+/// Tauri's public Monitor value.
+///
+/// This follows keyboard ownership, not the pointer. On a multi-display setup
+/// the user can invoke Opt-1 from a fullscreen app while the pointer remains
+/// parked on another display.
+#[cfg(target_os = "macos")]
+pub fn frontmost_screen_monitor_name() -> Option<String> {
+    use core_graphics::display::CGDisplay;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    unsafe {
+        let screen: *mut Object = msg_send![class!(NSScreen), mainScreen];
+        if screen.is_null() {
+            return None;
+        }
+        let description: *mut Object = msg_send![screen, deviceDescription];
+        if description.is_null() {
+            return None;
+        }
+        let key: *mut Object = msg_send![
+            class!(NSString),
+            stringWithUTF8String: b"NSScreenNumber\0".as_ptr()
+        ];
+        let number: *mut Object = msg_send![description, objectForKey: key];
+        if number.is_null() {
+            return None;
+        }
+        let display_id: u32 = msg_send![number, unsignedIntValue];
+        Some(format!("Monitor #{}", CGDisplay::new(display_id).model_number()))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_screen_monitor_name() -> Option<String> {
+    None
+}
+
 /// Return key-event ownership to the exact application that was frontmost
 /// before Opt-1. Merely deactivating Stray is ambiguous when Stray also owns a
 /// fullscreen dashboard: AppKit may select that dashboard and change Spaces.
@@ -449,12 +500,12 @@ pub fn allow_native_fullscreen(win: &tauri::WebviewWindow) {
 pub fn allow_native_fullscreen(_win: &tauri::WebviewWindow) {}
 
 /// 工作面 = 可激活的 NSPanel。普通 NSWindow 即使带 FullScreenAuxiliary 也进不了另一个
-/// app 的全屏 Space；NSPanel 才能和暗幕一样落到当前 Space。这里故意【不加】
-/// NSWindowStyleMaskNonactivatingPanel：显示后的 input claim 仍会激活 app，让 WKWebView 和
-/// terminal 收到真键盘事件。层级保持 floating(3)，低于输入法候选框，避免旧版用 popup
-/// (101) 时把中文候选框盖住。
+/// app 的全屏 Space；NSPanel 才能和暗幕一样落到当前 Space。是否加入
+/// NSWindowStyleMaskNonactivatingPanel 由一次召唤的 presentation 决定，并在
+/// 显示、重试、reclaim 全链路保持一致。层级保持 floating(3)，低于输入法候选框，
+/// 避免旧版用 popup (101) 时把中文候选框盖住。
 #[cfg(target_os = "macos")]
-pub fn make_float(win: &tauri::WebviewWindow) {
+pub fn make_float(win: &tauri::WebviewWindow, nonactivating: bool) {
     use objc::runtime::{Class, Object, NO, YES};
     use objc::{msg_send, sel, sel_impl};
     extern "C" {
@@ -466,16 +517,17 @@ pub fn make_float(win: &tauri::WebviewWindow) {
     }
     let ns = ptr as *mut Object;
     unsafe {
-        // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars (the same
-        // layout-compatible technique used by make_panel), but unlike island/scrim this
-        // panel stays activating so the terminal remains a real keyboard target.
+        // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars
+        // (the same layout-compatible technique used by make_panel). The exact
+        // activating/non-activating mode is a per-summon lifecycle decision.
         let _ = object_setClass(ns, work_surface_panel_class() as *const Class);
-        // A work surface must be an *activating* panel.  AppKit can preserve the
-        // non-activating bit when a reused panel crosses fullscreen Spaces; in
-        // that state xterm still paints but NSTextInputClient/IME never becomes
-        // active. Clear it explicitly both here and in the input claim.
         let mask: u64 = msg_send![ns, styleMask];
-        let _: () = msg_send![ns, setStyleMask: mask & !NS_NONACTIVATING_PANEL];
+        let next_mask = if nonactivating {
+            mask | NS_NONACTIVATING_PANEL
+        } else {
+            mask & !NS_NONACTIVATING_PANEL
+        };
+        let _: () = msg_send![ns, setStyleMask: next_mask];
         let _: () = msg_send![ns, setFloatingPanel: YES];
         let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
@@ -484,7 +536,7 @@ pub fn make_float(win: &tauri::WebviewWindow) {
     }
 }
 #[cfg(not(target_os = "macos"))]
-pub fn make_float(_win: &tauri::WebviewWindow) {}
+pub fn make_float(_win: &tauri::WebviewWindow, _nonactivating: bool) {}
 
 /// Configure the scrim as a non-activating panel without changing whether it is
 /// visible.  This function is also called during startup, while the full-screen

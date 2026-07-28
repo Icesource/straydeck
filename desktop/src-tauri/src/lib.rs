@@ -32,21 +32,50 @@ enum WorkSurfacePhase {
     Hiding,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkSurfaceInputMode {
+    Activating,
+    NonActivating,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WorkSurfacePresentation {
+    regular: bool,
+    input_mode: WorkSurfaceInputMode,
+}
+
+impl WorkSurfacePresentation {
+    fn requires_active_app(self) -> bool {
+        self.input_mode == WorkSurfaceInputMode::Activating
+    }
+
+    fn nonactivating_panel(self) -> bool {
+        self.input_mode == WorkSurfaceInputMode::NonActivating
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct WorkSurfaceLifecycle {
     generation: u64,
     phase: WorkSurfacePhase,
     origin_pid: Option<i32>,
+    presentation: WorkSurfacePresentation,
 }
 
 impl WorkSurfaceLifecycle {
-    fn begin_show(&mut self, discovered_origin: Option<i32>) -> u64 {
+    fn begin_show(
+        &mut self,
+        discovered_origin: Option<i32>,
+        presentation: WorkSurfacePresentation,
+    ) -> u64 {
         if matches!(self.phase, WorkSurfacePhase::Showing | WorkSurfacePhase::Visible) {
             return self.generation;
         }
         if self.phase != WorkSurfacePhase::Hiding || self.origin_pid.is_none() {
             self.origin_pid = discovered_origin;
         }
+        self.presentation = presentation;
         self.generation = self.generation.wrapping_add(1).max(1);
         self.phase = WorkSurfacePhase::Showing;
         self.generation
@@ -100,6 +129,7 @@ struct WorkSurfaceFocusDiagnostics {
     generation: u64,
     phase: WorkSurfacePhase,
     origin_pid: Option<i32>,
+    input_mode: WorkSurfaceInputMode,
     activation_policy: i64,
     app_active: bool,
     can_become_key: bool,
@@ -255,7 +285,7 @@ pub fn run() {
             // 0. 启动默认 Accessory:此刻只有灵动岛在(看板/工作面都隐藏),Accessory 免去多余的
             //    Dock 图标。之后策略只由显式召唤切:召唤看板→Regular(普通主应用窗+原生全屏),
             //    召唤工作面按「看板是否前台或仍在原生全屏」切(见 set_policy /
-            //    work_surface_regular)。灵动岛是
+            //    work_surface_presentation)。灵动岛是
             //    非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
             #[cfg(target_os = "macos")]
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -274,6 +304,10 @@ pub fn run() {
                 generation: 0,
                 phase: WorkSurfacePhase::Hidden,
                 origin_pid: None,
+                presentation: WorkSurfacePresentation {
+                    regular: false,
+                    input_mode: WorkSurfaceInputMode::Activating,
+                },
             })));
             app.manage(ResourceViewerEpoch(Mutex::new(HashMap::new())));
             app.manage(TrayFromIsland(std::sync::atomic::AtomicBool::new(false)));
@@ -461,24 +495,34 @@ pub const WS_LABEL: &str = "worksurface";
 pub const DOCK_LABEL: &str = "dock";
 pub const SCRIM_LABEL: &str = "scrim";
 
-/// Logical bounds of the display under the pointer. Opt+1 is a global action,
-/// so the pointer is the only reliable indication of which display the user is
-/// working on; `primary_monitor()` keeps stale laptop/external-screen geometry.
+/// Logical bounds of the display receiving keyboard input. Opt+1 is a keyboard
+/// action, so on a multi-display setup it must follow the frontmost app's key
+/// window. The pointer may legitimately remain parked on another display.
+/// Finder has no meaningful key window, so desktop summons retain the pointer
+/// fallback. `primary_monitor()` alone keeps stale laptop/external geometry.
 fn active_monitor_bounds(app: &tauri::AppHandle) -> (f64, f64, f64, f64) {
     let cursor = app.cursor_position().ok();
     let monitors = app
         .get_webview_window(ISLAND_LABEL)
         .and_then(|w| w.available_monitors().ok())
         .unwrap_or_default();
-    let mon = cursor
-        .and_then(|p| {
-            monitors.iter().find(|m| {
-                let o = m.position();
-                let s = m.size();
-                p.x >= o.x as f64
-                    && p.x < (o.x as f64 + s.width as f64)
-                    && p.y >= o.y as f64
-                    && p.y < (o.y as f64 + s.height as f64)
+    let frontmost_bundle = platform::frontmost_application_bundle_id();
+    let keyboard_monitor = (frontmost_bundle.as_deref() != Some("com.apple.finder"))
+        .then(platform::frontmost_screen_monitor_name)
+        .flatten();
+    let mon = keyboard_monitor
+        .as_ref()
+        .and_then(|name| monitors.iter().find(|m| m.name() == Some(name)))
+        .or_else(|| {
+            cursor.and_then(|p| {
+                monitors.iter().find(|m| {
+                    let o = m.position();
+                    let s = m.size();
+                    p.x >= o.x as f64
+                        && p.x < (o.x as f64 + s.width as f64)
+                        && p.y >= o.y as f64
+                        && p.y < (o.y as f64 + s.height as f64)
+                })
             })
         })
         .or_else(|| monitors.first());
@@ -526,7 +570,10 @@ fn work_surface_origin_pid(
         .then_some(frontmost_pid)
 }
 
-fn begin_work_surface_show(app: &tauri::AppHandle) -> u64 {
+fn begin_work_surface_show(
+    app: &tauri::AppHandle,
+    presentation: WorkSurfacePresentation,
+) -> u64 {
     let discovered_origin = current_work_surface_origin(app);
     let Some(controller) = app.try_state::<WorkSurfaceController>() else {
         return 0;
@@ -534,10 +581,10 @@ fn begin_work_surface_show(app: &tauri::AppHandle) -> u64 {
     let Ok(mut state) = controller.0.lock() else {
         return 0;
     };
-    let generation = state.begin_show(discovered_origin);
+    let generation = state.begin_show(discovered_origin, presentation);
     eprintln!(
-        "[shell] work surface generation={} hidden->showing origin_pid={:?}",
-        generation, state.origin_pid
+        "[shell] work surface generation={} hidden->showing origin_pid={:?} presentation={:?}",
+        generation, state.origin_pid, state.presentation
     );
     generation
 }
@@ -560,6 +607,10 @@ fn work_surface_lifecycle(app: &tauri::AppHandle) -> WorkSurfaceLifecycle {
             generation: 0,
             phase: WorkSurfacePhase::Hidden,
             origin_pid: None,
+            presentation: WorkSurfacePresentation {
+                regular: false,
+                input_mode: WorkSurfaceInputMode::Activating,
+            },
         })
 }
 
@@ -744,9 +795,12 @@ fn open_work_surface(
     // surface. Preserve where this invocation came from before the native
     // input claim activates Stray; switching cards inside an already-visible
     // surface must not overwrite that origin.
-    let regular = work_surface_regular(&app);
-    let generation = current_visible_work_surface_generation(&app)
-        .unwrap_or_else(|| begin_work_surface_show(&app));
+    let proposed = work_surface_presentation(&app);
+    let (generation, presentation) = current_visible_work_surface(&app)
+        .unwrap_or_else(|| {
+            let generation = begin_work_surface_show(&app, proposed);
+            (generation, proposed)
+        });
     // 记下卡名/分带,收起时给恢复胶囊显示。
     if let Some(st) = app.try_state::<DockLabel>() {
         if let Ok(mut g) = st.0.lock() {
@@ -762,7 +816,7 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        present_work_surface(&app, generation, regular);
+        present_work_surface(&app, generation, presentation);
         hide_dock(&app); // 工作面起来了,收掉恢复胶囊
         return;
     }
@@ -790,7 +844,7 @@ fn open_work_surface(
         cancel_work_surface_show(&app, generation);
         return;
     };
-    present_work_surface(&app, generation, regular);
+    present_work_surface(&app, generation, presentation);
     hide_dock(&app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
@@ -875,10 +929,14 @@ pub(crate) fn work_surface_is_visible(app: &tauri::AppHandle) -> bool {
     )
 }
 
-fn current_visible_work_surface_generation(app: &tauri::AppHandle) -> Option<u64> {
+fn current_visible_work_surface(app: &tauri::AppHandle) -> Option<(u64, WorkSurfacePresentation)> {
     let state = work_surface_lifecycle(app);
     matches!(state.phase, WorkSurfacePhase::Showing | WorkSurfacePhase::Visible)
-        .then_some(state.generation)
+        .then_some((state.generation, state.presentation))
+}
+
+fn current_visible_work_surface_generation(app: &tauri::AppHandle) -> Option<u64> {
+    current_visible_work_surface(app).map(|(generation, _)| generation)
 }
 
 fn emit_work_surface_input_ready(app: &tauri::AppHandle, generation: u64) {
@@ -889,21 +947,30 @@ fn emit_work_surface_input_ready(app: &tauri::AppHandle, generation: u64) {
     );
 }
 
-fn work_surface_needs_input_retry(native: &platform::WorkSurfaceNativeFocus) -> bool {
+fn work_surface_needs_input_retry(
+    native: &platform::WorkSurfaceNativeFocus,
+    presentation: WorkSurfacePresentation,
+) -> bool {
     // NSTextInputContext is created by WKWebView only *after* the matching
     // work-surface-input-ready event focuses xterm's hidden textarea. Treating
     // its absence as a reason to withhold that event deadlocked the exact path
     // that was supposed to create it (especially when another Stray window had
     // a fullscreen Space). Native readiness ends at active-app + key-window;
-    // the web event owns the subsequent text-client binding.
-    !native.app_active || !native.key_window
+    // the web event owns the subsequent text-client binding. An activating
+    // presentation additionally requires NSApplication ownership; a
+    // non-activating panel deliberately requires only the key window.
+    (presentation.requires_active_app() && !native.app_active) || !native.key_window
 }
 
 /// Changing NSApplicationActivationPolicy and activating over another app's
 /// fullscreen Space are not atomic inside AppKit. If the immediate claim loses
 /// that race, retry once after the policy transition settles. The generation
 /// guard prevents a delayed retry from resurrecting a surface the user hid.
-fn retry_work_surface_input(app: &tauri::AppHandle, generation: u64) {
+fn retry_work_surface_input(
+    app: &tauri::AppHandle,
+    generation: u64,
+    presentation: WorkSurfacePresentation,
+) {
     let delayed = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(90));
@@ -919,21 +986,28 @@ fn retry_work_surface_input(app: &tauri::AppHandle, generation: u64) {
             let Some(surface) = handle.get_webview_window(WS_LABEL) else {
                 return;
             };
-            platform::make_float(&surface);
+            platform::make_float(&surface, presentation.nonactivating_panel());
             platform::ws_show(&surface);
-            let native = platform::claim_work_surface_input(&surface);
+            let native = platform::claim_work_surface_input(
+                &surface,
+                presentation.requires_active_app(),
+            );
             eprintln!(
                 "[shell] work surface generation={generation} input-retry {:?}",
                 native
             );
-            if !work_surface_needs_input_retry(&native) {
+            if !work_surface_needs_input_retry(&native, presentation) {
                 emit_work_surface_input_ready(&handle, generation);
             }
         });
     });
 }
 
-fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) {
+fn present_work_surface(
+    app: &tauri::AppHandle,
+    generation: u64,
+    presentation: WorkSurfacePresentation,
+) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if !work_surface_generation_is(
@@ -946,7 +1020,7 @@ fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) 
         }
         // Keep activation policy, native ordering and key-window acquisition in
         // one AppKit transaction. No scrim poll or old hide callback may interleave.
-        platform::set_activation_policy(regular);
+        platform::set_activation_policy(presentation.regular);
         fit_work_surface_to_active_monitor(&handle);
         if let Some(scrim) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = scrim.show();
@@ -956,17 +1030,20 @@ fn present_work_surface(app: &tauri::AppHandle, generation: u64, regular: bool) 
             cancel_work_surface_show(&handle, generation);
             return;
         };
-        platform::make_float(&surface);
+        platform::make_float(&surface, presentation.nonactivating_panel());
         let _ = surface.show();
         platform::ws_show(&surface);
-        let native = platform::claim_work_surface_input(&surface);
+        let native = platform::claim_work_surface_input(
+            &surface,
+            presentation.requires_active_app(),
+        );
         let _ = finish_work_surface_show(&handle, generation);
         eprintln!(
             "[shell] work surface generation={generation} input-ready {:?}",
             native
         );
-        if work_surface_needs_input_retry(&native) {
-            retry_work_surface_input(&handle, generation);
+        if work_surface_needs_input_retry(&native, presentation) {
+            retry_work_surface_input(&handle, generation, presentation);
         } else {
             emit_work_surface_input_ready(&handle, generation);
         }
@@ -1010,7 +1087,7 @@ fn reassert_work_surface_layers(app: &tauri::AppHandle) {
 /// is generation-guarded; the matching event performs exactly one xterm focus.
 #[tauri::command]
 fn request_work_surface_input(app: tauri::AppHandle) {
-    let Some(generation) = current_visible_work_surface_generation(&app) else {
+    let Some((generation, presentation)) = current_visible_work_surface(&app) else {
         return;
     };
     let handle = app.clone();
@@ -1025,15 +1102,18 @@ fn request_work_surface_input(app: tauri::AppHandle) {
         let Some(surface) = handle.get_webview_window(WS_LABEL) else {
             return;
         };
-        platform::make_float(&surface);
+        platform::make_float(&surface, presentation.nonactivating_panel());
         platform::ws_show(&surface);
-        let native = platform::claim_work_surface_input(&surface);
+        let native = platform::claim_work_surface_input(
+            &surface,
+            presentation.requires_active_app(),
+        );
         eprintln!(
             "[shell] work surface generation={generation} input-reclaim {:?}",
             native
         );
-        if work_surface_needs_input_retry(&native) {
-            retry_work_surface_input(&handle, generation);
+        if work_surface_needs_input_retry(&native, presentation) {
+            retry_work_surface_input(&handle, generation, presentation);
         } else {
             emit_work_surface_input_ready(&handle, generation);
         }
@@ -1058,6 +1138,7 @@ fn work_surface_focus_diagnostics(app: tauri::AppHandle) -> WorkSurfaceFocusDiag
         generation: state.generation,
         phase: state.phase,
         origin_pid: state.origin_pid,
+        input_mode: state.presentation.input_mode,
         activation_policy: native.activation_policy,
         app_active: native.app_active,
         can_become_key: native.can_become_key,
@@ -1117,10 +1198,10 @@ fn summon_work_surface(
             let _ = app.emit_to(ISLAND_LABEL, "island-collapse", ());
             show_dock(&app);
         } else {
-            let regular = work_surface_regular(&app);
-            let generation = begin_work_surface_show(&app);
+            let presentation = work_surface_presentation(&app);
+            let generation = begin_work_surface_show(&app, presentation);
             let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
-            present_work_surface(&app, generation, regular);
+            present_work_surface(&app, generation, presentation);
             hide_dock(&app);
         }
     } else if !sanitize(&sid).is_empty() {
@@ -1282,43 +1363,62 @@ fn set_policy(regular: bool) {
 
 /// 召唤工作面时该用哪种策略:
 /// - **看板当前聚焦 → 保持 Regular**，Opt-1 作为同一 app 的辅助面板出现。
-/// - **Finder 桌面 + 后台全屏看板 → 保持 Regular**。把整个 app 从 Regular
-///   降成 Accessory 会让 WindowServer 把主窗从独立 fullscreen Space 搬回
-///   desktop Space；此时 `is_fullscreen()` / AXFullScreen 仍可能返回 true，
-///   不能据此误判全屏仍被保留。
-/// - **其他应用在前台 → Accessory**，工作面才能浮在该应用的 fullscreen
-///   Space 上，并正确取得输入法上下文。
+/// - **后台看板仍是原生全屏 → 保持 Regular**。无论前台是 Finder 还是其他
+///   应用，把整个 app 从 Regular 降成 Accessory 都会让 WindowServer 把主窗
+///   从独立 fullscreen Space 搬回普通 Space；此时 `is_fullscreen()` /
+///   AXFullScreen 仍可能返回 true，不能据此误判全屏仍被保留。
+/// - **看板不是全屏且其他应用在前台 → Accessory**，保持普通工作面的跨
+///   fullscreen 浮层语义。
 ///
-/// macOS 的输入法服务按 active application + current Space 绑定 text client。
-/// 后台全屏看板若继续把整个 Stray 钉在 Regular，工作面虽然能被
-/// `orderFrontRegardless` 画到另一个全屏 app 上，IME client 却仍归属于后台看板的
-/// fullscreen Space：英文键能进，中文候选窗不出现，并伴随 IMKCFRunLoopWakeUp 错误。
-/// Accessory 只在用户显式召唤工作面时切换；看板窗口本身不 hide、不
-/// toggleFullscreen。Finder 桌面是例外，因为此时没有外部 fullscreen app
-/// 需要 Accessory 浮层能力，保住 Opt-3 的独立 Space 优先。
+/// macOS 的输入法 text client 归属取决于具体窗口模式。普通工作面必须由
+/// `claim_work_surface_input` 激活 Stray 并取得 key window；后台全屏看板场景
+/// 则必须保持 app Regular，并由 non-activating NSPanel 只取得 key window，
+/// 否则激活整个 Stray 会切回看板自己的 fullscreen Space。
+/// Accessory 只在用户显式召唤工作面且没有后台 fullscreen 看板时切换；
+/// 看板窗口本身不 hide、不 toggleFullscreen。工作面 NSPanel 的
+/// CanJoinAllSpaces + FullScreenAuxiliary 负责落入当前外部 fullscreen Space，
+/// 不能再用破坏看板 Space 的全局策略切换代替窗口级行为。
 ///
 /// 这里只在用户显式召唤工作面时读取状态,不在 Fullscreen/Focused 窗口事件的切换瞬间读取;
 /// 后者会拿到过渡态假值,是之前两版掉全屏 bug 的来源。
-fn work_surface_regular(app: &tauri::AppHandle) -> bool {
+fn work_surface_presentation(app: &tauri::AppHandle) -> WorkSurfacePresentation {
     let Some(board) = app.get_webview_window(tray::MAIN_LABEL) else {
-        return false;
+        return WorkSurfacePresentation {
+            regular: false,
+            input_mode: WorkSurfaceInputMode::Activating,
+        };
     };
     let focused = board.is_focused().unwrap_or(false);
     let fullscreen = board.is_fullscreen().unwrap_or(false);
     let frontmost_bundle = platform::frontmost_application_bundle_id();
-    let desktop_origin = frontmost_bundle.as_deref() == Some("com.apple.finder");
-    let regular = dashboard_requires_regular(focused, fullscreen, desktop_origin);
+    let presentation = dashboard_work_surface_presentation(focused, fullscreen);
     eprintln!(
         "[shell] work-surface policy: focused={focused} fullscreen={fullscreen} \
-         origin={} desktop={desktop_origin} -> {}",
+         origin={} -> {:?}",
         frontmost_bundle.as_deref().unwrap_or("unknown"),
-        if regular { "Regular" } else { "Accessory" }
+        presentation
     );
-    regular
+    presentation
 }
 
-fn dashboard_requires_regular(focused: bool, fullscreen: bool, desktop_origin: bool) -> bool {
-    focused || (fullscreen && desktop_origin)
+fn dashboard_work_surface_presentation(
+    focused: bool,
+    fullscreen: bool,
+) -> WorkSurfacePresentation {
+    WorkSurfacePresentation {
+        regular: focused || fullscreen,
+        // A background fullscreen dashboard must keep the application Regular
+        // so WindowServer leaves its dedicated Space intact.  The work surface
+        // therefore claims key input as a non-activating NSPanel: this is the
+        // window-level escape hatch for both Finder's desktop and another
+        // application's fullscreen Space.  Activating Stray here would select
+        // the dashboard's Space instead of the panel the user just summoned.
+        input_mode: if fullscreen && !focused {
+            WorkSurfaceInputMode::NonActivating
+        } else {
+            WorkSurfaceInputMode::Activating
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1364,10 +1464,10 @@ fn sync_tray(
 #[tauri::command]
 fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
-        let regular = work_surface_regular(&app);
-        let generation = begin_work_surface_show(&app);
+        let presentation = work_surface_presentation(&app);
+        let generation = begin_work_surface_show(&app, presentation);
         let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
-        present_work_surface(&app, generation, regular);
+        present_work_surface(&app, generation, presentation);
     }
     hide_dock(&app);
 }
@@ -1417,32 +1517,44 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
 #[cfg(test)]
 mod policy_tests {
     use super::{
-        dashboard_requires_regular, work_surface_needs_input_retry, work_surface_origin_pid,
-        WorkSurfaceLifecycle, WorkSurfacePhase,
+        dashboard_work_surface_presentation, work_surface_needs_input_retry,
+        work_surface_origin_pid, WorkSurfaceInputMode, WorkSurfaceLifecycle,
+        WorkSurfacePhase, WorkSurfacePresentation,
     };
+
+    fn activating_presentation(regular: bool) -> WorkSurfacePresentation {
+        WorkSurfacePresentation {
+            regular,
+            input_mode: WorkSurfaceInputMode::Activating,
+        }
+    }
 
     fn hidden_lifecycle() -> WorkSurfaceLifecycle {
         WorkSurfaceLifecycle {
             generation: 0,
             phase: WorkSurfacePhase::Hidden,
             origin_pid: None,
+            presentation: activating_presentation(false),
         }
     }
 
     #[test]
-    fn external_app_owns_work_surface_ime_policy_even_with_background_fullscreen_dashboard() {
-        assert!(!dashboard_requires_regular(false, true, false));
-    }
-
-    #[test]
-    fn desktop_origin_preserves_the_background_fullscreen_dashboard_policy() {
-        assert!(dashboard_requires_regular(false, true, true));
-    }
-
-    #[test]
-    fn dashboard_focus_pins_regular_and_idle_board_does_not() {
-        assert!(dashboard_requires_regular(true, false, false));
-        assert!(!dashboard_requires_regular(false, false, true));
+    fn presentation_separates_app_policy_from_background_fullscreen_input() {
+        assert_eq!(
+            dashboard_work_surface_presentation(false, true),
+            WorkSurfacePresentation {
+                regular: true,
+                input_mode: WorkSurfaceInputMode::NonActivating,
+            }
+        );
+        assert_eq!(
+            dashboard_work_surface_presentation(true, false),
+            activating_presentation(true)
+        );
+        assert_eq!(
+            dashboard_work_surface_presentation(false, false),
+            activating_presentation(false)
+        );
     }
 
     #[test]
@@ -1455,18 +1567,32 @@ mod policy_tests {
             first_responder: "webview".into(),
             has_input_context: true,
         };
-        assert!(!work_surface_needs_input_retry(&healthy));
+        let activating = activating_presentation(true);
+        let nonactivating = WorkSurfacePresentation {
+            regular: true,
+            input_mode: WorkSurfaceInputMode::NonActivating,
+        };
+        assert!(!work_surface_needs_input_retry(&healthy, activating));
         assert!(work_surface_needs_input_retry(
             &crate::platform::WorkSurfaceNativeFocus {
                 app_active: false,
                 ..healthy.clone()
-            }
+            },
+            activating,
+        ));
+        assert!(!work_surface_needs_input_retry(
+            &crate::platform::WorkSurfaceNativeFocus {
+                app_active: false,
+                ..healthy.clone()
+            },
+            nonactivating,
         ));
         assert!(work_surface_needs_input_retry(
             &crate::platform::WorkSurfaceNativeFocus {
                 key_window: false,
                 ..healthy.clone()
-            }
+            },
+            nonactivating,
         ));
         // The web-side input-ready event creates WKWebView's text context, so
         // context absence before that event must not suppress the event.
@@ -1474,7 +1600,8 @@ mod policy_tests {
             &crate::platform::WorkSurfaceNativeFocus {
                 has_input_context: false,
                 ..healthy
-            }
+            },
+            activating,
         ));
     }
 
@@ -1489,10 +1616,10 @@ mod policy_tests {
     #[test]
     fn stale_hide_cannot_complete_after_a_new_show_generation() {
         let mut state = hidden_lifecycle();
-        let first_show = state.begin_show(Some(4242));
+        let first_show = state.begin_show(Some(4242), activating_presentation(false));
         assert!(state.finish_show(first_show));
         let (old_hide, _) = state.begin_hide().expect("visible surface hides");
-        let new_show = state.begin_show(None);
+        let new_show = state.begin_show(None, activating_presentation(false));
 
         assert!(new_show > old_hide);
         assert!(!state.finish_hide(old_hide));
@@ -1505,11 +1632,12 @@ mod policy_tests {
     #[test]
     fn repeated_show_and_hide_are_idempotent_within_one_generation() {
         let mut state = hidden_lifecycle();
-        let show = state.begin_show(Some(77));
-        assert_eq!(state.begin_show(Some(88)), show);
+        let presentation = activating_presentation(false);
+        let show = state.begin_show(Some(77), presentation);
+        assert_eq!(state.begin_show(Some(88), presentation), show);
         assert_eq!(state.origin_pid, Some(77));
         assert!(state.finish_show(show));
-        assert_eq!(state.begin_show(Some(99)), show);
+        assert_eq!(state.begin_show(Some(99), presentation), show);
 
         let hide = state.begin_hide().expect("first hide");
         assert!(state.begin_hide().is_none());
