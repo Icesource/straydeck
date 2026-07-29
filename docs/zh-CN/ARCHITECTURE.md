@@ -104,6 +104,7 @@ claude-stray/
 │   ├── render-tree.py            # dashboard.json → mindmap-tree.html (markmap)
 │   │
 │   ├── serve.py                  # 本地 HTTP 服务 (127.0.0.1:9876)
+│   ├── _runtime_doctor.py        # 只读进程/缓存/版本拓扑诊断
 │   └── diagnose.py               # 排障工具（stray --diagnose）
 │
 ├── prompts/
@@ -613,10 +614,13 @@ util-linux 独占，stock macOS 没有（P14 上线踩过的雷，见
 
 到这里你已经看完整个系统了。建议下一步：
 
-1. **看自己的状态**：`stray --diagnose` 走一遍所有阶段，看 kill switch / cost / hook 状态
-2. **追一个真实 session**：`stray --diagnose <sid>` 看一个具体 session 卡在哪一阶段
-3. **读 prompt**：`cat prompts/summarize-session.md`（Layer 1）和 `cat prompts/classify-cross-session.md`（Layer 2）
-4. **读 DD**：
+1. **检查真实运行拓扑**：`stray doctor` 一次列出所有
+   serve/desktop/ttyd 进程、缓存 owner lease、运行中与磁盘版本及近期破坏性生命周期事件；
+   `stray doctor --json` 输出同一份机器可读证据。
+2. **看内容流水线状态**：`stray --diagnose` 走一遍所有阶段，看 kill switch / cost / hook 状态
+3. **追一个真实 session**：`stray --diagnose <sid>` 看一个具体 session 卡在哪一阶段
+4. **读 prompt**：`cat prompts/summarize-session.md`（Layer 1）和 `cat prompts/classify-cross-session.md`（Layer 2）
+5. **读 DD**：
    - [DD-002](design/DD-002-ai-pipeline-redesign.md) — 为什么是 3 层
    - [DD-003](design/DD-003-card-detail-and-artifacts.md) — 卡片细节 + artifact 提取
    - [DD-004](../../design/DD-004-circuit-breaker-and-alarm.md) — 预算熔断器（提案）
