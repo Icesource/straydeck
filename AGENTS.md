@@ -168,6 +168,28 @@ full-repository gate, not a default pre-commit hook.
 - Every test layer has limits: unit/model, browser contract, isolated real
   process, and native macOS acceptance are complementary, not interchangeable.
 
+## Incident diagnosis and production acceptance
+
+- Finding one bug that can explain the symptom is not proof of a complete root
+  cause.  Build the event timeline first, identify the first destructive state
+  transition, and keep investigating until the observed production topology
+  explains every recurrence.
+- Before changing lifecycle, terminal, hook or native-window behavior, inventory
+  every long-lived owner: PID, parent/session, port, cache directory, loaded
+  source digest, owner lock and start time.  Checking only the expected port or
+  `GET /ping` can miss a stale process that still mutates shared state.
+- Isolated E2E proves the code contract in that topology; it does not prove that
+  production has the same topology.  After deployment, compare identities,
+  reject duplicate owners, inspect authoritative events, and observe for at
+  least two historical failure periods before declaring a periodic issue fixed.
+- Any background worker that can kill a process, clear a registry or change
+  lifecycle state is a command owner, not a harmless poller.  It must hold the
+  current owner lease and validate authoritative identity/generation at the
+  destructive boundary; a stale in-memory snapshot is never sufficient.
+- Prefer eliminating the state that makes a bug possible over repairing one
+  visible instance.  Record the invariant in code, the smallest regression
+  test, the active DD and this repository memory when the lesson is reusable.
+
 ## Hook and development-loop performance invariants
 
 - `UserPromptSubmit` is synchronous input latency. Stray's entire owned path
