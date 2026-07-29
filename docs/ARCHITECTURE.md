@@ -146,6 +146,13 @@ claude-stray/
 │   └── (classify-cross-session.md removed by DD-033 — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
+├── desktop/                      # Tauri macOS hosts (DD-044 + DD-051)
+│   ├── src-tauri/src/
+│   │   ├── desktop_role.rs       # immutable Board/Overlay capabilities + role locks
+│   │   ├── desktop_bus.rs        # bounded command-only Unix datagram bus
+│   │   ├── host.rs               # sole managed serve owner vs connect-only client
+│   │   └── lib.rs                # native window/shortcut composition
+│   └── dev/                      # isolated role-aware native launchers
 ├── test/testbox/                 # isolated real-Agent Docker acceptance on :19876
 │
 ├── cache/                        # Runtime state, gitignored
@@ -581,6 +588,37 @@ user's production cache or tmux session:
 it sets all five overrides, boots a real `serve.py`, runs scenario flows through
 the HTTP API against real git repos, and tears down cleanly. The fake `claude`
 stub on PATH ensures zero AI calls during test runs.
+
+---
+
+## 11b. macOS desktop process ownership
+
+DD-051 replaces the old single-process activation-policy switch with two
+process roles launched from the same desktop binary:
+
+```text
+Overlay (Accessory)                         Board (Regular)
+island / scrim / Opt-1 / reader             Opt-3 main window
+tray / feed / optional serve child   <───>  connect-only Host
+             command-only local bus
+                       │
+            one serve.py + one SQLite
+```
+
+The command bus carries only causal UI intents (`OpenDashboard`,
+`OpenWorkSurface`, `Quit`). Card, Session, Terminal, resource and workbench
+state remain owned by `serve.py` and `control-plane.sqlite`; neither desktop
+process keeps a competing copy. Per-namespace role locks permit one Overlay
+and one Board but reject duplicate owners and the legacy `combined` rollback
+mode while split roles are alive.
+
+The Board child inherits the Overlay's exact executable and base URL, forces
+connect-only host mode, registers only Opt-3, and follows its parent out. This
+keeps the process-wide AppKit activation policies immutable: Board stays
+Regular for native fullscreen, while Overlay stays Accessory so its activating
+work surface can own WebKit/IME input on another application's fullscreen
+Space. Native acceptance still requires the exact candidate binary on a real
+unlocked macOS desktop; Playwright cannot establish this contract.
 
 ---
 

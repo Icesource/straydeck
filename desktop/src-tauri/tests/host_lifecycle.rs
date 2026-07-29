@@ -34,6 +34,7 @@ fn worktree_root() -> PathBuf {
 #[test]
 fn host_lifecycle() {
     external_serve_mode_does_not_spawn();
+    connect_mode_never_spawns_even_when_management_is_enabled();
     spawns_serve_then_kills_it_on_shutdown();
 }
 
@@ -111,6 +112,19 @@ fn external_serve_mode_does_not_spawn() {
     let host = Host::start().expect("external mode should not error");
     assert_eq!(host.base_url(), "http://127.0.0.1:61999");
     // nothing was spawned, so there's nothing to be healthy; just drop cleanly.
+    drop(host);
+    std::env::remove_var("STRAY_DESKTOP_MANAGE_SERVE");
+}
+
+fn connect_mode_never_spawns_even_when_management_is_enabled() {
+    // DD-051 board hosts inherit the overlay environment but are always
+    // read-only serve clients. A missing STRAY_SERVE_PY must therefore be
+    // irrelevant even when the inherited management flag says "1".
+    std::env::set_var("STRAY_DESKTOP_MANAGE_SERVE", "1");
+    std::env::remove_var("STRAY_SERVE_PY");
+    std::env::set_var("STRAY_PORTS", "61998");
+    let host = Host::connect().expect("connect-only host must not try to spawn serve");
+    assert_eq!(host.base_url(), "http://127.0.0.1:61998");
     drop(host);
     std::env::remove_var("STRAY_DESKTOP_MANAGE_SERVE");
 }

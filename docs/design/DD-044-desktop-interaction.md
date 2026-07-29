@@ -1,5 +1,13 @@
 # DD-044 桌面端 · 注意力优先的交互设计(grill 定稿 2026-06-27)
 
+> **2026-07-29 ownership update**: DD-051 supersedes this document wherever
+> it describes one Tauri process switching between Regular and Accessory.
+> The interaction and visual model below remains authoritative; native process
+> ownership is now immutable: Board/Opt-3 is Regular, Overlay/Opt-1 is
+> Accessory, and the two exchange commands without mirroring state. Historical
+> incident notes are retained as diagnosis context, not as implementation
+> instructions.
+
 **Status**: 定稿,据此通宵自主实现(切片2)。grill 全程收敛,见下决策记录。
 **前置**: 切片1(Tauri 壳 + 宿主 + 菜单栏 popover + 浮动终端)已实现。本文是切片2的权威设计。
 **北极星**: 「N 件在飞的活,近零成本切进任意一件」。卡 = 单 session 身份。

@@ -11,7 +11,8 @@ the behavior on current `main`.
    changes and never assume an old release tag is the current architecture.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
-   DD-044. Read DD-050 when changing the technical-debt program itself.
+   DD-044 and the newer process-ownership decision DD-051. Read DD-050 when
+   changing the technical-debt program itself.
 3. Validate in proportion to risk: start with the smallest owning check and
    escalate only when the changed boundary requires it. Run `bin/check` only
    when making a full-repository green claim, not merely because a commit is
@@ -82,6 +83,19 @@ the behavior on current `main`.
 
 ## macOS window and IME invariants
 
+- DD-051 splits one binary into two immutable activation domains. The `board`
+  process is always Regular and owns only Opt-3; the `overlay` process is always
+  Accessory and owns island/scrim/reader/Opt-1/Opt-2/tray/feed. Do not restore
+  process-wide Regular/Accessory switching to coordinate these windows.
+- Desktop hosts are views over one `serve.py` and one SQLite control plane.
+  Overlay may own the managed serve child; Board must use `Host::connect()` and
+  must never spawn/kill serve, ttyd, tmux or an Agent. Their local bus carries
+  bounded user commands only, never mirrored card/workbench/resource state.
+- One namespace permits exactly one Board and one Overlay role. The Board must
+  be launched from the exact Overlay binary, own only the Opt-3 shortcut, and
+  exit when its Overlay parent exits. Isolated native tests use a distinct
+  `STRAY_DESKTOP_INSTANCE`, port and shortcut set; never disable production
+  role locks as the normal testing path.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.

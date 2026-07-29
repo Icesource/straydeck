@@ -1,0 +1,263 @@
+# DD-051: macOS dual desktop hosts
+
+**Status**: Implemented in isolated candidate; unlocked macOS acceptance pending
+**Date**: 2026-07-29
+**Scope**: DD-044 native window lifecycle repair under DD-050
+
+## Problem
+
+The current Tauri process owns two incompatible macOS roles:
+
+- the board must be a `Regular` application with a `FullScreenPrimary` window;
+- the Opt-1 work surface must behave as an `Accessory` overlay which can join
+  another application's fullscreen Space and become the IME text-input owner.
+
+`NSApplicationActivationPolicy` is process-wide. Switching that policy to
+present one window consequently changes the other window's Space, Dock/menu
+ownership and activation behavior. Repeated local repairs have produced a
+cycle of regressions: the board leaves fullscreen, the overlay cannot appear
+above another fullscreen application, Chinese IME loses its candidate window,
+or hiding the overlay restores a stale application.
+
+This is not a WebKit rendering problem. Scheme-A experiments on current `main`
+showed that keeping one `Regular` process and using a non-activating work
+surface can preserve the board Space, but that surface cannot reliably acquire
+an `NSTextInputClient` on a different fullscreen Space. Activating the process
+fixes input ownership by selecting the board's Space instead.
+
+## Goals
+
+- Keep the board `Regular` for its entire process lifetime.
+- Keep the overlay host `Accessory` for its entire process lifetime.
+- Preserve one serve process and one DD-048 control plane.
+- Preserve one terminal supervisor, one ttyd per terminal and one Agent driver
+  per Session.
+- Preserve one durable workbench/tab state; desktop hosts are views.
+- Make duplicate desktop processes and duplicate hotkey ownership impossible
+  by construction.
+- Make host-to-host commands causal, bounded and observable.
+
+## Non-goals
+
+- No new card, workbench, resource or visual feature.
+- No duplicate or replicated desktop database.
+- No filesystem polling or second dashboard cache.
+- No Electron/framework rewrite.
+- No production cutover before isolated native acceptance.
+
+## Process topology and ownership
+
+```text
+                         one HTTP/control-plane owner
+                     +-------------------------------+
+                     | serve.py + control-plane.sqlite|
+                     | terminal supervisor + resources|
+                     +---------------+---------------+
+                                     |
+                      read/commands over loopback HTTP
+                       /                         \
+        +-----------------------------+   +-----------------------------+
+        | board host                  |   | overlay host                |
+        | ActivationPolicy::Regular   |   | ActivationPolicy::Accessory |
+        | main board window only      |   | island/scrim/work surface   |
+        | FullScreenPrimary           |   | reader/tray/feed            |
+        | owns Opt-3                  |   | owns Opt-1/Opt-2/reload      |
+        +-----------------------------+   +-----------------------------+
+                         \                 /
+                          local command bus
+                 commands only; never mirrored state
+```
+
+### Single-writer table
+
+| Concern | Sole owner | Other process behavior |
+|---|---|---|
+| Card/Attempt/Session/Terminal/Workbench | `serve.py` / SQLite | HTTP client only |
+| ttyd/tmux/Agent process | serve Terminal Supervisor | never spawned by a desktop host |
+| serve child lifecycle | overlay host/launcher only | board always connects externally |
+| board native window | board host | overlay sends a command |
+| island/scrim/work surface/resource WebView | overlay host | board sends a command |
+| Opt-3 global shortcut | board host | overlay never registers it |
+| Opt-1/Opt-2/reload shortcuts | overlay host | board never registers them |
+| tray/feed/widget preference | overlay host | board has no tray/feed |
+| workbench tabs/resources | serve + browser reducer contract | both views consume the same revisioned API |
+
+No desktop-to-desktop message may contain a card projection, resource list,
+terminal registry or tab list. Those would create a second writer or a stale
+replica. Messages contain only user intent such as
+`OpenDashboard(sid?)` or `OpenWorkSurface(...)`.
+
+## Local command bus
+
+Each role owns one per-user Unix datagram socket under the system temporary
+directory. The socket is a transport, not storage.
+
+Envelope:
+
+```json
+{
+  "version": 1,
+  "command_id": "<sender-pid>:<monotone-sequence>",
+  "action": "open_dashboard",
+  "payload": {"sid": "..."}
+}
+```
+
+Rules:
+
+- the receiver binds only its role socket and removes a stale socket after it
+  has acquired that role's exclusive process lock;
+- the listener decodes a bounded datagram and schedules native work on the
+  Tauri main thread;
+- the receiver deduplicates a bounded set of recent `command_id` values;
+- malformed, oversized, unknown-version and unknown-action messages are
+  logged and ignored;
+- a missing target returns a retryable error. The sender must not reinterpret
+  that error as permission to perform the other role's work locally;
+- no command is persisted or polled from a file;
+- commands which mutate server state still go through the existing HTTP API
+  with card id/revision/generation. The bus never writes SQLite.
+
+Initial command matrix:
+
+| Command | From | To |
+|---|---|---|
+| `open_dashboard(sid?)` | island/tray/work surface | board |
+| `open_work_surface(sid, view, name, band)` | board | overlay |
+| `quit` | overlay tray | board |
+
+Opt-3 and Opt-1 execute locally in their owning process and do not traverse the
+bus.
+
+## Desktop process lifecycle
+
+The existing `stray-desktop` entry point becomes the overlay host and launches
+one board peer from the exact same binary/build with
+`STRAY_DESKTOP_ROLE=board`. The child:
+
+- acquires the independent board role lock;
+- forces `STRAY_DESKTOP_MANAGE_SERVE=0`;
+- connects to the overlay's base URL;
+- registers only Opt-3;
+- creates only the hidden board window.
+
+The overlay:
+
+- acquires the overlay role lock before it starts a peer or registers hotkeys;
+- may own the one managed serve child;
+- starts/reuses the board peer;
+- registers only Opt-1/Opt-2/reload;
+- owns tray quit and terminates its board peer on a clean exit.
+
+Crashes cannot create double writers:
+
+- a board crash loses only the board view; server state and overlay continue;
+- an overlay crash removes overlay windows and its managed peer/serve, matching
+  the current desktop-owner lifecycle;
+- a replacement role process must acquire the role lock before binding its
+  socket or hotkeys;
+- both hosts report role, pid, binary identity and serve URL in diagnostics.
+
+## Window policy
+
+The board host sets `Regular` once during setup. It never calls an Accessory
+transition. Hiding a non-fullscreen board hides only that window; a fullscreen
+board is never hidden as part of Opt-1.
+
+The overlay host sets `Accessory` once during setup. Its work surface always
+uses the known-good activating NSPanel path. It never checks board focus or
+fullscreen state and never changes application activation policy.
+
+`make_*` and `configure_*` remain configuration-only. Explicit lifecycle
+operations remain the only code allowed to show/order/focus native windows.
+
+## Migration and compatibility
+
+There is no data migration. Both hosts use the same base URL and the same
+control-plane/workbench revisions.
+
+During development, `STRAY_DESKTOP_ROLE=combined` may retain the old single
+process topology as an explicit rollback mode. It is not allowed to run beside
+either split role and is not the production target.
+
+Production cutover is launcher/binary-only:
+
+1. build one binary;
+2. record its digest;
+3. stop the old combined desktop process;
+4. start the overlay entry point, which starts the matching board peer;
+5. verify both role diagnostics and exactly one serve listener;
+6. retain the prior binary/launch command for rollback.
+
+## Acceptance matrix
+
+Automated:
+
+- role locks allow exactly one process per role and reject a second owner;
+- role capability matrix rejects duplicate hotkey/window/serve ownership;
+- bus validates version/size/action and deduplicates command ids;
+- board-to-overlay and overlay-to-board command routing does not mutate state;
+- one overlay plus one board still yields one serve listener;
+- browser workbench/tab/resource tests remain unchanged and green.
+
+Real macOS, on the exact candidate binary:
+
+1. Make the board native fullscreen.
+2. Move to a different application's fullscreen Space.
+3. Press Opt-1: overlay appears on that Space without moving or unfullscreening
+   the board.
+4. Type Chinese, digits and shifted number-row symbols on first summon and
+   after at least five hide/reopen cycles.
+5. Hide by Opt-1, backdrop and close button; none may switch to the board or a
+   stale origin application.
+6. Press Opt-3: the existing fullscreen board is selected without losing its
+   fullscreen state.
+7. Open a card terminal from the board: exactly one overlay tab appears and
+   terminal/Agent driver counts do not increase beyond the existing contract.
+8. Open/close a resource, switch cards and hide/reopen the overlay; no late
+   child WebView may reappear.
+9. Verify one serve PID, one board PID, one overlay PID, one owner per hotkey
+   and matching build identities.
+
+Failure of steps 1–6 blocks integration. Browser Playwright cannot substitute
+for this native matrix.
+
+## Cost and risks
+
+The UI, server, SQLite schema and web workbench are reused. The main work is
+host composition, command routing, launcher lifecycle and native acceptance.
+
+Primary risks:
+
+- launching two copies of one app bundle may expose LaunchServices differences
+  in packaged builds even if direct debug binaries work;
+- a peer launched from a different build would invalidate native results;
+- careless compatibility fallback could recreate duplicate hotkeys or serve
+  ownership;
+- IPC retries could duplicate user intent unless command ids are deduplicated.
+
+These risks are bounded by the role matrix, per-role locks, build identity
+checks and an isolated native gate before production.
+
+## Alternatives considered
+
+### Keep switching one process between Regular and Accessory
+
+Rejected. The policy is process-wide and current evidence shows the two native
+contracts cannot be held simultaneously.
+
+### Keep Regular and use only a non-activating panel
+
+Rejected by the isolated Scheme-A trial: it can preserve the board Space but
+cannot reliably own WebKit/IME input on another fullscreen Space.
+
+### Replace the board's native fullscreen with a borderless maximized window
+
+Deferred as a product compromise, not a correctness repair. It avoids the
+dedicated Space but removes behavior the user explicitly values.
+
+### Duplicate serve/cache per desktop process
+
+Rejected. It violates DD-048, creates competing terminal supervisors and
+reintroduces the ttyd kill/recreate ping-pong already documented in
+`desktop/dev/run-real.sh`.

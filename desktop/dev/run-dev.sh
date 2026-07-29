@@ -11,6 +11,8 @@ set -euo pipefail
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 SERVE_PY="$REPO_ROOT/bin/serve.py"
+export STRAY_DESKTOP_INSTANCE="${STRAY_DESKTOP_INSTANCE:-dev-$$}"
+export STRAY_DESKTOP_ROLE="${STRAY_DESKTOP_ROLE:-overlay}"
 . "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 # Rust toolchain: rustup installs to ~/.cargo, but a shell opened BEFORE the

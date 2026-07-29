@@ -1,7 +1,17 @@
-# claude-stray 桌面壳（DD-044）
+# claude-stray macOS 桌面端（DD-044 + DD-051）
 
-Mac 桌面端：薄 **Tauri 2** 壳，把现有 `serve.py` 当托管子进程拉起，桌面端以
-**注意力**为核心的三层模型(切片2,见 `../docs/design/DD-044-desktop-interaction.md`)。
+Mac 桌面端使用同一份 **Tauri 2** 二进制启动两个角色不同的宿主进程：
+
+- `overlay`：唯一拥有灵动岛、Opt-1 工作面、scrim、reader、托盘与 Agent feed；
+- `board`：唯一拥有 Opt-3 大看板和 Dock/原生全屏身份；
+- `combined`：仅用于紧急回退的旧单进程模式，不是生产默认。
+
+Overlay 是进程树 owner，可按配置托管现有 `serve.py`；它启动的 Board 只能连接同一
+HTTP 服务，绝不能启动或关闭第二个服务。两者只通过有界本机 command bus 传递
+`OpenDashboard` / `OpenWorkSurface` / `Quit` 意图，不复制卡片、终端、资源或标签页
+状态。完整边界见
+[`DD-051`](../docs/design/DD-051-macos-dual-desktop-hosts.md)，交互模型见
+[`DD-044`](../docs/design/DD-044-desktop-interaction.md)。
 
 ## 切片2 · 注意力优先三层模型(当前形态)
 
@@ -28,31 +38,31 @@ STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
 ---
 以下为切片1(壳/宿主/菜单栏)文档,仍有效。设计另见 `../docs/design/DD-044-desktop-shell.md`。
 
-## 架构（清晰分层，互不搅）
+## 架构与所有权
 
 ```
-┌─ Tauri 壳 (Rust, src-tauri/) ──────────────────────────────┐
-│  host.rs   把 serve.py 当 loopback 托管子进程：spawn /      │
-│            /ping 健康检查 / ⌘Q 时 kill                       │
-│  feed.rs   壳自己的常驻订阅：SSE(/api/events)+轮询(/api/data)│
-│            —— 窗口隐藏也不停（WKWebView 隐藏会被节流，故不    │
-│            依赖网页），喂给托盘 + popover                     │
-│  bands.rs  纯聚合(无 IO)：服务端真相 → BandState(⚠N/◐M/列表) │
-│            ← 唯一被单测覆盖的核心                             │
-│  tray.rs   菜单栏图标 + 左键 popover + 右键 App 菜单         │
-│  lib.rs    装配：主窗(载 cockpit) / popover / 关窗即隐 / ⌘Q  │
-└────────────────────────────────────────────────────────────┘
-        │ 127.0.0.1 HTTP（和浏览器打开一模一样的边界）
-┌───────▼─────────────┐   ┌─ popover/index.html ─────────────┐
-│  serve.py（复用，不   │   │  轻量看板：复用 cockpit 配色，    │
-│  重写 Rust）+ cockpit │   │  列「等你」卡 + 一键跳进          │
-└─────────────────────┘   └──────────────────────────────────┘
+                    one binary / two role locks
+┌───────────────────────────┐   command intent   ┌──────────────────────┐
+│ Overlay host (Accessory)  │◀──────────────────▶│ Board host (Regular) │
+│ island / Opt-1 / scrim    │                    │ Opt-3 main window    │
+│ reader / tray / feed      │                    │ native fullscreen    │
+│ optional serve child owner│                    │ connect-only Host    │
+└─────────────┬─────────────┘                    └──────────┬───────────┘
+              └────────────── 127.0.0.1 HTTP ──────────────┘
+                                    │
+                        ┌───────────▼───────────┐
+                        │ serve.py + cockpit UI │
+                        │ SQLite control plane  │
+                        └───────────────────────┘
 ```
 
-**为什么菜单栏不复用网页算的分带**：主窗「关窗即隐」后 WKWebView 的 JS 定时器/SSE
-会被 macOS 节流，菜单栏就会变陈旧。所以 `feed.rs` 自己开一条**原生、不被节流**的
-订阅；`bands.rs` 用 `live_snapshot` 的服务端 `status`（和 cockpit 的 `bandFor` 同源
-真相）聚合成 `⚠N/◐M`，**不在 Rust 重抄 `bandFor`**（避免逻辑分裂/漂移）。
+角色锁保证一个 namespace 内恰好一个 Overlay 和一个 Board；Combined 与拆分角色
+互斥。Board 是 Overlay 的直接子进程，Overlay 退出或崩溃时 Board 的 watchdog 会
+退出，避免残留旧二进制继续占快捷键。生产 namespace 是 `prod`；隔离开发必须设置
+独立 `STRAY_DESKTOP_INSTANCE`，而不是绕过锁。
+
+`feed.rs` 只运行在 Overlay。它自己订阅 SSE/轮询，是因为隐藏 WebView 会被 macOS
+节流；`bands.rs` 只聚合服务端 `live_snapshot`，不另造卡片状态。
 
 ## 开发（隔离 serve，绝不碰生产 9876）
 
@@ -63,9 +73,9 @@ npm install            # 装 @tauri-apps/cli（一次）
 ./dev/run-dev.sh --no-seed   # 空看板
 ```
 
-桌面壳默认跨 worktree 单实例：任一启动脚本发现已有 `stray-desktop` 就会直接退出，
-避免多个子卡各起一套灵动岛/工作面。只有明确要并排做原生 UI 对照时，才临时设置
-`STRAY_DESKTOP_ALLOW_MULTIPLE=1`。
+生产默认 namespace 跨 worktree 单实例。`run-dev.sh` 和 `run-mock.sh` 会自动生成独立
+namespace，所以可以和生产并排验证而不争抢角色锁；仍应使用隔离端口和测试快捷键。
+`STRAY_DESKTOP_ALLOW_MULTIPLE=1` 仅保留为底层应急诊断开关，日常开发不要使用。
 
 `run-dev.sh` 用和 `tests/test_merge_e2e.py` 同款的 `STRAY_*` 隔离（随机端口 +
 临时 `cache/projects` + 隔离 tmux socket + `NO_BG`），并 `STRAY_REPO_ROOT` 把 serve
@@ -85,7 +95,7 @@ STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
 生产看板的 tab：⌘Q 只关壳、**绝不停**你 launchd 的生产 serve。它会显示你真实的卡，
 所以**别在里面点会真改东西的操作**（挂起/归档/删除/合并）。
 
-## 测试（三层模型）
+## 测试（四层模型）
 
 桌面壳大部分是 web，所以测试分三层、各归各位:
 
@@ -95,11 +105,20 @@ STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=9876 npx tauri dev
 #    事件/转义。这就是浏览器那套 Playwright 闭环搬到桌面端。
 cd desktop && npm install && npm run test:popover
 
-# ② Rust 纯逻辑 + 宿主生命周期(真起 serve→健康→kill 无泄漏)
+# ② Rust 纯逻辑 + role/bus/宿主生命周期
+#    覆盖单一窗口/快捷键所有权、IPC 去重、Board 不托管 serve
 cd desktop/src-tauri && cargo test
 
 # ③ serve 端点「数据契约」e2e(隔离 serve,断言 bands.rs 依赖的形状/语义)
 python3 desktop/tests/test_desktop_feed.py
+
+# ④ 真 macOS 隔离验收：独立 namespace + 19876，不碰生产 9876
+STRAY_DESKTOP_INSTANCE=dd051-accept \
+STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=19876 \
+STRAY_HK_WORK='Ctrl+Alt+Shift+Digit1' \
+STRAY_HK_ISLAND='Ctrl+Alt+Shift+Digit2' \
+STRAY_HK_DASH='Ctrl+Alt+Shift+Digit3' \
+desktop/src-tauri/target/debug/stray-desktop
 ```
 
 **为什么 popover 能纯沙箱测**:它只通过 `window.__TAURI__.core.invoke` +
@@ -108,7 +127,8 @@ python3 desktop/tests/test_desktop_feed.py
 
 ## 原生壳的验证（少数逃不掉真屏的部分）
 
-托盘图标像素、NSPanel 浮全屏、OS 级失焦关闭这些是 macOS 专有 OS 行为,
+托盘图标像素、NSPanel 浮全屏、Board 原生全屏、OS 级失焦关闭和 IME 都是 macOS
+专有 OS 行为，
 WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 
 - **自动**(本机已授 Ghostty 屏幕录制 + 辅助功能时):用 `osascript` 发 dev 全局热键
@@ -124,16 +144,22 @@ WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 
 ## 本机验收清单（原生件）
 
-跑 `./dev/run-dev.sh`，然后：
+跑隔离角色实例，然后：
 
 - [ ] 菜单栏图标随数据**变色**：有人等你=暖橙实心点 + 数字；只在跑=青色环 + 数字；
       全静=淡色环、无数字（颜色由图标承载——macOS 状态栏标题文字不吃自定义色）。
+- [ ] 进程/日志显示同一 build identity 下恰好一个 `overlay` 和一个 `board`；Board
+      只连接既有服务，没有第二个 `serve.py`/9876 或 19876 listener。
 - [ ] 左键图标弹出 popover：列出「等你」卡（DD-031 / CR 两张）+ 计数 chips。
 - [ ] **切到全屏应用**后再左键图标，popover 仍能浮出来（不再「点了没反应」）。
 - [ ] popover 点一张卡 → 主窗到前台并滚到该卡、展开、橙色高亮（`#focus`）。
+- [ ] Opt-3 保持原生全屏时，从桌面或其他全屏应用按 Opt-1：工作面出现但 Board
+      不退出全屏；中文输入和数字/Shift+数字均不丢键。
+- [ ] 收起 Opt-1 后回到召唤前的应用/Space，不跳到曾经打开过工作面的其他应用。
 - [ ] popover 失焦自动收起；右键图标出 App 菜单（打开驾驶舱 / 退出）。
 - [ ] 关主窗（红灯/⌘W）= 窗口隐藏，菜单栏图标仍在、serve 仍活。
-- [ ] ⌘Q = 真退出，且 serve 子进程一起停（`pgrep -f bin/serve.py` 不再有本 worktree 的）。
+- [ ] Overlay 退出后 Board 在 500ms 级跟随退出；外部 19876 保持运行。由 Overlay
+      托管 serve 时，正常退出才应回收它自己的 serve 子进程。
 - [ ] day-0 冒烟（建议用「指向真实 9876」模式，mock 没有真会话）：cockpit 在
       WKWebView 里 SSE 实时刷新、ttyd 终端能开、⌘C 复制可用。
 

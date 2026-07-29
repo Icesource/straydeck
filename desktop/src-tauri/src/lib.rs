@@ -7,15 +7,21 @@
 //! 模块:[`bands`] 纯聚合 · [`host`] 托管 serve · [`feed`] 驱动托盘 · [`tray`] 菜单栏 · [`platform`] objc。
 
 pub mod bands;
+pub mod desktop_bus;
+pub mod desktop_role;
 pub mod feed;
 pub mod host;
 pub mod platform;
 pub mod tray;
 
 use std::collections::HashMap;
+use std::process::{Child, Command};
 use std::sync::Mutex;
+use std::sync::mpsc;
 use std::time::Duration;
 
+use desktop_bus::{CommandBus, CommandEnvelope, HostCommand};
+use desktop_role::DesktopRole;
 use serde::{Deserialize, Serialize};
 use tauri::{
     Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewBuilder, WebviewUrl,
@@ -23,6 +29,9 @@ use tauri::{
 };
 
 struct HostState(Mutex<host::Host>);
+struct DesktopRoleState(DesktopRole);
+struct DesktopBusState(CommandBus);
+struct DesktopPeerState(Mutex<Option<Child>>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum WorkSurfacePhase {
@@ -166,60 +175,266 @@ fn hotkey_from_env(var: &str, default: &str) -> String {
     std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
-/// One desktop shell per logged-in user, shared across every git worktree.
-///
-/// Launcher scripts provide a friendly pre-check, but two child cards can race
-/// between that check and exec. This advisory flock is acquired by the binary
-/// itself and held for the entire Tauri event loop, closing that race without a
-/// stale PID file after crashes. Tests that intentionally compare two native
-/// shells must opt in explicitly with STRAY_DESKTOP_ALLOW_MULTIPLE=1.
-#[cfg(target_os = "macos")]
-fn lock_desktop_instance_at(path: &std::path::Path) -> Result<std::fs::File, String> {
-    use std::fs::OpenOptions;
-    use std::io::Write;
-    use std::os::fd::AsRawFd;
-
-    let mut file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(|e| format!("cannot open desktop instance lock {}: {e}", path.display()))?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc != 0 {
-        return Err("another claude-stray desktop shell is already running".into());
-    }
-    let _ = file.set_len(0);
-    let _ = write!(file, "{}\n", std::process::id());
-    Ok(file)
+fn current_desktop_role(app: &tauri::AppHandle) -> DesktopRole {
+    app.try_state::<DesktopRoleState>()
+        .map(|state| state.0)
+        .unwrap_or(DesktopRole::Combined)
 }
 
-#[cfg(target_os = "macos")]
-fn acquire_desktop_instance() -> Result<Option<std::fs::File>, String> {
-    if std::env::var("STRAY_DESKTOP_ALLOW_MULTIPLE").as_deref() == Ok("1") {
-        return Ok(None);
-    }
-    let uid = unsafe { libc::getuid() };
-    let path = std::env::temp_dir().join(format!("claude-stray-desktop-{uid}.lock"));
-    lock_desktop_instance_at(&path).map(Some)
+fn send_desktop_intent(
+    app: &tauri::AppHandle,
+    target: DesktopRole,
+    command: HostCommand,
+) -> Result<String, String> {
+    let bus = app
+        .try_state::<DesktopBusState>()
+        .ok_or_else(|| "desktop command bus is not ready".to_string())?;
+    CommandBus::send(bus.0.namespace(), target, command).map_err(|err| {
+        format!(
+            "cannot send desktop intent from {} to {}: {err}",
+            bus.0.role().as_str(),
+            target.as_str()
+        )
+    })
 }
 
-#[cfg(not(target_os = "macos"))]
-fn acquire_desktop_instance() -> Result<Option<std::fs::File>, String> {
-    Ok(None)
+fn spawn_board_peer(base_url: &str, namespace: &str) -> std::io::Result<Child> {
+    let socket = desktop_bus::socket_path(DesktopRole::Board, namespace);
+    if socket.exists() {
+        match CommandBus::send(namespace, DesktopRole::Board, HostCommand::Quit) {
+            Ok(command_id) => {
+                eprintln!(
+                    "[shell] retiring stale board peer command={command_id} namespace={namespace}"
+                );
+                let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                while socket.exists() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            Err(_) => {
+                // A socket path without a receiver is not state. The new board
+                // owner will bind a fresh path after it acquires the role lock.
+                let _ = std::fs::remove_file(&socket);
+            }
+        }
+    }
+    let executable = std::env::current_exe()?;
+    eprintln!(
+        "[shell] spawning board peer binary={} serve={} namespace={}",
+        executable.display(),
+        base_url,
+        namespace
+    );
+    let mut child = Command::new(executable)
+        .env("STRAY_DESKTOP_ROLE", "board")
+        .env("STRAY_DESKTOP_INSTANCE", namespace)
+        .env("STRAY_DESKTOP_MANAGE_SERVE", "0")
+        .env("STRAY_DESKTOP_PARENT_PID", std::process::id().to_string())
+        .env_remove("STRAY_DESKTOP_ALLOW_MULTIPLE")
+        .spawn()?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !socket.exists() {
+        if let Some(status) = child.try_wait()? {
+            return Err(std::io::Error::other(format!(
+                "board peer exited before IPC became ready: {status}"
+            )));
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "board peer IPC was not ready within 3s",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(child)
+}
+
+fn spawn_desktop_command_receiver(
+    app: tauri::AppHandle,
+    commands: mpsc::Receiver<CommandEnvelope>,
+) {
+    std::thread::Builder::new()
+        .name(format!(
+            "stray-{}-command-dispatch",
+            current_desktop_role(&app).as_str()
+        ))
+        .spawn(move || {
+            while let Ok(envelope) = commands.recv() {
+                let handle = app.clone();
+                let command_id = envelope.command_id.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let role = current_desktop_role(&handle);
+                    match (role, envelope.command) {
+                        (DesktopRole::Board, HostCommand::OpenDashboard { sid })
+                        | (DesktopRole::Combined, HostCommand::OpenDashboard { sid }) => {
+                            open_dashboard_local(&handle, sid);
+                        }
+                        (
+                            DesktopRole::Overlay,
+                            HostCommand::OpenWorkSurface {
+                                sid,
+                                view,
+                                name,
+                                band,
+                            },
+                        )
+                        | (
+                            DesktopRole::Combined,
+                            HostCommand::OpenWorkSurface {
+                                sid,
+                                view,
+                                name,
+                                band,
+                            },
+                        ) => {
+                            let Some(base) = handle.try_state::<BaseUrl>() else {
+                                eprintln!(
+                                    "[shell] command {command_id} rejected: serve URL not ready"
+                                );
+                                return;
+                            };
+                            open_work_surface_local(
+                                &handle,
+                                &base.0,
+                                sid,
+                                view,
+                                name,
+                                band,
+                            );
+                        }
+                        (DesktopRole::Board, HostCommand::Quit) => {
+                            handle.exit(0);
+                        }
+                        (_, command) => {
+                            eprintln!(
+                                "[shell] command {command_id} rejected by role={}: {:?}",
+                                role.as_str(),
+                                command
+                            );
+                        }
+                    }
+                });
+            }
+        })
+        .expect("spawn desktop command receiver");
+}
+
+fn spawn_overlay_parent_watchdog(app: tauri::AppHandle) {
+    if current_desktop_role(&app) != DesktopRole::Board {
+        return;
+    }
+    let Some(parent_pid) = std::env::var("STRAY_DESKTOP_PARENT_PID")
+        .ok()
+        .and_then(|raw| raw.parse::<i32>().ok())
+        .filter(|pid| *pid > 1)
+    else {
+        return;
+    };
+    std::thread::Builder::new()
+        .name("stray-board-parent-watchdog".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            #[cfg(unix)]
+            let parent_alive = unsafe {
+                libc::kill(parent_pid, 0) == 0
+                    || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+            };
+            #[cfg(not(unix))]
+            let parent_alive = true;
+            if !parent_alive {
+                eprintln!(
+                    "[shell] overlay parent pid={parent_pid} exited; stopping board peer"
+                );
+                app.exit(0);
+                break;
+            }
+        })
+        .expect("spawn board parent watchdog");
+}
+
+pub(crate) fn request_dashboard(app: &tauri::AppHandle, sid: Option<String>) {
+    match current_desktop_role(app) {
+        DesktopRole::Overlay => {
+            if let Err(err) = send_desktop_intent(
+                app,
+                DesktopRole::Board,
+                HostCommand::OpenDashboard { sid },
+            ) {
+                eprintln!("[shell] {err}");
+            }
+        }
+        DesktopRole::Board | DesktopRole::Combined => open_dashboard_local(app, sid),
+    }
+}
+
+pub(crate) fn quit_desktop(app: &tauri::AppHandle) {
+    if current_desktop_role(app) == DesktopRole::Overlay {
+        if let Err(err) = send_desktop_intent(app, DesktopRole::Board, HostCommand::Quit) {
+            eprintln!("[shell] board quit intent failed: {err}");
+        }
+    }
+    app.exit(0);
+}
+
+fn shutdown_desktop_peer(app: &tauri::AppHandle) {
+    if current_desktop_role(app) == DesktopRole::Overlay {
+        let _ = send_desktop_intent(app, DesktopRole::Board, HostCommand::Quit);
+    }
+    let Some(state) = app.try_state::<DesktopPeerState>() else {
+        return;
+    };
+    let Ok(mut peer) = state.0.lock() else {
+        return;
+    };
+    let Some(mut child) = peer.take() else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 pub fn run() {
-    // Keep this guard in `run`'s stack until the event loop exits. Acquiring it
-    // before plugins/hotkeys prevents a rejected second process from briefly
-    // stealing global shortcuts or showing a duplicate island.
-    let _instance_guard = match acquire_desktop_instance() {
+    let role = DesktopRole::from_env();
+    let capabilities = role.capabilities();
+    let instance_namespace = desktop_role::instance_namespace();
+    // Keep this role-specific guard in `run`'s stack until the event loop
+    // exits. Board and overlay may coexist; a second owner of either role may
+    // not bind its bus, register its hotkeys or show duplicate windows.
+    let _instance_guard =
+        match desktop_role::acquire_desktop_instance(role, &instance_namespace) {
         Ok(guard) => guard,
         Err(reason) => {
             eprintln!("[shell] {reason}; exiting duplicate instance.");
             return;
         }
     };
+    let (desktop_bus, desktop_commands) =
+        match CommandBus::bind(role, &instance_namespace) {
+            Ok(pair) => pair,
+            Err(err) => {
+                eprintln!("[shell] cannot bind {role:?} desktop bus: {err}");
+                return;
+            }
+        };
+    eprintln!(
+        "[shell] desktop role={} namespace={} pid={} binary={}",
+        role.as_str(),
+        instance_namespace,
+        std::process::id(),
+        std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "unknown".into())
+    );
     use tauri_plugin_global_shortcut::ShortcutState;
     let hk_work_s = hotkey_from_env("STRAY_HK_WORK", "Alt+Digit1");
     let hk_island_s = hotkey_from_env("STRAY_HK_ISLAND", "Alt+Digit2");
@@ -231,6 +446,8 @@ pub fn run() {
     let hk_dash: tauri_plugin_global_shortcut::Shortcut = hk_dash_s.parse().expect("valid HK_DASH");
     let hk_reload: tauri_plugin_global_shortcut::Shortcut =
         hk_reload_s.parse().expect("valid HK_RELOAD");
+    let shortcut_role = role;
+    let shortcut_capabilities = capabilities;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -240,13 +457,17 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if shortcut == &hk_work {
+                    if shortcut_capabilities.owns_work_hotkey && shortcut == &hk_work {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
-                    } else if shortcut == &hk_island {
+                    } else if shortcut_capabilities.owns_island_hotkey && shortcut == &hk_island {
                         let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
-                    } else if shortcut == &hk_dash {
-                        let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
-                    } else if shortcut == &hk_reload {
+                    } else if shortcut_capabilities.owns_dash_hotkey && shortcut == &hk_dash {
+                        if shortcut_role == DesktopRole::Board {
+                            open_dashboard_local(app, None);
+                        } else {
+                            let _ = app.emit_to(ISLAND_LABEL, "island-open-dash", ());
+                        }
+                    } else if shortcut_capabilities.owns_reload_hotkey && shortcut == &hk_reload {
                         // Reloading the reused work-surface WKWebView invalidates
                         // its NSTextInputClient while the native NSPanel keeps
                         // the old first-responder chain. That leaves macOS IME
@@ -287,22 +508,39 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // 0. 启动默认 Accessory:此刻只有灵动岛在(看板/工作面都隐藏),Accessory 免去多余的
-            //    Dock 图标。之后策略只由显式召唤切:召唤看板→Regular(普通主应用窗+原生全屏),
-            //    召唤工作面按「看板是否前台或仍在原生全屏」切(见 set_policy /
-            //    work_surface_presentation)。灵动岛是
-            //    非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
+            // DD-051: activation policy is immutable within each split host.
+            // Combined is an explicit rollback mode and retains the legacy
+            // transitions.
             #[cfg(target_os = "macos")]
-            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let _ = app.set_activation_policy(if role == DesktopRole::Board {
+                tauri::ActivationPolicy::Regular
+            } else {
+                tauri::ActivationPolicy::Accessory
+            });
 
-            // 1. 托管 serve,等健康。
-            let host = host::Host::start()?;
+            // Only overlay/combined may own serve. Board is always an external
+            // HTTP client, even if STRAY_DESKTOP_MANAGE_SERVE was accidentally
+            // inherited as "1".
+            let host = if capabilities.manages_serve {
+                host::Host::start()?
+            } else {
+                host::Host::connect()?
+            };
             let base_url = host.base_url().to_string();
             if !host.wait_healthy(Duration::from_secs(20)) {
                 eprintln!("[shell] serve at {base_url} not healthy in 20s — UI may show errors.");
             }
             app.manage(HostState(Mutex::new(host)));
             app.manage(BaseUrl(base_url.clone()));
+            app.manage(DesktopRoleState(role));
+            app.manage(DesktopBusState(desktop_bus));
+            let peer = if role == DesktopRole::Overlay {
+                Some(spawn_board_peer(&base_url, &instance_namespace)?)
+            } else {
+                None
+            };
+            app.manage(DesktopPeerState(Mutex::new(peer)));
+            spawn_overlay_parent_watchdog(handle.clone());
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
             app.manage(DragOrigin(Mutex::new((0.0, 0.0))));
             app.manage(WorkSurfaceController(Mutex::new(WorkSurfaceLifecycle {
@@ -322,86 +560,86 @@ pub fn run() {
                 anchor: Mutex::new((18.0, 18.0)),
             });
 
-            // 2. 主窗 = cockpit(工作面 ② + 大看板 ③ 共用),模型 A 下**启动即隐**,按需召唤。
-            let main = WebviewWindowBuilder::new(
-                app,
-                tray::MAIN_LABEL,
-                WebviewUrl::External(base_url.parse().expect("valid serve url")),
-            )
-            .title("claude-stray")
-            .inner_size(1180.0, 800.0)
-            .min_inner_size(720.0, 480.0)
-            .visible(false)
-            .build()?;
-            // 大看板要能进原生全屏(独立 Space):补 FullScreenPrimary 集合行为(见 platform)。
-            platform::allow_native_fullscreen(&main);
-            // 关主窗 = 隐藏(岛/宿主继续);⌘Q 才真退出。隐藏后降 Accessory,岛/工作面继续浮全屏。
-            // 激活策略【只由显式召唤动作驱动】(open_dashboard→Regular / 开工作面→Accessory),
-            // **绝不挂在 Focused/Resized 窗口事件上** —— 那会在全屏 Space 间划动时被误触发、且
-            // is_fullscreen() 切换瞬间会返回错值,把大看板降 Accessory→无菜单栏→被踢出全屏(踩过两版)。
-            let main_for_close = main.clone();
-            main.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = main_for_close.hide();
-                    set_policy(false); // 隐藏看板 → Accessory(岛/工作面继续浮全屏)
-                }
-            });
-
-            // 3. 灵动岛 —— 常驻透明非激活 NSPanel,顶部居中,浮全屏。
-            let island = WebviewWindowBuilder::new(
-                app,
-                ISLAND_LABEL,
-                WebviewUrl::App("index.html".into()),
-            )
-            .title("stray 灵动岛")
-            .inner_size(ISLAND_W0, ISLAND_H0)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .always_on_top(true)
-            .resizable(false)
-            .skip_taskbar(true)
-            .build()?;
-            platform::make_panel(&island); // 非激活面板 + 浮全屏集合行为
-            platform::show_over_fullscreen(&island);
-            // 持久化的小组件模式:开则左上角 + 可拖(CSS 更透由岛页 load 时读 get_widget_mode 加);
-            // 否则顶部居中。
-            if widget_on {
-                position_island_widget(&handle, &island);
-                platform::set_island_movable(&island, true);
-            } else {
-                center_island_top(&island, ISLAND_W0);
+            if capabilities.owns_board {
+                // DD-051 board host: one Regular process, one native-fullscreen
+                // board window. Overlay windows are never created in this
+                // process, so hiding the board cannot alter their activation
+                // policy or Space.
+                let main = WebviewWindowBuilder::new(
+                    app,
+                    tray::MAIN_LABEL,
+                    WebviewUrl::External(base_url.parse().expect("valid serve url")),
+                )
+                .title("claude-stray")
+                .inner_size(1180.0, 800.0)
+                .min_inner_size(720.0, 480.0)
+                .visible(false)
+                .build()?;
+                platform::allow_native_fullscreen(&main);
+                let main_for_close = main.clone();
+                let combined = role == DesktopRole::Combined;
+                main.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = main_for_close.hide();
+                        if combined {
+                            set_policy(false);
+                        }
+                    }
+                });
             }
-            // 小组件模式下拖动岛 → Moved 更新 anchor,这样后续 hover resize 还锚在拖到的位置。
-            let isl_app = handle.clone();
-            island.on_window_event(move |e| {
-                if let WindowEvent::Moved(pos) = e {
-                    if let Some(st) = isl_app.try_state::<WidgetMode>() {
-                        if st.on.load(std::sync::atomic::Ordering::Relaxed) {
-                            let scale = isl_app
-                                .get_webview_window(ISLAND_LABEL)
-                                .and_then(|w| w.scale_factor().ok())
-                                .unwrap_or(2.0);
-                            if let Ok(mut g) = st.anchor.lock() {
-                                *g = (pos.x as f64 / scale, pos.y as f64 / scale);
+
+            if capabilities.owns_overlay {
+                // DD-051 overlay host: island, scrim and work surface live in
+                // one immutable Accessory process. No board window exists here.
+                let island = WebviewWindowBuilder::new(
+                    app,
+                    ISLAND_LABEL,
+                    WebviewUrl::App("index.html".into()),
+                )
+                .title("stray 灵动岛")
+                .inner_size(ISLAND_W0, ISLAND_H0)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .resizable(false)
+                .skip_taskbar(true)
+                .build()?;
+                platform::make_panel(&island);
+                platform::show_over_fullscreen(&island);
+                if widget_on {
+                    position_island_widget(&handle, &island);
+                    platform::set_island_movable(&island, true);
+                } else {
+                    center_island_top(&island, ISLAND_W0);
+                }
+                let isl_app = handle.clone();
+                island.on_window_event(move |e| {
+                    if let WindowEvent::Moved(pos) = e {
+                        if let Some(st) = isl_app.try_state::<WidgetMode>() {
+                            if st.on.load(std::sync::atomic::Ordering::Relaxed) {
+                                let scale = isl_app
+                                    .get_webview_window(ISLAND_LABEL)
+                                    .and_then(|w| w.scale_factor().ok())
+                                    .unwrap_or(2.0);
+                                if let Ok(mut g) = st.anchor.lock() {
+                                    *g = (pos.x as f64 / scale, pos.y as f64 / scale);
+                                }
                             }
                         }
                     }
-                }
-            });
-            // 点岛外任意处 → 岛收回 L1(岛是后台面板,无 focus/blur,靠全局监听)。
-            platform::install_island_collapse(handle.clone());
-            // 鼠标移上岛 → 展开 L2(全局 mouseMoved 追踪,后台面板自身 webview 追不到)。
-            platform::install_island_hover(handle.clone());
-            // 工作面失焦半隐:点工作面外(你的 IDE)→ 缩右下角半隐。
-            platform::install_ws_peek_monitor(handle.clone());
+                });
+                platform::install_island_collapse(handle.clone());
+                platform::install_island_hover(handle.clone());
+                platform::install_ws_peek_monitor(handle.clone());
 
-            // 3.5 纯色暗幕 —— 工作面召唤时铺在它正下方，轻量压暗背景并接住「点工作面外 /
-            //     穿透工作面透明缝隙」的点击来收起。它不使用 blur / NSVisualEffectView；
-            //     毛玻璃仍然只属于左右两张小卡片。
-            let (mw, mh, mx, my) = active_monitor_bounds(&handle);
-            let scrim = WebviewWindowBuilder::new(app, SCRIM_LABEL, WebviewUrl::App("scrim.html".into()))
+                let (mw, mh, mx, my) = active_monitor_bounds(&handle);
+                let scrim = WebviewWindowBuilder::new(
+                    app,
+                    SCRIM_LABEL,
+                    WebviewUrl::App("scrim.html".into()),
+                )
                 .title("stray scrim")
                 .inner_size(mw, mh)
                 .position(mx, my)
@@ -412,38 +650,59 @@ pub fn run() {
                 .skip_taskbar(true)
                 .visible(false)
                 .build()?;
-            platform::make_scrim(&scrim);
-            // A non-activating NSPanel's first click is not guaranteed to reach
-            // WKWebView. Native monitoring makes every real scrim click dismiss
-            // the work surface; it filters by the scrim's own window number, so
-            // terminal/rail clicks are untouched.
-            platform::install_scrim_dismiss(handle.clone(), &scrim);
-            // 暗幕和工作面由同一个 generation 化主线程事务显隐。不要再用轮询
-            // “自愈”窗口层级：旧轮询可能在新一轮 makeKey 后 orderFront 暗幕，正是
-            // 复用工作面时 AppKit key/IME 所有权随机丢失的一条旁路。
+                platform::make_scrim(&scrim);
+                platform::install_scrim_dismiss(handle.clone(), &scrim);
+            }
 
-            // 4. 托盘(L0 字形)+ feed 驱动标题。左键 → 切 L3;右键 → 菜单。
-            tray::build(&handle, widget_on)?;
-            let bands = feed::Feed::spawn(handle.clone(), base_url);
-            app.manage(feed::SharedBands(bands));
+            if capabilities.owns_tray_feed {
+                tray::build(&handle, widget_on)?;
+                let bands = feed::Feed::spawn(handle.clone(), base_url);
+                app.manage(feed::SharedBands(bands));
+            }
 
-            // 5. 注册常驻热键。
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
                 let gs = app.global_shortcut();
-                let _ = gs.register(hk_work_s.as_str());
-                let _ = gs.register(hk_island_s.as_str());
-                let _ = gs.register(hk_dash_s.as_str());
-                let _ = gs.register(hk_reload_s.as_str());
-                eprintln!("[shell] hotkeys: {hk_work_s} → 工作面, {hk_island_s} → 灵动岛, {hk_dash_s} → 大看板, {hk_reload_s} → 重载");
+                let mut registered = Vec::new();
+                if capabilities.owns_work_hotkey {
+                    match gs.register(hk_work_s.as_str()) {
+                        Ok(()) => registered.push(format!("{hk_work_s}=work")),
+                        Err(err) => eprintln!("[shell] cannot register work hotkey: {err}"),
+                    }
+                }
+                if capabilities.owns_island_hotkey {
+                    match gs.register(hk_island_s.as_str()) {
+                        Ok(()) => registered.push(format!("{hk_island_s}=island")),
+                        Err(err) => eprintln!("[shell] cannot register island hotkey: {err}"),
+                    }
+                }
+                if capabilities.owns_dash_hotkey {
+                    match gs.register(hk_dash_s.as_str()) {
+                        Ok(()) => registered.push(format!("{hk_dash_s}=board")),
+                        Err(err) => eprintln!("[shell] cannot register board hotkey: {err}"),
+                    }
+                }
+                if capabilities.owns_reload_hotkey {
+                    match gs.register(hk_reload_s.as_str()) {
+                        Ok(()) => registered.push(format!("{hk_reload_s}=reload")),
+                        Err(err) => eprintln!("[shell] cannot register reload hotkey: {err}"),
+                    }
+                }
+                eprintln!(
+                    "[shell] role={} hotkeys: {}",
+                    role.as_str(),
+                    registered.join(", ")
+                );
             }
 
+            spawn_desktop_command_receiver(handle, desktop_commands);
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building stray-desktop")
         .run(|app, event| {
             if let RunEvent::ExitRequested { .. } = event {
+                shutdown_desktop_peer(app);
                 if let Some(state) = app.try_state::<HostState>() {
                     if let Ok(mut h) = state.0.lock() {
                         h.shutdown();
@@ -801,6 +1060,32 @@ fn open_work_surface(
     name: Option<String>,
     band: Option<String>,
 ) {
+    if current_desktop_role(&app) == DesktopRole::Board {
+        if let Err(err) = send_desktop_intent(
+            &app,
+            DesktopRole::Overlay,
+            HostCommand::OpenWorkSurface {
+                sid,
+                view,
+                name,
+                band,
+            },
+        ) {
+            eprintln!("[shell] {err}");
+        }
+        return;
+    }
+    open_work_surface_local(&app, &base.0, sid, view, name, band);
+}
+
+fn open_work_surface_local(
+    app: &tauri::AppHandle,
+    base: &str,
+    sid: String,
+    view: Option<String>,
+    name: Option<String>,
+    band: Option<String>,
+) {
     let safe = sanitize(&sid);
     if safe.is_empty() {
         return;
@@ -815,16 +1100,16 @@ fn open_work_surface(
     // Opt-1's first fallback keep the existing prewarm behaviour.
     let surface_exists = app.get_webview_window(WS_LABEL).is_some();
     if view.as_deref() != Some("existing") && !surface_exists {
-        prewarm_terminal(&base.0, &safe);
+        prewarm_terminal(base, &safe);
     }
     // Card clicks can also summon an already-created but currently hidden
     // surface. Preserve where this invocation came from before the native
     // input claim activates Stray; switching cards inside an already-visible
     // surface must not overwrite that origin.
-    let proposed = work_surface_presentation(&app);
-    let (generation, presentation) = current_visible_work_surface(&app)
+    let proposed = work_surface_presentation(app);
+    let (generation, presentation) = current_visible_work_surface(app)
         .unwrap_or_else(|| {
-            let generation = begin_work_surface_show(&app, proposed);
+            let generation = begin_work_surface_show(app, proposed);
             (generation, proposed)
         });
     // 记下卡名/分带,收起时给恢复胶囊显示。
@@ -842,17 +1127,17 @@ fn open_work_surface(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
              document.body&&document.body.classList.remove('ws-peeked');"
         ));
-        present_work_surface(&app, generation, presentation);
-        hide_dock(&app); // 工作面起来了,收掉恢复胶囊
+        present_work_surface(app, generation, presentation);
+        hide_dock(app); // 工作面起来了,收掉恢复胶囊
         return;
     }
     // 首次 → 建面板,铺满主显示器(termmask 浮层 + 两侧浮动面板按视口居中,需大窗)。
     // 从已显示的灵动岛窗拿主显示器尺寸(刚建的隐藏窗 primary_monitor 可能为 None),
     // builder 里定好 inner_size+position(set_size 对借壳 NSPanel 的窗无效)。
-    let (ww, wh, px, py) = active_monitor_bounds(&app);
-    let url = format!("{}/#surface={}", base.0, safe);
+    let (ww, wh, px, py) = active_monitor_bounds(app);
+    let url = format!("{}/#surface={}", base, safe);
     let Ok(win) = WebviewWindowBuilder::new(
-        &app,
+        app,
         WS_LABEL,
         WebviewUrl::External(url.parse().expect("valid surface url")),
     )
@@ -867,11 +1152,11 @@ fn open_work_surface(
     .position(px, py)
     .visible(false)
     .build() else {
-        cancel_work_surface_show(&app, generation);
+        cancel_work_surface_show(app, generation);
         return;
     };
-    present_work_surface(&app, generation, presentation);
-    hide_dock(&app); // 工作面起来了,收掉恢复胶囊
+    present_work_surface(app, generation, presentation);
+    hide_dock(app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
     // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正点击 Stray 之外由
@@ -1044,9 +1329,11 @@ fn present_work_surface(
             eprintln!("[shell] ignore stale work surface show generation={generation}");
             return;
         }
-        // Keep activation policy, native ordering and key-window acquisition in
-        // one AppKit transaction. No scrim poll or old hide callback may interleave.
-        platform::set_activation_policy(presentation.regular);
+        // Split hosts have immutable process-wide activation policies. Only the
+        // explicit combined rollback mode retains the legacy policy switch.
+        if current_desktop_role(&handle) == DesktopRole::Combined {
+            platform::set_activation_policy(presentation.regular);
+        }
         fit_work_surface_to_active_monitor(&handle);
         if let Some(scrim) = handle.get_webview_window(SCRIM_LABEL) {
             let _ = scrim.show();
@@ -1297,6 +1584,9 @@ async fn open_resource_viewer(
     request_id: u64,
     cookies: Option<Vec<BrowserCookie>>,
 ) -> Result<(), String> {
+    if !role_owns_resource_viewer(current_desktop_role(&app)) {
+        return Err("resource viewer is owned by the overlay desktop host".into());
+    }
     let is_work_surface = webview.window().label() == WS_LABEL;
     if is_work_surface && !work_surface_is_visible(&app) {
         return Err("work surface was dismissed".into());
@@ -1384,6 +1674,10 @@ fn resource_url(raw: &str) -> Option<tauri::Url> {
     matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
+fn role_owns_resource_viewer(role: DesktopRole) -> bool {
+    role.capabilities().owns_overlay
+}
+
 /// 切 app 激活策略。true=Regular(大看板 = 普通主应用窗:Dock 图标 + Cmd+Tab + 原生全屏,
 /// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
 /// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
@@ -1418,6 +1712,12 @@ fn set_policy(regular: bool) {
 /// 这里只在用户显式召唤工作面时读取状态,不在 Fullscreen/Focused 窗口事件的切换瞬间读取;
 /// 后者会拿到过渡态假值,是之前两版掉全屏 bug 的来源。
 fn work_surface_presentation(app: &tauri::AppHandle) -> WorkSurfacePresentation {
+    if current_desktop_role(app) == DesktopRole::Overlay {
+        return WorkSurfacePresentation {
+            regular: false,
+            input_mode: WorkSurfaceInputMode::Activating,
+        };
+    }
     let Some(board) = app.get_webview_window(tray::MAIN_LABEL) else {
         return WorkSurfacePresentation {
             regular: false,
@@ -1459,7 +1759,8 @@ fn dashboard_work_surface_presentation(
 
 #[cfg(test)]
 mod resource_viewer_tests {
-    use super::resource_url;
+    use super::{resource_url, role_owns_resource_viewer};
+    use crate::desktop_role::DesktopRole;
 
     #[test]
     fn accepts_web_resources_only() {
@@ -1468,6 +1769,13 @@ mod resource_viewer_tests {
         assert!(resource_url("file:///tmp/secret").is_none());
         assert!(resource_url("javascript:alert(1)").is_none());
     }
+
+    #[test]
+    fn reader_can_only_be_created_by_the_overlay_owner() {
+        assert!(role_owns_resource_viewer(DesktopRole::Overlay));
+        assert!(role_owns_resource_viewer(DesktopRole::Combined));
+        assert!(!role_owns_resource_viewer(DesktopRole::Board));
+    }
 }
 
 /// 灵动岛把它算好的顶层卡 band 计数推给托盘 —— 托盘计数从此以岛为准(富规则 + 子卡上卷),
@@ -1475,12 +1783,16 @@ mod resource_viewer_tests {
 #[tauri::command]
 fn sync_tray(
     app: tauri::AppHandle,
-    owner: tauri::State<'_, TrayFromIsland>,
-    shared: tauri::State<'_, feed::SharedBands>,
     needs: u32,
     running: u32,
     idle: u32,
 ) {
+    let Some(owner) = app.try_state::<TrayFromIsland>() else {
+        return;
+    };
+    let Some(shared) = app.try_state::<feed::SharedBands>() else {
+        return;
+    };
     owner.0.store(true, std::sync::atomic::Ordering::Relaxed);
     // 更新共享的托盘计数,算好 tone 应用到托盘图标 + 标题。
     let state = {
@@ -1514,12 +1826,19 @@ fn restore_work_surface(app: tauri::AppHandle) {
 ///   返回上一个界面;否则显示 + 聚焦(回全局看板)。
 #[tauri::command]
 fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
+    request_dashboard(&app, sid);
+}
+
+fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
     let Some(w) = app.get_webview_window(tray::MAIN_LABEL) else {
         return;
     };
+    let combined = current_desktop_role(app) == DesktopRole::Combined;
     // 三视图闭环:点灵动岛的卡名 → 大看板定位到那张卡(focus=<sid> → cockpit 滚动高亮)。
     if let Some(safe) = sid.map(|s| sanitize(&s)).filter(|s| !s.is_empty()) {
-        set_policy(true); // Regular:能进/留原生全屏 + 有菜单栏
+        if combined {
+            set_policy(true);
+        }
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -1540,9 +1859,13 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
             return;
         }
         let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app
-        set_policy(false); // Accessory:岛/工作面继续浮全屏
+        if combined {
+            set_policy(false);
+        }
     } else {
-        set_policy(true); // Regular
+        if combined {
+            set_policy(true);
+        }
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -1726,10 +2049,11 @@ mod policy_tests {
             std::process::id(),
             std::thread::current().name().unwrap_or("lock")
         ));
-        let first = super::lock_desktop_instance_at(&path).expect("first lock");
-        assert!(super::lock_desktop_instance_at(&path).is_err());
+        let first = crate::desktop_role::lock_desktop_instance(&path).expect("first lock");
+        assert!(crate::desktop_role::lock_desktop_instance(&path).is_err());
         drop(first);
-        let _again = super::lock_desktop_instance_at(&path).expect("lock after drop");
+        let _again =
+            crate::desktop_role::lock_desktop_instance(&path).expect("lock after drop");
         let _ = std::fs::remove_file(path);
     }
 }

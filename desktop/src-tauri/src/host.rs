@@ -48,10 +48,21 @@ impl Host {
     /// Build the host and, unless told otherwise, spawn the managed serve child.
     /// Does NOT block on health — call [`Host::wait_healthy`] for that.
     pub fn start() -> std::io::Result<Self> {
+        Self::start_with_ownership(true)
+    }
+
+    /// Connect to the configured serve without ever becoming its lifecycle
+    /// owner. DD-051's board host must use this path so the second desktop
+    /// process cannot spawn or kill a second server.
+    pub fn connect() -> std::io::Result<Self> {
+        Self::start_with_ownership(false)
+    }
+
+    fn start_with_ownership(allow_managed_child: bool) -> std::io::Result<Self> {
         let port = Self::resolve_port();
         let base_url = format!("http://127.0.0.1:{}", port);
 
-        let child = if Self::manage_serve() {
+        let child = if allow_managed_child && Self::manage_serve() {
             let serve_py = std::env::var("STRAY_SERVE_PY").map_err(|_| {
                 std::io::Error::new(
                     std::io::ErrorKind::NotFound,
@@ -68,7 +79,12 @@ impl Host {
                 .spawn()?;
             Some(child)
         } else {
-            eprintln!("[host] STRAY_DESKTOP_MANAGE_SERVE=0 — using external serve at {base_url}");
+            let reason = if allow_managed_child {
+                "STRAY_DESKTOP_MANAGE_SERVE=0"
+            } else {
+                "desktop role is a read-only serve client"
+            };
+            eprintln!("[host] {reason} — using external serve at {base_url}");
             None
         };
 

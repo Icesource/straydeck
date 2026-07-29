@@ -40,7 +40,7 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
         // left-click is OURS (toggle the island L3 mindmap); menu on right-click.
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show_main(app),
+            "open" => crate::request_dashboard(app, None),
             "widget" => {
                 // 读 WidgetMode 真状态翻转(不读菜单 checked —— muda 在 macOS 上点击会自动翻它,
                 // 再 !is_checked() 就翻回去了 = 净零没反应)。
@@ -52,7 +52,7 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
                 let _ = wi.set_checked(on);
                 crate::set_widget_mode(app, on);
             }
-            "quit" => app.exit(0),
+            "quit" => crate::quit_desktop(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -112,13 +112,4 @@ pub fn apply_state(app: &AppHandle, state: &BandState) {
         Tone::Quiet => "全部平静".to_string(),
     };
     let _ = tray.set_tooltip(Some(&tip));
-}
-
-/// Reveal + focus the main dashboard window (托盘菜单「打开驾驶舱」).
-pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(MAIN_LABEL) {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
 }

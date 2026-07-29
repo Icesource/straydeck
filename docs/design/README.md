@@ -31,6 +31,7 @@ for when to write one.
 | [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **P1 implemented on isolated 19876 — production cutover pending acceptance** |
 | [DD-049](DD-049-card-resource-intelligence.md) | Card resource collection and asynchronous AI-friendly presentation | **Implemented — accepted on isolated port 19876** |
 | [DD-050](DD-050-technical-debt-convergence.md) | Technical-debt convergence and feature freeze | **Accepted — in progress** |
+| [DD-051](DD-051-macos-dual-desktop-hosts.md) | Split the macOS board and overlay into independent activation domains | **Isolated implementation complete — unlocked macOS acceptance pending** |
 
 ## Template
 

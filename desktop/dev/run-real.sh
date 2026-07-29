@@ -14,6 +14,8 @@ set -euo pipefail
 DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 WORKTREE_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"          # the worktree (has surface-mode cockpit.html)
 MAIN_CACHE="/Users/bby/Code/claude-stray/cache"        # REAL cache (serve.py default = <main repo>/cache)
+export STRAY_DESKTOP_INSTANCE="${STRAY_DESKTOP_INSTANCE:-prod}"
+export STRAY_DESKTOP_ROLE="${STRAY_DESKTOP_ROLE:-overlay}"
 . "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi

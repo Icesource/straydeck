@@ -13,6 +13,8 @@ DESKTOP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 BIN="$DESKTOP_DIR/src-tauri/target/debug/stray-desktop"
 MOCK_PORT="${STRAY_MOCK_PORT:-9898}"     # 【不是】9876,不撞真 serve
+export STRAY_DESKTOP_INSTANCE="${STRAY_DESKTOP_INSTANCE:-mock-$MOCK_PORT-$$}"
+export STRAY_DESKTOP_ROLE="${STRAY_DESKTOP_ROLE:-overlay}"
 . "$DESKTOP_DIR/dev/ensure-single-instance.sh"
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
