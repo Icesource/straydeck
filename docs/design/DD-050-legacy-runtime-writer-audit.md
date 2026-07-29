@@ -1,0 +1,190 @@
+# DD-050 P1：旧运行时 writer 审计
+
+- **状态**：Audited（基于 `main` `68b79a4`）
+- **日期**：2026-07-29
+- **范围**：`cache/` 中 Card、Session、Terminal、Workbench、Resource 与
+  `dashboard.json` 的运行时 JSON/SQLite 写入路径
+- **父决策**：[DD-050](DD-050-technical-debt-convergence.md)
+
+本文是退役清单，不改变 DD-048/DD-049 的数据模型。结论基于当前源码 writer 与 reader，
+不是按文件名推断。
+
+## 1. 结论
+
+生产虽已切到 SQLite authoritative，旧 JSON 还没有降为单向兼容投影：
+
+1. `serve()` 每次启动仍经 `bin/serve.py::_control_shadow_import` 调用
+   `bin/_control_plane.py::import_legacy`，把旧 JSON 反向写回 SQLite；POST
+   `/api/control-plane/import` 也可触发同一路径。
+2. park/archive/delete 等 HTTP 命令仍先改旧 JSON、再调用
+   `Handler::_control_work_state`；`bin/_subcard_api.py` 的 close/teardown 只写旧
+   tombstone，完全绕过 SQLite。
+3. `terminals.json`、`live/<sid>.json`、`reader_state.json` 仍分别是 Terminal
+   运行注册表、UI Attention、Reader 布局的实际读源；SQLite 目前只是部分镜像。
+4. `dashboard.json` 虽定义为派生视图，生命周期 handler 和 `retranslate.py` 仍直接改它。
+
+所以当前最危险的边不是“JSON 文件尚存在”，而是
+`JSON writer -> startup importer -> SQLite` 的反向控制边，以及同一命令的非原子双写。
+
+## 2. 角色标记
+
+| 标记 | 含义 |
+|---|---|
+| A | 当前权威状态或实际运行注册表 |
+| P | 从权威状态生成、允许重建的兼容/展示投影 |
+| M | 仅在显式迁移窗口读取的迁移输入 |
+| D | 可丢弃、可重算的派生缓存 |
+| O | 独立领域的自有状态，不应强塞入 DD-048 |
+
+## 3. Card / Session / Terminal / Workbench 盘点
+
+| 源 | 概念 | 当前 writer（文件/函数证据） | 当前 reader（文件/函数证据） | 当前角色 | 能否退役；前置条件 |
+|---|---|---|---|---|---|
+| `control-plane.sqlite` | Card、launch attempt、Session、Terminal observation、Attention、Workbench revision | `bin/_control_plane.py::Store`；`bin/serve.py::_control_*`；`bin/live-state.py::_shadow_control_event` | `bin/serve.py::_control_store` 及 control-plane API；`bin/_subcard_api.py` 经 `S._control_store` | **A**，但尚非所有读写路径的唯一权威 | 不退役；先切断下面旧源的反向写入 |
+| `created-cards.json` | launch token、待绑定 Card、父子关系、worktree；也承载跨版本 SessionStart 事实 | `bin/_created.py::{register,capture_sid,bind_pending_by_cwd,annotate,remove,remove_by_sid}`；调用方包括 `serve.py`、`_subcard_api.py`、`live-state.py` | `_assemble.py::assemble_main`、`serve.py` 的 pending/bind/recovery/open 路径、`_subcard_api.py`、`subcard-context.py`、`_milestone.py`、`summarize.py`、`_control_plane.py::import_legacy` | **A+M**；不是普通投影 | 暂不能。先提供版本中立、窄字段、可确认消费的 SessionStart inbox；父子/Card/worktree reader 改读 SQLite；显式迁移完成 |
+| `cards.json` | 旧稳定 Card↔Session identity registry | 定义在 `bin/_cards.py::{new_card,bind_session,remove_card}`；当前运行时检索到的主要写调用为 `serve.py::_handle_delete -> remove_card` | `_assemble.py::assemble_main -> _cards.reverse_index`；`_control_plane.py::import_legacy` | **M**，外加 assembler 的旧索引输入 | 可以最先退役。先让 assembler 从 SQLite 取 sid→Card，停止 authoritative 启动导入，再移除 delete 清理写 |
+| `terminals.json` | live terminal adapter/holder 的端口、PID、route、phase 注册表 | `serve.py::_save_terminals`；spawn、rekey、WebSocket 首帧、reattach、close、reaper、startup 都会调用 | `serve.py::_load_terminals`、`_open_terminal`、`_proxy_term`、`_handle_terminals_list`、`_reap_dead_terminals`；`_control_plane.py::import_legacy` | **A**；`terminal_instances` 只是 observation mirror | 暂不能。Supervisor 必须以 SQLite/可重建进程观察为唯一注册表，并在破坏性动作前校验 owner lease、generation 与进程身份 |
+| `terminal-tabs.json` | 打开的终端视图、active tab、tab 顺序 | `serve.py::{_write_terminal_tabs,_remember_terminal_tabs,_forget_terminal_tab,_replace_terminal_tab_identity,_sanitize_provisional_terminal_tabs,_sync_terminal_tabs_from_control}` | `serve.py::_load_terminal_tabs`、`_handle_terminal_tabs`、live hot-set；`cockpit.html`；`_control_plane.py::import_legacy` | authoritative 模式下目标是 **P**，但仍有直接 writer/reader | 可退役。所有 open/activate/close intent 先走 `Store.apply_workbench`，JSON 只由 revision 同步器投影；前端移除 `strayOpenTerms`/SID 权威回退后再停投影 |
+| `live/<sid>.json` | Hook 上报的 Session live/attention/turn snapshot | `bin/live-state.py::record_payload`，并并行调用 `_shadow_control_event` | `serve.py::{live_snapshot,_ui_live_snapshot}`、`/api/live`、SSE、UI banding；`subcard-context.py::_live_status`；`_control_plane.py::import_legacy` | UI Attention 的 **A**，SQLite 的并行 writer，又是 **M** | 暂不能。Hook 先写版本中立 inbox，由 serve 单点提交 SQLite；UI/子卡状态改读 SQLite，再停逐 SID JSON |
+| `session_locations.json` | SID→cwd/agent/location 的 Hook fallback | `bin/record-location.py::record_payload` | `serve.py` 的 resume/data 定位路径 | **O**，没有导入 SQLite | 不与控制面竞争；若退役，先让 Session location 查询完全来自 SQLite，并保留旧 Hook 兼容窗口 |
+| `chat.json` | 非 Card chat 会话目录 | `bin/_chat.py::{write_session,bind_pending,bind_pending_token,write_marker}` | `serve.py`、`_assemble.py`、`summarize.py` | **O** | 不纳入本轮退役；先决定 chat 是否进入 Card 模型 |
+| `dashboard.json` | transcript/classification 的 Card 内容展示 read model | 正常 writer 为 `_assemble.py::assemble_main -> classify.atomic_write_json`；另有 `serve.py::{_remove_from_dashboard,_handle_unarchive}`、`retranslate.py::_write_dash` | `serve.py` data/reader/card lookup；`render.py`、`_reader.py`、`subcard-context.py`、`summarize.py`、`classify.py`；`_control_plane.py::import_legacy` | 应为 **P**，当前仍含生命周期写入口和 **M** | 文件可保留，控制写必须退役。生命周期 overlay 改读 SQLite；只允许 assemble/presentation writer；authoritative 启动不再反向导入 |
+
+SQLite 内部也不是一个无差别 writer。当前表级 owner 如下，便于退役时确认旧 JSON 已不再
+进入相同字段：
+
+| SQLite 表 | 当前 writer | 当前 reader / 用途 |
+|---|---|---|
+| `cards` | `Store::{create_card,retry_launch,bind_session,set_work_state}`；`import_legacy` | `Store::{cards,public_state,card,resolve_card_id,snapshot,audit}`；serve/subcard API |
+| `sessions` | `Store::bind_session`；`import_legacy` | Card public state、SID resolver、recovery/diagnostics |
+| `launch_attempts` | `Store::{create_card,retry_launch,advance_attempt}`；`import_legacy` | launch/open/recovery 与 public state |
+| `terminal_instances` | `Store::{upsert_terminal,reconcile_runtime}`；`import_legacy`；调用方 `serve.py::_control_terminal_observed` | control state/diagnostics；尚未取代 `_TERMINALS` |
+| `attention` | `Store::record_attention`；`live-state.py::_shadow_control_event`；`import_legacy` | control state/diagnostics；尚未取代 `/api/live` JSON reader |
+| `workbench_state` | `Store::{apply_workbench,apply_system_tab,replace_workbench,set_work_state}`；`import_legacy` | control workbench API、terminal tab compatibility projection |
+| `events` | 仅 `Store::_event` 随上述事务追加 | `Store::events`、audit/diagnostics |
+| `legacy_imports` | `import_legacy` 记录 fingerprint/result；入口为 serve 启动、`Handler::_handle_control_plane_import` 和 `bin/control-plane.py import` | importer 幂等门闩、audit |
+
+### 3.1 Reader Workbench 是明确的分叉
+
+SQLite 已有 `workbench_state.reader_json` 和
+`bin/_control_plane.py::Store.apply_workbench("reader", ...)`，但生产 handler
+`bin/serve.py::{_handle_reader_state,_handle_reader_state_save,_handle_reader_hide}`
+调用的是 `bin/_reader.py::Registry::{load_state,save_state,hide_resource}`，只读写
+`reader_state.json`。前端 `bin/cockpit.html::saveReaderState` 也走这组 HTTP API。
+
+因此当前 `reader_state.json` 是 Reader 视图状态的 **A**，SQLite 的 `reader_json` 是未接通
+的平行槽位。退役时需把 `open/active/mode/ratio` 作为带 revision 的 workbench intent；
+`hidden` 是用户资源 override，不能在迁移布局时丢失或混成机械资源事实。
+
+## 4. 生命周期与用户覆盖
+
+| 源 | 概念 | writer / reader 证据 | 当前角色 | 能否退役；前置条件 |
+|---|---|---|---|---|
+| `parked.json` | `parked[]` 的 wake_at/note/sessions；`dimmed[]` 的手工降级 | writer：`serve.py::{_handle_park,_handle_unpark,_handle_dim,_handle_delete}`；reader：`serve.py::{_load_parked,_attach_parked,_attach_dimmed}`、`_control_plane.py::import_legacy` | park 元数据和 dim 的 **A**；`cards.work_state` 仅覆盖 parked 状态 | 暂不能。SQLite 先拥有 wake/note/dim override，命令改为 SQLite-first，read model 改读 SQLite |
+| `archive/<workspace>/<card>.json` | 归档 tombstone 加完整 Card 快照 | writer/delete：`serve.py::{_handle_archive,_handle_unarchive,_handle_save}`；reader：archive API、`_assemble.py`、importer | **A+M** | 暂不能。归档列表/恢复 payload/assembly 抑制先由 SQLite 与可重建内容提供 |
+| `deleted_ids.json` | 防止 assembler 复活 Card 的删除 tombstone | writer：`serve.py::{_handle_delete,_tombstone_card,_handle_save}`、`_subcard_api.py` close/teardown；reader：`classify.py::load_deleted_ids`、`_assemble.py`、importer | **A+M** | 暂不能。assembly 必须以 SQLite `deleted` 为过滤条件；所有删除入口先提交 SQLite |
+| `user_overrides.json` | task toggle、deleted task、hidden artifact、anchor override | writer：`serve.py::{_handle_save,_handle_set_anchor}`；消费后清理 writer：`classify.py::apply_user_overrides_inplace`；reader/consumer 同函数及 override loaders | **O**，DD-049 用户覆盖 | 不应因 DD-048 退役；可单独演进为 typed overrides |
+
+另有一个确定的迁移缺陷：`parked.json` 的生产结构是
+`{"parked":[{"id":...}], "dimmed":[...]}`，但
+`bin/_control_plane.py::import_legacy` 使用 `set(parked_doc.keys())` 作为 Card id 集合。
+它得到的是 `parked`/`dimmed` 两个顶层键，不能把真实 parked Card 导入
+`cards.work_state`。这进一步说明 importer 不能继续作为每次 authoritative 启动的协调器。
+
+## 5. Resource 与内容派生状态
+
+当前没有一个可与 SQLite 竞争的 `resources.json`。机械候选由
+`bin/_reader.py::Registry.collect` 从 Session 元数据、文件系统、Git 和
+`dashboard.json` artifact 动态收集；`Registry._items` 只是进程内安全 locator map。
+
+| 源 | 概念 | writer / reader 证据 | 角色与处置 |
+|---|---|---|---|
+| `sessions/<sid>.json` | extract 后的 Session 内容、文件、artifact 元数据 | writer：`extract.py::{save_session,process_file,process_codex_file}`；reader：`summarize.py`、`_assemble.py`、`serve.py`、`_reader.py` | **D/O**：内容流水线输入，不是 live Session authority；保留 |
+| `resource-status.json` | 外部 provider 的 verified status | writer：`serve.py::{_resource_status_sweep,_save_resource_status}`；reader：status overlay、`resource-context.py` | **O**：DD-049 provider fact；保留，未来可模块化 |
+| `resource-events.json` | provider 变化事件和用户 ack | writer：`serve.py::{_resource_status_sweep,_save_resource_events,_handle_resource_ack}`；reader：`_load_resource_events`、resource overlay/feed | **O**：事件/ack；保留 |
+| `resource-enrichment.json` | AI label、摘要、分组缓存 | `bin/_resource_enrichment.py::ResourceEnricher::{_load,_save_locked,_run_batch,overlay_and_schedule}` | **D**：可丢弃重算，不能反写机械事实 |
+| `reader_state.json` | Reader 布局与 hidden resource | `bin/_reader.py::Registry::{load_state,save_state,hide_resource}` | 布局部分应迁入 Workbench；hidden 部分迁入用户 override 后退役 |
+| `resource-notify/<sid>.json` | 通知 cadence/dedupe | `resource-context.py::context_for_payload` | **D/O**：不与 Card 写权竞争；保留 |
+
+## 6. 仍会漂移的路径（按风险）
+
+1. **P0：authoritative 仍可反向导入旧 JSON。**
+   serve 启动无条件调用 `serve.py::_control_shadow_import`，POST
+   `/api/control-plane/import` 也暴露同一入口。任一被纳入 fingerprint 的 JSON 变化都会
+   触发重新扫描。importer 逐个导入 `live/*.json` 的 Attention、更新
+   `cards.current_session_id`，并在整体 fingerprint 变化时重写 tabs/revision；旧文件可在
+   重启或 API 调用时覆盖较新的 SQLite 事实。
+2. **P0：生命周期命令不是 SQLite-first，也不原子。**
+   `_handle_delete/_park/_unpark/_archive/_unarchive` 都先改变旧文件再提交
+   `cards.work_state`；中途失败会留下响应、SQLite、dashboard/tombstone 不一致。
+   `_handle_save` 还能直接批量写 archive/delete 而不提交 SQLite，并以请求中的列表整体
+   覆盖 `deleted_ids.json`。
+3. **P0：子卡 close/teardown 绕过 SQLite。**
+   `_subcard_api.py::{_handle_subcard_close,_teardown_worktree_card}` 清 created registry、
+   写删除 tombstone、删 dashboard，却不调用 `Store.set_work_state`；其中 close 的
+   `DELETED_JSON.write_text` 也没有进入 `overrides` cache lock，可与其他 tombstone writer
+   丢更新。
+4. **P1：Attention 双写且旧读源仍主导 UI。**
+   `live-state.py::record_payload` 同时写 JSON 和 SQLite，serve/SSE/subcard 却仍读 JSON；
+   Hook、serve 版本不一致时没有一个可拒绝旧 generation 的 owner。
+5. **P1：Terminal 有两个注册表。**
+   `_TERMINALS`/`terminals.json` 驱动代理与 reaper，SQLite 只接收 observation；任一侧独立
+   恢复或 orphan sweep 都可能基于陈旧 PID/route 做破坏性动作。
+6. **P1：Reader Workbench 双槽。**
+   `reader_state.json` 和 SQLite `reader_json` 没有统一 revision/intent，后续接线若双向
+   同步会重演 tab 漂移。
+7. **P2：派生 dashboard 被命令直接修改。**
+   archive/unarchive/delete/retranslate 与 assembler 都可写同一 read model；下一次
+   assemble 可覆盖命令补丁，反过来 importer 又可把展示快照写入 SQLite。
+
+## 7. 最小退役批次
+
+每批只消灭一个写权环，按以下顺序实施：
+
+1. **切断 reverse import。** authoritative serve 启动只做 schema
+   validate/reconcile；authoritative 模式禁用 HTTP import，把 `import_legacy` 只留在显式
+   maintenance CLI。单独保留窄字段、append/ack 的版本中立 SessionStart inbox，不能继续
+   把全部旧文件当 inbox。
+2. **补齐 SQLite-first lifecycle。** delete/park/unpark/archive/restore 以及 subcard
+   close/teardown 先以 generation/idempotency 提交 `work_state`，成功后单向生成兼容
+   tombstone；禁止 `_handle_save` 批量修改 Card 生命周期。
+3. **收 Attention。** Hook 只投递 version-neutral event，serve 单点写 SQLite；
+   `/api/live`、SSE、subcard context 改读 SQLite 后停止 `live/<sid>.json`。
+4. **收 Workbench。** Reader 与 terminal tab intent 全部走
+   `Store.apply_workbench` 和 revision；迁移 hidden override；随后停止
+   `reader_state.json`、`terminal-tabs.json` writer。
+5. **收 Terminal Supervisor。** SQLite/进程重建成为注册表，破坏性 reaper 校验
+   owner lease、generation、PID ancestry/route 后，停止 `terminals.json` writer。
+6. **收 launch/Card registry。** assembler、parent/worktree、open/recovery reader
+   改读 SQLite；SessionStart inbox 验证跨版本后，停止 `cards.json` 与
+   `created-cards.json` 的普通运行时 writer。
+7. **收生命周期投影。** SQLite 补齐 park wake/note、dim、archive restore 所需字段；
+   assembly/UI 全部读权威状态后，停止 parked/deleted/archive writer。
+   `dashboard.json` 最终只保留 assemble/presentation 单一 writer。
+
+每批的退出证据都应是“旧 writer 不再可达 + reader 已切换 + isolated recovery
+回归通过”，不是“JSON 文件为空”或“生产暂时没有漂移”。
+
+## 8. 其余运行时 JSON/JSONL 的完整性边界
+
+以下是源码中其余持久化 JSON/JSONL writer。它们仍需各自生命周期，但没有证据表明会
+反写 DD-048 的 Card/Session/Terminal/Workbench 字段；不能夹带进 P1 writer 收尾。
+
+| 源 | 概念 | writer / reader 证据 | 角色 |
+|---|---|---|---|
+| `config.json` | 安装配置、语言、Agent、Terminal 主题、Happy 开关、control-plane cutover | writer：`install.sh`、`serve.py::{_set_happy_config,_set_lang_config,_set_default_agent_config,_set_term_theme_config}`；reader：`serve.py::_control_config_flag`、extract/render/summarize/derived | **O** 配置权威 |
+| `state.json` | transcript extractor 的文件 offset/checkpoint | `extract.py::{load_state,save_state,process_file}` | **O** pipeline checkpoint |
+| `merge-jobs.json` | 子卡落地串行队列 | `bin/_merge.py::{load,_dump,add_job,update_job,remove_job}`；`_subcard_api.py` 和 `serve.py::_merge_autoland_loop` | **O** merge coordinator |
+| `milestones/<sid>.json` | 卡内里程碑契约 | `bin/_milestone.py::{load_milestone,save_milestone}`；`serve.py::_attach_milestones` | **O** 用户契约 |
+| `happy_registry.json` | SID→Happy session 映射及注册结果 | `serve.py::{_load_happy_registry,_record_happy_registry,_happy_register_pass}` | **O** 外部 adapter registry |
+| `sync_status.json` | 首次/窗口同步健康状态 | `serve.py::{_write_sync_status,_read_sync_status,_start_window_sync}` | **D** UI 诊断 |
+| `retranslate_status.json` | 重翻译任务进度 | `retranslate.py::write_status`；`serve.py::_retranslate_status` | **D** UI 诊断 |
+| `update_state.json` | 版本检查节流与结果 | `bin/_updates.py::{read_state,write_state,check}`；serve update API/worker | **D** 更新检查缓存 |
+| `runtime-serve.json` | 长驻 serve 的 build/source identity | writer：`bin/_runtime_identity.py::persist`，调用点 `serve.py::serve`；当前源码没有直接 reader，同一 identity 另由 `/ping` 暴露并被 `bin/_deploy.py` 校验 | **O** 运行拓扑证据 |
+| `.refresh-disabled.reason` | pipeline pause 原因（内容为 JSON） | `bin/_lifecycle.py::{status,pause,resume}` | **O** pipeline 控制；不等同 Card lifecycle |
+| `subcard-notify/<sid>.json` | 父卡提示去重 | `subcard-context.py::context_for_payload` | **D** Hook cadence |
+| `derived/*/latest.json`、`derived/*/.last_run.json` | tips/next steps/wellness/report 结果及调度门闩 | `bin/derived/_shared.py::{atomic_write_json,write_last_run}` 与各 feature `_main`；serve derived API | **D** 可重算展示 |
+| `cost_log.jsonl` | Agent 使用/花费追加日志 | `bin/_cost_log.py::log_cost`、`derived/_shared.py::log_cost`；`cost.py`、`diagnose.py`、alarm | **O** append-only telemetry |
+
+另外，`cache/summaries/*.md`、上传文件、HTML 和 owner lock 不是 JSON/SQLite，故不列为
+本表的数据源；它们也没有进入 `import_legacy`。

@@ -78,9 +78,12 @@ Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `198
 缺失 SessionStart 唯一恢复链路均通过。Card 挂起/归档/恢复与 Reader 已改为解析稳定 Card
 并提交 SQLite `work_state`，补充了无 dashboard transcript 的真实浏览器动作验收，避免
 “接口成功但 UI/主状态未变”和资源永久“正在整理”。生产已在 19876 用户验收后完成
-audited importer 与 authoritative cutover；旧源现为兼容投影/回滚输入。真实 Claude E2E
-因账号订阅不可用延后，adapter/Hook 契约继续作为默认门禁。旧 JSON writer 的最终退役仍
-属于 P1 收尾，因此本阶段尚未整体关闭。
+audited importer 与 authoritative cutover；切换目标是把旧源限定为兼容投影/回滚输入。
+真实 Claude E2E 因账号订阅不可用延后，adapter/Hook 契约继续作为默认门禁。2026-07-29
+的[旧运行时 writer 审计](DD-050-legacy-runtime-writer-audit.md) 进一步确认旧源仍存在
+启动反向导入、生命周期旧源优先和实际读源等未收口路径，并逐源记录 writer/reader、
+权威角色、漂移风险与按依赖排序的最小退役批次。旧 JSON writer 的最终退役仍属于 P1
+收尾，P1 后续以该清单验收；本阶段尚未整体关闭。
 
 **2026-07-28 补充**：生产暴露了 checkout、长驻 serve/desktop 与短命 Hook 的 release
 并不原子。新 Hook 曾热迁移旧服务正在使用的 SQLite，导致终端 WebSocket 被附带的控制面
