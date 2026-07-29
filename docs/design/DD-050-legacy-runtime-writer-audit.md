@@ -1,6 +1,6 @@
 # DD-050 P1：旧运行时 writer 审计
 
-- **状态**：Audited（基于 `main` `68b79a4`）
+- **状态**：Audited；退役批次 1 已完成
 - **日期**：2026-07-29
 - **范围**：`cache/` 中 Card、Session、Terminal、Workbench、Resource 与
   `dashboard.json` 的运行时 JSON/SQLite 写入路径
@@ -25,6 +25,21 @@
 
 所以当前最危险的边不是“JSON 文件尚存在”，而是
 `JSON writer -> startup importer -> SQLite` 的反向控制边，以及同一命令的非原子双写。
+
+### 1.1 2026-07-29 退役进度
+
+最小批次 1 已落地：
+
+- `serve()` 启动只做 schema initialize/migrate 与 live runtime reconcile，不再调用
+  `import_legacy`；
+- live HTTP import 已禁用并固定返回 410；
+- `bin/control-plane.py import` 仍保留为显式离线迁移入口，但必须取得 cache owner lease，
+  live serve 持锁时拒绝执行；
+- 隔离真实 serve 验证旧 `terminal-tabs.json` 的新 fingerprint 不会改变较新的 SQLite
+  Workbench revision 或重新打开已关闭 Card。
+
+因此下文第 6 节的 reverse-import P0 风险是审计时事实，现已关闭；下一批从 SQLite-first
+lifecycle 开始。旧 JSON 文件仍保留，不代表它们继续拥有反向写权。
 
 ## 2. 角色标记
 
@@ -108,12 +123,11 @@ SQLite 已有 `workbench_state.reader_json` 和
 
 ## 6. 仍会漂移的路径（按风险）
 
-1. **P0：authoritative 仍可反向导入旧 JSON。**
-   serve 启动无条件调用 `serve.py::_control_shadow_import`，POST
-   `/api/control-plane/import` 也暴露同一入口。任一被纳入 fingerprint 的 JSON 变化都会
-   触发重新扫描。importer 逐个导入 `live/*.json` 的 Attention、更新
-   `cards.current_session_id`，并在整体 fingerprint 变化时重写 tabs/revision；旧文件可在
-   重启或 API 调用时覆盖较新的 SQLite 事实。
+1. **P0（已关闭）：authoritative 仍可反向导入旧 JSON。**
+   审计时 serve 启动无条件调用 `serve.py::_control_shadow_import`，POST
+   `/api/control-plane/import` 也暴露同一入口。该路径会逐个导入 `live/*.json` 的
+   Attention、更新 `cards.current_session_id`，并在 fingerprint 变化时重写
+   tabs/revision。批次 1 已删除启动调用并禁用 HTTP 写入口；该段保留为退役原因。
 2. **P0：生命周期命令不是 SQLite-first，也不原子。**
    `_handle_delete/_park/_unpark/_archive/_unarchive` 都先改变旧文件再提交
    `cards.work_state`；中途失败会留下响应、SQLite、dashboard/tombstone 不一致。

@@ -674,6 +674,25 @@ shadow 模式，环境变量仍可为 Docker/CI 显式覆盖。真实 Claude E2E
 不可用而明确延后；Claude adapter、Hook、状态映射和启动 argv 契约仍属于默认门禁，恢复
 凭证后补跑同一真实矩阵。
 
+### 11.2 2026-07-29 reverse import 退役
+
+生产切到 authoritative 后，普通 serve 启动不再是 legacy migration 边界。启动只允许：
+
+1. 由 serve owner 初始化或升级 SQLite schema；
+2. 根据当前真实 holder/adapter 进程做 runtime reconcile；
+3. 从 SQLite 单向生成仍被旧客户端使用的兼容投影。
+
+启动不得读取 `created-cards.json`、`terminal-tabs.json`、`live/*.json` 等旧源并写回
+SQLite；否则一次重启就可能把旧 tab、Attention 或 Session 事实覆盖到更新的事务状态。
+`POST /api/control-plane/import` 已永久禁用并返回 `410`。Legacy import 只保留在显式维护
+命令 `python3 bin/control-plane.py --cache <cache> import`，且必须先取得与 serve 相同的
+cache owner lease；live serve 持锁时命令返回失败，不允许在线并发导入。
+
+隔离验收先显式导入一张旧卡，再在 SQLite 中关闭其 tab，随后故意修改旧
+`terminal-tabs.json` 为“仍打开”并启动真实 serve。启动前后 Workbench revision 均为 2，
+open cards 均为空；HTTP import 返回 410，证明重启不再形成
+`legacy JSON -> SQLite` 的反向控制边。
+
 ---
 
 ## 12. 必须通过的端到端验收矩阵

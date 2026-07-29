@@ -148,19 +148,35 @@ def _control_required() -> bool:
     )
 
 
-def _control_shadow_import() -> dict:
+def _control_initialize_startup() -> dict:
+    """Initialize/upgrade the control-plane schema without reading legacy JSON.
+
+    Once SQLite is authoritative, an ordinary serve restart is not a migration
+    command.  Reading compatibility projections here lets an old JSON writer
+    overwrite newer Card/Workbench facts merely because the process restarted.
+    Legacy import remains available only through ``bin/control-plane.py
+    import`` as an explicit, offline maintenance action.
+    """
     if _control_plane is None:
         return {"ok": False, "error": "module unavailable"}
     try:
         # Schema ownership belongs to the newly-starting serve process. Agent
         # hooks and helper CLIs may run newer working-tree code while the old
         # production process is still alive; they must never migrate its DB.
-        result = _control_plane.import_legacy(CACHE_DIR, allow_migrate=True)
-        return {"ok": True, **result}
+        store = _control_store()
+        if store is None:
+            return {"ok": False, "error": "store unavailable"}
+        store.initialize(allow_migrate=True)
+        with store.connect() as con:
+            schema_version = int(
+                con.execute("PRAGMA user_version").fetchone()[0]
+            )
+        return {"ok": True, "schema_version": schema_version}
     except Exception as error:
         if _control_required():
             raise
-        print(f"[serve] control-plane shadow import failed: {error}", file=sys.stderr)
+        print(f"[serve] control-plane initialization failed: {error}",
+              file=sys.stderr)
         return {"ok": False, "error": str(error)}
 
 
@@ -4425,12 +4441,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(error)})
 
     def _handle_control_plane_import(self, _body: dict):
-        try:
-            result = _control_shadow_import()
-            status = 200 if result.get("ok") else 500
-            return self._reply(status, result)
-        except Exception as error:
-            return self._reply(500, {"ok": False, "error": str(error)})
+        # Import is intentionally not a live-server operation. A browser,
+        # stale client or old automation must not be able to project legacy
+        # JSON back into the authoritative store while requests are in flight.
+        return self._reply(410, {
+            "ok": False,
+            "error": "runtime legacy import is disabled",
+            "maintenance": "python3 bin/control-plane.py --cache <cache> import",
+        })
 
     def _handle_control_cards(self):
         store = _control_store()
@@ -7355,16 +7373,14 @@ def serve(open_browser: bool = True, lan: bool = False):
     # Recover embedded terminals that survived a previous serve (start_new_session
     # detaches them from our process group, so Ctrl-C restart doesn't kill them).
     _load_terminals()
-    # DD-048 P1 shadow migration. This is intentionally after terminal recovery
-    # so the imported observed-state snapshot includes only surviving adapters.
-    # Legacy JSON remains the serving path during this phase; the importer never
-    # mutates it and is fingerprint-idempotent across restarts.
-    control_import = _control_shadow_import()
-    if control_import.get("ok"):
-        imported = control_import.get("imported") or {}
-        print("[serve] control plane: schema ready; legacy shadow "
-              + ("updated " + json.dumps(imported, ensure_ascii=False, sort_keys=True)
-                 if control_import.get("changed") else "already current"))
+    # DD-048 P1 authoritative startup: schema migration and live-process
+    # reconciliation are serve-owned, but legacy JSON import is not. The latter
+    # is an explicit offline maintenance command so restart cannot roll state
+    # backwards through compatibility projections.
+    control_ready = _control_initialize_startup()
+    if control_ready.get("ok"):
+        print("[serve] control plane: schema ready "
+              f"(v{control_ready.get('schema_version')})")
         reconciled = _control_reconcile_startup()
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "

@@ -85,6 +85,12 @@ audited importer 与 authoritative cutover；切换目标是把旧源限定为�
 权威角色、漂移风险与按依赖排序的最小退役批次。旧 JSON writer 的最终退役仍属于 P1
 收尾，P1 后续以该清单验收；本阶段尚未整体关闭。
 
+**2026-07-29 P1 writer 收尾进度**：第一批 reverse import 已退役。普通 serve 启动只
+初始化/迁移 schema 并 reconcile 当前进程，不再读取旧 JSON 写回 SQLite；运行时 HTTP
+import 返回 410。显式 `bin/control-plane.py import` 取得 cache owner lease 后才可执行，
+因此不能和 live serve 并发修改权威库。下一批进入 SQLite-first lifecycle，优先关闭
+delete/park/archive 与 subcard close/teardown 的旧源优先和非原子双写。
+
 **2026-07-28 补充**：生产暴露了 checkout、长驻 serve/desktop 与短命 Hook 的 release
 并不原子。新 Hook 曾热迁移旧服务正在使用的 SQLite，导致终端 WebSocket 被附带的控制面
 异常截断；另有 Codex SessionStart 只进入兼容 registry、未绑定 SQLite，随后被误判为

@@ -65,6 +65,10 @@ the behavior on current `main`.
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
   `cache/config.json` persists the authoritative/required decision while
   environment variables remain the Docker/CI override.
+- Ordinary serve startup may migrate the SQLite schema and reconcile observed
+  processes, but it must never import legacy JSON into the authoritative
+  store.  Legacy import is an explicit offline maintenance command protected
+  by the same cache-owner lease as serve; there is no live HTTP import path.
 - A long-running serve process and short-lived hooks may load different source
   revisions from the same checkout.  Ordinary hooks must never migrate the
   production schema; only explicit serve startup/maintenance owns migration.

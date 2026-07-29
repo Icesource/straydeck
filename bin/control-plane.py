@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 from _control_plane import Store, import_legacy
+from _serve_owner import ServeOwnerBusy, acquire as acquire_cache_owner
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -41,26 +42,49 @@ def main(argv: list[str] | None = None) -> int:
     cache = Path(args.cache).expanduser().resolve()
     db = Path(args.db).expanduser().resolve() if args.db else cache / "control-plane.sqlite"
     store = Store(db)
-    if args.command == "migrate":
-        store.initialize(allow_migrate=True)
-        with store.connect() as con:
-            value = {"ok": True, "schema_version": int(
-                con.execute("PRAGMA user_version").fetchone()[0])}
-    elif args.command == "import":
-        value = import_legacy(cache, db, allow_migrate=True)
-    elif args.command == "audit":
-        value = store.audit()
-    elif args.command == "snapshot":
-        value = store.snapshot()
-    elif args.command == "cards":
-        value = {"cards": store.cards(include_deleted=True), "workbench": store.workbench()}
-    else:
-        card_id = store.resolve_card_id(args.identity)
-        if not card_id:
-            print(json.dumps({"error": "card not found", "identity": args.identity}, ensure_ascii=False))
-            return 2
-        value = (store.public_state(card_id) if args.command == "state" else
-                 {"card_id": card_id, "events": store.events(card_id, limit=args.limit)})
+    lease = None
+    if args.command in ("migrate", "import"):
+        try:
+            # Schema migration and legacy import are offline maintenance
+            # operations. Sharing the serve owner lease makes it impossible to
+            # rewrite the live authoritative store while requests are active.
+            lease = acquire_cache_owner(cache)
+        except ServeOwnerBusy as error:
+            print(json.dumps({
+                "ok": False,
+                "error": "cache is owned by a live serve process",
+                "detail": str(error),
+            }, ensure_ascii=False))
+            return 3
+    try:
+        if args.command == "migrate":
+            store.initialize(allow_migrate=True)
+            with store.connect() as con:
+                value = {"ok": True, "schema_version": int(
+                    con.execute("PRAGMA user_version").fetchone()[0])}
+        elif args.command == "import":
+            value = import_legacy(cache, db, allow_migrate=True)
+        elif args.command == "audit":
+            value = store.audit()
+        elif args.command == "snapshot":
+            value = store.snapshot()
+        elif args.command == "cards":
+            value = {"cards": store.cards(include_deleted=True),
+                     "workbench": store.workbench()}
+        else:
+            card_id = store.resolve_card_id(args.identity)
+            if not card_id:
+                print(json.dumps({
+                    "error": "card not found", "identity": args.identity,
+                }, ensure_ascii=False))
+                return 2
+            value = (store.public_state(card_id)
+                     if args.command == "state"
+                     else {"card_id": card_id,
+                           "events": store.events(card_id, limit=args.limit)})
+    finally:
+        if lease is not None:
+            lease.close()
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
     if args.command == "audit" and not value.get("ok"):
         return 1

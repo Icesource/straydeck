@@ -91,6 +91,11 @@ The content pipeline and runtime control plane have different ownership:
   P1 implementation; they must not become competing writers.
 - production `9876` uses the authoritative control plane after isolated
   `19876` acceptance and an audited, idempotent legacy import on 2026-07-24.
+- normal serve startup now initializes/migrates the schema and reconciles live
+  process observations only. It never reads legacy JSON back into SQLite.
+  Legacy import is available solely through the offline
+  `bin/control-plane.py import` maintenance command, which refuses to run while
+  a serve process owns the cache.
 
 ---
 
