@@ -3541,6 +3541,29 @@ def _ensure_created_mindmap(mindmap):
     return mindmap
 
 
+def _canonical_card_mindmap(mindmap):
+    """Return the stable Card projection shared by dashboard and reader APIs.
+
+    ``dashboard.json`` is a derived compatibility view and can still contain
+    the old mechanical ``card::<sid>`` id. DD-048's created/control-plane
+    records rewrite that row to the durable Card id and may add a Card which
+    does not have a transcript row yet. Every card-scoped read must perform
+    that normalization before looking up the requested id; otherwise the
+    reader falls back to an empty authoritative shell and silently loses the
+    artifacts already present on the derived row.
+    """
+    mindmap = _ensure_created_mindmap(mindmap)
+    if not isinstance(mindmap, dict):
+        return mindmap
+    _attach_parent_links(mindmap)
+    try:
+        _merge_pending_cards(mindmap)
+    except Exception:
+        pass
+    _attach_parent_links(mindmap)
+    return mindmap
+
+
 def _summary_section(body: str, *titles: str) -> str | None:
     """Extract one H1 section body (e.g. '当前状态') from a Layer-1 summary.
     Returns the trimmed text up to the next '# ' header, or None."""
@@ -4635,7 +4658,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
-        data["mindmap"] = _ensure_created_mindmap(data["mindmap"])
+        data["mindmap"] = _canonical_card_mindmap(data["mindmap"])
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -4660,19 +4683,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _apply_anchor_overrides(data.get("mindmap"))  # DD-037: instant 主标题
         except Exception:
             pass
-        # Stable Card identity must be established before any per-card
-        # enrichment.  Resource/status caches key by initiative id; correcting
-        # card::<sid> only at the end of the request caused one poll to attach
-        # those projections to the obsolete mechanical id.
-        _attach_parent_links(data.get("mindmap"))
-        # DD-048 Cards live in SQLite/created-cards before dashboard.json has a
-        # transcript row. Merge them before every user-state/resource overlay
-        # so park, archive filtering and the reader all observe the same Card.
-        try:
-            _merge_pending_cards(data.get("mindmap"))
-        except Exception:
-            pass
-        _attach_parent_links(data.get("mindmap"))
+        # Stable Card identity and newly-created Card shells were normalized by
+        # _canonical_card_mindmap before any per-card enrichment.
         try:
             _attach_code_location(data.get("mindmap"))  # DD-022-A: real worktree/branch
             _attach_resource_urls(data.get("mindmap"))  # DD-026: backfill/reconstruct urls
@@ -4804,6 +4816,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             doc = json.loads(DASHBOARD_JSON.read_text())
         except Exception:
             doc = {}
+        # Reader requests use the durable ``card::uuid`` from the workbench.
+        # Normalize the derived dashboard row before lookup, exactly as
+        # /api/data does, so an older ``card::<sid>`` row keeps its artifacts.
+        doc = _canonical_card_mindmap(doc)
         for ws in doc.get("workspaces", []) or []:
             for card in ws.get("initiatives", []) or []:
                 if card.get("id") == card_id:

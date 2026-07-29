@@ -248,6 +248,63 @@ def test_empty_install_gets_real_mindmap_shell_only_after_card_creation(tmp_path
     assert serve._ensure_created_mindmap(None) == {"workspaces": []}
 
 
+def test_reader_keeps_artifacts_when_derived_row_uses_legacy_session_id(
+        tmp_path, monkeypatch):
+    """Reader and /api/data must resolve the same stable DD-048 Card."""
+    sid = "019fa6d0-f4de-77d0-9112-ed737d9b7675"
+    card_id = "card::stable-resource-owner"
+    artifact = {
+        "type": "mr",
+        "ref_id": "27472912",
+        "title": "虚拟线程 MR",
+        "url": "https://code.example.com/team/repo/codereview/27472912",
+        "identity": "codereview:27472912",
+    }
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", tmp_path / "dashboard.json")
+    monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
+    monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
+    monkeypatch.setattr(serve, "ARCHIVE_DIR", tmp_path / "archive")
+    monkeypatch.setattr(serve, "RESOURCE_STATUS_JSON", tmp_path / "resource-status.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    (tmp_path / "created-cards.json").write_text(json.dumps({
+        "new-card": {
+            "sid": sid,
+            "card_id": card_id,
+            "cwd": str(tmp_path / "repo"),
+            "created_at": 1,
+        },
+    }))
+    (tmp_path / "dashboard.json").write_text(json.dumps({
+        "workspaces": [{
+            "name": "repo",
+            "cwd": str(tmp_path / "repo"),
+            "initiatives": [{
+                "id": f"card::{sid}",
+                "name": "MR 与工作项梳理",
+                "sessions": [sid],
+                "artifacts": [artifact],
+            }],
+        }],
+    }))
+
+    projected = _handler()._reader_card(card_id)
+
+    assert projected["id"] == card_id
+    assert len(projected["artifacts"]) == 1
+    assert projected["artifacts"][0]["identity"] == artifact["identity"]
+    assert projected["artifacts"][0]["url"] == artifact["url"]
+
+    monkeypatch.setattr(serve, "_READER", serve._reader.Registry(tmp_path / "reader-cache"))
+    monkeypatch.setattr(serve, "_RESOURCE_ENRICHER", None)
+    h = _handler()
+    h.path = f"/api/reader/resources?card={card_id}"
+    status, payload = h._handle_reader_resources()
+    assert status == 200
+    assert len(payload["resources"]) == 1
+    assert payload["resources"][0]["ref_id"] == "27472912"
+
+
 def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
