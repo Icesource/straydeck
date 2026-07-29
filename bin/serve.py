@@ -2593,7 +2593,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "8-external-links"
+    PATCH_REV = "9-number-row-input"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -2614,6 +2614,9 @@ def _ttyd_patched_index():
         time.sleep(0.6)
         html = _ureq.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8", "replace")
         html, _ = _patch_ttyd_weblink_handler(html)
+        number_row_guard = (
+            REPO_ROOT / "bin" / "ttyd-number-row-guard.js"
+        ).read_text()
         inject = (
             "<script>(function(){"
             # DD-040: copy must work from a REMOTE browser too. navigator.clipboard
@@ -2683,7 +2686,8 @@ def _ttyd_patched_index():
             "t.input(e.data,true);try{ta.value='';}catch(_){}"
             "e.stopImmediatePropagation();"
             "}catch(_){}},true);"
-            "})();</script>")
+            "})();</script>"
+            f"<script>{number_row_guard}</script>")
         html = html.replace("</body>", inject + "</body>", 1) if "</body>" in html else html + inject
         out.write_text(html)
         stamp.write_text(ver)

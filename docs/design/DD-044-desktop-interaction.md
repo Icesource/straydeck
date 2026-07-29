@@ -207,6 +207,18 @@
 - 打开/收起资源 reader、切换卡片、点击左右栏、再关闭工作面，不得留下透明拦截窗。
 - 必须用真实 macOS 桌面壳验证候选窗；Playwright 只负责状态机、事件与 DOM 回归，不得代替原生验收。
 
+**2026-07-29 · 数字行输入所有权**:
+- xterm 的 `_keyDownSeen` 竞态不只影响中文全角标点。旧补丁为避免空格
+  双发而把全部 ASCII 交回 xterm，结果数字和 `Shift+数字` 产生的符号仍可能
+  在 WebKit 的 `keydown` / `insertText` 交错中被丢弃。
+- 不得重新接管所有 ASCII `input` 事件。Stray 只在 xterm helper textarea 的
+  捕获阶段接管物理 `Digit0–9` keydown，用 `event.key` 向 PTY 发送一次，并阻断
+  xterm 对同一 keydown 的重复处理。
+- `isComposing` / keyCode 229、Option、Control、Command 必须直接放行；因此中文
+  候选数字、全局 `⌥1`/`⌥3` 和终端控制组合键仍归原所有者。
+- 真机验收必须覆盖普通数字与 `!@#$%^&*()`，并在至少五次 Opt-1
+  收起/重开后重复；只验证中文候选框出现并不足以证明键盘链路完整。
+
 ## 五·补3 V3-light 卡片资料阅读器(2026-07-16 定稿)
 
 工作面不再只是 webterminal 容器,而是「当前卡片的轻量工作台」:左侧卡片族、中央终端、右侧资源栏都保留;点右侧资源后,资料在终端旁分栏展开。默认窗口为 **1860px × 87vh**(小屏自动留边),资源标题保持单行,左侧卡片族顶部对齐。V3-light 是首发视觉;已验收的 V2 原型保留在 `desktop/design/card-resource-workbench-v2.html`,后续只加视觉切换,不得复制业务逻辑或另建状态源。
