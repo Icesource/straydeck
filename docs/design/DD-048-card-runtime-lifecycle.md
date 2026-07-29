@@ -169,6 +169,12 @@ pid 存活只证明进程存在，不能证明浏览器可输入。`interactive`
 确认 transport 不可用后只替换 ttyd adapter，holder、Agent、Session、Card 和 tab 均保持
 不变。
 
+同一 runtime cache 还必须只有一个长驻 `serve.py` owner，端口不同不等于状态隔离。两个
+server 会分别持有 `_TERMINALS` 内存快照；其中一个的 orphan sweep 会把另一个刚创建的
+ttyd 当成重复残骸，并形成严格的周期性全 tab 断链。生产启动以
+`cache/.locks/serve-owner.lock` 非阻塞抢占所有权，已被占用就快速失败；并行开发/验收必须
+使用独立 `STRAY_CACHE_DIR`（Docker testbox 天然满足），不能只换 HTTP 端口。
+
 ---
 
 ## 3. 五条正交状态轴

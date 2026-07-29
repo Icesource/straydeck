@@ -51,6 +51,11 @@ the behavior on current `main`.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
+- One runtime cache directory has exactly one long-lived `serve.py` owner,
+  regardless of HTTP port.  A second server with another in-memory terminal
+  registry can kill the primary owner's ttyd adapters during its periodic
+  orphan sweep.  Isolated development servers must use a different
+  `STRAY_CACHE_DIR`; production startup must fail fast on the cache owner lock.
 - Workbench tab order is durable user layout, not most-recently-used order.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move

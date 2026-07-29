@@ -109,6 +109,7 @@ except Exception as _runtime_identity_error:
     }
 
 import _terminal_supervisor
+import _serve_owner
 import _session_recovery
 
 
@@ -7096,6 +7097,7 @@ def _check_updates_interactive() -> None:
 
 
 _BOUND_PORT = None  # set once serve binds — the auto-land watcher POSTs to self here
+_SERVE_OWNER_LEASE = None
 
 
 def _reap_orphan_ttyds() -> int:
@@ -7317,7 +7319,18 @@ def _update_recheck_loop(stop_event) -> None:
 
 
 def serve(open_browser: bool = True, lan: bool = False):
-    global BIND
+    global BIND, _SERVE_OWNER_LEASE
+    # One cache directory is one runtime/control-plane authority, regardless of
+    # HTTP port. A second serve process otherwise owns a stale in-memory
+    # terminal registry and its 90-second reaper can kill the primary server's
+    # newly-created ttyd adapters.
+    if _SERVE_OWNER_LEASE is None:
+        try:
+            _SERVE_OWNER_LEASE = _serve_owner.acquire(Path(CACHE_DIR))
+        except _serve_owner.ServeOwnerBusy as error:
+            print(f"[serve] refused duplicate cache owner: {error}",
+                  file=sys.stderr)
+            return 2
     if _runtime_identity is not None:
         try:
             _runtime_identity.persist(
