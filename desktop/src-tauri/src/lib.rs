@@ -81,13 +81,13 @@ impl WorkSurfaceLifecycle {
         self.generation
     }
 
-    fn begin_hide(&mut self) -> Option<(u64, Option<i32>)> {
+    fn begin_hide(&mut self, restore_pid: Option<i32>) -> Option<(u64, Option<i32>)> {
         if matches!(self.phase, WorkSurfacePhase::Hidden | WorkSurfacePhase::Hiding) {
             return None;
         }
         self.generation = self.generation.wrapping_add(1).max(1);
         self.phase = WorkSurfacePhase::Hiding;
-        Some((self.generation, self.origin_pid))
+        Some((self.generation, restore_pid))
     }
 
     fn finish_show(&mut self, generation: u64) -> bool {
@@ -134,8 +134,13 @@ struct WorkSurfaceFocusDiagnostics {
     app_active: bool,
     can_become_key: bool,
     key_window: bool,
+    main_window: bool,
+    on_active_space: bool,
+    window_number: i64,
+    frontmost_pid: i32,
     first_responder: String,
     has_input_context: bool,
+    input_context_client: String,
 }
 /// 托管 serve 的 loopback 基址,给 get_base_url / 工作面用。
 struct BaseUrl(String);
@@ -570,6 +575,22 @@ fn work_surface_origin_pid(
         .then_some(frontmost_pid)
 }
 
+/// Return to the app displaced by an activating Opt-1 presentation only while
+/// Stray still owns the foreground at the moment the user hides it. If the user
+/// has moved to another app since opening Opt-1, that newer foreground choice
+/// is authoritative and must never be overwritten by the stale origin.
+fn work_surface_restore_pid(
+    origin_pid: Option<i32>,
+    presentation: WorkSurfacePresentation,
+    frontmost_pid: i32,
+    own_pid: i32,
+) -> Option<i32> {
+    (presentation.requires_active_app() && frontmost_pid == own_pid)
+        .then_some(origin_pid)
+        .flatten()
+        .filter(|pid| *pid > 0 && *pid != own_pid)
+}
+
 fn begin_work_surface_show(
     app: &tauri::AppHandle,
     presentation: WorkSurfacePresentation,
@@ -592,10 +613,15 @@ fn begin_work_surface_show(
 fn begin_work_surface_hide(app: &tauri::AppHandle) -> Option<(u64, Option<i32>)> {
     let controller = app.try_state::<WorkSurfaceController>()?;
     let mut state = controller.0.lock().ok()?;
-    let transition = state.begin_hide()?;
+    let frontmost_pid = platform::frontmost_application_pid().unwrap_or(0);
+    let own_pid = std::process::id() as i32;
+    let restore_pid =
+        work_surface_restore_pid(state.origin_pid, state.presentation, frontmost_pid, own_pid);
+    let transition = state.begin_hide(restore_pid)?;
     eprintln!(
-        "[shell] work surface generation={} visible->hiding origin_pid={:?}",
-        state.generation, state.origin_pid
+        "[shell] work surface generation={} visible->hiding origin_pid={:?} \
+         frontmost_pid={} restore_pid={:?}",
+        state.generation, state.origin_pid, frontmost_pid, restore_pid
     );
     Some(transition)
 }
@@ -1131,8 +1157,13 @@ fn work_surface_focus_diagnostics(app: tauri::AppHandle) -> WorkSurfaceFocusDiag
             app_active: false,
             can_become_key: false,
             key_window: false,
+            main_window: false,
+            on_active_space: false,
+            window_number: 0,
+            frontmost_pid: 0,
             first_responder: "missing-window".into(),
             has_input_context: false,
+            input_context_client: "missing-window".into(),
         });
     WorkSurfaceFocusDiagnostics {
         generation: state.generation,
@@ -1143,8 +1174,13 @@ fn work_surface_focus_diagnostics(app: tauri::AppHandle) -> WorkSurfaceFocusDiag
         app_active: native.app_active,
         can_become_key: native.can_become_key,
         key_window: native.key_window,
+        main_window: native.main_window,
+        on_active_space: native.on_active_space,
+        window_number: native.window_number,
+        frontmost_pid: native.frontmost_pid,
         first_responder: native.first_responder,
         has_input_context: native.has_input_context,
+        input_context_client: native.input_context_client,
     }
 }
 
@@ -1518,8 +1554,8 @@ fn open_dashboard(app: tauri::AppHandle, sid: Option<String>) {
 mod policy_tests {
     use super::{
         dashboard_work_surface_presentation, work_surface_needs_input_retry,
-        work_surface_origin_pid, WorkSurfaceInputMode, WorkSurfaceLifecycle,
-        WorkSurfacePhase, WorkSurfacePresentation,
+        work_surface_origin_pid, work_surface_restore_pid, WorkSurfaceInputMode,
+        WorkSurfaceLifecycle, WorkSurfacePhase, WorkSurfacePresentation,
     };
 
     fn activating_presentation(regular: bool) -> WorkSurfacePresentation {
@@ -1564,8 +1600,13 @@ mod policy_tests {
             app_active: true,
             can_become_key: true,
             key_window: true,
+            main_window: true,
+            on_active_space: true,
+            window_number: 41,
+            frontmost_pid: std::process::id() as i32,
             first_responder: "webview".into(),
             has_input_context: true,
+            input_context_client: "webview".into(),
         };
         let activating = activating_presentation(true);
         let nonactivating = WorkSurfacePresentation {
@@ -1618,7 +1659,9 @@ mod policy_tests {
         let mut state = hidden_lifecycle();
         let first_show = state.begin_show(Some(4242), activating_presentation(false));
         assert!(state.finish_show(first_show));
-        let (old_hide, _) = state.begin_hide().expect("visible surface hides");
+        let (old_hide, _) = state
+            .begin_hide(Some(4242))
+            .expect("visible surface hides");
         let new_show = state.begin_show(None, activating_presentation(false));
 
         assert!(new_show > old_hide);
@@ -1639,11 +1682,40 @@ mod policy_tests {
         assert!(state.finish_show(show));
         assert_eq!(state.begin_show(Some(99), presentation), show);
 
-        let hide = state.begin_hide().expect("first hide");
-        assert!(state.begin_hide().is_none());
+        let hide = state.begin_hide(Some(77)).expect("first hide");
+        assert!(state.begin_hide(Some(77)).is_none());
         assert!(state.finish_hide(hide.0));
         assert_eq!(state.phase, WorkSurfacePhase::Hidden);
         assert_eq!(state.origin_pid, None);
+    }
+
+    #[test]
+    fn hide_restores_only_the_origin_displaced_by_this_surface() {
+        let own_pid = 9000;
+        let activating = activating_presentation(true);
+        let nonactivating = WorkSurfacePresentation {
+            regular: true,
+            input_mode: WorkSurfaceInputMode::NonActivating,
+        };
+
+        assert_eq!(
+            work_surface_restore_pid(Some(4242), activating, own_pid, own_pid),
+            Some(4242)
+        );
+        assert_eq!(
+            work_surface_restore_pid(Some(4242), activating, 5151, own_pid),
+            None,
+            "a newer external foreground app wins over the stale origin"
+        );
+        assert_eq!(
+            work_surface_restore_pid(Some(4242), nonactivating, 4242, own_pid),
+            None,
+            "a non-activating panel never displaced the origin"
+        );
+        assert_eq!(
+            work_surface_restore_pid(None, activating, own_pid, own_pid),
+            None
+        );
     }
 
     #[cfg(target_os = "macos")]

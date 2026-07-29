@@ -144,8 +144,13 @@ pub struct WorkSurfaceNativeFocus {
     pub app_active: bool,
     pub can_become_key: bool,
     pub key_window: bool,
+    pub main_window: bool,
+    pub on_active_space: bool,
+    pub window_number: i64,
+    pub frontmost_pid: i32,
     pub first_responder: String,
     pub has_input_context: bool,
+    pub input_context_client: String,
 }
 
 #[cfg(target_os = "macos")]
@@ -205,8 +210,13 @@ pub fn claim_work_surface_input(
         app_active: false,
         can_become_key: false,
         key_window: false,
+        main_window: false,
+        on_active_space: false,
+        window_number: 0,
+        frontmost_pid: 0,
         first_responder: "unavailable".into(),
         has_input_context: false,
+        input_context_client: "unavailable".into(),
     };
     let Ok(ptr) = win.ns_window() else {
         return empty();
@@ -248,17 +258,30 @@ pub fn claim_work_surface_input(
         let _: () = msg_send![ns, makeKeyAndOrderFront: std::ptr::null::<Object>()];
         let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
         let is_key: BOOL = msg_send![ns, isKeyWindow];
+        let is_main: BOOL = msg_send![ns, isMainWindow];
+        let on_active_space: BOOL = msg_send![ns, isOnActiveSpace];
+        let window_number: i64 = msg_send![ns, windowNumber];
         let app_active: BOOL = msg_send![nsapp, isActive];
         let activation_policy: i64 = msg_send![nsapp, activationPolicy];
         let responder: *mut Object = msg_send![ns, firstResponder];
         let context: *mut Object = msg_send![class!(NSTextInputContext), currentInputContext];
+        let context_client: *mut Object = if context.is_null() {
+            std::ptr::null_mut()
+        } else {
+            msg_send![context, client]
+        };
         let snapshot = WorkSurfaceNativeFocus {
             activation_policy,
             app_active: app_active != NO,
             can_become_key: can_key != NO,
             key_window: is_key != NO,
+            main_window: is_main != NO,
+            on_active_space: on_active_space != NO,
+            window_number,
+            frontmost_pid: frontmost_application_pid().unwrap_or(0),
             first_responder: object_class_name(responder),
             has_input_context: !context.is_null(),
+            input_context_client: object_class_name(context_client),
         };
         if can_key == NO || is_key == NO {
             eprintln!("[shell] work surface input claim failed: {:?}", snapshot);
@@ -277,8 +300,13 @@ pub fn claim_work_surface_input(
         app_active: true,
         can_become_key: true,
         key_window: true,
+        main_window: true,
+        on_active_space: true,
+        window_number: 0,
+        frontmost_pid: std::process::id() as i32,
         first_responder: "webview".into(),
         has_input_context: true,
+        input_context_client: "webview".into(),
     }
 }
 
@@ -292,8 +320,13 @@ pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNat
             app_active: false,
             can_become_key: false,
             key_window: false,
+            main_window: false,
+            on_active_space: false,
+            window_number: 0,
+            frontmost_pid: 0,
             first_responder: "unavailable".into(),
             has_input_context: false,
+            input_context_client: "unavailable".into(),
         };
     };
     if ptr.is_null() {
@@ -302,8 +335,13 @@ pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNat
             app_active: false,
             can_become_key: false,
             key_window: false,
+            main_window: false,
+            on_active_space: false,
+            window_number: 0,
+            frontmost_pid: 0,
             first_responder: "unavailable".into(),
             has_input_context: false,
+            input_context_client: "unavailable".into(),
         };
     }
     unsafe {
@@ -311,17 +349,30 @@ pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNat
         let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
         let is_key: BOOL = msg_send![ns, isKeyWindow];
+        let is_main: BOOL = msg_send![ns, isMainWindow];
+        let on_active_space: BOOL = msg_send![ns, isOnActiveSpace];
+        let window_number: i64 = msg_send![ns, windowNumber];
         let app_active: BOOL = msg_send![nsapp, isActive];
         let activation_policy: i64 = msg_send![nsapp, activationPolicy];
         let responder: *mut Object = msg_send![ns, firstResponder];
         let context: *mut Object = msg_send![class!(NSTextInputContext), currentInputContext];
+        let context_client: *mut Object = if context.is_null() {
+            std::ptr::null_mut()
+        } else {
+            msg_send![context, client]
+        };
         WorkSurfaceNativeFocus {
             activation_policy,
             app_active: app_active != NO,
             can_become_key: can_key != NO,
             key_window: is_key != NO,
+            main_window: is_main != NO,
+            on_active_space: on_active_space != NO,
+            window_number,
+            frontmost_pid: frontmost_application_pid().unwrap_or(0),
             first_responder: object_class_name(responder),
             has_input_context: !context.is_null(),
+            input_context_client: object_class_name(context_client),
         }
     }
 }
@@ -334,8 +385,13 @@ pub fn work_surface_input_snapshot(win: &tauri::WebviewWindow) -> WorkSurfaceNat
         app_active: true,
         can_become_key: true,
         key_window: true,
+        main_window: true,
+        on_active_space: true,
+        window_number: 0,
+        frontmost_pid: std::process::id() as i32,
         first_responder: "webview".into(),
         has_input_context: true,
+        input_context_client: "webview".into(),
     }
 }
 

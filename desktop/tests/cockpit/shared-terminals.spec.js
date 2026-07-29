@@ -676,6 +676,26 @@ test('native input generations reject stale focus and defer during IME compositi
   })).toContain('xterm-helper-textarea');
 });
 
+test('surface parent never consumes terminal-shaped dashboard shortcuts', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  const result=await page.evaluate(() => {
+    const events=['1','2','3','n','r','c','t','?'].map(key=>{
+      const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});
+      document.body.dispatchEvent(event);
+      return {key,prevented:event.defaultPrevented};
+    });
+    return {events,newSessionDialog:!!document.getElementById('nsDlg')};
+  });
+  expect(result.newSessionDialog).toBe(false);
+  expect(result.events.every(event => event.prevented === false)).toBe(true);
+});
+
 test('a new Opt 1 generation clears composition state stranded by panel hide', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],

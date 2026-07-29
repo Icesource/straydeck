@@ -3941,6 +3941,13 @@
     document.body.appendChild(m);
   }
   document.addEventListener('keydown',e=>{
+    // The floating work surface is an input appliance, not a dashboard
+    // navigation surface. If AppKit/WebKit ever leaves focus on the parent
+    // document between xterm events, dashboard single-key accelerators must
+    // not consume terminal input (especially 1/2/3). Native input ownership is
+    // repaired separately; this boundary prevents a focus leak becoming data
+    // loss.
+    if(document.body.classList.contains('surface-mode')) return;
     if(e.metaKey||e.ctrlKey||e.altKey) return;          // 留给浏览器 / 系统快捷键
     if(e.key==='Escape'){ const c=topOverlay(); if(c){ e.preventDefault(); c(); } return; }
     if(typingInField()) return;                          // 输入框里只走 Esc
