@@ -1,0 +1,171 @@
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import _runtime_doctor as doctor
+
+
+def _ping(pid: int, digest: str = "same"):
+    return {
+        "runtime": {"pid": pid, "source_digest": digest},
+        "control_plane": {"audit_ok": True},
+    }
+
+
+class RuntimeDoctorTests(unittest.TestCase):
+    def _collect(self, *, processes, envs, pings, registry=None):
+        patches = [
+            mock.patch.object(doctor, "_processes", return_value=processes),
+            mock.patch.object(
+                doctor, "_process_env", side_effect=lambda pid: envs.get(pid, {}),
+            ),
+            mock.patch.object(
+                doctor, "_listen_ports",
+                side_effect=lambda pid, _env: [9876 if pid == 11 else 9877],
+            ),
+            mock.patch.object(
+                doctor, "_ping", side_effect=lambda port: pings.get(port),
+            ),
+            mock.patch.object(
+                doctor, "source_identity",
+                return_value={"source_digest": "same", "repo_head": "head"},
+            ),
+            mock.patch.object(
+                doctor, "_registry", side_effect=lambda _cache: list(registry or []),
+            ),
+            mock.patch.object(doctor, "_recent_events", return_value=[]),
+        ]
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            return doctor.collect()
+
+    def test_relative_serve_command_is_part_of_runtime_topology(self):
+        self.assertEqual(
+            doctor._component("/usr/bin/python3 bin/serve.py --no-open"),
+            "serve",
+        )
+
+    def test_process_inventory_uses_one_consistent_ps_snapshot(self):
+        output = (
+            "  11  1 Wed Jul 29 17:00:00 2026 /usr/bin/python3 bin/serve.py --no-open\n"
+            "  21 11 Wed Jul 29 17:00:01 2026 /opt/bin/ttyd -p 60001 -b /term/a\n"
+            "  30  1 Wed Jul 29 17:00:02 2026 /bin/sleep 30\n"
+        )
+        with mock.patch.object(
+            doctor, "_run",
+            return_value=subprocess.CompletedProcess([], 0, output, ""),
+        ) as run:
+            processes = doctor._processes()
+
+        self.assertEqual([item.pid for item in processes], [11, 21])
+        self.assertEqual(processes[0].started_at, "Wed Jul 29 17:00:00 2026")
+        run.assert_called_once()
+
+    def test_duplicate_cache_owners_are_reported_even_on_different_ports(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            cache = repo / "cache"
+            (repo / "bin").mkdir(parents=True)
+            cache.mkdir()
+            processes = [
+                doctor.Process(11, 1, "start-a", f"/usr/bin/python3 {repo}/bin/serve.py"),
+                doctor.Process(12, 1, "start-b", f"/usr/bin/python3 {repo}/bin/serve.py"),
+            ]
+            envs = {
+                11: {"STRAY_CACHE_DIR": str(cache), "STRAY_REPO_ROOT": str(repo)},
+                12: {"STRAY_CACHE_DIR": str(cache), "STRAY_REPO_ROOT": str(repo)},
+            }
+            with mock.patch.object(
+                doctor, "_lock",
+                return_value={"held": True, "owner": {"pid": 11}, "exists": True},
+            ):
+                report = self._collect(
+                    processes=processes, envs=envs,
+                    pings={9876: _ping(11), 9877: _ping(12)},
+                )
+
+        duplicate = [
+            item for item in report["findings"]
+            if item["code"] == "duplicate_cache_owners"
+        ]
+        self.assertTrue(duplicate)
+        self.assertEqual(duplicate[0]["pids"], [11, 12])
+        self.assertGreaterEqual(report["summary"]["errors"], 1)
+
+    def test_unregistered_ttyd_is_visible_but_registered_adapter_is_not_warned(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            cache = repo / "cache"
+            (repo / "bin").mkdir(parents=True)
+            cache.mkdir()
+            processes = [
+                doctor.Process(11, 1, "serve-start", f"/usr/bin/python3 {repo}/bin/serve.py"),
+                doctor.Process(
+                    21, 11, "ttyd-start", "/opt/bin/ttyd -p 61001 -b /term/card-a",
+                ),
+                doctor.Process(
+                    22, 1, "orphan-start",
+                    f"/opt/bin/ttyd -p 61002 -b /term/card-b -I {cache}/ttyd-index.html",
+                ),
+            ]
+            registry = [{
+                "route": "card-a", "pid": 21, "port": 61001, "card_id": "card::a",
+                "holder": "tmux", "cache_dir": str(cache.resolve()),
+            }]
+            with mock.patch.object(
+                doctor, "_listen_ports",
+                side_effect=lambda pid, _env: [9876] if pid == 11 else [],
+            ), mock.patch.object(
+                doctor, "_lock",
+                return_value={"held": True, "owner": {"pid": 11}, "exists": True},
+            ):
+                report = self._collect(
+                    processes=processes,
+                    envs={
+                        11: {
+                            "STRAY_CACHE_DIR": str(cache),
+                            "STRAY_REPO_ROOT": str(repo),
+                        },
+                    },
+                    pings={9876: _ping(11)}, registry=registry,
+                )
+
+        warnings = {
+            item["pid"] for item in report["findings"]
+            if item["code"] == "unregistered_ttyd"
+        }
+        self.assertIn(22, warnings)
+        self.assertNotIn(21, warnings)
+        self.assertEqual(report["summary"]["registered_ttyds"], 1)
+
+    def test_render_names_loaded_disk_lock_and_audit_boundaries(self):
+        report = {
+            "summary": {
+                "serves": 1, "desktops": 0, "ttyds": 0,
+                "registered_ttyds": 0, "errors": 0, "warnings": 0,
+            },
+            "serves": [{
+                "pid": 11, "ppid": 1, "ports": [9876], "cache_dir": "/cache",
+                "started_at": "now",
+                "runtime": {"source_digest": "loaded-digest"},
+                "disk": {"source_digest": "disk-digest"},
+                "owner_lock": {"held": True, "owner": {"pid": 11}},
+                "ping": [{"payload": {"control_plane": {"audit_ok": True}}}],
+            }],
+            "desktops": [], "ttyds": [], "recent_events": {}, "findings": [],
+        }
+
+        rendered = doctor.render(report)
+
+        self.assertIn("loaded loaded-diges", rendered)
+        self.assertIn("disk disk-digest", rendered)
+        self.assertIn("lock held/11", rendered)
+        self.assertIn("audit ok", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

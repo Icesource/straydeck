@@ -137,6 +137,7 @@ claude-stray/
 │   ├── cockpit.html              # Primary attention cockpit UI (served at /)
 │   │
 │   ├── serve.py                  # Local HTTP service (127.0.0.1:9876)
+│   ├── _runtime_doctor.py        # read-only process/cache/release topology audit
 │   └── diagnose.py               # `stray --diagnose`
 │
 ├── SKILL.md                      # Claude Code skill descriptor (P11.2)
@@ -723,10 +724,13 @@ Hardcoded rule: if any of signals 1–3 indicate something is done, never emit
 
 You've now seen the whole system. Suggested next steps:
 
-1. **See your state**: `stray --diagnose` walks every stage and shows kill-switch / cost / hook status
-2. **Trace a real session**: `stray --diagnose <sid>` to see exactly where a session is in the pipeline
-3. **Read the prompt**: `cat prompts/summarize-session.md` (Layer 1 — the only AI in the pipeline; Layer 2 is mechanical, read `bin/_assemble.py`)
-4. **Read a DD**:
+1. **Inspect the live topology**: `stray doctor` shows every serve/desktop/ttyd
+   process, cache owner lease, loaded-vs-disk release and recent destructive
+   lifecycle event. `stray doctor --json` exposes the same evidence to scripts.
+2. **See your content pipeline**: `stray --diagnose` walks every stage and shows kill-switch / cost / hook status
+3. **Trace a real session**: `stray --diagnose <sid>` to see exactly where a session is in the pipeline
+4. **Read the prompt**: `cat prompts/summarize-session.md` (Layer 1 — the only AI in the pipeline; Layer 2 is mechanical, read `bin/_assemble.py`)
+5. **Read a DD**:
    - [DD-002](design/DD-002-ai-pipeline-redesign.md) — why 3 layers
    - [DD-003](design/DD-003-card-detail-and-artifacts.md) — card surface + artifact extraction
    - [DD-004](design/DD-004-circuit-breaker-and-alarm.md) — proposed runaway protection

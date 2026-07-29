@@ -75,6 +75,32 @@ Passing a lower layer must never be described as proof of a higher layer.  In
 particular, Playwright can verify that a native command is issued with the right
 bounds; it cannot prove that Cocoa ordered the correct panel or preserved IME.
 
+## Runtime topology acceptance
+
+Process-boundary fixes need both an isolated contract and a production
+observation. The read-only production observation is:
+
+```bash
+stray doctor
+stray doctor --json > /tmp/stray-runtime.json
+```
+
+It inventories all live serve, desktop and ttyd processes; compares parent,
+port, cache, owner lock and loaded/disk identity; audits the control plane; and
+shows recent destructive lifecycle events. Exit code `2` means a broken owner
+invariant, `1` means warnings such as unregistered ttyd adapters, and `0` means
+no detected topology violation. The focused model test is:
+
+```bash
+python3 tests/test_runtime_doctor.py
+```
+
+This observation does not clean processes or replace the isolated testbox. A
+real-process acceptance still starts two throwaway serves against one temporary
+cache and proves that the second owner is refused before it can run a reaper.
+Never point destructive cleanup at the PIDs reported by the doctor
+automatically; diagnosis and repair are separate commands.
+
 ## Quality rules
 
 - Start each test with the invariant in its name or comment.

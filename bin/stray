@@ -105,13 +105,15 @@ fi
 #   stray restart --install  install the launchd KeepAlive agent (one-time)
 #   stray restart --status   show supervisor + /ping health
 #   stray restart --uninstall
-# `stray doctor` is an alias for `stray restart --status`.
+# `stray doctor` is a read-only inventory of every serve/desktop/ttyd owner,
+# cache lease, loaded release and recent destructive lifecycle event.
 if [ "${1:-}" = "restart" ]; then
   shift || true
   exec python3 "$REPO_ROOT/bin/_deploy.py" "$@"
 fi
 if [ "${1:-}" = "doctor" ]; then
-  exec python3 "$REPO_ROOT/bin/_deploy.py" status
+  shift || true
+  exec python3 "$REPO_ROOT/bin/_runtime_doctor.py" "$@"
 fi
 
 # --- Subcommand: milestone (DD-037) -----------------------------------------

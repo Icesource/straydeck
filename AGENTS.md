@@ -177,7 +177,9 @@ full-repository gate, not a default pre-commit hook.
 - Before changing lifecycle, terminal, hook or native-window behavior, inventory
   every long-lived owner: PID, parent/session, port, cache directory, loaded
   source digest, owner lock and start time.  Checking only the expected port or
-  `GET /ping` can miss a stale process that still mutates shared state.
+  `GET /ping` can miss a stale process that still mutates shared state. Run
+  `stray doctor` (`--json` when evidence must be archived) before inventing
+  one-off process probes.
 - Isolated E2E proves the code contract in that topology; it does not prove that
   production has the same topology.  After deployment, compare identities,
   reject duplicate owners, inspect authoritative events, and observe for at

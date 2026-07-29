@@ -77,6 +77,7 @@ The rest are occasional extras:
 stray --serve --lan        # also reach the board from other devices on your wifi
 stray --cost [month]       # cost breakdown
 stray --diagnose [SID]     # why a session isn't showing up
+stray doctor               # inspect live serve/desktop/ttyd ownership
 stray --pause "reason"     # pause / resume the background AI
 stray --weekly-report      # last week's recap
 stray --help               # all flags
@@ -127,6 +128,10 @@ bash bin/install-skill.sh    # optional: lets Claude Code answer "what am I work
 - *Board is empty or sync failed* — usually `claude` isn't logged in (try `claude -p hi`), then run `stray --refresh`.
 - *A card didn't update* — run `bash bin/install.sh` to reinstall the hooks.
 - *A session is missing* — `stray --diagnose <sid>` walks the pipeline and tells you which step dropped it.
+- *Terminals reconnect periodically or behavior differs after a restart* —
+  `stray doctor` lists every serve/desktop/ttyd owner, cache lease, loaded
+  release and recent destructive lifecycle event. Use `--json` for the full
+  machine-readable report.
 - *In-card terminal goes black after a refresh* — install `tmux`.
 
 More in [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

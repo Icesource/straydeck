@@ -119,11 +119,21 @@ HTTP 环境测试。
 ### P3：可观测、性能与原生验收
 
 - 所有长加载展示阶段、耗时、owner、card id、generation 与最后错误；
+- `stray doctor` 以只读方式枚举每个 live serve/desktop/ttyd 的 PID、父进程、
+  端口、缓存目录、owner lock、启动时间和运行版本，并对比磁盘 release、SQLite
+  audit、terminal registry 与近期破坏性事件；不同端口不再被误认为天然隔离；
 - Agent hook 热路径以一次 stdin/一次解释器为硬约束；慢于 500ms 留证，
   SessionStart/Stop 后台流水线单实例合并，避免并发 extract 反向拖慢前台；
 - 对 create/open/reopen/restart/resource race 建立真实隔离验收矩阵；
 - 固化 macOS Opt-1/full-screen/外部点击/中文 IME 验收，记录实际二进制版本；
 - 只在有测量证据时优化轮询、扫描和缓存。
+
+**2026-07-29 进度**：在第二个旧 serve 共享生产 cache、用陈旧 registry 周期性
+杀死主实例 ttyd 的事故后，serve 增加每 cache 唯一的进程级 owner lease；
+`stray doctor` 将此前散落在 `ps`、`lsof`、`/ping`、lock 文件、terminal registry
+和 SQLite events 中的证据合并为一个只读拓扑报告，并能明确标出重复 cache owner、
+错误锁持有者、运行版本漂移、桌面 role 重复和未登记 ttyd。隔离 E2E 仍证明代码契约，
+该报告负责核对生产是否实际运行在同一拓扑。
 
 ### P4：文档校准与解除冻结
 
