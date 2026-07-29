@@ -289,7 +289,6 @@ class TestTerminalVisible(unittest.TestCase):
     def visible(self, ent, now=100):
         return serve._terminal_visible(
             ent, holder="tmux", pid_alive=lambda pid: pid == 7,
-            port_listening=lambda port: port == 9876,
             holder_alive=lambda item: bool(item.get("holder_ok")),
             now=now, fresh_sec=15)
 
@@ -298,12 +297,12 @@ class TestTerminalVisible(unittest.TestCase):
                "spawned_at": 99, "holder_ok": False}
         self.assertTrue(self.visible(ent))
 
-    def test_established_terminal_requires_full_live_chain(self):
+    def test_established_terminal_requires_process_and_holder_not_tcp_sample(self):
         base = {"pid": 7, "port": 9876, "holder": "tmux", "based": True,
                 "spawned_at": 1, "holder_ok": True}
         self.assertTrue(self.visible(base))
         self.assertFalse(self.visible({**base, "holder_ok": False}))
-        self.assertFalse(self.visible({**base, "port": 0}))
+        self.assertTrue(self.visible({**base, "port": 0}))
 
     def test_wrong_holder_or_old_unbased_terminal_is_hidden(self):
         fresh = {"pid": 7, "port": 0, "holder": "screen", "based": True,
@@ -313,6 +312,70 @@ class TestTerminalVisible(unittest.TestCase):
 
 
 class TestTerminalRecovery(unittest.TestCase):
+    def test_periodic_reaper_never_demotes_live_adapter_on_tcp_probe_jitter(self):
+        old = serve._TERMINALS
+        entry = {
+            "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+            "holder_observed_alive": True, "adapter_status": "interactive",
+        }
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.object(serve, "_pid_alive", return_value=True), \
+                 mock.patch.object(serve, "_port_listening",
+                                   return_value=False) as port_probe, \
+                 mock.patch.object(serve, "_holder_session_alive",
+                                   return_value=True), \
+                 mock.patch.object(serve, "_terminal_holder",
+                                   return_value="tmux"), \
+                 mock.patch.object(serve, "_save_terminals") as save, \
+                 mock.patch.object(serve, "_control_terminal_observed") as observed:
+                self.assertEqual(serve._reap_dead_terminals(), 0)
+                retained = serve._TERMINALS["sid"]
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(retained["pid"], 7)
+        self.assertEqual(retained["port"], 456)
+        port_probe.assert_not_called()
+        save.assert_not_called()
+        observed.assert_not_called()
+
+    def test_explicit_open_retries_port_and_reattaches_unreachable_adapter(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        entry = {
+            "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+            "holder_observed_alive": True,
+        }
+        recovered = {**entry, "pid": 99, "port": 789, "reattached": True}
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.object(serve, "_pid_alive", return_value=True), \
+                 mock.patch.object(serve, "_port_listening",
+                                   return_value=False) as port_probe, \
+                 mock.patch.object(serve, "_holder_session_alive",
+                                   return_value=True), \
+                 mock.patch.object(serve, "_terminal_holder",
+                                   return_value="tmux"), \
+                 mock.patch.object(serve, "_kill_pid_verified",
+                                   return_value=True) as killed, \
+                 mock.patch.object(serve, "_spawn_holder_adapter",
+                                   return_value=recovered) as spawn, \
+                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_control_terminal_observed"):
+                status, payload = handler._open_terminal(
+                    "sid", {"sid": "sid"}, "/opt/ttyd",
+                )
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["reattached"])
+        port_probe.assert_called_once_with(456)
+        killed.assert_called_once_with(7)
+        spawn.assert_called_once_with("/opt/ttyd", "sid", entry)
+
     def test_dead_adapter_with_live_holder_is_reattached_without_resume(self):
         handler = object.__new__(serve.Handler)
         handler._reply = lambda status, payload: (status, payload)

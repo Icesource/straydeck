@@ -888,18 +888,22 @@ def _kill_pid_verified(pid, grace: float = 1.0) -> bool:
     return False
 
 
-def _port_listening(port) -> bool:
+def _port_listening(port, *, timeout: float = 0.25, attempts: int = 2) -> bool:
     """Is the ttyd actually accepting connections? `os.kill(pid, 0)` alone lies:
     a ttyd can be a zombie, or its pid recycled, while nothing listens — the proxy
     then serves ttyd's HTML shell (HTTP 200) whose WebSocket can never connect, so
     the terminal sits at 「Reconnecting…」 forever.
     (用户 2026-07-09:子卡卡在 reconnecting、且无法自救。)"""
     import socket
-    try:
-        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.05):
-            return True
-    except Exception:
-        return False
+    for attempt in range(max(1, int(attempts))):
+        try:
+            with socket.create_connection(
+                    ("127.0.0.1", int(port)), timeout=max(0.05, float(timeout))):
+                return True
+        except Exception:
+            if attempt + 1 < attempts:
+                time.sleep(0.025)
+    return False
 
 
 def _save_terminals() -> None:
@@ -1059,17 +1063,27 @@ def _control_fail_unbound_attempt(identity: str, ent: dict, *, reason: str) -> N
 
 
 def _observe_terminal_chain(
-        ent: dict, *, now: float | None = None, force_holder_probe: bool = False):
+        ent: dict, *, now: float | None = None, force_holder_probe: bool = False,
+        force_adapter_probe: bool = False):
     observed_at = time.time() if now is None else now
     process_alive = _pid_alive((ent or {}).get("pid"))
     fresh = process_alive and (
         observed_at - float((ent or {}).get("spawned_at") or 0)
     ) < _TERM_FRESH_SEC
+    # A loopback connect is a useful user-open/startup diagnostic, but it is not
+    # stable liveness evidence for a periodic read-model poll.  The old path ran
+    # a 50ms connect from every /api/terminals request; once the 90s newborn
+    # grace expired, one transient miss demoted a still-live ttyd to
+    # HOLDER_ONLY.  The next orphan sweep then killed it, making every workbench
+    # tab turn grey on a strict ~90s cadence.  Reapers therefore trust the
+    # verified process + holder chain.  Explicit open/startup boundaries may
+    # request the slower, retried port diagnosis and rebuild a bad adapter.
+    adapter_alive = process_alive
+    if force_adapter_probe and process_alive and not fresh:
+        adapter_alive = _port_listening((ent or {}).get("port"))
     return _terminal_supervisor.observe(
         ent,
-        pid_alive=lambda _pid: process_alive and (
-            fresh or _port_listening((ent or {}).get("port"))
-        ),
+        pid_alive=lambda _pid: adapter_alive,
         holder_alive=lambda value: _holder_session_alive(
             value, force=force_holder_probe),
         expected_holder=_terminal_holder(),
@@ -1088,7 +1102,8 @@ def _load_terminals() -> None:
             if not isinstance(raw, dict):
                 continue
             ent = dict(raw)
-            observation = _observe_terminal_chain(ent)
+            observation = _observe_terminal_chain(
+                ent, force_adapter_probe=True)
             if not observation.retains_registry:
                 continue
             if observation.status == _terminal_supervisor.HOLDER_ONLY:
@@ -1442,8 +1457,8 @@ def _classify_terminals(terminals: dict, pid_alive, holder_alive,
     return keep, reap
 
 
-def _terminal_visible(ent: dict, *, holder: str, pid_alive, port_listening,
-                      holder_alive, now=None, fresh_sec: float = None) -> bool:
+def _terminal_visible(ent: dict, *, holder: str, pid_alive, holder_alive,
+                      now=None, fresh_sec: float = None) -> bool:
     """Whether a registry entry belongs in the shared work-surface tab set.
 
     A newborn ttyd is published immediately, before it has accepted the first
@@ -1460,7 +1475,12 @@ def _terminal_visible(ent: dict, *, holder: str, pid_alive, port_listening,
     if ent.get("holder") != holder or not ent.get("based"):
         return False
     fresh = (now - float(ent.get("spawned_at") or 0)) < fresh_sec
-    return fresh or (port_listening(ent.get("port")) and holder_alive(ent))
+    # Visibility is a read model, not a destructive health command.  A live
+    # adapter process with a live holder remains visible even if an instantaneous
+    # TCP probe would have missed under load.  Explicit OpenTerminal performs
+    # the retried adapter probe and reattaches when the transport is genuinely
+    # unavailable.
+    return fresh or holder_alive(ent)
 
 
 def _reap_dead_terminals() -> int:
@@ -5508,7 +5528,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         for sid, ent in list(_TERMINALS.items()):
             if _terminal_visible(
                     ent, holder=holder, pid_alive=_pid_alive,
-                    port_listening=_port_listening,
                     holder_alive=_holder_session_alive):
                 out.append({"sid": sid, "url": self._term_url(sid)})
         return self._reply(200, {"terminals": out})
@@ -5616,7 +5635,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # the short tmux-session cache so a holder killed milliseconds ago is
         # never mistaken for a reusable live Agent.
         observation = _observe_terminal_chain(
-            ex or {}, force_holder_probe=True)
+            ex or {}, force_holder_probe=True, force_adapter_probe=True)
         resumable = not sid.startswith("new-") and _session_jsonl_exists(sid)
         action = _terminal_supervisor.open_action(
             observation, probe=bool(body.get("probe")), resumable=resumable,
@@ -5632,7 +5651,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(404, {"error": "no live terminal", "probe": "miss"})
 
         if action == _terminal_supervisor.REATTACH:
-            if observation.needs_adapter_stop:
+            # REATTACH means the holder is authoritative and alive, while the
+            # existing adapter is unusable or incompatible.  The explicit
+            # transport probe may have classified that adapter as unavailable
+            # even though its process still exists, so stop any recorded pid
+            # before publishing its replacement.  `_kill_pid_verified` is
+            # identity-safe and is a no-op when the old process already died.
+            if ex.get("pid"):
                 try:
                     _kill_pid_verified(ex.get("pid"))
                 except Exception:

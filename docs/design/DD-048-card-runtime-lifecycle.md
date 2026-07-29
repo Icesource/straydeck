@@ -162,6 +162,13 @@ Terminal 不等于 Session。它由两层组成：
 pid 存活只证明进程存在，不能证明浏览器可输入。`interactive` 必须由真实 WebSocket + ttyd
 握手/首帧确认，而不是由“spawn 没报错”推断。
 
+反过来也同样成立：一次瞬时 TCP connect 失败不能证明仍存活的 ttyd 已死亡。后台 reaper、
+`/api/terminals` 等 read model 轮询只允许基于可重复观察的进程/holder 事实更新展示，不能
+在普通读路径里把一次短超时升级成清注册表、杀进程或让 tab 变灰的生命周期命令。只有服务
+启动 reconcile 或用户显式 `OpenTerminal` 这样的正确性边界，才允许用有界重试诊断 adapter；
+确认 transport 不可用后只替换 ttyd adapter，holder、Agent、Session、Card 和 tab 均保持
+不变。
+
 ---
 
 ## 3. 五条正交状态轴
@@ -392,6 +399,8 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 4. 自动恢复失败后保留 `立即重连 / 重启会话 / 复制诊断`，terminal 区域仍可操作。
 
 不能用灰色 iframe 作为状态；也不能只凭 pid alive 永久等待。
+周期巡检不得主动探测并摘除仍存活的 adapter；显式恢复中的 transport 探测必须有界重试，
+且一个失败样本只能触发 adapter 级重挂，不能向上污染 holder/Session/Card 状态。
 
 ### 6.5 刷新卡片
 
@@ -672,6 +681,7 @@ shadow 模式，环境变量仍可为 Docker/CI 显式覆盖。真实 Claude E2E
 | 创建后立刻关 tab，sid 尚未到 | 看板重开同一卡并继续显示/连接同 attempt |
 | 启动中重启服务 | 原卡恢复或明确失败，不消失、不重复 |
 | kill ttyd，保留 holder | 自动重建 adapter，Session/Agent 不受影响 |
+| 工作面持续打开超过两个巡检周期 | tab、adapter 和输入连续可用；瞬时端口探测抖动不会让 tab 变灰 |
 | kill holder，保留 sid | 原卡原地 resume；历史不断链 |
 | 屏蔽 SessionStart Hook | fallback 找到唯一 Session 或明确要求人工关联，绝不永久 pending |
 | Retry A 后立即 Retry B | A 的迟到事件不能抢 B 的 current |
