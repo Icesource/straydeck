@@ -2593,7 +2593,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "9-number-row-input"
+    PATCH_REV = "10-number-row-insert-text"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV

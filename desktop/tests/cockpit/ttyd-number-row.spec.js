@@ -42,6 +42,24 @@ async function pressSynthetic(page, init) {
   }, init);
 }
 
+async function insertSynthetic(page, init) {
+  return page.evaluate(options => {
+    const textarea = document.querySelector('textarea');
+    textarea.focus();
+    const event = new InputEvent('input', {
+      bubbles: true,
+      cancelable: false,
+      inputType: 'insertText',
+      ...options,
+    });
+    textarea.dispatchEvent(event);
+    return {
+      sent: window.__TERM_INPUT.slice(),
+      downstream: window.__DOWNSTREAM.slice(),
+    };
+  }, init);
+}
+
 test('physical number-row digits bypass xterm exactly once', async ({ page }) => {
   await mountGuard(page);
   expect(await pressSynthetic(page, { code: 'Digit5', key: '5' })).toEqual({
@@ -62,6 +80,49 @@ test('Shift+number-row sends the produced symbol exactly once', async ({ page })
     sent: [['%', true]],
     downstream: [],
   });
+});
+
+test('IME-style ASCII insertText fallback sends a number-row symbol once', async ({ page }) => {
+  await mountGuard(page);
+  expect(await insertSynthetic(page, { data: '%' })).toEqual({
+    sent: [['%', true]],
+    downstream: [],
+  });
+});
+
+test('same-turn keydown and insertText are de-duplicated', async ({ page }) => {
+  await mountGuard(page);
+  const result = await page.evaluate(() => {
+    const textarea = document.querySelector('textarea');
+    textarea.focus();
+    textarea.dispatchEvent(new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      code: 'Digit5',
+      key: '%',
+      shiftKey: true,
+    }));
+    textarea.dispatchEvent(new InputEvent('input', {
+      bubbles: true,
+      inputType: 'insertText',
+      data: '%',
+    }));
+    return {
+      sent: window.__TERM_INPUT.slice(),
+      downstream: window.__DOWNSTREAM.slice(),
+    };
+  });
+  expect(result).toEqual({
+    sent: [['%', true]],
+    downstream: [],
+  });
+});
+
+test('ASCII input fallback never takes Space or ordinary letters', async ({ page }) => {
+  await mountGuard(page);
+  await insertSynthetic(page, { data: ' ' });
+  await insertSynthetic(page, { data: 'a' });
+  expect(await page.evaluate(() => window.__TERM_INPUT)).toEqual([]);
 });
 
 test('IME, global shortcuts, control chords and non-number keys keep their owner', async ({ page }) => {

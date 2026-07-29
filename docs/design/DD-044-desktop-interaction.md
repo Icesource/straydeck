@@ -211,9 +211,11 @@
 - xterm 的 `_keyDownSeen` 竞态不只影响中文全角标点。旧补丁为避免空格
   双发而把全部 ASCII 交回 xterm，结果数字和 `Shift+数字` 产生的符号仍可能
   在 WebKit 的 `keydown` / `insertText` 交错中被丢弃。
-- 不得重新接管所有 ASCII `input` 事件。Stray 只在 xterm helper textarea 的
+- 不得重新接管所有 ASCII `input` 事件。Stray 优先在 xterm helper textarea 的
   捕获阶段接管物理 `Digit0–9` keydown，用 `event.key` 向 PTY 发送一次，并阻断
-  xterm 对同一 keydown 的重复处理。
+  xterm 对同一 keydown 的重复处理。macOS 输入法有时不暴露可打印 keydown、只提交
+  ASCII `insertText`；该兜底只允许 `0–9` 与 `!@#$%^&*()`，并与同一事件周期内
+  已发送的 keydown 去重。空格和普通字母不得进入这个兜底。
 - `isComposing` / keyCode 229、Option、Control、Command 必须直接放行；因此中文
   候选数字、全局 `⌥1`/`⌥3` 和终端控制组合键仍归原所有者。
 - 真机验收必须覆盖普通数字与 `!@#$%^&*()`，并在至少五次 Opt-1
