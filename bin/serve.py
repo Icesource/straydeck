@@ -15,9 +15,8 @@ Listens on 127.0.0.1:9876 (falls back to 9877, 9878 if busy):
                              body: {"action": "pause"|"resume", "reason": "..."}
   POST /api/send          -> body {sid, text}      -> inject into the session's live tmux holder
 
-Only loopback (127.0.0.1) is bound. CORS allows any origin so file:// HTML
-still works as a fallback. No authentication beyond loopback binding — fine
-for a local desktop helper, do NOT expose to the network.
+The primary listener remains loopback.  Optional LAN access binds a second
+listener and requires the persisted LAN token.
 """
 
 from __future__ import annotations
@@ -4586,11 +4585,53 @@ def _derived_scheduler_loop(stop_event) -> None:
             _run_derived("weekly_report.py", ["--week", "0"])
 
 
+_QUIET_SUCCESS_ROUTES = frozenset({
+    "/api/data",
+    "/api/live",
+    "/api/reader/resources",
+    "/api/terminal-tabs",
+    "/api/terminals",
+})
+_HTTP_LOG_VERBOSE = os.environ.get("STRAY_HTTP_LOG", "").strip().lower() in {
+    "1", "true", "yes", "all", "verbose",
+}
+_HTTP_LOG_SECRET_RE = re.compile(
+    r"([?&](?:k|token|access_token|api_key)=)[^&#\s\"]*",
+    re.IGNORECASE,
+)
+
+
+def _redact_http_log(message: str) -> str:
+    """Remove query-string credentials before a request reaches stderr."""
+    return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
+
+
 class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     server_version = "ccw-helper/2"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write(f"[serve] {self.address_string()} {fmt % args}\n")
+        status = None
+        try:
+            if len(args) >= 2:
+                status = int(args[1])
+        except (TypeError, ValueError):
+            pass
+        try:
+            path = urlparse(self.path).path
+        except Exception:
+            path = ""
+        # These successful routes are steady-state polling/SSE plumbing. Logging
+        # every call adds continuous disk I/O and previously grew serve.err.log
+        # by tens of MiB. Commands, unusual routes and every error remain visible.
+        if (not _HTTP_LOG_VERBOSE and status is not None and status < 400
+                and path in _QUIET_SUCCESS_ROUTES):
+            return
+        message = _redact_http_log(fmt % args)
+        try:
+            client = str(self.client_address[0])
+        except Exception:
+            client = self.address_string()
+        sys.stderr.write(f"[serve] {client} {message}\n")
 
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
