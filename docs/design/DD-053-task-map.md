@@ -1,0 +1,507 @@
+# DD-053: 任务地图——跨卡片、跨仓库的 AI 派生交付上下文
+
+**Status**: Proposed
+**Date**: 2026-07-30
+**Depends on**: DD-048 Card/Session 树与稳定身份、DD-049 资源事实层、DD-050 模块边界
+**Prototype**: `desktop/design/task-map-workbench.html`
+
+## 1. 问题
+
+DD-049 解决了“文件和远程对象能否被发现、打开、校验、友好命名”，但真实使用证明，
+把这些候选直接铺在卡片右栏并不能形成有用的任务上下文。
+
+### 1.1 提到过不等于属于任务
+
+“读书学习”卡片在研究 Codex 外部贡献者案例时，Agent 在回答中列举了十余个 GitHub PR。
+这些 PR 是论据、正例和反例，不是用户要推进、评审或交付的对象。当前 Collector 将
+“在会话正文中出现 URL”视为卡片资源证据，最终右栏得到十余条无关 PR：
+
+```text
+会话问题：研究邀请制生效后，外部贡献者的成功案例
+会话回答：列举 #17958、#7828、#8395、#12505、#19060……
+当前 UI：把每个示例 PR 都作为卡片外部资源长期展示
+用户事实：这些 PR 只是研究材料，之后几乎不会再打开
+```
+
+机械采集没有错：这些 URL 确实出现过。错误在于 UI 把“候选证据”直接升级成了
+“当前卡片的有效资源”。
+
+### 1.2 一张功能卡通常对应多个仓库和多个子卡
+
+AI Coding 之后，一个功能常被拆成一张主卡和多张子卡。子卡分别在 workspace 的不同
+子仓库中实现、测试、写文档并提交 MR。用户要回答的是：
+
+- 这个功能分成哪些工作流；
+- 每张子卡负责哪个仓库和交付物；
+- 哪些 MR 是实现、验证、文档或发布；
+- 当前整体被什么阻塞；
+- 哪些资料解释了设计，哪些只是研究证据。
+
+按 MR / Issue / Doc 类型平铺无法表达这些关系。按“当前 / 历史”分桶同样不成立：
+一个数周前创建的 MR 仍可能是当前功能的关键依赖。
+
+### 1.3 资源栏没有形成独立价值
+
+临时找资料时，用户直接询问当前 Agent，再在 VSCode 或浏览器中打开，通常比扫描资源栏快。
+Stray 不应与会话竞争检索，也不应与 IDE、代码平台竞争阅读。它不可替代的能力是跨 Agent、
+跨卡片、跨仓库持续维护任务结构和交付关系。
+
+## 2. 决策
+
+废弃“会话候选资源直接进入外部资源栏”的产品模型，引入一份由 AI 总结层生成的
+**任务地图 Task Map**。它属于现有 AI 总结层的一种 root-card assembly 输出：总结 Agent
+一次接收经过机械预筛的候选和 Card 树，输出整张地图，而不是对每个 URL 分别做一次 AI 分类。
+
+```text
+权威事实
+Card 树 / Repo / MR / Issue / CR / 文档 / 状态
+                │
+                ▼
+机械候选集 Candidate Set
+有来源、有 identity，可多收但不直接展示
+                │
+                ▼
+AI Task Map Builder
+选择、分组、赋予角色、建立关系、解释用途、排除噪声
+                │
+                ▼
+结构化 TaskMap Snapshot
+只引用候选 identity，不复制实时状态
+                │
+                ▼
+可视化
+全局交付总览 / 单功能地图 / 子卡局部视角
+```
+
+任务地图是**可删除、可重建的派生理解**，不是事实源。AI 可以解释关系，不能创造 MR、
+文件、负责人、状态或卡片归属。
+
+本 DD 在接受后取代 DD-049 §9 的“外部资源右栏信息架构”。DD-049 的 Collector、
+Provider、路径安全、opaque resource id、实时状态和用户资源覆盖继续保留。
+
+## 3. 目标与非目标
+
+### 3.1 目标
+
+- 以一级主卡及其后代 Card 树为一个默认任务范围；
+- 把多个子卡、仓库、MR、Issue、CR、文档组织成一份功能地图；
+- 区分交付物、需求约束、设计依据、验证证据、研究证据和偶然提及；
+- 默认舍弃无关候选，但能说明为什么保留或排除；
+- MR 状态变化无需重新调用 AI，UI 始终展示 Provider 的实时事实；
+- 从全局任务总览进入功能详情，再进入负责该对象的子卡；
+- 保留用户固定、移动、排除和重命名的最高优先级。
+
+### 3.2 非目标
+
+- 不构建通用书签管理器；
+- 不替代 VSCode、浏览器、Git 平台的阅读和评审界面；
+- 不让 AI 扫描整个 workspace 猜测所有相关文件；
+- 不把底层图数据画成自由布局的“蜘蛛网”；
+- 不在本 DD 中修改生产 `cockpit.html`、SQLite schema 或 9876；
+- DD-050 解除功能冻结或单独接受本 DD 之前，不进入生产实现。
+
+## 4. 核心模型
+
+### 4.1 Task Scope
+
+默认 scope 是一个一级 Card 及其所有后代：
+
+```jsonc
+{
+  "root_card_id": "card::mixed-sar",
+  "root_generation": 7,
+  "descendant_card_ids": [
+    "card::hsf-core",
+    "card::hsfops-mini",
+    "card::mixed-sar-e2e"
+  ]
+}
+```
+
+Card 是稳定任务容器；Session、terminal、tab 变化不能改变地图 scope。子卡落地、关闭或恢复
+通过 Card 事件改变 scope revision，而不是从 DOM 或 transcript 猜测。
+
+### 4.2 Candidate Fact
+
+Candidate 是“值得交给总结 Agent 判断的有证据事实”，不等于默认可见项：
+
+```jsonc
+{
+  "resource_id": "mr::hsfops::193",
+  "identity": "https://code.example/hsfops/merge_requests/193",
+  "kind": "mr",
+  "source": "descendant_card_artifact",
+  "evidence_card_ids": ["card::hsfops-mini"],
+  "evidence_session_ids": ["019f..."],
+  "repo_id": "repo::hsfops-mini",
+  "provider_title": "Mini Mock 支持 Mixed-SAR",
+  "fact_fingerprint": "sha256:...",
+  "hard_inclusion": true
+}
+```
+
+候选来源分级：
+
+| 级别 | 来源 | 默认规则 |
+|---|---|---|
+| 强证据 | 子卡实际分支/MR、用户固定、显式任务输入、已归属交付物的当前阻塞 | 必须进入地图或“未归类”，AI 不得排除 |
+| 中证据 | 强交付物反链的 Issue、会话明确打开/编辑的设计文档、验证报告、CR、发布单 | AI 判断角色和工作流 |
+| 弱证据 | 会话正文提到的 URL/文件、研究中列举的案例 | AI 可聚合或排除 |
+| 噪声 | 工具原始输出、源码样例、无法解析或不存在的对象 | 机械层直接拒绝 |
+
+### 4.3 Resource Role
+
+AI 不再只输出 `category/importance`，而是为候选赋予任务角色：
+
+| role | 含义 | 默认呈现 |
+|---|---|---|
+| `requirement` | 需求、Issue、验收条件 | 功能地图顶部 |
+| `design_basis` | 决策文档、接口约束 | 所属工作流的依据 |
+| `implementation` | 实现 MR、代码变更 | 交付主行 |
+| `validation` | 测试 MR、报告、验收记录 | 交付主行 |
+| `release` | CR、部署、发布单 | 交付链路末端 |
+| `research_evidence` | 调研案例、竞品、外部论据 | 聚合为证据组，默认折叠 |
+| `incidental` | 偶然提及，与任务没有稳定关系 | 不进入默认地图 |
+
+`research_evidence` 不应逐条占据交付总览。比如十个 Codex 外部贡献 PR 应被收敛成：
+
+```text
+研究证据 · 外部贡献者案例（10）
+结论：邀请制成功案例集中在已有贡献记录且由维护者快速介入的贡献者。
+```
+
+只有当用户展开证据组时才显示具体 PR。
+
+## 5. TaskMap Snapshot
+
+建议的派生文件位于：
+
+```text
+cache/task-maps/<root-card-id>.json
+```
+
+它由未来独立模块 `bin/_task_map.py` 的 `TaskMapStore` 单点写入，使用临时文件 + rename。
+文件不是控制面，不允许反向创建或修改 Card、Session、MR 状态。
+
+```jsonc
+{
+  "schema_version": 1,
+  "root_card_id": "card::mixed-sar",
+  "root_generation": 7,
+  "candidate_revision": "sha256:...",
+  "prompt_version": 1,
+  "generated_at": "2026-07-30T15:00:00Z",
+  "model": "configured-summary-model",
+  "summary": "在五个仓库完成序列化能力、Mock 支持和跨版本验证。",
+  "workstreams": [
+    {
+      "id": "runtime",
+      "title": "运行时能力",
+      "purpose": "定义并实现 targetHSF 的序列化边界",
+      "card_ids": ["card::hsf-core"],
+      "repo_ids": ["repo::hsf-core"],
+      "resource_refs": [
+        {
+          "resource_id": "mr::hsf-core::2768",
+          "role": "implementation",
+          "reason": "核心 API 与运行时实现",
+          "confidence": 0.98
+        },
+        {
+          "resource_id": "doc::mixed-sar-design",
+          "role": "design_basis",
+          "reason": "定义参数语义和兼容范围",
+          "confidence": 0.94
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "mr::hsfops::193",
+      "to": "mr::hsf-core::2768",
+      "type": "depends_on",
+      "reason": "Mock 验证依赖运行时接口先合入"
+    }
+  ],
+  "evidence_groups": [
+    {
+      "id": "external-contributor-cases",
+      "title": "外部贡献者案例",
+      "summary": "用于支持邀请制生效后的成功模式判断。",
+      "resource_ids": [
+        "pr::codex::17958",
+        "pr::codex::7828",
+        "pr::codex::8395",
+        "pr::codex::12505",
+        "pr::codex::19060"
+      ],
+      "collapsed": true
+    }
+  ],
+  "excluded_soft_candidates": [
+    {
+      "resource_id": "pr::codex::unrelated-tooling",
+      "reason": "回答中顺带提到的 TUI 工具 PR，不支撑研究结论，也不是任务交付物",
+      "confidence": 0.96
+    }
+  ]
+}
+```
+
+Snapshot 不保存 `待评审 / CI 失败 / 已合并` 等实时状态。UI 以 `resource_id` 与 Provider
+当前事实做 join，避免一次状态变化触发 AI 重建。
+
+## 6. AI Task Map Builder 契约
+
+### 6.1 输入
+
+单次输入包含：
+
+- root Card 的目标、摘要、next step；
+- descendant Card 的名称、目标、状态、workspace/repo；
+-机械候选的 provider title、kind、source、证据 Card/Session、关联仓库；
+- 文档只发送 H1/H2、前 4KB 摘要或已有 enrichment，不发送无边界正文；
+- 已有 TaskMap 作为 continuity hint；
+- 用户 overrides；
+- 明确的 hard inclusion 列表。
+
+状态 Provider 的实时详情只作为生成时的辅助信号，不写入 Snapshot。
+
+### 6.2 输出
+
+Worker 只允许返回严格 JSON。服务端必须验证：
+
+- 所有 `card_id/repo_id/resource_id` 都来自输入；
+- hard inclusion 必须出现在 workstream、evidence group 或 unresolved 中；
+- `incidental` 只能来自 weak candidate；
+- workstream、role、edge type 使用固定枚举；
+- reason 必须说明“为什么与任务有关”，不能只复述标题；
+- confidence 低于阈值的关系进入 `unresolved`，不进入默认主图；
+- 输出超长、引用未知 identity、环状依赖异常或 JSON 非法时整批拒绝。
+
+### 6.3 Continuity
+
+地图允许因新证据重新组织，但不能无故漂移：
+
+1. workstream 优先复用已有 `id/title`；
+2. 用户移动过的 resource 不再被 AI 移回；
+3. 用户排除项不会因新一轮生成复活；
+4. 新 Snapshot 提交前校验 `root_generation + candidate_revision`；
+5. 迟到结果只能缓存为废弃尝试，不能覆盖当前 Card 树；
+6. AI 失败时继续展示最近一份有效地图，并标注“结构可能已过期”。
+
+## 7. 用户覆盖
+
+事实、AI 地图和用户意图继续分离：
+
+```jsonc
+{
+  "root_card_id": "card::mixed-sar",
+  "revision": 4,
+  "resource_overrides": {
+    "mr::hsfops::193": {
+      "workstream_id": "mock-validation",
+      "role": "validation",
+      "pinned": true,
+      "excluded": false
+    }
+  },
+  "workstream_titles": {
+    "mock-validation": "Mock 与跨版本验证"
+  }
+}
+```
+
+未来实现应由 SQLite typed command 持久化这些意图；不得从浏览器完整 Snapshot 覆盖服务端状态。
+
+## 8. 可视化与交互
+
+底层是图，默认 UI 不是自由图。采用稳定的分层表格和依赖提示，避免几十条边形成蜘蛛网。
+
+### 8.1 全局交付总览
+
+在大看板增加“交付”视图，一张一级主卡对应一个 Task Map：
+
+```text
+Mixed-SAR 双向兼容        6 MR · 4 就绪 · 2 待处理
+HSF 文档生成器            3 MR · 1 CI 失败
+Stray 控制面收敛          2 MR · 全部就绪
+```
+
+排序来自明确事实：有阻塞/待用户处理在前，其次保持用户布局；不使用 AI relevance 排序。
+
+### 8.2 单功能地图
+
+点击一级主卡进入完整地图：
+
+```text
+功能目标
+  Mixed-SAR 双向兼容
+
+需求与设计
+  Issue / 设计依据
+
+运行时能力
+  子卡 → 仓库 → MR → 实时状态
+
+Mock 与验证
+  子卡 → 仓库 → MR / 验证报告
+
+文档与发布
+  文档 MR → CR → 发布
+
+关键阻塞
+  CI 失败 / 缺评审 / 上游未合并
+```
+
+点任一对象后，右侧 Inspector 回答：
+
+- 它在地图里的角色；
+- 为什么保留；
+- 来源于哪张子卡/Session；
+- 当前实时状态；
+- 与哪些对象有关；
+- “打开原工具”和“进入负责子卡”操作。
+
+### 8.3 子卡局部视角
+
+子卡工作面不复制整棵地图，只显示：
+
+- 本卡负责的交付物；
+- 上游依赖和下游影响；
+- 关键设计依据；
+- 返回主卡完整地图的入口。
+
+右栏不再展示候选资源库存。未展开地图时只保留一条摘要：
+
+```text
+任务地图
+6 个 MR · 2 项待处理 · 1 个 CI 失败        查看
+
+本卡负责
+HSF Ops Mini Mock · MR !193 · CI 失败
+```
+
+### 8.4 打开行为
+
+- MR / Issue / CR / Deploy：默认打开原平台；
+- 文件：默认在 VSCode/系统编辑器打开；
+- 需要快速核对时可以复用 Reader preview，但不把内嵌阅读器作为核心价值；
+- 点击子卡进入其 terminal，不创建重复 Session 或 terminal。
+
+## 9. 触发、刷新与成本
+
+地图重建只由语义结构变化触发：
+
+- Card 树增删或 generation 变化；
+- 候选集合 identity 增删；
+- 文档内容指纹改变；
+- 用户要求重新整理；
+- 用户 override 改变结构。
+
+以下变化只刷新事实 join，不调用 AI：
+
+- MR 从待评审变为已合并；
+- CI 状态变化；
+- Issue/CR/Deploy 状态变化；
+- Provider 标题或计数刷新。
+
+同一 `root_card_id + root_generation + candidate_revision + prompt_version`
+同时只允许一个 Builder。轮询不能启动 AI。失败指数退避，地图构建不得位于
+`UserPromptSubmit` 同步路径。
+
+成本上限建议：
+
+- 每次最多 60 个候选；
+- hard candidate 全部输入，weak candidate 先机械去重和域名聚合；
+- prompt ≤ 96KB；
+- 复用现有总结 Provider 的调用、token 与失败记账，并设置每图可配置预算；
+- 研究案例超过 12 项时先聚合 metadata，不发送每项正文。
+
+## 10. 组件边界
+
+未来实现必须建立独立模块，不向 `serve.py` 或 `cockpit.html` 增加新的横向状态责任：
+
+| 组件 | 责任 |
+|---|---|
+| `bin/_task_map.py` | schema、校验、continuity、TaskMapStore |
+| `bin/_task_map_candidates.py` | 从 Card 树和 DD-049 facts 形成分级候选 |
+| `bin/task-map-worker.py` | AI 调用、严格 JSON 输出、成本记录 |
+| `prompts/build-task-map.md` | 角色、关系、排除与连续性提示词 |
+| HTTP adapter | 只转发 snapshot、facts join 和 typed commands |
+| 前端 task-map controller | 纯 reducer、scope/revision token、渲染适配 |
+
+原型阶段只新增文档和 `desktop/design/task-map-workbench.html`，不创建上述生产模块。
+
+## 11. 迁移
+
+1. 保留 DD-049 Collector、Provider、Enricher 和 resource overrides；
+2. 先以独立原型验证三层视图，不改生产；
+3. 实现 TaskMap Builder shadow 模式，只生成文件，不影响 UI；
+4. 用真实长跑主卡比较“当前资源栏”和“地图建议”的保留/排除结果；
+5. 用户验收后，将工作面右栏替换为地图摘要；
+6. 最后移除通用“外部资源”入口；Reader preview 作为次级动作保留；
+7. 删除 TaskMap 缓存可完全回退到机械事实，不影响 Card/terminal。
+
+## 12. 风险与控制
+
+| 风险 | 控制 |
+|---|---|
+| AI 错删重要 MR | hard inclusion 不可排除；未归类兜底；用户固定 |
+| AI 幻觉关系 | 只引用输入 identity；固定 edge enum；严格校验 |
+| 地图频繁漂移 | continuity id、用户 override、candidate revision |
+| Provider 状态使地图过期 | 状态实时 join，不复制进 Snapshot |
+| 研究案例仍然铺满 | `research_evidence` 聚合组默认折叠 |
+| 长跑主卡 prompt 过大 | 按 Card 树、证据强度、metadata 聚合预算 |
+| AI 失败导致空白 | 最近有效 Snapshot + 机械 fallback |
+| UI 又变成高密度库存 | 默认展示 workstream 和阻塞，不展示全部候选 |
+
+## 13. 替代方案
+
+### 继续优化类型分组
+
+已被真实截图否定。类型分组能建立位置记忆，但无法区分“要交付的 PR”和“研究中列举的 PR”。
+
+### 当前 / 历史
+
+拒绝。时间不是相关性的可靠代理，旧 MR 可能仍是当前依赖。
+
+### 只展示 AI Top N
+
+拒绝。无法解释遗漏，也不能保证多仓库功能的交付物完整。
+
+### 每次询问当前 Agent
+
+保留为临时查询方式，但它不能跨 Card 树提供持续、可验证、实时状态 join 的统一总览。
+
+### 自由节点图
+
+拒绝作为默认视图。底层可保留 graph schema，UI 使用稳定分层布局；必要时后续提供关系调试视图。
+
+## 14. 原型验收
+
+`desktop/design/task-map-workbench.html` 必须演示：
+
+1. 全局总览：多个一级任务的 MR/阻塞聚合；
+2. 单功能地图：主卡、子卡、仓库、MR、文档和依赖；
+3. 子卡视角：本卡负责、上游依赖、下游影响；
+4. 研究证据组：十个示例 PR 收敛为一组，默认不铺开；
+5. Inspector：“为什么保留 / 来源 / 实时状态 / 打开原工具”；
+6. 点击功能、子卡、MR 和证据组均有明确反馈；
+7. 1440×900 与 1920×1080 无横向溢出和不可达操作；
+8. 控制台无错误，交互由 Playwright 覆盖。
+
+## 15. 生产实现验收
+
+进入生产实现前还需单独接受本 DD。完成实现至少证明：
+
+- AI 返回未知 identity 时整批或非法项被拒绝；
+- hard inclusion 不因 AI 结果缺失而消失；
+- “读书学习”案例 PR 被聚合为研究证据或排除，不进入交付主图；
+- 一个主卡下五个子仓 MR 能按 workstream 聚合并关联负责子卡；
+- MR 状态刷新不触发 AI；
+- Card generation 变化后迟到地图不能覆盖当前 scope；
+- worker 阻塞或失败不影响 terminal、Card 生命周期和资源打开；
+- 用户移动/固定/排除在下一轮生成后保持；
+- 删除派生缓存后能从事实层完整重建。

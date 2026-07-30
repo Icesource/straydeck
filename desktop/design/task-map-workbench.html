@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stray · 任务地图工作面原型</title>
+<!--
+  Assumptions
+  - 这不是“外部资源栏 V5”，而是 Task Map 的产品形态验证。
+  - 默认 scope 是一级主卡及全部后代 Card；Card 树是组织骨架。
+  - MR / Issue / CR / 文档状态是权威事实；AI 只输出角色、分组、关系和排除理由。
+  - 用户主要在 1440–1920px 的桌面工作面使用，视觉沿用 Stray V3-light。
+  - 完整对象仍在原平台或 VSCode 打开，Inspector 只解释“为什么在地图里”。
+
+  Prototype questions
+  - 全局总览、单功能地图、子卡视角是否构成正确的三层下钻？
+  - “研究证据组”能否解决会话里列举十几个 PR 造成的污染？
+  - Inspector 是否足以让 AI 的选择可理解、可纠正？
+
+  Non-production
+  - 所有内容均为交互原型数据；不连接 9876，不读取真实 cache，不改变生产状态。
+-->
+<style>
+:root{
+  --bg:#090a0d;--surface:#131419;--surface-2:#18191f;--surface-3:#1e1f26;
+  --hair:#30313a;--hair-soft:#26272e;--ink:#e7e5df;--muted:#a2a2ab;--faint:#676974;
+  --run:#58d2b5;--needs:#efaa54;--danger:#df7777;--done:#6d9187;--blue:#75a7d4;
+  --violet:#a896cf;--paper:#efede6;--paper-ink:#292824;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SFMono-Regular","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{
+  color:var(--ink);font-family:var(--sans);
+  background:
+    linear-gradient(rgba(8,10,13,.62),rgba(8,10,13,.78)),
+    radial-gradient(900px 560px at 8% 12%,#315368 0,transparent 68%),
+    radial-gradient(900px 620px at 92% 92%,#493a5b 0,transparent 66%),#101116;
+}
+button{font:inherit;color:inherit}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--run);outline-offset:2px}
+.stage{width:100%;height:100%;padding:28px;display:grid;place-items:center}
+.workbench{
+  width:min(1840px,100%);height:min(980px,100%);min-width:0;min-height:0;
+  display:grid;grid-template-columns:230px minmax(680px,1fr) 310px;gap:9px;
+}
+.rail,.main{
+  min-width:0;min-height:0;border:1px solid rgba(255,255,255,.075);
+  background:rgba(18,19,24,.94);box-shadow:0 26px 82px rgba(0,0,0,.48);
+}
+.rail{border-radius:15px;overflow:hidden}.main{border-radius:17px;overflow:hidden}
+.rail-head{padding:17px 15px 14px;border-bottom:1px solid var(--hair-soft);background:rgba(28,29,35,.78)}
+.kicker{font:9px var(--mono);letter-spacing:.12em;color:var(--faint)}
+.rail-head h1,.rail-head h2{margin:7px 0 3px;font-size:15px;line-height:1.35}
+.rail-head p{margin:0;color:var(--faint);font-size:10px;line-height:1.55}
+.live{display:flex;align-items:center;gap:7px;margin-top:10px;color:var(--run);font-size:10px}
+.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 9px #58d2b577}
+
+/* left */
+.left{display:flex;flex-direction:column}
+.scope-nav{flex:1;min-height:0;overflow:auto;padding:10px 8px}
+.section-cap{display:flex;align-items:center;gap:7px;margin:3px 7px 7px;font:9px var(--mono);letter-spacing:.08em;color:var(--faint)}
+.section-cap::after{content:"";height:1px;background:var(--hair-soft);flex:1}
+.nav-row{
+  width:100%;border:0;background:transparent;border-radius:7px;cursor:pointer;text-align:left;
+  display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;padding:9px 8px;margin:1px 0;
+}
+.nav-row:hover,.nav-row.on{background:rgba(255,255,255,.055)}
+.nav-row i{width:7px;height:7px;border-radius:50%;background:var(--run);margin-top:5px}
+.nav-row.needs i{background:var(--needs)}.nav-row.done i{background:var(--done)}
+.nav-row b{display:block;font-size:11px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-row small{display:block;margin-top:3px;color:var(--faint);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-row em{font:9px var(--mono);font-style:normal;color:var(--faint);margin-top:3px}
+.overview-link{border:1px solid var(--hair);margin-bottom:10px;background:#17181e}
+.overview-link i{background:var(--blue)}
+.left-foot{padding:11px 13px;border-top:1px solid var(--hair-soft);color:var(--faint);font-size:9.5px;line-height:1.55}
+
+/* center chrome */
+.main{display:flex;flex-direction:column;background:#111217}
+.topbar{height:47px;flex:none;display:flex;align-items:flex-end;border-bottom:1px solid var(--hair-soft);padding:0 9px;background:#17181e}
+.sessions{display:flex;gap:5px;min-width:0;overflow:hidden;flex:1}
+.session{height:37px;max-width:235px;min-width:145px;border:1px solid var(--hair);border-bottom:0;border-radius:9px 9px 0 0;background:#1a1b20;color:var(--muted);display:flex;align-items:center;gap:7px;padding:0 10px}
+.session.on{height:40px;color:var(--ink);background:#202127;border-color:#3c7569}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--run)}
+.sname{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top-actions{padding-bottom:7px;display:flex;gap:5px}
+.top-actions button,.seg button,.action-btn{
+  border:1px solid var(--hair);background:#1a1b21;border-radius:6px;padding:5px 9px;font-size:10px;cursor:pointer;
+}
+.top-actions button:hover,.seg button:hover,.action-btn:hover{background:#24252c}
+.statusbar{height:39px;flex:none;display:flex;align-items:center;gap:10px;padding:0 13px;border-bottom:1px solid var(--hair-soft);background:#18191e}
+.statusbar .cap{font:8.5px var(--mono);letter-spacing:.1em;color:var(--faint)}
+.statusbar .status-copy{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.statusbar .status-copy b{color:var(--run);font-weight:550}
+.filter-btn{
+  margin-left:auto;border:1px solid var(--hair);background:transparent;color:var(--muted);
+  border-radius:6px;padding:4px 8px;font-size:9.5px;white-space:nowrap;cursor:pointer;
+}
+.filter-btn:hover,.filter-btn.on{border-color:#654c2e;color:var(--needs);background:#211d19}
+.seg{margin-left:auto;display:flex;gap:3px}
+.filter-btn + .seg{margin-left:0}
+.seg button{border-color:transparent;color:var(--faint);background:transparent;padding:4px 8px}
+.seg button.on{color:var(--ink);background:#25262d;border-color:#383942}
+.canvas{flex:1;min-height:0;overflow:hidden}
+.view{height:100%;min-height:0;display:none;overflow:auto;scrollbar-width:thin;scrollbar-color:#3b3c45 transparent}
+.view.on{display:block}
+
+/* shared map primitives */
+.map-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;padding:22px 24px 18px;border-bottom:1px solid var(--hair-soft)}
+.eyebrow{font:9px var(--mono);letter-spacing:.1em;color:var(--faint)}
+.map-header h2{font-size:23px;line-height:1.25;margin:7px 0 7px;font-weight:650;letter-spacing:-.015em}
+.map-header p{margin:0;max-width:760px;color:var(--muted);font-size:11px;line-height:1.65}
+.summary-metrics{display:flex;align-items:flex-start;gap:18px;padding-top:4px}
+.metric{text-align:right}.metric strong{display:block;font:600 18px var(--mono)}.metric span{font-size:9px;color:var(--faint)}
+.metric.warn strong{color:var(--needs)}.metric.bad strong{color:var(--danger)}
+.map-body{padding:8px 24px 34px}
+.map-section{border-bottom:1px solid var(--hair-soft)}
+.map-section:last-child{border-bottom:0}
+.map-section-head{min-height:45px;display:grid;grid-template-columns:155px minmax(0,1fr) auto;gap:12px;align-items:center}
+.map-section-head strong{font-size:11px}.map-section-head p{margin:0;color:var(--faint);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-section-head .count{font:9px var(--mono);color:var(--faint)}
+.work-row{
+  width:100%;border:0;border-top:1px solid #22232a;background:transparent;cursor:pointer;text-align:left;
+  display:grid;grid-template-columns:155px minmax(160px,.8fr) minmax(260px,1.35fr) 105px;gap:12px;align-items:center;padding:11px 0;
+}
+.work-row:hover,.work-row.on{background:linear-gradient(90deg,transparent,rgba(255,255,255,.035) 10%,rgba(255,255,255,.035) 90%,transparent)}
+.work-row.on{box-shadow:inset 2px 0 0 var(--run)}
+.owner b,.purpose b{display:block;font-size:10.5px;font-weight:550}.owner small,.purpose small{display:block;color:var(--faint);font-size:9px;margin-top:3px}
+.repo{font:9px var(--mono);color:var(--blue)}
+.artifacts{display:flex;flex-wrap:wrap;gap:5px}
+.artifact{
+  display:inline-flex;align-items:center;gap:6px;min-height:25px;padding:3px 7px;border:1px solid #33343d;border-radius:5px;background:#18191f;
+  font-size:9.5px;color:var(--muted);white-space:nowrap;
+}
+.artifact b{font:700 8px var(--mono);color:var(--blue)}
+.artifact.doc b{color:#c8a56f}.artifact.issue b{color:var(--violet)}.artifact.release b{color:var(--run)}
+.artifact.bad{border-color:#633e42;color:#e1a2a2}.artifact.bad b{color:var(--danger)}
+.artifact.action{border-color:#654c2e;color:#e6c08b}.artifact.action b{color:var(--needs)}
+.row-state{text-align:right;font-size:9.5px;color:var(--faint)}
+.row-state.action{color:var(--needs)}.row-state.bad{color:var(--danger)}.row-state.ready{color:var(--run)}
+.relation{display:inline-block;margin-top:5px;color:#817664;font:8.5px var(--mono)}
+.blocker-mode .work-row[data-settled="true"]{display:none}
+.blocker-mode .map-section[data-settled="true"]{display:none}
+
+/* global */
+.portfolio{padding:13px 24px 34px}
+.feature{
+  width:100%;border:0;border-bottom:1px solid var(--hair-soft);background:transparent;text-align:left;cursor:pointer;
+  display:grid;grid-template-columns:minmax(220px,.9fr) minmax(300px,1.35fr) 185px 90px;gap:18px;padding:17px 0;
+}
+.feature:hover{background:linear-gradient(90deg,transparent,rgba(255,255,255,.035),transparent)}
+.feature h3{margin:0 0 5px;font-size:13px}.feature p{margin:0;color:var(--faint);font-size:9.5px;line-height:1.5}
+.mini-flow{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;align-content:center}
+.mini-flow span{height:5px;background:#34353d}.mini-flow span.done{background:var(--done)}.mini-flow span.run{background:var(--run)}.mini-flow span.warn{background:var(--needs)}.mini-flow span.bad{background:var(--danger)}
+.feature-stats{font-size:10px;color:var(--muted);line-height:1.65}.feature-stats b{color:var(--ink)}
+.feature-state{text-align:right;font-size:10px;color:var(--run)}.feature-state.warn{color:var(--needs)}.feature-state.bad{color:var(--danger)}
+
+/* research evidence */
+.evidence{margin:9px 0 13px;border:1px solid var(--hair-soft);background:#15161b}
+.evidence summary{list-style:none;cursor:pointer;min-height:46px;display:grid;grid-template-columns:155px minmax(0,1fr) auto;gap:12px;align-items:center;padding:0 10px}
+.evidence summary::-webkit-details-marker{display:none}
+.evidence summary strong{font-size:10.5px}.evidence summary span{color:var(--faint);font-size:9.5px}.evidence summary em{font:9px var(--mono);font-style:normal;color:var(--blue)}
+.evidence-list{border-top:1px solid var(--hair-soft);padding:7px 10px 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px}
+.evidence-item{border:0;background:transparent;color:var(--muted);font-size:9.5px;text-align:left;padding:6px;cursor:pointer;border-radius:4px}
+.evidence-item:hover{background:#202128;color:var(--ink)}
+
+/* child */
+.child-hero{padding:24px;border-bottom:1px solid var(--hair-soft)}
+.back-link{border:0;background:transparent;color:var(--blue);font-size:10px;padding:0;cursor:pointer}
+.child-hero h2{margin:14px 0 5px;font-size:22px}.child-hero p{margin:0;color:var(--muted);font-size:11px}
+.responsibility{padding:12px 24px 32px}
+.primary-delivery{border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);padding:16px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:15px}
+.primary-delivery h3{margin:0 0 5px;font-size:15px}.primary-delivery p{margin:0;color:var(--faint);font-size:10px}
+.state-large{font:600 12px var(--mono);color:var(--danger);align-self:center}
+.dependency-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px}
+.dependency-col h4{font:9px var(--mono);letter-spacing:.09em;color:var(--faint);margin:0 0 8px}
+.dependency-line{width:100%;border:0;border-top:1px solid var(--hair-soft);background:transparent;text-align:left;cursor:pointer;padding:11px 2px;display:flex;justify-content:space-between;gap:10px}
+.dependency-line:hover{background:#17181e}.dependency-line b{font-size:10.5px}.dependency-line span{font-size:9px;color:var(--faint)}
+
+/* inspector */
+.right{display:flex;flex-direction:column}
+.inspector{flex:1;min-height:0;overflow:auto;padding:14px;scrollbar-width:thin;scrollbar-color:#3b3c45 transparent}
+.inspect-type{font:700 9px var(--mono);letter-spacing:.09em;color:var(--blue)}
+.inspect-title{font-size:16px;line-height:1.4;margin:8px 0 4px}
+.inspect-id{font:9px var(--mono);color:var(--faint);word-break:break-all}
+.fact-state{display:flex;align-items:center;gap:7px;margin:15px 0;padding:9px 0;border-top:1px solid var(--hair-soft);border-bottom:1px solid var(--hair-soft);font-size:10px}
+.fact-state i{width:7px;height:7px;border-radius:50%;background:var(--run)}.fact-state.bad i{background:var(--danger)}.fact-state.action i{background:var(--needs)}
+.inspect-block{padding:12px 0;border-bottom:1px solid var(--hair-soft)}
+.inspect-block h3{font:9px var(--mono);letter-spacing:.08em;color:var(--faint);margin:0 0 7px}
+.inspect-block p{font-size:10.5px;line-height:1.65;color:var(--muted);margin:0}
+.inspect-block a{color:var(--blue)}
+.source-chip{display:inline-block;border:1px solid var(--hair);padding:4px 6px;border-radius:4px;color:var(--muted);font-size:9px;margin:2px 3px 2px 0}
+.inspect-actions{margin-top:auto;padding:12px 14px;border-top:1px solid var(--hair-soft);display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.action-btn.primary{border-color:#397064;color:var(--run)}.action-btn[disabled]{opacity:.36;cursor:not-allowed}
+.right-note{padding:10px 14px;border-top:1px solid var(--hair-soft);color:var(--faint);font-size:9px;line-height:1.5}
+.toast{position:fixed;z-index:20;left:50%;bottom:30px;transform:translate(-50%,12px);opacity:0;pointer-events:none;background:#292a31;border:1px solid #464750;border-radius:7px;padding:8px 12px;color:var(--ink);font-size:10px;box-shadow:0 14px 36px #000b;transition:.18s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:1500px){
+  .stage{padding:14px}.workbench{grid-template-columns:205px minmax(620px,1fr) 285px}
+  .map-header,.map-body,.portfolio,.child-hero,.responsibility{padding-left:18px;padding-right:18px}
+  .work-row{grid-template-columns:128px minmax(140px,.75fr) minmax(220px,1.3fr) 85px}
+  .map-section-head{grid-template-columns:128px minmax(0,1fr) auto}
+  .feature{grid-template-columns:minmax(190px,.85fr) minmax(250px,1.25fr) 160px 75px}
+}
+@media(max-width:1180px){
+  .workbench{grid-template-columns:minmax(600px,1fr) 280px}.left{display:none}
+  .map-header h2{font-size:20px}.summary-metrics{gap:10px}
+}
+</style>
+</head>
+<body>
+<main class="stage">
+  <section class="workbench">
+    <aside class="rail left">
+      <header class="rail-head">
+        <div class="kicker">当前任务家族</div>
+        <h1>Mixed-SAR 双向兼容</h1>
+        <p>5 个仓库 · 4 张子卡 · 一个功能交付包</p>
+        <div class="live">3 个 Agent 正在推进</div>
+      </header>
+      <nav class="scope-nav" aria-label="任务地图范围">
+        <button class="nav-row overview-link" data-view-target="global"><i></i><span><b>全部交付总览</b><small>3 个进行中的功能</small></span><em>11 MR</em></button>
+        <div class="section-cap">一级 · 主卡</div>
+        <button class="nav-row on" data-view-target="feature"><i></i><span><b>Mixed-SAR 双向兼容</b><small>当前完整任务地图</small></span><em>4/6</em></button>
+        <div class="section-cap">二级 · 子卡 4</div>
+        <button class="nav-row" data-child="hsf-core"><i></i><span><b>HSF Core 运行时</b><small>接口与序列化实现</small></span><em>MR 2</em></button>
+        <button class="nav-row needs" data-child="hsfops"><i></i><span><b>HSF Ops Mini Mock</b><small>CI 失败 · 等待修复</small></span><em>MR 1</em></button>
+        <button class="nav-row" data-child="e2e"><i></i><span><b>Mixed-SAR E2E</b><small>等待上游接口合入</small></span><em>MR 2</em></button>
+        <button class="nav-row done" data-child="docs"><i></i><span><b>接入文档</b><small>已经合并</small></span><em>✓</em></button>
+      </nav>
+      <div class="left-foot">主卡定义地图 scope；子卡贡献仓库、MR 和证据，不复制另一份资源列表。</div>
+    </aside>
+
+    <section class="main">
+      <header class="topbar">
+        <div class="sessions">
+          <button class="session"><span class="sdot"></span><span class="sname">MR 与工作项梳理</span></button>
+          <button class="session on"><span class="sdot" style="background:var(--needs)"></span><span class="sname">Mixed-SAR 双向兼容</span></button>
+          <button class="session"><span class="sdot"></span><span class="sname">stray 长期主卡</span></button>
+        </div>
+        <div class="top-actions"><button id="terminal-action">终端</button><button id="new-tab-action">新标签</button><button id="close-action">关闭</button></div>
+      </header>
+      <div class="statusbar">
+        <span class="cap">TASK MAP</span>
+        <span class="status-copy" id="status-copy"><b>结构已生成</b> · 状态来自实时 Provider · AI 只解释关系</span>
+        <button class="filter-btn" id="mode-toggle">只看阻塞</button>
+        <div class="seg" aria-label="任务地图视图">
+          <button data-mode="global">全局</button>
+          <button class="on" data-mode="feature">功能</button>
+          <button data-mode="child">子卡</button>
+        </div>
+      </div>
+
+      <div class="canvas" id="canvas">
+        <section class="view" data-view="global" aria-label="全局交付总览">
+          <header class="map-header">
+            <div>
+              <div class="eyebrow">ACTIVE DELIVERY · 一级主卡聚合</div>
+              <h2>交付总览</h2>
+              <p>每一行是一项功能，不是一批互不相干的 MR。状态来自各平台，结构来自主卡、子卡和任务地图。</p>
+            </div>
+            <div class="summary-metrics">
+              <div class="metric"><strong>3</strong><span>进行中功能</span></div>
+              <div class="metric warn"><strong>3</strong><span>待处理</span></div>
+            </div>
+          </header>
+          <div class="portfolio">
+            <button class="feature" data-open-feature>
+              <span><h3>Mixed-SAR 双向兼容</h3><p>5 个仓库 · 4 张子卡 · 序列化、Mock、E2E 与文档</p></span>
+              <span class="mini-flow" aria-label="4/6 就绪"><span class="done"></span><span class="run"></span><span class="run"></span><span class="bad"></span></span>
+              <span class="feature-stats"><b>6 MR</b> · 4 就绪<br>1 CI 失败 · 1 等上游</span>
+              <span class="feature-state bad">2 项阻塞</span>
+            </button>
+            <button class="feature" data-inspect="delivery-docs">
+              <span><h3>HSF 文档生成器</h3><p>3 个仓库 · 2 张子卡 · 元数据与静态分析</p></span>
+              <span class="mini-flow"><span class="done"></span><span class="run"></span><span class="warn"></span><span></span></span>
+              <span class="feature-stats"><b>3 MR</b> · 2 就绪<br>1 项待评审</span>
+              <span class="feature-state warn">待评审</span>
+            </button>
+            <button class="feature" data-inspect="delivery-stray">
+              <span><h3>Stray 控制面收敛</h3><p>1 个仓库 · 3 张子卡 · SQLite 与 terminal supervisor</p></span>
+              <span class="mini-flow"><span class="done"></span><span class="done"></span><span class="done"></span><span class="run"></span></span>
+              <span class="feature-stats"><b>2 MR</b> · 全部就绪<br>等待生产验收</span>
+              <span class="feature-state">可验收</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="view on" data-view="feature" aria-label="Mixed-SAR 功能地图">
+          <header class="map-header">
+            <div>
+              <div class="eyebrow">FEATURE MAP · ROOT CARD + 4 DESCENDANTS</div>
+              <h2>Mixed-SAR 双向兼容</h2>
+              <p>在五个仓库完成序列化参数、运行时能力、Mini Mock 与跨版本验证；文档作为交付链路的一部分。</p>
+            </div>
+            <div class="summary-metrics">
+              <div class="metric"><strong>4/6</strong><span>MR 就绪</span></div>
+              <div class="metric bad"><strong>2</strong><span>关键阻塞</span></div>
+            </div>
+          </header>
+          <div class="map-body">
+            <section class="map-section">
+              <div class="map-section-head"><strong>需求与设计</strong><p>定义能力边界，不把所有提到的文档都铺出来</p><span class="count">2 项</span></div>
+              <button class="work-row" data-inspect="issue-serialization">
+                <span class="owner"><b>需求约束</b><small>主卡输入</small></span>
+                <span class="purpose"><b>序列化参数语义</b><small>兼容边界与验收条件</small></span>
+                <span class="artifacts"><span class="artifact issue"><b>ISSUE</b>#18396</span><span class="artifact doc"><b>DOC</b>Mixed-SAR 设计</span></span>
+                <span class="row-state ready">已确认</span>
+              </button>
+            </section>
+
+            <section class="map-section">
+              <div class="map-section-head"><strong>运行时能力</strong><p>由 HSF Core 子卡负责，给下游 Mock 与 E2E 提供接口</p><span class="count">2 MR</span></div>
+              <button class="work-row on" data-inspect="mr-core">
+                <span class="owner"><b>HSF Core 运行时</b><small>子卡 · Agent running</small></span>
+                <span class="purpose"><b>接口与序列化实现</b><small class="repo">hsf-core</small></span>
+                <span class="artifacts"><span class="artifact"><b>MR</b>!2768 · API</span><span class="artifact action"><b>MR</b>!2771 · Runtime</span></span>
+                <span class="row-state action">缺 1 评审</span>
+              </button>
+            </section>
+
+            <section class="map-section">
+              <div class="map-section-head"><strong>Mock 与验证</strong><p>两个子卡共享上游依赖，但分别拥有自己的交付物</p><span class="count">3 MR</span></div>
+              <button class="work-row" data-inspect="mr-mock">
+                <span class="owner"><b>HSF Ops Mini Mock</b><small>子卡 · needs you</small></span>
+                <span class="purpose"><b>Mock 参数透传</b><small class="repo">hsfops-mini</small><span class="relation">依赖 → HSF Core !2768</span></span>
+                <span class="artifacts"><span class="artifact bad"><b>MR</b>!193 · CI failed</span></span>
+                <span class="row-state bad">构建失败</span>
+              </button>
+              <button class="work-row" data-inspect="mr-e2e">
+                <span class="owner"><b>Mixed-SAR E2E</b><small>子卡 · running</small></span>
+                <span class="purpose"><b>跨版本验证矩阵</b><small class="repo">hsf-test-suite</small><span class="relation">等待 → Runtime MR</span></span>
+                <span class="artifacts"><span class="artifact"><b>MR</b>!311 · Runner</span><span class="artifact doc"><b>REPORT</b>16/16</span></span>
+                <span class="row-state action">等上游</span>
+              </button>
+            </section>
+
+            <section class="map-section" data-settled="true">
+              <div class="map-section-head"><strong>文档与发布</strong><p>交付说明属于功能链路，而不是通用“参考资料”</p><span class="count">1 MR</span></div>
+              <button class="work-row" data-inspect="mr-docs" data-settled="true">
+                <span class="owner"><b>接入文档</b><small>子卡 · done</small></span>
+                <span class="purpose"><b>参数说明与迁移手册</b><small class="repo">hsf-docs</small></span>
+                <span class="artifacts"><span class="artifact doc"><b>MR</b>!71 · Docs</span></span>
+                <span class="row-state ready">已合并</span>
+              </button>
+            </section>
+
+            <details class="evidence" id="research-evidence">
+              <summary data-inspect="research-group"><strong>研究证据</strong><span>Codex 外部贡献者案例 · 支撑“邀请制成功模式”结论</span><em>10 PR · 默认折叠</em></summary>
+              <div class="evidence-list">
+                <button class="evidence-item" data-inspect="research-pr">#17958 · 成功合入案例</button>
+                <button class="evidence-item" data-inspect="research-pr">#7828 · 既有贡献记录</button>
+                <button class="evidence-item" data-inspect="research-pr">#8395 · 维护者快速介入</button>
+                <button class="evidence-item" data-inspect="research-pr">#12505 · 邀请关闭反例</button>
+                <button class="evidence-item" data-inspect="research-pr">#19060 · 官方接棒案例</button>
+                <button class="evidence-item" data-inspect="research-pr">其余 5 个案例 · 已聚合</button>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="view" data-view="child" aria-label="HSF Ops 子卡视角">
+          <header class="child-hero">
+            <button class="back-link" data-back-feature>返回 Mixed-SAR 完整地图</button>
+            <div class="eyebrow" style="margin-top:20px">SUBCARD SCOPE · HSFOPS-MINI</div>
+            <h2>HSF Ops Mini Mock</h2>
+            <p>本卡只显示自己负责的交付物、上游依赖与下游影响，不复制主卡的完整资源库存。</p>
+          </header>
+          <div class="responsibility">
+            <div class="section-cap" style="margin:3px 0 9px">本卡负责</div>
+            <button class="primary-delivery" data-inspect="mr-mock" style="width:100%;background:transparent;color:inherit;text-align:left;border-left:0;border-right:0;cursor:pointer">
+              <span><h3>Mini Mock 参数透传 · MR !193</h3><p>hsfops-mini · implementation / validation · 来源：当前子卡实际分支</p></span>
+              <span class="state-large">CI FAILED</span>
+            </button>
+            <div class="dependency-grid">
+              <section class="dependency-col">
+                <h4>上游依赖</h4>
+                <button class="dependency-line" data-inspect="mr-core"><b>HSF Core API · MR !2768</b><span>接口待合入</span></button>
+                <button class="dependency-line" data-inspect="issue-serialization"><b>序列化参数语义</b><span>设计依据</span></button>
+              </section>
+              <section class="dependency-col">
+                <h4>下游影响</h4>
+                <button class="dependency-line" data-inspect="mr-e2e"><b>Mixed-SAR E2E · MR !311</b><span>等待本卡</span></button>
+                <button class="dependency-line" data-inspect="mr-docs"><b>接入文档 · MR !71</b><span>已合并</span></button>
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <aside class="rail right">
+      <header class="rail-head">
+        <div class="kicker">选中对象</div>
+        <h2>地图解释器</h2>
+        <p>回答“为什么在这里”，不替代原平台阅读</p>
+      </header>
+      <div class="inspector">
+        <div class="inspect-type" id="inspect-type">IMPLEMENTATION · MR</div>
+        <h2 class="inspect-title" id="inspect-title">HSF Core 接口与序列化实现</h2>
+        <div class="inspect-id" id="inspect-id">mr::hsf-core::2768</div>
+        <div class="fact-state action" id="inspect-state"><i></i><span>实时状态 · 缺 1 位评审</span></div>
+        <section class="inspect-block">
+          <h3>为什么保留</h3>
+          <p id="inspect-why">这是运行时工作流的核心实现，也是 Mini Mock 与跨版本 E2E 的上游依赖。</p>
+        </section>
+        <section class="inspect-block">
+          <h3>来源证据</h3>
+          <p id="inspect-source"><span class="source-chip">子卡实际 MR</span><span class="source-chip">hsf-core</span><span class="source-chip">强证据</span></p>
+        </section>
+        <section class="inspect-block">
+          <h3>关系</h3>
+          <p id="inspect-relations">实现 Issue #18396；被 HSF Ops !193 与 E2E !311 依赖。</p>
+        </section>
+        <section class="inspect-block">
+          <h3>AI 边界</h3>
+          <p id="inspect-boundary">角色和关系来自任务地图；MR 是否存在、评审和 CI 状态来自 Provider。</p>
+        </section>
+      </div>
+      <div class="inspect-actions">
+        <button class="action-btn primary" id="open-source">打开原工具</button>
+        <button class="action-btn" id="open-card">进入负责子卡</button>
+      </div>
+      <div class="right-note">原型数据 · 不连接真实平台。用户移动、固定或排除会成为独立 override，而不是改写 AI Snapshot。</div>
+    </aside>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const inspectorData={
+  "mr-core":{
+    type:"IMPLEMENTATION · MR",title:"HSF Core 接口与序列化实现",id:"mr::hsf-core::2768",
+    state:"实时状态 · 缺 1 位评审",tone:"action",
+    why:"这是运行时工作流的核心实现，也是 Mini Mock 与跨版本 E2E 的上游依赖。",
+    source:["子卡实际 MR","hsf-core","强证据"],relations:"实现 Issue #18396；被 HSF Ops !193 与 E2E !311 依赖。",card:true
+  },
+  "mr-mock":{
+    type:"IMPLEMENTATION / VALIDATION · MR",title:"Mini Mock 参数透传",id:"mr::hsfops-mini::193",
+    state:"实时状态 · CI 构建失败",tone:"bad",
+    why:"这是 HSF Ops 子卡的唯一主要交付物，失败会阻塞跨版本 E2E。",
+    source:["子卡实际分支","hsfops-mini","强制保留"],relations:"依赖 HSF Core !2768；阻塞 E2E !311。",card:true
+  },
+  "mr-e2e":{
+    type:"VALIDATION · MR",title:"Mixed-SAR 跨版本验证矩阵",id:"mr::hsf-test-suite::311",
+    state:"实时状态 · 等待上游接口",tone:"action",
+    why:"它证明整个功能在多版本环境下可用，是功能完成条件而不是普通测试链接。",
+    source:["子卡实际 MR","验证报告 16/16","强证据"],relations:"依赖 HSF Core !2768 与 HSF Ops !193。",card:true
+  },
+  "mr-docs":{
+    type:"DELIVERY DOC · MR",title:"Mixed-SAR 接入与迁移手册",id:"mr::hsf-docs::71",
+    state:"实时状态 · 已合并",tone:"",
+    why:"这是功能的正式交付说明，属于文档与发布工作流，不是通用参考资料。",
+    source:["子卡实际 MR","hsf-docs","强证据"],relations:"解释 Issue #18396；引用运行时接口。",card:true
+  },
+  "issue-serialization":{
+    type:"REQUIREMENT · ISSUE",title:"序列化参数语义与兼容边界",id:"issue::mixed-sar::18396",
+    state:"实时状态 · 验收条件已确认",tone:"",
+    why:"它定义整个功能的目标和验收边界，所有实现与验证工作流都从这里展开。",
+    source:["主卡明确输入","MR 反向链接","强制保留"],relations:"由 Runtime MR 实现，由 E2E MR 验证。",card:false
+  },
+  "research-group":{
+    type:"RESEARCH EVIDENCE · GROUP",title:"Codex 外部贡献者案例",id:"evidence-group::external-contributors",
+    state:"派生结构 · 10 个候选聚合为 1 组",tone:"",
+    why:"这些 PR 只用于支持“邀请制成功模式”的研究结论，不是本任务要评审或交付的 PR。",
+    source:["会话正文提及","弱证据 × 10","AI 聚合"],relations:"只支撑研究结论；与功能交付链路无依赖。",card:false
+  },
+  "research-pr":{
+    type:"RESEARCH EVIDENCE · PR",title:"外部贡献者案例（示例）",id:"pr::codex::example",
+    state:"Provider 事实 · 已合并或已关闭",tone:"",
+    why:"单条 PR 只是研究证据。默认不占据交付总览，仅在展开证据组时可追溯。",
+    source:["Agent 回答中的案例","弱证据","默认折叠"],relations:"属于“Codex 外部贡献者案例”证据组。",card:false
+  },
+  "delivery-docs":{
+    type:"TASK MAP · FEATURE",title:"HSF 文档生成器",id:"card::hsf-doc-generator",
+    state:"聚合状态 · 1 项待评审",tone:"action",
+    why:"一级主卡把三个仓库的 MR 组织为同一功能交付包。",
+    source:["Card 树","3 个 Provider MR","任务地图"],relations:"元数据 → 静态分析 → 文档输出。",card:true
+  },
+  "delivery-stray":{
+    type:"TASK MAP · FEATURE",title:"Stray 控制面收敛",id:"card::stray-control-plane",
+    state:"聚合状态 · 可进入生产验收",tone:"",
+    why:"一级主卡聚合控制面、terminal supervisor 与测试子卡。",
+    source:["Card 树","2 个 MR","3 张子卡"],relations:"控制面是 terminal supervisor 的权威输入。",card:true
+  }
+};
+const toast=document.getElementById("toast");
+const canvas=document.getElementById("canvas");
+let currentView="feature";
+
+function say(text){
+  toast.textContent=text;toast.classList.add("show");
+  clearTimeout(say.timer);say.timer=setTimeout(()=>toast.classList.remove("show"),1700);
+}
+function showView(view){
+  currentView=view;
+  document.querySelectorAll(".view").forEach(el=>el.classList.toggle("on",el.dataset.view===view));
+  document.querySelectorAll("[data-mode]").forEach(el=>el.classList.toggle("on",el.dataset.mode===view));
+  document.querySelectorAll(".nav-row").forEach(el=>el.classList.remove("on"));
+  const nav=view==="global"?document.querySelector('[data-view-target="global"]'):
+    view==="child"?document.querySelector('[data-child="hsfops"]'):
+    document.querySelector('[data-view-target="feature"]');
+  if(nav)nav.classList.add("on");
+  const copy={
+    global:"跨主卡查看进行中的功能交付包",
+    feature:"结构已生成 · 状态来自实时 Provider · AI 只解释关系",
+    child:"本卡负责 · 上游依赖 · 下游影响"
+  };
+  document.getElementById("status-copy").innerHTML=`<b>${view==="global"?"全局交付":view==="child"?"子卡局部":"功能地图"}</b> · ${copy[view]}`;
+  modeToggle.hidden=view!=="feature";
+}
+function inspect(id,sourceEl){
+  const data=inspectorData[id];if(!data)return;
+  document.getElementById("inspect-type").textContent=data.type;
+  document.getElementById("inspect-title").textContent=data.title;
+  document.getElementById("inspect-id").textContent=data.id;
+  const state=document.getElementById("inspect-state");
+  state.className=`fact-state ${data.tone||""}`;
+  state.innerHTML=`<i></i><span>${data.state}</span>`;
+  document.getElementById("inspect-why").textContent=data.why;
+  document.getElementById("inspect-source").innerHTML=data.source.map(x=>`<span class="source-chip">${x}</span>`).join("");
+  document.getElementById("inspect-relations").textContent=data.relations;
+  document.getElementById("inspect-boundary").textContent="角色和关系来自任务地图；对象存在性与状态来自权威 Provider。";
+  document.getElementById("open-card").disabled=!data.card;
+  document.querySelectorAll(".work-row").forEach(el=>el.classList.remove("on"));
+  if(sourceEl&&sourceEl.classList.contains("work-row"))sourceEl.classList.add("on");
+}
+document.querySelectorAll("[data-mode]").forEach(btn=>btn.onclick=()=>showView(btn.dataset.mode));
+document.querySelectorAll("[data-view-target]").forEach(btn=>btn.onclick=()=>showView(btn.dataset.viewTarget));
+document.querySelectorAll("[data-child]").forEach(btn=>btn.onclick=()=>{
+  showView("child");
+  if(btn.dataset.child!=="hsfops")say("原型重点演示 HSF Ops 子卡；其余子卡沿用同一结构");
+});
+document.querySelectorAll("[data-inspect]").forEach(el=>el.onclick=event=>{
+  if(el.tagName==="SUMMARY"&&event.target.closest("summary")===el){
+    setTimeout(()=>inspect(el.dataset.inspect,el),0);
+  }else inspect(el.dataset.inspect,el);
+});
+document.querySelector("[data-open-feature]").onclick=()=>{showView("feature");inspect("mr-core");say("已进入 Mixed-SAR 功能地图")};
+document.querySelectorAll("[data-back-feature]").forEach(btn=>btn.onclick=()=>showView("feature"));
+document.querySelectorAll(".session").forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll(".session").forEach(x=>x.classList.remove("on"));btn.classList.add("on");
+  say("原型只切换工作面标签，不改变 Task Map scope");
+});
+document.getElementById("open-source").onclick=()=>say("生产版将在原代码平台、Issue 系统或 VSCode 打开");
+document.getElementById("open-card").onclick=()=>{showView("child");say("已进入负责该对象的子卡")};
+document.getElementById("terminal-action").onclick=()=>say("终端保持独立视图；任务地图不会替代 Agent 会话");
+document.getElementById("new-tab-action").onclick=()=>say("原型：新标签动作未连接");
+document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
+
+const modeToggle=document.getElementById("mode-toggle");
+modeToggle.onclick=()=>{
+  canvas.classList.toggle("blocker-mode");
+  modeToggle.textContent=canvas.classList.contains("blocker-mode")?"显示完整结构":"只看阻塞";
+  modeToggle.classList.toggle("on",canvas.classList.contains("blocker-mode"));
+  say(canvas.classList.contains("blocker-mode")?"已隐藏已稳定工作流":"已恢复完整任务结构");
+};
+inspect("mr-core");
+</script>
+</body>
+</html>
