@@ -1250,6 +1250,9 @@
       // 可续、old 完成自动清场,两头都不刺。
       if(b.band==='done' && Date.parse(init.last_activity_at) < Date.now()-DONE_GRACE_DAYS*864e5) continue;
       const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
+      const tasksTotal=Number.isFinite(init.tasks_total)?init.tasks_total:tasks.length;
+      const tasksPending=Number.isFinite(init.tasks_pending)?init.tasks_pending:
+        tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length;
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
@@ -1257,7 +1260,7 @@
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
         resource_events:init.resource_events||[],   // DD-035 S4: status-transition events
         merge_status:init.merge_status||null,
-        tasks_total:tasks.length, tasks_pending:tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length,
+        tasks_total:tasksTotal, tasks_pending:tasksPending,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         // A blank Codex Card has no SID yet; its launch token remains the live
         // terminal route until SessionStart binds the conversation.
@@ -1279,9 +1282,10 @@
     for(const a of (ARCHIVED||[])){ const init=a.init||{}; if(!init.id||_seen.has(init.id))continue;
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
+      const tasksTotal=Number.isFinite(init.tasks_total)?init.tasks_total:tasks.length;
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
         band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
-        artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
+        artifacts:init.artifacts||[], blockers:[], tasks_total:tasksTotal, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
@@ -1395,7 +1399,8 @@
     if(_loadDataFlight)return _loadDataFlight;
     const flight=(async()=>{try{
       const activeSid=document.getElementById('termModal')?.dataset.sid||'';
-      const dataUrl=ORIGIN+'/api/data'+(activeSid?'?active_sid='+encodeURIComponent(activeSid):'');
+      const dataUrl=ORIGIN+'/api/data?view=workbench'+
+        (activeSid?'&active_sid='+encodeURIComponent(activeSid):'');
       const liveRequest=_es?Promise.resolve({live:LIVE}):fetch(ORIGIN+'/api/live').then(r=>r.json()).catch(()=>({live:{}}));
       const [d,l]=await Promise.all([fetch(dataUrl).then(r=>r.json()),liveRequest]);
       MINDMAP=(d&&d.mindmap)||{workspaces:[]}; LIVE=(l&&l.live)||{};

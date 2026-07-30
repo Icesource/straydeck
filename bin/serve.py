@@ -3833,6 +3833,53 @@ def _recent_archive_records(now: datetime | None = None) -> list:
     return recent
 
 
+def _compact_workbench_tasks(data: dict) -> None:
+    """Replace task detail with the two counts the cockpit actually renders.
+
+    This projection is opt-in (`/api/data?view=workbench`).  The default
+    response remains unchanged for native/legacy consumers.  dashboard.json is
+    loaded afresh for each request, so its initiatives may be compacted in
+    place; cached archive records must be copied before removing their tasks.
+    """
+    def compact(init: dict) -> None:
+        tasks = init.pop("tasks", None)
+        if tasks is None:
+            init.setdefault("tasks_total", 0)
+            init.setdefault("tasks_pending", 0)
+            return
+        if not isinstance(tasks, list):
+            tasks = []
+        init["tasks_total"] = len(tasks)
+        init["tasks_pending"] = sum(
+            1 for task in tasks
+            if isinstance(task, dict) and (
+                task.get("status")
+                or ("done" if task.get("done") else "pending")
+            ) == "pending"
+        )
+
+    mindmap = data.get("mindmap")
+    if isinstance(mindmap, dict):
+        for workspace in mindmap.get("workspaces") or []:
+            if not isinstance(workspace, dict):
+                continue
+            for initiative in workspace.get("initiatives") or []:
+                if isinstance(initiative, dict):
+                    compact(initiative)
+
+    projected = []
+    for record in data.get("archived") or []:
+        if not isinstance(record, dict):
+            continue
+        item = dict(record)
+        initiative = record.get("init")
+        if isinstance(initiative, dict):
+            item["init"] = dict(initiative)
+            compact(item["init"])
+        projected.append(item)
+    data["archived"] = projected
+
+
 def _archived_sids() -> set:
     """Sessions of every archived card on disk. An archived card left the
     dashboard on purpose — its created-cards entry must NOT re-merge as a ghost
@@ -5039,6 +5086,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
     def _handle_data(self):
         active_sid = ""
+        view = ""
         try:
             _rekey_captured_terminals()
         except Exception:
@@ -5047,7 +5095,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # card on the short hot TTL while every other quiet card stays at 120s.
         # This only schedules background work; /api/data always serves promptly.
         try:
-            active_sid = (parse_qs(urlparse(self.path).query).get("active_sid") or [""])[0]
+            query = parse_qs(urlparse(self.path).query)
+            active_sid = (query.get("active_sid") or [""])[0]
+            view = (query.get("view") or [""])[0]
             if active_sid:
                 _request_codeloc_refresh(active_sid, _CODELOC_ACTIVE_TTL)
         except Exception:
@@ -5124,6 +5174,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # Older history has its own compact /api/archive-weeks endpoint; do not
         # resend every historical task/artifact on each fallback snapshot.
         data["archived"] = _recent_archive_records()
+        if view == "workbench":
+            _compact_workbench_tasks(data)
         sys.path.insert(0, str(REPO_ROOT / "bin"))
         # Lifecycle state so the dashboard banner can hot-refresh.
         try:
