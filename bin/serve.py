@@ -2870,6 +2870,23 @@ def _ttyd_server_args(ttyd: str, port: int) -> list[str]:
     return [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W"]
 
 
+def _ttyd_terminal_options(title: str) -> list[str]:
+    """Common xterm options for every embedded ttyd launch path.
+
+    Canvas is materially cheaper than DOM for long Agent transcripts while
+    xterm's selection API keeps the existing clipboard bridge renderer
+    independent.  Keep DOM/WebGL as explicit diagnostic overrides.
+    """
+    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
+    if renderer not in {"canvas", "dom", "webgl"}:
+        renderer = "canvas"
+    return [
+        "-t", "titleFixed=" + title,
+        "-t", "rendererType=" + renderer,
+        "-t", "rightClickSelectsWord=true",
+    ]
+
+
 def _ttyd_patched_index():
     """Path to a cached copy of ttyd's index.html with copy-on-select fixed for
     the embedded (cross-origin iframe) case, or None.
@@ -3032,9 +3049,7 @@ def _spawn_holder_adapter(ttyd: str, identity: str, ent: dict) -> dict:
     args = [
         *_ttyd_server_args(ttyd, port),
         "-b", f"/term/{identity}",
-        "-t", "titleFixed=" + identity[:8],
-        "-t", "rendererType=dom",
-        "-t", "rightClickSelectsWord=true",
+        *_ttyd_terminal_options(identity[:8]),
         *_ttyd_look(),
     ]
     idx = _ttyd_patched_index()
@@ -6132,17 +6147,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # would panic with "trying to attach to the current session". Clearing
         # it makes ttyd's shell a fresh client that can attach/mirror.
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
-        # rendererType=dom → terminal is real selectable DOM text (canvas/webgl
-        #   is pixels → unselectable). Enables drag-select + ⌘C / right-click Copy.
+        # xterm owns selection independently of its renderer. The patched index
+        # forwards term.getSelection() through Clipboard API, so Canvas keeps
+        # drag-select + ⌘C / right-click Copy without thousands of DOM rows.
         # rightClickSelectsWord=true → right-click selects the word under cursor.
         # -I patched index → suppresses the browser's own context menu so it no
         #   longer pops over the selection (the rightClickSelectsWord option alone
         #   does NOT stop it). Falls back to no -I if patching fails.
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
-                "-t", "titleFixed=" + sid[:8],
-                "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options(sid[:8]),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
@@ -6285,8 +6299,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             child_env["STRAY_CHAT_TOKEN"] = token
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",
-                "-t", "titleFixed=chat", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options("chat"),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
@@ -6444,8 +6457,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         child_env["STRAY_CREATED_TOKEN"] = token
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
-                "-t", "titleFixed=new", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options("new"),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:

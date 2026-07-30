@@ -12,7 +12,8 @@ the behavior on current `main`.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
    DD-044 and the newer process-ownership decision DD-051. Read DD-050 when
-   changing the technical-debt program itself.
+   changing the technical-debt program itself. Read DD-052 before changing
+   ttyd rendering, workbench polling or background terminal performance.
 3. Validate in proportion to risk: start with the smallest owning check and
    escalate only when the changed boundary requires it. Run `bin/check` only
    when making a full-repository green claim, not merely because a commit is
@@ -210,6 +211,10 @@ full-repository gate, not a default pre-commit hook.
 
 ## Hook and development-loop performance invariants
 
+- DD-052 owns workbench performance budgets. Embedded ttyd defaults to Canvas
+  while selection/copy stays renderer-independent; DOM is a diagnostic
+  fallback, not the normal path. Full dashboard snapshots are recovery
+  backstops, not a substitute for SSE or causal commands.
 - `UserPromptSubmit` is synchronous input latency. Stray's entire owned path
   must use one stdin read and one Python interpreter, with no Agent call,
   network request, full JSONL extraction, repository scan or background wait.

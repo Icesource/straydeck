@@ -30,6 +30,25 @@ test('dashboard refresh never auto-creates ttyds for attention cards', async () 
   expect(source).not.toContain('_preWarmed');
 });
 
+test('steady work surface and resource polling back off without delaying pending AI work', async ({ page }) => {
+  await mount(page);
+  const delays = await page.evaluate(() => {
+    document.body.classList.remove('surface-mode');
+    const board = dataPollDelay();
+    document.body.classList.add('surface-mode');
+    const surface = dataPollDelay();
+    READER_CARDS.pending = { resources: [{ enrichment_state: 'pending' }] };
+    READER_CARDS.ready = { resources: [{ enrichment_state: 'ready' }] };
+    return {
+      board,
+      surface,
+      pending: readerPollDelay('pending'),
+      ready: readerPollDelay('ready'),
+    };
+  });
+  expect(delays).toEqual({ board: 15000, surface: 60000, pending: 4000, ready: 30000 });
+});
+
 test('only the visible terminal may report a slow first frame', async ({ page }) => {
   await mount(page);
   const state = await page.evaluate(() => {
