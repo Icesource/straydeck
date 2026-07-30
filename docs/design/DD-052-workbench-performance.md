@@ -221,6 +221,21 @@ Session id/Attempt token，却连带加载 attempts、terminals、attention 和 
 Store 因此提供一次查询的最小 workbench terminal projection：生产数据副本中位数
 由 41.1 ms 降到 1.27 ms，且当前 Session 必须优先于当前 Attempt token。
 
+`74b82b2` 部署到生产 `9876` 后做了两轮只读验收：
+
+- 45 秒、每秒串行请求 live/terminal-tabs/workbench 的负载下，serve CPU 中位数
+  1.1%、P95 7.4%；`/api/live` 中位数 6.1 ms、P95 10.7 ms；
+- 随后连续 330 秒、每秒请求一次 `/api/live`，跨过 deferred retry 周期，serve CPU
+  中位数 1.9%、P95 10.2%、P99 13.2%。只有 2 个离散样本超过 20%，没有连续高占用；
+  `/api/live` 中位数 6.1 ms、P95 13.4 ms、最大 63.1 ms，0 次超过 100 ms；
+- 工作面浏览器契约 41 项全部通过，覆盖刷新退避、资源自适应、SSE、冷/热 terminal
+  恢复、零闪烁切卡和 adapter 重建。
+
+同一负载下 workbench 完整投影中位数约 44 ms、响应约 126 KB。它已经是 60 秒一次
+的恢复兜底且不在 terminal WebSocket 输入链路上；继续为这 44 ms 引入跨文件缓存与
+失效协议，会增加比收益更大的状态复杂度，因此本轮明确停止在此处。只有新的用户可感知
+证据或性能预算回归，才重新打开该边界。
+
 ## 4. 性能预算
 
 - ttyd renderer 配置必须由一个 helper 统一拥有；
