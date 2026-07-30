@@ -57,6 +57,45 @@ def test_session_exists_checks_codex_rollout_before_extract(tmp_path, monkeypatc
     assert serve._session_jsonl_exists("codex-sid") is True
 
 
+def test_session_exists_prefers_extracted_source_file(tmp_path, monkeypatch):
+    sid = "metadata-codex-sid"
+    transcript = tmp_path / f"rollout-{sid}.jsonl"
+    transcript.write_text("{}\n")
+    metadata = tmp_path / "sessions"
+    metadata.mkdir()
+    (metadata / f"{sid}.json").write_text(json.dumps({
+        "source_file": str(transcript),
+    }))
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+
+    def unexpected_agent_lookup(_sid):
+        raise AssertionError("direct source_file must avoid transcript tree scan")
+
+    monkeypatch.setattr(serve, "_agent_for_sid", unexpected_agent_lookup)
+
+    assert serve._session_jsonl_exists(sid) is True
+    assert serve._JSONL_PATH_CACHE[sid] == str(transcript)
+
+
+def test_session_path_miss_is_not_cached(tmp_path, monkeypatch):
+    sid = "not-created-yet"
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PROJECTS_DIR", tmp_path / "claude-projects")
+
+    assert serve._session_jsonl_path(sid) is None
+    assert sid not in serve._JSONL_PATH_CACHE
+
+    transcript = tmp_path / "later.jsonl"
+    transcript.write_text("{}\n")
+    metadata = tmp_path / "sessions"
+    metadata.mkdir()
+    (metadata / f"{sid}.json").write_text(json.dumps({
+        "source_file": str(transcript),
+    }))
+
+    assert serve._session_jsonl_path(sid) == str(transcript)
+
+
 def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monkeypatch):
     created = _pending(tmp_path)
     terminals = {

@@ -1825,8 +1825,10 @@ _JSONL_PATH_CACHE: dict = {}
 
 def _session_jsonl_path(sid: str):
     """Cached path to a session's transcript jsonl (stable for a session)."""
-    if sid in _JSONL_PATH_CACHE:
-        return _JSONL_PATH_CACHE[sid]
+    cached = _JSONL_PATH_CACHE.get(sid)
+    if cached and os.path.isfile(cached):
+        return cached
+    _JSONL_PATH_CACHE.pop(sid, None)
     p = None
     try:
         p = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("source_file")
@@ -1838,7 +1840,11 @@ def _session_jsonl_path(sid: str):
             p = str(hits[0]) if hits else None
         except Exception:
             p = None
-    _JSONL_PATH_CACHE[sid] = p
+    # A positive transcript path is stable enough to cache, but file existence
+    # is still checked above. Never cache a miss: a blank/new card can acquire
+    # its first transcript immediately after this read.
+    if p:
+        _JSONL_PATH_CACHE[sid] = p
     return p
 
 
@@ -2372,17 +2378,51 @@ def _bind_captured_sessions() -> list[tuple[str, str]]:
         created = _created.load(str(CREATED_JSON))
     except Exception:
         return []
+    # The compatibility inbox is append-like and keeps already-drained entries.
+    # Resolve those entries from one small control-plane projection instead of
+    # rebuilding public_state (card + attempts + terminals + events) per SID on
+    # every /api/data read.
+    cards_by_id = {}
+    cards_by_token = {}
+    cards_by_sid = {}
+    try:
+        for card in store.cards(include_deleted=True):
+            card_id = str(card.get("id") or "")
+            token = str(card.get("legacy_token") or "")
+            current_sid = str(card.get("current_session_id") or "")
+            if card_id:
+                cards_by_id[card_id] = card
+            if token:
+                cards_by_token[token] = card
+            if current_sid:
+                cards_by_sid[current_sid] = card
+    except Exception:
+        # A rolling-upgrade/schema mismatch must keep the old, slower path
+        # available until the long-lived serve owner is restarted.
+        cards_by_id = {}
+        cards_by_token = {}
+        cards_by_sid = {}
     bound = []
     for token, ent in created.items():
         if not isinstance(ent, dict):
             continue
         sid = str(ent.get("sid") or "")
         agent = str(ent.get("agent") or "")
-        if not sid or not (agent == "codex" or _session_jsonl_exists(sid)):
+        if not sid:
+            continue
+        cached_card = (
+            cards_by_id.get(str(ent.get("card_id") or ""))
+            or cards_by_token.get(str(token))
+            or cards_by_sid.get(sid)
+        )
+        if cached_card and str(cached_card.get("current_session_id") or "") == sid:
+            continue
+        if agent != "codex" and not _session_jsonl_exists(sid):
             continue
         try:
             card_id = (
-                ent.get("card_id")
+                (cached_card or {}).get("id")
+                or ent.get("card_id")
                 or store.card_for_token(str(token))
                 or store.card_for_sid(sid)
             )
@@ -3127,6 +3167,15 @@ def _session_jsonl_exists(sid: str) -> bool:
     """Does this session have an on-disk conversation yet? Resume hard-fails
     ("No conversation found", ttyd shows [exited]) when it doesn't. Agent-aware:
     codex rollouts live in a different (date-sharded) tree than claude's."""
+    try:
+        # Extraction records the exact transcript path.  In the steady state
+        # this avoids recursively globbing the entire Codex rollout tree for
+        # every compatibility entry on every dashboard read.
+        source_file = _session_jsonl_path(sid)
+        if source_file and os.path.isfile(source_file):
+            return True
+    except Exception:
+        pass
     try:
         ag = _agent_for_sid(sid)
         if ag.name == "codex":
@@ -3910,20 +3959,30 @@ def _merge_pending_cards(mindmap: dict) -> int:
     # registry entry must not resurrect an archived/deleted Card merely because
     # its old dashboard row is absent.
     store = _control_store()
+    control_cards = []
     if store is not None:
         try:
+            control_cards = store.cards(include_deleted=True)
             tomb.update(
-                str(card["id"]) for card in store.cards(include_deleted=True)
+                str(card["id"]) for card in control_cards
                 if card.get("work_state") in {"archived", "deleting", "deleted"}
             )
         except Exception:
-            pass
+            control_cards = []
     # 待开工检测:Claude 看 project jsonl,Codex 看 date-sharded rollout. 不能只
     # 扫 PROJECTS_DIR,否则已开工的 Codex 卡会永远显示「待开工」。
     started = set()
+    # A current_session_id can only be written by bind_session after the
+    # SessionStart/transcript proof boundary. Reuse that authoritative fact for
+    # old compatibility entries whose transcript was later moved or deleted.
+    bound_sids = {
+        str(card.get("current_session_id") or "")
+        for card in control_cards
+        if card.get("current_session_id")
+    }
     for ent in doc.values():
         s = ent.get("sid") if isinstance(ent, dict) else None
-        if s and _session_jsonl_exists(s):
+        if s and (str(s) in bound_sids or _session_jsonl_exists(s)):
             started.add(s)
     # DD-048 separates identity binding from user readiness. In particular a
     # blank Codex terminal can be interactive before it has a SID/JSONL. Let
@@ -3932,8 +3991,9 @@ def _merge_pending_cards(mindmap: dict) -> int:
     ready_for_input = set()
     if store is not None:
         try:
-            for card in store.cards():
-                if card.get("attention_phase") == "not_started":
+            for card in control_cards:
+                if (card.get("work_state") != "deleted"
+                        and card.get("attention_phase") == "not_started"):
                     ready_for_input.add(str(card["id"]))
         except Exception:
             pass
