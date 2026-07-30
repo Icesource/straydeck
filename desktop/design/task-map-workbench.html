@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Stray · 任务地图显式类型原型</title>
+<title>Stray · 任务地图资源车道原型</title>
 <!--
-  v4 · explicit object type
+  v5 · semantic resource lanes
   - Object type and task role are separate axes.
   - Every resource uses one row grammar: type / title + context / live status.
-  - Workstream headings explain why an object belongs; the type column says what it is.
+  - Workstreams contain stable delivery / basis / result lanes so unlike objects do not mix.
   - Attention is a filtered list using the same rows, not a second card language.
   - Status remains the only use of semantic colour.
   - Prototype data only; no production connection.
@@ -80,6 +80,8 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .outline{margin-top:18px}.outline-section{display:grid;grid-template-columns:155px minmax(0,1fr);border-top:1px solid var(--line);padding:15px 0}.outline-section:first-child{border-top:0}
 .section-name h3{margin:0;font-size:12px}.section-name p{margin:5px 20px 0 0;color:var(--faint);font-size:8.8px;line-height:1.5}.section-name .count{display:block;margin-top:10px;font:8px var(--mono);color:var(--faint)}
 .section-content{min-width:0}
+.lane-stack{display:grid;gap:10px}.resource-lane{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:start;min-width:0}.lane-label{padding:10px 10px 0 0}.lane-label b{display:block;font-size:9px;font-weight:620;color:var(--muted)}.lane-label span{display:block;margin-top:4px;font:7.5px var(--mono);color:var(--faint)}.resource-lane .resource-list{min-width:0}.resource-lane.basis .resource-list,.resource-lane.result .resource-list{background:#121318}.resource-lane.basis .resource-copy b,.resource-lane.result .resource-copy b{font-weight:520}
+.lane-stack.compact{gap:7px}.lane-stack.compact .resource-lane{grid-template-columns:65px minmax(0,1fr)}.lane-stack.compact .lane-label{padding-top:9px}.lane-stack.compact .resource-row{grid-template-columns:66px minmax(0,1fr) 78px;padding-left:7px;padding-right:7px;gap:8px}.lane-stack.compact .resource-copy b{font-size:10.3px}.lane-stack.compact .resource-copy small{font-size:8.5px}
 .focus-only .outline,.focus-only .research{display:none}
 .research{margin-left:155px;border-top:1px dashed #373840}.research summary{list-style:none;cursor:pointer}.research summary::-webkit-details-marker{display:none}.research summary .resource-row{pointer-events:none}.research[open] summary .resource-row{border-bottom:1px solid #292a30}.research .resource-list{border-top:0}.research .resource-row{grid-template-columns:74px minmax(0,1fr) 122px;padding-left:10px;padding-right:10px}
 .disclosure::after{content:"展开";color:var(--muted)}.research[open] .disclosure::after{content:"收起"}
@@ -150,32 +152,36 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
             <div class="outline">
               <section class="outline-section" data-focus="true">
                 <div class="section-name"><h3>需求与设计</h3><p>定义目标和验收边界</p><span class="count">2 项</span></div>
-                <div class="section-content resource-list">
-                  <button class="resource-row" data-inspect="issue-serialization"><span class="resource-type"><span>ISSUE</span></span><span class="resource-copy"><b>#18396 · 序列化参数语义</b><small>主卡输入 · 定义验收边界</small></span><span class="resource-state ok">已确认</span></button>
-                  <button class="resource-row" data-inspect="doc-design"><span class="resource-type"><span>DOC</span></span><span class="resource-copy"><b>Mixed-SAR 双向兼容设计</b><small>主卡文档 · 参数语义与兼容范围</small></span><span class="resource-state">当前版本</span></button>
+                <div class="section-content lane-stack">
+                  <div class="resource-lane"><div class="lane-label"><b>需求</b><span>1 项</span></div><div class="resource-list"><button class="resource-row" data-inspect="issue-serialization"><span class="resource-type"><span>ISSUE</span></span><span class="resource-copy"><b>#18396 · 序列化参数语义</b><small>主卡输入 · 定义验收边界</small></span><span class="resource-state ok">已确认</span></button></div></div>
+                  <div class="resource-lane basis"><div class="lane-label"><b>设计依据</b><span>1 项</span></div><div class="resource-list"><button class="resource-row" data-inspect="doc-design"><span class="resource-type"><span>DOC</span></span><span class="resource-copy"><b>Mixed-SAR 双向兼容设计</b><small>主卡文档 · 参数语义与兼容范围</small></span><span class="resource-state">当前版本</span></button></div></div>
                 </div>
               </section>
 
               <section class="outline-section" data-focus="true">
                 <div class="section-name"><h3>运行时实现</h3><p>由 HSF Core 子卡负责</p><span class="count">2 个 MR</span></div>
-                <div class="section-content resource-list">
-                  <button class="resource-row" data-inspect="mr-core"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2768 · 序列化接口</b><small>hsf-core · HSF Core 子卡 · 上游 API 契约</small></span><span class="resource-state ok">已就绪</span></button>
-                  <button class="resource-row" data-inspect="mr-runtime"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2771 · Runtime 实现</b><small>hsf-core · HSF Core 子卡 · 被 E2E 依赖</small></span><span class="resource-state warn">缺 1 评审</span></button>
+                <div class="section-content lane-stack">
+                  <div class="resource-lane"><div class="lane-label"><b>交付物</b><span>2 项</span></div><div class="resource-list">
+                    <button class="resource-row" data-inspect="mr-core"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2768 · 序列化接口</b><small>hsf-core · HSF Core 子卡 · 上游 API 契约</small></span><span class="resource-state ok">已就绪</span></button>
+                    <button class="resource-row" data-inspect="mr-runtime"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2771 · Runtime 实现</b><small>hsf-core · HSF Core 子卡 · 被 E2E 依赖</small></span><span class="resource-state warn">缺 1 评审</span></button>
+                  </div></div>
                 </div>
               </section>
 
               <section class="outline-section" data-focus="true">
                 <div class="section-name"><h3>Mock 与验证</h3><p>两个子卡各自交付</p><span class="count">3 项</span></div>
-                <div class="section-content resource-list">
-                  <button class="resource-row" data-inspect="mr-mock"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!193 · Mini Mock 参数透传</b><small>hsfops-mini · HSF Ops 子卡 · 依赖 !2768</small></span><span class="resource-state bad">CI 失败</span></button>
-                  <button class="resource-row" data-inspect="mr-e2e"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!311 · Mixed-SAR 跨版本矩阵</b><small>hsf-test-suite · E2E 子卡 · 等待 !2771</small></span><span class="resource-state warn">等上游</span></button>
-                  <button class="resource-row" data-inspect="report-validation"><span class="resource-type"><span>REPORT</span></span><span class="resource-copy"><b>Mixed-SAR 跨版本验证报告</b><small>E2E 子卡 · HSF1 / HSF2 兼容矩阵</small></span><span class="resource-state ok">16 / 16 通过</span></button>
+                <div class="section-content lane-stack">
+                  <div class="resource-lane"><div class="lane-label"><b>交付物</b><span>2 项</span></div><div class="resource-list">
+                    <button class="resource-row" data-inspect="mr-mock"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!193 · Mini Mock 参数透传</b><small>hsfops-mini · HSF Ops 子卡 · 依赖 !2768</small></span><span class="resource-state bad">CI 失败</span></button>
+                    <button class="resource-row" data-inspect="mr-e2e"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!311 · Mixed-SAR 跨版本矩阵</b><small>hsf-test-suite · E2E 子卡 · 等待 !2771</small></span><span class="resource-state warn">等上游</span></button>
+                  </div></div>
+                  <div class="resource-lane result"><div class="lane-label"><b>验证结果</b><span>1 项</span></div><div class="resource-list"><button class="resource-row" data-inspect="report-validation"><span class="resource-type"><span>REPORT</span></span><span class="resource-copy"><b>Mixed-SAR 跨版本验证报告</b><small>E2E 子卡 · HSF1 / HSF2 兼容矩阵</small></span><span class="resource-state ok">16 / 16 通过</span></button></div></div>
                 </div>
               </section>
 
               <section class="outline-section" data-focus="false">
                 <div class="section-name"><h3>文档与交付</h3><p>功能的正式出口</p><span class="count">1 个 MR</span></div>
-                <div class="section-content resource-list"><button class="resource-row" data-inspect="mr-docs"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!71 · Mixed-SAR 接入与迁移手册</b><small>hsf-docs · 文档子卡 · 正式交付说明</small></span><span class="resource-state ok">已合并</span></button></div>
+                <div class="section-content lane-stack"><div class="resource-lane"><div class="lane-label"><b>交付物</b><span>1 项</span></div><div class="resource-list"><button class="resource-row" data-inspect="mr-docs"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!71 · Mixed-SAR 接入与迁移手册</b><small>hsf-docs · 文档子卡 · 正式交付说明</small></span><span class="resource-state ok">已合并</span></button></div></div></div>
               </section>
             </div>
 
@@ -197,8 +203,8 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
           <div class="child-content">
             <section class="child-section child-primary"><h3>本卡负责</h3><div class="resource-list"><button class="resource-row" data-inspect="mr-mock"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!193 · Mini Mock 参数透传</b><small>hsfops-mini · 当前子卡实际分支</small></span><span class="resource-state bad">CI 失败</span></button></div></section>
             <div class="deps">
-              <section class="child-section"><h4>上游依赖</h4><div class="resource-list"><button class="resource-row" data-inspect="mr-core"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2768 · HSF Core API</b><small>hsf-core · 接口依赖</small></span><span class="resource-state ok">已就绪</span></button><button class="resource-row" data-inspect="issue-serialization"><span class="resource-type"><span>ISSUE</span></span><span class="resource-copy"><b>#18396 · 序列化参数语义</b><small>主卡输入 · 设计依据</small></span><span class="resource-state ok">已确认</span></button></div></section>
-              <section class="child-section"><h4>下游影响</h4><div class="resource-list"><button class="resource-row" data-inspect="mr-e2e"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!311 · Mixed-SAR E2E</b><small>hsf-test-suite · 等待本卡</small></span><span class="resource-state warn">等上游</span></button><button class="resource-row" data-inspect="mr-docs"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!71 · 接入文档</b><small>hsf-docs · 正式交付说明</small></span><span class="resource-state ok">已合并</span></button></div></section>
+              <section class="child-section"><h4>上游依赖</h4><div class="lane-stack compact"><div class="resource-lane"><div class="lane-label"><b>接口</b></div><div class="resource-list"><button class="resource-row" data-inspect="mr-core"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!2768 · HSF Core API</b><small>hsf-core · 接口依赖</small></span><span class="resource-state ok">已就绪</span></button></div></div><div class="resource-lane basis"><div class="lane-label"><b>依据</b></div><div class="resource-list"><button class="resource-row" data-inspect="issue-serialization"><span class="resource-type"><span>ISSUE</span></span><span class="resource-copy"><b>#18396 · 序列化参数语义</b><small>主卡输入 · 设计依据</small></span><span class="resource-state ok">已确认</span></button></div></div></div></section>
+              <section class="child-section"><h4>下游影响</h4><div class="lane-stack compact"><div class="resource-lane"><div class="lane-label"><b>交付物</b></div><div class="resource-list"><button class="resource-row" data-inspect="mr-e2e"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!311 · Mixed-SAR E2E</b><small>hsf-test-suite · 等待本卡</small></span><span class="resource-state warn">等上游</span></button><button class="resource-row" data-inspect="mr-docs"><span class="resource-type"><span>MR</span></span><span class="resource-copy"><b>!71 · 接入文档</b><small>hsf-docs · 正式交付说明</small></span><span class="resource-state ok">已合并</span></button></div></div></div></section>
             </div>
           </div>
         </section>
