@@ -92,10 +92,22 @@ function docker(args) {
 
 function inputPromptReady(route) {
   try {
-    const entry = JSON.parse(
-      docker(['cat', '/app/cache/terminals.json']) || '{}',
-    )[route];
-    if (!entry?.name) return false;
+    const holderName = docker([
+      'python3',
+      '-c',
+      [
+        'import sqlite3, sys',
+        'con = sqlite3.connect("/app/cache/control-plane.sqlite")',
+        'row = con.execute(',
+        '  "SELECT holder_name FROM terminal_runtime "',
+        '  "WHERE identity_key=? OR route_key=?",',
+        '  (sys.argv[1], sys.argv[1]),',
+        ').fetchone()',
+        'print(row[0] if row and row[0] else "")',
+      ].join('\n'),
+      route,
+    ]);
+    if (!holderName) return false;
     const panePid = execFileSync(
       'docker',
       [
@@ -109,7 +121,7 @@ function inputPromptReady(route) {
         'display-message',
         '-p',
         '-t',
-        entry.name,
+        holderName,
         '#{pane_pid}',
       ],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },

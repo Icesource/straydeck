@@ -1436,6 +1436,12 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
         print(f"[serve] refused stale terminal stop ({detail}): {identity}",
               file=sys.stderr)
         return False
+    # A process that has already exited satisfies the stop command.  Requiring
+    # its argv to remain observable turns the normal "ttyd died, holder lives"
+    # recovery path into a false stale-identity conflict.  PID reuse remains
+    # protected below: a live replacement must still match route and port.
+    if not _pid_alive(pid):
+        return True
     if not _ttyd_process_matches(entry):
         print(f"[serve] refused terminal stop after PID/route mismatch: {identity}",
               file=sys.stderr)

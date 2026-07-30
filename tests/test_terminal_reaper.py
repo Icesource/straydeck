@@ -290,6 +290,7 @@ class TestTerminalStopAuthority(unittest.TestCase):
         with mock.patch.object(serve, "_owns_terminal_registry",
                                return_value=True), \
              mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_pid_alive", return_value=True), \
              mock.patch.object(serve, "_ttyd_process_matches",
                                return_value=False), \
              mock.patch.object(serve, "_kill_pid_verified") as kill:
@@ -302,6 +303,7 @@ class TestTerminalStopAuthority(unittest.TestCase):
         with mock.patch.object(serve, "_owns_terminal_registry",
                                return_value=True), \
              mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_pid_alive", return_value=True), \
              mock.patch.object(serve, "_ttyd_process_matches",
                                return_value=True), \
              mock.patch.object(serve, "_kill_pid_verified",
@@ -310,6 +312,19 @@ class TestTerminalStopAuthority(unittest.TestCase):
         store.authorize_terminal_stop.assert_called_once_with(
             "card", revision=7, route_key="route-one", pid=42, port=9010)
         kill.assert_called_once_with(42)
+
+    def test_authorized_dead_runtime_is_already_stopped(self):
+        store = mock.Mock()
+        store.authorize_terminal_stop.return_value = (True, "authorized")
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_pid_alive", return_value=False), \
+             mock.patch.object(serve, "_ttyd_process_matches") as matches, \
+             mock.patch.object(serve, "_kill_pid_verified") as kill:
+            self.assertTrue(serve._stop_terminal_adapter("card", self.entry()))
+        matches.assert_not_called()
+        kill.assert_not_called()
 
     def test_duplicate_scanner_is_diagnostic_only(self):
         old = serve._TERMINALS
