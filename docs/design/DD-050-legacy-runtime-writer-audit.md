@@ -245,6 +245,12 @@ runtime revision，再 spawn 并回填 PID/port；崩溃恢复由预留 row 和�
   必须在隔离真实环境通过；生产切换再使用离线幂等导入和备份，并确认重启后旧
   `terminals.json` 的 hash/mtime 不变化。完成这层之前不得宣称本批已可切生产。
 
+2026-07-30 的隔离验收已由 `control-plane-recovery-e2e.js` 覆盖并通过：真实 Codex
+Card 首次绑定、ttyd-only 重挂、holder 丢失后的 durable resume、serve-only 重启
+原链收养，以及永久无 Card 的常驻 Codex 闲聊（首条消息经 launch token、随后绑定
+sid、ttyd 重挂、serve 重启复用）均保持单 driver，最终 SQLite audit clean。尚未完成
+的是生产离线导入、旧文件 hash/mtime 冻结验证和生产拓扑观察，二者不可混称。
+
 ## 8. 其余运行时 JSON/JSONL 的完整性边界
 
 以下是源码中其余持久化 JSON/JSONL writer。它们仍需各自生命周期，但没有证据表明会
