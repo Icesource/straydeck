@@ -225,6 +225,14 @@ full-repository gate, not a default pre-commit hook.
 - Hook-driven content pipelines must enter through `pipeline-trigger.sh`.
   Duplicate/burst events are durable markers drained by one owner; never launch
   overlapping `extract.py` processes to make the UI look fresher.
+- Hook inbox draining is a serve-owned write path, never part of `/api/live`,
+  SSE or another UI read. Unbound facts from ordinary external Agent sessions
+  stay durable but use a bounded retry cadence; they must neither be reparsed
+  every second nor starve newer facts that already resolve to a Card.
+- Hot compatibility projections query only the fields they render. In
+  particular, workbench terminal tabs resolve the current Session id/current
+  Attempt token in one Store projection; they must not rebuild each Card
+  through `public_state()` merely to render tab identities.
 - When the development loop feels slow, measure before changing behavior:
   baseline a no-op Python process, a git lookup, the hook itself, system load,
   and the relevant E2E phase timings. Distinguish host saturation from Stray's

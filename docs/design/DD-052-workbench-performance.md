@@ -194,6 +194,33 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 LAN 凭证可能出现在 `?k=` 等查询参数中。无论响应状态和日志模式如何，请求日志都
 必须先脱敏 `k`、`token`、`access_token` 与 `api_key`，不得把凭证写进持久日志。
 
+### 3.12 Attention 收件箱与热读模型解耦
+
+生产诊断发现，Attention 收件箱中有 748 份当日 hook envelope，其中约 705 份来自
+尚未绑定 Stray Card 的普通 Codex CLI 会话。旧实现让每个 `/api/live`/SSE 快照先
+按文件名顺序消费前 256 份；这些合法但暂时无法归属的 envelope 会保留 24 小时，因而
+同一批文件每秒被重新解析、查询 SQLite，并遮住排在后面的已绑定事件。
+
+这不是 SQLite 本身慢，而是读路径错误承担了命令所有权。决策如下：
+
+- hook 仍只负责写入版本中立、可重放的 durable envelope；
+- 唯一长驻的 serve owner 在独立后台循环中消费 inbox，UI 热读只查询 SQLite；
+- 进程内记住暂时无法归属的文件，目录修订变化时立即处理新文件，并每 5 分钟有界
+  重试 deferred 集合；
+- 一个 drain pass 跳过已知 deferred 文件并处理多个有上限的 batch，避免外部会话
+  饿死后到达的已绑定 Card 事件；
+- envelope 本身不被改写或提前删除，重启后仍能重新归属；事件 idempotency 继续由
+  SQLite `events.event_id` 保证。
+
+生产数据副本上，旧 `_attention.drain` 每次热读约 340–397 ms。首次消费 748 份
+envelope 仍需约 1.43 s，但此成本只在 owner 启动/定期重试发生；同一目录修订的后续
+drain 约 0.1 ms，`_ui_live_snapshot` 稳态由约 381–570 ms 降到约 41–44 ms。
+
+同一诊断还发现 terminal-tabs 为 12 张打开卡逐个调用 `public_state()`，仅为取得
+Session id/Attempt token，却连带加载 attempts、terminals、attention 和 events。
+Store 因此提供一次查询的最小 workbench terminal projection：生产数据副本中位数
+由 41.1 ms 降到 1.27 ms，且当前 Session 必须优先于当前 Attempt token。
+
 ## 4. 性能预算
 
 - ttyd renderer 配置必须由一个 helper 统一拥有；
@@ -208,6 +235,9 @@ LAN 凭证可能出现在 `?k=` 等查询参数中。无论响应状态和日志
 - 后台 iframe 不得在没有真实 CPU/GPU 收益证据时被定时淘汰；
 - ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
 - 高频成功轮询不得默认写入持久请求日志，任何请求日志不得包含查询串凭证；
+- `/api/live`、SSE 和其他 UI 读路径不得消费 hook inbox 或重试 deferred envelope；
+- deferred hook facts 不得阻塞同一 inbox 中较新的、可归属 Card 的事实；
+- terminal-tabs 热投影不得逐卡调用 `public_state()`；
 - SSE 回调不得触发无边界并发刷新；
 - 性能修复不得修改 DD-051 的窗口激活域或 IME responder；
 - 生产 `9876` 不是性能测试夹具，浏览器和 ttyd 验证使用隔离端口。
@@ -222,6 +252,10 @@ LAN 凭证可能出现在 `?k=` 等查询参数中。无论响应状态和日志
 4. Python：adapter 重建要求 live holder，且只替换 ttyd；
 5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
 6. 组件回归：共享标签、资源阅读器和终端切换。
+
+真实 ttyd 验收读取 `window.term.buffer.active`，而不是
+`document.body.innerText`。Canvas renderer 不把终端行镜像成 DOM 文本，DOM 为空
+不能证明输出缺失。
 
 只有改动触及进程、凭证、生命周期或原生窗口边界时，才升级到 Docker/真实 Agent
 或 macOS 原生验收。

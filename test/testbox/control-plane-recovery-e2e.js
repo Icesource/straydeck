@@ -15,6 +15,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { terminalText } = require('./terminal-text');
 const { performance } = require('node:perf_hooks');
 
 function loadPlaywright() {
@@ -235,7 +236,7 @@ async function mountTerminal(context, url, expectedText) {
   await poll(
     'recovered holder repaint',
     async () => {
-      const text = await page.locator('body').innerText().catch(() => '');
+      const text = await terminalText(page);
       return text.includes(expectedText) ? text : null;
     },
     20_000,
@@ -279,7 +280,7 @@ async function main() {
             ),
             'read card state',
           );
-          const text = await pages[0].locator('body').innerText().catch(() => '');
+          const text = await terminalText(pages[0]);
           return state.conversation_phase === 'bound' &&
             state.attention_phase === 'done_unread' &&
             text.includes(marker)
@@ -437,7 +438,7 @@ async function main() {
         );
       }, 30_000);
       await poll('resident chat completion', async () => {
-        const text = await pages.at(-1).locator('body').innerText().catch(() => '');
+        const text = await terminalText(pages.at(-1));
         return text.includes(chatMarker) ? text : null;
       }, 90_000);
 

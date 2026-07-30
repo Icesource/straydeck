@@ -186,6 +186,38 @@ def test_resident_chat_survives_authoritative_workbench_reconciliation(
     assert store.workbench()["open_tab_refs"] == [card["card_id"]]
 
 
+def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    first = store.create_card(
+        idempotency_key="compact-first", launch_token="new-compact-first",
+        open_tab=False,
+    )
+    second = store.create_card(
+        idempotency_key="compact-second", launch_token="new-compact-second",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-compact-first", agent="codex",
+        launch_token="new-compact-first",
+    )
+    store.replace_workbench(
+        [first["card_id"], second["card_id"]],
+        second["card_id"],
+    )
+
+    def fail_public_state(_card_id):
+        raise AssertionError("terminal tab projection expanded public_state")
+
+    monkeypatch.setattr(store, "public_state", fail_public_state)
+
+    assert serve._control_terminal_tabs_doc(store) == {
+        "sids": ["sid-compact-first", "new-compact-second"],
+        "active": "new-compact-second",
+    }
+
+
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()

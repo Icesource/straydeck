@@ -65,6 +65,7 @@ def test_repeated_read_operations_close_every_sqlite_connection(store, monkeypat
     monkeypatch.setattr(control_plane.sqlite3, "connect", tracking_connect)
     for _ in range(10):
         store.workbench()
+        store.workbench_terminal_projection()
         store.cards()
         store.terminal_runtimes()
         store.snapshot()
@@ -764,6 +765,33 @@ def test_card_identity_and_public_state_are_card_first(store):
     assert state["terminal"]["transport_phase"] == "interactive"
     assert store.cards()[0]["id"] == created["card_id"]
     assert store.events(created["card_id"])
+
+
+def test_workbench_terminal_projection_uses_current_session_or_attempt_token(store):
+    bound = store.create_card(
+        idempotency_key="projection-bound", launch_token="bound-launch",
+    )
+    pending = store.create_card(
+        idempotency_key="projection-pending", launch_token="old-launch",
+    )
+    store.bind_session(
+        sid="bound-session", agent="codex", launch_token="bound-launch",
+    )
+    retried = store.retry_launch(
+        pending["card_id"], 1, idempotency_key="projection-retry",
+        launch_token="current-launch",
+    )
+    store.apply_system_tab("open", "chat::codex")
+
+    projection = store.workbench_terminal_projection()
+
+    assert projection["workbench"]["open_tab_refs"] == [
+        bound["card_id"], pending["card_id"], "chat::codex",
+    ]
+    assert projection["identities"] == {
+        bound["card_id"]: "bound-session",
+        pending["card_id"]: retried["token"],
+    }
 
 
 def test_legacy_done_status_maps_to_completed_work_state(tmp_path):

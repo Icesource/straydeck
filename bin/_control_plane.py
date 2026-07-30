@@ -1571,6 +1571,37 @@ class Store:
         with self.connection() as con:
             return self._workbench_row(con, profile)
 
+    def workbench_terminal_projection(self, profile: str = "default") -> dict[str, Any]:
+        """Return the workbench plus the minimal terminal route per Card.
+
+        The compatibility terminal-tabs endpoint is a hot read path.  It needs
+        only the current bound Session id, or the current launch token while a
+        conversation is still binding; loading every Card's attempts,
+        terminals, attention and events through ``public_state`` is both
+        unnecessary and noticeably expensive.
+        """
+        self.initialize()
+        with self.connection() as con:
+            workbench = self._workbench_row(con, profile)
+            card_ids = list(dict.fromkeys(
+                ref for ref in workbench["open_tab_refs"]
+                if ref not in SYSTEM_TAB_REFS
+            ))
+            identities: dict[str, str] = {}
+            if card_ids:
+                placeholders = ",".join("?" for _ in card_ids)
+                for row in con.execute(
+                    "SELECT c.id,c.current_session_id,a.token "
+                    "FROM cards c LEFT JOIN launch_attempts a "
+                    "ON a.id=c.current_attempt_id "
+                    f"WHERE c.id IN ({placeholders})",
+                    card_ids,
+                ):
+                    identity = row["current_session_id"] or row["token"]
+                    if identity:
+                        identities[row["id"]] = str(identity)
+            return {"workbench": workbench, "identities": identities}
+
     def resolve_card_id(self, identity: str) -> str | None:
         """Resolve an opaque card id, Session id, or launch token.
 

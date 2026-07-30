@@ -4,6 +4,7 @@ const { performance } = require('node:perf_hooks');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { terminalText } = require('./terminal-text');
 
 function loadPlaywright() {
   const candidates = [
@@ -166,7 +167,7 @@ async function main() {
 
     const bound = await timed(`bind real ${agent} SessionStart`, async () =>
       poll('SessionStart bind', async () => {
-        const text = await terminal.locator('body').innerText().catch(() => '');
+        const text = await terminalText(terminal);
         assertAgentEnvironment(text);
         if (/do you trust|trust this (folder|directory|project)/i.test(text)) {
           throw new Error(
@@ -187,7 +188,7 @@ async function main() {
       poll(
         'real prompt completion',
         async () => {
-          const text = await terminal.locator('body').innerText().catch(() => '');
+          const text = await terminalText(terminal);
           assertAgentEnvironment(text);
           const state = await json(
             await context.request.get(

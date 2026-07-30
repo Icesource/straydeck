@@ -597,17 +597,12 @@ def _control_terminal_tabs_doc(store=None) -> dict:
     store = store or _control_store()
     if store is None:
         return {"sids": [], "active": ""}
-    workbench = store.workbench()
-    identities = {}
+    projection = store.workbench_terminal_projection()
+    workbench = projection["workbench"]
+    identities = dict(projection["identities"])
     tab_refs = workbench.get("open_tab_refs") or workbench.get("open_card_ids") or []
     for tab_ref in tab_refs:
         identity = _chat_tab_identity(tab_ref)
-        if not identity:
-            state = store.public_state(tab_ref)
-            if not state:
-                continue
-            card, attempt = state["card"], state.get("attempt") or {}
-            identity = card.get("current_session_id") or attempt.get("token")
         if identity:
             identities[tab_ref] = str(identity)
     sids = [identities[tab_ref] for tab_ref in tab_refs if tab_ref in identities]
@@ -2021,39 +2016,126 @@ def _ui_live_snapshot() -> dict:
 
 
 _ATTENTION_DRAIN_LOCK = threading.Lock()
+_ATTENTION_DRAIN_BATCH = 256
+_ATTENTION_DEFER_RETRY_SEC = 300.0
+_ATTENTION_FAILURE_RETRY_SEC = 5.0
+_ATTENTION_DRAIN_STATE = {
+    "pending_mtime_ns": -1,
+    "deferred_files": set(),
+    "retry_at": 0.0,
+}
 
 
-def _drain_attention_inbox() -> dict:
-    """Consume hook facts without letting a damaged spool break live reads."""
+def _attention_pending_mtime_ns() -> int:
+    try:
+        return (
+            CACHE_DIR / "hook-inbox" / "attention" / "pending"
+        ).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _empty_attention_result() -> dict:
+    return {
+        "applied": 0, "deduplicated": 0, "deferred": 0,
+        "rejected": 0, "changed_sids": [],
+    }
+
+
+def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
+    """Consume hook facts on the serve-owned write path.
+
+    Agent hooks from ordinary external CLI sessions legitimately remain
+    unresolved for up to 24 hours.  Re-reading the same hundreds of envelopes
+    from every SSE snapshot made the read path spend hundreds of milliseconds
+    in SQLite once per second.  The owner now remembers deferred filenames,
+    reacts immediately to directory changes, and retries the unresolved set on
+    a bounded five-minute cadence.  Envelopes remain untouched and durable.
+    """
     if _attention is None:
-        return {"changed_sids": []}
+        return _empty_attention_result()
     store = _control_store()
     if store is None:
-        return {"changed_sids": []}
+        return _empty_attention_result()
     try:
         with _ATTENTION_DRAIN_LOCK:
+            now = time.monotonic()
+            pending_mtime = _attention_pending_mtime_ns()
+            retry_due = now >= float(_ATTENTION_DRAIN_STATE["retry_at"] or 0)
+            if (
+                not retry_deferred
+                and not retry_due
+                and pending_mtime == _ATTENTION_DRAIN_STATE["pending_mtime_ns"]
+            ):
+                return _empty_attention_result()
+            if retry_deferred or retry_due:
+                _ATTENTION_DRAIN_STATE["deferred_files"].clear()
+                _ATTENTION_DRAIN_STATE["retry_at"] = (
+                    now + _ATTENTION_DEFER_RETRY_SEC
+                )
             # SessionStart identity may have arrived through the older
             # compatibility registry. Bind it before applying Attention.
             _bind_captured_sessions()
-            result = _attention.drain(CACHE_DIR, store)
+            total = _empty_attention_result()
+            changed = []
+            more_eligible = False
+            # Drain multiple bounded batches so a large first-run inbox cannot
+            # leave a fresh bound event permanently behind unresolved files.
+            # Eight batches cap one pass while covering the normal 24h spool.
+            for _batch in range(8):
+                result = _attention.drain(
+                    CACHE_DIR, store, limit=_ATTENTION_DRAIN_BATCH,
+                    skip_files=_ATTENTION_DRAIN_STATE["deferred_files"],
+                )
+                deferred_files = result.pop("_deferred_files", [])
+                processed = int(result.pop("_processed", 0))
+                _ATTENTION_DRAIN_STATE["deferred_files"].update(deferred_files)
+                for key in ("applied", "deduplicated", "deferred", "rejected"):
+                    total[key] += int(result.get(key) or 0)
+                changed.extend(result.get("changed_sids") or [])
+                if processed < _ATTENTION_DRAIN_BATCH:
+                    break
+            else:
+                # More eligible work may remain.  Force the next owner tick to
+                # continue instead of waiting for another filesystem mutation.
+                more_eligible = True
+            total["changed_sids"] = list(dict.fromkeys(changed))
+            _ATTENTION_DRAIN_STATE["pending_mtime_ns"] = (
+                -1 if more_eligible else _attention_pending_mtime_ns()
+            )
+            result = total
     except Exception as error:
         # Attention is a presentation projection. One unreadable envelope or
-        # transient SQLite failure must not take down /api/live or SSE.
-        return {"changed_sids": [], "error": str(error)}
+        # transient SQLite failure must not take down /api/live or SSE.  Also
+        # remember this directory generation briefly: otherwise the 500ms
+        # owner loop would hot-spin on a persistent store-level failure.
+        with _ATTENTION_DRAIN_LOCK:
+            _ATTENTION_DRAIN_STATE["pending_mtime_ns"] = (
+                _attention_pending_mtime_ns()
+            )
+            _ATTENTION_DRAIN_STATE["retry_at"] = (
+                time.monotonic() + _ATTENTION_FAILURE_RETRY_SEC
+            )
+        return {**_empty_attention_result(), "error": str(error)}
     for sid in result.get("changed_sids") or []:
         _request_codeloc_refresh(str(sid), 0.0)
     return result
 
 
+def _attention_inbox_loop(stop_event) -> None:
+    """Single serve-owned spool consumer; UI reads never drain the inbox."""
+    while not stop_event.wait(0.5):
+        _drain_attention_inbox()
+
+
 def live_snapshot(sids=None) -> dict:
     """SQLite Attention projection for the cockpit, keyed by session id.
 
-    Hook envelopes are drained first; pane/transcript checks below are a pure
-    presentation repair and never become a competing persisted writer.
+    A single background owner drains Hook envelopes into SQLite.  This read
+    path only applies pane/transcript presentation repair and never becomes a
+    competing persisted writer.
     """
     import time
-    drained = _drain_attention_inbox()
-    changed_sids = set(drained.get("changed_sids") or [])
     if _attention is None:
         return {}
     out = _attention.read_statuses(CACHE_DIR, sids)
@@ -2068,7 +2150,6 @@ def live_snapshot(sids=None) -> dict:
             age = now - observed
         except (TypeError, ValueError):
             age = 0
-        hook_signaled = sid in changed_sids
         status = rec.get("status")
         if status == "ended" and age > 3600:
             continue
@@ -2132,7 +2213,7 @@ def live_snapshot(sids=None) -> dict:
                         rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
         # Running cards are the only background hot set. At most one async git
         # refresh per sid per short TTL; cold/quiet cards keep the 120s policy.
-        if rec.get("status") == "running" and not hook_signaled:
+        if rec.get("status") == "running":
             _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
         presented[sid] = rec
     return presented
@@ -8304,7 +8385,7 @@ def serve(open_browser: bool = True, lan: bool = False):
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "
                   + json.dumps(reconciled, ensure_ascii=False, sort_keys=True))
-        attention = _drain_attention_inbox()
+        attention = _drain_attention_inbox(retry_deferred=True)
         if any(attention.get(key) for key in ("applied", "rejected", "deferred")):
             print("[serve] attention inbox: "
                   + json.dumps(attention, ensure_ascii=False, sort_keys=True))
@@ -8412,6 +8493,12 @@ def serve(open_browser: bool = True, lan: bool = False):
         # scheduler dies with it. Daemon thread so it can't keep the
         # process alive past httpd.shutdown().
         stop_scheduler = threading.Event()
+        threading.Thread(
+            target=_attention_inbox_loop,
+            args=(stop_scheduler,),
+            daemon=True,
+            name="ccw-attention-inbox",
+        ).start()
         if not _NO_BG:
             sched_thread = threading.Thread(
                 target=_derived_scheduler_loop,

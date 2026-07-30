@@ -186,7 +186,14 @@ node test/testbox/control-plane-card-actions-e2e.js
 ```
 
 The testbox uses its own cache, home and `/workspace/sandbox`, serves on
-`127.0.0.1:19876`, and leaves production `9876` untouched.  The E2E asserts:
+`127.0.0.1:19876`, and leaves production `9876` untouched.
+
+The real-terminal helpers read xterm's active buffer rather than
+`body.innerText`. Canvas-rendered rows are intentionally absent from DOM text;
+using DOM text would turn a renderer implementation detail into false
+Agent-completion failures.
+
+The E2E asserts:
 
 1. the Card/Attempt/tab transaction exists before a Session;
 2. a real ttyd mounts and first input waits for the real Agent prompt surface;
