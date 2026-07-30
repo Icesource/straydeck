@@ -2917,14 +2917,18 @@ def _ttyd_terminal_options(title: str) -> list[str]:
     xterm's selection API keeps the existing clipboard bridge renderer
     independent.  Keep DOM/WebGL as explicit diagnostic overrides.
     """
-    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
-    if renderer not in {"canvas", "dom", "webgl"}:
-        renderer = "canvas"
+    renderer = _ttyd_renderer()
     return [
         "-t", "titleFixed=" + title,
         "-t", "rendererType=" + renderer,
         "-t", "rightClickSelectsWord=true",
     ]
+
+
+def _ttyd_renderer() -> str:
+    """Return the one configured renderer for every newly-created adapter."""
+    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
+    return renderer if renderer in {"canvas", "dom", "webgl"} else "canvas"
 
 
 def _ttyd_patched_index():
@@ -5740,6 +5744,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
+        "/api/terminal-adapter-refresh": "_handle_terminal_adapter_refresh",
         "/api/terminal-refresh": "_handle_terminal_refresh",
         "/api/browser-cookies": "_handle_browser_cookies",
         "/api/prewarm": "_handle_prewarm",
@@ -6051,6 +6056,66 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     "retryable": True,
                 })
         return self._reply(200, {"ok": True, "stale": bool(sid and not accepted)})
+
+    def _handle_terminal_adapter_refresh(self, body: dict):
+        """Rebuild only the ttyd view while preserving the live Agent holder.
+
+        This is the bounded self-heal/renderer-upgrade path. It deliberately
+        does not close the workbench tab, kill tmux, resume a Session or change
+        Card/Attention state. The browser reloads the returned route after the
+        new adapter is published.
+        """
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(
+                503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
+        sid = (body.get("sid") or "").strip()
+        if not sid:
+            return self._reply(400, {"error": "sid required"})
+        _rekey_captured_terminals()
+        with _term_lock(sid):
+            ent = _TERMINALS.get(sid)
+            observation = _observe_terminal_chain(
+                ent or {}, force_holder_probe=True, force_adapter_probe=False)
+            if not ent or not observation.holder_alive:
+                return self._reply(409, {
+                    "error": "live terminal holder required",
+                    "hint": "Agent holder 已退出；请使用普通重开或“重新载入会话”。",
+                    "retryable": True,
+                })
+            if ent.get("pid"):
+                try:
+                    stopped = _stop_terminal_adapter(
+                        sid, ent, reason="explicit adapter refresh")
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "终端身份已变化，已拒绝替换过期 adapter，请重试。",
+                        "retryable": True,
+                    })
+            try:
+                refreshed = _spawn_holder_adapter(ttyd, sid, ent)
+            except Exception as error:
+                return self._reply(500, {
+                    "error": str(error),
+                    "hint": "ttyd adapter 重建失败；Agent holder 仍保持运行。",
+                    "retryable": True,
+                })
+            _TERMINALS[sid] = refreshed
+            _persist_terminal_registry()
+            _control_terminal_observed(
+                sid, refreshed, transport_phase="connecting",
+                holder_phase="alive")
+            time.sleep(0.4)
+            return self._reply(200, {
+                "ok": True,
+                "url": self._term_url(sid),
+                "sid": sid,
+                "renderer": _ttyd_renderer(),
+                "adapter_refreshed": True,
+            })
 
     def _handle_terminal_refresh(self, body: dict):
         """Discard Stray's current ttyd + Agent holder and resume the same card

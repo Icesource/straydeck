@@ -474,6 +474,74 @@ class TestTerminalVisible(unittest.TestCase):
 
 
 class TestTerminalRecovery(unittest.TestCase):
+    def test_explicit_adapter_refresh_rebuilds_only_the_view(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        entry = {
+            "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+            "holder_observed_alive": True, "adapter_status": "interactive",
+        }
+        recovered = {**entry, "pid": 99, "port": 789, "adapter_status": "starting"}
+        observation = mock.Mock(holder_alive=True)
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.dict(
+                    os.environ, {"STRAY_TTYD_RENDERER": "canvas"}), \
+                 mock.patch.object(serve.shutil, "which", return_value="/opt/ttyd"), \
+                 mock.patch.object(serve, "_rekey_captured_terminals"), \
+                 mock.patch.object(serve, "_observe_terminal_chain",
+                                   return_value=observation), \
+                 mock.patch.object(serve, "_stop_terminal_adapter",
+                                   return_value=True) as stopped, \
+                 mock.patch.object(serve, "_spawn_holder_adapter",
+                                   return_value=recovered) as spawn, \
+                 mock.patch.object(serve, "_persist_terminal_registry"), \
+                 mock.patch.object(serve, "_control_terminal_observed") as observed, \
+                 mock.patch.object(serve.time, "sleep"):
+                status, payload = handler._handle_terminal_adapter_refresh(
+                    {"sid": "sid"})
+                retained = serve._TERMINALS["sid"]
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["adapter_refreshed"])
+        self.assertEqual(payload["renderer"], "canvas")
+        self.assertEqual(retained, recovered)
+        stopped.assert_called_once_with(
+            "sid", entry, reason="explicit adapter refresh")
+        spawn.assert_called_once_with("/opt/ttyd", "sid", entry)
+        observed.assert_called_once_with(
+            "sid", recovered, transport_phase="connecting",
+            holder_phase="alive")
+
+    def test_explicit_adapter_refresh_rejects_dead_holder(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        entry = {
+            "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
+            "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
+        }
+        serve._TERMINALS = {"sid": entry}
+        try:
+            with mock.patch.object(serve.shutil, "which", return_value="/opt/ttyd"), \
+                 mock.patch.object(serve, "_rekey_captured_terminals"), \
+                 mock.patch.object(
+                     serve, "_observe_terminal_chain",
+                     return_value=mock.Mock(holder_alive=False)), \
+                 mock.patch.object(serve, "_stop_terminal_adapter") as stopped, \
+                 mock.patch.object(serve, "_spawn_holder_adapter") as spawn:
+                status, payload = handler._handle_terminal_adapter_refresh(
+                    {"sid": "sid"})
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(status, 409)
+        self.assertTrue(payload["retryable"])
+        stopped.assert_not_called()
+        spawn.assert_not_called()
+
     def test_periodic_reaper_never_demotes_live_adapter_on_tcp_probe_jitter(self):
         old = serve._TERMINALS
         entry = {

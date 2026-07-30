@@ -76,6 +76,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__TERMINAL_CALLS = [];
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
+    window.__ADAPTER_REFRESH_CALLS = [];
     if (nativeSurface) {
       window.__NATIVE_CALLS = [];
       window.__NATIVE_EVENTS = {};
@@ -122,6 +123,10 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       if (u.includes('/api/terminal-refresh')) {
         const sid = JSON.parse(opts.body).sid; window.__REFRESH_CALLS.push(sid);
         return okJson({ url: 'about:blank#refreshed-' + sid, sid, reused: false });
+      }
+      if (u.includes('/api/terminal-adapter-refresh')) {
+        const sid = JSON.parse(opts.body).sid; window.__ADAPTER_REFRESH_CALLS.push(sid);
+        return okJson({ url: 'about:blank#adapter-' + sid, sid, renderer: 'canvas', adapter_refreshed: true });
       }
       if (u.includes('/api/terminal')) {
         const sid = JSON.parse(opts.body).sid;
@@ -750,6 +755,22 @@ test('card refresh keeps the tab but replaces its terminal from latest transcrip
   expect(await page.evaluate(() => window.__REFRESH_CALLS)).toEqual(['child-card']);
   await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /refreshed-child-card/);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toContain('child-card');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
+});
+
+test('adapter refresh preserves the tab and replaces only its ttyd view', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'child-card', url: 'about:blank#stale' }],
+    tabState: { sids: ['child-card'], active: 'child-card' },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="child-card"]'));
+  await page.evaluate(async () => {
+    window.confirmBox = async () => true;
+    await window.refreshTerminalAdapter(null);
+  });
+  expect(await page.evaluate(() => window.__ADAPTER_REFRESH_CALLS)).toEqual(['child-card']);
+  await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /adapter-child-card/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toEqual(['child-card']);
   await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
 });
 

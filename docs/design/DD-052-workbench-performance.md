@@ -150,6 +150,32 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 0.03 ms。当前归档树签名单次约 0.2 ms；单请求快照消除了第二次重复遍历。收益主要
 体现在对话刚更新、Layer-2 尚未重组的高频交互窗口，而不是安静看板的稳态。
 
+### 3.10 不淘汰后台 iframe；显式重建 ttyd 显示层
+
+生产拓扑中 7 个已连接 ttyd iframe 的 6 秒 CDP 对照测量显示：
+
+| 场景 | renderer CPU | GPU CPU |
+| --- | ---: | ---: |
+| 7 个 iframe，1 个可见 | 1.52 s | 1.23 s |
+| 只保留当前 iframe | 1.83 s | 1.21 s |
+
+隐藏 iframe 不是当时的主要渲染成本，销毁它们反而会扩大标签恢复、终端尺寸、焦点和
+重连风险。因此 3.4 的决策升级为明确约束：没有新的反证前，不实现 iframe LRU 或
+后台标签淘汰。
+
+同一次诊断还确认，已经启动的 ttyd/xterm 实例不能通过修改
+`term.options.rendererType` 原地切换实际 renderer。生产中的旧 DOM adapter 必须等
+正常重建后才能采用 Canvas。为此提供一个有界的显式恢复动作：
+
+- 只停止当前 `sid` 的 ttyd adapter，不关闭工作面 tab；
+- 只在权威观测确认 holder/tmux 仍存活时允许执行；
+- 复用原 holder 身份创建新 adapter，不 resume Session、不启动第二个 Agent；
+- 浏览器只在服务端成功发布新 URL 后替换当前 iframe；
+- 用户需确认本地滚动缓冲会重新加载；失败必须进入显式可重试错误，不能停在加载中。
+
+该动作是显示层自愈与 renderer 升级，不是 Card/Session 生命周期命令。若 holder 已
+退出，必须拒绝并引导使用普通重开或“重新载入会话”。
+
 ## 4. 性能预算
 
 - ttyd renderer 配置必须由一个 helper 统一拥有；
@@ -161,6 +187,8 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 - append-only 账本不得在文件未变化时重复全量解析；
 - 同一 summary 文件修订不得在每次 fallback 快照中重复解析；
 - 一个 API 响应不得为同一归档修订重复遍历目录树；
+- 后台 iframe 不得在没有真实 CPU/GPU 收益证据时被定时淘汰；
+- ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
 - SSE 回调不得触发无边界并发刷新；
 - 性能修复不得修改 DD-051 的窗口激活域或 IME responder；
 - 生产 `9876` 不是性能测试夹具，浏览器和 ttyd 验证使用隔离端口。
@@ -172,7 +200,9 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 1. Python：renderer 默认值、环境回退与非法值降级；
 2. 浏览器：看板/工作面快照周期与 pending/ready 资源周期；
 3. 真实 ttyd：Canvas 下输出、选区和剪贴板；
-4. 组件回归：共享标签、资源阅读器和终端切换。
+4. Python：adapter 重建要求 live holder，且只替换 ttyd；
+5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
+6. 组件回归：共享标签、资源阅读器和终端切换。
 
 只有改动触及进程、凭证、生命周期或原生窗口边界时，才升级到 Docker/真实 Agent
 或 macOS 原生验收。
