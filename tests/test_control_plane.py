@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 
+import _control_plane as control_plane  # noqa: E402
 from _control_plane import (  # noqa: E402
     ConflictError,
     ControlPlaneError,
@@ -40,6 +42,36 @@ def test_schema_initializes_with_wal_and_one_default_workbench(store):
         assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert con.execute("SELECT COUNT(*) FROM workbench_state").fetchone()[0] == 1
     assert store.audit()["ok"] is True
+
+
+def test_repeated_read_operations_close_every_sqlite_connection(store, monkeypatch):
+    """The stdlib connection context manager commits but does not close."""
+    real_connect = control_plane.sqlite3.connect
+    opened = []
+
+    class TrackingConnection(sqlite3.Connection):
+        was_closed = False
+
+        def close(self):
+            self.was_closed = True
+            super().close()
+
+    def tracking_connect(*args, **kwargs):
+        kwargs["factory"] = TrackingConnection
+        con = real_connect(*args, **kwargs)
+        opened.append(con)
+        return con
+
+    monkeypatch.setattr(control_plane.sqlite3, "connect", tracking_connect)
+    for _ in range(10):
+        store.workbench()
+        store.cards()
+        store.terminal_runtimes()
+        store.snapshot()
+        store.audit()
+
+    assert opened
+    assert all(con.was_closed for con in opened)
 
 
 def test_existing_schema_requires_explicit_migration_and_interrupted_additive_migration_recovers(

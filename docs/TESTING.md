@@ -194,13 +194,23 @@ The testbox uses its own cache, home and `/workspace/sandbox`, serves on
 4. the browser sends a new blank card's first prompt only to that card;
 5. killed ttyd reattaches to the live holder, while a killed holder resumes the
    same durable Session with one driver;
-6. a missing SessionStart keeps first-input token routing, then binds only a
+6. restarting only `serve.py` adopts the same live ttyd/tmux/Agent chain
+   without replacing its terminal generation, pid or holder;
+7. resident Codex chat routes its first prompt by launch token before sid
+   binding, remains Card-less, reattaches after ttyd loss and survives a
+   serve-only restart with one driver;
+8. a missing SessionStart keeps first-input token routing, then binds only a
    unique rollout candidate;
-7. close/reopen changes only Workbench state and preserves Card, Session and
+9. close/reopen changes only Workbench state and preserves Card, Session and
    Terminal identity;
-8. a Card without a dashboard transcript can load resources and visibly
+10. a Card without a dashboard transcript can load resources and visibly
    park/unpark/archive/restore/delete through the same browser command path;
-9. every scenario ends with a clean SQLite audit.
+11. every scenario ends with a clean SQLite audit.
+
+The testbox keeps a tiny test-only PID 1 supervisor. `docker kill --signal=HUP
+stray-testbox` restarts only `serve.py`; detached ttyd/tmux/Agent processes stay
+alive so recovery tests model the production restart topology. A normal serve
+exit still stops the container instead of entering a crash-hiding restart loop.
 
 Fixtures that write testbox runtime state must execute as the same `stray`
 user as the live serve process (`docker exec -u stray ...`). A root-written
@@ -218,7 +228,8 @@ Real-Agent credentials are environment capabilities, not product assertions.
 Run every available Agent's real matrix, but do not make an unavailable account
 block another Agent:
 
-- Codex credentials available: the four real-Agent scenarios above are
+- Codex credentials available: the four credential-dependent real-Agent
+  scenarios above are
   mandatory; the fast Card-command scenario is always mandatory.
 - Claude credentials/subscription unavailable: defer only Claude's real launch
   matrix. Claude adapter argv, hook mapping, status mapping, transcript and

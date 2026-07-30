@@ -30,14 +30,26 @@ Thresholds (env-overridable):
 
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COST_LOG = REPO_ROOT / "cache" / "cost_log.jsonl"
+_LOG_CACHE = {
+    "signature": None,
+    "day": None,
+    "today_calls": 0,
+    "today_cost": 0.0,
+    "by_layer": {},
+    "window_epochs": [],
+    "window_prefix_costs": [0.0],
+}
+_LOG_CACHE_LOCK = threading.Lock()
 
 
 def _env_float(name: str, default: float) -> float:
@@ -64,6 +76,81 @@ def _thresholds() -> dict:
     }
 
 
+def _cost_log_signature() -> tuple:
+    try:
+        stat = COST_LOG.stat()
+        return (str(COST_LOG), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return (str(COST_LOG), None, None)
+
+
+def _read_today_costs(today_iso: str) -> dict:
+    """Parse the append-only ledger into a compact daily/window index."""
+    today_calls = 0
+    today_cost = 0.0
+    by_layer: dict[str, list] = {}
+    window_entries: list[tuple[float, float]] = []
+    if COST_LOG.exists():
+        with COST_LOG.open() as source:
+            for line in source:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                at = item.get("at") or ""
+                if not at.startswith(today_iso):
+                    continue
+                try:
+                    cost = float(item.get("cost_usd") or 0.0)
+                except (TypeError, ValueError):
+                    cost = 0.0
+                layer = item.get("layer") or "unknown"
+                today_calls += 1
+                today_cost += cost
+                aggregate = by_layer.setdefault(layer, [0, 0.0])
+                aggregate[0] += 1
+                aggregate[1] += cost
+                try:
+                    epoch = datetime.fromisoformat(
+                        at.replace("Z", "+00:00")
+                    ).timestamp()
+                except ValueError:
+                    continue
+                window_entries.append((epoch, cost))
+    window_entries.sort(key=lambda entry: entry[0])
+    epochs = [entry[0] for entry in window_entries]
+    prefix = [0.0]
+    for _, cost in window_entries:
+        prefix.append(prefix[-1] + cost)
+    return {
+        "today_calls": today_calls,
+        "today_cost": today_cost,
+        "by_layer": by_layer,
+        "window_epochs": epochs,
+        "window_prefix_costs": prefix,
+    }
+
+
+def _today_costs(today_iso: str) -> dict:
+    """Return the parsed ledger for this file revision and UTC day.
+
+    The snapshot thresholds and moving-window cutoff remain live. Only the
+    immutable parse/aggregation work is cached; appending one ledger line
+    changes size/mtime and invalidates the cache immediately.
+    """
+    signature = _cost_log_signature()
+    with _LOG_CACHE_LOCK:
+        if (_LOG_CACHE["signature"] == signature
+                and _LOG_CACHE["day"] == today_iso):
+            return _LOG_CACHE
+        parsed = _read_today_costs(today_iso)
+        _LOG_CACHE.update(parsed, signature=signature, day=today_iso)
+        return _LOG_CACHE
+
+
 def snapshot() -> dict:
     """Compute the current alarm state. Returns:
         {
@@ -77,42 +164,18 @@ def snapshot() -> dict:
     th = _thresholds()
     now = datetime.now(timezone.utc)
     today_iso = now.strftime("%Y-%m-%d")
-    window_cutoff = now - timedelta(seconds=th["rate_window_s"])
-
-    today_calls = 0
-    today_cost = 0.0
-    by_layer: dict[str, list] = {}     # layer → [calls, cost]
-    window_calls = 0
-    window_cost = 0.0
-
-    if COST_LOG.exists():
-        with COST_LOG.open() as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                at = d.get("at") or ""
-                if not at.startswith(today_iso):
-                    continue
-                cost = d.get("cost_usd") or 0.0
-                layer = d.get("layer") or "unknown"
-                today_calls += 1
-                today_cost += cost
-                bl = by_layer.setdefault(layer, [0, 0.0])
-                bl[0] += 1
-                bl[1] += cost
-                # window check
-                try:
-                    at_dt = datetime.fromisoformat(at.replace("Z", "+00:00"))
-                    if at_dt >= window_cutoff:
-                        window_calls += 1
-                        window_cost += cost
-                except ValueError:
-                    pass
+    cached = _today_costs(today_iso)
+    today_calls = cached["today_calls"]
+    today_cost = cached["today_cost"]
+    by_layer = cached["by_layer"]
+    epochs = cached["window_epochs"]
+    prefix = cached["window_prefix_costs"]
+    window_cutoff = (
+        now - timedelta(seconds=th["rate_window_s"])
+    ).timestamp()
+    first = bisect.bisect_left(epochs, window_cutoff)
+    window_calls = len(epochs) - first
+    window_cost = prefix[-1] - prefix[first]
 
     reasons: list[str] = []
     level = "ok"

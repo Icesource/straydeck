@@ -175,6 +175,20 @@ class Store:
         return con
 
     @contextlib.contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """Yield one connection and always close it after a read operation.
+
+        ``sqlite3.Connection``'s own context manager commits or rolls back, but
+        deliberately does not close the connection.  Long-running serve
+        processes therefore must not use ``with self.connect()`` for reads.
+        """
+        con = self.connect()
+        try:
+            yield con
+        finally:
+            con.close()
+
+    @contextlib.contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         con = self.connect()
         try:
@@ -861,7 +875,7 @@ class Store:
     def terminal_runtimes(self) -> list[dict[str, Any]]:
         """Current owner routing projection, including non-Card resident chat."""
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             return [
                 self._runtime_entry(row)  # type: ignore[arg-type]
                 for row in con.execute(
@@ -872,7 +886,7 @@ class Store:
     def terminal_runtime(self, identity: str) -> dict[str, Any] | None:
         """Resolve the current runtime by public identity or immutable route."""
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             row = con.execute(
                 "SELECT * FROM terminal_runtime "
                 "WHERE identity_key=? OR route_key=?",
@@ -886,7 +900,7 @@ class Store:
     ) -> tuple[bool, str]:
         """Revalidate one destructive adapter command at the durable boundary."""
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             row = con.execute(
                 "SELECT * FROM terminal_runtime "
                 "WHERE identity_key=? OR route_key=?",
@@ -924,7 +938,7 @@ class Store:
     ) -> tuple[bool, str]:
         """Revalidate a destructive holder command without trusting memory."""
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             row = con.execute(
                 "SELECT * FROM terminal_runtime "
                 "WHERE identity_key=? OR route_key=?",
@@ -1315,7 +1329,7 @@ class Store:
 
     def resource_overrides(self, card_id: str) -> dict[str, dict[str, Any]]:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             return {
                 row["resource_id"]: {
                     "hidden": bool(row["hidden"]), "title": row["title"],
@@ -1554,7 +1568,7 @@ class Store:
 
     def workbench(self, profile: str = "default") -> dict[str, Any]:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             return self._workbench_row(con, profile)
 
     def resolve_card_id(self, identity: str) -> str | None:
@@ -1567,7 +1581,7 @@ class Store:
         if not identity:
             return None
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             if con.execute("SELECT 1 FROM cards WHERE id=?", (identity,)).fetchone():
                 return identity
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (identity,)).fetchone()
@@ -1582,7 +1596,7 @@ class Store:
         """Return the small control-plane projection, not transcript content."""
         self.initialize()
         where = "" if include_deleted else "WHERE c.work_state != 'deleted'"
-        with self.connect() as con:
+        with self.connection() as con:
             return [dict(row) for row in con.execute(
                 "SELECT c.*,a.phase AS attempt_phase,a.phase_since,a.error_code,a.error_detail,"
                 "n.phase AS attention_phase,n.reason AS attention_reason,n.unread "
@@ -1594,7 +1608,7 @@ class Store:
     def events(self, card_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         self.initialize()
         limit = max(1, min(int(limit), 200))
-        with self.connect() as con:
+        with self.connection() as con:
             out = []
             for row in con.execute(
                     "SELECT * FROM events WHERE card_id=? ORDER BY seq DESC LIMIT ?",
@@ -1632,7 +1646,7 @@ class Store:
 
     def card(self, card_id: str) -> dict[str, Any] | None:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             card = self._row(con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone())
             if not card:
                 return None
@@ -1648,19 +1662,19 @@ class Store:
 
     def card_for_sid(self, sid: str) -> str | None:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
             return row["card_id"] if row else None
 
     def card_for_token(self, token: str) -> str | None:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             row = con.execute("SELECT card_id FROM launch_attempts WHERE token=?", (token,)).fetchone()
             return row["card_id"] if row else None
 
     def snapshot(self) -> dict[str, Any]:
         self.initialize()
-        with self.connect() as con:
+        with self.connection() as con:
             tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
                       "terminal_runtime", "attention", "resource_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
@@ -1671,7 +1685,7 @@ class Store:
     def audit(self) -> dict[str, Any]:
         self.initialize()
         errors: list[dict[str, Any]] = []
-        with self.connect() as con:
+        with self.connection() as con:
             fk = [dict(x) for x in con.execute("PRAGMA foreign_key_check")]
             for row in fk:
                 errors.append({"code": "foreign_key", **row})
@@ -1772,7 +1786,7 @@ def import_reader_state(cache_dir: os.PathLike[str] | str,
         h.update(b"missing")
     fingerprint = h.hexdigest()
     source = f"reader-state-json-v{READER_IMPORT_VERSION}"
-    with store.connect() as con:
+    with store.connection() as con:
         prior = con.execute(
             "SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
             (source,),
@@ -1868,7 +1882,7 @@ def import_terminal_runtime(cache_dir: os.PathLike[str] | str,
             h.update(b"missing")
     fingerprint = h.hexdigest()
     source = f"terminal-runtime-json-v{TERMINAL_RUNTIME_IMPORT_VERSION}"
-    with store.connect() as con:
+    with store.connection() as con:
         prior = con.execute(
             "SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
             (source,),
@@ -2012,7 +2026,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         paths.extend(sorted(live_dir.glob("*.json")))
     fingerprint = _legacy_fingerprint(paths)
     source = f"legacy-json-v{LEGACY_IMPORT_VERSION}"
-    with store.connect() as con:
+    with store.connection() as con:
         prior = con.execute("SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
                             (source,)).fetchone()
         if prior and prior["fingerprint"] == fingerprint:
@@ -2048,7 +2062,7 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
     # sessions already committed to SQLite are also valid proof.
     proven_sids: set[str] = set()
     card_specs: dict[str, dict[str, Any]] = {}
-    with store.connect() as con:
+    with store.connection() as con:
         existing_token_cards = {
             row["token"]: row["card_id"]
             for row in con.execute("SELECT token,card_id FROM launch_attempts")

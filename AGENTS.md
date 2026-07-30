@@ -12,7 +12,8 @@ the behavior on current `main`.
 2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
    read DD-048; for resources read DD-049; for macOS work-surface behavior read
    DD-044 and the newer process-ownership decision DD-051. Read DD-050 when
-   changing the technical-debt program itself.
+   changing the technical-debt program itself. Read DD-052 before changing
+   ttyd rendering, workbench polling or background terminal performance.
 3. Validate in proportion to risk: start with the smallest owning check and
    escalate only when the changed boundary requires it. Run `bin/check` only
    when making a full-repository green claim, not merely because a commit is
@@ -56,6 +57,12 @@ the behavior on current `main`.
   registry can kill the primary owner's ttyd adapters during its periodic
   orphan sweep.  Isolated development servers must use a different
   `STRAY_CACHE_DIR`; production startup must fail fast on the cache owner lock.
+- Every SQLite connection created by a long-lived process has an explicit
+  close owner. Python's `sqlite3.Connection` context manager commits or rolls
+  back but does not close; read paths must use `Store.connection()` and writes
+  must use `Store.transaction()`. After a control-plane deployment, exercise
+  the hot read APIs and verify that process/file-descriptor and SQLite fd
+  counts plateau instead of treating one successful `/ping` as acceptance.
 - Workbench tab order is durable user layout, not most-recently-used order.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move
@@ -204,6 +211,10 @@ full-repository gate, not a default pre-commit hook.
 
 ## Hook and development-loop performance invariants
 
+- DD-052 owns workbench performance budgets. Embedded ttyd defaults to Canvas
+  while selection/copy stays renderer-independent; DOM is a diagnostic
+  fallback, not the normal path. Full dashboard snapshots are recovery
+  backstops, not a substitute for SSE or causal commands.
 - `UserPromptSubmit` is synchronous input latency. Stray's entire owned path
   must use one stdin read and one Python interpreter, with no Agent call,
   network request, full JSONL extraction, repository scan or background wait.

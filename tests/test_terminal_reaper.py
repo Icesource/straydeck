@@ -617,6 +617,31 @@ class TestUnboundAttemptFailure(unittest.TestCase):
 
 
 class TestCapturedSessionInbox(unittest.TestCase):
+    def test_already_bound_session_skips_per_card_public_state(self):
+        store = mock.Mock()
+        store.cards.return_value = [{
+            "id": "card::one",
+            "legacy_token": "new-card",
+            "current_session_id": "real-codex-sid",
+        }]
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "real-codex-sid",
+                "card_id": "card::one",
+                "agent": "codex",
+            },
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created), \
+             mock.patch.object(serve, "_session_jsonl_exists") as transcript:
+            assert serve._bind_captured_sessions() == []
+
+        store.cards.assert_called_once_with(include_deleted=True)
+        store.public_state.assert_not_called()
+        store.bind_session.assert_not_called()
+        transcript.assert_not_called()
+
     def test_running_server_binds_captured_codex_sid_with_its_own_store(self):
         store = mock.Mock()
         store.card_for_token.return_value = "card::one"
@@ -670,6 +695,36 @@ class TestCapturedSessionInbox(unittest.TestCase):
              mock.patch.object(serve, "_session_jsonl_exists", return_value=False):
             assert serve._bind_captured_sessions() == []
         store.bind_session.assert_not_called()
+
+
+class TestPendingCardProjection(unittest.TestCase):
+    def test_bound_session_reuses_control_plane_start_fact(self):
+        store = mock.Mock()
+        store.cards.return_value = [{
+            "id": "card::one",
+            "current_session_id": "real-session",
+            "work_state": "active",
+            "attention_phase": "working",
+        }]
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "real-session",
+                "card_id": "card::one",
+                "agent": "claude",
+            },
+        }
+        created.merge_into_mindmap.return_value = (0, [])
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created), \
+             mock.patch.object(serve, "_archived_sids", return_value=set()), \
+             mock.patch.object(serve, "_session_jsonl_exists") as transcript:
+            assert serve._merge_pending_cards({"workspaces": []}) == 0
+
+        transcript.assert_not_called()
+        store.cards.assert_called_once_with(include_deleted=True)
+        kwargs = created.merge_into_mindmap.call_args.kwargs
+        assert kwargs["started_sids"] == {"real-session"}
 
 
 class TestTerminalSend(unittest.TestCase):

@@ -183,7 +183,7 @@ def _control_initialize_startup() -> dict:
         if store is None:
             return {"ok": False, "error": "store unavailable"}
         store.initialize(allow_migrate=True)
-        with store.connect() as con:
+        with store.connection() as con:
             schema_version = int(
                 con.execute("PRAGMA user_version").fetchone()[0]
             )
@@ -1825,8 +1825,10 @@ _JSONL_PATH_CACHE: dict = {}
 
 def _session_jsonl_path(sid: str):
     """Cached path to a session's transcript jsonl (stable for a session)."""
-    if sid in _JSONL_PATH_CACHE:
-        return _JSONL_PATH_CACHE[sid]
+    cached = _JSONL_PATH_CACHE.get(sid)
+    if cached and os.path.isfile(cached):
+        return cached
+    _JSONL_PATH_CACHE.pop(sid, None)
     p = None
     try:
         p = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("source_file")
@@ -1838,7 +1840,11 @@ def _session_jsonl_path(sid: str):
             p = str(hits[0]) if hits else None
         except Exception:
             p = None
-    _JSONL_PATH_CACHE[sid] = p
+    # A positive transcript path is stable enough to cache, but file existence
+    # is still checked above. Never cache a miss: a blank/new card can acquire
+    # its first transcript immediately after this read.
+    if p:
+        _JSONL_PATH_CACHE[sid] = p
     return p
 
 
@@ -2372,17 +2378,51 @@ def _bind_captured_sessions() -> list[tuple[str, str]]:
         created = _created.load(str(CREATED_JSON))
     except Exception:
         return []
+    # The compatibility inbox is append-like and keeps already-drained entries.
+    # Resolve those entries from one small control-plane projection instead of
+    # rebuilding public_state (card + attempts + terminals + events) per SID on
+    # every /api/data read.
+    cards_by_id = {}
+    cards_by_token = {}
+    cards_by_sid = {}
+    try:
+        for card in store.cards(include_deleted=True):
+            card_id = str(card.get("id") or "")
+            token = str(card.get("legacy_token") or "")
+            current_sid = str(card.get("current_session_id") or "")
+            if card_id:
+                cards_by_id[card_id] = card
+            if token:
+                cards_by_token[token] = card
+            if current_sid:
+                cards_by_sid[current_sid] = card
+    except Exception:
+        # A rolling-upgrade/schema mismatch must keep the old, slower path
+        # available until the long-lived serve owner is restarted.
+        cards_by_id = {}
+        cards_by_token = {}
+        cards_by_sid = {}
     bound = []
     for token, ent in created.items():
         if not isinstance(ent, dict):
             continue
         sid = str(ent.get("sid") or "")
         agent = str(ent.get("agent") or "")
-        if not sid or not (agent == "codex" or _session_jsonl_exists(sid)):
+        if not sid:
+            continue
+        cached_card = (
+            cards_by_id.get(str(ent.get("card_id") or ""))
+            or cards_by_token.get(str(token))
+            or cards_by_sid.get(sid)
+        )
+        if cached_card and str(cached_card.get("current_session_id") or "") == sid:
+            continue
+        if agent != "codex" and not _session_jsonl_exists(sid):
             continue
         try:
             card_id = (
-                ent.get("card_id")
+                (cached_card or {}).get("id")
+                or ent.get("card_id")
                 or store.card_for_token(str(token))
                 or store.card_for_sid(sid)
             )
@@ -2870,6 +2910,23 @@ def _ttyd_server_args(ttyd: str, port: int) -> list[str]:
     return [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W"]
 
 
+def _ttyd_terminal_options(title: str) -> list[str]:
+    """Common xterm options for every embedded ttyd launch path.
+
+    Canvas is materially cheaper than DOM for long Agent transcripts while
+    xterm's selection API keeps the existing clipboard bridge renderer
+    independent.  Keep DOM/WebGL as explicit diagnostic overrides.
+    """
+    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
+    if renderer not in {"canvas", "dom", "webgl"}:
+        renderer = "canvas"
+    return [
+        "-t", "titleFixed=" + title,
+        "-t", "rendererType=" + renderer,
+        "-t", "rightClickSelectsWord=true",
+    ]
+
+
 def _ttyd_patched_index():
     """Path to a cached copy of ttyd's index.html with copy-on-select fixed for
     the embedded (cross-origin iframe) case, or None.
@@ -3032,9 +3089,7 @@ def _spawn_holder_adapter(ttyd: str, identity: str, ent: dict) -> dict:
     args = [
         *_ttyd_server_args(ttyd, port),
         "-b", f"/term/{identity}",
-        "-t", "titleFixed=" + identity[:8],
-        "-t", "rendererType=dom",
-        "-t", "rightClickSelectsWord=true",
+        *_ttyd_terminal_options(identity[:8]),
         *_ttyd_look(),
     ]
     idx = _ttyd_patched_index()
@@ -3112,6 +3167,15 @@ def _session_jsonl_exists(sid: str) -> bool:
     """Does this session have an on-disk conversation yet? Resume hard-fails
     ("No conversation found", ttyd shows [exited]) when it doesn't. Agent-aware:
     codex rollouts live in a different (date-sharded) tree than claude's."""
+    try:
+        # Extraction records the exact transcript path.  In the steady state
+        # this avoids recursively globbing the entire Codex rollout tree for
+        # every compatibility entry on every dashboard read.
+        source_file = _session_jsonl_path(sid)
+        if source_file and os.path.isfile(source_file):
+            return True
+    except Exception:
+        pass
     try:
         ag = _agent_for_sid(sid)
         if ag.name == "codex":
@@ -3725,7 +3789,144 @@ def _attach_parent_links(mindmap: dict) -> int:
         return 0
 
 
-_ARCH_SIDS_CACHE: tuple = (None, set())   # (signature, sids)
+_ARCHIVE_CACHE = {"signature": None, "records": [], "sids": set()}
+_ARCHIVE_CACHE_GUARD = threading.Lock()
+
+
+def _archive_tree_signature() -> tuple:
+    """Cheap archive-tree change detector.
+
+    Archive payloads are immutable after creation.  Creating/removing one
+    changes its workspace directory mtime, so stat the handful of workspace
+    directories instead of reopening every archived JSON on every /api/data.
+    Include the root path so isolated tests/servers never share a cache entry.
+    """
+    try:
+        root = ARCHIVE_DIR
+        if not root.is_dir():
+            return (str(root),)
+        return (
+            str(root),
+            root.stat().st_mtime_ns,
+            tuple(sorted(
+                (p.name, p.stat().st_mtime_ns)
+                for p in root.iterdir() if p.is_dir()
+            )),
+        )
+    except Exception:
+        return (str(ARCHIVE_DIR),)
+
+
+def _archive_records() -> list:
+    """Load compatibility archive payloads once per archive-tree revision."""
+    signature = _archive_tree_signature()
+    with _ARCHIVE_CACHE_GUARD:
+        if _ARCHIVE_CACHE["signature"] == signature:
+            return _ARCHIVE_CACHE["records"]
+        records, sids = [], set()
+        try:
+            files = sorted(ARCHIVE_DIR.glob("*/*.json"))
+        except Exception:
+            files = []
+        for path in files:
+            try:
+                rec = json.loads(path.read_text())
+            except Exception:
+                continue
+            init = rec.get("initiative") if isinstance(rec, dict) else None
+            if not isinstance(init, dict) or not init.get("id"):
+                continue
+            records.append({
+                "ws_name": rec.get("from_workspace") or path.parent.name,
+                "ws_cwd": None,
+                "init": init,
+                "archived_at": rec.get("archived_at"),
+            })
+            sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
+        _ARCHIVE_CACHE.update(
+            signature=signature,
+            records=records,
+            sids=sids,
+        )
+        return records
+
+
+def _recent_archive_records(now: datetime | None = None) -> list:
+    """Archive rows needed by the ordinary board snapshot.
+
+    The archive view already loads its own compact /api/archive-weeks model.
+    /api/data only uses explicitly archived cards from the current local ISO
+    week, where they appear in the collapsed “归档” band.  Shipping every full
+    historical initiative made each fallback poll carry hundreds of KiB that
+    no current view consumed.
+    """
+    local_now = (now or datetime.now().astimezone())
+    if local_now.tzinfo is None:
+        local_now = local_now.astimezone()
+    week_start = (local_now - timedelta(days=local_now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    recent = []
+    for rec in _archive_records():
+        init = rec.get("init") or {}
+        raw = rec.get("archived_at") or init.get("last_activity_at") or ""
+        try:
+            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=local_now.tzinfo)
+            stamp = stamp.astimezone(local_now.tzinfo)
+        except (TypeError, ValueError):
+            continue
+        if stamp >= week_start:
+            recent.append(rec)
+    return recent
+
+
+def _compact_workbench_tasks(data: dict) -> None:
+    """Replace task detail with the two counts the cockpit actually renders.
+
+    This projection is opt-in (`/api/data?view=workbench`).  The default
+    response remains unchanged for native/legacy consumers.  dashboard.json is
+    loaded afresh for each request, so its initiatives may be compacted in
+    place; cached archive records must be copied before removing their tasks.
+    """
+    def compact(init: dict) -> None:
+        tasks = init.pop("tasks", None)
+        if tasks is None:
+            init.setdefault("tasks_total", 0)
+            init.setdefault("tasks_pending", 0)
+            return
+        if not isinstance(tasks, list):
+            tasks = []
+        init["tasks_total"] = len(tasks)
+        init["tasks_pending"] = sum(
+            1 for task in tasks
+            if isinstance(task, dict) and (
+                task.get("status")
+                or ("done" if task.get("done") else "pending")
+            ) == "pending"
+        )
+
+    mindmap = data.get("mindmap")
+    if isinstance(mindmap, dict):
+        for workspace in mindmap.get("workspaces") or []:
+            if not isinstance(workspace, dict):
+                continue
+            for initiative in workspace.get("initiatives") or []:
+                if isinstance(initiative, dict):
+                    compact(initiative)
+
+    projected = []
+    for record in data.get("archived") or []:
+        if not isinstance(record, dict):
+            continue
+        item = dict(record)
+        initiative = record.get("init")
+        if isinstance(initiative, dict):
+            item["init"] = dict(initiative)
+            compact(item["init"])
+        projected.append(item)
+    data["archived"] = projected
 
 
 def _archived_sids() -> set:
@@ -3733,28 +3934,9 @@ def _archived_sids() -> set:
     dashboard on purpose — its created-cards entry must NOT re-merge as a ghost
     准备中 placeholder (the delete path already guards via tombstones; this is the
     archive-path equivalent). Memoized on the archive tree's mtimes."""
-    global _ARCH_SIDS_CACHE
-    root = CACHE_DIR / "archive"
-    try:
-        sig = tuple(sorted((str(p), p.stat().st_mtime) for p in root.glob("*")))
-    except Exception:
-        sig = ()
-    if _ARCH_SIDS_CACHE[0] == sig:
-        return _ARCH_SIDS_CACHE[1]
-    sids: set = set()
-    try:
-        for f in root.glob("*/*.json"):
-            try:
-                init = (json.loads(f.read_text()) or {}).get("initiative") or {}
-                for s in (init.get("sessions") or []):
-                    if s:
-                        sids.add(s)
-            except Exception:
-                continue
-    except Exception:
-        pass
-    _ARCH_SIDS_CACHE = (sig, sids)
-    return sids
+    _archive_records()
+    with _ARCHIVE_CACHE_GUARD:
+        return set(_ARCHIVE_CACHE["sids"])
 
 
 def _merge_pending_cards(mindmap: dict) -> int:
@@ -3777,20 +3959,30 @@ def _merge_pending_cards(mindmap: dict) -> int:
     # registry entry must not resurrect an archived/deleted Card merely because
     # its old dashboard row is absent.
     store = _control_store()
+    control_cards = []
     if store is not None:
         try:
+            control_cards = store.cards(include_deleted=True)
             tomb.update(
-                str(card["id"]) for card in store.cards(include_deleted=True)
+                str(card["id"]) for card in control_cards
                 if card.get("work_state") in {"archived", "deleting", "deleted"}
             )
         except Exception:
-            pass
+            control_cards = []
     # 待开工检测:Claude 看 project jsonl,Codex 看 date-sharded rollout. 不能只
     # 扫 PROJECTS_DIR,否则已开工的 Codex 卡会永远显示「待开工」。
     started = set()
+    # A current_session_id can only be written by bind_session after the
+    # SessionStart/transcript proof boundary. Reuse that authoritative fact for
+    # old compatibility entries whose transcript was later moved or deleted.
+    bound_sids = {
+        str(card.get("current_session_id") or "")
+        for card in control_cards
+        if card.get("current_session_id")
+    }
     for ent in doc.values():
         s = ent.get("sid") if isinstance(ent, dict) else None
-        if s and _session_jsonl_exists(s):
+        if s and (str(s) in bound_sids or _session_jsonl_exists(s)):
             started.add(s)
     # DD-048 separates identity binding from user readiness. In particular a
     # blank Codex terminal can be interactive before it has a SID/JSONL. Let
@@ -3799,8 +3991,9 @@ def _merge_pending_cards(mindmap: dict) -> int:
     ready_for_input = set()
     if store is not None:
         try:
-            for card in store.cards():
-                if card.get("attention_phase") == "not_started":
+            for card in control_cards:
+                if (card.get("work_state") != "deleted"
+                        and card.get("attention_phase") == "not_started"):
                     ready_for_input.add(str(card["id"]))
         except Exception:
             pass
@@ -4953,6 +5146,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
     def _handle_data(self):
         active_sid = ""
+        view = ""
         try:
             _rekey_captured_terminals()
         except Exception:
@@ -4961,7 +5155,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # card on the short hot TTL while every other quiet card stays at 120s.
         # This only schedules background work; /api/data always serves promptly.
         try:
-            active_sid = (parse_qs(urlparse(self.path).query).get("active_sid") or [""])[0]
+            query = parse_qs(urlparse(self.path).query)
+            active_sid = (query.get("active_sid") or [""])[0]
+            view = (query.get("view") or [""])[0]
             if active_sid:
                 _request_codeloc_refresh(active_sid, _CODELOC_ACTIVE_TTL)
         except Exception:
@@ -5034,27 +5230,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             data["locations"] = _scoped_locations(locations, wanted)
         except Exception:
             data["locations"] = None
-        # Archived items from cache/archive/<ws>/<id>.json — these are
-        # outside dashboard.json so we surface them explicitly so the
-        # browser's hot-refresh shows newly archived items immediately.
-        archived = []
-        if ARCHIVE_DIR.is_dir():
-            for ws_dir in sorted(ARCHIVE_DIR.iterdir()):
-                if not ws_dir.is_dir(): continue
-                for f in sorted(ws_dir.glob("*.json")):
-                    try:
-                        rec = json.loads(f.read_text())
-                    except Exception:
-                        continue
-                    init = rec.get("initiative")
-                    if isinstance(init, dict) and init.get("id"):
-                        archived.append({
-                            "ws_name": rec.get("from_workspace") or ws_dir.name,
-                            "ws_cwd": None,
-                            "init": init,
-                            "archived_at": rec.get("archived_at"),
-                        })
-        data["archived"] = archived
+        # The ordinary board only renders current-week explicit archives.
+        # Older history has its own compact /api/archive-weeks endpoint; do not
+        # resend every historical task/artifact on each fallback snapshot.
+        data["archived"] = _recent_archive_records()
+        if view == "workbench":
+            _compact_workbench_tasks(data)
         sys.path.insert(0, str(REPO_ROOT / "bin"))
         # Lifecycle state so the dashboard banner can hot-refresh.
         try:
@@ -6132,17 +6313,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # would panic with "trying to attach to the current session". Clearing
         # it makes ttyd's shell a fresh client that can attach/mirror.
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
-        # rendererType=dom → terminal is real selectable DOM text (canvas/webgl
-        #   is pixels → unselectable). Enables drag-select + ⌘C / right-click Copy.
+        # xterm owns selection independently of its renderer. The patched index
+        # forwards term.getSelection() through Clipboard API, so Canvas keeps
+        # drag-select + ⌘C / right-click Copy without thousands of DOM rows.
         # rightClickSelectsWord=true → right-click selects the word under cursor.
         # -I patched index → suppresses the browser's own context menu so it no
         #   longer pops over the selection (the rightClickSelectsWord option alone
         #   does NOT stop it). Falls back to no -I if patching fails.
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{sid}",   # DD-040: served behind the :9876 proxy
-                "-t", "titleFixed=" + sid[:8],
-                "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options(sid[:8]),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
@@ -6285,8 +6465,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             child_env["STRAY_CHAT_TOKEN"] = token
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",
-                "-t", "titleFixed=chat", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options("chat"),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:
@@ -6444,8 +6623,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         child_env["STRAY_CREATED_TOKEN"] = token
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
-                "-t", "titleFixed=new", "-t", "rendererType=dom",
-                "-t", "rightClickSelectsWord=true",
+                *_ttyd_terminal_options("new"),
                 *_ttyd_look()]
         idx = _ttyd_patched_index()
         if idx:

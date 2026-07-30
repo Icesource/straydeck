@@ -171,9 +171,10 @@ SQLite 内部也不是一个无差别 writer。当前表级 owner 如下，便�
    `/api/live`、SSE、desktop feed 与 subcard context 均读 SQLite，逐 SID JSON 不再写。
    schema v3 以 `observed_at` 拒绝迟到事件、以 `phase_since` 保持稳定计时；打开卡片和
    时间流逝均不会自动确认 `done_unread/needs_user`。
-5. **P1：Terminal 有两个注册表。**
-   `_TERMINALS`/`terminals.json` 驱动代理与 reaper，SQLite 只接收 observation；任一侧独立
-   恢复或 orphan sweep 都可能基于陈旧 PID/route 做破坏性动作。
+5. **P1（已关闭）：Terminal 有两个注册表。**
+   `terminal_runtime` 现为持久化 authority，`_TERMINALS` 只是当前 cache owner 的进程内
+   投影；普通启动、proxy、重连和 reaper 均不再读取或写入 `terminals.json`。破坏性动作
+   在边界重新校验 owner lease、revision/generation、PID、port 与 route。
 6. **P1（已关闭）：Reader Workbench 双槽。**
    Reader 布局和 tab 现共享 SQLite revisioned intent；resource override 独立持久化，
    两个旧 JSON 均无运行时读写。
@@ -199,8 +200,9 @@ SQLite 内部也不是一个无差别 writer。当前表级 owner 如下，便�
 4. **收 Workbench（已完成）。** Reader 与 terminal tab intent 全部走
    `Store.apply_workbench` 和 revision；迁移 hidden override；随后停止
    `reader_state.json`、`terminal-tabs.json` writer。
-5. **收 Terminal Supervisor。** SQLite/进程重建成为注册表，破坏性 reaper 校验
-   owner lease、generation、PID ancestry/route 后，停止 `terminals.json` writer。
+5. **收 Terminal Supervisor（已完成）。** SQLite/进程重建成为注册表，破坏性 reaper
+   校验 owner lease、generation、PID ancestry/route；`terminals.json` 已停止普通运行时
+   读写，仅保留显式离线导入角色。
 6. **收 launch/Card registry。** assembler、parent/worktree、open/recovery reader
    改读 SQLite；SessionStart inbox 验证跨版本后，停止 `cards.json` 与
    `created-cards.json` 的普通运行时 writer。
@@ -244,6 +246,81 @@ runtime revision，再 spawn 并回填 PID/port；崩溃恢复由预留 row 和�
 - **切换前验收**：Card、Codex 首次绑定、闲聊、holder-only 重挂和 serve restart
   必须在隔离真实环境通过；生产切换再使用离线幂等导入和备份，并确认重启后旧
   `terminals.json` 的 hash/mtime 不变化。完成这层之前不得宣称本批已可切生产。
+
+2026-07-30 的隔离验收已由 `control-plane-recovery-e2e.js` 覆盖并通过：真实 Codex
+Card 首次绑定、ttyd-only 重挂、holder 丢失后的 durable resume、serve-only 重启
+原链收养，以及永久无 Card 的常驻 Codex 闲聊（首条消息经 launch token、随后绑定
+sid、ttyd 重挂、serve 重启复用）均保持单 driver，最终 SQLite audit clean。生产离线
+导入与运行态观察结果记录在 7.5；隔离验收与生产证据仍不可混称。
+
+### 7.4 生产切换与回滚清单
+
+这不是普通 `stray restart`。旧 serve 仍以 `terminals.json` 为 authority 时，直接启动
+schema v5 会先迁移数据库、却没有机会在 owner lease 释放后执行显式 runtime import。
+切换必须是一个有备份、可审计的短暂停机窗口：
+
+1. **只读基线**：保存 `stray doctor --json`、`/ping`、当前 Git/桌面二进制 identity，
+   以及 `terminals.json`/`chat.json` 的 sha256、mtime、条目数。确认生产 cache 只有
+   一个 serve owner；遗留预览 serve 与未知 ttyd 单独列出，不把它们猜成生产 registry。
+2. **停旧 owner，不杀 holder**：`launchctl bootout
+   "gui/$(id -u)/com.claude-stray.serve"`，等待 9876 释放和 owner lease 可获取。
+   `serve.py` 的正常 SIGTERM 只关闭 HTTP/scheduler，不应杀 detached ttyd/tmux/Agent。
+3. **离线备份**：在没有 SQLite writer 后 checkpoint WAL，备份
+   `control-plane.sqlite`、`terminals.json`、`chat.json`、`config.json` 和旧 release
+   identity。回滚必须同时恢复旧代码与旧 schema 数据库，不能让 schema v4 代码读取
+   已升级的 v5 文件。
+4. **显式维护**：依次运行
+   `python3 bin/control-plane.py --cache cache migrate` 和
+   `python3 bin/control-plane.py --cache cache import-terminals`；随后运行 `audit` 和
+   `snapshot`。import 必须只接纳已有稳定 Card 或精确 chat sid/token，所有 unknown
+   identity 留在 `skipped_identities`，不得按 cwd 猜测。
+5. **启动当前 release**：用 `stray restart --install` 恢复 launchd 托管。`/ping`
+   必须同时满足磁盘 source digest、schema v5 和 audit green；桌面 Overlay/Board 仍各
+   只有一个 role owner。
+6. **运行态验收**：打开导入的 Card 与闲聊，确认原 holder 被复用、没有第二个 Agent
+   driver；再运行 `stray doctor --json`。未知 ttyd 只报告，不由新 reaper 自动删除。
+7. **冻结旧 writer**：重启后及至少两个 90 秒 reaper 周期后，再次检查
+   `terminals.json` 的 sha256/mtime 与基线完全相同，并检查无重复 holder、无周期性
+   reconnect。满足前述条件后才可称生产切换完成。
+
+回滚触发条件包括：audit 非 green、导入数与可解释的旧 registry 不符、已有 Card/闲聊
+无法复用、出现重复 driver、旧 JSON 被新 serve 改写。回滚时先 bootout 新 serve，恢复
+完整的旧 release 与离线备份的 schema v4 数据库，再恢复旧 launchd；不能只切代码或只
+还原数据库。所有新建 v5 状态在回滚窗口内视为不可保留，因此切换期间暂停新建 Card。
+
+2026-07-30 的只读生产基线显示：9876 仍加载 schema v4/旧 source digest，
+`terminals.json` 有 7 个条目，而进程表还有多条未注册 ttyd；另有一个遗留 19879
+预览 serve。它们说明生产尚未满足上述切换前提，也说明不能把“隔离 E2E 已通过”直接
+等同于“生产已经运行新 authority”。
+
+### 7.5 2026-07-30 生产切换结果与连接所有权事故
+
+生产切换已在短暂停机窗口完成：
+
+- 基线和完整回滚材料保存在
+  `~/Library/Application Support/stray/backups/terminal-cutover-20260730-165054`；
+- schema v5 迁移与显式 terminal import 成功，导入 7 条、跳过 0 条，SQLite audit
+  green；
+- 9876 已由持久 LaunchAgent 单 owner 运行当前 authority，Overlay/Board 各一个；
+- 两个以上 90 秒 reaper 周期后，旧 `terminals.json` 的 sha256 仍为
+  `455b1cccb931ee1d1f0f6ebe1247c719e4cc872a9cb5017c56b2d4f97f486055`，
+  mtime 仍为 `1785401188`，证明旧 writer 未重新出现；
+- 切换前遗留、未注册的 ttyd 只由 doctor 报告，新 reaper 没有猜测归属或删除它们。
+
+切换暴露了两个必须保留的流程约束。第一，`launchctl submit` 创建的
+`com.claude-stray.*-session` 也可带 KeepAlive；离线维护前不能只 bootout 持久 plist，
+必须枚举并卸载同 namespace 的 persistent/session owner，否则它会在迁移窗口抢先启动
+新 serve。第二，Python `sqlite3.Connection` 自带的 `with` 只管理事务，不会关闭文件
+描述符。控制面读路径曾使用 `with store.connect()`，使长驻 serve 每次 `/api/data`、
+`/api/live` 和状态查询都泄漏数据库/WAL fd，最终触发 `Too many open files`、
+HTTP reset 和桌面白屏。
+
+连接所有权现由两个窄入口表达：读操作使用 `Store.connection()`，写操作使用
+`Store.transaction()`，二者都在 `finally` 显式关闭。回归测试跟踪重复热读创建的每个
+connection 并断言全部关闭；生产短负载连续执行 30 组 `/api/data` + `/api/live` 后，
+serve 总 fd 保持在约 60–67，SQLite 仅保留正常 WAL 所需的 3 个 fd。今后的切换验收
+必须同时包含 API 可用性、source/schema/audit identity 和 fd 平台观测；一次成功
+`/ping` 不能证明长驻资源生命周期正确。
 
 ## 8. 其余运行时 JSON/JSONL 的完整性边界
 

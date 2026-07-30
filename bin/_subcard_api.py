@@ -457,8 +457,7 @@ class SubcardAPI:
                       + " bash -lc " + shlex.quote(resume_cmd))
             args = [ttyd, "-p", str(port), "-i", "127.0.0.1", "-W",
                     "-b", "/term/" + term_key,
-                    "-t", "titleFixed=" + wt_name, "-t", "rendererType=dom",
-                    "-t", "rightClickSelectsWord=true"]
+                    *S._ttyd_terminal_options(wt_name)]
             idx = S._ttyd_patched_index()
             if idx:
                 args += ["-I", idx]

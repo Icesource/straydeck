@@ -1250,6 +1250,9 @@
       // 可续、old 完成自动清场,两头都不刺。
       if(b.band==='done' && Date.parse(init.last_activity_at) < Date.now()-DONE_GRACE_DAYS*864e5) continue;
       const iso=b.since||init.last_activity_at; const tasks=init.tasks||[];
+      const tasksTotal=Number.isFinite(init.tasks_total)?init.tasks_total:tasks.length;
+      const tasksPending=Number.isFinite(init.tasks_pending)?init.tasks_pending:
+        tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length;
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
@@ -1257,7 +1260,7 @@
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
         resource_events:init.resource_events||[],   // DD-035 S4: status-transition events
         merge_status:init.merge_status||null,
-        tasks_total:tasks.length, tasks_pending:tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length,
+        tasks_total:tasksTotal, tasks_pending:tasksPending,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         // A blank Codex Card has no SID yet; its launch token remains the live
         // terminal route until SessionStart binds the conversation.
@@ -1279,9 +1282,10 @@
     for(const a of (ARCHIVED||[])){ const init=a.init||{}; if(!init.id||_seen.has(init.id))continue;
       const iso=a.archived_at||init.last_activity_at; if(Date.parse(iso)<weekStart)continue;
       const tasks=init.tasks||[];
+      const tasksTotal=Number.isFinite(init.tasks_total)?init.tasks_total:tasks.length;
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
         band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
-        artifacts:init.artifacts||[], blockers:[], tasks_total:tasks.length, tasks_pending:0,
+        artifacts:init.artifacts||[], blockers:[], tasks_total:tasksTotal, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
@@ -1395,7 +1399,8 @@
     if(_loadDataFlight)return _loadDataFlight;
     const flight=(async()=>{try{
       const activeSid=document.getElementById('termModal')?.dataset.sid||'';
-      const dataUrl=ORIGIN+'/api/data'+(activeSid?'?active_sid='+encodeURIComponent(activeSid):'');
+      const dataUrl=ORIGIN+'/api/data?view=workbench'+
+        (activeSid?'&active_sid='+encodeURIComponent(activeSid):'');
       const liveRequest=_es?Promise.resolve({live:LIVE}):fetch(ORIGIN+'/api/live').then(r=>r.json()).catch(()=>({live:{}}));
       const [d,l]=await Promise.all([fetch(dataUrl).then(r=>r.json()),liveRequest]);
       MINDMAP=(d&&d.mindmap)||{workspaces:[]}; LIVE=(l&&l.live)||{};
@@ -3045,7 +3050,7 @@
     // system browser, then silently changed behaviour a few seconds later.
     if(document.body.classList.contains('surface-mode')&&row&&row.id){
       res.hidden=false;
-      if(res.dataset.readerCard!==row.id){
+      if(res.dataset.readerCard!==row.id||!res.querySelector('.reader-rail-scroll')){
         res.dataset.readerCard=row.id;res.dataset.readerSig=READER_SIG[row.id]||'';
         res.innerHTML=READER_HTML[row.id]||readerRailHead()+`<div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
         if(READER_HTML[row.id]){requestAnimationFrame(alignSurfaceResourceRail);queueMicrotask(()=>renderReader(row.id));}
@@ -3058,7 +3063,26 @@
     res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
     if(row&&row.id) loadReaderResources(row,res,la);
   }
-  const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_REVISIONS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
+  const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_REVISIONS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();
+  const READER_POLL_PENDING_MS=4000,READER_POLL_READY_MS=30000;
+  let READER_POLL=null,READER_POLL_AT=0;
+  function readerPollDelay(card){
+    const resources=(READER_CARDS[card]&&READER_CARDS[card].resources)||[];
+    return resources.some(r=>r.enrichment_state==='pending'||r.enrichment_state==='updating')?READER_POLL_PENDING_MS:READER_POLL_READY_MS;
+  }
+  function armReaderPoll(delay){
+    const wait=Math.max(250,Number(delay)||READER_POLL_READY_MS),at=Date.now()+wait;
+    if(READER_POLL&&READER_POLL_AT<=at)return;
+    if(READER_POLL)clearTimeout(READER_POLL);
+    READER_POLL_AT=at;READER_POLL=setTimeout(()=>{
+      READER_POLL=null;READER_POLL_AT=0;
+      const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');
+      if(document.hidden||!row||!res||m.style.display==='none'){armReaderPoll(READER_POLL_READY_MS);return;}
+      Promise.resolve(loadReaderResources(row,res,codeLocList(row),false)).finally(()=>{
+        if(!READER_POLL)armReaderPoll(readerPollDelay(row.id));
+      });
+    },wait);
+  }
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',commits:'●',url:'↗'})[k]||'FILE'}
   function readerRailHead(){return `<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源</div><div class="rail-sub">按对象类型分组 · 点击在中央展开</div></div>`}
   function readerResRow(r,domain){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
@@ -3117,7 +3141,8 @@
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
-    }catch(error){readerLoadError(card,res,'资料读取超时，请重试');}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
+      armReaderPoll(readerPollDelay(card));
+    }catch(error){readerLoadError(card,res,'资料读取超时，请重试');armReaderPoll(READER_POLL_READY_MS);}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
   function alignSurfaceResourceRail(){
     if(!document.body.classList.contains('surface-mode'))return;
@@ -3237,7 +3262,7 @@
     renderReaderTabsOnly(card);if(!noSave)saveReaderIntent(card,{action:'activate',rid});}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true,true);toast('资料已自动更新');}}
-  if(!READER_POLL)READER_POLL=setInterval(()=>{const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');if(row&&res&&m.style.display!=='none')loadReaderResources(row,res,codeLocList(row),false);},4000);
+  armReaderPoll(READER_POLL_PENDING_MS);
   window.addEventListener('resize',()=>requestAnimationFrame(positionNativeResource));
   // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
   // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
@@ -3839,7 +3864,12 @@
       navigator.clipboard.writeText(txt).then(()=>{const o=b.textContent;b.textContent='已复制';setTimeout(()=>b.textContent=o,1200);});
     }));
   })();
-  loadData(); setInterval(()=>{if(!document.hidden)loadData();}, 15000); startLive();
+  const DATA_POLL_BOARD_MS=15000,DATA_POLL_SURFACE_MS=60000;
+  function dataPollDelay(){return document.body.classList.contains('surface-mode')?DATA_POLL_SURFACE_MS:DATA_POLL_BOARD_MS;}
+  function scheduleDataPoll(){
+    setTimeout(async()=>{if(!document.hidden)await loadData();scheduleDataPoll();},dataPollDelay());
+  }
+  loadData();scheduleDataPoll();startLive();
   // ⟳ manual refresh — kicks the AI pipeline (summarize dirty sessions + classify);
   // spins until the data actually changes (or a 2min fallback).
   (function(){

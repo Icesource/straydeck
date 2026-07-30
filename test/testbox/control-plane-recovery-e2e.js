@@ -44,6 +44,7 @@ const { chromium } = loadPlaywright();
 const base = process.env.STRAY_TESTBOX_URL || 'http://127.0.0.1:19876';
 const container = process.env.STRAY_TESTBOX_CONTAINER || 'stray-testbox';
 const marker = `STRAY_DD048_RECOVERY_${Date.now()}`;
+const chatMarker = `STRAY_DD048_CHAT_${Date.now()}`;
 const timings = [];
 
 const wait = milliseconds =>
@@ -185,6 +186,14 @@ function killHolder(name) {
   docker(['-u', 'stray', 'tmux', '-L', 'stray', 'kill-session', '-t', name]);
 }
 
+function restartServe() {
+  execFileSync(
+    'docker',
+    ['kill', '--signal=HUP', container],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+}
+
 function oneEntryFor(sid) {
   const entries = registry();
   const entry = entries[sid];
@@ -194,6 +203,16 @@ function oneEntryFor(sid) {
     );
   }
   return entry;
+}
+
+function chatSession(agent = 'codex') {
+  const script = [
+    'import json, pathlib, sys',
+    'path = pathlib.Path("/app/cache/chat.json")',
+    'doc = json.loads(path.read_text()) if path.exists() else {}',
+    'print(json.dumps((doc.get("sessions") or {}).get(sys.argv[1]) or {}))',
+  ].join('\n');
+  return JSON.parse(docker(['python3', '-c', script, agent]) || '{}');
 }
 
 function assertIdentity(label, expected, actual) {
@@ -343,6 +362,188 @@ async function main() {
       return { response, entry };
     });
 
+    const restarted = await timed('restart serve and recover live chain', async () => {
+      const before = await json(
+        await context.request.get(`${base}/ping`),
+        'read serve identity before restart',
+      );
+      restartServe();
+      const after = await poll(
+        'serve restart',
+        async () => {
+          try {
+            const response = await context.request.get(`${base}/ping`);
+            if (!response.ok()) return null;
+            const value = await response.json();
+            return value.runtime?.started_at !== before.runtime?.started_at
+              ? value
+              : null;
+          } catch {
+            return null;
+          }
+        },
+        20_000,
+      );
+      await json(
+        await context.request.post(`${base}/api/terminals`, { data: {} }),
+        'reconcile registry after serve restart',
+      );
+      const entry = oneEntryFor(sid);
+      assertIdentity('serve restart', original, entry);
+      if (
+        entry.name !== resumed.entry.name ||
+        entry.pid !== resumed.entry.pid ||
+        !hasExactlyOneDriver(entry.name)
+      ) {
+        throw new Error(
+          `serve restart did not adopt the live chain: ${JSON.stringify(entry)}`,
+        );
+      }
+      const response = await json(
+        await context.request.post(`${base}/api/terminal`, {
+          data: { sid },
+        }),
+        'open after serve restart',
+      );
+      if (!response.reused || response.mode || response.reattached) {
+        throw new Error(`serve restart replaced live chain: ${JSON.stringify(response)}`);
+      }
+      return { before, after, entry, response };
+    });
+
+    const chat = await timed('recover resident chat without creating a card', async () => {
+      const opened = await json(
+        await context.request.post(`${base}/api/chat`, {
+          data: { agent: 'codex' },
+        }),
+        'open resident chat',
+      );
+      pages.push(await mountTerminal(context, opened.url, 'OpenAI Codex'));
+
+      // A blank Codex TUI has no rollout/sid until its first prompt. Route that
+      // prompt by the unique chat launch token, then let SessionStart bind sid.
+      await poll('resident chat input readiness', async () => {
+        const response = await context.request.post(`${base}/api/send`, {
+          data: {
+            sid: opened.token,
+            text: `Reply exactly ${chatMarker}.`,
+          },
+        });
+        if (response.ok()) return response.json();
+        const body = await response.json().catch(() => ({}));
+        if (response.status() === 409 && body.retryable) return null;
+        throw new Error(
+          `send resident chat: HTTP ${response.status()} ${JSON.stringify(body)}`,
+        );
+      }, 30_000);
+      await poll('resident chat completion', async () => {
+        const text = await pages.at(-1).locator('body').innerText().catch(() => '');
+        return text.includes(chatMarker) ? text : null;
+      }, 90_000);
+
+      const bound = await poll('bind resident chat', async () => {
+        await json(
+          await context.request.post(`${base}/api/terminals`, { data: {} }),
+          'reconcile resident chat',
+        );
+        const session = chatSession();
+        if (!session.sid) return null;
+        const entry = registry()[session.sid];
+        return entry && entry.kind === 'chat' ? { session, entry } : null;
+      }, 30_000);
+      if (
+        bound.entry.card_id !== null ||
+        bound.entry.generation !== null ||
+        bound.entry.session_id !== bound.session.sid ||
+        !hasExactlyOneDriver(bound.entry.name)
+      ) {
+        throw new Error(
+          `resident chat acquired Card state or duplicate driver: ` +
+          JSON.stringify(bound),
+        );
+      }
+
+      killPid(bound.entry.pid);
+      await poll('resident chat ttyd exit', async () => {
+        return !processIsRunning(bound.entry.pid);
+      });
+      const reattached = await json(
+        await context.request.post(`${base}/api/chat`, {
+          data: { agent: 'codex' },
+        }),
+        'reattach resident chat',
+      );
+      if (!reattached.reused || !reattached.reattached) {
+        throw new Error(
+          `resident chat adapter loss did not reattach: ${JSON.stringify(reattached)}`,
+        );
+      }
+      const reattachedEntry = oneEntryFor(bound.session.sid);
+      if (
+        reattachedEntry.card_id !== null ||
+        reattachedEntry.name !== bound.entry.name ||
+        reattachedEntry.pid === bound.entry.pid ||
+        !hasExactlyOneDriver(reattachedEntry.name)
+      ) {
+        throw new Error(
+          `resident chat reattach changed ownership: ` +
+          JSON.stringify(reattachedEntry),
+        );
+      }
+      pages.push(await mountTerminal(context, reattached.url, chatMarker));
+
+      const before = await json(
+        await context.request.get(`${base}/ping`),
+        'read serve identity before resident-chat restart',
+      );
+      restartServe();
+      const after = await poll('serve restart with resident chat', async () => {
+        try {
+          const response = await context.request.get(`${base}/ping`);
+          if (!response.ok()) return null;
+          const value = await response.json();
+          return value.runtime?.started_at !== before.runtime?.started_at
+            ? value
+            : null;
+        } catch {
+          return null;
+        }
+      }, 20_000);
+      await json(
+        await context.request.post(`${base}/api/terminals`, { data: {} }),
+        'reconcile resident chat after serve restart',
+      );
+      const recoveredEntry = oneEntryFor(bound.session.sid);
+      if (
+        recoveredEntry.kind !== 'chat' ||
+        recoveredEntry.card_id !== null ||
+        recoveredEntry.name !== reattachedEntry.name ||
+        recoveredEntry.pid !== reattachedEntry.pid ||
+        !hasExactlyOneDriver(recoveredEntry.name)
+      ) {
+        throw new Error(
+          `serve restart did not adopt resident chat: ` +
+          JSON.stringify(recoveredEntry),
+        );
+      }
+      const reused = await json(
+        await context.request.post(`${base}/api/chat`, {
+          data: { agent: 'codex' },
+        }),
+        'reuse resident chat after serve restart',
+      );
+      if (!reused.reused || reused.reattached || reused.fresh) {
+        throw new Error(
+          `serve restart replaced resident chat: ${JSON.stringify(reused)}`,
+        );
+      }
+      return {
+        session_id: bound.session.sid,
+        holder: recoveredEntry.name,
+        restarted_serve_at: after.runtime.started_at,
+      };
+    });
+
     const finalState = await json(
       await context.request.get(
         `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
@@ -376,6 +577,8 @@ async function main() {
       original_holder: original.name,
       reattached_holder: reattached.entry.name,
       resumed_holder: resumed.entry.name,
+      restarted_serve_at: restarted.after.runtime.started_at,
+      resident_chat: chat,
       holder_sessions: holderSessions(),
       holder_panes: holderPanes(),
       audit: control.audit,
