@@ -56,6 +56,12 @@ the behavior on current `main`.
   registry can kill the primary owner's ttyd adapters during its periodic
   orphan sweep.  Isolated development servers must use a different
   `STRAY_CACHE_DIR`; production startup must fail fast on the cache owner lock.
+- Every SQLite connection created by a long-lived process has an explicit
+  close owner. Python's `sqlite3.Connection` context manager commits or rolls
+  back but does not close; read paths must use `Store.connection()` and writes
+  must use `Store.transaction()`. After a control-plane deployment, exercise
+  the hot read APIs and verify that process/file-descriptor and SQLite fd
+  counts plateau instead of treating one successful `/ping` as acceptance.
 - Workbench tab order is durable user layout, not most-recently-used order.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move

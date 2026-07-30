@@ -183,7 +183,7 @@ def _control_initialize_startup() -> dict:
         if store is None:
             return {"ok": False, "error": "store unavailable"}
         store.initialize(allow_migrate=True)
-        with store.connect() as con:
+        with store.connection() as con:
             schema_version = int(
                 con.execute("PRAGMA user_version").fetchone()[0]
             )
