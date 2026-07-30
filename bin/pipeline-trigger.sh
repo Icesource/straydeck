@@ -13,6 +13,8 @@ REPO_ROOT="${STRAY_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 CACHE_DIR="${STRAY_CACHE_DIR:-$REPO_ROOT/cache}"
 LOCKS_DIR="$CACHE_DIR/.locks"
 LOCK_DIR="$LOCKS_DIR/pipeline.lock.d"
+LOCK_OWNER="$LOCK_DIR/owner"
+LOCK_HEARTBEAT="$LOCK_DIR/heartbeat"
 LOG="${STRAY_PIPELINE_LOG:-}"
 if [ -z "$LOG" ]; then
   if [ "$(uname)" = "Darwin" ]; then
@@ -44,35 +46,133 @@ esac
 # its validated filename; identical events intentionally collapse.
 touch "$marker"
 
-# A crashed owner must not freeze refresh forever.
-if [ -d "$LOCK_DIR" ] && \
-   find "$LOCK_DIR" -maxdepth 0 -mmin +30 2>/dev/null | grep -q .; then
-  rmdir "$LOCK_DIR" 2>/dev/null || true
-fi
+OWNER_TOKEN="$$:$(date +%s):${RANDOM:-0}"
+owned=0
+active_marker=""
 
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  echo "[pipeline-trigger] $(date -Iseconds) queued $scope ${value:-}" >> "$LOG"
-  exit 0
-fi
+pipeline_log() {
+  echo "[pipeline-trigger] $(date -Iseconds) $*" >> "$LOG"
+}
 
-owned=1
+lock_owner_value() {
+  local current=""
+  if [ -f "$LOCK_OWNER" ]; then
+    IFS= read -r current < "$LOCK_OWNER" || true
+  fi
+  printf '%s' "$current"
+}
+
+lock_owner_alive() {
+  local current="$1"
+  local pid="${current%%:*}"
+  case "$pid" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+# A TERM trap used to remove the directory and then return to the drain loop.
+# The next `touch "$LOCK_DIR"` consequently recreated the lock as a regular
+# file, poisoning every future mkdir. Recover that legacy shape explicitly.
+recover_lock() {
+  if { [ -e "$LOCK_DIR" ] || [ -L "$LOCK_DIR" ]; } && [ ! -d "$LOCK_DIR" ]; then
+    if rm -f "$LOCK_DIR" 2>/dev/null; then
+      pipeline_log "recovered invalid non-directory lock"
+    fi
+  fi
+
+  [ -d "$LOCK_DIR" ] || return 0
+  local probe="$LOCK_HEARTBEAT"
+  [ -e "$probe" ] || probe="$LOCK_DIR"
+  find "$probe" -maxdepth 0 -mmin +30 2>/dev/null | grep -q . || return 0
+
+  local expected
+  expected="$(lock_owner_value)"
+  if [ -n "$expected" ] && lock_owner_alive "$expected"; then
+    return 0
+  fi
+
+  # Re-check the token immediately before cleanup. A replacement owner must
+  # never have its lock removed by the process recovering an older owner.
+  [ "$(lock_owner_value)" = "$expected" ] || return 0
+  rm -f "$LOCK_HEARTBEAT" "$LOCK_OWNER" 2>/dev/null || true
+  if rmdir "$LOCK_DIR" 2>/dev/null; then
+    pipeline_log "recovered stale lock owner ${expected:-unknown}"
+  fi
+}
+
 release() {
   if [ "${owned:-0}" -eq 1 ]; then
-    rmdir "$LOCK_DIR" 2>/dev/null || true
+    local current
+    current="$(lock_owner_value)"
+    if [ "$current" = "$OWNER_TOKEN" ]; then
+      rm -f "$LOCK_HEARTBEAT" "$LOCK_OWNER" 2>/dev/null || true
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+    elif [ -z "$current" ] && [ ! -e "$LOCK_OWNER" ]; then
+      # Covers a signal or write failure between mkdir and owner persistence.
+      rm -f "$LOCK_HEARTBEAT" 2>/dev/null || true
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+    fi
     owned=0
   fi
 }
-trap release EXIT INT TERM
+
+acquire() {
+  mkdir "$LOCK_DIR" 2>/dev/null || return 1
+  owned=1
+  if ! printf '%s\n' "$OWNER_TOKEN" > "$LOCK_OWNER" ||
+     ! touch "$LOCK_HEARTBEAT"; then
+    release
+    return 1
+  fi
+  return 0
+}
+
+heartbeat() {
+  [ "${owned:-0}" -eq 1 ] &&
+    [ -d "$LOCK_DIR" ] &&
+    [ "$(lock_owner_value)" = "$OWNER_TOKEN" ] &&
+    touch "$LOCK_HEARTBEAT"
+}
+
+on_signal() {
+  local rc="$1"
+  # Signal cleanup is terminal. Returning to the loop after releasing the lock
+  # is what created the poisoned regular file in production.
+  trap - EXIT INT TERM
+  if [ -n "${active_marker:-}" ]; then
+    touch "$active_marker"
+  fi
+  release
+  exit "$rc"
+}
+
+trap release EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+recover_lock
+if ! acquire; then
+  pipeline_log "queued $scope ${value:-}"
+  exit 0
+fi
 
 while :; do
   found=0
   all_marker="$LOCKS_DIR/pipeline.pending.all-dirty"
   if [ -f "$all_marker" ]; then
     found=1
+    active_marker="$all_marker"
     rm -f "$all_marker"
-    touch "$LOCK_DIR" 2>/dev/null || true
-    echo "[pipeline-trigger] $(date -Iseconds) running all-dirty" >> "$LOG"
+    if ! heartbeat; then
+      touch "$active_marker"
+      active_marker=""
+      pipeline_log "lost lock ownership before all-dirty"
+      exit 1
+    fi
+    pipeline_log "running all-dirty"
     bash "$REPO_ROOT/bin/pipeline-run.sh" --all-dirty >> "$LOG" 2>&1 || true
+    active_marker=""
   fi
 
   # Snapshot names, but remove each marker immediately before its run. A fresh
@@ -81,10 +181,18 @@ while :; do
     [ -f "$pending" ] || continue
     found=1
     sid="${pending##*.sid.}"
+    active_marker="$pending"
     rm -f "$pending"
-    touch "$LOCK_DIR" 2>/dev/null || true
-    echo "[pipeline-trigger] $(date -Iseconds) running sid $sid" >> "$LOG"
+    if ! heartbeat; then
+      # Restore the durable request before yielding to the current owner.
+      touch "$active_marker"
+      active_marker=""
+      pipeline_log "lost lock ownership before sid $sid"
+      exit 1
+    fi
+    pipeline_log "running sid $sid"
     bash "$REPO_ROOT/bin/pipeline-run.sh" --sid "$sid" >> "$LOG" 2>&1 || true
+    active_marker=""
   done
 
   [ "$found" -eq 1 ] && continue
@@ -94,8 +202,8 @@ while :; do
   # reacquire and drain.
   release
   if compgen -G "$LOCKS_DIR/pipeline.pending.*" >/dev/null 2>&1; then
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      owned=1
+    recover_lock
+    if acquire; then
       continue
     fi
   fi

@@ -11,6 +11,15 @@ ROOT = Path(__file__).resolve().parent.parent
 TRIGGER = ROOT / "bin" / "pipeline-trigger.sh"
 
 
+def _wait_until(predicate, timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError("condition did not become true before timeout")
+
+
 def test_pipeline_trigger_serializes_and_drains_distinct_sessions(tmp_path):
     repo = tmp_path / "repo"
     bin_dir = repo / "bin"
@@ -64,3 +73,136 @@ def test_pipeline_trigger_rejects_unsafe_sid(tmp_path):
         env=env, text=True, capture_output=True)
     assert result.returncode == 2
     assert "invalid sid" in result.stderr
+
+
+def test_pipeline_trigger_term_exits_without_poisoning_lock_or_losing_work(tmp_path):
+    repo = tmp_path / "repo"
+    bin_dir = repo / "bin"
+    bin_dir.mkdir(parents=True)
+    calls = tmp_path / "calls"
+    started = tmp_path / "started"
+    allow_finish = tmp_path / "allow-finish"
+    fake = bin_dir / "pipeline-run.sh"
+    fake.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> {calls}\n"
+        "if [ \"$2\" = sid-a ]; then\n"
+        f"  touch {started}\n"
+        f"  while [ ! -f {allow_finish} ]; do sleep 0.01; done\n"
+        "fi\n")
+    fake.chmod(0o755)
+    cache = tmp_path / "cache"
+    env = os.environ.copy()
+    env.update({
+        "STRAY_REPO_ROOT": str(repo),
+        "STRAY_CACHE_DIR": str(cache),
+        "STRAY_PIPELINE_LOG": str(tmp_path / "pipeline.log"),
+    })
+
+    owner = subprocess.Popen(
+        ["bash", str(TRIGGER), "--sid", "sid-a"], env=env)
+    _wait_until(started.exists)
+    queued = subprocess.run(
+        ["bash", str(TRIGGER), "--sid", "sid-b"], env=env,
+        text=True, capture_output=True, timeout=5)
+    assert queued.returncode == 0
+
+    owner.terminate()
+    allow_finish.touch()
+    assert owner.wait(timeout=5) == 143
+
+    locks = cache / ".locks"
+    lock = locks / "pipeline.lock.d"
+    assert not lock.exists()
+    assert (locks / "pipeline.pending.sid.sid-a").exists()
+    assert (locks / "pipeline.pending.sid.sid-b").exists()
+
+    resumed = subprocess.run(
+        ["bash", str(TRIGGER), "--sid", "sid-c"], env=env,
+        text=True, capture_output=True, timeout=5)
+    assert resumed.returncode == 0, resumed.stderr
+    lines = calls.read_text().splitlines()
+    assert lines.count("--sid sid-a") == 2
+    assert "--sid sid-b" in lines
+    assert "--sid sid-c" in lines
+    assert not list(locks.glob("pipeline.pending.*"))
+    assert not lock.exists()
+
+
+def test_pipeline_trigger_recovers_non_directory_lock(tmp_path):
+    repo = tmp_path / "repo"
+    bin_dir = repo / "bin"
+    bin_dir.mkdir(parents=True)
+    calls = tmp_path / "calls"
+    fake = bin_dir / "pipeline-run.sh"
+    fake.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> {calls}\n")
+    fake.chmod(0o755)
+    cache = tmp_path / "cache"
+    locks = cache / ".locks"
+    locks.mkdir(parents=True)
+    lock = locks / "pipeline.lock.d"
+    lock.write_text("")
+    log = tmp_path / "pipeline.log"
+    env = os.environ.copy()
+    env.update({
+        "STRAY_REPO_ROOT": str(repo),
+        "STRAY_CACHE_DIR": str(cache),
+        "STRAY_PIPELINE_LOG": str(log),
+    })
+
+    result = subprocess.run(
+        ["bash", str(TRIGGER), "--sid", "sid-a"], env=env,
+        text=True, capture_output=True, timeout=5)
+
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text().splitlines() == ["--sid sid-a"]
+    assert "recovered invalid non-directory lock" in log.read_text()
+    assert not list(locks.glob("pipeline.pending.*"))
+    assert not lock.exists()
+
+
+def test_pipeline_trigger_does_not_steal_stale_heartbeat_from_live_owner(tmp_path):
+    repo = tmp_path / "repo"
+    bin_dir = repo / "bin"
+    bin_dir.mkdir(parents=True)
+    calls = tmp_path / "calls"
+    started = tmp_path / "started"
+    allow_finish = tmp_path / "allow-finish"
+    fake = bin_dir / "pipeline-run.sh"
+    fake.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> {calls}\n"
+        "if [ \"$2\" = sid-a ]; then\n"
+        f"  touch {started}\n"
+        f"  while [ ! -f {allow_finish} ]; do sleep 0.01; done\n"
+        "fi\n")
+    fake.chmod(0o755)
+    cache = tmp_path / "cache"
+    env = os.environ.copy()
+    env.update({
+        "STRAY_REPO_ROOT": str(repo),
+        "STRAY_CACHE_DIR": str(cache),
+        "STRAY_PIPELINE_LOG": str(tmp_path / "pipeline.log"),
+    })
+
+    owner = subprocess.Popen(
+        ["bash", str(TRIGGER), "--sid", "sid-a"], env=env)
+    _wait_until(started.exists)
+    heartbeat = cache / ".locks" / "pipeline.lock.d" / "heartbeat"
+    old = time.time() - 31 * 60
+    os.utime(heartbeat, (old, old))
+
+    queued = subprocess.run(
+        ["bash", str(TRIGGER), "--sid", "sid-b"], env=env,
+        text=True, capture_output=True, timeout=5)
+    assert queued.returncode == 0
+    assert calls.read_text().splitlines() == ["--sid sid-a"]
+
+    allow_finish.touch()
+    assert owner.wait(timeout=5) == 0
+    assert calls.read_text().splitlines() == ["--sid sid-a", "--sid sid-b"]
+    locks = cache / ".locks"
+    assert not list(locks.glob("pipeline.pending.*"))
+    assert not (locks / "pipeline.lock.d").exists()
