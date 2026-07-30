@@ -717,14 +717,18 @@ class TestPendingCardProjection(unittest.TestCase):
         created.merge_into_mindmap.return_value = (0, [])
         with mock.patch.object(serve, "_control_store", return_value=store), \
              mock.patch.object(serve, "_created", created), \
-             mock.patch.object(serve, "_archived_sids", return_value=set()), \
+             mock.patch.object(serve, "_archived_sids") as archive_lookup, \
              mock.patch.object(serve, "_session_jsonl_exists") as transcript:
-            assert serve._merge_pending_cards({"workspaces": []}) == 0
+            assert serve._merge_pending_cards(
+                {"workspaces": []}, archived_sids={"archived-session"},
+            ) == 0
 
         transcript.assert_not_called()
+        archive_lookup.assert_not_called()
         store.cards.assert_called_once_with(include_deleted=True)
         kwargs = created.merge_into_mindmap.call_args.kwargs
         assert kwargs["started_sids"] == {"real-session"}
+        assert kwargs["archived_sids"] == {"archived-session"}
 
 
 class TestTerminalSend(unittest.TestCase):

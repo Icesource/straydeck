@@ -3817,41 +3817,46 @@ def _archive_tree_signature() -> tuple:
         return (str(ARCHIVE_DIR),)
 
 
-def _archive_records() -> list:
-    """Load compatibility archive payloads once per archive-tree revision."""
+def _archive_snapshot() -> tuple[list, set]:
+    """Load one coherent archive projection per archive-tree revision."""
     signature = _archive_tree_signature()
     with _ARCHIVE_CACHE_GUARD:
-        if _ARCHIVE_CACHE["signature"] == signature:
-            return _ARCHIVE_CACHE["records"]
-        records, sids = [], set()
-        try:
-            files = sorted(ARCHIVE_DIR.glob("*/*.json"))
-        except Exception:
-            files = []
-        for path in files:
+        if _ARCHIVE_CACHE["signature"] != signature:
+            records, sids = [], set()
             try:
-                rec = json.loads(path.read_text())
+                files = sorted(ARCHIVE_DIR.glob("*/*.json"))
             except Exception:
-                continue
-            init = rec.get("initiative") if isinstance(rec, dict) else None
-            if not isinstance(init, dict) or not init.get("id"):
-                continue
-            records.append({
-                "ws_name": rec.get("from_workspace") or path.parent.name,
-                "ws_cwd": None,
-                "init": init,
-                "archived_at": rec.get("archived_at"),
-            })
-            sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
-        _ARCHIVE_CACHE.update(
-            signature=signature,
-            records=records,
-            sids=sids,
-        )
-        return records
+                files = []
+            for path in files:
+                try:
+                    rec = json.loads(path.read_text())
+                except Exception:
+                    continue
+                init = rec.get("initiative") if isinstance(rec, dict) else None
+                if not isinstance(init, dict) or not init.get("id"):
+                    continue
+                records.append({
+                    "ws_name": rec.get("from_workspace") or path.parent.name,
+                    "ws_cwd": None,
+                    "init": init,
+                    "archived_at": rec.get("archived_at"),
+                })
+                sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
+            _ARCHIVE_CACHE.update(
+                signature=signature,
+                records=records,
+                sids=sids,
+            )
+        return _ARCHIVE_CACHE["records"], set(_ARCHIVE_CACHE["sids"])
 
 
-def _recent_archive_records(now: datetime | None = None) -> list:
+def _archive_records() -> list:
+    """Compatibility wrapper for callers that need only archived rows."""
+    return _archive_snapshot()[0]
+
+
+def _recent_archive_records(now: datetime | None = None,
+                            records: list | None = None) -> list:
     """Archive rows needed by the ordinary board snapshot.
 
     The archive view already loads its own compact /api/archive-weeks model.
@@ -3867,7 +3872,7 @@ def _recent_archive_records(now: datetime | None = None) -> list:
         hour=0, minute=0, second=0, microsecond=0,
     )
     recent = []
-    for rec in _archive_records():
+    for rec in records if records is not None else _archive_records():
         init = rec.get("init") or {}
         raw = rec.get("archived_at") or init.get("last_activity_at") or ""
         try:
@@ -3934,12 +3939,10 @@ def _archived_sids() -> set:
     dashboard on purpose — its created-cards entry must NOT re-merge as a ghost
     准备中 placeholder (the delete path already guards via tombstones; this is the
     archive-path equivalent). Memoized on the archive tree's mtimes."""
-    _archive_records()
-    with _ARCHIVE_CACHE_GUARD:
-        return set(_ARCHIVE_CACHE["sids"])
+    return _archive_snapshot()[1]
 
 
-def _merge_pending_cards(mindmap: dict) -> int:
+def _merge_pending_cards(mindmap: dict, archived_sids: set | None = None) -> int:
     """DD-030: overlay instant 准备中 placeholder cards (from the unified created-cards
     registry) onto the dashboard at render time; prune only failed launches (no sid
     past TTL). Returns how many placeholders were merged in. Best-effort."""
@@ -4006,7 +4009,11 @@ def _merge_pending_cards(mindmap: dict) -> int:
                 if value
             )
     added, stale = _created.merge_into_mindmap(mindmap, doc, tombstoned_ids=tomb,
-                                               archived_sids=_archived_sids(),
+                                               archived_sids=(
+                                                   archived_sids
+                                                   if archived_sids is not None
+                                                   else _archived_sids()
+                                               ),
                                                started_sids=started,
                                                ready_for_input_ids=ready_for_input)
     if stale:
@@ -4039,7 +4046,7 @@ def _ensure_created_mindmap(mindmap):
     return mindmap
 
 
-def _canonical_card_mindmap(mindmap):
+def _canonical_card_mindmap(mindmap, archived_sids: set | None = None):
     """Return the stable Card projection shared by dashboard and reader APIs.
 
     ``dashboard.json`` is a derived compatibility view and can still contain
@@ -4053,11 +4060,13 @@ def _canonical_card_mindmap(mindmap):
     mindmap = _ensure_created_mindmap(mindmap)
     if not isinstance(mindmap, dict):
         return mindmap
-    _attach_parent_links(mindmap)
     try:
-        _merge_pending_cards(mindmap)
+        _merge_pending_cards(mindmap, archived_sids=archived_sids)
     except Exception:
         pass
+    # One pass after the merge covers both mechanically assembled cards and
+    # newly appended placeholders. Running the same realpath-heavy repair
+    # before and after the merge did not protect an additional invariant.
     _attach_parent_links(mindmap)
     return mindmap
 
@@ -4078,6 +4087,44 @@ def _summary_section(body: str, *titles: str) -> str | None:
             buf.append(ln)
     text = "\n".join(buf).strip()
     return text or None
+
+
+_SUMMARY_OVERLAY_CACHE = {}
+_SUMMARY_OVERLAY_CACHE_GUARD = threading.Lock()
+
+
+def _parse_summary_overlay(path: Path) -> tuple:
+    """Parse the five Layer-1 fields consumed by the real-time overlay."""
+    txt = path.read_text(encoding="utf-8")
+    fm, _, body = txt.partition("\n---")
+    la = nxt = await_u = title = ""
+    for line in fm.splitlines():
+        if line.startswith("last_activity_at:"):
+            la = line.split(":", 1)[1].strip()
+        elif line.startswith("next_step:"):
+            nxt = line.split(":", 1)[1].strip()
+        elif line.startswith("awaiting_user:"):
+            await_u = line.split(":", 1)[1].strip()
+        elif line.startswith("title:"):
+            title = line.split(":", 1)[1].strip().strip('"').strip("'")
+    current = _summary_section(
+        body, "当前状态", "Current state", "Current Status",
+    )
+    return la, current, nxt, await_u, title
+
+
+def _summary_overlay_fields(path: Path, stat_result) -> tuple:
+    """Cache parsed summary fields by the exact file revision."""
+    key = str(path)
+    signature = (stat_result.st_mtime_ns, stat_result.st_size)
+    with _SUMMARY_OVERLAY_CACHE_GUARD:
+        cached = _SUMMARY_OVERLAY_CACHE.get(key)
+        if cached and cached[0] == signature:
+            return cached[1]
+    parsed = _parse_summary_overlay(path)
+    with _SUMMARY_OVERLAY_CACHE_GUARD:
+        _SUMMARY_OVERLAY_CACHE[key] = (signature, parsed)
+    return parsed
 
 
 def _attach_milestones(mindmap: dict) -> int:
@@ -4149,23 +4196,9 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                 if st.st_mtime <= dash_mtime:
                     continue  # classify already current for this session
                 try:
-                    txt = sp.read_text(encoding="utf-8")
+                    la, cur, nxt, await_u, title = _summary_overlay_fields(sp, st)
                 except Exception:
                     continue
-                fm, _, body = txt.partition("\n---")
-                # fm is everything before the closing '---'; pull the scalars.
-                la = nxt = await_u = title = ""
-                for fl in fm.splitlines():
-                    if fl.startswith("last_activity_at:"):
-                        la = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("next_step:"):
-                        nxt = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("awaiting_user:"):
-                        await_u = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("title:"):
-                        title = fl.split(":", 1)[1].strip().strip('"').strip("'")
-                cur = _summary_section(body, "当前状态", "Current state",
-                                       "Current Status")
                 if best is None or st.st_mtime > best[0]:
                     best = (st.st_mtime, la, cur, nxt, await_u, title)
             if best and best[2]:
@@ -5147,6 +5180,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     def _handle_data(self):
         active_sid = ""
         view = ""
+        archive_records = None
+        archive_sids = None
         try:
             _rekey_captured_terminals()
         except Exception:
@@ -5165,7 +5200,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
-        data["mindmap"] = _canonical_card_mindmap(data["mindmap"])
+        try:
+            archive_records, archive_sids = _archive_snapshot()
+        except Exception:
+            pass
+        data["mindmap"] = _canonical_card_mindmap(
+            data["mindmap"], archived_sids=archive_sids,
+        )
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -5233,7 +5274,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # The ordinary board only renders current-week explicit archives.
         # Older history has its own compact /api/archive-weeks endpoint; do not
         # resend every historical task/artifact on each fallback snapshot.
-        data["archived"] = _recent_archive_records()
+        data["archived"] = _recent_archive_records(records=archive_records)
         if view == "workbench":
             _compact_workbench_tasks(data)
         sys.path.insert(0, str(REPO_ROOT / "bin"))
