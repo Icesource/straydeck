@@ -3740,7 +3740,97 @@ def _attach_parent_links(mindmap: dict) -> int:
         return 0
 
 
-_ARCH_SIDS_CACHE: tuple = (None, set())   # (signature, sids)
+_ARCHIVE_CACHE = {"signature": None, "records": [], "sids": set()}
+_ARCHIVE_CACHE_GUARD = threading.Lock()
+
+
+def _archive_tree_signature() -> tuple:
+    """Cheap archive-tree change detector.
+
+    Archive payloads are immutable after creation.  Creating/removing one
+    changes its workspace directory mtime, so stat the handful of workspace
+    directories instead of reopening every archived JSON on every /api/data.
+    Include the root path so isolated tests/servers never share a cache entry.
+    """
+    try:
+        root = ARCHIVE_DIR
+        if not root.is_dir():
+            return (str(root),)
+        return (
+            str(root),
+            root.stat().st_mtime_ns,
+            tuple(sorted(
+                (p.name, p.stat().st_mtime_ns)
+                for p in root.iterdir() if p.is_dir()
+            )),
+        )
+    except Exception:
+        return (str(ARCHIVE_DIR),)
+
+
+def _archive_records() -> list:
+    """Load compatibility archive payloads once per archive-tree revision."""
+    signature = _archive_tree_signature()
+    with _ARCHIVE_CACHE_GUARD:
+        if _ARCHIVE_CACHE["signature"] == signature:
+            return _ARCHIVE_CACHE["records"]
+        records, sids = [], set()
+        try:
+            files = sorted(ARCHIVE_DIR.glob("*/*.json"))
+        except Exception:
+            files = []
+        for path in files:
+            try:
+                rec = json.loads(path.read_text())
+            except Exception:
+                continue
+            init = rec.get("initiative") if isinstance(rec, dict) else None
+            if not isinstance(init, dict) or not init.get("id"):
+                continue
+            records.append({
+                "ws_name": rec.get("from_workspace") or path.parent.name,
+                "ws_cwd": None,
+                "init": init,
+                "archived_at": rec.get("archived_at"),
+            })
+            sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
+        _ARCHIVE_CACHE.update(
+            signature=signature,
+            records=records,
+            sids=sids,
+        )
+        return records
+
+
+def _recent_archive_records(now: datetime | None = None) -> list:
+    """Archive rows needed by the ordinary board snapshot.
+
+    The archive view already loads its own compact /api/archive-weeks model.
+    /api/data only uses explicitly archived cards from the current local ISO
+    week, where they appear in the collapsed “归档” band.  Shipping every full
+    historical initiative made each fallback poll carry hundreds of KiB that
+    no current view consumed.
+    """
+    local_now = (now or datetime.now().astimezone())
+    if local_now.tzinfo is None:
+        local_now = local_now.astimezone()
+    week_start = (local_now - timedelta(days=local_now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    recent = []
+    for rec in _archive_records():
+        init = rec.get("init") or {}
+        raw = rec.get("archived_at") or init.get("last_activity_at") or ""
+        try:
+            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=local_now.tzinfo)
+            stamp = stamp.astimezone(local_now.tzinfo)
+        except (TypeError, ValueError):
+            continue
+        if stamp >= week_start:
+            recent.append(rec)
+    return recent
 
 
 def _archived_sids() -> set:
@@ -3748,28 +3838,9 @@ def _archived_sids() -> set:
     dashboard on purpose — its created-cards entry must NOT re-merge as a ghost
     准备中 placeholder (the delete path already guards via tombstones; this is the
     archive-path equivalent). Memoized on the archive tree's mtimes."""
-    global _ARCH_SIDS_CACHE
-    root = CACHE_DIR / "archive"
-    try:
-        sig = tuple(sorted((str(p), p.stat().st_mtime) for p in root.glob("*")))
-    except Exception:
-        sig = ()
-    if _ARCH_SIDS_CACHE[0] == sig:
-        return _ARCH_SIDS_CACHE[1]
-    sids: set = set()
-    try:
-        for f in root.glob("*/*.json"):
-            try:
-                init = (json.loads(f.read_text()) or {}).get("initiative") or {}
-                for s in (init.get("sessions") or []):
-                    if s:
-                        sids.add(s)
-            except Exception:
-                continue
-    except Exception:
-        pass
-    _ARCH_SIDS_CACHE = (sig, sids)
-    return sids
+    _archive_records()
+    with _ARCHIVE_CACHE_GUARD:
+        return set(_ARCHIVE_CACHE["sids"])
 
 
 def _merge_pending_cards(mindmap: dict) -> int:
@@ -5049,27 +5120,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             data["locations"] = _scoped_locations(locations, wanted)
         except Exception:
             data["locations"] = None
-        # Archived items from cache/archive/<ws>/<id>.json — these are
-        # outside dashboard.json so we surface them explicitly so the
-        # browser's hot-refresh shows newly archived items immediately.
-        archived = []
-        if ARCHIVE_DIR.is_dir():
-            for ws_dir in sorted(ARCHIVE_DIR.iterdir()):
-                if not ws_dir.is_dir(): continue
-                for f in sorted(ws_dir.glob("*.json")):
-                    try:
-                        rec = json.loads(f.read_text())
-                    except Exception:
-                        continue
-                    init = rec.get("initiative")
-                    if isinstance(init, dict) and init.get("id"):
-                        archived.append({
-                            "ws_name": rec.get("from_workspace") or ws_dir.name,
-                            "ws_cwd": None,
-                            "init": init,
-                            "archived_at": rec.get("archived_at"),
-                        })
-        data["archived"] = archived
+        # The ordinary board only renders current-week explicit archives.
+        # Older history has its own compact /api/archive-weeks endpoint; do not
+        # resend every historical task/artifact on each fallback snapshot.
+        data["archived"] = _recent_archive_records()
         sys.path.insert(0, str(REPO_ROOT / "bin"))
         # Lifecycle state so the dashboard banner can hot-refresh.
         try:
