@@ -23,9 +23,10 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 LEGACY_IMPORT_VERSION = 2
 READER_IMPORT_VERSION = 1
+TERMINAL_RUNTIME_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
 ATTEMPT_PREFIX = "attempt::"
 TERMINAL_PREFIX = "terminal::"
@@ -56,6 +57,7 @@ ATTENTION_PHASES = frozenset({
 })
 SESSION_SOURCES = frozenset({"startup", "resume", "fork", "compact", "external", "import"})
 READER_MODES = frozenset({"hidden", "split", "focus"})
+TERMINAL_RUNTIME_KINDS = frozenset({"card", "chat"})
 
 
 class ControlPlaneError(RuntimeError):
@@ -262,6 +264,32 @@ class Store:
                     );
                     CREATE INDEX terminal_card_idx ON terminal_instances(card_id, generation);
 
+                    CREATE TABLE terminal_runtime (
+                      identity_key TEXT PRIMARY KEY,
+                      route_key TEXT NOT NULL UNIQUE,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      terminal_id TEXT,
+                      card_id TEXT REFERENCES cards(id) ON DELETE CASCADE,
+                      generation INTEGER,
+                      session_id TEXT,
+                      holder_kind TEXT,
+                      holder_name TEXT,
+                      agent TEXT NOT NULL DEFAULT 'claude',
+                      pid INTEGER,
+                      port INTEGER,
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      based INTEGER NOT NULL DEFAULT 1,
+                      happy INTEGER NOT NULL DEFAULT 0,
+                      new_card INTEGER NOT NULL DEFAULT 0,
+                      input_started INTEGER NOT NULL DEFAULT 0,
+                      interactive INTEGER NOT NULL DEFAULT 0,
+                      adapter_status TEXT NOT NULL DEFAULT 'connecting',
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX terminal_runtime_card_idx
+                      ON terminal_runtime(card_id, generation);
+
                     CREATE TABLE attention (
                       card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
                       sid TEXT REFERENCES sessions(sid) ON DELETE SET NULL,
@@ -413,6 +441,47 @@ class Store:
                     """
                 )
                 con.execute("PRAGMA user_version=4")
+                version = 4
+            if version < 5:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Runtime terminal routing is distinct from the Card-facing
+                # terminal lifecycle. It also needs to represent resident chat,
+                # which deliberately is not a Card. Ordinary startup never
+                # imports terminals.json into this table; the explicit offline
+                # maintenance command owns that one-time compatibility step.
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS terminal_runtime (
+                      identity_key TEXT PRIMARY KEY,
+                      route_key TEXT NOT NULL UNIQUE,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      terminal_id TEXT,
+                      card_id TEXT REFERENCES cards(id) ON DELETE CASCADE,
+                      generation INTEGER,
+                      session_id TEXT,
+                      holder_kind TEXT,
+                      holder_name TEXT,
+                      agent TEXT NOT NULL DEFAULT 'claude',
+                      pid INTEGER,
+                      port INTEGER,
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      based INTEGER NOT NULL DEFAULT 1,
+                      happy INTEGER NOT NULL DEFAULT 0,
+                      new_card INTEGER NOT NULL DEFAULT 0,
+                      input_started INTEGER NOT NULL DEFAULT 0,
+                      interactive INTEGER NOT NULL DEFAULT 0,
+                      adapter_status TEXT NOT NULL DEFAULT 'connecting',
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS terminal_runtime_card_idx
+                      ON terminal_runtime(card_id, generation);
+                    """
+                )
+                con.execute("PRAGMA user_version=5")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -779,6 +848,232 @@ class Store:
                                payload={"terminal_id": terminal_id, "holder": holder_phase,
                                         "transport": transport_phase, "pid": pid, "port": port},
                                event_id=event_id)
+
+    @staticmethod
+    def _runtime_entry(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        value = dict(row)
+        for key in ("based", "happy", "new_card", "input_started", "interactive"):
+            value[key] = bool(value.get(key))
+        return value
+
+    def terminal_runtimes(self) -> list[dict[str, Any]]:
+        """Current owner routing projection, including non-Card resident chat."""
+        self.initialize()
+        with self.connect() as con:
+            return [
+                self._runtime_entry(row)  # type: ignore[arg-type]
+                for row in con.execute(
+                    "SELECT * FROM terminal_runtime ORDER BY identity_key"
+                ).fetchall()
+            ]
+
+    def terminal_runtime(self, identity: str) -> dict[str, Any] | None:
+        """Resolve the current runtime by public identity or immutable route."""
+        self.initialize()
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM terminal_runtime "
+                "WHERE identity_key=? OR route_key=?",
+                (str(identity), str(identity)),
+            ).fetchone()
+            return self._runtime_entry(row)
+
+    def authorize_terminal_stop(
+        self, identity: str, *, revision: int, route_key: str,
+        pid: int, port: int,
+    ) -> tuple[bool, str]:
+        """Revalidate one destructive adapter command at the durable boundary."""
+        self.initialize()
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM terminal_runtime "
+                "WHERE identity_key=? OR route_key=?",
+                (str(identity), str(identity)),
+            ).fetchone()
+            if not row:
+                return False, "runtime_missing"
+            expected = {
+                "revision": int(revision),
+                "route_key": str(route_key),
+                "pid": int(pid),
+                "port": int(port),
+            }
+            actual = {
+                "revision": int(row["revision"]),
+                "route_key": str(row["route_key"]),
+                "pid": int(row["pid"]) if row["pid"] is not None else None,
+                "port": int(row["port"]) if row["port"] is not None else None,
+            }
+            if actual != expected:
+                return False, "runtime_changed"
+            if row["kind"] == "card":
+                card = con.execute(
+                    "SELECT generation FROM cards WHERE id=?", (row["card_id"],)
+                ).fetchone()
+                if not card:
+                    return False, "card_missing"
+                if int(row["generation"]) != int(card["generation"]):
+                    return False, "generation_changed"
+            return True, "authorized"
+
+    def authorize_terminal_holder_stop(
+        self, identity: str, *, revision: int, route_key: str,
+        holder_kind: str, holder_name: str,
+    ) -> tuple[bool, str]:
+        """Revalidate a destructive holder command without trusting memory."""
+        self.initialize()
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM terminal_runtime "
+                "WHERE identity_key=? OR route_key=?",
+                (str(identity), str(identity)),
+            ).fetchone()
+            if not row:
+                return False, "runtime_missing"
+            if (
+                int(row["revision"]) != int(revision)
+                or str(row["route_key"]) != str(route_key)
+                or str(row["holder_kind"] or "") != str(holder_kind)
+                or str(row["holder_name"] or "") != str(holder_name)
+            ):
+                return False, "runtime_changed"
+            if row["kind"] == "card":
+                card = con.execute(
+                    "SELECT generation FROM cards WHERE id=?", (row["card_id"],)
+                ).fetchone()
+                if not card or int(row["generation"]) != int(card["generation"]):
+                    return False, "generation_changed"
+            return True, "authorized"
+
+    def sync_terminal_runtime(
+        self, entries: dict[str, dict[str, Any]],
+    ) -> dict[str, dict[str, Any]]:
+        """Atomically persist the sole serve owner's complete runtime registry.
+
+        The caller owns the cache lease. Revisions change only when the actual
+        adapter or holder identity changes, so a presentation-only flag update
+        cannot invalidate an in-flight safety check.
+        """
+        self.initialize()
+        normalized: dict[str, dict[str, Any]] = {}
+        for identity, raw in entries.items():
+            if not isinstance(raw, dict):
+                raise ValueError("terminal runtime entry must be an object")
+            identity_key = str(identity or "").strip()
+            route_key = str(raw.get("route_key") or identity_key).strip()
+            kind = str(raw.get("kind") or ("card" if raw.get("card_id") else "chat"))
+            if not identity_key or not route_key:
+                raise ValueError("terminal identity and route are required")
+            if kind not in TERMINAL_RUNTIME_KINDS:
+                raise ValueError("invalid terminal runtime kind")
+            card_id = str(raw.get("card_id") or "") or None
+            generation = (
+                int(raw["generation"]) if raw.get("generation") is not None else None
+            )
+            if kind == "card" and (not card_id or generation is None):
+                raise ValueError("card runtime requires card_id and generation")
+            if kind == "chat" and card_id:
+                raise ValueError("chat runtime cannot own a card")
+            normalized[identity_key] = {
+                "identity_key": identity_key,
+                "route_key": route_key,
+                "kind": kind,
+                "terminal_id": str(raw.get("terminal_id") or "") or None,
+                "card_id": card_id,
+                "generation": generation,
+                "session_id": str(raw.get("session_id") or "") or None,
+                "holder_kind": str(raw.get("holder") or raw.get("holder_kind") or "") or None,
+                "holder_name": str(raw.get("name") or raw.get("holder_name") or "") or None,
+                "agent": str(raw.get("agent") or "claude"),
+                "pid": int(raw["pid"]) if raw.get("pid") is not None else None,
+                "port": int(raw["port"]) if raw.get("port") is not None else None,
+                "spawned_at": float(raw.get("spawned_at") or 0),
+                "based": int(bool(raw.get("based", True))),
+                "happy": int(bool(raw.get("happy"))),
+                "new_card": int(bool(raw.get("new_card"))),
+                "input_started": int(bool(raw.get("input_started"))),
+                "interactive": int(bool(raw.get("interactive"))),
+                "adapter_status": str(raw.get("adapter_status") or "connecting"),
+            }
+        if len({item["route_key"] for item in normalized.values()}) != len(normalized):
+            raise ConflictError("terminal route belongs to more than one identity")
+
+        written: dict[str, dict[str, Any]] = {}
+        with self.transaction() as con:
+            current = {
+                row["identity_key"]: row
+                for row in con.execute("SELECT * FROM terminal_runtime").fetchall()
+            }
+            by_route = {row["route_key"]: row for row in current.values()}
+            now = _now()
+            for identity, item in normalized.items():
+                if item["kind"] == "card":
+                    card = con.execute(
+                        "SELECT generation FROM cards WHERE id=?", (item["card_id"],)
+                    ).fetchone()
+                    if not card:
+                        raise KeyError(item["card_id"])
+                    if int(card["generation"]) != int(item["generation"]):
+                        raise StaleGenerationError(
+                            f"terminal runtime generation {item['generation']} is stale")
+                old = current.get(identity) or by_route.get(item["route_key"])
+                if old and old["identity_key"] != identity:
+                    con.execute(
+                        "DELETE FROM terminal_runtime WHERE identity_key=?",
+                        (old["identity_key"],),
+                    )
+                process_identity = (
+                    item["route_key"], item["holder_kind"], item["holder_name"],
+                    item["pid"], item["port"],
+                )
+                old_process_identity = (
+                    old["route_key"], old["holder_kind"], old["holder_name"],
+                    old["pid"], old["port"],
+                ) if old else None
+                revision = int(old["revision"]) if old else 1
+                if old is not None and process_identity != old_process_identity:
+                    revision += 1
+                con.execute(
+                    "INSERT INTO terminal_runtime"
+                    "(identity_key,route_key,kind,terminal_id,card_id,generation,"
+                    "session_id,holder_kind,holder_name,agent,pid,port,spawned_at,"
+                    "based,happy,new_card,input_started,interactive,adapter_status,"
+                    "revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(identity_key) DO UPDATE SET "
+                    "route_key=excluded.route_key,kind=excluded.kind,"
+                    "terminal_id=excluded.terminal_id,card_id=excluded.card_id,"
+                    "generation=excluded.generation,session_id=excluded.session_id,"
+                    "holder_kind=excluded.holder_kind,holder_name=excluded.holder_name,"
+                    "agent=excluded.agent,pid=excluded.pid,port=excluded.port,"
+                    "spawned_at=excluded.spawned_at,based=excluded.based,"
+                    "happy=excluded.happy,new_card=excluded.new_card,"
+                    "input_started=excluded.input_started,interactive=excluded.interactive,"
+                    "adapter_status=excluded.adapter_status,revision=excluded.revision,"
+                    "updated_at=excluded.updated_at",
+                    (
+                        identity, item["route_key"], item["kind"], item["terminal_id"],
+                        item["card_id"], item["generation"], item["session_id"],
+                        item["holder_kind"], item["holder_name"], item["agent"],
+                        item["pid"], item["port"], item["spawned_at"], item["based"],
+                        item["happy"], item["new_card"], item["input_started"],
+                        item["interactive"], item["adapter_status"], revision, now,
+                    ),
+                )
+                row = con.execute(
+                    "SELECT * FROM terminal_runtime WHERE identity_key=?", (identity,)
+                ).fetchone()
+                written[identity] = self._runtime_entry(row) or {}
+            if normalized:
+                marks = ",".join("?" for _ in normalized)
+                con.execute(
+                    f"DELETE FROM terminal_runtime WHERE identity_key NOT IN ({marks})",
+                    tuple(normalized),
+                )
+            else:
+                con.execute("DELETE FROM terminal_runtime")
+        return written
 
     def reconcile_runtime(
         self,
@@ -1367,7 +1662,7 @@ class Store:
         self.initialize()
         with self.connect() as con:
             tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
-                      "attention", "resource_overrides", "events")
+                      "terminal_runtime", "attention", "resource_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}
             return {"schema_version": int(con.execute("PRAGMA user_version").fetchone()[0]),
@@ -1393,6 +1688,20 @@ class Store:
                 "JOIN launch_attempts a ON a.id=c.current_attempt_id "
                 "WHERE c.generation != a.generation"):
                 errors.append({"code": "generation_mismatch", **dict(row)})
+            for row in con.execute(
+                "SELECT r.identity_key,r.card_id,r.generation,"
+                "c.generation AS card_generation FROM terminal_runtime r "
+                "LEFT JOIN cards c ON c.id=r.card_id "
+                "WHERE r.kind='card' AND "
+                "(c.id IS NULL OR r.generation != c.generation)"
+            ):
+                errors.append({"code": "terminal_runtime_generation", **dict(row)})
+            for row in con.execute(
+                "SELECT identity_key,kind,card_id FROM terminal_runtime "
+                "WHERE (kind='card' AND card_id IS NULL) "
+                "OR (kind='chat' AND card_id IS NOT NULL)"
+            ):
+                errors.append({"code": "terminal_runtime_owner", **dict(row)})
             wb = self._workbench_row(con, "default")
             known = {row[0] for row in con.execute("SELECT id FROM cards")}
             for cid in wb["open_card_ids"]:
@@ -1532,6 +1841,149 @@ def import_reader_state(cache_dir: os.PathLike[str] | str,
             con, "ReaderStateImported", card_id=None,
             payload=details["imported"],
             event_id="reader-import::" + fingerprint,
+        )
+    return details
+
+
+def import_terminal_runtime(cache_dir: os.PathLike[str] | str,
+                            db_path: os.PathLike[str] | str | None = None, *,
+                            allow_migrate: bool = False) -> dict[str, Any]:
+    """Explicitly import the retired terminals.json routing registry.
+
+    Existing SQLite runtime rows win. Unknown identities are skipped rather
+    than guessed from cwd. Resident chat is matched only by its exact recorded
+    SID/token, so it remains outside the Card model.
+    """
+    cache = Path(cache_dir)
+    path = cache / "terminals.json"
+    chat_path = cache / "chat.json"
+    store = Store(db_path or cache / "control-plane.sqlite")
+    store.initialize(allow_migrate=allow_migrate)
+    h = hashlib.sha256()
+    h.update(f"terminal-runtime-import-v{TERMINAL_RUNTIME_IMPORT_VERSION}\0".encode())
+    for candidate in (path, chat_path):
+        try:
+            h.update(candidate.read_bytes())
+        except OSError:
+            h.update(b"missing")
+    fingerprint = h.hexdigest()
+    source = f"terminal-runtime-json-v{TERMINAL_RUNTIME_IMPORT_VERSION}"
+    with store.connect() as con:
+        prior = con.execute(
+            "SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
+            (source,),
+        ).fetchone()
+        if prior and prior["fingerprint"] == fingerprint:
+            details = _loads(prior["details_json"], {})
+            return {**details, "changed": False, "fingerprint": fingerprint}
+
+    chat_doc = _read_json(chat_path, {})
+    chat_sessions = chat_doc.get("sessions") if isinstance(chat_doc, dict) else None
+    if not isinstance(chat_sessions, dict):
+        chat_sessions = {
+            "claude": {"sid": chat_doc.get("sid")}
+        } if isinstance(chat_doc, dict) and chat_doc.get("sid") else {}
+    chat_identity: dict[str, str] = {}
+    for agent, value in chat_sessions.items():
+        if agent not in ("claude", "codex") or not isinstance(value, dict):
+            continue
+        for key in ("sid", "token"):
+            if value.get(key):
+                chat_identity[str(value[key])] = str(agent)
+
+    current = store.terminal_runtimes()
+    entries: dict[str, dict[str, Any]] = {}
+    occupied_routes: set[str] = set()
+    for row in current:
+        identity = str(row["identity_key"])
+        entries[identity] = {
+            **row,
+            "holder": row.get("holder_kind"),
+            "name": row.get("holder_name"),
+        }
+        occupied_routes.add(str(row["route_key"]))
+
+    imported = 0
+    skipped: list[str] = []
+    legacy = _read_json(path, {})
+    if isinstance(legacy, dict):
+        for raw_identity, raw in legacy.items():
+            identity = str(raw_identity)
+            if identity in entries or not isinstance(raw, dict):
+                continue
+            route = str(raw.get("route_key") or identity)
+            if route in occupied_routes:
+                skipped.append(identity)
+                continue
+            card_id = str(raw.get("card_id") or "") or store.resolve_card_id(identity)
+            if not card_id:
+                card_id = store.resolve_card_id(route)
+            if card_id:
+                state = store.public_state(card_id)
+                if not state:
+                    skipped.append(identity)
+                    continue
+                card = state["card"]
+                kind = "card"
+                generation = int(card["generation"])
+                session_id = card.get("current_session_id")
+                agent = str(raw.get("agent") or card.get("agent") or "claude")
+                terminal_id = (
+                    str(raw.get("terminal_id") or "")
+                    or str((state.get("terminal") or {}).get("id") or "")
+                    or "terminal::runtime::" + identity
+                )
+            else:
+                agent = chat_identity.get(identity) or chat_identity.get(route)
+                if not agent:
+                    skipped.append(identity)
+                    continue
+                kind = "chat"
+                generation = None
+                session_id = next(
+                    (
+                        str(value.get("sid"))
+                        for name, value in chat_sessions.items()
+                        if name == agent and isinstance(value, dict) and value.get("sid")
+                    ),
+                    None,
+                )
+                terminal_id = None
+            entries[identity] = {
+                **raw,
+                "route_key": route,
+                "kind": kind,
+                "terminal_id": terminal_id,
+                "card_id": card_id,
+                "generation": generation,
+                "session_id": session_id,
+                "agent": agent,
+            }
+            occupied_routes.add(route)
+            imported += 1
+
+    written = store.sync_terminal_runtime(entries)
+    changed = imported > 0
+    details = {
+        "changed": changed,
+        "fingerprint": fingerprint,
+        "imported": imported,
+        "skipped_identities": sorted(skipped),
+        "runtime_count": len(written),
+    }
+    now = _now()
+    with store.transaction() as con:
+        con.execute(
+            "INSERT INTO legacy_imports(source,fingerprint,imported_at,details_json) "
+            "VALUES(?,?,?,?) ON CONFLICT(source) DO UPDATE SET "
+            "fingerprint=excluded.fingerprint,imported_at=excluded.imported_at,"
+            "details_json=excluded.details_json",
+            (source, fingerprint, now, _json(details)),
+        )
+        store._event(
+            con, "TerminalRuntimeImported", card_id=None,
+            payload={"imported": imported, "skipped": len(skipped)},
+            event_id="terminal-runtime-import::" + fingerprint,
         )
     return details
 

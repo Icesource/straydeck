@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -222,11 +223,21 @@ finally:
     # is always an isolated smoke socket.
     assert SOCK != "stray", "refusing to kill the production tmux socket"
     subprocess.run(["tmux", "-L", SOCK, "kill-server"], capture_output=True)
-    # ttyds for the temp cards (start_new_session → survive serve)
+    # ttyds for the temp cards (start_new_session → survive serve). Runtime
+    # routing is SQLite-owned; the retired terminals.json is never consulted.
     try:
-        for ent in json.loads((cache / "terminals.json").read_text()).values():
+        con = sqlite3.connect(cache / "control-plane.sqlite")
+        try:
+            pids = [
+                row[0] for row in con.execute(
+                    "SELECT pid FROM terminal_runtime WHERE pid IS NOT NULL"
+                )
+            ]
+        finally:
+            con.close()
+        for pid in pids:
             try:
-                os.kill(int(ent["pid"]), 15)
+                os.kill(int(pid), 15)
             except Exception:
                 pass
     except Exception:

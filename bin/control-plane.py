@@ -12,7 +12,12 @@ import json
 import os
 from pathlib import Path
 
-from _control_plane import Store, import_legacy, import_reader_state
+from _control_plane import (
+    Store,
+    import_legacy,
+    import_reader_state,
+    import_terminal_runtime,
+)
 from _serve_owner import ServeOwnerBusy, acquire as acquire_cache_owner
 
 
@@ -29,6 +34,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "import-reader",
         help="import retired reader_state.json layout and hidden-resource choices",
+    )
+    sub.add_parser(
+        "import-terminals",
+        help="import retired terminals.json into the SQLite runtime registry",
     )
     sub.add_parser("audit", help="check relational/runtime invariants")
     sub.add_parser("snapshot", help="print table counts and workbench state")
@@ -47,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     db = Path(args.db).expanduser().resolve() if args.db else cache / "control-plane.sqlite"
     store = Store(db)
     lease = None
-    if args.command in ("migrate", "import", "import-reader"):
+    if args.command in ("migrate", "import", "import-reader", "import-terminals"):
         try:
             # Schema migration and legacy import are offline maintenance
             # operations. Sharing the serve owner lease makes it impossible to
@@ -70,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
             value = import_legacy(cache, db, allow_migrate=True)
         elif args.command == "import-reader":
             value = import_reader_state(cache, db, allow_migrate=True)
+        elif args.command == "import-terminals":
+            value = import_terminal_runtime(cache, db, allow_migrate=True)
         elif args.command == "audit":
             value = store.audit()
         elif args.command == "snapshot":

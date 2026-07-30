@@ -35,9 +35,9 @@ trap cleanup EXIT INT TERM
 
 # ── 复用 9876 那一个 serve,【绝不再起第二个】(用户 2026-07-09 根因) ────────────────
 # 曾经这里另起一个 serve(随机端口 + NO_BG),自以为"隔离"。其实完全没隔离:两个 serve
-# 共用同一个 cache,而终端注册表 cache/terminals.json 就在里面 —— 两个进程共读一份注册表、
-# 却各自 spawn 自己的 ttyd。于是 A 从注册表里读到 B 的 ttyd、判定"陈旧",kill(pid)+
-# pkill -f stray-<sid> 把 B 的杀掉再起自己的 → B 那个页面的 iframe 指向死 ttyd,永远转圈。
+# 共用同一个 cache,却各自维护过一份进程内终端快照。于是 A 把 B 的 ttyd 判成"陈旧"并
+# 回收，B 的页面 iframe 随即指向死进程。现在 SQLite terminal_runtime 是唯一持久注册表，
+# cache owner lease 又把一个 cache 限成一个命令 owner；开发壳仍只连接既有 serve。
 # 现象就是「桌面端好了 9876 卡住 / 反过来」的 ping-pong,以及同一 sid 冒出 2~3 个 ttyd。
 # 桌面壳代码早已合进 main,没有任何理由再单独 serve 一份 cockpit。
 # → 一个 serve、一份注册表、每个 sid 一个 ttyd;9876 页面 / 大看板 / 工作面天生互为一体。

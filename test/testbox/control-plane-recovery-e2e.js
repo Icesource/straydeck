@@ -99,7 +99,24 @@ function docker(args, options = {}) {
 }
 
 function registry() {
-  return JSON.parse(docker(['cat', '/app/cache/terminals.json']) || '{}');
+  const script = [
+    'import json, sqlite3',
+    'con = sqlite3.connect("/app/cache/control-plane.sqlite")',
+    'con.row_factory = sqlite3.Row',
+    'rows = con.execute("""',
+    'SELECT r.*, c.current_attempt_id AS attempt_id',
+    'FROM terminal_runtime r',
+    'LEFT JOIN cards c ON c.id = r.card_id',
+    '""").fetchall()',
+    'out = {}',
+    'for row in rows:',
+    '    value = dict(row)',
+    '    value["holder"] = value.pop("holder_kind")',
+    '    value["name"] = value.pop("holder_name")',
+    '    out[value["identity_key"]] = value',
+    'print(json.dumps(out))',
+  ].join('\n');
+  return JSON.parse(docker(['python3', '-c', script]) || '{}');
 }
 
 function holderSessions() {

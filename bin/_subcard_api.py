@@ -463,19 +463,30 @@ class SubcardAPI:
             if idx:
                 args += ["-I", idx]
             args += ["bash", "-lc", attach]
+            reserved = None
             try:
+                reserved = S._reserve_terminal_adapter(token, {
+                    "route_key": term_key,
+                    "holder": "tmux",
+                    "name": holder,
+                    "based": True,
+                    "terminal_id": "terminal::" + token,
+                    "agent": child_agent.name,
+                    "new_card": True,
+                    "input_started": bool(prompt),
+                    **control_payload,
+                }, port)
                 tproc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                          env=child_env, start_new_session=True)
                 # "name": the tmux session is named after the TOKEN — keep it on
                 # the entry, because after sid re-key a "stray-<sid[:8]>" guess
                 # would miss it and leak the claude inside as a zombie.
-                S._TERMINALS[token] = {"port": port, "pid": tproc.pid,
-                                       "holder": "tmux", "name": holder,
-                                       "spawned_at": time.time(), "based": True,
-                                       "terminal_id": "terminal::" + token,
-                                       **control_payload}
-                S._save_terminals()
+                S._TERMINALS[token] = S._publish_terminal_adapter(
+                    token, reserved, tproc)
             except Exception:
+                if reserved is not None:
+                    S._discard_terminal_reservation(
+                        token, reserved, keep_holder=True)
                 port = None
         # DD-027/030: placeholder card the INSTANT it's created (shows "准备中" nested
         # under parent). sid 是我们铸的(--session-id),t=0 即确定 —— 注册、父链接、
@@ -484,7 +495,7 @@ class SubcardAPI:
             ent = S._TERMINALS.pop(token, None) if child_sid else None
             if ent and child_sid:
                 S._TERMINALS[child_sid] = ent
-                S._save_terminals()
+                S._persist_terminal_registry()
         except Exception:
             pass
         if on_capture and child_sid:                    # DD-031: record merge_sid
@@ -653,9 +664,14 @@ class SubcardAPI:
         # 1. kill its embedded terminal FIRST — so the claude inside isn't writing
         #    into a directory we're about to pull out from under it.
         try:
-            self._close_terminal(sid)
+            if not self._close_terminal(sid, kill_holder=True):
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "子卡终端身份已变化，已拒绝删除工作区，请重试。",
+                    "retryable": True,
+                })
         except Exception:
-            pass
+            return self._reply(500, {"error": "terminal cleanup failed"})
         # 2. remove the worktree + branch. Plain `remove` (no --force) when not
         #    confirmed: git itself refuses on a dirty/locked worktree — a backstop
         #    behind our own guard. force=True (user accepted the loss) → --force.
@@ -774,9 +790,12 @@ class SubcardAPI:
             return None
         iid = (control_card or {}).get("id") or self._card_id_for_sid(sid)
         try:
-            self._close_terminal(sid)
+            if not self._close_terminal(sid, kill_holder=True):
+                print(f"[teardown] {sid[:12]}: terminal identity changed",
+                      file=sys.stderr)
+                return None
         except Exception:
-            pass
+            return None
         cl = None
         try:
             cwd = self._subcard_cwd(sid)

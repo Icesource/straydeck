@@ -197,19 +197,39 @@ def _file_digest(path: Path, memo: dict[Path, str]) -> str | None:
 
 
 def _registry(cache: Path) -> list[dict[str, Any]]:
-    value = _read_json(cache / "terminals.json")
-    if not isinstance(value, dict):
+    path = cache / "control-plane.sqlite"
+    if not path.exists():
         return []
-    out = []
-    for route, item in value.items():
-        if not isinstance(item, dict):
-            continue
-        out.append({
-            "route": str(route), "pid": item.get("pid"), "port": item.get("port"),
-            "card_id": item.get("card_id"), "holder": item.get("holder"),
-            "cache_dir": str(cache),
-        })
-    return out
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.25)
+        con.row_factory = sqlite3.Row
+        try:
+            tables = {
+                row[0] for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if "terminal_runtime" not in tables:
+                return []
+            rows = con.execute(
+                "SELECT identity_key,route_key,pid,port,card_id,holder_kind,"
+                "revision,kind FROM terminal_runtime"
+            ).fetchall()
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return []
+    return [{
+        "identity": str(row["identity_key"]),
+        "route": str(row["route_key"]),
+        "pid": row["pid"],
+        "port": row["port"],
+        "card_id": row["card_id"],
+        "holder": row["holder_kind"],
+        "revision": int(row["revision"]),
+        "kind": row["kind"],
+        "cache_dir": str(cache),
+    } for row in rows]
 
 
 def _recent_events(cache: Path, limit: int = 12) -> list[dict[str, Any]]:
