@@ -1,10 +1,10 @@
 import importlib.util
-import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,20 +33,53 @@ class TestPayloadScope(unittest.TestCase):
 
     def test_live_snapshot_reads_only_requested_hot_set(self):
         with tempfile.TemporaryDirectory() as directory:
-            old = serve.LIVE_DIR
-            serve.LIVE_DIR = Path(directory)
+            old = serve.CACHE_DIR
+            serve.CACHE_DIR = Path(directory)
             try:
-                (serve.LIVE_DIR / "shown.json").write_text(json.dumps({
-                    "session_id": "shown", "status": "idle",
-                    "updated_at": "2026-07-22T00:00:00Z",
-                }))
-                (serve.LIVE_DIR / "old.json").write_text(json.dumps({
-                    "session_id": "old", "status": "idle",
-                    "updated_at": "2026-07-22T00:00:00Z",
-                }))
+                store = serve._control_store()
+                for sid in ("shown", "old"):
+                    card = store.create_card(
+                        name=sid, agent="codex", cwd="/repo",
+                        idempotency_key="create-" + sid,
+                    )
+                    store.bind_session(
+                        sid=sid, agent="codex", source="external",
+                        card_id=card["card_id"], event_id="bind-" + sid,
+                    )
+                    store.record_attention(
+                        card_id=card["card_id"], sid=sid, phase="idle",
+                        event_id="idle-" + sid,
+                    )
                 self.assertEqual(set(serve.live_snapshot({"shown"})), {"shown"})
             finally:
-                serve.LIVE_DIR = old
+                serve.CACHE_DIR = old
+
+    def test_live_snapshot_survives_attention_inbox_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = serve.CACHE_DIR
+            serve.CACHE_DIR = Path(directory)
+            try:
+                store = serve._control_store()
+                card = store.create_card(
+                    name="shown", agent="codex", cwd="/repo",
+                    idempotency_key="create-shown",
+                )
+                store.bind_session(
+                    sid="shown", agent="codex", source="external",
+                    card_id=card["card_id"], event_id="bind-shown",
+                )
+                store.record_attention(
+                    card_id=card["card_id"], sid="shown", phase="idle",
+                    event_id="idle-shown",
+                )
+                with mock.patch.object(
+                        serve._attention, "drain",
+                        side_effect=OSError("damaged inbox")):
+                    self.assertEqual(
+                        set(serve.live_snapshot({"shown"})), {"shown"},
+                    )
+            finally:
+                serve.CACHE_DIR = old
 
 
 if __name__ == "__main__":

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Seed an ISOLATED cache dir with mock cards + live records so the desktop shell
+"""Seed an ISOLATED cache dir with mock cards + SQLite Attention so the desktop shell
 has a realistic board (and a non-empty menu bar) in dev/CI.
 
 Usage: seed_mock.py <cache_dir>
 
-Pure mock data, no AI, no real sessions. Unlike test/testbox/seed.py this also
-writes cache/live/<sid>.json so live_snapshot reports needs_you / running and
-the tray shows ⚠N / ◐M. Timestamps are "now"-relative so freshness checks pass.
+Pure mock data, no AI, no real sessions.  ``control-plane.sqlite`` is the same
+authoritative feed used by production; no retired ``cache/live`` projection is
+created.
 """
 import datetime
 import json
@@ -16,7 +16,9 @@ import sys
 cache = sys.argv[1]
 projects = sys.argv[2] if len(sys.argv) > 2 else None  # optional: write resumable cwd jsonl
 os.makedirs(os.path.join(cache, "summaries"), exist_ok=True)
-os.makedirs(os.path.join(cache, "live"), exist_ok=True)
+repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(repo, "bin"))
+from _control_plane import Store  # noqa: E402
 
 now = datetime.datetime.now(datetime.timezone.utc)
 iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -89,13 +91,37 @@ if projects:
     pdir = os.path.join(projects, "p")
     os.makedirs(pdir, exist_ok=True)
 
-for sid, name, summ, prog, status, reason, _parent in cards:
-    rec = {"session_id": sid, "status": status, "status_since": iso,
-           "cwd": cache, "title": name}
-    if reason:
-        rec["reason"] = reason
-    json.dump(rec, open(os.path.join(cache, "live", sid + ".json"), "w"),
-              ensure_ascii=False)
+store = Store(os.path.join(cache, "control-plane.sqlite"))
+for sid, name, summ, prog, status, reason, parent in cards:
+    created = store.create_card(
+        card_id="card::" + sid,
+        name=name,
+        agent="codex",
+        cwd=cache,
+        parent_id=("card::" + parent) if parent else None,
+        idempotency_key="mock-create::" + sid,
+        launch_token="mock-launch::" + sid,
+        open_tab=False,
+        created_at=iso,
+    )
+    store.bind_session(
+        sid=sid,
+        agent="codex",
+        source="external",
+        card_id=created["card_id"],
+        expected_generation=1,
+        event_id="mock-bind::" + sid,
+        started_at=iso,
+    )
+    store.record_attention(
+        card_id=created["card_id"],
+        sid=sid,
+        phase={"needs_you": "needs_user"}.get(status, status),
+        reason=reason,
+        generation=1,
+        event_id="mock-attention::" + sid,
+        observed_at=iso,
+    )
     open(os.path.join(cache, "summaries", sid + ".md"), "w").write(
         f"---\nsession_id: {sid}\ncwd: {cache}\nlast_activity_at: {iso}\n"
         f"title: {name}\nstatus_guess: active\n---\n\n# 目标\n\n{summ}\n\n"

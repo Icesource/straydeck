@@ -1,0 +1,274 @@
+"""Version-neutral Attention hook inbox and read projection.
+
+Agent hooks are short-lived and may execute a newer checkout than the
+long-running ``serve.py`` process.  They therefore write only small, atomic
+v1 envelopes here.  The serve process drains those envelopes with its own
+loaded control-plane schema and is the sole SQLite Attention writer.
+
+The read helper deliberately opens SQLite read-only and never initializes or
+migrates it, so it is safe on the synchronous UserPromptSubmit path.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+
+INBOX_VERSION = 1
+UNRESOLVED_TTL_SECS = 24 * 60 * 60
+
+STATUS_TO_PHASE = {
+    "needs_you": "needs_user",
+    "done": "done_unread",
+    "done_unread": "done_unread",
+}
+PHASE_TO_STATUS = {
+    "needs_user": "needs_you",
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _event_filename(event_id: str) -> str:
+    digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()
+    return digest + ".json"
+
+
+def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
+            event: str, status: str, reason: str | None = None,
+            cwd: str = "", launch_token: str = "",
+            event_id: str | None = None, observed_at: str | None = None) -> str:
+    """Atomically enqueue one normalized Agent event.
+
+    The directory spool avoids lost updates between concurrent hooks.  A stable
+    event id replaces the same pending file; once consumed, SQLite's unique
+    event id still makes a later retry a no-op.
+    """
+    phase = STATUS_TO_PHASE.get(status, status)
+    eid = event_id or "hook::attention::" + str(uuid.uuid4())
+    envelope = {
+        "version": INBOX_VERSION,
+        "event_id": eid,
+        "sid": str(sid),
+        "agent": str(agent or "claude"),
+        "event": str(event or ""),
+        "phase": str(phase),
+        "reason": reason,
+        "cwd": str(cwd or ""),
+        "launch_token": str(launch_token or ""),
+        "observed_at": str(observed_at or _now()),
+    }
+    pending = Path(cache_dir) / "hook-inbox" / "attention" / "pending"
+    pending.mkdir(parents=True, exist_ok=True)
+    target = pending / _event_filename(eid)
+    fd, tmp = tempfile.mkstemp(prefix=".attention-", suffix=".tmp", dir=str(pending))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(envelope, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return eid
+
+
+def _event_epoch(envelope: dict[str, Any]) -> float:
+    try:
+        return datetime.fromisoformat(
+            str(envelope.get("observed_at") or "").replace("Z", "+00:00")
+        ).timestamp()
+    except (TypeError, ValueError):
+        return time.time()
+
+
+def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
+    rejected = path.parent.parent / "rejected"
+    rejected.mkdir(parents=True, exist_ok=True)
+    envelope = {**envelope, "rejected_at": _now(), "rejection": detail}
+    target = rejected / path.name
+    target.write_text(
+        json.dumps(envelope, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    path.unlink(missing_ok=True)
+
+
+def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256) -> dict[str, Any]:
+    """Apply pending envelopes through the serve-owned Store.
+
+    Unbound fresh SessionStart/turn facts remain pending until identity arrives.
+    Old unresolved or malformed facts move to ``rejected`` instead of spinning
+    forever.  A crash after SQLite commit but before unlink is harmless because
+    ``events.event_id`` is unique.
+    """
+    pending = Path(cache_dir) / "hook-inbox" / "attention" / "pending"
+    result: dict[str, Any] = {
+        "applied": 0, "deduplicated": 0, "deferred": 0,
+        "rejected": 0, "changed_sids": [],
+    }
+    if not pending.is_dir():
+        return result
+    changed: list[str] = []
+    for path in sorted(pending.glob("*.json"))[:max(1, int(limit))]:
+        envelope: dict[str, Any] = {}
+        try:
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(envelope, dict):
+                raise ValueError("envelope is not an object")
+            if int(envelope.get("version") or 0) != INBOX_VERSION:
+                _reject(path, envelope, "unsupported inbox version")
+                result["rejected"] += 1
+                continue
+            sid = str(envelope.get("sid") or "")
+            phase = str(envelope.get("phase") or "")
+            event = str(envelope.get("event") or "")
+            event_id = str(envelope.get("event_id") or "")
+            token = str(envelope.get("launch_token") or "")
+            if not sid or not phase or not event_id:
+                raise ValueError("missing sid, phase or event_id")
+
+            card_id = store.card_for_sid(sid)
+            if not card_id and event == "SessionStart" and token:
+                card_id = store.card_for_token(token)
+                if card_id:
+                    state = store.public_state(card_id) or {}
+                    attempt = state.get("attempt") or {}
+                    store.bind_session(
+                        sid=sid,
+                        agent=str(envelope.get("agent") or "claude"),
+                        source="startup",
+                        card_id=card_id,
+                        launch_token=token if attempt.get("token") == token else None,
+                        expected_generation=(
+                            int(attempt["generation"])
+                            if attempt.get("generation") is not None else None
+                        ),
+                        event_id=event_id + "::bind",
+                    )
+            if not card_id:
+                if time.time() - _event_epoch(envelope) > UNRESOLVED_TTL_SECS:
+                    _reject(path, envelope, "session is not bound to a Card")
+                    result["rejected"] += 1
+                else:
+                    result["deferred"] += 1
+                continue
+
+            state = store.public_state(card_id) or {}
+            card = state.get("card") or {}
+            current_phase = state.get("attention_phase") or "unknown"
+            if event == "SessionStart":
+                # Opening/resuming is not an acknowledgement.
+                if current_phase in ("not_started", "needs_user", "done_unread"):
+                    path.unlink(missing_ok=True)
+                    result["deduplicated"] += 1
+                    continue
+                if token:
+                    phase = "not_started"
+            changed_row = store.record_attention(
+                card_id=card_id,
+                sid=sid,
+                phase=phase,
+                reason=envelope.get("reason"),
+                generation=int(card.get("generation") or 0),
+                event_id=event_id + "::attention",
+                observed_at=str(envelope.get("observed_at") or _now()),
+            )
+            path.unlink(missing_ok=True)
+            if changed_row:
+                result["applied"] += 1
+                changed.append(sid)
+            else:
+                result["deduplicated"] += 1
+        except (KeyError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as error:
+            try:
+                _reject(path, envelope if isinstance(envelope, dict) else {}, str(error))
+                result["rejected"] += 1
+            except OSError:
+                result["deferred"] += 1
+        except Exception as error:
+            # Historical/current-session and stale-generation conflicts are
+            # terminal for this event; transient SQLite failures remain queued.
+            if error.__class__.__name__ in {
+                    "ConflictError", "StaleGenerationError", "InvalidTransitionError"}:
+                try:
+                    _reject(path, envelope, str(error))
+                    result["rejected"] += 1
+                except OSError:
+                    result["deferred"] += 1
+            else:
+                result["deferred"] += 1
+    result["changed_sids"] = list(dict.fromkeys(changed))
+    return result
+
+
+def read_statuses(cache_dir: os.PathLike[str] | str,
+                  sids: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Read Attention without creating or migrating the control-plane DB."""
+    db = Path(cache_dir) / "control-plane.sqlite"
+    if not db.is_file():
+        return {}
+    scoped = sids is not None
+    wanted = list(dict.fromkeys(str(sid) for sid in (sids or []) if sid))
+    if scoped and not wanted:
+        return {}
+    uri = "file:" + str(db.resolve()) + "?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=0.05)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only=ON")
+        columns = {
+            row[1] for row in con.execute("PRAGMA table_info(attention)").fetchall()
+        }
+        since_expr = "a.phase_since" if "phase_since" in columns else "a.updated_at"
+        observed_expr = "a.observed_at" if "observed_at" in columns else "a.updated_at"
+        where = ""
+        args: list[str] = []
+        if scoped:
+            where = " WHERE a.sid IN (" + ",".join("?" for _ in wanted) + ")"
+            args = wanted
+        rows = con.execute(
+            "SELECT a.sid,a.phase,a.reason,a.unread,a.updated_at,"
+            f"{since_expr} AS phase_since,{observed_expr} AS observed_at,"
+            "s.agent,s.started_at,c.cwd "
+            "FROM attention a JOIN cards c ON c.id=a.card_id "
+            "LEFT JOIN sessions s ON s.sid=a.sid" + where,
+            args,
+        ).fetchall()
+    except (OSError, sqlite3.Error):
+        return {}
+    finally:
+        try:
+            con.close()
+        except (UnboundLocalError, sqlite3.Error):
+            pass
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        sid = str(row["sid"] or "")
+        if not sid:
+            continue
+        out[sid] = {
+            "session_id": sid,
+            "agent": row["agent"] or "",
+            "cwd": row["cwd"] or "",
+            "status": PHASE_TO_STATUS.get(row["phase"], row["phase"]),
+            "reason": row["reason"],
+            "updated_at": row["updated_at"],
+            "status_since": row["phase_since"],
+            "observed_at": row["observed_at"],
+            "started_at": row["started_at"] or row["phase_since"],
+        }
+    return out

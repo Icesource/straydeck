@@ -89,6 +89,11 @@ try:
 except Exception as _control_plane_import_error:
     print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
     _control_plane = None
+try:
+    import _attention
+except Exception as _attention_import_error:
+    print(f"[serve] attention inbox unavailable: {_attention_import_error}", file=sys.stderr)
+    _attention = None
 
 
 class _LifecycleCommandError(RuntimeError):
@@ -460,7 +465,6 @@ except Exception as _resource_enrichment_error:
     print(f"[serve] resource enrichment unavailable: {_resource_enrichment_error}", file=sys.stderr)
     _RESOURCE_ENRICHER = None
 
-LIVE_DIR = CACHE_DIR / "live"  # DD-015 Stage 1: per-session live status
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
 # (an interrupted turn leaves the session alive and waiting). Above typical
@@ -1768,47 +1772,55 @@ def _ui_live_snapshot() -> dict:
         return value
 
 
+_ATTENTION_DRAIN_LOCK = threading.Lock()
+
+
+def _drain_attention_inbox() -> dict:
+    """Consume hook facts without letting a damaged spool break live reads."""
+    if _attention is None:
+        return {"changed_sids": []}
+    store = _control_store()
+    if store is None:
+        return {"changed_sids": []}
+    try:
+        with _ATTENTION_DRAIN_LOCK:
+            # SessionStart identity may have arrived through the older
+            # compatibility registry. Bind it before applying Attention.
+            _bind_captured_sessions()
+            result = _attention.drain(CACHE_DIR, store)
+    except Exception as error:
+        # Attention is a presentation projection. One unreadable envelope or
+        # transient SQLite failure must not take down /api/live or SSE.
+        return {"changed_sids": [], "error": str(error)}
+    for sid in result.get("changed_sids") or []:
+        _request_codeloc_refresh(str(sid), 0.0)
+    return result
+
+
 def live_snapshot(sids=None) -> dict:
-    """Per-session live status for the cockpit, keyed by session_id.
-    Light staleness handling: a 'running' record untouched for >6h is
-    likely a crashed turn (-> unknown); 'ended' records >1h old drop out."""
+    """SQLite Attention projection for the cockpit, keyed by session id.
+
+    Hook envelopes are drained first; pane/transcript checks below are a pure
+    presentation repair and never become a competing persisted writer.
+    """
     import time
-    out: dict = {}
-    if not LIVE_DIR.is_dir():
-        return out
+    drained = _drain_attention_inbox()
+    changed_sids = set(drained.get("changed_sids") or [])
+    if _attention is None:
+        return {}
+    out = _attention.read_statuses(CACHE_DIR, sids)
     now = time.time()
-    if sids is None:
-        files = LIVE_DIR.glob("*.json")
-    else:
-        files = (LIVE_DIR / (str(sid) + ".json") for sid in set(sids)
-                 if sid and Path(str(sid)).name == str(sid))
-    for f in files:
-        if not f.is_file():
-            continue
+    presented: dict = {}
+    for sid, rec in out.items():
         try:
-            rec = json.loads(f.read_text())
-        except Exception:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        sid = rec.get("session_id") or f.stem
-        try:
-            fst = f.stat()
-            age = now - fst.st_mtime
-            live_mtime = fst.st_mtime_ns
-        except Exception:
+            observed = datetime.fromisoformat(
+                str(rec.get("observed_at") or rec.get("updated_at") or "")
+                .replace("Z", "+00:00")
+            ).timestamp()
+            age = now - observed
+        except (TypeError, ValueError):
             age = 0
-            live_mtime = 0
-        # Every Agent hook updates exactly one live file. Observe that existing
-        # signal here (the cockpit already polls /api/live) and refresh only its
-        # git state. An old first sight merely establishes a baseline so a serve
-        # restart does not fan out; a just-written first sight still counts.
-        previous_mtime = _LIVE_CODELOC_MTIMES.get(sid)
-        _LIVE_CODELOC_MTIMES[sid] = live_mtime
-        hook_signaled = ((previous_mtime is not None and live_mtime != previous_mtime)
-                         or (previous_mtime is None and age <= _LIVE_HOOK_SIGNAL_SECS))
-        if hook_signaled:
-            _request_codeloc_refresh(sid, 0.0)
+        hook_signaled = sid in changed_sids
         status = rec.get("status")
         if status == "ended" and age > 3600:
             continue
@@ -1835,8 +1847,6 @@ def live_snapshot(sids=None) -> dict:
                 if (silent is not None and silent > RUNNING_STALE_SECS) or \
                    (silent is None and age > 6 * 3600):
                     rec = {**rec, "status": "idle", "_inferred": "running-stale"}
-        if status == "done_unread" and age > 16 * 3600:
-            rec = {**rec, "status": "idle"}  # stale unread -> you've moved on
         # Transcript-mtime override: the event model has a gap — answering an
         # elicit / approving a permission / a missed UserPromptSubmit doesn't fire
         # a `running` event, so a session can stay stuck on needs_you / idle while
@@ -1876,8 +1886,8 @@ def live_snapshot(sids=None) -> dict:
         # refresh per sid per short TTL; cold/quiet cards keep the 120s policy.
         if rec.get("status") == "running" and not hook_signaled:
             _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
-        out[sid] = rec
-    return out
+        presented[sid] = rec
+    return presented
 
 
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
@@ -3324,8 +3334,6 @@ _CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三
                               # 页面看着就是「挂了」。分支/merge 状态最多滞后 2 分钟,值。
                               # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
 _CODELOC_ACTIVE_TTL = 2.5     # 给 3s UI 轮询留余量；只刷新当前/running 卡
-_LIVE_CODELOC_MTIMES: dict = {}  # sid -> live hook file mtime_ns
-_LIVE_HOOK_SIGNAL_SECS = 15.0    # serve 重启后首次看见的近期 hook 也不能漏
 
 
 _CODELOC_INFLIGHT: set = set()
@@ -4479,6 +4487,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return store.resolve_card_id(identity) if store is not None else ""
 
     def _handle_control_card_state(self):
+        # A SessionStart hook persists only a version-neutral inbox fact. The
+        # serve owner must consume it before answering authoritative state;
+        # binding must not depend on a separate /api/live subscriber existing.
+        _drain_attention_inbox()
         store = _control_store()
         card_id = self._control_card_id_from_query()
         if store is None:
@@ -7544,6 +7556,10 @@ def serve(open_browser: bool = True, lan: bool = False):
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "
                   + json.dumps(reconciled, ensure_ascii=False, sort_keys=True))
+        attention = _drain_attention_inbox()
+        if any(attention.get(key) for key in ("applied", "rejected", "deferred")):
+            print("[serve] attention inbox: "
+                  + json.dumps(attention, ensure_ascii=False, sort_keys=True))
     if _TERMINALS:
         print(f"[serve] recovered {len(_TERMINALS)} live terminal(s) across restart")
         # DD-040: recovered ttyds were launched with `-I <cache>/ttyd-index.html`

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""
-DD-015 Stage 1 — live session telemetry.
+"""Agent hook → DD-050 version-neutral Attention inbox.
 
-Maps a Claude Code hook event to a per-session live *status* and writes it
-to cache/live/<session_id>.json. The dashboard reads these (via the
-server's /api/live snapshot + /api/events SSE stream) to show, per
-session, whether the AI is running / idle / waiting on you — and how long
-it has been in that state.
+Maps one Claude/Codex hook event to a normalized Attention phase and appends a
+small atomic envelope under ``cache/hook-inbox``.  The long-running serve
+process consumes it with its own loaded schema and is the only SQLite writer.
+Hooks never open or migrate the control-plane database and no longer maintain
+the competing ``cache/live/<sid>.json`` projection.
 
 State machine (verified against the hooks docs, 2026-06-01):
   UserPromptSubmit                       -> running   (you sent a prompt, AI working)
@@ -24,12 +23,9 @@ There is no "thinking" hook, so `running` simply persists from
 UserPromptSubmit until the next Stop. `status_since` lets the UI render
 "running 5m" / "idle 2h".
 
-Identity note (DD-016): session_id is the stable atom. This file is keyed
-by it directly; initiative/stream rollup happens downstream by mapping
-session_id -> initiative, never the reverse.
-
-Non-fatal by design: any error is swallowed so it never blocks the hook
-chain. Pure disk write — NO AI pipeline is triggered here.
+Non-fatal by design: any error is swallowed so it never blocks the hook chain.
+The critical path is one normalized event and one atomic local file write—no
+network, Agent call, transcript read or repository scan.
 """
 
 from __future__ import annotations
@@ -38,8 +34,6 @@ import json
 import os
 import select
 import sys
-import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,7 +45,6 @@ except Exception:
     # Hooks must never fail; fall back to the naive (pre-fix) derivation.
     REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
-LIVE_DIR = CACHE_DIR / "live"
 
 # DD-045: the hook-event → status mapping is owned by the Agent seam so each
 # agent (claude / codex) owns its own mapping. Hard dependency — _agent is a
@@ -60,6 +53,7 @@ LIVE_DIR = CACHE_DIR / "live"
 # with `2>/dev/null || true`, so a bad load skips one live update, it never
 # breaks the host. (No silent fallback to a copied status_for — one truth.)
 from _agent import ClaudeAgent, CodexAgent
+import _attention
 
 _AGENT = ClaudeAgent()
 
@@ -114,73 +108,12 @@ def _hook_event_id(payload: dict, sid: str, agent_name: str, event: str) -> str 
     return None
 
 
-def _shadow_control_event(payload: dict, sid: str, agent_name: str, event: str,
-                          status: str | None, reason: str | None) -> None:
-    """Mirror an Agent hook into DD-048 without making hooks depend on SQLite.
-
-    The legacy live JSON remains writable during P1. Any control-plane error is
-    intentionally swallowed here: hook failure must never break the Agent.
-    Docker acceptance sets STRAY_CONTROL_PLANE_REQUIRED for the server path and
-    verifies the resulting audit separately.
-    """
-    try:
-        import _control_plane
-        cache = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
-        store = _control_plane.default_store(cache)
-        created_token = os.environ.get("STRAY_CREATED_TOKEN") or ""
-        if event == "SessionStart" and created_token:
-            store.bind_session(
-                sid=sid, agent=agent_name, source="startup",
-                launch_token=created_token,
-                # Binding and attention are two projections of one hook, not
-                # one database command.  Give them separate idempotency keys
-                # so either can retry without suppressing the other.
-                event_id="hook::SessionStart::" + agent_name + "::" + sid + "::bind",
-            )
-        card_id = store.card_for_sid(sid)
-        if not card_id or status is None:
-            return
-        phase = {
-            "needs_you": "needs_user",
-            "done": "done_unread",
-            "done_unread": "done_unread",
-        }.get(status, status)
-        if phase not in _control_plane.ATTENTION_PHASES:
-            return
-        # Merely opening/resuming a session is not evidence that the user has
-        # acknowledged a completed or blocked turn.  Keep this invariant in
-        # the durable projection too (the legacy live JSON applies the same
-        # guard below).  Without it a delayed SessionStart callback can turn a
-        # visible "待查看/等你" card back into idle.
-        if event == "SessionStart":
-            current = store.card(card_id)
-            current_phase = (current.get("attention") or {}).get("phase") if current else None
-            if current_phase in ("not_started", "needs_user", "done_unread"):
-                return
-            # A SessionStart belonging to a freshly-created card establishes
-            # identity, not user activity. Until UserPromptSubmit arrives the
-            # truthful attention state is "ready, waiting for the first
-            # prompt", even though Codex has only just minted its SID.
-            if created_token:
-                phase = "not_started"
-        store.record_attention(
-            card_id=card_id, sid=sid, phase=phase, reason=reason,
-            event_id=_hook_event_id(payload, sid, agent_name, event),
-        )
-    except Exception:
-        pass
-
-
 def _agent_by_name(name: str):
     """Pick the mapping agent by name (no which-gating — this is a pure event
     map, the CLI need not be resolvable). codex hooks pass `--agent codex`;
     claude hooks pass nothing and default to claude. codex/claude events don't
     collide, so even a misrouted event maps sanely."""
     return CodexAgent() if name == "codex" else ClaudeAgent()
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
@@ -236,57 +169,20 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
         # the existing record alone rather than clobbering it.
         return
 
-    _shadow_control_event(payload, session_id, agent_name, event, status, reason)
-
-    now = _now()
-    LIVE_DIR.mkdir(parents=True, exist_ok=True)
-    rec_path = LIVE_DIR / f"{session_id}.json"
-
-    prev: dict = {}
     try:
-        prev = json.loads(rec_path.read_text())
-        if not isinstance(prev, dict):
-            prev = {}
-    except (OSError, json.JSONDecodeError):
-        prev = {}
-
-    # SessionStart means the session was just OPENED / RESUMED — that is NOT
-    # evidence you engaged or that the AI is working. It must not clear an
-    # attention-pending status: a card blocked on you (needs_you) or finished-
-    # awaiting-review (done_unread) stays that way until you actually act
-    # (UserPromptSubmit → running) or the AI does (Stop). Otherwise merely
-    # clicking a card to look at it silently demotes it to 闲置.
-    # (用户 2026-06-18: 「等你」的卡点开一下就掉进「闲置」.)
-    if event == "SessionStart" and prev.get("status") in ("needs_you", "done_unread"):
-        return
-
-    record = {
-        "session_id": session_id,
-        "agent": agent_name,
-        "cwd": payload.get("cwd") or prev.get("cwd") or os.environ.get("PWD") or "",
-        "status": status,
-        "event": payload.get("hook_event_name") or payload.get("source") or "",
-        "updated_at": now,
-        # status_since only advances when the status actually changes, so the
-        # UI can show a stable "running for 5m" / "idle for 2h" timer.
-        "status_since": now if prev.get("status") != status else (prev.get("status_since") or now),
-        "started_at": prev.get("started_at") or now,
-    }
-    if reason:
-        record["reason"] = reason
-
-    # Atomic write so a concurrent reader never sees a half-written file.
-    try:
-        fd, tmp = tempfile.mkstemp(dir=str(LIVE_DIR), suffix=".tmp")
-        with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(record, ensure_ascii=False, indent=2))
-        os.replace(tmp, rec_path)
+        _attention.enqueue(
+            CACHE_DIR,
+            sid=session_id,
+            agent=agent_name,
+            event=event,
+            status=status,
+            reason=reason,
+            cwd=payload.get("cwd") or os.environ.get("PWD") or "",
+            launch_token=os.environ.get("STRAY_CREATED_TOKEN") or "",
+            event_id=_hook_event_id(payload, session_id, agent_name, event),
+        )
     except Exception:
-        # Fall back to a plain write; still must not raise.
-        try:
-            rec_path.write_text(json.dumps(record, ensure_ascii=False, indent=2))
-        except Exception:
-            pass
+        pass
 
 
 def main(argv=None) -> int:

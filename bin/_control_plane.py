@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 LEGACY_IMPORT_VERSION = 2
 CARD_PREFIX = "card::"
 ATTEMPT_PREFIX = "attempt::"
@@ -245,6 +245,8 @@ class Store:
                       phase TEXT NOT NULL DEFAULT 'unknown',
                       reason TEXT,
                       unread INTEGER NOT NULL DEFAULT 0,
+                      phase_since TEXT NOT NULL,
+                      observed_at TEXT NOT NULL,
                       updated_at TEXT NOT NULL
                     );
 
@@ -330,6 +332,28 @@ class Store:
                         (_json(tab_refs), active_ref, row["profile"]),
                     )
                 con.execute("PRAGMA user_version=2")
+                version = 2
+            if version < 3:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Attention v2 had only one timestamp, so a repeated hook reset
+                # the UI's "waiting/running for" timer and there was no causal
+                # watermark with which to reject delayed events.  Seed both new
+                # meanings from the old timestamp; only serve owns this upgrade.
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(attention)")
+                }
+                if "phase_since" not in columns:
+                    con.execute("ALTER TABLE attention ADD COLUMN phase_since TEXT")
+                if "observed_at" not in columns:
+                    con.execute("ALTER TABLE attention ADD COLUMN observed_at TEXT")
+                con.execute(
+                    "UPDATE attention SET phase_since=COALESCE(phase_since,updated_at),"
+                    "observed_at=COALESCE(observed_at,updated_at)")
+                con.execute("PRAGMA user_version=3")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -587,7 +611,8 @@ class Store:
 
     def record_attention(self, *, card_id: str, sid: str | None, phase: str,
                          reason: str | None = None, unread: bool | None = None,
-                         generation: int | None = None, event_id: str | None = None) -> bool:
+                         generation: int | None = None, event_id: str | None = None,
+                         observed_at: str | None = None) -> bool:
         if phase not in ATTENTION_PHASES:
             raise ValueError(f"invalid attention phase: {phase}")
         self.initialize()
@@ -607,12 +632,41 @@ class Store:
                     raise StaleGenerationError(
                         f"session {sid} is historical; current is {card['current_session_id']}")
             now = _now()
+            observed = _iso(observed_at) if observed_at is not None else now
             unread_value = int(unread if unread is not None else phase == "done_unread")
+            prior = con.execute(
+                "SELECT sid,phase,phase_since,observed_at FROM attention WHERE card_id=?",
+                (card_id,),
+            ).fetchone()
+            # A delayed hook must be audited/consumed but may not roll the
+            # projection backwards. Fixed-width UTC timestamps compare
+            # lexicographically; inbox writers use exactly that format.
+            if prior and str(prior["observed_at"] or "") > observed:
+                self._event(
+                    con, "StaleAttentionIgnored", card_id=card_id,
+                    attempt_id=card["current_attempt_id"],
+                    generation=int(card["generation"]),
+                    payload={
+                        "sid": sid, "phase": phase, "reason": reason,
+                        "observed_at": observed,
+                        "current_observed_at": prior["observed_at"],
+                    },
+                    event_id=event_id, created_at=observed,
+                )
+                return False
+            phase_since = observed
+            if (prior and prior["phase"] == phase
+                    and (prior["sid"] or None) == (sid or None)):
+                phase_since = prior["phase_since"] or observed
             con.execute(
-                "INSERT INTO attention(card_id,sid,phase,reason,unread,updated_at) VALUES(?,?,?,?,?,?) "
+                "INSERT INTO attention"
+                "(card_id,sid,phase,reason,unread,phase_since,observed_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(card_id) DO UPDATE SET sid=excluded.sid,phase=excluded.phase,"
-                "reason=excluded.reason,unread=excluded.unread,updated_at=excluded.updated_at",
-                (card_id, sid, phase, reason, unread_value, now),
+                "reason=excluded.reason,unread=excluded.unread,"
+                "phase_since=excluded.phase_since,observed_at=excluded.observed_at,"
+                "updated_at=excluded.updated_at",
+                (card_id, sid, phase, reason, unread_value, phase_since, observed, now),
             )
             event_type = {
                 "running": "TurnStarted", "done_unread": "TurnStopped",
@@ -621,8 +675,11 @@ class Store:
             return self._event(con, event_type, card_id=card_id,
                                attempt_id=card["current_attempt_id"],
                                generation=int(card["generation"]),
-                               payload={"sid": sid, "phase": phase, "reason": reason},
-                               event_id=event_id)
+                               payload={
+                                   "sid": sid, "phase": phase, "reason": reason,
+                                   "observed_at": observed,
+                               },
+                               event_id=event_id, created_at=observed)
 
     def upsert_terminal(self, *, terminal_id: str, card_id: str, generation: int,
                         attempt_id: str | None = None, session_id: str | None = None,
@@ -1509,12 +1566,18 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                      "done_unread": "done_unread"}.get(status, status)
             if phase not in ATTENTION_PHASES:
                 phase = "unknown"
+            observed = _iso(rec.get("updated_at"))
+            phase_since = _iso(rec.get("status_since") or observed)
             con.execute(
-                "INSERT INTO attention(card_id,sid,phase,reason,unread,updated_at) VALUES(?,?,?,?,?,?) "
+                "INSERT INTO attention"
+                "(card_id,sid,phase,reason,unread,phase_since,observed_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(card_id) DO UPDATE SET sid=excluded.sid,phase=excluded.phase,"
-                "reason=excluded.reason,unread=excluded.unread,updated_at=excluded.updated_at",
+                "reason=excluded.reason,unread=excluded.unread,"
+                "phase_since=excluded.phase_since,observed_at=excluded.observed_at,"
+                "updated_at=excluded.updated_at",
                 (cid, sid, phase, rec.get("reason"), int(phase == "done_unread"),
-                 _iso(rec.get("updated_at"))),
+                 phase_since, observed, observed),
             )
             imported["attention"] += 1
 

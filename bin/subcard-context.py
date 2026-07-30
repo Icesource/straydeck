@@ -27,6 +27,8 @@ try:
 except Exception:
     REPO_ROOT = Path(__file__).resolve().parent.parent
 
+import _attention
+
 
 def _read_stdin() -> dict:
     try:
@@ -39,14 +41,6 @@ def _read_stdin() -> dict:
         return json.loads(sys.stdin.read() or "{}")
     except Exception:
         return {}
-
-
-def _live_status(cache_dir: Path, sid: str) -> str:
-    try:
-        return (json.loads((cache_dir / "live" / f"{sid}.json").read_text())
-                .get("status") or "")
-    except Exception:
-        return ""
 
 
 def digest(parent_sid: str, created_doc: dict, live_lookup, told: dict) -> tuple[str, dict]:
@@ -97,7 +91,17 @@ def context_for_payload(payload: dict) -> str:
         told = json.loads(state_file.read_text())
     except Exception:
         told = {}
-    line, told2 = digest(sid, created, lambda c: _live_status(cache, c), told)
+    child_sids = [
+        str(ent.get("sid"))
+        for ent in created.values()
+        if isinstance(ent, dict) and ent.get("sid") and ent.get("parent") == sid
+    ]
+    statuses = _attention.read_statuses(cache, child_sids)
+    line, told2 = digest(
+        sid, created,
+        lambda child_sid: (statuses.get(child_sid) or {}).get("status") or "",
+        told,
+    )
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
         tmp = str(state_file) + ".tmp"

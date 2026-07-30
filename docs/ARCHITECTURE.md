@@ -106,6 +106,16 @@ The content pipeline and runtime control plane have different ownership:
   Card generation. Unknown Cards, stale generations, and invalid transitions
   are rejected before projection. A post-commit projection failure is reported
   as committed/retryable instead of pretending the authority rolled back.
+- Agent hooks never open or migrate the control plane. They atomically append a
+  version-neutral Attention envelope under `cache/hook-inbox`; the cache-owning
+  serve process drains it and is the sole `attention` writer. `/api/live`, SSE,
+  the desktop feed and sub-card prompt context read SQLite. Historical
+  `cache/live/*.json` files remain offline migration inputs only.
+- Attention stores both `phase_since` (the stable UI timer) and `observed_at`
+  (the causal watermark). Repeated same-phase events preserve `phase_since`;
+  distinct delayed events are audited and rejected instead of rolling the Card
+  backwards. `done_unread` is cleared only by an explicit later event, never by
+  elapsed wall time or merely opening a Card.
 
 ---
 
@@ -133,6 +143,7 @@ claude-stray/
 │   │
 │   ├── _created.py               # DD-030: card creation registry (fcntl-locked, atomic)
 │   ├── _control_plane.py         # DD-048: SQLite Card/Attempt/Session/Terminal/Workbench owner
+│   ├── _attention.py             # DD-050: version-neutral Hook inbox + read-only Attention view
 │   ├── control-plane.py          # DD-048 import/audit/snapshot diagnostic CLI
 │   ├── _merge.py                 # DD-031: sub-card merge orchestration (queue + landing plan)
 │   ├── _subcards.py              # DD-025: sub-card registration (spawn/list/close)
@@ -143,7 +154,7 @@ claude-stray/
 │   ├── _cost_alarm.py            # Cost/rate alarm: snapshot(), warn/halt levels (DD-004 base)
 │   ├── _cost_log.py              # Shared cost-logger helper (appends to cost_log.jsonl)
 │   ├── cost.py                   # `stray --cost` reporter
-│   ├── live-state.py             # Live telemetry state for cockpit SSE feed
+│   ├── live-state.py             # Agent hook → version-neutral Attention envelope
 │   │
 │   ├── record-location.py        # hook stdin → cache/session_locations.json
 │   │

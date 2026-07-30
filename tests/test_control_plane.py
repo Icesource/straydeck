@@ -77,6 +77,34 @@ def test_existing_schema_requires_explicit_migration_and_interrupted_additive_mi
         assert row["active_tab_ref"] == "chat::codex"
 
 
+def test_v2_attention_migration_separates_phase_clock_from_causal_watermark(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    card = store.create_card(idempotency_key="create-v2")
+    with store.connect() as con:
+        con.execute("DROP TABLE attention")
+        con.execute(
+            "CREATE TABLE attention ("
+            "card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,"
+            "sid TEXT REFERENCES sessions(sid) ON DELETE SET NULL,"
+            "phase TEXT NOT NULL DEFAULT 'unknown',reason TEXT,"
+            "unread INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL)")
+        con.execute(
+            "INSERT INTO attention(card_id,phase,updated_at) VALUES(?,?,?)",
+            (card["card_id"], "running", "2026-07-30T01:02:03.000000Z"),
+        )
+        con.execute("PRAGMA user_version=2")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+    with store.connect() as con:
+        row = con.execute("SELECT * FROM attention").fetchone()
+        assert row["phase_since"] == "2026-07-30T01:02:03.000000Z"
+        assert row["observed_at"] == "2026-07-30T01:02:03.000000Z"
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
 def test_create_card_is_one_atomic_idempotent_command(store):
     first = store.create_card(
         name="修复恢复竞态", agent="codex", cwd="/repo",
@@ -307,6 +335,38 @@ def test_retried_old_attention_event_cannot_roll_projection_back(store):
         event_id="hook::session-start",
     ) is False
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
+
+
+def test_late_distinct_attention_event_is_audited_without_rolling_back(store):
+    created = store.create_card(idempotency_key="create-causal")
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="done_unread",
+        observed_at="2026-07-30T10:00:02.000000Z", event_id="new-stop",
+    ) is True
+    assert store.record_attention(
+        card_id=created["card_id"], sid=None, phase="running",
+        observed_at="2026-07-30T10:00:01.000000Z", event_id="late-prompt",
+    ) is False
+    card = store.card(created["card_id"])
+    assert card["attention"]["phase"] == "done_unread"
+    assert card["attention"]["phase_since"] == "2026-07-30T10:00:02.000000Z"
+    assert any(event["type"] == "StaleAttentionIgnored"
+               for event in store.events(created["card_id"]))
+
+
+def test_repeated_same_attention_phase_keeps_phase_since(store):
+    created = store.create_card(idempotency_key="create-clock")
+    store.record_attention(
+        card_id=created["card_id"], sid=None, phase="running",
+        observed_at="2026-07-30T10:00:01.000000Z", event_id="prompt-one",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid=None, phase="running",
+        observed_at="2026-07-30T10:00:05.000000Z", event_id="prompt-two",
+    )
+    attention = store.card(created["card_id"])["attention"]
+    assert attention["phase_since"] == "2026-07-30T10:00:01.000000Z"
+    assert attention["observed_at"] == "2026-07-30T10:00:05.000000Z"
 
 
 def test_retried_old_terminal_event_cannot_replace_interactive_state(store):

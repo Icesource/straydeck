@@ -1,4 +1,4 @@
-"""Real hook adapter writes DD-048 identity and attention state."""
+"""Hook envelopes are applied only by the serve-owned Attention drain."""
 from __future__ import annotations
 
 import importlib.util
@@ -10,6 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 from _control_plane import Store  # noqa: E402
+import _attention  # noqa: E402
 
 
 def _load_hook():
@@ -17,6 +18,10 @@ def _load_hook():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _drain(tmp_path, store):
+    return _attention.drain(tmp_path, store)
 
 
 def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_path, monkeypatch):
@@ -35,6 +40,11 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload = {"session_id": "sid-hook", "hook_event_name": "SessionStart", "cwd": "/repo"}
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    # A hook may be a newer release than the live serve. It captures identity
+    # and enqueues a version-neutral fact, but never writes/migrates SQLite.
+    assert store.card_for_sid("sid-hook") is None
+    assert not (tmp_path / "live").exists()
+    assert _drain(tmp_path, store)["applied"] == 1
     assert store.card_for_sid("sid-hook") == created["card_id"]
     assert store.public_state(created["card_id"])["attention_phase"] == "not_started"
 
@@ -42,6 +52,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload["turn_id"] = "turn-1"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     state = store.public_state(created["card_id"])
     assert state["attention_phase"] == "running"
     assert state["attempt"]["phase"] == "ready"
@@ -49,6 +60,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload["hook_event_name"] = "Stop"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
 
     # A later turn in the same session is a new causal event. The old
@@ -57,11 +69,13 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload["hook_event_name"] = "UserPromptSubmit"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
 
     # Retrying the same hook remains idempotent.
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     assert len([
         event for event in store.events(created["card_id"], limit=20)
         if event["type"] == "TurnStarted"
@@ -70,6 +84,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload["hook_event_name"] = "Stop"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
     assert len([
         event for event in store.events(created["card_id"], limit=20)
@@ -81,6 +96,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     payload["hook_event_name"] = "SessionStart"
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
 
 
@@ -106,20 +122,62 @@ def test_claude_turns_use_transcript_metadata_when_turn_id_is_absent(tmp_path, m
     }
 
     hook.record_payload(payload, "claude")
+    _drain(tmp_path, store)
     payload["hook_event_name"] = "Stop"
     transcript.write_text(transcript.read_text() + "turn one response\n")
     hook.record_payload(payload, "claude")
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
 
     payload["hook_event_name"] = "UserPromptSubmit"
     transcript.write_text(transcript.read_text() + "turn two prompt\n")
     hook.record_payload(payload, "claude")
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
 
     payload["hook_event_name"] = "Stop"
     transcript.write_text(transcript.read_text() + "turn two response\n")
     hook.record_payload(payload, "claude")
+    _drain(tmp_path, store)
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
     events = store.events(created["card_id"], limit=20)
     assert len([event for event in events if event["type"] == "TurnStarted"]) == 2
     assert len([event for event in events if event["type"] == "TurnStopped"]) == 2
+
+
+def test_new_hook_does_not_migrate_an_old_running_serve_schema(tmp_path, monkeypatch):
+    monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize()
+    with store.connect() as con:
+        con.execute("PRAGMA user_version=2")
+
+    hook = _load_hook()
+    hook.record_payload({
+        "session_id": "sid-cross-release",
+        "hook_event_name": "UserPromptSubmit",
+        "turn_id": "turn-cross-release",
+        "cwd": "/repo",
+    }, "codex")
+
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert len(list(
+        (tmp_path / "hook-inbox" / "attention" / "pending").glob("*.json")
+    )) == 1
+
+
+def test_malformed_attention_envelope_is_quarantined(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize()
+    pending = tmp_path / "hook-inbox" / "attention" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "broken.json").write_bytes(b"\xffnot-json")
+
+    result = _drain(tmp_path, store)
+
+    assert result["rejected"] == 1
+    assert not (pending / "broken.json").exists()
+    rejected = tmp_path / "hook-inbox" / "attention" / "rejected" / "broken.json"
+    assert rejected.exists()
+    assert json.loads(rejected.read_text())["rejection"]

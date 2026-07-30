@@ -9,6 +9,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
+import _attention  # noqa: E402
 _spec = importlib.util.spec_from_file_location("serve_control_http", REPO / "bin" / "serve.py")
 serve = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(serve)
@@ -28,7 +29,9 @@ def test_ping_exposes_loaded_release_identity(monkeypatch):
     assert payload["runtime"]["component"] == "serve"
     assert payload["runtime"]["pid"] > 0
     assert len(payload["runtime"]["source_digest"]) == 64
-    assert payload["runtime"]["control_plane_schema_supported"] == 2
+    assert payload["runtime"]["control_plane_schema_supported"] == (
+        serve._control_plane.SCHEMA_VERSION
+    )
 
 
 def test_control_plane_cutover_flags_persist_in_config(tmp_path, monkeypatch):
@@ -205,6 +208,38 @@ def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     assert status == 200
     assert result["card_id"] == created["card_id"]
     assert 1 <= len(result["events"]) <= 2
+
+
+def test_card_state_drains_session_start_before_reply(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
+    store = serve._control_store()
+    created = store.create_card(
+        agent="codex", idempotency_key="create-drain",
+        launch_token="new-drain",
+    )
+    (tmp_path / "created-cards.json").write_text(json.dumps({
+        "new-drain": {
+            "sid": "sid-drain", "agent": "codex",
+            "card_id": created["card_id"],
+        },
+    }))
+    _attention.enqueue(
+        tmp_path, sid="sid-drain", agent="codex", event="SessionStart",
+        status="idle", launch_token="new-drain",
+        event_id="session-start-drain",
+    )
+    h = _handler()
+    h.path = "/api/card-state?card_id=" + created["card_id"]
+
+    status, state = h._handle_control_card_state()
+
+    assert status == 200
+    assert state["conversation_phase"] == "bound"
+    assert state["card"]["current_session_id"] == "sid-drain"
+    assert not list(
+        (tmp_path / "hook-inbox" / "attention" / "pending").glob("*.json")
+    )
 
 
 def test_terminal_observation_tracks_first_frame_and_disconnect(tmp_path, monkeypatch):

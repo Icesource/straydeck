@@ -10,7 +10,7 @@ one process.
 
 No network, AI, full JSONL extraction or repository scan belongs here.
 SessionStart/Stop may schedule those jobs through ``refresh-bg.sh`` after the
-minimal live-state write has completed.
+minimal Attention inbox append has completed.
 """
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ def dispatch(payload: dict, agent: str = "claude") -> list[str]:
 
 
 def dispatch_lifecycle(payload: dict, agent: str = "claude") -> str:
-    """Record location + live state in one interpreter for Start/Stop hooks."""
+    """Record location + Attention envelope in one interpreter for lifecycle hooks."""
     started = time.perf_counter()
     event = payload.get("hook_event_name") or payload.get("source") or ""
     sid = ""

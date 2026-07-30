@@ -1,6 +1,4 @@
-"""Targeted git-status freshness: hot cards refresh without scanning cold cards."""
-import json
-import os
+"""Targeted git-status freshness: Attention events refresh only their Card."""
 import sys
 import time
 from pathlib import Path
@@ -8,16 +6,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 import serve  # noqa: E402
+import _attention  # noqa: E402
 
 
 def _reset(monkeypatch):
     serve._CODELOC_CACHE.clear()
     serve._CODELOC_INFLIGHT.clear()
     serve._CODELOC_NOTIFY.clear()
-    serve._LIVE_CODELOC_MTIMES.clear()
     calls = []
     monkeypatch.setattr(serve, "_codeloc_refresh_async", calls.append)
     return calls
+
+
+def _bound_store(tmp_path, sid, phase="idle"):
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    card = store.create_card(
+        name=sid, agent="codex", cwd="/repo",
+        idempotency_key="create-" + sid,
+    )
+    store.bind_session(
+        sid=sid, agent="codex", source="external", card_id=card["card_id"],
+        event_id="bind-" + sid,
+    )
+    store.record_attention(
+        card_id=card["card_id"], sid=sid, phase=phase,
+        event_id="initial-" + sid,
+    )
+    return store, card
 
 
 def test_short_ttl_refreshes_only_requested_sid(monkeypatch):
@@ -71,30 +86,26 @@ def test_repo_signal_targets_only_cards_in_changed_repo(monkeypatch):
     assert "unrelated" not in calls
 
 
-def test_live_hook_file_change_signals_exact_sid(tmp_path, monkeypatch):
+def test_attention_inbox_change_signals_exact_sid(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
-    monkeypatch.setattr(serve, "LIVE_DIR", tmp_path)
-    rec = tmp_path / "hooked.json"
-    rec.write_text(json.dumps({"session_id": "hooked", "status": "idle"}))
-    old_baseline = time.time() - 60
-    os.utime(rec, (old_baseline, old_baseline))
-
-    serve.live_snapshot()  # an old first sight establishes the restart baseline
-    assert calls == []
-
-    old = rec.stat().st_mtime_ns
-    rec.write_text(json.dumps({"session_id": "hooked", "status": "done_unread"}))
-    os.utime(rec, ns=(old + 1_000_000, old + 1_000_000))
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    _bound_store(tmp_path, "hooked")
+    _attention.enqueue(
+        tmp_path, sid="hooked", agent="codex", event="Stop",
+        status="done_unread", event_id="hooked-stop",
+    )
     serve.live_snapshot()
     assert calls == ["hooked"]
 
 
-def test_recent_hook_is_not_lost_on_first_poll_after_restart(tmp_path, monkeypatch):
+def test_queued_hook_is_not_lost_on_first_poll_after_restart(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
-    monkeypatch.setattr(serve, "LIVE_DIR", tmp_path)
-    (tmp_path / "fresh.json").write_text(json.dumps({
-        "session_id": "fresh", "status": "done_unread",
-    }))
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    _bound_store(tmp_path, "fresh")
+    _attention.enqueue(
+        tmp_path, sid="fresh", agent="codex", event="Stop",
+        status="done_unread", event_id="fresh-stop",
+    )
 
     serve.live_snapshot()
     assert calls == ["fresh"]
@@ -102,10 +113,9 @@ def test_recent_hook_is_not_lost_on_first_poll_after_restart(tmp_path, monkeypat
 
 def test_running_card_uses_short_ttl_without_touching_quiet_card(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
-    monkeypatch.setattr(serve, "LIVE_DIR", tmp_path)
-    (tmp_path / "running.json").write_text(json.dumps({
-        "session_id": "running", "status": "running",
-    }))
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    _bound_store(tmp_path, "running", "running")
+    monkeypatch.setattr(serve, "_holder_generating", lambda sid: True)
     now = time.time()
     serve._CODELOC_CACHE.update({
         "running": (now - 4, {"main_repo": "/repo"}, {}),
