@@ -90,6 +90,17 @@ except Exception as _control_plane_import_error:
     print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
     _control_plane = None
 
+
+class _LifecycleCommandError(RuntimeError):
+    """A Card command rejected before any compatibility projection changed."""
+
+    def __init__(self, status: int, code: str, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
 try:
     import _runtime_identity
     _RUNTIME_IDENTITY = _runtime_identity.process_identity(
@@ -6235,21 +6246,131 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return []
 
     def _control_work_state(self, identity: str, state: str, *,
-                            close_workbench: bool | None = None):
-        """Update the authoritative Card when this identity is known.
+                            close_workbench: bool | None = None,
+                            expected_generation: int | None = None,
+                            event_id: str | None = None):
+        """Commit one Card lifecycle command before projecting legacy files.
 
-        Legacy-only cards remain supported: absence from SQLite is a clean
-        no-op and their compatibility files continue to drive the old path.
+        In authoritative/required mode an unknown Card is a rejected command,
+        not permission to mutate the compatibility files anyway.  Legacy-only
+        fallback remains available solely while the control-plane cutover flag
+        is off.
         """
         store = _control_store()
         if store is None:
+            if _control_authoritative() or _control_required():
+                raise _LifecycleCommandError(
+                    503, "control_plane_unavailable",
+                    "authoritative control plane unavailable",
+                )
             return None
-        resolved = store.resolve_card_id(identity)
+        try:
+            resolved = store.resolve_card_id(identity)
+        except Exception as error:
+            raise _LifecycleCommandError(
+                503, "control_plane_unavailable", str(error),
+            ) from error
         if not resolved:
+            if _control_authoritative() or _control_required():
+                raise _LifecycleCommandError(
+                    404, "card_not_found",
+                    f"no authoritative Card for {identity}",
+                )
             return None
-        return store.set_work_state(
-            resolved, state, close_workbench=close_workbench,
-        )
+        try:
+            return store.set_work_state(
+                resolved, state, close_workbench=close_workbench,
+                expected_generation=expected_generation,
+                event_id=event_id,
+            )
+        except KeyError as error:
+            raise _LifecycleCommandError(
+                404, "card_not_found", f"no authoritative Card for {identity}",
+            ) from error
+        except Exception as error:
+            stale = (
+                _control_plane is not None
+                and isinstance(error, _control_plane.StaleGenerationError)
+            )
+            invalid = (
+                _control_plane is not None
+                and isinstance(error, _control_plane.InvalidTransitionError)
+            )
+            raise _LifecycleCommandError(
+                409 if (stale or invalid) else 503,
+                ("stale_generation" if stale else
+                 "invalid_transition" if invalid else
+                 "control_plane_write_failed"),
+                str(error),
+            ) from error
+
+    @staticmethod
+    def _lifecycle_args(body: dict, action: str) -> dict:
+        """Extract the concurrency/idempotency envelope shared by Card commands."""
+        generation = body.get("expected_generation")
+        if generation in ("", None):
+            generation = None
+        else:
+            try:
+                generation = int(generation)
+            except (TypeError, ValueError) as error:
+                raise _LifecycleCommandError(
+                    400, "invalid_generation", "expected_generation must be an integer",
+                ) from error
+        event_id = str(body.get("event_id") or body.get("idempotency_key") or "").strip()
+        return {
+            "expected_generation": generation,
+            "event_id": event_id or None,
+        }
+
+    def _reply_lifecycle_error(self, error: _LifecycleCommandError):
+        return self._reply(error.status, {
+            "error": error.code,
+            "detail": error.detail,
+            "committed": False,
+        })
+
+    def _reply_projection_error(self, error: Exception, card: dict | None,
+                                state: str):
+        """The authority committed; make that explicit so a retry is safe."""
+        return self._reply(500, {
+            "error": "compatibility_projection_failed",
+            "detail": str(error),
+            "committed": bool(card),
+            "retryable": True,
+            "card_id": (card or {}).get("id"),
+            "work_state": state,
+        })
+
+    def _project_deleted_tombstone(self, iid: str, sessions: list[str],
+                                   now: str) -> None:
+        """Project an already-committed delete into the legacy assembler guard."""
+        with _cache_lock("overrides"):
+            try:
+                doc = json.loads(DELETED_JSON.read_text())
+                if not isinstance(doc, dict):
+                    doc = {}
+            except Exception:
+                doc = {}
+            inits = doc.setdefault("initiatives", [])
+            hit = next(
+                (entry for entry in inits
+                 if isinstance(entry, dict) and entry.get("id") == iid),
+                None,
+            )
+            if hit is None:
+                inits.append({
+                    "id": iid,
+                    "deleted_at": now,
+                    "sessions": list(dict.fromkeys(sessions)),
+                })
+            elif sessions:
+                hit["sessions"] = list(dict.fromkeys(
+                    list(hit.get("sessions") or []) + sessions
+                ))
+            doc["version"] = 1
+            doc["updated_at"] = now
+            _atomic_write_json(DELETED_JSON, doc)
 
     def _handle_delete(self, body: dict):
         iid = (body.get("id") or "").strip()
@@ -6258,20 +6379,23 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         sessions = self._sessions_for_init_id(iid)
+        lifecycle_args = self._lifecycle_args(body, "delete")
+        base_event_id = lifecycle_args.pop("event_id", None)
         try:
-            with _cache_lock("overrides"):
-                try:
-                    doc = json.loads(DELETED_JSON.read_text())
-                    if not isinstance(doc, dict): doc = {}
-                except Exception:
-                    doc = {}
-                inits = doc.setdefault("initiatives", [])
-                if not any(x.get("id") == iid for x in inits):
-                    inits.append({"id": iid, "deleted_at": now, "sessions": sessions})
-                doc["version"] = 1
-                doc["updated_at"] = now
-                DELETED_JSON.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
-            self._control_work_state(iid, "deleted")
+            control_card = self._control_work_state(
+                iid, "deleting",
+                event_id=(base_event_id + "::deleting") if base_event_id else None,
+                **lifecycle_args,
+            )
+            control_card = self._control_work_state(
+                iid, "deleted",
+                event_id=(base_event_id + "::deleted") if base_event_id else None,
+                **lifecycle_args,
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        try:
+            self._project_deleted_tombstone(iid, sessions, now)
             # DD-030: a deleted card must also leave the created-cards registry, else
             # it's re-shown as a 准备中 placeholder / re-exempted next render. Match by
             # the placeholder id too (a no-sid 准备中 card is `pending::<token>`, a
@@ -6314,9 +6438,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._remove_from_dashboard(iid)
-            return self._reply(200, {"ok": True})
+            return self._reply(200, {
+                "ok": True,
+                "card_id": (control_card or {}).get("id") or iid,
+                "work_state": "deleted",
+            })
         except Exception as e:
-            return self._reply(500, {"error": str(e)})
+            return self._reply_projection_error(e, control_card, "deleted")
 
     def _card_id_for_sid(self, sid: str) -> str:
         try:
@@ -6330,27 +6458,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return ""
 
     def _tombstone_card(self, iid: str, sid: str):
+        """Compatibility projection only; the caller must commit SQLite first."""
         if not iid:
             return
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            with _cache_lock("overrides"):
-                try:
-                    doc = json.loads(DELETED_JSON.read_text())
-                    if not isinstance(doc, dict):
-                        doc = {}
-                except Exception:
-                    doc = {}
-                inits = doc.setdefault("initiatives", [])
-                if not any(x.get("id") == iid for x in inits):
-                    inits.append({"id": iid, "deleted_at": now, "sessions": [sid] if sid else []})
-                doc["version"] = 1
-                doc["updated_at"] = now
-                DELETED_JSON.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
-            self._remove_from_dashboard(iid)
-        except Exception:
-            pass
+        self._project_deleted_tombstone(iid, [sid] if sid else [], now)
+        self._remove_from_dashboard(iid)
 
     # ---- DD-038: 挂起 / 解挂 -----------------------------------------------
 
@@ -6365,6 +6479,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         sessions = self._sessions_for_init_id(iid)
+        try:
+            control_card = self._control_work_state(
+                iid, "parked", **self._lifecycle_args(body, "park"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
         try:
             with _cache_lock("overrides"):
                 doc = _load_parked()
@@ -6385,10 +6505,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["parked"] = entries
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
-            self._control_work_state(iid, "parked")
-            return self._reply(200, {"ok": True})
+            return self._reply(200, {
+                "ok": True,
+                "card_id": (control_card or {}).get("id") or iid,
+                "work_state": "parked",
+            })
         except Exception as e:
-            return self._reply(500, {"error": str(e)})
+            return self._reply_projection_error(e, control_card, "parked")
 
     def _handle_unpark(self, body: dict):
         """解挂: drop the card's parked entry. Idempotent."""
@@ -6398,6 +6521,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
+            control_card = self._control_work_state(
+                iid, "active", close_workbench=False,
+                **self._lifecycle_args(body, "unpark"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        try:
             with _cache_lock("overrides"):
                 doc = _load_parked()
                 entries = [e for e in (doc.get("parked") or [])
@@ -6406,10 +6536,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["parked"] = entries
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
-            self._control_work_state(iid, "active", close_workbench=False)
-            return self._reply(200, {"ok": True})
+            return self._reply(200, {
+                "ok": True,
+                "card_id": (control_card or {}).get("id") or iid,
+                "work_state": "active",
+            })
         except Exception as e:
-            return self._reply(500, {"error": str(e)})
+            return self._reply_projection_error(e, control_card, "active")
 
     def _handle_dim(self, body: dict):
         """降为闲置 / 取消 (用户 2026-06-22): {id, on}. on=True → mark the card
@@ -6464,23 +6597,37 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             linked = found.get("linked_cwds") or []
             ws_name = ((fws or {}).get("name") or
                        Path((linked or [""])[0]).name or "unknown")
-            with _cache_lock("overrides"):
-                ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
-                ws_dir.mkdir(parents=True, exist_ok=True)
-                payload = {"archived_at": now, "archived_by": "user",
-                           "from_workspace": ws_name, "initiative": found}
-                (ws_dir / f"{iid}.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False))
-            self._control_work_state(iid, "archived")
-            # DD-030: an archived card must also leave the created-cards registry,
-            # else it re-merges as a ghost 准备中 placeholder (same as the delete path).
-            if _created is not None:
-                for s in (found.get("sessions") or []):
-                    try:
-                        _created.remove_by_sid(str(CREATED_JSON), s)
-                    except Exception:
-                        pass
-            self._remove_from_dashboard(iid)
-            return self._reply(200, {"ok": True})
+            try:
+                control_card = self._control_work_state(
+                    iid, "archived", **self._lifecycle_args(body, "archive"),
+                )
+            except _LifecycleCommandError as error:
+                return self._reply_lifecycle_error(error)
+            try:
+                with _cache_lock("overrides"):
+                    ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
+                    ws_dir.mkdir(parents=True, exist_ok=True)
+                    payload = {"archived_at": now, "archived_by": "user",
+                               "from_workspace": ws_name, "initiative": found}
+                    _atomic_write_json(ws_dir / f"{iid}.json", payload)
+                # DD-030: an archived card must also leave the created-cards registry,
+                # else it re-merges as a ghost 准备中 placeholder (same as the delete path).
+                if _created is not None:
+                    for s in (found.get("sessions") or []):
+                        try:
+                            _created.remove_by_sid(str(CREATED_JSON), s)
+                        except Exception:
+                            pass
+                self._remove_from_dashboard(iid)
+                return self._reply(200, {
+                    "ok": True,
+                    "card_id": (control_card or {}).get("id") or iid,
+                    "work_state": "archived",
+                })
+            except Exception as error:
+                return self._reply_projection_error(
+                    error, control_card, "archived",
+                )
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
@@ -6504,6 +6651,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(400, {"error": "id required"})
         try:
             rec = None
+            archive_path = None
             with _cache_lock("overrides"):
                 if ARCHIVE_DIR.is_dir():
                     for ws_dir in ARCHIVE_DIR.iterdir():
@@ -6513,15 +6661,29 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                 rec = json.loads(f.read_text())
                             except Exception:
                                 rec = {}
-                            f.unlink()
+                            archive_path = f
                             break
             if rec is None:
+                store = _control_store()
+                resolved = store.resolve_card_id(iid) if store is not None else None
+                card = store.card(resolved) if (store is not None and resolved) else None
+                if card and card.get("work_state") == "active":
+                    return self._reply(200, {
+                        "ok": True, "already_restored": True,
+                        "card_id": card["id"], "work_state": "active",
+                    })
                 return self._reply(404, {"error": "not archived", "id": iid})
-            self._control_work_state(iid, "active", close_workbench=False)
+            try:
+                control_card = self._control_work_state(
+                    iid, "active", close_workbench=False,
+                    **self._lifecycle_args(body, "restore"),
+                )
+            except _LifecycleCommandError as error:
+                return self._reply_lifecycle_error(error)
             init = rec.get("initiative") or {}
             ws_name = rec.get("from_workspace") or "unknown"
-            if init.get("id"):
-                try:
+            try:
+                if init.get("id"):
                     try:
                         d = json.loads(DASHBOARD_JSON.read_text())
                     except Exception:
@@ -6540,9 +6702,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         import classify
                         classify.atomic_write_json(DASHBOARD_JSON, d)
                         threading.Thread(target=regenerate_html, daemon=True).start()
-                except Exception:
-                    pass
-            return self._reply(200, {"ok": True})
+                # Remove the compatibility archive marker last. If any earlier
+                # projection fails, the retained payload makes restore retryable.
+                if archive_path is not None:
+                    with _cache_lock("overrides"):
+                        archive_path.unlink(missing_ok=True)
+                return self._reply(200, {
+                    "ok": True,
+                    "card_id": (control_card or {}).get("id") or iid,
+                    "work_state": "active",
+                })
+            except Exception as error:
+                return self._reply_projection_error(
+                    error, control_card, "active",
+                )
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
@@ -6554,16 +6727,27 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
           {
             task_toggles: [{init_id, task_title, status, at}],   # DD-011
             deleted_tasks: [{init_id, task_title, at}],
-            archived: [init_id, ...],
-            archived_data: { init_id: {ws_name, ws_cwd, init} },   // payload to write under archive/
-            deleted: [init_id, ...]
+            hidden_artifacts: [...],
+            anchor_overrides: [...]
           }
 
+        Card delete/archive are deliberately rejected here. They are commands
+        with their own SQLite-first endpoints, never fields in a batch override.
         `status` is the new tri-state field (`pending|done|cancelled`).
         Pre-DD-011 clients may still send `done: bool`; classify.py's
         apply_user_overrides_inplace coerces both shapes.
         """
         try:
+            lifecycle_fields = [
+                key for key in ("deleted", "archived", "archived_data")
+                if body.get(key)
+            ]
+            if lifecycle_fields:
+                return self._reply(409, {
+                    "error": "lifecycle_batch_write_forbidden",
+                    "fields": lifecycle_fields,
+                    "hint": "use /api/delete, /api/archive or /api/unarchive",
+                })
             from datetime import datetime, timezone
             now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -6591,31 +6775,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     "updated_at": now,
                 }
                 OVERRIDES_JSON.write_text(json.dumps(ov, indent=2, ensure_ascii=False))
-
-                # 2) deleted_ids.json
-                del_ids = body.get("deleted") or []
-                del_doc = {
-                    "version": 1,
-                    "initiatives": [{"id": i, "deleted_at": now} for i in del_ids],
-                    "updated_at": now,
-                }
-                DELETED_JSON.write_text(json.dumps(del_doc, indent=2, ensure_ascii=False))
-
-                # 3) archive/<ws>/<init_id>.json — write any archived entries we have
-                archived_data = body.get("archived_data") or {}
-                for init_id, rec in archived_data.items():
-                    if not init_id or not isinstance(rec, dict):
-                        continue
-                    ws_name = rec.get("ws_name") or "unknown"
-                    ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
-                    ws_dir.mkdir(parents=True, exist_ok=True)
-                    payload = {
-                        "archived_at": now,
-                        "archived_by": "user",
-                        "from_workspace": ws_name,
-                        "initiative": rec.get("init"),
-                    }
-                    (ws_dir / f"{init_id}.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False))
 
             # Regenerate HTML so a reload reflects the save (dashboard.json is
             # untouched until next refresh; the HTML uses overrides to compute

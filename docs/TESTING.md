@@ -202,6 +202,12 @@ The testbox uses its own cache, home and `/workspace/sandbox`, serves on
    park/unpark/archive/restore/delete through the same browser command path;
 9. every scenario ends with a clean SQLite audit.
 
+Fixtures that write testbox runtime state must execute as the same `stray`
+user as the live serve process (`docker exec -u stray ...`). A root-written
+cache file can make the current scenario pass and silently break every later
+new-card scenario with a permissions error; that is fixture pollution, not a
+product lifecycle result.
+
 It prints phase timings so a slow run identifies the owner boundary.  Set
 `STRAY_TESTBOX_URL` for another isolated address and
 `STRAY_E2E_SCREENSHOT=/tmp/stray-e2e.png` only when a screenshot is useful.

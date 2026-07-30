@@ -11,17 +11,20 @@ Contract:
   - /api/unpark removes the entry (idempotent).
 """
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 
-# Point CACHE_DIR at a throwaway dir BEFORE importing serve (it reads the env at
-# import time), so the test never touches the real cache.
-_TMP = tempfile.mkdtemp(prefix="stray-parked-test-")
-os.environ["STRAY_CACHE_DIR"] = _TMP
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import serve  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_parked_projection(tmp_path, monkeypatch):
+    """Never depend on import order or touch the production compatibility file."""
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
 
 
 def _reset():
@@ -41,6 +44,12 @@ def _mk_handler(sessions_for=None):
     replies = []
     h._reply = lambda code, obj: replies.append((code, obj)) or (code, obj)
     h._sessions_for_init_id = lambda iid: (sessions_for or {}).get(iid, [])
+    # These tests own the parked.json compatibility projection. Preserve the
+    # production lifecycle seam instead of bypassing it with an old signature.
+    h._control_work_state = lambda iid, state, **_kwargs: {
+        "id": iid,
+        "work_state": state,
+    }
     h._replies = replies
     return h
 
@@ -116,12 +125,17 @@ def test_park_requires_wake_at():
 
 
 if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = 0
-    for fn in fns:
-        try:
-            fn(); print(f"  ok   {fn.__name__}")
-        except Exception as e:
-            failed += 1; print(f"  FAIL {fn.__name__}: {e}")
-    print(f"\n{len(fns) - failed}/{len(fns)} passed")
-    sys.exit(1 if failed else 0)
+    with tempfile.TemporaryDirectory(prefix="stray-parked-test-") as directory:
+        serve.PARKED_JSON = Path(directory) / "parked.json"
+        fns = [
+            v for k, v in sorted(globals().items())
+            if k.startswith("test_") and callable(v)
+        ]
+        failed = 0
+        for fn in fns:
+            try:
+                fn(); print(f"  ok   {fn.__name__}")
+            except Exception as e:
+                failed += 1; print(f"  FAIL {fn.__name__}: {e}")
+        print(f"\n{len(fns) - failed}/{len(fns)} passed")
+        sys.exit(1 if failed else 0)

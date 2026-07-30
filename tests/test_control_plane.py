@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO / "bin"))
 from _control_plane import (  # noqa: E402
     ConflictError,
     ControlPlaneError,
+    InvalidTransitionError,
     SCHEMA_VERSION,
     StaleGenerationError,
     StaleRevisionError,
@@ -130,8 +131,37 @@ def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store)
     assert repeated["work_state"] == "parked"
     assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
 
+    confirmed = store.set_work_state(
+        card_id, "parked", event_id="command::park-while-parked",
+    )
+    assert confirmed["work_state"] == "parked"
     store.set_work_state(card_id, "active", close_workbench=False)
     assert store.card(card_id)["work_state"] == "active"
+    delayed_retry = store.set_work_state(
+        card_id, "parked", event_id="command::park-while-parked",
+    )
+    assert delayed_retry["work_state"] == "active"
+    with pytest.raises(StaleGenerationError):
+        store.set_work_state(
+            card_id, "archived", expected_generation=2,
+            event_id="command::stale-archive",
+        )
+    archived = store.set_work_state(
+        card_id, "archived", expected_generation=1,
+        event_id="command::archive",
+    )
+    assert archived["work_state"] == "archived"
+    assert store.events(card_id)[-1]["generation"] == 1
+    store.set_work_state(card_id, "deleting", event_id="command::delete-begin")
+    with pytest.raises(InvalidTransitionError):
+        store.set_work_state(card_id, "active", event_id="command::bad-cancel-delete")
+    store.set_work_state(card_id, "deleted", event_id="command::delete")
+    replayed_begin = store.set_work_state(
+        card_id, "deleting", event_id="command::delete-begin-retry",
+    )
+    assert replayed_begin["work_state"] == "deleted"
+    with pytest.raises(InvalidTransitionError):
+        store.set_work_state(card_id, "active", event_id="command::bad-restore")
     with pytest.raises(ValueError):
         store.set_work_state(card_id, "made-up")
     with pytest.raises(KeyError):

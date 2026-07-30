@@ -82,7 +82,10 @@ function createCardFixture() {
   ].join('\n');
   return JSON.parse(execFileSync(
     'docker',
-    ['exec', container, 'python3', '-c', source],
+    // Preserve the same uid/permissions as the live serve process. Running
+    // this fixture as Docker's default root made created-cards.json root-owned
+    // and caused every later real new-card E2E to disappear from /api/data.
+    ['exec', '-u', 'stray', container, 'python3', '-c', source],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   ));
 }

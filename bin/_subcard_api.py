@@ -638,6 +638,17 @@ class SubcardAPI:
             blk = self._subcard_close_blockers(sid, wt_path, main_repo, wt_branch)
             if blk["live"] or blk["dirty"] or blk["unmerged"]:
                 return self._reply(409, {"needs_confirm": True, **blk})
+        lifecycle_args = self._lifecycle_args(body, "subcard-close")
+        base_event_id = lifecycle_args.pop("event_id", None)
+        try:
+            control_card = self._control_work_state(
+                iid or sid, "deleting",
+                event_id=(base_event_id + "::deleting") if base_event_id else None,
+                **lifecycle_args,
+            )
+        except S._LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        iid = (control_card or {}).get("id") or iid
         removed_wt = None
         # 1. kill its embedded terminal FIRST — so the claude inside isn't writing
         #    into a directory we're about to pull out from under it.
@@ -648,20 +659,38 @@ class SubcardAPI:
         # 2. remove the worktree + branch. Plain `remove` (no --force) when not
         #    confirmed: git itself refuses on a dirty/locked worktree — a backstop
         #    behind our own guard. force=True (user accepted the loss) → --force.
+        cleanup_errors = []
         try:
             if main_repo and wt_path:
                 ent = (S._created.by_sid(S._created.load(str(S.CREATED_JSON))).get(sid)
                        if S._created else None) or {}
                 slug = ent.get("worktree_name") or os.path.basename(wt_path.rstrip("/"))
                 rm = ["worktree", "remove"] + (["--force"] if force else []) + [wt_path]
-                S._worktree._git(main_repo, *rm, timeout=20)
+                removed_result = S._worktree._git(main_repo, *rm, timeout=20)
+                if removed_result is None and os.path.exists(wt_path):
+                    cleanup_errors.append("git worktree remove failed: " + wt_path)
                 S._worktree._git(main_repo, "worktree", "prune", timeout=10)
                 branch = wt_branch or ("worktree-" + slug if slug else "")
                 if branch:
-                    S._worktree._git(main_repo, "branch", "-D", branch, timeout=10)
+                    branch_result = S._worktree._git(
+                        main_repo, "branch", "-D", branch, timeout=10,
+                    )
+                    if branch_result is None and S._worktree._git(
+                            main_repo, "rev-parse", "--verify", "--quiet", branch,
+                            timeout=10) is not None:
+                        cleanup_errors.append("git branch delete failed: " + branch)
                 removed_wt = wt_path
-        except Exception:
-            pass
+        except Exception as error:
+            cleanup_errors.append(str(error))
+        if cleanup_errors:
+            return self._reply(500, {
+                "error": "subcard_cleanup_failed",
+                "detail": "；".join(cleanup_errors),
+                "committed": True,
+                "retryable": True,
+                "card_id": iid,
+                "work_state": "deleting",
+            })
         # 3. unregister from the sub-card registry + drop its Layer-1 summary
         if S._created is not None:
             try:
@@ -669,29 +698,21 @@ class SubcardAPI:
             except Exception:
                 pass
         _drop_summary(sid)
-        # 4. tombstone the card id + drop it from the dashboard now
+        # 4. finalize the authoritative tombstone, then project it to the
+        # compatibility assembler guard and derived dashboard.
         if iid:
             try:
-                from datetime import datetime, timezone
-                now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                try:
-                    doc = json.loads(S.DELETED_JSON.read_text())
-                    if not isinstance(doc, dict):
-                        doc = {}
-                except Exception:
-                    doc = {}
-                inits = doc.setdefault("initiatives", [])
-                if not any(x.get("id") == iid for x in inits):
-                    # DD-029: store the child sid so classify session-tombstones it
-                    # (a closed sub-card whose summary lingers won't resurrect under
-                    # a fresh id).
-                    inits.append({"id": iid, "deleted_at": now, "sessions": [sid]})
-                doc["version"] = 1
-                doc["updated_at"] = now
-                S.DELETED_JSON.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
-                self._remove_from_dashboard(iid)
-            except Exception:
-                pass
+                control_card = self._control_work_state(
+                    iid, "deleted",
+                    event_id=(base_event_id + "::deleted") if base_event_id else None,
+                    **lifecycle_args,
+                )
+            except S._LifecycleCommandError as error:
+                return self._reply_lifecycle_error(error)
+            try:
+                self._tombstone_card(iid, sid)
+            except Exception as error:
+                return self._reply_projection_error(error, control_card, "deleted")
         # 5. DD-031「中途放弃 → 手动关」:closing either side of a merge (the
         # merge AGENT card or the original sub-card) must CANCEL its job — a
         # stuck 'resolving' job holds the serial gate and blocks every future
@@ -718,7 +739,12 @@ class SubcardAPI:
                         self._start_merge_job(nxt)
             except Exception as e:
                 print(f"[subcard-close] merge-job cancel failed: {e}", file=sys.stderr)
-        return self._reply(200, {"ok": True, "removed_worktree": removed_wt})
+        return self._reply(200, {
+            "ok": True,
+            "removed_worktree": removed_wt,
+            "card_id": iid,
+            "work_state": "deleted",
+        })
 
     # ---- DD-031: sub-card merge closure -----------------------------------
 
@@ -738,6 +764,16 @@ class SubcardAPI:
         """Remove a worktree card's worktree+branch, unregister, tombstone. Reused by
         merge auto-close (original sub-card AND the merge-agent)."""
         try:
+            control_card = self._control_work_state(
+                sid, "deleting",
+                event_id="subcard-teardown::" + sid + "::deleting",
+            )
+        except S._LifecycleCommandError as error:
+            print(f"[teardown] {sid[:12]}: lifecycle begin rejected: {error}",
+                  file=sys.stderr)
+            return None
+        iid = (control_card or {}).get("id") or self._card_id_for_sid(sid)
+        try:
             self._close_terminal(sid)
         except Exception:
             pass
@@ -748,6 +784,7 @@ class SubcardAPI:
         except Exception:
             cl = None
         removed = None
+        cleanup_failed = False
         if not (cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("worktree")):
             print(f"[teardown] {sid[:12]}: no worktree location resolved ({cl})",
                   file=sys.stderr)
@@ -758,21 +795,39 @@ class SubcardAPI:
                 if S._worktree._git(main_repo, *rm, timeout=20) is None:
                     print(f"[teardown] {sid[:12]}: worktree remove failed: {wt}",
                           file=sys.stderr)
+                    if os.path.exists(wt):
+                        cleanup_failed = True
                 S._worktree._git(main_repo, "worktree", "prune", timeout=10)
                 if branch and S._worktree._git(main_repo, "branch", "-D", branch,
                                              timeout=10) is None:
                     print(f"[teardown] {sid[:12]}: branch -D failed: {branch}",
                           file=sys.stderr)
+                    if S._worktree._git(
+                            main_repo, "rev-parse", "--verify", "--quiet", branch,
+                            timeout=10) is not None:
+                        cleanup_failed = True
                 removed = wt
             except Exception as e:
                 print(f"[teardown] {sid[:12]}: {e}", file=sys.stderr)
+                cleanup_failed = True
+        if cleanup_failed:
+            return None
         try:
             if S._created:
                 S._created.remove_by_sid(str(S.CREATED_JSON), sid)
         except Exception:
             pass
         _drop_summary(sid)
-        self._tombstone_card(self._card_id_for_sid(sid), sid)
+        if iid:
+            try:
+                control_card = self._control_work_state(
+                    iid, "deleted",
+                    event_id="subcard-teardown::" + sid + "::deleted",
+                )
+                self._tombstone_card(iid, sid)
+            except Exception as error:
+                print(f"[teardown] {sid[:12]}: finalize failed: {error}",
+                      file=sys.stderr)
         return removed
 
 

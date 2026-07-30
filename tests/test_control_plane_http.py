@@ -301,8 +301,13 @@ def test_reader_keeps_artifacts_when_derived_row_uses_legacy_session_id(
     h.path = f"/api/reader/resources?card={card_id}"
     status, payload = h._handle_reader_resources()
     assert status == 200
-    assert len(payload["resources"]) == 1
-    assert payload["resources"][0]["ref_id"] == "27472912"
+    # Mechanical workspace discovery may legitimately add a current diff.
+    # This contract is about retaining the MR owned by the derived row.
+    retained = [
+        resource for resource in payload["resources"]
+        if resource.get("ref_id") == "27472912"
+    ]
+    assert len(retained) == 1
 
 
 def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
@@ -350,3 +355,115 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     assert store.card(card_id)["work_state"] == "active"
     dashboard = json.loads((tmp_path / "dashboard.json").read_text())
     assert dashboard["workspaces"][0]["initiatives"][0]["id"] == card_id
+
+
+def test_lifecycle_rejects_before_legacy_projection_when_sqlite_write_fails(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="不能半挂起", idempotency_key="create-fail-first",
+        launch_token="new-fail-first",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+
+    def fail_write(*_args, **_kwargs):
+        raise RuntimeError("sqlite unavailable")
+
+    monkeypatch.setattr(store, "set_work_state", fail_write)
+    status, payload = _handler()._handle_park({
+        "id": created["card_id"],
+        "wake_at": "2030-02-02T01:00:00Z",
+        "event_id": "park-fails-before-projection",
+    })
+
+    assert status == 503
+    assert payload["committed"] is False
+    assert payload["error"] == "control_plane_write_failed"
+    assert not (tmp_path / "parked.json").exists()
+
+
+def test_projection_failure_reports_committed_authoritative_state(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="投影可重试", idempotency_key="create-projection-retry",
+        launch_token="new-projection-retry",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(
+        serve, "_atomic_write_json",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("disk full")),
+    )
+
+    status, payload = _handler()._handle_park({
+        "id": created["card_id"],
+        "wake_at": "2030-02-02T01:00:00Z",
+        "event_id": "park-commits-before-projection",
+    })
+
+    assert status == 500
+    assert payload["error"] == "compatibility_projection_failed"
+    assert payload["committed"] is True
+    assert payload["retryable"] is True
+    assert store.card(created["card_id"])["work_state"] == "parked"
+    assert not (tmp_path / "parked.json").exists()
+
+
+def test_delete_uses_two_phase_authority_before_projecting_tombstone(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", tmp_path / "dashboard.json")
+    monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
+    monkeypatch.setattr(serve, "CARDS_JSON", tmp_path / "cards.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="两阶段删除", idempotency_key="create-two-phase-delete",
+        launch_token="new-two-phase-delete",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+
+    status, payload = _handler()._handle_delete({
+        "id": created["card_id"],
+        "event_id": "delete-two-phase",
+    })
+
+    assert status == 200
+    assert payload["work_state"] == "deleted"
+    assert [
+        event["type"] for event in store.events(created["card_id"])
+        if event["type"] in {"CardDeleting", "CardDeleted"}
+    ] == ["CardDeleted", "CardDeleting"]
+    assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
+        "id"
+    ] == created["card_id"]
+
+
+def test_save_endpoint_cannot_batch_overwrite_card_lifecycle(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "OVERRIDES_JSON", tmp_path / "overrides.json")
+    monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
+    monkeypatch.setattr(serve, "ARCHIVE_DIR", tmp_path / "archive")
+
+    status, payload = _handler()._handle_save({
+        "task_toggles": [],
+        "deleted": ["card::must-use-command"],
+        "archived_data": {
+            "card::also-command": {"ws_name": "repo", "init": {}},
+        },
+    })
+
+    assert status == 409
+    assert payload["error"] == "lifecycle_batch_write_forbidden"
+    assert not (tmp_path / "deleted.json").exists()
+    assert not (tmp_path / "archive").exists()
+    assert not (tmp_path / "overrides.json").exists()

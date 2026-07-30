@@ -96,6 +96,16 @@ The content pipeline and runtime control plane have different ownership:
   Legacy import is available solely through the offline
   `bin/control-plane.py import` maintenance command, which refuses to run while
   a serve process owns the cache.
+- user lifecycle commands resolve a stable Card and commit
+  `cards.work_state` before touching compatibility JSON. Delete and sub-card
+  teardown use `deleting → cleanup → deleted`; a failed cleanup remains
+  explicitly retryable in `deleting`. `parked.json`, archive payloads,
+  `deleted_ids.json`, and immediate dashboard patches are downstream
+  compatibility projections, never permission to bypass the control plane.
+- lifecycle requests carry an idempotent event id and may carry the expected
+  Card generation. Unknown Cards, stale generations, and invalid transitions
+  are rejected before projection. A post-commit projection failure is reported
+  as committed/retryable instead of pretending the authority rolled back.
 
 ---
 

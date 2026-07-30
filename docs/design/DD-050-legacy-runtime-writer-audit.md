@@ -1,7 +1,7 @@
 # DD-050 P1：旧运行时 writer 审计
 
-- **状态**：Audited；退役批次 1 已完成
-- **日期**：2026-07-29
+- **状态**：Audited；退役批次 1–2 已完成
+- **日期**：2026-07-29（2026-07-30 更新批次 2）
 - **范围**：`cache/` 中 Card、Session、Terminal、Workbench、Resource 与
   `dashboard.json` 的运行时 JSON/SQLite 写入路径
 - **父决策**：[DD-050](DD-050-technical-debt-convergence.md)
@@ -11,7 +11,8 @@
 
 ## 1. 结论
 
-生产虽已切到 SQLite authoritative，旧 JSON 还没有降为单向兼容投影：
+以下是 2026-07-29 审计时的基线事实。生产虽已切到 SQLite authoritative，旧 JSON
+当时还没有降为单向兼容投影：
 
 1. `serve()` 每次启动仍经 `bin/serve.py::_control_shadow_import` 调用
    `bin/_control_plane.py::import_legacy`，把旧 JSON 反向写回 SQLite；POST
@@ -38,8 +39,27 @@
 - 隔离真实 serve 验证旧 `terminal-tabs.json` 的新 fingerprint 不会改变较新的 SQLite
   Workbench revision 或重新打开已关闭 Card。
 
-因此下文第 6 节的 reverse-import P0 风险是审计时事实，现已关闭；下一批从 SQLite-first
-lifecycle 开始。旧 JSON 文件仍保留，不代表它们继续拥有反向写权。
+因此下文第 6 节的 reverse-import P0 风险是审计时事实，现已关闭。旧 JSON 文件仍保留，
+不代表它们继续拥有反向写权。
+
+### 1.2 2026-07-30 退役进度
+
+最小批次 2 已落地：
+
+- delete/park/unpark/archive/restore 统一先经 `Store.set_work_state` 提交权威状态，再生成
+  `parked.json`、archive payload、删除 tombstone 和即时 dashboard 兼容投影；
+- 命令支持 generation 校验和 event id 幂等。权威 Card 不存在、generation 过期或 SQLite
+  写失败时，旧文件保持不变；若 SQLite 已提交而投影失败，响应明确返回
+  `committed=true,retryable=true`；
+- 普通删除和子卡 close/teardown 均遵循
+  `非 deleted → deleting → destructive cleanup → deleted → projection`。清理失败停在
+  可重试的 `deleting`，不会伪装成已删除；
+- `_handle_save` 不再接受 `deleted/archived/archived_data` 批量覆盖，Card 生命周期只能
+  通过独立命令进入控制面；
+- 删除 tombstone 使用同一 cache lock 和原子写，不再由子卡路径无锁覆盖。
+
+这些旧文件仍服务尚未迁完的 assembler/read model，故本批只收回命令写权，没有提前删除
+兼容投影。下一批进入 Attention 单一写入路径。
 
 ## 2. 角色标记
 
@@ -95,9 +115,9 @@ SQLite 已有 `workbench_state.reader_json` 和
 
 | 源 | 概念 | writer / reader 证据 | 当前角色 | 能否退役；前置条件 |
 |---|---|---|---|---|
-| `parked.json` | `parked[]` 的 wake_at/note/sessions；`dimmed[]` 的手工降级 | writer：`serve.py::{_handle_park,_handle_unpark,_handle_dim,_handle_delete}`；reader：`serve.py::{_load_parked,_attach_parked,_attach_dimmed}`、`_control_plane.py::import_legacy` | park 元数据和 dim 的 **A**；`cards.work_state` 仅覆盖 parked 状态 | 暂不能。SQLite 先拥有 wake/note/dim override，命令改为 SQLite-first，read model 改读 SQLite |
-| `archive/<workspace>/<card>.json` | 归档 tombstone 加完整 Card 快照 | writer/delete：`serve.py::{_handle_archive,_handle_unarchive,_handle_save}`；reader：archive API、`_assemble.py`、importer | **A+M** | 暂不能。归档列表/恢复 payload/assembly 抑制先由 SQLite 与可重建内容提供 |
-| `deleted_ids.json` | 防止 assembler 复活 Card 的删除 tombstone | writer：`serve.py::{_handle_delete,_tombstone_card,_handle_save}`、`_subcard_api.py` close/teardown；reader：`classify.py::load_deleted_ids`、`_assemble.py`、importer | **A+M** | 暂不能。assembly 必须以 SQLite `deleted` 为过滤条件；所有删除入口先提交 SQLite |
+| `parked.json` | `parked[]` 的 wake_at/note/sessions；`dimmed[]` 的手工降级 | writer：SQLite-first `serve.py::{_handle_park,_handle_unpark}` 的兼容投影及 `_handle_dim`；reader：`serve.py::{_load_parked,_attach_parked,_attach_dimmed}` | `work_state` 已归 SQLite **A**；wake/note/dim 仍是旧读源 | 暂不能。SQLite 还需拥有 wake/note/dim override，read model 改读 SQLite |
+| `archive/<workspace>/<card>.json` | 归档恢复 payload 与 assembly 抑制标记 | writer/delete：SQLite-first `serve.py::{_handle_archive,_handle_unarchive}`；reader：archive API、`_assemble.py` | **P+A(payload)**；不再决定 `work_state` | 暂不能。归档列表/恢复内容需可从 SQLite 与可重建内容提供 |
+| `deleted_ids.json` | 防止旧 assembler 复活 Card 的删除 tombstone | writer：SQLite-first `serve.py::_project_deleted_tombstone`，调用方为普通删除和子卡 close/teardown；reader：`classify.py::load_deleted_ids`、`_assemble.py` | **P** 兼容 guard；`cards.work_state=deleted` 是 **A** | assembly 以 SQLite `deleted` 过滤后可停止 writer |
 | `user_overrides.json` | task toggle、deleted task、hidden artifact、anchor override | writer：`serve.py::{_handle_save,_handle_set_anchor}`；消费后清理 writer：`classify.py::apply_user_overrides_inplace`；reader/consumer 同函数及 override loaders | **O**，DD-049 用户覆盖 | 不应因 DD-048 退役；可单独演进为 typed overrides |
 
 另有一个确定的迁移缺陷：`parked.json` 的生产结构是
@@ -128,16 +148,13 @@ SQLite 已有 `workbench_state.reader_json` 和
    `/api/control-plane/import` 也暴露同一入口。该路径会逐个导入 `live/*.json` 的
    Attention、更新 `cards.current_session_id`，并在 fingerprint 变化时重写
    tabs/revision。批次 1 已删除启动调用并禁用 HTTP 写入口；该段保留为退役原因。
-2. **P0：生命周期命令不是 SQLite-first，也不原子。**
-   `_handle_delete/_park/_unpark/_archive/_unarchive` 都先改变旧文件再提交
-   `cards.work_state`；中途失败会留下响应、SQLite、dashboard/tombstone 不一致。
-   `_handle_save` 还能直接批量写 archive/delete 而不提交 SQLite，并以请求中的列表整体
-   覆盖 `deleted_ids.json`。
-3. **P0：子卡 close/teardown 绕过 SQLite。**
-   `_subcard_api.py::{_handle_subcard_close,_teardown_worktree_card}` 清 created registry、
-   写删除 tombstone、删 dashboard，却不调用 `Store.set_work_state`；其中 close 的
-   `DELETED_JSON.write_text` 也没有进入 `overrides` cache lock，可与其他 tombstone writer
-   丢更新。
+2. **P0（已关闭）：生命周期命令不是 SQLite-first，也不原子。**
+   审计时 `_handle_delete/_park/_unpark/_archive/_unarchive` 先改变旧文件再提交
+   `cards.work_state`，且 `_handle_save` 可绕过命令批量覆盖生命周期。批次 2 已统一为
+   generation/idempotency 感知的 SQLite-first 命令；旧投影失败会显式报告已提交状态。
+3. **P0（已关闭）：子卡 close/teardown 绕过 SQLite。**
+   审计时 close/teardown 直接清 registry、worktree、dashboard 和 tombstone。批次 2
+   已统一为 `deleting → cleanup → deleted → projection`，并将 tombstone 纳入锁和原子写。
 4. **P1：Attention 双写且旧读源仍主导 UI。**
    `live-state.py::record_payload` 同时写 JSON 和 SQLite，serve/SSE/subcard 却仍读 JSON；
    Hook、serve 版本不一致时没有一个可拒绝旧 generation 的 owner。
@@ -159,7 +176,7 @@ SQLite 已有 `workbench_state.reader_json` 和
    validate/reconcile；authoritative 模式禁用 HTTP import，把 `import_legacy` 只留在显式
    maintenance CLI。单独保留窄字段、append/ack 的版本中立 SessionStart inbox，不能继续
    把全部旧文件当 inbox。
-2. **补齐 SQLite-first lifecycle。** delete/park/unpark/archive/restore 以及 subcard
+2. **补齐 SQLite-first lifecycle（已完成）。** delete/park/unpark/archive/restore 以及 subcard
    close/teardown 先以 generation/idempotency 提交 `work_state`，成功后单向生成兼容
    tombstone；禁止 `_handle_save` 批量修改 Card 生命周期。
 3. **收 Attention。** Hook 只投递 version-neutral event，serve 单点写 SQLite；

@@ -1099,6 +1099,12 @@
     return fetch(url,{...(options||{}),signal:controller.signal}).finally(()=>clearTimeout(timer));
   }
   let DATA = {counts:{}, rows:[]};
+  const lifecycleEvent=(action,id)=>{
+    const nonce=(globalThis.crypto&&crypto.randomUUID)
+      ? crypto.randomUUID()
+      : Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    return `card-command::${action}::${id}::${nonce}`;
+  };
   let LOCATIONS = {};        // session_id -> {cwd, ...} (cwd 用于 spawn/新会话建议)
   const OPEN = new Set();   // expanded initiative ids — preserved across re-renders
   const PCOLLAPSE = {};      // ws -> 'o'|'c' : manual project collapse override
@@ -1332,7 +1338,7 @@
   }
   // 恢复(解除归档):把卡从归档拿回看板继续用。删墓碑 + 重插 dashboard,刷新归档视图 + 看板。
   async function unarchiveInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
-    try{ const r=await fetch(ORIGIN+'/api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+    try{ const r=await fetch(ORIGIN+'/api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('restore',id)})});
       if(!r.ok)throw 0; toast(t('to_restored','已恢复:')+name);
       setTimeout(()=>{renderArchive(); loadData();},400);
     }catch(_){ toast(t('to_restore_fail','恢复失败')); }
@@ -2241,11 +2247,11 @@
   }
   async function archiveInit(e,id,name){ e.stopPropagation(); if(!id)return;
     if(!await confirmBox({title:LANG==='en'?`Archive “${name}”?`:'归档「'+name+'」?',sub:LANG==='en'?'You can recover it from cache/archive.':'可在 cache/archive 找回。',ok:t('btn_archive','归档')})) return;
-    try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_archived','已归档')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_archive_fail','归档失败'));}
+    try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('archive',id)})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_archived','已归档')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_archive_fail','归档失败'));}
   }
   async function deleteInit(e,id,name){ e.stopPropagation(); if(!id)return;
     if(!await confirmBox({title:LANG==='en'?`Delete “${name}”?`:'删除「'+name+'」?',sub:LANG==='en'?'It’s removed from the board (recorded in deleted_ids).':'会从看板移除(记录到 deleted_ids)。',ok:t('btn_delete','删除'),danger:true})) return;
-    try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_deleted','已删除')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_delete_fail','删除失败'));}
+    try{ const r=await fetch(ORIGIN+'/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('delete',id)})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_deleted','已删除')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_delete_fail','删除失败'));}
   }
   // DD-038 挂起:弹快捷选项(明天上午/周一/3天后/1周后)+ 自定义时间 + 备注。
   function parkDialog(e,id,name,curWake){ if(e)e.stopPropagation();
@@ -2284,11 +2290,11 @@
     custom.addEventListener('keydown',ev=>{ if(ev.key==='Escape')close(); });
   }
   async function parkInit(id,wake_at,note){ toast(t('to_parking','挂起中…'));
-    try{ const r=await fetch(ORIGIN+'/api/park',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,wake_at,note})});
+    try{ const r=await fetch(ORIGIN+'/api/park',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,wake_at,note,event_id:lifecycleEvent('park',id)})});
       if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_parked','☾ 已挂起')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_park_fail','挂起失败'));}
   }
   async function unparkInit(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
-    try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+    try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('unpark',id)})});
       if(!r.ok)throw 0; toast(t('to_unparked','已解挂')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_unpark_fail','解挂失败'));}
   }
   // 手动「降为闲置」/「取消闲置」:把不重要的卡请到闲置带(不是挂起)。
@@ -2302,22 +2308,22 @@
     if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
       sub:LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。',
       ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
-    await _closeSubcardReq(sid,id,false);
+    await _closeSubcardReq(sid,id,false,lifecycleEvent('subcard-close',id||sid));
   }
   // Two-phase close: the first request is NOT forced. The server live-guard
   // refuses (409 needs_confirm) when the session is still running / has a live
   // terminal / has uncommitted changes — irreversible loss the small × button
   // shouldn't cause on a misclick. Only an explicit hard-confirm retries forced.
-  async function _closeSubcardReq(sid,id,force){
+  async function _closeSubcardReq(sid,id,force,event_id){
     toast(force?(LANG==='en'?'Force-closing sub-card + deleting worktree…':'强制关闭子卡 + 删 worktree…'):(LANG==='en'?'Closing sub-card + deleting worktree…':'正在关闭子卡 + 删 worktree…'));
-    try{ const r=await fetch(ORIGIN+'/api/subcard-close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,id,force})});
+    try{ const r=await fetch(ORIGIN+'/api/subcard-close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,id,force,event_id})});
       const j=await r.json().catch(()=>({}));
       if(r.status===409&&j.needs_confirm){
         const why=j.hint||(LANG==='en'?'This sub-card is still in use':'该子卡还在使用中');
         if(await confirmBox({title:LANG==='en'?'⚠️ This sub-card isn’t safe to delete yet':'⚠️ 这张子卡还不该删',
           sub:(LANG==='en'?`${why}\n\nForce-delete its worktree + branch anyway? Uncommitted changes are lost permanently and any running session is killed.`:why+'\n\n仍要强制删除 worktree + 分支吗?未提交的改动将永久丢失,正在运行的会话会被终止。'),
           ok:LANG==='en'?'Force-delete':'强制删除',danger:true})){
-          return _closeSubcardReq(sid,id,true);
+          return _closeSubcardReq(sid,id,true,event_id);
         }
         toast(t('to_cancelled','已取消')); return;
       }

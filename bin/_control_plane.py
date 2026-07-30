@@ -72,6 +72,10 @@ class StaleRevisionError(ControlPlaneError):
     pass
 
 
+class InvalidTransitionError(ControlPlaneError):
+    pass
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -864,6 +868,7 @@ class Store:
     def set_work_state(self, card_id: str, state: str, *,
                        close_workbench: bool | None = None,
                        profile: str = "default",
+                       expected_generation: int | None = None,
                        event_id: str | None = None) -> dict[str, Any]:
         """Commit one user-visible Card lifecycle transition.
 
@@ -886,7 +891,23 @@ class Store:
             row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
             if not row:
                 raise KeyError(card_id)
+            generation = int(row["generation"])
+            if (expected_generation is not None
+                    and int(expected_generation) != generation):
+                raise StaleGenerationError(
+                    f"expected generation {expected_generation}, current {generation}")
             previous = str(row["work_state"] or "active")
+            if previous == "deleted" and state == "deleting":
+                # A retried two-phase delete may replay its begin step after
+                # the prior request already finalized. Never move the terminal
+                # tombstone backwards.
+                return dict(row)
+            if previous == "deleted" and state != "deleted":
+                raise InvalidTransitionError(
+                    f"deleted Card {card_id} cannot transition to {state}")
+            if previous == "deleting" and state not in {"deleting", "deleted"}:
+                raise InvalidTransitionError(
+                    f"deleting Card {card_id} can only transition to deleted")
             should_close = (
                 state in {"parked", "archived", "deleting", "deleted"}
                 if close_workbench is None else bool(close_workbench)
@@ -911,6 +932,17 @@ class Store:
             if previous != state:
                 self._event(
                     con, event_type, card_id=card_id,
+                    generation=generation,
+                    payload={"previous": previous, "state": state},
+                    event_id=event_id,
+                )
+            elif event_id:
+                # A command that confirms the already-current state is still a
+                # consumed idempotency key. Otherwise the same delayed HTTP
+                # retry could mutate the Card after a later opposite command.
+                self._event(
+                    con, "CardWorkStateConfirmed", card_id=card_id,
+                    generation=generation,
                     payload={"previous": previous, "state": state},
                     event_id=event_id,
                 )

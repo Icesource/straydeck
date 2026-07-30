@@ -87,12 +87,14 @@ test('archiveInit: no POST until confirmed; POSTs /api/archive with the id on co
   await page.click('#cfDlg #cfNo');
   expect(await page.evaluate(() => window.__FETCHES.some(f => f.url.includes('/api/archive')))).toBe(false);
 
-  // Confirm path — fires POST /api/archive with body {id:'card-1'}.
+  // Confirm path — fires one idempotent Card command.
   await page.evaluate(() => { window.archiveInit({ stopPropagation() {} }, 'card-1', '测试卡'); });
   await page.waitForSelector('#cfDlg', { timeout: 3000 });
   await page.click('#cfDlg #cfYes');
   await page.waitForFunction(() => window.__FETCHES.some(f => f.url.includes('/api/archive')), { timeout: 3000 });
   const call = await page.evaluate(() => window.__FETCHES.find(f => f.url.includes('/api/archive')));
   expect(call.opts.method).toBe('POST');
-  expect(JSON.parse(call.opts.body)).toEqual({ id: 'card-1' });
+  const body = JSON.parse(call.opts.body);
+  expect(body.id).toBe('card-1');
+  expect(body.event_id).toMatch(/^card-command::archive::card-1::/);
 });
