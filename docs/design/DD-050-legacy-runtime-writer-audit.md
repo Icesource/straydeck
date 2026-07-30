@@ -251,6 +251,46 @@ Card 首次绑定、ttyd-only 重挂、holder 丢失后的 durable resume、serv
 sid、ttyd 重挂、serve 重启复用）均保持单 driver，最终 SQLite audit clean。尚未完成
 的是生产离线导入、旧文件 hash/mtime 冻结验证和生产拓扑观察，二者不可混称。
 
+### 7.4 生产切换与回滚清单
+
+这不是普通 `stray restart`。旧 serve 仍以 `terminals.json` 为 authority 时，直接启动
+schema v5 会先迁移数据库、却没有机会在 owner lease 释放后执行显式 runtime import。
+切换必须是一个有备份、可审计的短暂停机窗口：
+
+1. **只读基线**：保存 `stray doctor --json`、`/ping`、当前 Git/桌面二进制 identity，
+   以及 `terminals.json`/`chat.json` 的 sha256、mtime、条目数。确认生产 cache 只有
+   一个 serve owner；遗留预览 serve 与未知 ttyd 单独列出，不把它们猜成生产 registry。
+2. **停旧 owner，不杀 holder**：`launchctl bootout
+   "gui/$(id -u)/com.claude-stray.serve"`，等待 9876 释放和 owner lease 可获取。
+   `serve.py` 的正常 SIGTERM 只关闭 HTTP/scheduler，不应杀 detached ttyd/tmux/Agent。
+3. **离线备份**：在没有 SQLite writer 后 checkpoint WAL，备份
+   `control-plane.sqlite`、`terminals.json`、`chat.json`、`config.json` 和旧 release
+   identity。回滚必须同时恢复旧代码与旧 schema 数据库，不能让 schema v4 代码读取
+   已升级的 v5 文件。
+4. **显式维护**：依次运行
+   `python3 bin/control-plane.py --cache cache migrate` 和
+   `python3 bin/control-plane.py --cache cache import-terminals`；随后运行 `audit` 和
+   `snapshot`。import 必须只接纳已有稳定 Card 或精确 chat sid/token，所有 unknown
+   identity 留在 `skipped_identities`，不得按 cwd 猜测。
+5. **启动当前 release**：用 `stray restart --install` 恢复 launchd 托管。`/ping`
+   必须同时满足磁盘 source digest、schema v5 和 audit green；桌面 Overlay/Board 仍各
+   只有一个 role owner。
+6. **运行态验收**：打开导入的 Card 与闲聊，确认原 holder 被复用、没有第二个 Agent
+   driver；再运行 `stray doctor --json`。未知 ttyd 只报告，不由新 reaper 自动删除。
+7. **冻结旧 writer**：重启后及至少两个 90 秒 reaper 周期后，再次检查
+   `terminals.json` 的 sha256/mtime 与基线完全相同，并检查无重复 holder、无周期性
+   reconnect。满足前述条件后才可称生产切换完成。
+
+回滚触发条件包括：audit 非 green、导入数与可解释的旧 registry 不符、已有 Card/闲聊
+无法复用、出现重复 driver、旧 JSON 被新 serve 改写。回滚时先 bootout 新 serve，恢复
+完整的旧 release 与离线备份的 schema v4 数据库，再恢复旧 launchd；不能只切代码或只
+还原数据库。所有新建 v5 状态在回滚窗口内视为不可保留，因此切换期间暂停新建 Card。
+
+2026-07-30 的只读生产基线显示：9876 仍加载 schema v4/旧 source digest，
+`terminals.json` 有 7 个条目，而进程表还有多条未注册 ttyd；另有一个遗留 19879
+预览 serve。它们说明生产尚未满足上述切换前提，也说明不能把“隔离 E2E 已通过”直接
+等同于“生产已经运行新 authority”。
+
 ## 8. 其余运行时 JSON/JSONL 的完整性边界
 
 以下是源码中其余持久化 JSON/JSONL writer。它们仍需各自生命周期，但没有证据表明会
