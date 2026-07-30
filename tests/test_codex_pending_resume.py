@@ -65,7 +65,7 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
     monkeypatch.setattr(serve, "CREATED_JSON", created)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "_TERMINALS", terminals)
-    monkeypatch.setattr(serve, "_save_terminals", lambda: None)
+    monkeypatch.setattr(serve, "_persist_terminal_registry", lambda: None)
     store = serve._control_store()
     card = store.create_card(
         agent="codex", idempotency_key="rekey-card",
@@ -102,7 +102,7 @@ def test_failed_provisional_runtime_never_deletes_card_tab_intent(tmp_path, monk
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "CREATED_JSON", created)
     monkeypatch.setattr(serve, "_TERMINALS", {"new-live": {"pid": 7}})
-    monkeypatch.setattr(serve, "_save_terminals", lambda: None)
+    monkeypatch.setattr(serve, "_persist_terminal_registry", lambda: None)
     store = serve._control_store()
     dead = store.create_card(
         agent="codex", idempotency_key="dead-card", launch_token="new-dead",

@@ -16,6 +16,7 @@ class TestServeOwner(unittest.TestCase):
             cache = Path(raw)
             first = _serve_owner.acquire(cache)
             try:
+                self.assertTrue(first.owned_by_current_process())
                 with self.assertRaises(_serve_owner.ServeOwnerBusy):
                     _serve_owner.acquire(cache)
                 identity = json.loads(first.path.read_text())
@@ -29,6 +30,7 @@ class TestServeOwner(unittest.TestCase):
             cache = Path(raw)
             first = _serve_owner.acquire(cache)
             first.close()
+            self.assertFalse(first.owned_by_current_process())
             second = _serve_owner.acquire(cache)
             second.close()
 

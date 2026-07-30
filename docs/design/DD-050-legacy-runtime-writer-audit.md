@@ -211,6 +211,40 @@ SQLite 内部也不是一个无差别 writer。当前表级 owner 如下，便�
 每批的退出证据都应是“旧 writer 不再可达 + reader 已切换 + isolated recovery
 回归通过”，不是“JSON 文件为空”或“生产暂时没有漂移”。
 
+### 7.1 Terminal Supervisor 收口协议
+
+Terminal 收口不把所有信息继续塞进 `terminal_instances`。两张表承担不同职责：
+
+- `terminal_instances` 是 Card 侧可审计的逻辑终端生命周期；它仍然只属于 Card，
+  记录 generation、holder/transport phase 和事件投影。
+- `terminal_runtime` 是当前 cache owner 的实时路由表；它可以描述 Card terminal
+  或非 Card 的常驻闲聊，保存 `identity_key`、不可变 `route_key`、holder 类型和名称、
+  Agent、PID、port、spawn time、交互标记以及递增 `revision`。
+
+`_TERMINALS` 仅是持有 owner lease 的 `serve.py` 对 `terminal_runtime` 的进程内缓存。
+启动恢复必须先读 SQLite，再用真实进程表和 tmux holder 校验；普通启动不得读取
+`terminals.json`。旧文件只允许由持有同一 cache owner lease 的显式离线维护命令导入。
+
+一次 adapter/holder 的破坏性操作必须在发出信号前重新校验：
+
+1. 当前进程仍持有该 cache 的 owner lease；
+2. SQLite 中的 runtime row 与缓存的 identity、route、revision、PID 和 port 一致；
+3. Card terminal 的 generation 仍等于 `cards.generation`；
+4. 真实 PID 的 argv 是 ttyd，且精确包含该 `-b /term/<route>` 与 `-p <port>`。
+
+任一条件不成立都拒绝 kill，并从持久化事实刷新缓存；“PID 仍存在”本身不构成授权。
+未知 route 的 ttyd 也不得由 orphan sweep 猜测归属。新 adapter 先在 SQLite 预留
+runtime revision，再 spawn 并回填 PID/port；崩溃恢复由预留 row 和真实进程共同收敛。
+
+本批退出证据分两层，不能把组件测试冒充真实进程验收：
+
+- **代码检查点**：源码中不存在 `terminals.json` 的普通运行时 writer/reader；proxy、
+  列表、注入、重连和 reaper 均从同一 SQLite runtime projection 恢复；stale
+  revision、stale Card generation、PID 重用和 route/port 不匹配均不能触发 kill。
+- **切换前验收**：Card、Codex 首次绑定、闲聊、holder-only 重挂和 serve restart
+  必须在隔离真实环境通过；生产切换再使用离线幂等导入和备份，并确认重启后旧
+  `terminals.json` 的 hash/mtime 不变化。完成这层之前不得宣称本批已可切生产。
+
 ## 8. 其余运行时 JSON/JSONL 的完整性边界
 
 以下是源码中其余持久化 JSON/JSONL writer。它们仍需各自生命周期，但没有证据表明会

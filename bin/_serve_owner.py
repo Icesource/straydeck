@@ -30,6 +30,22 @@ class ServeOwnerLease:
     path: Path
     handle: IO[str]
 
+    def owned_by_current_process(self) -> bool:
+        """Whether this still-open lease describes the current process."""
+        if self.handle.closed:
+            return False
+        try:
+            self.handle.flush()
+            self.handle.seek(0)
+            identity = json.load(self.handle)
+            return (
+                int(identity.get("pid") or 0) == os.getpid()
+                and Path(identity.get("cache_dir") or "").resolve()
+                == self.path.parent.parent.resolve()
+            )
+        except (OSError, ValueError, TypeError):
+            return False
+
     def close(self) -> None:
         if self.handle.closed:
             return

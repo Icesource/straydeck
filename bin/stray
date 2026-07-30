@@ -154,18 +154,11 @@ if [ "${1:-}" = "stop" ]; then
     tmux_n=$(tmux -L "$SOCK" list-sessions 2>/dev/null | wc -l | tr -d ' ')
     tmux -L "$SOCK" kill-server 2>/dev/null || true
   fi
-  # ...and the ttyd web-terminal procs (recorded pids + stray's patched index)
-  ttyd_n=0
-  if [ -f "$CACHE/terminals.json" ]; then
-    for pid in $(python3 -c 'import json,sys
-try:
- d=json.load(open(sys.argv[1]))
- print(" ".join(str(e["pid"]) for e in d.values() if isinstance(e,dict) and e.get("pid")))
-except Exception: pass' "$CACHE/terminals.json" 2>/dev/null); do
-      if kill "$pid" 2>/dev/null; then ttyd_n=$((ttyd_n + 1)); fi
-    done
-  fi
-  pkill -f "ttyd.*ttyd-index.html" 2>/dev/null || true
+  # ...and adapters carrying this production cache's patched ttyd index.
+  # Runtime routing lives in SQLite; shutdown is intentionally cache-scoped
+  # instead of reviving the retired terminals.json registry.
+  ttyd_n=$(pgrep -f "ttyd.*$CACHE/ttyd-index.html" 2>/dev/null | grep -c . || true)
+  pkill -f "ttyd.*$CACHE/ttyd-index.html" 2>/dev/null || true
 
   # 3) stop the dashboard server. Match the process directly with pkill (portable —
   #    `lsof` isn't on every machine); on macOS/where lsof exists, also sweep the

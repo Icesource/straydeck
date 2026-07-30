@@ -553,7 +553,6 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
     if name not in ("STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN"):
         raise ValueError("unsupported launch token")
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
-TERMINALS_JSON = CACHE_DIR / "terminals.json"
 _TERMINAL_TAB_INTENTS = {}
 _TERMINAL_TAB_INTENTS_LOCK = threading.Lock()
 _BROWSER_COOKIES = []
@@ -856,11 +855,148 @@ def _port_listening(port, *, timeout: float = 0.25, attempts: int = 2) -> bool:
     return False
 
 
-def _save_terminals() -> None:
+_TERMINAL_REGISTRY_LOCK = threading.RLock()
+
+
+def _owns_terminal_registry() -> bool:
+    lease = _SERVE_OWNER_LEASE
+    return bool(
+        lease is not None
+        and getattr(lease, "owned_by_current_process", lambda: False)()
+    )
+
+
+def _persist_terminal_registry() -> bool:
+    """Persist the sole cache owner's derived runtime registry in SQLite."""
+    if not _owns_terminal_registry():
+        return False
+    store = _control_store()
+    if store is None:
+        return False
     try:
-        TERMINALS_JSON.write_text(json.dumps(_TERMINALS))
+        with _TERMINAL_REGISTRY_LOCK:
+            written = store.sync_terminal_runtime(_TERMINALS)
+            for identity, row in written.items():
+                if identity in _TERMINALS:
+                    _TERMINALS[identity]["runtime_revision"] = int(row["revision"])
+        return True
+    except Exception as error:
+        print(f"[serve] terminal registry persistence failed: {error}",
+              file=sys.stderr)
+        return False
+
+
+def _prepare_terminal_runtime_entry(identity: str, raw: dict) -> dict:
+    """Attach durable Card identity before a runtime row may be persisted."""
+    ent = dict(raw or {})
+    ent.setdefault("route_key", identity)
+    if ent.get("kind") == "chat":
+        ent["card_id"] = None
+        ent["generation"] = None
+        return ent
+    store = _control_store()
+    if store is None:
+        raise RuntimeError("control plane unavailable for terminal reservation")
+    card_id = (
+        ent.get("card_id")
+        or store.resolve_card_id(identity)
+        or store.resolve_card_id(ent.get("route_key") or "")
+    )
+    state = store.public_state(str(card_id)) if card_id else None
+    if not state:
+        raise RuntimeError(f"terminal has no stable Card identity: {identity}")
+    card = state["card"]
+    ent.update({
+        "kind": "card",
+        "card_id": card["id"],
+        "generation": int(card["generation"]),
+        "session_id": card.get("current_session_id"),
+        "terminal_id": (
+            ent.get("terminal_id")
+            or (state.get("terminal") or {}).get("id")
+            or "terminal::runtime::" + str(identity)
+        ),
+        "attempt_id": (
+            ent.get("attempt_id") or card.get("current_attempt_id")
+        ),
+        "agent": ent.get("agent") or card.get("agent") or "claude",
+    })
+    return ent
+
+
+def _reserve_terminal_adapter(identity: str, raw: dict, port: int) -> dict:
+    """Durably reserve route/port before spawning ttyd.
+
+    If serve exits after ``Popen`` but before publishing the child PID, startup
+    can adopt the exact process from this reservation.  The old order spawned
+    first and created an unowned ttyd in that crash window.
+    """
+    previous = dict(_TERMINALS[identity]) if identity in _TERMINALS else None
+    reserved = _prepare_terminal_runtime_entry(identity, {
+        **(raw or {}),
+        "route_key": str((raw or {}).get("route_key") or identity),
+        "pid": None,
+        "port": int(port),
+        "spawned_at": time.time(),
+        "interactive": False,
+        "adapter_status": "spawning",
+    })
+    _TERMINALS[identity] = reserved
+    if _persist_terminal_registry():
+        return reserved
+    if previous is None:
+        _TERMINALS.pop(identity, None)
+    else:
+        _TERMINALS[identity] = previous
+    raise RuntimeError("terminal reservation could not be persisted")
+
+
+def _publish_terminal_adapter(identity: str, reserved: dict,
+                              proc: subprocess.Popen) -> dict:
+    """Publish a just-spawned child or terminate that exact child on failure."""
+    published = {
+        **reserved,
+        "pid": int(proc.pid),
+        "adapter_status": "connecting",
+    }
+    _TERMINALS[identity] = published
+    if _persist_terminal_registry():
+        return published
+    # This Popen object was created by the current command and has not been
+    # exposed to a client, so direct child termination is safe.  General
+    # lifecycle stops must go through SQLite authorization instead.
+    try:
+        proc.terminate()
+        proc.wait(timeout=1)
     except Exception:
-        pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    _TERMINALS[identity] = reserved
+    raise RuntimeError("spawned terminal could not be published")
+
+
+def _discard_terminal_reservation(identity: str, reserved: dict, *,
+                                  keep_holder: bool) -> None:
+    """Resolve a failed spawn without erasing an existing live Agent holder."""
+    current = _TERMINALS.get(identity)
+    if current is not reserved and (
+            not current
+            or current.get("route_key") != reserved.get("route_key")
+            or current.get("port") != reserved.get("port")):
+        return
+    if keep_holder:
+        _TERMINALS[identity] = {
+            **reserved,
+            "pid": None,
+            "port": None,
+            "interactive": False,
+            "adapter_status": "disconnected",
+        }
+    else:
+        _TERMINALS.pop(identity, None)
+    _persist_terminal_registry()
 
 
 def _control_terminal_observed(identity: str, ent: dict, *,
@@ -869,10 +1005,10 @@ def _control_terminal_observed(identity: str, ent: dict, *,
                                event_id: str | None = None) -> None:
     """Mirror one supervisor observation without deriving card identity in UI.
 
-    ``terminals.json`` remains the rollback writer during the Docker shadow
-    period.  The control plane receives truthful lifecycle observations: spawn
-    means connecting, the proxied WebSocket's first upstream frame means
-    interactive, and explicit close/reaping means disconnected/failed.
+    The runtime registry and this Card-facing lifecycle observation are both
+    SQLite-owned but remain separate axes. Spawn means connecting, the proxied
+    WebSocket's first upstream frame means interactive, and explicit
+    close/reaping means disconnected/failed.
     """
     store = _control_store()
     if store is None or not isinstance(ent, dict):
@@ -894,6 +1030,8 @@ def _control_terminal_observed(identity: str, ent: dict, *,
         ent["terminal_id"] = terminal_id
         ent["card_id"] = card_id
         ent["generation"] = generation
+        ent["kind"] = "card"
+        ent["session_id"] = card.get("current_session_id")
         ent.setdefault("attempt_id", card.get("current_attempt_id"))
         if holder_phase is None:
             observed_holder = current_terminal.get("holder_phase") or "unknown"
@@ -1043,15 +1181,41 @@ def _observe_terminal_chain(
 
 
 def _load_terminals() -> None:
-    """Recover surviving adapters and holder-only chains after a server restart."""
+    """Recover the runtime registry from SQLite and verify the real chain."""
     global _TERMINALS
     try:
-        d = json.loads(TERMINALS_JSON.read_text())
+        store = _control_store()
+        if store is None:
+            _TERMINALS = {}
+            return
         recovered = {}
-        for sid, raw in d.items():
-            if not isinstance(raw, dict):
-                continue
-            ent = dict(raw)
+        process_rows = _process_rows()
+        for raw in store.terminal_runtimes():
+            identity = str(raw["identity_key"])
+            ent = {
+                "route_key": raw["route_key"],
+                "kind": raw["kind"],
+                "terminal_id": raw.get("terminal_id"),
+                "card_id": raw.get("card_id"),
+                "generation": raw.get("generation"),
+                "session_id": raw.get("session_id"),
+                "holder": raw.get("holder_kind"),
+                "name": raw.get("holder_name"),
+                "agent": raw.get("agent"),
+                "pid": raw.get("pid"),
+                "port": raw.get("port"),
+                "spawned_at": raw.get("spawned_at") or 0,
+                "based": bool(raw.get("based")),
+                "happy": bool(raw.get("happy")),
+                "new_card": bool(raw.get("new_card")),
+                "input_started": bool(raw.get("input_started")),
+                "interactive": bool(raw.get("interactive")),
+                "adapter_status": raw.get("adapter_status") or "connecting",
+                "runtime_revision": int(raw["revision"]),
+            }
+            adopted_pid = _registered_ttyd_pid(ent, process_rows)
+            if adopted_pid is not None:
+                ent["pid"] = adopted_pid
             observation = _observe_terminal_chain(
                 ent, force_adapter_probe=True)
             if not observation.retains_registry:
@@ -1062,11 +1226,9 @@ def _load_terminals() -> None:
                 ent["port"] = None
                 ent["interactive"] = False
                 ent["adapter_status"] = "disconnected"
-            recovered[sid] = ent
+            recovered[identity] = ent
         _TERMINALS = recovered
-        # Persist truthful observations before the DD-048 legacy importer.
-        if _TERMINALS != d:
-            _save_terminals()
+        _persist_terminal_registry()
     except Exception:
         _TERMINALS = {}
 
@@ -1188,6 +1350,153 @@ def _process_rows() -> dict[int, tuple[int, tuple[str, ...]]]:
     except (OSError, subprocess.SubprocessError):
         pass
     return rows
+
+
+def _ttyd_process_identity(argv: tuple[str, ...]) -> tuple[str, int] | None:
+    """Return the exact Stray route/port owned by one ttyd argv."""
+    if not argv or os.path.basename(argv[0]).lower() not in ("ttyd", "ttyd.exe"):
+        return None
+
+    def option_value(name: str) -> str | None:
+        try:
+            index = argv.index(name)
+        except ValueError:
+            return None
+        return argv[index + 1] if index + 1 < len(argv) else None
+
+    base = option_value("-b")
+    port = option_value("-p")
+    if not base or not base.startswith("/term/") or not port:
+        return None
+    route = base.removeprefix("/term/")
+    try:
+        return (route, int(port)) if route else None
+    except ValueError:
+        return None
+
+
+def _ttyd_process_matches(entry: dict, rows=None) -> bool:
+    """Prove that a PID still owns the exact Stray route and port."""
+    try:
+        pid = int(entry.get("pid"))
+        port = int(entry.get("port"))
+    except (TypeError, ValueError):
+        return False
+    route = str(entry.get("route_key") or "")
+    if not route:
+        return False
+    row = (rows or _process_rows()).get(pid)
+    if not row:
+        return False
+    return _ttyd_process_identity(row[1]) == (route, port)
+
+
+def _registered_ttyd_pid(entry: dict, rows=None) -> int | None:
+    """Recover the unique live ttyd named by a durable route/port reservation."""
+    snapshot = rows or _process_rows()
+    try:
+        route = str(entry.get("route_key") or "")
+        port = int(entry.get("port"))
+    except (TypeError, ValueError):
+        return None
+    if not route:
+        return None
+    matches = [
+        pid for pid, (_ppid, argv) in snapshot.items()
+        if _ttyd_process_identity(argv) == (route, port) and _pid_alive(pid)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _stop_terminal_adapter(identity: str, entry: dict, *,
+                           reason: str = "terminal lifecycle") -> bool:
+    """Stop one ttyd only after revalidating every destructive authority."""
+    if not entry or not entry.get("pid"):
+        return True
+    if not _owns_terminal_registry():
+        print(f"[serve] refused terminal stop without owner lease: {identity}",
+              file=sys.stderr)
+        return False
+    try:
+        revision = int(entry.get("runtime_revision"))
+        pid = int(entry.get("pid"))
+        port = int(entry.get("port"))
+        route = str(entry.get("route_key") or identity)
+    except (TypeError, ValueError):
+        print(f"[serve] refused terminal stop with incomplete identity: {identity}",
+              file=sys.stderr)
+        return False
+    store = _control_store()
+    if store is None:
+        return False
+    allowed, detail = store.authorize_terminal_stop(
+        identity, revision=revision, route_key=route, pid=pid, port=port,
+    )
+    if not allowed:
+        print(f"[serve] refused stale terminal stop ({detail}): {identity}",
+              file=sys.stderr)
+        return False
+    if not _ttyd_process_matches(entry):
+        print(f"[serve] refused terminal stop after PID/route mismatch: {identity}",
+              file=sys.stderr)
+        return False
+    stopped = _kill_pid_verified(pid)
+    if not stopped:
+        print(f"[serve] terminal stop did not terminate pid={pid}: {reason}",
+              file=sys.stderr)
+    return stopped
+
+
+def _stop_terminal_holder(identity: str, entry: dict, *,
+                          reason: str = "terminal holder close") -> bool:
+    """Stop the exact recorded holder after durable identity revalidation."""
+    holder_kind = str(entry.get("holder") or "")
+    holder_name = str(entry.get("name") or "")
+    if not holder_kind or not holder_name:
+        return True
+    if not _owns_terminal_registry():
+        return False
+    try:
+        revision = int(entry.get("runtime_revision"))
+    except (TypeError, ValueError):
+        return False
+    store = _control_store()
+    if store is None:
+        return False
+    allowed, detail = store.authorize_terminal_holder_stop(
+        identity,
+        revision=revision,
+        route_key=str(entry.get("route_key") or identity),
+        holder_kind=holder_kind,
+        holder_name=holder_name,
+    )
+    if not allowed:
+        print(f"[serve] refused stale holder stop ({detail}): {identity}",
+              file=sys.stderr)
+        return False
+    if holder_kind == "tmux":
+        tmux = shutil.which("tmux")
+        if not tmux or holder_name not in _tmux_sessions(force=True):
+            return True
+        result = subprocess.run(
+            [tmux, "-L", _TMUX_SOCKET, "kill-session", "-t", holder_name],
+            capture_output=True, timeout=5,
+        )
+        stopped = result.returncode == 0
+    elif holder_kind == "screen":
+        result = subprocess.run(
+            ["screen", "-S", holder_name, "-X", "quit"],
+            capture_output=True, timeout=5,
+        )
+        stopped = result.returncode == 0
+    else:
+        print(f"[serve] refused unknown holder stop: {holder_kind}",
+              file=sys.stderr)
+        return False
+    if not stopped:
+        print(f"[serve] holder stop failed ({reason}): {identity}",
+              file=sys.stderr)
+    return stopped
 
 
 def _argv_is_agent(argv: tuple[str, ...], expected: str = "") -> bool:
@@ -1456,9 +1765,13 @@ def _reap_dead_terminals() -> int:
                 last_pid = ent.get("pid")
                 if observation.needs_adapter_stop:
                     try:
-                        _kill_pid_verified(last_pid)
+                        stopped = _stop_terminal_adapter(
+                            sid, ent, reason="holder-only adapter replacement")
                     except Exception:
-                        pass
+                        stopped = False
+                    if not stopped:
+                        keep[sid] = ent
+                        continue
                 ent["last_adapter_pid"] = last_pid
                 ent["pid"] = None
                 ent["port"] = None
@@ -1476,7 +1789,17 @@ def _reap_dead_terminals() -> int:
 
     if not reap and not changed:
         return 0
+    removed = 0
     for sid, (reason, ent) in reap.items():
+        if _pid_alive(ent.get("pid")):
+            try:
+                stopped = _stop_terminal_adapter(
+                    sid, ent, reason="dead terminal reaper")
+            except Exception:
+                stopped = False
+            if not stopped:
+                keep[sid] = ent
+                continue
         _control_terminal_observed(
             sid, ent,
             transport_phase="failed",
@@ -1485,14 +1808,10 @@ def _reap_dead_terminals() -> int:
             + "::" + reason + "::" + str(ent.get("pid") or ""),
         )
         _control_fail_unbound_attempt(sid, ent, reason=reason)
-        if _pid_alive(ent.get("pid")):
-            try:
-                _kill_pid_verified(ent["pid"])
-            except Exception:
-                pass
+        removed += 1
     _TERMINALS = keep
-    _save_terminals()
-    return len(reap)
+    _persist_terminal_registry()
+    return removed
 
 
 _JSONL_PATH_CACHE: dict = {}
@@ -2011,6 +2330,7 @@ def _rekey_captured_terminals() -> None:
             if sid and token in _TERMINALS and sid not in _TERMINALS:
                 moved = _TERMINALS.pop(token)
                 moved["route_key"] = token
+                moved["session_id"] = sid
                 _TERMINALS[sid] = moved
                 rekeyed_tabs.append((token, sid))
                 changed = True
@@ -2020,11 +2340,12 @@ def _rekey_captured_terminals() -> None:
         if token and sid and token in _TERMINALS and sid not in _TERMINALS:
             moved = _TERMINALS.pop(token)
             moved["route_key"] = token
+            moved["session_id"] = sid
             _TERMINALS[sid] = moved
             rekeyed_tabs.append((token, sid))
             changed = True
     if changed:
-        _save_terminals()
+        _persist_terminal_registry()
         for token, sid in rekeyed_tabs:
             _replace_terminal_tab_identity(token, sid)
 
@@ -2714,24 +3035,24 @@ def _spawn_holder_adapter(ttyd: str, identity: str, ent: dict) -> dict:
     if idx:
         args += ["-I", idx]
     args += ["bash", "-lc", attach]
-    proc = subprocess.Popen(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env={k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")},
-        start_new_session=True,
-    )
-    return {
+    reserved = _reserve_terminal_adapter(identity, {
         **ent,
-        "port": port,
-        "pid": proc.pid,
-        "spawned_at": time.time(),
         "based": True,
         "reattached": True,
-        "interactive": False,
-        "adapter_status": "connecting",
         "route_key": identity,
-    }
+    }, port)
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")},
+            start_new_session=True,
+        )
+        return _publish_terminal_adapter(identity, reserved, proc)
+    except Exception:
+        _discard_terminal_reservation(identity, reserved, keep_holder=True)
+        raise
 
 
 def _agent_for_sid(sid: str) -> "object":
@@ -5070,7 +5391,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
                         def mark_interactive():
                             ent["interactive"] = True
-                            _save_terminals()
+                            _persist_terminal_registry()
                             _control_terminal_observed(
                                 key, ent, transport_phase="interactive",
                                 holder_phase="alive",
@@ -5413,7 +5734,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             subprocess.run([tmux, "-L", _TMUX_SOCKET, "send-keys", "-t", holder,
                             "Enter"], capture_output=True, timeout=5, check=True)
             ent["input_started"] = True
-            _save_terminals()
+            _persist_terminal_registry()
         except Exception as e:
             return self._reply(500, {"error": "send-keys failed: " + str(e)})
         return self._reply(200, {"ok": True})
@@ -5438,7 +5759,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                      "hint": "AI 没给出建议,稍后再试"})
         return self._reply(200, {"suggestions": sugg})
 
-    def _close_terminal(self, sid: str, kill_holder: bool = False) -> None:
+    def _close_terminal(self, sid: str, kill_holder: bool = False) -> bool:
         """Close the ttyd — i.e. the VIEW — for a session, without writing an HTTP
         response (reusable from teardown paths mid-request).
 
@@ -5452,32 +5773,40 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
         kill_holder=True is for the one path that genuinely wants the session gone —
         restarting it under a different launcher (happy)."""
-        ent = _TERMINALS.pop(sid, None)
+        ent = _TERMINALS.get(sid)
         if not ent:
-            return
-        try:
-            _kill_pid_verified(ent["pid"])           # ttyd (the view) — always, verified
-        except Exception:
-            pass
+            return True
+        if ent.get("pid"):
+            try:
+                if not _stop_terminal_adapter(
+                        sid, ent, reason="terminal view close"):
+                    return False
+            except Exception:
+                return False
         hn = ent.get("holder")
         if kill_holder and hn:
             # Spawned cards name the holder after their TOKEN and are re-keyed to the
             # sid on capture — the entry's "name" is authoritative; the sid-derived
             # guess is only a fallback for legacy entries.
-            name = ent.get("name") or ("stray-" + sid[:8])
-            if hn == "tmux":
-                run_cmd(["tmux", "-L", _TMUX_SOCKET, "kill-session", "-t", name])
-            elif hn == "screen":
-                run_cmd(["screen", "-S", name, "-X", "quit"])
-            else:
-                run_cmd(["pkill", "-f", name])
+            if not _stop_terminal_holder(
+                    sid, ent, reason="explicit terminal refresh"):
+                return False
+        if kill_holder:
+            _TERMINALS.pop(sid, None)
+        else:
+            ent["last_adapter_pid"] = ent.get("pid")
+            ent["pid"] = None
+            ent["port"] = None
+            ent["interactive"] = False
+            ent["adapter_status"] = "disconnected"
         _control_terminal_observed(
             sid, ent, transport_phase="disconnected",
             holder_phase="exited" if kill_holder else "alive",
             event_id="terminal-closed::" + str(ent.get("terminal_id") or sid)
             + "::" + str(time.time_ns()),
         )
-        _save_terminals()
+        _persist_terminal_registry()
+        return True
 
     def _handle_terminal_close(self, body: dict):
         """Kill the ttyd spawned for a session (called when the cockpit closes
@@ -5487,7 +5816,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "close", sid, body.get("issuedAt")) if sid else (
                 _control_terminal_tabs_doc(), False)
         if accepted:
-            self._close_terminal(sid)
+            if not self._close_terminal(sid):
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "终端身份已变化，已拒绝关闭过期进程，请重试。",
+                    "retryable": True,
+                })
         return self._reply(200, {"ok": True, "stale": bool(sid and not accepted)})
 
     def _handle_terminal_refresh(self, body: dict):
@@ -5507,7 +5841,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(400, {"error": "sid required"})
         _rekey_captured_terminals()
         with _term_lock(sid):
-            self._close_terminal(sid, kill_holder=True)
+            if not self._close_terminal(sid, kill_holder=True):
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "终端身份已变化，已拒绝刷新过期进程，请重试。",
+                    "retryable": True,
+                })
             _remember_terminal_tabs([sid], sid)
             return self._open_terminal(sid, {"sid": sid, "refreshed": True}, ttyd)
 
@@ -5605,7 +5944,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     skip["cap"] += 1; continue
                 if healthy and convert:
                     # 这条路径【真的】要结束会话再用 happy 重起它 → kill_holder=True
-                    self._close_terminal(sid, kill_holder=True); converted += 1
+                    if not self._close_terminal(sid, kill_holder=True):
+                        skip["error"] += 1
+                        continue
+                    converted += 1
                 try:
                     req = urllib.request.Request(
                         f"http://127.0.0.1:{_BOUND_PORT}/api/terminal",
@@ -5688,14 +6030,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             # identity-safe and is a no-op when the old process already died.
             if ex.get("pid"):
                 try:
-                    _kill_pid_verified(ex.get("pid"))
+                    stopped = _stop_terminal_adapter(
+                        sid, ex, reason="holder adapter reattach")
                 except Exception:
-                    pass
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "终端身份已变化，已拒绝替换过期 adapter，请重试。",
+                        "retryable": True,
+                    })
             try:
                 _TERMINALS[sid] = _spawn_holder_adapter(ttyd, sid, ex)
             except Exception as error:
                 return self._reply(500, {"error": str(error), "recovery": "reattach"})
-            _save_terminals()
+            _persist_terminal_registry()
             _control_terminal_observed(
                 sid, _TERMINALS[sid], transport_phase="connecting",
                 holder_phase="alive")
@@ -5706,11 +6055,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if ex:
             if observation.needs_adapter_stop:
                 try:
-                    _kill_pid_verified(ex.get("pid"))
+                    stopped = _stop_terminal_adapter(
+                        sid, ex, reason="terminal resume replacement")
                 except Exception:
-                    pass
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "终端身份已变化，已拒绝恢复过期进程，请重试。",
+                        "retryable": True,
+                    })
             _TERMINALS.pop(sid, None)
-            _save_terminals()
+            _persist_terminal_registry()
 
         if action == _terminal_supervisor.FAIL:
             _control_fail_unbound_attempt(sid, ex or {}, reason=observation.status)
@@ -5787,16 +6143,24 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             args += ["-I", idx]
         args += ["bash", "-lc", inner]
         try:
+            reserved = _reserve_terminal_adapter(sid, {
+                "holder": holder_name,
+                "name": "stray-" + sid[:8],
+                "based": True,
+                "happy": _ag.name == "claude" and _happy_enabled(),
+                "agent": _ag.name,
+                "route_key": sid,
+            }, port)
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+        try:
             proc = subprocess.Popen(
                 args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env,
                 start_new_session=True)  # detach: serve Ctrl-C must NOT kill the terminal
-        except Exception as e:
-            return self._reply(500, {"error": str(e)})
-        _TERMINALS[sid] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                           "spawned_at": time.time(),
-                           "name": "stray-" + sid[:8], "based": True,
-                           "happy": _ag.name == "claude" and _happy_enabled(),
-                           "agent": _ag.name}
+            _TERMINALS[sid] = _publish_terminal_adapter(sid, reserved, proc)
+        except Exception as error:
+            _discard_terminal_reservation(sid, reserved, keep_holder=False)
+            return self._reply(500, {"error": str(error)})
         _control_terminal_observed(
             sid, _TERMINALS[sid], transport_phase="connecting",
             holder_phase="starting")
@@ -5804,7 +6168,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # identity back into the compatibility registry. Persist afterwards;
         # saving first produced a process that worked until the next server
         # restart, then reopened as an anonymous terminal.
-        _save_terminals()
+        _persist_terminal_registry()
         time.sleep(0.4)  # let ttyd bind before the browser connects
         return self._reply(200, {"url": self._term_url(sid), "mode": mode})
 
@@ -5842,19 +6206,60 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         _rekey_captured_terminals()
         term_key = sid or token
         ex = _TERMINALS.get(term_key)
-        if (ex and _pid_alive(ex.get("pid")) and ex.get("holder") == _terminal_holder()
-                and ex.get("based") and _holder_session_alive(ex)):
+        observation = _observe_terminal_chain(
+            ex or {}, force_holder_probe=True, force_adapter_probe=True)
+        if (
+            ex
+            and observation.status == _terminal_supervisor.HEALTHY
+            and ex.get("holder") == _terminal_holder()
+            and ex.get("based")
+        ):
             return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
                                      "token": token, "agent": chat_agent.name,
                                      "reused": True})
-        if ex:
+        if ex and observation.holder_alive:
+            if ex.get("pid"):
+                try:
+                    stopped = _stop_terminal_adapter(
+                        term_key, ex, reason="chat adapter reattach")
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "闲聊终端身份已变化，已拒绝替换过期 adapter，请重试。",
+                        "retryable": True,
+                    })
             try:
-                _kill_pid_verified(ex["pid"])
-            except Exception:
-                pass
-            run_cmd(["pkill", "-f", "stray-" + term_key[:8]])
+                _TERMINALS[term_key] = {
+                    **_spawn_holder_adapter(ttyd, term_key, ex),
+                    "kind": "chat", "session_id": sid,
+                }
+            except Exception as error:
+                return self._reply(500, {
+                    "error": str(error), "recovery": "chat-reattach",
+                })
+            _persist_terminal_registry()
+            time.sleep(0.4)
+            return self._reply(200, {
+                "url": self._term_url(term_key), "sid": sid, "token": token,
+                "agent": chat_agent.name, "reused": True, "reattached": True,
+            })
+        if ex:
+            if ex.get("pid"):
+                try:
+                    stopped = _stop_terminal_adapter(
+                        term_key, ex, reason="chat adapter replacement")
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "闲聊终端身份已变化，已拒绝恢复过期进程，请重试。",
+                        "retryable": True,
+                    })
             _TERMINALS.pop(term_key, None)
-            _save_terminals()
+            _persist_terminal_registry()
 
         launcher = chat_agent.launcher(happy=_happy_enabled())
         if sid and not fresh:
@@ -5882,16 +6287,27 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             args += ["-I", idx]
         args += ["bash", "-lc", inner]
         try:
+            reserved = _reserve_terminal_adapter(term_key, {
+                "holder": holder_name,
+                "name": "stray-" + term_key[:8],
+                "based": True,
+                "happy": chat_agent.name == "claude" and _happy_enabled(),
+                "agent": chat_agent.name,
+                "kind": "chat",
+                "session_id": sid,
+                "route_key": term_key,
+            }, port)
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+        try:
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     env=child_env, start_new_session=True)
-        except Exception as e:
-            return self._reply(500, {"error": str(e)})
-        _TERMINALS[term_key] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                                "spawned_at": time.time(),
-                                "name": "stray-" + term_key[:8], "based": True,
-                                "happy": chat_agent.name == "claude" and _happy_enabled(),
-                                "agent": chat_agent.name}
-        _save_terminals()
+            _TERMINALS[term_key] = _publish_terminal_adapter(
+                term_key, reserved, proc)
+        except Exception as error:
+            _discard_terminal_reservation(
+                term_key, reserved, keep_holder=False)
+            return self._reply(500, {"error": str(error)})
         time.sleep(0.4)
         return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
                                  "token": token, "agent": chat_agent.name, "fresh": fresh})
@@ -6035,27 +6451,44 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     control_created["attempt_id"], control_created["generation"],
                     "spawning_terminal"), context="terminal spawn phase")
         try:
-            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    env=child_env, start_new_session=True)
-        except Exception as e:
+            reserved = _reserve_terminal_adapter(token, {
+                "route_key": term_key,
+                "holder": holder_name,
+                # name follows term_key because it is also the holder identity.
+                "name": "stray-" + term_key[:8],
+                "based": True,
+                "happy": new_agent.name == "claude" and _happy_enabled(),
+                "agent": new_agent.name,
+                "new_card": True,
+                "input_started": bool(prompt),
+                "terminal_id": "terminal::" + token,
+                **control_payload,
+            }, port)
+        except Exception as error:
             if control_created:
                 _control_best_effort(
                     lambda: control.advance_attempt(
                         control_created["attempt_id"], control_created["generation"],
-                        "failed", error_code="terminal_spawn_failed", error_detail=str(e)),
+                        "failed", error_code="terminal_reservation_failed",
+                        error_detail=str(error)),
+                    context="terminal reservation failure")
+            return self._reply(500, {"error": str(error), **control_payload})
+        try:
+            proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env=child_env, start_new_session=True)
+            _TERMINALS[token] = _publish_terminal_adapter(
+                token, reserved, proc)
+        except Exception as error:
+            _discard_terminal_reservation(
+                token, reserved, keep_holder=False)
+            if control_created:
+                _control_best_effort(
+                    lambda: control.advance_attempt(
+                        control_created["attempt_id"], control_created["generation"],
+                        "failed", error_code="terminal_spawn_failed",
+                        error_detail=str(error)),
                     context="terminal spawn failure")
-            return self._reply(500, {"error": str(e), **control_payload})
-        _TERMINALS[token] = {"port": port, "pid": proc.pid, "holder": holder_name,
-                             "spawned_at": time.time(),   # 新生宽限:ttyd 要等客户端连上才起 holder
-                             # name 按 term_key(与 holder 一致;有路径把 name 当 holder 读)
-                             "name": "stray-" + term_key[:8], "based": True,
-                             "happy": new_agent.name == "claude" and _happy_enabled(),
-                             "agent": new_agent.name,
-                             "new_card": True,
-                             "input_started": bool(prompt),
-                             "terminal_id": "terminal::" + token,
-                             **control_payload}
-        _save_terminals()
+            return self._reply(500, {"error": str(error), **control_payload})
         # The server is the cross-window source of truth for open tabs. Record
         # the provisional token now; SessionStart will atomically rekey it to
         # the real Codex sid. Relying only on browser memory made a newly created
@@ -6107,7 +6540,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 ent = _TERMINALS.pop(token, None)
                 if ent:
                     _TERMINALS[child_sid] = ent
-                    _save_terminals()
+                    _persist_terminal_registry()
             except Exception:
                 pass
         # codex: no pre-minted sid — terminal stays keyed by `token` (== term_key),
@@ -7276,48 +7709,45 @@ _BOUND_PORT = None  # set once serve binds — the auto-land watcher POSTs to se
 _SERVE_OWNER_LEASE = None
 
 
-def _reap_orphan_ttyds() -> int:
-    """兜底:扫描进程表,回收【注册表不认】的 ttyd。
+def _diagnose_duplicate_ttyds() -> list[dict]:
+    """Report duplicate route owners without issuing a destructive command.
 
-    设计上绝对安全 —— /term 反代【只按注册表里的 port 路由】,所以端口不在注册表里的 ttyd
-    在架构上就无人可访问。它却仍占着端口,并且它的 `tmux new-session -A` 子进程是一个活着的
-    tmux CLIENT:同一个 claude TUI 被多个 client 反复重绘,CPU 就是这么被吃干的。
-
-    只认我们自己的 ttyd(命令行里带 `-b /term/`),因此不会误杀 run-dev / testbox 那些隔离实例
-    里的别的 ttyd 吗? 会 —— 所以再加一条:仅当该 ttyd 的 sid【在我们注册表里】但 port 对不上
-    (即重复/换代残骸)才回收。sid 完全陌生的一律不动。
-
-    实测缘起(用户 2026-07-09):同一 sid 曾冒出 4 个 ttyd,21 个进程里 12 个是孤儿,
-    load average 15min 冲到 12.14。
+    A process absent from the current in-memory snapshot may belong to an
+    isolated instance or to a newer owner.  Only a command carrying the durable
+    runtime revision may stop it; a periodic process scan has no such authority.
     """
-    try:
-        out = subprocess.run(["ps", "-eo", "pid=,command="],
-                             capture_output=True, text=True, timeout=5).stdout
-    except Exception:
-        return 0
-    want = {sid: str(ent.get("port")) for sid, ent in _TERMINALS.items()}
-    killed = 0
-    for line in out.splitlines():
-        if "ttyd" not in line or "-b /term/" not in line:
+    expected = {
+        str(ent.get("route_key") or identity): {
+            "identity": identity,
+            "pid": int(ent["pid"]) if ent.get("pid") is not None else None,
+            "port": int(ent["port"]) if ent.get("port") is not None else None,
+        }
+        for identity, ent in _TERMINALS.items()
+    }
+    conflicts = []
+    for pid, (_ppid, argv) in _process_rows().items():
+        process_identity = _ttyd_process_identity(argv)
+        if process_identity is None:
             continue
-        parts = line.split()
-        if not parts:
+        route, port = process_identity
+        owner = expected.get(route)
+        if owner is None or (owner["pid"], owner["port"]) == (pid, port):
             continue
-        pid = parts[0]
-        m_sid = re.search(r"-b /term/([0-9A-Za-z_-]+)", line)
-        m_port = re.search(r"-p (\d+)", line)
-        if not (m_sid and m_port):
-            continue
-        sid, port = m_sid.group(1), m_port.group(1)
-        if sid not in want:            # 陌生 sid(可能是隔离实例的) → 不碰
-            continue
-        if port == want[sid]:          # 正是注册在案的那个 → 留着
-            continue
-        if _kill_pid_verified(pid):    # 同一 sid 的重复/换代残骸 → 回收
-            killed += 1
-    if killed:
-        print(f"[serve] reaped {killed} orphan ttyd(s)", file=sys.stderr)
-    return killed
+        conflicts.append({
+            "route_key": route,
+            "observed_pid": pid,
+            "observed_port": port,
+            "expected_identity": owner["identity"],
+            "expected_pid": owner["pid"],
+            "expected_port": owner["port"],
+        })
+    if conflicts:
+        print(
+            "[serve] terminal diagnostic: "
+            f"{len(conflicts)} duplicate ttyd route owner(s); no process killed",
+            file=sys.stderr,
+        )
+    return conflicts
 
 
 def _terminal_reaper_loop(stop_event) -> None:
@@ -7327,7 +7757,7 @@ def _terminal_reaper_loop(stop_event) -> None:
     registry honest so the next open respawns cleanly instead of reusing junk."""
     while not stop_event.wait(90.0):
         try:
-            _reap_orphan_ttyds()          # 先清进程表里的重复残骸
+            _diagnose_duplicate_ttyds()
             n = _reap_dead_terminals()
             if n:
                 print(f"[serve] terminal-reaper: reaped {n} dead/blank webterminal(s)",
@@ -7528,9 +7958,6 @@ def serve(open_browser: bool = True, lan: bool = False):
     # minute or two instead of an empty dashboard.
     if not _NO_BG:
         _maybe_kick_first_sync()
-    # Recover embedded terminals that survived a previous serve (start_new_session
-    # detaches them from our process group, so Ctrl-C restart doesn't kill them).
-    _load_terminals()
     # DD-048 P1 authoritative startup: schema migration and live-process
     # reconciliation are serve-owned, but legacy JSON import is not. The latter
     # is an explicit offline maintenance command so restart cannot roll state
@@ -7539,6 +7966,9 @@ def serve(open_browser: bool = True, lan: bool = False):
     if control_ready.get("ok"):
         print("[serve] control plane: schema ready "
               f"(v{control_ready.get('schema_version')})")
+        # Recover embedded terminals only after the serve-owned schema
+        # migration. Ordinary startup reads SQLite, never terminals.json.
+        _load_terminals()
         reconciled = _control_reconcile_startup()
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "

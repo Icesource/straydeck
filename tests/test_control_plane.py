@@ -23,6 +23,7 @@ from _control_plane import (  # noqa: E402
     Store,
     import_legacy,
     import_reader_state,
+    import_terminal_runtime,
 )
 
 
@@ -123,6 +124,76 @@ def test_v3_reader_migration_adds_typed_resource_overrides(tmp_path):
             "SELECT COUNT(*) FROM sqlite_master "
             "WHERE type='table' AND name='resource_overrides'"
         ).fetchone()[0] == 1
+
+
+def test_v4_terminal_migration_adds_separate_runtime_registry(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    store.initialize()
+    with store.connect() as con:
+        con.execute("DROP TABLE terminal_runtime")
+        con.execute("PRAGMA user_version=4")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert con.execute(
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type='table' AND name='terminal_runtime'"
+        ).fetchone()[0] == 1
+
+
+def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
+    launch = store.create_card(
+        agent="codex", idempotency_key="runtime-card", launch_token="new-runtime",
+    )
+    entry = {
+        "kind": "card", "card_id": launch["card_id"],
+        "generation": launch["generation"], "terminal_id": "terminal::runtime",
+        "route_key": "new-runtime", "holder": "tmux", "name": "stray-new-runt",
+        "agent": "codex", "pid": 101, "port": 8101, "spawned_at": 1.0,
+        "new_card": True,
+    }
+
+    first = store.sync_terminal_runtime({"new-runtime": entry})["new-runtime"]
+    same = store.sync_terminal_runtime({
+        "new-runtime": {**entry, "interactive": True},
+    })["new-runtime"]
+    replaced = store.sync_terminal_runtime({
+        "new-runtime": {**entry, "pid": 102, "port": 8102},
+    })["new-runtime"]
+
+    assert first["revision"] == 1
+    assert same["revision"] == 1
+    assert same["interactive"] is True
+    assert replaced["revision"] == 2
+    assert store.terminal_runtime("new-runtime")["pid"] == 102
+
+    with store.connect() as con:
+        con.execute(
+            "UPDATE cards SET generation=generation+1 WHERE id=?",
+            (launch["card_id"],),
+        )
+    with pytest.raises(StaleGenerationError):
+        store.sync_terminal_runtime({"new-runtime": entry})
+
+
+def test_terminal_runtime_supports_chat_without_creating_a_card(store):
+    written = store.sync_terminal_runtime({
+        "chat-sid": {
+            "kind": "chat", "route_key": "new-chat-token",
+            "session_id": "chat-sid", "holder": "tmux",
+            "name": "stray-new-chat", "agent": "codex",
+            "pid": 201, "port": 8201,
+        },
+    })
+
+    assert written["chat-sid"]["card_id"] is None
+    assert store.terminal_runtime("new-chat-token")["identity_key"] == "chat-sid"
+    assert store.snapshot()["counts"]["cards"] == 0
+    assert store.audit()["ok"] is True
 
 
 def test_create_card_is_one_atomic_idempotent_command(store):
@@ -885,6 +956,74 @@ def test_import_repairs_false_failed_attempt_after_captured_codex_session(tmp_pa
     assert repaired["attempts"][0]["error_code"] is None
     assert repaired["attempts"][0]["error_detail"] is None
     assert repaired["terminals"][0]["session_id"] == "captured-codex-sid"
+
+
+def test_terminal_runtime_import_is_explicit_read_only_and_idempotent(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    store = Store(cache / "control-plane.sqlite")
+    store.initialize()
+    launch = store.create_card(
+        name="迁移卡", agent="codex", cwd="/repo",
+        idempotency_key="runtime-import-card", launch_token="new-import",
+    )
+    store.bind_session(
+        sid="sid-import", agent="codex", source="startup",
+        launch_token="new-import",
+        expected_generation=launch["generation"],
+    )
+    _write_json(cache / "chat.json", {
+        "version": 2,
+        "sessions": {
+            "codex": {
+                "sid": "chat-sid", "token": "new-chat-token", "cwd": "/home",
+            },
+        },
+    })
+    _write_json(cache / "terminals.json", {
+        "sid-import": {
+            "route_key": "new-import", "pid": 101, "port": 8101,
+            "holder": "tmux", "name": "stray-new-impo",
+            # Import must use the Card's current generation, never stale JSON.
+            "generation": 0, "agent": "codex", "spawned_at": 10,
+        },
+        "chat-sid": {
+            "route_key": "new-chat-token", "pid": 102, "port": 8102,
+            "holder": "tmux", "name": "stray-new-chat",
+            "agent": "codex", "spawned_at": 11,
+        },
+        "unknown": {
+            "pid": 103, "port": 8103, "holder": "tmux",
+            "name": "stray-unknown",
+        },
+    })
+    legacy_paths = [cache / "chat.json", cache / "terminals.json"]
+    before = {path: _digest(path) for path in legacy_paths}
+
+    first = import_terminal_runtime(cache)
+    second = import_terminal_runtime(cache)
+
+    assert first["changed"] is True
+    assert first["imported"] == 2
+    assert first["skipped_identities"] == ["unknown"]
+    assert second["changed"] is False
+    assert before == {path: _digest(path) for path in legacy_paths}
+
+    card_runtime = store.terminal_runtime("sid-import")
+    assert card_runtime["route_key"] == "new-import"
+    assert card_runtime["kind"] == "card"
+    assert card_runtime["card_id"] == launch["card_id"]
+    assert card_runtime["generation"] == launch["generation"]
+    assert card_runtime["session_id"] == "sid-import"
+
+    chat_runtime = store.terminal_runtime("chat-sid")
+    assert chat_runtime["route_key"] == "new-chat-token"
+    assert chat_runtime["kind"] == "chat"
+    assert chat_runtime["card_id"] is None
+    assert chat_runtime["generation"] is None
+    assert chat_runtime["session_id"] == "chat-sid"
+    assert store.terminal_runtime("unknown") is None
+    assert store.audit()["ok"] is True
 
 
 def test_import_does_not_bind_preminted_claude_sid_without_session_evidence(tmp_path):

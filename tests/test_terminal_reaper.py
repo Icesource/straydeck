@@ -194,6 +194,153 @@ class TestPidAlive(unittest.TestCase):
         kill.assert_called_once_with(42, 0)
 
 
+class TestTerminalStopAuthority(unittest.TestCase):
+    def entry(self):
+        return {
+            "pid": 42, "port": 9010, "route_key": "route-one",
+            "runtime_revision": 7, "holder": "tmux", "name": "stray-route",
+        }
+
+    def test_ttyd_identity_requires_exact_executable_route_and_port(self):
+        rows = {
+            42: (1, ("/opt/bin/ttyd", "-p", "9010", "-W",
+                     "-b", "/term/route-one", "bash")),
+        }
+        self.assertTrue(serve._ttyd_process_matches(self.entry(), rows))
+        self.assertFalse(serve._ttyd_process_matches(
+            {**self.entry(), "route_key": "other"}, rows))
+        self.assertFalse(serve._ttyd_process_matches(
+            {**self.entry(), "port": 9011}, rows))
+        self.assertFalse(serve._ttyd_process_matches(
+            self.entry(), {42: (1, ("python", "-p", "9010",
+                                    "-b", "/term/route-one"))}))
+
+    def test_registered_reservation_adopts_only_one_exact_live_process(self):
+        reserved = {
+            "pid": None, "port": 9010, "route_key": "route-one",
+        }
+        rows = {
+            42: (1, ("/opt/bin/ttyd", "-p", "9010",
+                     "-b", "/term/route-one")),
+            43: (1, ("/opt/bin/ttyd", "-p", "9011",
+                     "-b", "/term/route-one")),
+        }
+        with mock.patch.object(serve, "_pid_alive", return_value=True):
+            self.assertEqual(
+                serve._registered_ttyd_pid(reserved, rows), 42)
+        rows[44] = rows[42]
+        with mock.patch.object(serve, "_pid_alive", return_value=True):
+            self.assertIsNone(
+                serve._registered_ttyd_pid(reserved, rows))
+
+    def test_route_is_persisted_before_spawned_pid_is_published(self):
+        old = serve._TERMINALS
+        serve._TERMINALS = {}
+        persisted = []
+
+        def persist():
+            persisted.append({
+                key: dict(value) for key, value in serve._TERMINALS.items()
+            })
+            return True
+
+        proc = mock.Mock(pid=42)
+        try:
+            with mock.patch.object(
+                    serve, "_prepare_terminal_runtime_entry",
+                    side_effect=lambda identity, value: {
+                        **value, "kind": "card", "card_id": "card::one",
+                        "generation": 1,
+                    }), mock.patch.object(
+                        serve, "_persist_terminal_registry",
+                        side_effect=persist):
+                reserved = serve._reserve_terminal_adapter(
+                    "sid", {"route_key": "route-one"}, 9010)
+                published = serve._publish_terminal_adapter(
+                    "sid", reserved, proc)
+        finally:
+            serve._TERMINALS = old
+
+        self.assertIsNone(persisted[0]["sid"]["pid"])
+        self.assertEqual(persisted[0]["sid"]["port"], 9010)
+        self.assertEqual(persisted[0]["sid"]["adapter_status"], "spawning")
+        self.assertEqual(persisted[1]["sid"]["pid"], 42)
+        self.assertEqual(published["adapter_status"], "connecting")
+
+    def test_stop_without_owner_lease_never_reaches_process_kill(self):
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=False), \
+             mock.patch.object(serve, "_kill_pid_verified") as kill:
+            self.assertFalse(serve._stop_terminal_adapter("card", self.entry()))
+        kill.assert_not_called()
+
+    def test_stale_runtime_revision_never_reaches_process_kill(self):
+        store = mock.Mock()
+        store.authorize_terminal_stop.return_value = (False, "runtime_changed")
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_kill_pid_verified") as kill:
+            self.assertFalse(serve._stop_terminal_adapter("card", self.entry()))
+        kill.assert_not_called()
+
+    def test_process_identity_mismatch_never_reaches_process_kill(self):
+        store = mock.Mock()
+        store.authorize_terminal_stop.return_value = (True, "authorized")
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_ttyd_process_matches",
+                               return_value=False), \
+             mock.patch.object(serve, "_kill_pid_verified") as kill:
+            self.assertFalse(serve._stop_terminal_adapter("card", self.entry()))
+        kill.assert_not_called()
+
+    def test_authorized_exact_runtime_stops_the_adapter(self):
+        store = mock.Mock()
+        store.authorize_terminal_stop.return_value = (True, "authorized")
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_ttyd_process_matches",
+                               return_value=True), \
+             mock.patch.object(serve, "_kill_pid_verified",
+                               return_value=True) as kill:
+            self.assertTrue(serve._stop_terminal_adapter("card", self.entry()))
+        store.authorize_terminal_stop.assert_called_once_with(
+            "card", revision=7, route_key="route-one", pid=42, port=9010)
+        kill.assert_called_once_with(42)
+
+    def test_duplicate_scanner_is_diagnostic_only(self):
+        old = serve._TERMINALS
+        serve._TERMINALS = {
+            "card": {
+                "route_key": "route-one", "pid": 42, "port": 9010,
+            },
+        }
+        try:
+            with mock.patch.object(serve, "_process_rows", return_value={
+                42: (1, ("/opt/bin/ttyd", "-p", "9010",
+                         "-b", "/term/route-one")),
+                43: (1, ("/opt/bin/ttyd", "-p", "9011",
+                         "-b", "/term/route-one")),
+                44: (1, ("/opt/bin/ttyd", "-p", "9020",
+                         "-b", "/term/isolated")),
+            }), mock.patch.object(serve, "_kill_pid_verified") as kill:
+                conflicts = serve._diagnose_duplicate_ttyds()
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(conflicts, [{
+            "route_key": "route-one",
+            "observed_pid": 43,
+            "observed_port": 9011,
+            "expected_identity": "card",
+            "expected_pid": 42,
+            "expected_port": 9010,
+        }])
+        kill.assert_not_called()
+
+
 class TestTerminalRepaint(unittest.TestCase):
     def test_ws_handshake_is_forwarded_before_control_plane_observation(self):
         events = []
@@ -328,7 +475,7 @@ class TestTerminalRecovery(unittest.TestCase):
                                    return_value=True), \
                  mock.patch.object(serve, "_terminal_holder",
                                    return_value="tmux"), \
-                 mock.patch.object(serve, "_save_terminals") as save, \
+                 mock.patch.object(serve, "_persist_terminal_registry") as save, \
                  mock.patch.object(serve, "_control_terminal_observed") as observed:
                 self.assertEqual(serve._reap_dead_terminals(), 0)
                 retained = serve._TERMINALS["sid"]
@@ -359,11 +506,11 @@ class TestTerminalRecovery(unittest.TestCase):
                                    return_value=True), \
                  mock.patch.object(serve, "_terminal_holder",
                                    return_value="tmux"), \
-                 mock.patch.object(serve, "_kill_pid_verified",
-                                   return_value=True) as killed, \
+                 mock.patch.object(serve, "_stop_terminal_adapter",
+                                   return_value=True) as stopped, \
                  mock.patch.object(serve, "_spawn_holder_adapter",
                                    return_value=recovered) as spawn, \
-                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_persist_terminal_registry"), \
                  mock.patch.object(serve, "_control_terminal_observed"):
                 status, payload = handler._open_terminal(
                     "sid", {"sid": "sid"}, "/opt/ttyd",
@@ -373,7 +520,8 @@ class TestTerminalRecovery(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(payload["reattached"])
         port_probe.assert_called_once_with(456)
-        killed.assert_called_once_with(7)
+        stopped.assert_called_once_with(
+            "sid", entry, reason="holder adapter reattach")
         spawn.assert_called_once_with("/opt/ttyd", "sid", entry)
 
     def test_dead_adapter_with_live_holder_is_reattached_without_resume(self):
@@ -392,7 +540,7 @@ class TestTerminalRecovery(unittest.TestCase):
                  mock.patch.object(serve, "_terminal_holder", return_value="tmux"), \
                  mock.patch.object(serve, "_spawn_holder_adapter",
                                    return_value=recovered) as spawn, \
-                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_persist_terminal_registry"), \
                  mock.patch.object(serve, "_control_terminal_observed"):
                 status, payload = handler._open_terminal(
                     "sid", {"sid": "sid"}, "/opt/ttyd",
@@ -414,7 +562,7 @@ class TestTerminalRecovery(unittest.TestCase):
             with mock.patch.object(serve, "_pid_alive", return_value=False), \
                  mock.patch.object(serve, "_holder_session_alive", return_value=True), \
                  mock.patch.object(serve, "_terminal_holder", return_value="tmux"), \
-                 mock.patch.object(serve, "_save_terminals"), \
+                 mock.patch.object(serve, "_persist_terminal_registry"), \
                  mock.patch.object(serve, "_control_terminal_observed") as observed:
                 assert serve._reap_dead_terminals() == 0
                 retained = serve._TERMINALS["sid"]

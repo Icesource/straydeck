@@ -1,4 +1,5 @@
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,39 @@ class RuntimeDoctorTests(unittest.TestCase):
         self.assertEqual([item.pid for item in processes], [11, 21])
         self.assertEqual(processes[0].started_at, "Wed Jul 29 17:00:00 2026")
         run.assert_called_once()
+
+    def test_registry_reads_authoritative_sqlite_not_retired_json(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cache = Path(raw)
+            con = sqlite3.connect(cache / "control-plane.sqlite")
+            try:
+                con.execute(
+                    "CREATE TABLE terminal_runtime("
+                    "identity_key TEXT,route_key TEXT,pid INTEGER,port INTEGER,"
+                    "card_id TEXT,holder_kind TEXT,revision INTEGER,kind TEXT)"
+                )
+                con.execute(
+                    "INSERT INTO terminal_runtime VALUES(?,?,?,?,?,?,?,?)",
+                    ("sid-one", "route-one", 42, 9010, "card::one",
+                     "tmux", 7, "card"),
+                )
+                con.commit()
+            finally:
+                con.close()
+            (cache / "terminals.json").write_text(
+                '{"stale":{"pid":99,"port":9999}}')
+
+            self.assertEqual(doctor._registry(cache), [{
+                "identity": "sid-one",
+                "route": "route-one",
+                "pid": 42,
+                "port": 9010,
+                "card_id": "card::one",
+                "holder": "tmux",
+                "revision": 7,
+                "kind": "card",
+                "cache_dir": str(cache),
+            }])
 
     def test_duplicate_cache_owners_are_reported_even_on_different_ports(self):
         with tempfile.TemporaryDirectory() as raw:
