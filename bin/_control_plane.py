@@ -23,8 +23,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 LEGACY_IMPORT_VERSION = 2
+READER_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
 ATTEMPT_PREFIX = "attempt::"
 TERMINAL_PREFIX = "terminal::"
@@ -54,6 +55,7 @@ ATTENTION_PHASES = frozenset({
     "error", "unknown",
 })
 SESSION_SOURCES = frozenset({"startup", "resume", "fork", "compact", "external", "import"})
+READER_MODES = frozenset({"hidden", "split", "focus"})
 
 
 class ControlPlaneError(RuntimeError):
@@ -97,6 +99,27 @@ def _loads(value: Any, default: Any) -> Any:
         return parsed
     except (TypeError, ValueError):
         return default
+
+
+def _reader_state(value: Any) -> dict[str, Any]:
+    """Normalize the durable Reader layout stored inside Workbench state."""
+    state = value if isinstance(value, dict) else {}
+    opened = list(dict.fromkeys(
+        str(item) for item in (state.get("open") or []) if str(item).strip()
+    ))
+    active = str(state.get("active") or "") or None
+    if active not in opened:
+        active = opened[0] if opened else None
+    mode = str(state.get("mode") or "hidden")
+    if mode not in READER_MODES:
+        mode = "split"
+    try:
+        ratio = max(0.2, min(0.8, float(state.get("ratio", 0.52))))
+    except (TypeError, ValueError):
+        ratio = 0.52
+    if not active:
+        mode = "hidden"
+    return {"open": opened, "active": active, "mode": mode, "ratio": ratio}
 
 
 def _merge_card_tab_refs(current_refs: list[str],
@@ -279,6 +302,17 @@ class Store:
                       imported_at TEXT NOT NULL,
                       details_json TEXT NOT NULL DEFAULT '{}'
                     );
+
+                    CREATE TABLE resource_overrides (
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      resource_id TEXT NOT NULL,
+                      hidden INTEGER NOT NULL DEFAULT 0,
+                      title TEXT,
+                      pinned INTEGER NOT NULL DEFAULT 0,
+                      revision INTEGER NOT NULL DEFAULT 1,
+                      updated_at TEXT NOT NULL,
+                      PRIMARY KEY(card_id, resource_id)
+                    );
                     """
                 )
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -354,6 +388,31 @@ class Store:
                     "UPDATE attention SET phase_since=COALESCE(phase_since,updated_at),"
                     "observed_at=COALESCE(observed_at,updated_at)")
                 con.execute("PRAGMA user_version=3")
+                version = 3
+            if version < 4:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Reader layout already had a reserved JSON slot in Workbench,
+                # but resource suppression was mixed into reader_state.json.
+                # Keep user overrides in their own typed table so layout and
+                # resource facts can evolve independently.
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS resource_overrides (
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      resource_id TEXT NOT NULL,
+                      hidden INTEGER NOT NULL DEFAULT 0,
+                      title TEXT,
+                      pinned INTEGER NOT NULL DEFAULT 0,
+                      revision INTEGER NOT NULL DEFAULT 1,
+                      updated_at TEXT NOT NULL,
+                      PRIMARY KEY(card_id, resource_id)
+                    )
+                    """
+                )
+                con.execute("PRAGMA user_version=4")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -813,8 +872,7 @@ class Store:
                 "failed_attempts": failed_attempts}
 
     def _apply_workbench_locked(self, con: sqlite3.Connection, profile: str, action: str,
-                                card_id: str | None, *, reader: dict[str, Any] | None = None,
-                                tab_ref: str | None = None,
+                                card_id: str | None, *, tab_ref: str | None = None,
                                 expected_revision: int | None = None) -> dict[str, Any]:
         row = con.execute("SELECT * FROM workbench_state WHERE profile=?", (profile,)).fetchone()
         if not row:
@@ -852,10 +910,6 @@ class Store:
             opened = [x for x in opened if x != target]
             if active == target:
                 active = opened[-1] if opened else None
-        elif action == "reader":
-            if not card_id:
-                raise ValueError("card_id is required")
-            readers[card_id] = reader or {}
         elif action != "replace":
             raise ValueError(f"invalid workbench action: {action}")
         opened_cards = [ref for ref in opened if ref.startswith(CARD_PREFIX)]
@@ -874,7 +928,7 @@ class Store:
                 "revision": new_revision}
 
     def apply_workbench(self, action: str, card_id: str | None = None, *,
-                        profile: str = "default", reader: dict[str, Any] | None = None,
+                        profile: str = "default",
                         expected_revision: int | None = None,
                         event_id: str | None = None) -> dict[str, Any]:
         self.initialize()
@@ -882,15 +936,163 @@ class Store:
             if event_id and con.execute("SELECT 1 FROM events WHERE event_id=?", (event_id,)).fetchone():
                 return self._workbench_row(con, profile)
             state = self._apply_workbench_locked(
-                con, profile, action, card_id, reader=reader,
+                con, profile, action, card_id,
                 expected_revision=expected_revision)
             event_type = {"open": "TabOpened", "activate": "TabActivated",
-                          "close": "TabClosed", "reader": "ReaderChanged"}.get(
-                              action, "WorkbenchChanged")
+                          "close": "TabClosed"}.get(action, "WorkbenchChanged")
             self._event(con, event_type, card_id=card_id,
                         payload={"profile": profile, "revision": state["revision"]},
                         event_id=event_id)
             return state
+
+    def apply_reader_intent(self, card_id: str, action: str, *,
+                            resource_id: str | None = None,
+                            mode: str | None = None,
+                            ratio: float | None = None,
+                            expected_revision: int | None = None,
+                            event_id: str | None = None) -> dict[str, Any]:
+        """Apply one causal Reader command without replacing another view's state."""
+        if action not in {"open", "activate", "close", "mode", "ratio"}:
+            raise ValueError(f"invalid reader action: {action}")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return self._workbench_row(con, "default")
+            row = con.execute(
+                "SELECT reader_json,revision FROM workbench_state "
+                "WHERE profile='default'",
+            ).fetchone()
+            revision = int(row["revision"])
+            if expected_revision is not None and int(expected_revision) != revision:
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {revision}")
+            if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+                raise KeyError(card_id)
+            readers = _loads(row["reader_json"], {})
+            current = _reader_state(readers.get(card_id))
+            if action in {"open", "activate"}:
+                rid = str(resource_id or "").strip()
+                if not rid:
+                    raise ValueError("resource_id is required")
+                if rid not in current["open"]:
+                    current["open"].append(rid)
+                current["active"] = rid
+                if action == "open" and current["mode"] == "hidden":
+                    current["mode"] = "split"
+            elif action == "close":
+                rid = str(resource_id or "").strip()
+                if not rid:
+                    raise ValueError("resource_id is required")
+                at = current["open"].index(rid) if rid in current["open"] else 0
+                current["open"] = [item for item in current["open"] if item != rid]
+                if current["active"] == rid:
+                    current["active"] = (
+                        current["open"][max(0, at - 1)] if current["open"] else None
+                    )
+                if not current["active"]:
+                    current["mode"] = "hidden"
+            elif action == "mode":
+                if mode not in READER_MODES:
+                    raise ValueError(f"invalid reader mode: {mode}")
+                current["mode"] = str(mode)
+            else:
+                try:
+                    current["ratio"] = max(0.2, min(0.8, float(ratio)))
+                except (TypeError, ValueError):
+                    raise ValueError("ratio must be numeric") from None
+            readers[card_id] = _reader_state(current)
+            now = _now()
+            new_revision = revision + 1
+            con.execute(
+                "UPDATE workbench_state SET reader_json=?,revision=?,updated_at=? "
+                "WHERE profile='default'",
+                (_json(readers), new_revision, now),
+            )
+            self._event(
+                con, "ReaderChanged", card_id=card_id,
+                payload={
+                    "profile": "default", "revision": new_revision,
+                    "action": action, "resource_id": resource_id,
+                },
+                event_id=event_id,
+            )
+            return self._workbench_row(con, "default")
+
+    def resource_overrides(self, card_id: str) -> dict[str, dict[str, Any]]:
+        self.initialize()
+        with self.connect() as con:
+            return {
+                row["resource_id"]: {
+                    "hidden": bool(row["hidden"]), "title": row["title"],
+                    "pinned": bool(row["pinned"]), "revision": int(row["revision"]),
+                }
+                for row in con.execute(
+                    "SELECT resource_id,hidden,title,pinned,revision "
+                    "FROM resource_overrides WHERE card_id=?",
+                    (card_id,),
+                )
+            }
+
+    def set_resource_override(self, card_id: str, resource_id: str, *,
+                              hidden: bool | None = None,
+                              title: str | None = None,
+                              pinned: bool | None = None,
+                              expected_revision: int | None = None,
+                              event_id: str | None = None) -> dict[str, Any]:
+        resource_id = str(resource_id or "").strip()
+        if not resource_id:
+            raise ValueError("resource_id is required")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                row = con.execute(
+                    "SELECT * FROM resource_overrides "
+                    "WHERE card_id=? AND resource_id=?",
+                    (card_id, resource_id),
+                ).fetchone()
+                return dict(row) if row else {}
+            if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+                raise KeyError(card_id)
+            row = con.execute(
+                "SELECT * FROM resource_overrides "
+                "WHERE card_id=? AND resource_id=?",
+                (card_id, resource_id),
+            ).fetchone()
+            revision = int(row["revision"]) if row else 0
+            if expected_revision is not None and int(expected_revision) != revision:
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {revision}")
+            values = {
+                "hidden": int(bool(hidden)) if hidden is not None
+                else int(row["hidden"]) if row else 0,
+                "title": title if title is not None
+                else row["title"] if row else None,
+                "pinned": int(bool(pinned)) if pinned is not None
+                else int(row["pinned"]) if row else 0,
+            }
+            now = _now()
+            con.execute(
+                "INSERT INTO resource_overrides"
+                "(card_id,resource_id,hidden,title,pinned,revision,updated_at) "
+                "VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(card_id,resource_id) DO UPDATE SET "
+                "hidden=excluded.hidden,title=excluded.title,pinned=excluded.pinned,"
+                "revision=excluded.revision,updated_at=excluded.updated_at",
+                (card_id, resource_id, values["hidden"], values["title"],
+                 values["pinned"], revision + 1, now),
+            )
+            self._event(
+                con, "ResourceOverrideChanged", card_id=card_id,
+                payload={
+                    "resource_id": resource_id, "hidden": bool(values["hidden"]),
+                    "pinned": bool(values["pinned"]), "revision": revision + 1,
+                },
+                event_id=event_id,
+            )
+            return {
+                "card_id": card_id, "resource_id": resource_id,
+                **values, "revision": revision + 1, "updated_at": now,
+            }
 
     def apply_system_tab(self, action: str, tab_ref: str, *,
                          profile: str = "default",
@@ -1165,7 +1367,7 @@ class Store:
         self.initialize()
         with self.connect() as con:
             tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
-                      "attention", "events")
+                      "attention", "resource_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}
             return {"schema_version": int(con.execute("PRAGMA user_version").fetchone()[0]),
@@ -1196,6 +1398,9 @@ class Store:
             for cid in wb["open_card_ids"]:
                 if cid not in known:
                     errors.append({"code": "unknown_open_card", "card_id": cid})
+            for cid in wb["reader_by_card"]:
+                if cid not in known:
+                    errors.append({"code": "unknown_reader_card", "card_id": cid})
             for row in con.execute("SELECT source,details_json FROM legacy_imports"):
                 details = _loads(row["details_json"], {})
                 for conflict in details.get("conflicts") or []:
@@ -1234,6 +1439,101 @@ def _legacy_fingerprint(paths: list[Path]) -> str:
         except OSError:
             h.update(b"missing")
     return h.hexdigest()
+
+
+def import_reader_state(cache_dir: os.PathLike[str] | str,
+                        db_path: os.PathLike[str] | str | None = None, *,
+                        allow_migrate: bool = False) -> dict[str, Any]:
+    """Import the retired Reader JSON writer into typed SQLite state once.
+
+    Reader layout belongs to the global Workbench revision. Per-resource user
+    choices are a separate axis and therefore land in ``resource_overrides``.
+    Existing authoritative rows always win; this maintenance command cannot
+    roll a newer SQLite choice back to an older JSON snapshot.
+    """
+    cache = Path(cache_dir)
+    path = cache / "reader_state.json"
+    store = Store(db_path or cache / "control-plane.sqlite")
+    store.initialize(allow_migrate=allow_migrate)
+    h = hashlib.sha256()
+    h.update(f"reader-import-v{READER_IMPORT_VERSION}\0".encode())
+    try:
+        h.update(path.read_bytes())
+    except OSError:
+        h.update(b"missing")
+    fingerprint = h.hexdigest()
+    source = f"reader-state-json-v{READER_IMPORT_VERSION}"
+    with store.connect() as con:
+        prior = con.execute(
+            "SELECT fingerprint,details_json FROM legacy_imports WHERE source=?",
+            (source,),
+        ).fetchone()
+        if prior and prior["fingerprint"] == fingerprint:
+            details = _loads(prior["details_json"], {})
+            return {**details, "changed": False, "fingerprint": fingerprint}
+
+    raw = _read_json(path, {})
+    doc = raw if isinstance(raw, dict) else {}
+    imported_layouts = 0
+    imported_overrides = 0
+    skipped_cards: list[str] = []
+    now = _now()
+    with store.transaction() as con:
+        row = con.execute(
+            "SELECT reader_json,revision FROM workbench_state WHERE profile='default'",
+        ).fetchone()
+        readers = _loads(row["reader_json"], {})
+        for card_id, legacy in doc.items():
+            card_id = str(card_id)
+            if not isinstance(legacy, dict):
+                continue
+            if not con.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+                skipped_cards.append(card_id)
+                continue
+            if card_id not in readers:
+                readers[card_id] = _reader_state(legacy)
+                imported_layouts += 1
+            for rid in dict.fromkeys(
+                    str(item) for item in (legacy.get("hidden") or [])
+                    if str(item).strip()):
+                result = con.execute(
+                    "INSERT OR IGNORE INTO resource_overrides"
+                    "(card_id,resource_id,hidden,title,pinned,revision,updated_at) "
+                    "VALUES(?,?,1,NULL,0,1,?)",
+                    (card_id, rid, now),
+                )
+                imported_overrides += result.rowcount
+        revision = int(row["revision"])
+        if imported_layouts:
+            revision += 1
+            con.execute(
+                "UPDATE workbench_state SET reader_json=?,revision=?,updated_at=? "
+                "WHERE profile='default'",
+                (_json(readers), revision, now),
+            )
+        details = {
+            "changed": bool(imported_layouts or imported_overrides),
+            "fingerprint": fingerprint,
+            "imported": {
+                "reader_layouts": imported_layouts,
+                "resource_overrides": imported_overrides,
+            },
+            "skipped_cards": skipped_cards,
+            "workbench_revision": revision,
+        }
+        con.execute(
+            "INSERT INTO legacy_imports(source,fingerprint,imported_at,details_json) "
+            "VALUES(?,?,?,?) ON CONFLICT(source) DO UPDATE SET "
+            "fingerprint=excluded.fingerprint,imported_at=excluded.imported_at,"
+            "details_json=excluded.details_json",
+            (source, fingerprint, now, _json(details)),
+        )
+        store._event(
+            con, "ReaderStateImported", card_id=None,
+            payload=details["imported"],
+            event_id="reader-import::" + fingerprint,
+        )
+    return details
 
 
 def import_legacy(cache_dir: os.PathLike[str] | str,

@@ -96,6 +96,14 @@ The content pipeline and runtime control plane have different ownership:
   Legacy import is available solely through the offline
   `bin/control-plane.py import` maintenance command, which refuses to run while
   a serve process owns the cache.
+- Workbench tab order and per-Card Reader layout now share the revisioned
+  `workbench_state` command stream. Browser clients send one causal intent at a
+  time; they never replace the SQLite state with a DOM/localStorage snapshot.
+  Resource rename/pin/hide choices are separate typed `resource_overrides`.
+- `terminal-tabs.json` and `reader_state.json` are no longer runtime
+  projections or fallbacks. They may be read only by the explicit offline
+  `control-plane.py import` / `import-reader` maintenance commands under the
+  cache owner lease.
 - user lifecycle commands resolve a stable Card and commit
   `cards.work_state` before touching compatibility JSON. Delete and sub-card
   teardown use `deleting → cleanup → deleted`; a failed cleanup remains
@@ -144,7 +152,7 @@ claude-stray/
 │   ├── _created.py               # DD-030: card creation registry (fcntl-locked, atomic)
 │   ├── _control_plane.py         # DD-048: SQLite Card/Attempt/Session/Terminal/Workbench owner
 │   ├── _attention.py             # DD-050: version-neutral Hook inbox + read-only Attention view
-│   ├── control-plane.py          # DD-048 import/audit/snapshot diagnostic CLI
+│   ├── control-plane.py          # DD-048 offline imports/audit/snapshot diagnostic CLI
 │   ├── _merge.py                 # DD-031: sub-card merge orchestration (queue + landing plan)
 │   ├── _subcards.py              # DD-025: sub-card registration (spawn/list/close)
 │   ├── _worktree.py              # Worktree lifecycle helpers (create/clean up git worktrees)

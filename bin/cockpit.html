@@ -3058,7 +3058,7 @@
     res.innerHTML=extResHtml(ea,rid)+locResHtml(la);
     if(row&&row.id) loadReaderResources(row,res,la);
   }
-  const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
+  const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_REVISIONS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();let READER_POLL=null;
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',commits:'●',url:'↗'})[k]||'FILE'}
   function readerRailHead(){return `<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源</div><div class="rail-sub">按对象类型分组 · 点击在中央展开</div></div>`}
   function readerResRow(r,domain){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
@@ -3105,7 +3105,7 @@
       // Keep the initialization marker across polling snapshots.  Dropping it made every
       // other 4s refresh look like a first load and restore stale server state, so a tab
       // opened by the first click could disappear before its state save completed.
-      READER_CARDS[card]={...d,loaded:!!old.loaded};(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
+      READER_CARDS[card]={...d,loaded:!!old.loaded};READER_REVISIONS[card]=Number(d.workbench_revision||READER_REVISIONS[card]||0);(d.resources||[]).forEach(x=>READER_ITEMS[x.id]=x);
       const rail=StrayWorkbenchState.buildResourceRailModel(d.resources||[]);
       let rows=rail.externalGroups.map(group=>readerTypeGroup(group.type,group.items)).join('');
       rows+=readerMaterialsHtml(rail.localMaterials,rail.localSearchEnabled);
@@ -3148,7 +3148,28 @@
     }catch(error){toast('隐藏资料失败：'+String(error&&error.message||error));}
   }
   function readerState(card){return WORKBENCH.reader(card)}
-  function saveReaderState(card){const payload=JSON.stringify({card,state:WORKBENCH.readerSnapshot(card)});return WORKBENCH.enqueue('reader:'+card,()=>fetch(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));}
+  function readerEvent(card,action){
+    const nonce=(globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+    return 'reader::'+card+'::'+action+'::'+nonce;
+  }
+  function saveReaderIntent(card,intent){
+    const eventId=readerEvent(card,intent.action);
+    return WORKBENCH.enqueue('reader:'+card,async()=>{
+      for(let attempt=0;attempt<2;attempt++){
+        const payload={card,...intent,expected_revision:Number(READER_REVISIONS[card]||0),event_id:eventId};
+        const q=await fetchDeadline(ORIGIN+'/api/reader/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)},2500);
+        const d=await q.json().catch(()=>({}));
+        if(q.ok){if(Number.isFinite(Number(d.workbench_revision)))READER_REVISIONS[card]=Number(d.workbench_revision);return d;}
+        if(q.status===409&&Number.isFinite(Number(d.workbench_revision))){READER_REVISIONS[card]=Number(d.workbench_revision);continue;}
+        throw new Error(d.error||'reader intent '+q.status);
+      }
+      throw new Error('reader intent conflict');
+    }).catch(()=>loadReaderResourcesForCard(card));
+  }
+  function loadReaderResourcesForCard(card){
+    const m=document.getElementById('termModal'),res=m&&m.querySelector('.termres'),row=(DATA.allRows||DATA.rows||[]).find(item=>item.id===card);
+    if(!m||!res||!row)return null;delete READER_LOADS[card];return loadReaderResources(row,res,codeLocList(row),true);
+  }
   function restoreReader(card,state){if(!READER_CARDS[card])return;const valid=id=>!!READER_ITEMS[id],open=(state.open||[]).filter(valid),active=valid(state.active)?state.active:(open[0]||null);WORKBENCH.dispatch({type:'READER_RESTORE',card,state:{open,active,mode:state.mode||'split',ratio:state.ratio||.52}});renderReader(card);}
 
   // Remote pages need the Chrome profile's first-party SSO session. A normal
@@ -3183,10 +3204,10 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderState(card);}
-  function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderState(card);}
-  function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderState(card);if(document.body.classList.contains('surface-mode'))restoreWorkSurfaceFocus();}
-  function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card);WORKBENCH.dispatch({type:'READER_MODE',card,mode:s.mode==='focus'?'split':'focus'});renderReader(card);saveReaderState(card);}
+  function openReaderResource(rid){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});}
+  function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderIntent(card,{action:'close',rid});}
+  function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderIntent(card,{action:'mode',mode:'hidden'});if(document.body.classList.contains('surface-mode'))restoreWorkSurfaceFocus();}
+  function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card),mode=s.mode==='focus'?'split':'focus';WORKBENCH.dispatch({type:'READER_MODE',card,mode});renderReader(card);saveReaderIntent(card,{action:'mode',mode});}
   function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true,true);}
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active];if(r&&r.url)openExternalUrl(r.url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=READER_ITEMS[id];return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
@@ -3212,8 +3233,8 @@
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
     if(r.type==='url'&&window.__TAURI__?.core){delete body.dataset.readerRid;delete body.dataset.readerStatus;showNativeResource(r);}
     else if(!READER_SOURCE.has(rid)&&(r.type==='url'||r.kind==='html'||r.kind==='image'||r.kind==='pdf')){delete body.dataset.readerRid;delete body.dataset.readerStatus;hideNativeResource();NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');let src=r.url,sb='';if(r.type==='url')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';else{src=readerPreviewUrl(r);if(r.kind==='html')sb='allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin';}const f=readerFrame(r,src,sb);[...body.children].forEach(x=>x.hidden=true);if(f.parentNode!==body)body.appendChild(f);f.hidden=false;trimReaderFrames();}
-    else{if(!forceReload&&body.dataset.readerRid===rid&&(body.dataset.readerStatus==='loading'||body.dataset.readerStatus==='ready')){renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);return;}hideNativeResource();const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible'),paint=snapshot=>{body.innerHTML=snapshot.html;body.dataset.readerRid=rid;body.dataset.readerStatus='ready';body.dataset.mtime=String(snapshot.mtime||0);};let cached=READER_CONTENT.get(rid);if(cached&&!forceReload)paint(cached);else{body.dataset.readerRid=rid;body.dataset.readerStatus='loading';body.innerHTML=cached?cached.html:'<div class="readerempty">正在读取…</div>';let load=READER_CONTENT_LOADS.get(rid);if(!load||forceReload){load=fetchDeadline(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid),{},6000).then(x=>{if(!x.ok)throw new Error('reader '+x.status);return x.json();}).then(d=>{const text=d.text||'',snapshot={html:r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):r.kind==='diff'?diffReaderHtml(d):codeHtml(text||'暂无可显示的文本变更',false),mtime:d.mtime||0};READER_CONTENT.set(rid,snapshot);return snapshot;}).finally(()=>{if(READER_CONTENT_LOADS.get(rid)===load)READER_CONTENT_LOADS.delete(rid);});READER_CONTENT_LOADS.set(rid,load);}load.then(snapshot=>{if(readerViewCurrent(card,rid,token))paint(snapshot);}).catch(()=>{if(readerViewCurrent(card,rid,token)){body.innerHTML='<div class="readerempty">读取失败</div>';body.dataset.readerStatus='error';}});}}
-    renderReaderTabsOnly(card);if(!noSave)saveReaderState(card);}
+    else{if(!forceReload&&body.dataset.readerRid===rid&&(body.dataset.readerStatus==='loading'||body.dataset.readerStatus==='ready')){renderReaderTabsOnly(card);if(!noSave)saveReaderIntent(card,{action:'activate',rid});return;}hideNativeResource();const token=NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible'),paint=snapshot=>{body.innerHTML=snapshot.html;body.dataset.readerRid=rid;body.dataset.readerStatus='ready';body.dataset.mtime=String(snapshot.mtime||0);};let cached=READER_CONTENT.get(rid);if(cached&&!forceReload)paint(cached);else{body.dataset.readerRid=rid;body.dataset.readerStatus='loading';body.innerHTML=cached?cached.html:'<div class="readerempty">正在读取…</div>';let load=READER_CONTENT_LOADS.get(rid);if(!load||forceReload){load=fetchDeadline(ORIGIN+'/api/reader/content?card='+encodeURIComponent(card)+'&rid='+encodeURIComponent(rid),{},6000).then(x=>{if(!x.ok)throw new Error('reader '+x.status);return x.json();}).then(d=>{const text=d.text||'',snapshot={html:r.kind==='markdown'&&!READER_SOURCE.has(rid)?markdownHtml(text):r.kind==='diff'?diffReaderHtml(d):codeHtml(text||'暂无可显示的文本变更',false),mtime:d.mtime||0};READER_CONTENT.set(rid,snapshot);return snapshot;}).finally(()=>{if(READER_CONTENT_LOADS.get(rid)===load)READER_CONTENT_LOADS.delete(rid);});READER_CONTENT_LOADS.set(rid,load);}load.then(snapshot=>{if(readerViewCurrent(card,rid,token))paint(snapshot);}).catch(()=>{if(readerViewCurrent(card,rid,token)){body.innerHTML='<div class="readerempty">读取失败</div>';body.dataset.readerStatus='error';}});}}
+    renderReaderTabsOnly(card);if(!noSave)saveReaderIntent(card,{action:'activate',rid});}
   function renderReaderTabsOnly(card){const m=document.getElementById('termModal'),s=readerState(card);m&&m.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',(x.getAttribute('onclick')||'').includes(s.active||'___')));}
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true,true);toast('资料已自动更新');}}
   if(!READER_POLL)READER_POLL=setInterval(()=>{const m=document.getElementById('termModal'),row=m&&findRowForSid(m.dataset.sid),res=m&&m.querySelector('.termres');if(row&&res&&m.style.display!=='none')loadReaderResources(row,res,codeLocList(row),false);},4000);

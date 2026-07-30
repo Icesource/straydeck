@@ -85,7 +85,7 @@ audited importer 与 authoritative cutover；切换目标是把旧源限定为�
 权威角色、漂移风险与按依赖排序的最小退役批次。旧 JSON writer 的最终退役仍属于 P1
 收尾，P1 后续以该清单验收；本阶段尚未整体关闭。
 
-**2026-07-30 P1 writer 收尾进度**：前三批已完成。第一批退役 reverse import：普通
+**2026-07-30 P1 writer 收尾进度**：前四批已完成。第一批退役 reverse import：普通
 serve 启动只
 初始化/迁移 schema 并 reconcile 当前进程，不再读取旧 JSON 写回 SQLite；运行时 HTTP
 import 返回 410。显式 `bin/control-plane.py import` 取得 cache owner lease 后才可执行，
@@ -98,7 +98,11 @@ Hook 只向原子、版本中立的 v1 inbox 投递事实，不再打开 SQLite 
 cache owner serve 绑定 Session 后以自身 schema 单点提交。schema v3 区分
 `phase_since` 与 `observed_at`，拒绝迟到事件且不重置同阶段计时；`/api/live`、SSE、
 desktop feed 和 subcard context 全部切为 SQLite read projection。下一批进入
-Reader/terminal Workbench revision 收口。
+Reader/terminal Workbench revision 收口。第四批现已收口 Workbench：
+`terminal-tabs.json` 与 `reader_state.json` 的运行时 reader/writer 全部删除；
+tab 与 Reader 布局共享 revisioned SQLite intent 流，资源 hide/rename/pin 使用独立的
+typed override。两个旧文件只保留显式离线导入，已有 SQLite 状态优先且维护命令必须取得
+cache owner lease。下一批进入 Terminal Supervisor 注册表收口。
 
 **2026-07-28 补充**：生产暴露了 checkout、长驻 serve/desktop 与短命 Hook 的 release
 并不原子。新 Hook 曾热迁移旧服务正在使用的 SQLite，导致终端 WebSocket 被附带的控制面

@@ -54,7 +54,6 @@ def test_control_plane_cutover_flags_persist_in_config(tmp_path, monkeypatch):
 
 def test_open_and_close_are_card_first_and_close_preserves_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
     monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     (tmp_path / "created-cards.json").write_text("{}")
@@ -75,7 +74,8 @@ def test_open_and_close_are_card_first_and_close_preserves_runtime(tmp_path, mon
     assert status == 200
     assert opened["identity"] == "sid-http"
     assert opened["workbench"]["open_card_ids"] == [created["card_id"]]
-    assert json.loads((tmp_path / "terminal-tabs.json").read_text())["sids"] == ["sid-http"]
+    assert serve._control_terminal_tabs_doc(store)["sids"] == ["sid-http"]
+    assert not (tmp_path / "terminal-tabs.json").exists()
 
     revision = store.workbench()["revision"]
     status, closed = h._handle_card_close({
@@ -84,17 +84,15 @@ def test_open_and_close_are_card_first_and_close_preserves_runtime(tmp_path, mon
     })
     assert status == 200 and closed["runtime_preserved"] is True
     assert store.workbench()["open_card_ids"] == []
-    # The legacy projection contains both token and SID during handoff in old
-    # versions. Closing a card is now one SQLite revision, not close -> reopen
-    # -> close as each identity is forgotten independently.
+    # Closing a card is one SQLite revision, not a chain of SID/token edits.
     assert store.workbench()["revision"] == revision + 1
-    assert json.loads((tmp_path / "terminal-tabs.json").read_text())["sids"] == []
+    assert serve._control_terminal_tabs_doc(store)["sids"] == []
+    assert not (tmp_path / "terminal-tabs.json").exists()
     assert serve._TERMINALS["sid-http"] is terminal
 
 
 def test_open_rekeys_live_codex_terminal_from_launch_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
     monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     store = serve._control_store()
@@ -120,7 +118,6 @@ def test_open_rekeys_live_codex_terminal_from_launch_token(tmp_path, monkeypatch
 
 def test_legacy_tab_endpoint_is_an_ordered_adapter_to_sqlite(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     serve._TERMINAL_TAB_INTENTS.clear()
     store = serve._control_store()
@@ -151,7 +148,6 @@ def test_legacy_tab_endpoint_is_an_ordered_adapter_to_sqlite(tmp_path, monkeypat
 def test_resident_chat_survives_authoritative_workbench_reconciliation(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     serve._TERMINAL_TAB_INTENTS.clear()
     store = serve._control_store()
@@ -208,6 +204,78 @@ def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     assert status == 200
     assert result["card_id"] == created["card_id"]
     assert 1 <= len(result["events"]) <= 2
+
+
+def test_reader_resources_and_intents_use_sqlite_authority(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", tmp_path / "dashboard.json")
+    monkeypatch.setattr(serve, "_RESOURCE_ENRICHER", None)
+    store = serve._control_store()
+    created = store.create_card(
+        idempotency_key="reader-http", cwd=str(tmp_path), open_tab=False,
+    )
+    card_id = created["card_id"]
+
+    class Reader:
+        items = {
+            "visible": {"id": "visible", "card_id": card_id, "type": "file"},
+            "hidden": {"id": "hidden", "card_id": card_id, "type": "file"},
+        }
+
+        def collect(self, _card, _root, _metas):
+            return {"resources": list(self.items.values())}
+
+        def get(self, rid, requested_card):
+            item = self.items.get(rid)
+            return item if item and item["card_id"] == requested_card else None
+
+    monkeypatch.setattr(serve, "_READER", Reader())
+    store.set_resource_override(card_id, "hidden", hidden=True)
+    h = _handler()
+    h.path = "/api/reader/resources?card=" + card_id
+
+    status, resources = h._handle_reader_resources()
+
+    assert status == 200
+    assert [item["id"] for item in resources["resources"]] == ["visible"]
+    revision = resources["workbench_revision"]
+    status, opened = h._handle_reader_state_save({
+        "card": card_id, "action": "open", "rid": "visible",
+        "expected_revision": revision, "event_id": "reader-http-open",
+    })
+    assert status == 200
+    assert opened["state"]["active"] == "visible"
+    assert opened["state"]["mode"] == "split"
+
+    status, stale = h._handle_reader_state_save({
+        "card": card_id, "action": "close", "rid": "visible",
+        "expected_revision": revision, "event_id": "reader-http-stale",
+    })
+    assert status == 409
+    assert stale["state"]["active"] == "visible"
+
+    status, hidden = h._handle_reader_hide({
+        "card": card_id, "rid": "visible", "event_id": "reader-http-hide",
+    })
+    assert status == 200 and hidden["hidden"] == 1
+    assert store.resource_overrides(card_id)["visible"]["hidden"] is True
+
+
+def test_reader_state_rejects_ambiguous_full_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    card_id = store.create_card(
+        idempotency_key="reader-snapshot", open_tab=False,
+    )["card_id"]
+
+    status, payload = _handler()._handle_reader_state_save({
+        "card": card_id,
+        "state": {"open": ["stale"], "active": "stale", "mode": "split"},
+    })
+
+    assert status == 400
+    assert payload["error"] == "reader_intent_required"
+    assert store.workbench()["reader_by_card"] == {}
 
 
 def test_card_state_drains_session_start_before_reply(tmp_path, monkeypatch):
@@ -352,7 +420,6 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     monkeypatch.setattr(serve, "ARCHIVE_DIR", tmp_path / "archive")
     monkeypatch.setattr(serve, "DASHBOARD_JSON", tmp_path / "dashboard.json")
     monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tmp_path / "terminal-tabs.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     (tmp_path / "created-cards.json").write_text("{}")
     store = serve._control_store()

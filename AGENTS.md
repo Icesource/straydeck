@@ -60,6 +60,12 @@ the behavior on current `main`.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move
   that tab.
+- Workbench tabs and Reader layout are one revisioned SQLite command stream.
+  `terminal-tabs.json` and `reader_state.json` are retired offline import
+  inputs: ordinary serve/UI code must never read, write or project them.
+  Reader open/activate/close/mode/ratio changes are causal intents, while
+  rename/pin/hide live in typed `resource_overrides`; never replace either
+  state from a browser snapshot.
 - `dashboard.json` is a derived view, not the control plane.  DD-048's
   `control-plane.sqlite` is the accepted runtime authority.  Production `9876`
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;

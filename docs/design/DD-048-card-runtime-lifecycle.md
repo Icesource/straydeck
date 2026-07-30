@@ -693,6 +693,24 @@ cache owner lease；live serve 持锁时命令返回失败，不允许在线并�
 open cards 均为空；HTTP import 返回 410，证明重启不再形成
 `legacy JSON -> SQLite` 的反向控制边。
 
+### 11.3 2026-07-30 Workbench 与 Reader 单写收口
+
+Workbench 的 tab 集合、active tab、稳定顺序和每张 Card 的 Reader
+`open/active/mode/ratio` 现统一存放于 SQLite `workbench_state`，共用一个 revision。
+旧 SID/token HTTP 入口只把 `open/activate/close` 翻译为 Card intent；它不再读写
+`terminal-tabs.json`。Reader 前端同样只发送单个带 event id 和 expected revision 的
+intent，服务端在事务中合并；浏览器不能用整份 DOM/localStorage 快照覆盖其他窗口的更新。
+
+资源 `hidden/title/pinned` 不属于 Reader 布局，schema v4 将它们存入独立的
+`resource_overrides` 表。`reader_state.json` 的旧布局和 hidden 选择只可通过
+`python3 bin/control-plane.py --cache <cache> import-reader` 离线、幂等导入；命令与
+serve 共用 cache owner lease，已有 SQLite 选择永远优先。普通启动和运行时请求不会读取、
+写回或投影 `reader_state.json` / `terminal-tabs.json`。
+
+本批退出证据包括：两个旧文件的运行时 writer/reader 不再可达；SQLite intent 的乱序、
+幂等与跨 Card 合并测试；Reader、共享终端、LAN 工作面浏览器契约；以及隔离真实 serve
+重启后旧文件 fingerprint/mtime 不改变且不能复活已关闭 tab。
+
 ---
 
 ## 12. 必须通过的端到端验收矩阵

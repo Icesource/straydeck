@@ -64,19 +64,24 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
     }
     monkeypatch.setattr(serve, "CREATED_JSON", created)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    tabs = tmp_path / "terminal-tabs.json"
-    tabs.write_text(json.dumps({"sids": ["other", "new-token"], "active": "new-token"}))
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tabs)
     monkeypatch.setattr(serve, "_TERMINALS", terminals)
     monkeypatch.setattr(serve, "_save_terminals", lambda: None)
+    store = serve._control_store()
+    card = store.create_card(
+        agent="codex", idempotency_key="rekey-card",
+        launch_token="new-token",
+    )
+    assert serve._control_terminal_tabs_doc(store)["sids"] == ["new-token"]
 
     serve._rekey_captured_terminals()
 
     assert "new-token" not in terminals
     assert terminals["codex-sid"]["route_key"] == "new-token"
-    assert json.loads(tabs.read_text()) == {
-        "sids": ["other", "codex-sid"], "active": "codex-sid",
+    assert serve._control_terminal_tabs_doc(store) == {
+        "sids": ["codex-sid"], "active": "codex-sid",
     }
+    assert store.card(card["card_id"])["current_session_id"] == "codex-sid"
+    assert not (tmp_path / "terminal-tabs.json").exists()
     h = object.__new__(serve.Handler)
     assert h._term_url("codex-sid").startswith("/term/new-token/")
 
@@ -88,25 +93,33 @@ def test_launch_token_is_exported_inside_tmux_command():
     assert serve._with_launch_token("codex", "STRAY_CHAT_TOKEN", None) == "codex"
 
 
-def test_dead_provisional_tab_is_not_restored_forever(tmp_path, monkeypatch):
+def test_failed_provisional_runtime_never_deletes_card_tab_intent(tmp_path, monkeypatch):
     created = tmp_path / "created-cards.json"
     created.write_text(json.dumps({
         "new-dead": {"sid": None, "agent": "codex", "created_at": 1},
         "new-live": {"sid": None, "agent": "codex", "created_at": 2},
     }))
-    tabs = tmp_path / "terminal-tabs.json"
-    tabs.write_text(json.dumps({
-        "sids": ["real-card", "new-dead", "new-live"], "active": "new-dead",
-    }))
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "CREATED_JSON", created)
-    monkeypatch.setattr(serve, "TERMINAL_TABS_JSON", tabs)
     monkeypatch.setattr(serve, "_TERMINALS", {"new-live": {"pid": 7}})
     monkeypatch.setattr(serve, "_save_terminals", lambda: None)
+    store = serve._control_store()
+    dead = store.create_card(
+        agent="codex", idempotency_key="dead-card", launch_token="new-dead",
+    )
+    live = store.create_card(
+        agent="codex", idempotency_key="live-card", launch_token="new-live",
+    )
+    store.apply_workbench("activate", dead["card_id"])
 
     doc = serve._sanitize_provisional_terminal_tabs()
 
-    assert doc == {"sids": ["real-card", "new-live"], "active": "new-live"}
-    assert json.loads(tabs.read_text()) == doc
-    assert "new-dead" not in json.loads(created.read_text())
+    assert doc == {
+        "sids": ["new-dead", "new-live"], "active": "new-dead",
+    }
+    assert store.workbench()["open_card_ids"] == [
+        dead["card_id"], live["card_id"],
+    ]
+    assert "new-dead" in json.loads(created.read_text())
     assert "new-live" in json.loads(created.read_text())
+    assert not (tmp_path / "terminal-tabs.json").exists()

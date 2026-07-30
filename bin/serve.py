@@ -554,20 +554,10 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
         raise ValueError("unsupported launch token")
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
 TERMINALS_JSON = CACHE_DIR / "terminals.json"
-TERMINAL_TABS_JSON = CACHE_DIR / "terminal-tabs.json"
 _TERMINAL_TAB_INTENTS = {}
 _TERMINAL_TAB_INTENTS_LOCK = threading.Lock()
 _BROWSER_COOKIES = []
 _BROWSER_COOKIES_LOCK = threading.Lock()
-
-
-def _load_terminal_tabs() -> dict:
-    try:
-        doc = json.loads(TERMINAL_TABS_JSON.read_text())
-        sids = [str(s) for s in (doc.get("sids") or []) if s]
-        return {"sids": list(dict.fromkeys(sids))[:12], "active": str(doc.get("active") or "")}
-    except Exception:
-        return {"sids": [], "active": ""}
 
 
 def _control_authoritative() -> bool:
@@ -580,20 +570,6 @@ def _control_authoritative() -> bool:
     return _control_config_flag(
         "STRAY_CONTROL_PLANE_AUTHORITATIVE", "control_plane_authoritative",
     )
-
-
-def _write_terminal_tabs(doc: dict) -> dict:
-    clean = {
-        "sids": list(dict.fromkeys(str(sid) for sid in (doc.get("sids") or []) if sid))[-12:],
-        "active": str(doc.get("active") or ""),
-    }
-    if clean["active"] not in clean["sids"]:
-        clean["active"] = clean["sids"][-1] if clean["sids"] else ""
-    TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-    tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2))
-    tmp.replace(TERMINAL_TABS_JSON)
-    return clean
 
 
 def _chat_tab_identity(tab_ref: str) -> str:
@@ -622,7 +598,7 @@ def _control_terminal_tabs_doc(store=None) -> dict:
     """Compatibility projection: typed SQLite tabs -> legacy sid/token tabs."""
     store = store or _control_store()
     if store is None:
-        return _load_terminal_tabs()
+        return {"sids": [], "active": ""}
     workbench = store.workbench()
     identities = {}
     tab_refs = workbench.get("open_tab_refs") or workbench.get("open_card_ids") or []
@@ -643,56 +619,70 @@ def _control_terminal_tabs_doc(store=None) -> dict:
 
 
 def _sync_terminal_tabs_from_control(store=None) -> dict:
-    """Rewrite the rollback JSON projection without feeding it back to SQLite."""
-    with _cache_lock("terminal-tabs"):
-        return _write_terminal_tabs(_control_terminal_tabs_doc(store))
+    """Return the SID/token compatibility view without creating another writer."""
+    return _control_terminal_tabs_doc(store)
 
 
-def _shadow_terminal_tabs(doc: dict) -> None:
-    """Project legacy sid/token navigation into card-id workbench state."""
-    if _control_authoritative():
-        # In authoritative mode JSON is an outward compatibility projection.
-        # Reading it back would reintroduce the dual-writer tab resurrection
-        # DD-048 exists to remove.
-        return
-    store = _control_store()
-    if store is None:
-        return
-    def sync():
-        mapping = {}
-        for identity in doc.get("sids") or []:
-            mapping[str(identity)] = (store.card_for_sid(str(identity))
-                                      or store.card_for_token(str(identity)))
-        opened = [mapping[str(identity)] for identity in doc.get("sids") or []
-                  if mapping.get(str(identity))]
-        active_legacy = str(doc.get("active") or "")
-        active = mapping.get(active_legacy)
-        return store.replace_workbench(opened, active)
-    _control_best_effort(sync, context="workbench tab projection")
+def _control_tab_target(store, identity: str) -> tuple[str, bool] | None:
+    card_id = store.resolve_card_id(identity)
+    if card_id:
+        return card_id, False
+    system_ref = _chat_tab_ref_for_identity(identity)
+    return (system_ref, True) if system_ref else None
+
+
+def _apply_control_tab(store, action: str, identity: str, *,
+                       event_id: str | None = None) -> bool:
+    target = _control_tab_target(store, identity)
+    if not target:
+        return False
+    tab_ref, system = target
+    current = store.workbench()
+    opened = current.get("open_tab_refs") or current.get("open_card_ids") or []
+    active = current.get("active_tab_ref") or current.get("active_card_id")
+    needs_write = (
+        action in ("open", "activate")
+        and (tab_ref not in opened or active != tab_ref)
+    ) or (action == "close" and tab_ref in opened)
+    if needs_write:
+        if system:
+            store.apply_system_tab(action, tab_ref, event_id=event_id)
+        else:
+            store.apply_workbench(action, tab_ref, event_id=event_id)
+    return True
 
 
 def _remember_terminal_tabs(sids, active="") -> dict:
-    """Union user-opened tabs. Liveness never removes intent; only explicit × does."""
-    with _cache_lock("terminal-tabs"):
-        doc = _load_terminal_tabs()
-        doc["sids"] = list(dict.fromkeys(doc["sids"] + [str(s) for s in (sids or []) if s]))[-12:]
-        if active:
-            doc["active"] = str(active)
-        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        _write_terminal_tabs(doc)
-        _shadow_terminal_tabs(doc)
-        return doc
+    """Open typed Workbench tabs; liveness never removes durable user intent."""
+    store = _control_store()
+    if store is None:
+        return {"sids": [], "active": ""}
+    identities = list(dict.fromkeys(
+        str(sid) for sid in (sids or []) if str(sid).strip()
+    ))
+    for identity in identities:
+        action = "activate" if identity == str(active or "") else "open"
+        _apply_control_tab(
+            store, action, identity,
+            event_id=f"compat-tab::{action}::{identity}::{time.time_ns()}",
+        )
+    if active and str(active) not in identities:
+        _apply_control_tab(
+            store, "activate", str(active),
+            event_id=f"compat-tab::activate::{active}::{time.time_ns()}",
+        )
+    return _control_terminal_tabs_doc(store)
 
 
 def _forget_terminal_tab(sid: str) -> dict:
-    with _cache_lock("terminal-tabs"):
-        doc = _load_terminal_tabs()
-        doc["sids"] = [s for s in doc["sids"] if s != sid]
-        if doc.get("active") == sid:
-            doc["active"] = doc["sids"][-1] if doc["sids"] else ""
-        _write_terminal_tabs(doc)
-        _shadow_terminal_tabs(doc)
-        return doc
+    store = _control_store()
+    if store is None:
+        return {"sids": [], "active": ""}
+    _apply_control_tab(
+        store, "close", sid,
+        event_id=f"compat-tab::close::{sid}::{time.time_ns()}",
+    )
+    return _control_terminal_tabs_doc(store)
 
 
 def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[dict, bool]:
@@ -711,7 +701,7 @@ def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[d
     same close intent to both /terminal-tabs and /terminal-close.
     """
     if action not in ("open", "activate", "close") or not sid:
-        return _load_terminal_tabs(), False
+        return _control_terminal_tabs_doc(), False
     explicit_stamp = issued_at is not None
     try:
         stamp = float(issued_at)
@@ -730,114 +720,42 @@ def _apply_terminal_tab_intent(action: str, sid: str, issued_at=None) -> tuple[d
             # page produces versioned actions and a real later click works.
             if (not explicit_stamp and previous_explicit
                     and previous_action == "close" and action != "close"):
-                return _load_terminal_tabs(), False
+                return _control_terminal_tabs_doc(), False
             if stamp < previous_stamp or (
                     stamp == previous_stamp
                     and previous_action == "close" and action != "close"):
-                return _load_terminal_tabs(), False
+                return _control_terminal_tabs_doc(), False
         _TERMINAL_TAB_INTENTS[sid] = (stamp, action, explicit_stamp)
-        # Bound process-lifetime ordering metadata. Durable visible state still
-        # lives in terminal-tabs.json; queued browser requests do not survive a
-        # server restart, so this clock intentionally need not be persisted.
+        # Bound process-lifetime arrival metadata. Durable visible state lives
+        # only in SQLite; queued browser requests do not survive a server
+        # restart, so this clock intentionally need not be persisted.
         if len(_TERMINAL_TAB_INTENTS) > 512:
             oldest = sorted(_TERMINAL_TAB_INTENTS,
                             key=lambda key: _TERMINAL_TAB_INTENTS[key][0])[:128]
             for key in oldest:
                 if key != sid:
                     _TERMINAL_TAB_INTENTS.pop(key, None)
-        if _control_authoritative():
-            store = _control_store()
-            card_id = store.resolve_card_id(sid) if store is not None else None
-            system_ref = _chat_tab_ref_for_identity(sid)
-            if card_id or system_ref:
-                current = store.workbench()
-                target = card_id or system_ref
-                opened = current.get("open_tab_refs") or current.get("open_card_ids") or []
-                active = current.get("active_tab_ref") or current.get("active_card_id")
-                needs_write = ((action in ("open", "activate")
-                                and (target not in opened or active != target))
-                               or (action == "close" and target in opened))
-                if needs_write:
-                    event_id = ("legacy-tab::" + action + "::" + sid + "::"
-                                + str(stamp))
-                    if card_id:
-                        store.apply_workbench(action, card_id, event_id=event_id)
-                    else:
-                        store.apply_system_tab(action, system_ref, event_id=event_id)
-                return _sync_terminal_tabs_from_control(store), True
-        if action in ("open", "activate"):
-            return _remember_terminal_tabs([sid], sid), True
-        return _forget_terminal_tab(sid), True
+        store = _control_store()
+        if store is None:
+            return {"sids": [], "active": ""}, False
+        accepted = _apply_control_tab(
+            store, action, sid,
+            event_id="compat-tab::" + action + "::" + sid + "::" + str(stamp),
+        )
+        return _control_terminal_tabs_doc(store), accepted
 
 
 def _replace_terminal_tab_identity(old_sid: str, new_sid: str) -> dict:
-    """Atomically hand a pending Codex tab from its token to the real sid.
-
-    The ttyd registry already performs this handoff. The durable navigation
-    state must move in the same transaction or the next three-second cockpit
-    reconciliation removes the just-created tab even though its terminal and
-    Agent are healthy.
-    """
-    if not old_sid or not new_sid or old_sid == new_sid:
-        return _load_terminal_tabs()
-    with _cache_lock("terminal-tabs"):
-        doc = _load_terminal_tabs()
-        doc["sids"] = list(dict.fromkeys(
-            new_sid if sid == old_sid else sid for sid in doc["sids"]
-        ))[-12:]
-        if doc.get("active") == old_sid:
-            doc["active"] = new_sid
-        _write_terminal_tabs(doc)
-        _shadow_terminal_tabs(doc)
-        return doc
+    """Refresh the compatibility identity after a Card binds its real SID."""
+    # Workbench stores the Card id, not its temporary token or later SID.
+    # Session binding therefore changes only this compatibility projection.
+    return _control_terminal_tabs_doc()
 
 
 def _sanitize_provisional_terminal_tabs() -> dict:
-    """Drop dead new-* intent and migrate tokens captured by SessionStart.
-
-    A provisional token is meaningful only while its ttyd exists or until it
-    acquires a real sid. Persisting a dead token creates a tab whose only
-    possible page is ``terminal not found`` after every refresh/restart.
-    """
+    """Refresh runtime identities without deleting Card-level Workbench intent."""
     _rekey_captured_terminals()
-    created = _created.load(str(CREATED_JSON)) if _created is not None else {}
-    with _cache_lock("terminal-tabs"):
-        old = _load_terminal_tabs()
-        out, dead, active = [], [], old.get("active") or ""
-        for token in old["sids"]:
-            if not token.startswith("new-"):
-                out.append(token)
-                continue
-            captured = (created.get(token) or {}).get("sid")
-            if captured:
-                out.append(captured)
-                if active == token:
-                    active = captured
-            elif token in _TERMINALS:
-                out.append(token)
-            else:
-                dead.append(token)
-                if active == token:
-                    active = ""
-        doc = {"sids": list(dict.fromkeys(out))[-12:], "active": active}
-        if doc["active"] not in doc["sids"]:
-            doc["active"] = doc["sids"][-1] if doc["sids"] else ""
-        TERMINAL_TABS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        tmp = TERMINAL_TABS_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
-        tmp.replace(TERMINAL_TABS_JSON)
-        # No ttyd and no captured sid means the launch cannot become a card.
-        # Remove its placeholder now instead of leaving a broken "准备中" card
-        # on the dashboard for the registry's generic 15-minute TTL.
-        if _created is not None:
-            for token in dead:
-                # DD-048 cards created under the transactional control plane
-                # survive a failed runtime. Legacy placeholders without a
-                # permanent card id retain the old cleanup behavior.
-                if not (created.get(token) or {}).get("card_id"):
-                    _created.remove(str(CREATED_JSON), token)
-        _shadow_terminal_tabs(doc)
-        return doc
+    return _control_terminal_tabs_doc()
 
 
 def _pid_alive(pid) -> bool:
@@ -1734,7 +1652,7 @@ def _ui_live_session_ids() -> frozenset[str]:
                                     sids=_dashboard_session_ids(dashboard))
     found = set(_DASHBOARD_SID_CACHE["sids"])
     found.update(str(sid) for sid in _TERMINALS if sid)
-    found.update(_load_terminal_tabs().get("sids") or [])
+    found.update(_control_terminal_tabs_doc().get("sids") or [])
     if _created is not None:
         try:
             for token, item in _created.load(str(CREATED_JSON)).items():
@@ -4963,7 +4881,24 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if _RESOURCE_ENRICHER is not None:
             data["resources"] = _RESOURCE_ENRICHER.overlay_and_schedule(
                 card, data.get("resources") or [], _READER)
-        data["state"] = _READER.load_state(card_id)
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        workbench = store.workbench()
+        hidden = {
+            rid for rid, override in store.resource_overrides(card_id).items()
+            if override.get("hidden")
+        }
+        if hidden:
+            data["resources"] = [
+                item for item in data.get("resources") or []
+                if item.get("id") not in hidden
+            ]
+        data["state"] = (
+            workbench.get("reader_by_card", {}).get(card_id)
+            or {"open": [], "active": None, "mode": "hidden", "ratio": 0.52}
+        )
+        data["workbench_revision"] = workbench["revision"]
         return self._reply(200, data)
     def _handle_reader_content(self):
         if _READER is None:
@@ -4974,11 +4909,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         out = _READER.content(rid, card_id)
         return self._reply(200, out) if out is not None else self._reply(404, {"error": "resource not found"})
     def _handle_reader_state(self):
-        if _READER is None:
-            return self._reply(503, {"error": "reader unavailable"})
         q = parse_qs(urlparse(self.path).query)
         card_id = (q.get("card") or [""])[0]
-        return self._reply(200, _READER.load_state(card_id))
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not card_id or store.resolve_card_id(card_id) != card_id:
+            return self._reply(404, {"error": "card not found"})
+        workbench = store.workbench()
+        state = (
+            workbench.get("reader_by_card", {}).get(card_id)
+            or {"open": [], "active": None, "mode": "hidden", "ratio": 0.52}
+        )
+        return self._reply(200, {
+            "state": state, "workbench_revision": workbench["revision"],
+        })
     def _serve_reader_preview(self, path: str):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
@@ -5295,22 +5240,65 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {"ok": True, **saved})
 
     def _handle_reader_state_save(self, body: dict):
-        if _READER is None:
-            return self._reply(503, {"error": "reader unavailable"})
         card_id = (body.get("card") or body.get("card_id") or "").strip()
-        if not card_id or self._reader_card(card_id) is None:
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not card_id or store.resolve_card_id(card_id) != card_id:
             return self._reply(404, {"error": "card not found"})
-        return self._reply(200, _READER.save_state(card_id, body.get("state") or {}))
+        action = str(body.get("action") or "").strip()
+        if not action:
+            return self._reply(400, {
+                "error": "reader_intent_required",
+                "detail": "send one open/activate/close/mode/ratio intent",
+            })
+        try:
+            workbench = store.apply_reader_intent(
+                card_id, action,
+                resource_id=body.get("rid") or body.get("resource_id"),
+                mode=body.get("mode"), ratio=body.get("ratio"),
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            current = store.workbench()
+            return self._reply(409, {
+                "error": "stale_revision", "detail": str(error),
+                "state": current.get("reader_by_card", {}).get(card_id) or {},
+                "workbench_revision": current["revision"],
+            })
+        except (KeyError, ValueError) as error:
+            return self._reply(400, {"error": str(error)})
+        return self._reply(200, {
+            "ok": True,
+            "state": workbench.get("reader_by_card", {}).get(card_id) or {},
+            "workbench_revision": workbench["revision"],
+        })
 
     def _handle_reader_hide(self, body: dict):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
         card_id = (body.get("card") or body.get("card_id") or "").strip()
         rid = (body.get("rid") or "").strip()
-        if not card_id or self._reader_card(card_id) is None:
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not card_id or store.resolve_card_id(card_id) != card_id:
             return self._reply(404, {"error": "card not found"})
-        result = _READER.hide_resource(card_id, rid)
-        return self._reply(200 if result.get("ok") else 404, result)
+        if not _READER.get(rid, card_id):
+            return self._reply(404, {"error": "resource not found"})
+        try:
+            result = store.set_resource_override(
+                card_id, rid, hidden=True,
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {
+                "error": "stale_revision", "detail": str(error),
+                "override": store.resource_overrides(card_id).get(rid) or {},
+            })
+        return self._reply(200, {"ok": True, **result})
 
     def _handle_resource_refresh(self, body: dict):
         """DD-035 S2: 手动『⟳ 实查』one card's external resources now (bypasses the
@@ -5496,7 +5484,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         the terminal modal) so claude/ttyd processes don't pile up."""
         sid = (body.get("sid") or "").strip()
         _doc, accepted = _apply_terminal_tab_intent(
-            "close", sid, body.get("issuedAt")) if sid else (_load_terminal_tabs(), False)
+            "close", sid, body.get("issuedAt")) if sid else (
+                _control_terminal_tabs_doc(), False)
         if accepted:
             self._close_terminal(sid)
         return self._reply(200, {"ok": True, "stale": bool(sid and not accepted)})
@@ -5547,8 +5536,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         action, sid = (body.get("action") or "").strip(), (body.get("sid") or "").strip()
         if action in ("open", "activate", "close") and sid:
             doc, _accepted = _apply_terminal_tab_intent(action, sid, body.get("issuedAt"))
-        elif _control_authoritative():
-            doc = _sync_terminal_tabs_from_control()
         else:
             doc = _sanitize_provisional_terminal_tabs()
         return self._reply(200, doc)

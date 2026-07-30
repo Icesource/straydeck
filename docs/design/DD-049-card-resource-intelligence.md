@@ -123,6 +123,12 @@ DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切�
 
 最终展示优先级为：用户标题 > AI 标题 > 文档内标题 > 文件名。
 
+2026-07-30 起该覆盖由 SQLite schema v4 的 `resource_overrides` 以
+`card_id + resource_id` 为键持久化，并拥有自己的 revision。Reader 的
+`open/active/mode/ratio` 仍属于 DD-048 Workbench revision；两者不可混成一份浏览器
+快照。旧 `reader_state.json.hidden` 仅由 cache owner 保护的显式
+`control-plane.py import-reader` 离线迁移，运行时不再读取或写回该文件。
+
 ## 5. 候选采集
 
 “全部采集”指全部**有卡片证据的候选资源**，不是扫描整个仓库：

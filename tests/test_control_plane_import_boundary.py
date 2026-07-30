@@ -155,6 +155,30 @@ class ControlPlaneImportBoundaryTest(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertIn("live serve", payload["error"])
 
+    def test_reader_import_refuses_a_cache_owned_by_live_serve(self):
+        lease = _serve_owner.acquire(self.cache)
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(BIN / "control-plane.py"),
+                    "--cache",
+                    str(self.cache),
+                    "import-reader",
+                ],
+                cwd=REPO,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+        finally:
+            lease.close()
+
+        self.assertEqual(result.returncode, 3, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertIn("live serve", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

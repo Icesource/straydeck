@@ -1,7 +1,7 @@
 # DD-050 P1：旧运行时 writer 审计
 
-- **状态**：Audited；退役批次 1–2 已完成
-- **日期**：2026-07-29（2026-07-30 更新批次 2）
+- **状态**：Audited；退役批次 1–4 已完成
+- **日期**：2026-07-29（2026-07-30 更新批次 4）
 - **范围**：`cache/` 中 Card、Session、Terminal、Workbench、Resource 与
   `dashboard.json` 的运行时 JSON/SQLite 写入路径
 - **父决策**：[DD-050](DD-050-technical-debt-convergence.md)
@@ -61,6 +61,17 @@
 这些旧文件仍服务尚未迁完的 assembler/read model，故本批只收回命令写权，没有提前删除
 兼容投影。下一批进入 Attention 单一写入路径。
 
+### 1.3 2026-07-30 退役进度
+
+最小批次 3–4 已落地：
+
+- Attention 已收口为 version-neutral inbox → cache owner serve → SQLite 单写，
+  `live/<sid>.json` 仅保留离线迁移角色；
+- Workbench tab 与 Reader 布局统一进入 `workbench_state` 的 revisioned intent 流；
+- `resource_overrides` 独立承载资源 hide/title/pin，避免把用户选择混入机械事实；
+- `terminal-tabs.json` 与 `reader_state.json` 已无普通运行时 reader/writer。两者只允许
+  由显式离线 import/import-reader 在 cache owner lease 下读取，已有 SQLite 状态优先。
+
 ## 2. 角色标记
 
 | 标记 | 含义 |
@@ -79,7 +90,7 @@
 | `created-cards.json` | launch token、待绑定 Card、父子关系、worktree；也承载跨版本 SessionStart 事实 | `bin/_created.py::{register,capture_sid,bind_pending_by_cwd,annotate,remove,remove_by_sid}`；调用方包括 `serve.py`、`_subcard_api.py`、`live-state.py` | `_assemble.py::assemble_main`、`serve.py` 的 pending/bind/recovery/open 路径、`_subcard_api.py`、`subcard-context.py`、`_milestone.py`、`summarize.py`、`_control_plane.py::import_legacy` | **A+M**；不是普通投影 | 暂不能。先提供版本中立、窄字段、可确认消费的 SessionStart inbox；父子/Card/worktree reader 改读 SQLite；显式迁移完成 |
 | `cards.json` | 旧稳定 Card↔Session identity registry | 定义在 `bin/_cards.py::{new_card,bind_session,remove_card}`；当前运行时检索到的主要写调用为 `serve.py::_handle_delete -> remove_card` | `_assemble.py::assemble_main -> _cards.reverse_index`；`_control_plane.py::import_legacy` | **M**，外加 assembler 的旧索引输入 | 可以最先退役。先让 assembler 从 SQLite 取 sid→Card，停止 authoritative 启动导入，再移除 delete 清理写 |
 | `terminals.json` | live terminal adapter/holder 的端口、PID、route、phase 注册表 | `serve.py::_save_terminals`；spawn、rekey、WebSocket 首帧、reattach、close、reaper、startup 都会调用 | `serve.py::_load_terminals`、`_open_terminal`、`_proxy_term`、`_handle_terminals_list`、`_reap_dead_terminals`；`_control_plane.py::import_legacy` | **A**；`terminal_instances` 只是 observation mirror | 暂不能。Supervisor 必须以 SQLite/可重建进程观察为唯一注册表，并在破坏性动作前校验 owner lease、generation 与进程身份 |
-| `terminal-tabs.json` | 打开的终端视图、active tab、tab 顺序 | `serve.py::{_write_terminal_tabs,_remember_terminal_tabs,_forget_terminal_tab,_replace_terminal_tab_identity,_sanitize_provisional_terminal_tabs,_sync_terminal_tabs_from_control}` | `serve.py::_load_terminal_tabs`、`_handle_terminal_tabs`、live hot-set；`cockpit.html`；`_control_plane.py::import_legacy` | authoritative 模式下目标是 **P**，但仍有直接 writer/reader | 可退役。所有 open/activate/close intent 先走 `Store.apply_workbench`，JSON 只由 revision 同步器投影；前端移除 `strayOpenTerms`/SID 权威回退后再停投影 |
+| `terminal-tabs.json` | 旧的终端视图、active tab、tab 顺序 | **无运行时 writer** | 仅 `bin/_control_plane.py::import_legacy` 显式离线迁移读取 | **M** | **已退役运行时读写**；兼容 HTTP 只投影 SQLite Workbench，旧文件不得重新成为 fallback/projection |
 | `live/<sid>.json` | 旧 Hook Session live/attention snapshot | **无运行时 writer**；2026-07-30 起 `live-state.py` 只写 `hook-inbox/attention` | 仅 `bin/_control_plane.py::import_legacy` 在显式离线迁移时读取 | **M** | **已退役运行时读写**；历史文件可留作离线恢复证据，不得重新接回 UI |
 | `hook-inbox/attention/pending/*.json` | 版本中立 Agent Attention 事实 | `bin/live-state.py -> _attention.enqueue` 原子写 | cache owner `serve.py::_drain_attention_inbox -> _attention.drain`，成功后确认删除；异常进入 rejected | 跨 release 的窄字段 inbox，不是状态权威 | 保留；只承载 v1 event envelope，不得扩成第二份 Card 快照 |
 | `session_locations.json` | SID→cwd/agent/location 的 Hook fallback | `bin/record-location.py::record_payload` | `serve.py` 的 resume/data 定位路径 | **O**，没有导入 SQLite | 不与控制面竞争；若退役，先让 Session location 查询完全来自 SQLite，并保留旧 Hook 兼容窗口 |
@@ -96,21 +107,20 @@ SQLite 内部也不是一个无差别 writer。当前表级 owner 如下，便�
 | `launch_attempts` | `Store::{create_card,retry_launch,advance_attempt}`；`import_legacy` | launch/open/recovery 与 public state |
 | `terminal_instances` | `Store::{upsert_terminal,reconcile_runtime}`；`import_legacy`；调用方 `serve.py::_control_terminal_observed` | control state/diagnostics；尚未取代 `_TERMINALS` |
 | `attention` | `Store::record_attention`；运行时仅 serve inbox drain/真实 terminal observation 调用；`import_legacy` 仅离线维护 | control state/diagnostics、`/api/live`、SSE、desktop feed、subcard context |
-| `workbench_state` | `Store::{apply_workbench,apply_system_tab,replace_workbench,set_work_state}`；`import_legacy` | control workbench API、terminal tab compatibility projection |
+| `workbench_state` | `Store::{apply_workbench,apply_system_tab,apply_reader_intent,replace_workbench,set_work_state}`；显式离线 importer | control workbench API、terminal tab compatibility projection、Reader state |
+| `resource_overrides` | `Store::set_resource_override`；`import_reader_state` 仅离线迁移 | Reader resource filtering 与后续 rename/pin presentation |
 | `events` | 仅 `Store::_event` 随上述事务追加 | `Store::events`、audit/diagnostics |
-| `legacy_imports` | `import_legacy` 记录 fingerprint/result；入口为 serve 启动、`Handler::_handle_control_plane_import` 和 `bin/control-plane.py import` | importer 幂等门闩、audit |
+| `legacy_imports` | `import_legacy` / `import_reader_state` 记录 fingerprint/result；入口仅为持 owner lease 的 `bin/control-plane.py import` / `import-reader` | importer 幂等门闩、audit |
 
-### 3.1 Reader Workbench 是明确的分叉
+### 3.1 Reader Workbench 分叉已关闭
 
-SQLite 已有 `workbench_state.reader_json` 和
-`bin/_control_plane.py::Store.apply_workbench("reader", ...)`，但生产 handler
-`bin/serve.py::{_handle_reader_state,_handle_reader_state_save,_handle_reader_hide}`
-调用的是 `bin/_reader.py::Registry::{load_state,save_state,hide_resource}`，只读写
-`reader_state.json`。前端 `bin/cockpit.html::saveReaderState` 也走这组 HTTP API。
+生产 handler 与前端现分别使用 `Store.apply_reader_intent` 和单 intent HTTP adapter。
+`open/active/mode/ratio` 属于全局 Workbench revision；`hidden/title/pinned` 属于
+`resource_overrides` 的逐资源 revision。`bin/_reader.py::Registry` 只负责事实采集和
+内容读取，不再持久化用户状态。
 
-因此当前 `reader_state.json` 是 Reader 视图状态的 **A**，SQLite 的 `reader_json` 是未接通
-的平行槽位。退役时需把 `open/active/mode/ratio` 作为带 revision 的 workbench intent；
-`hidden` 是用户资源 override，不能在迁移布局时丢失或混成机械资源事实。
+`reader_state.json` 已降为 **M**。显式 `control-plane.py import-reader` 幂等导入旧布局
+与 hidden 选择，跳过未知 Card，且已有 SQLite 布局/override 优先；运行时无读写路径。
 
 ## 4. 生命周期与用户覆盖
 
@@ -139,7 +149,7 @@ SQLite 已有 `workbench_state.reader_json` 和
 | `resource-status.json` | 外部 provider 的 verified status | writer：`serve.py::{_resource_status_sweep,_save_resource_status}`；reader：status overlay、`resource-context.py` | **O**：DD-049 provider fact；保留，未来可模块化 |
 | `resource-events.json` | provider 变化事件和用户 ack | writer：`serve.py::{_resource_status_sweep,_save_resource_events,_handle_resource_ack}`；reader：`_load_resource_events`、resource overlay/feed | **O**：事件/ack；保留 |
 | `resource-enrichment.json` | AI label、摘要、分组缓存 | `bin/_resource_enrichment.py::ResourceEnricher::{_load,_save_locked,_run_batch,overlay_and_schedule}` | **D**：可丢弃重算，不能反写机械事实 |
-| `reader_state.json` | Reader 布局与 hidden resource | `bin/_reader.py::Registry::{load_state,save_state,hide_resource}` | 布局部分应迁入 Workbench；hidden 部分迁入用户 override 后退役 |
+| `reader_state.json` | 旧 Reader 布局与 hidden resource | **无运行时 writer**；仅 `import_reader_state` 显式离线读取 | **M**；布局与 override 已分别迁入 SQLite，不得重新接回运行时 |
 | `resource-notify/<sid>.json` | 通知 cadence/dedupe | `resource-context.py::context_for_payload` | **D/O**：不与 Card 写权竞争；保留 |
 
 ## 6. 仍会漂移的路径（按风险）
@@ -164,9 +174,9 @@ SQLite 已有 `workbench_state.reader_json` 和
 5. **P1：Terminal 有两个注册表。**
    `_TERMINALS`/`terminals.json` 驱动代理与 reaper，SQLite 只接收 observation；任一侧独立
    恢复或 orphan sweep 都可能基于陈旧 PID/route 做破坏性动作。
-6. **P1：Reader Workbench 双槽。**
-   `reader_state.json` 和 SQLite `reader_json` 没有统一 revision/intent，后续接线若双向
-   同步会重演 tab 漂移。
+6. **P1（已关闭）：Reader Workbench 双槽。**
+   Reader 布局和 tab 现共享 SQLite revisioned intent；resource override 独立持久化，
+   两个旧 JSON 均无运行时读写。
 7. **P2：派生 dashboard 被命令直接修改。**
    archive/unarchive/delete/retranslate 与 assembler 都可写同一 read model；下一次
    assemble 可覆盖命令补丁，反过来 importer 又可把展示快照写入 SQLite。
@@ -186,7 +196,7 @@ SQLite 已有 `workbench_state.reader_json` 和
    SQLite；`/api/live`、SSE、desktop feed、subcard context 已改读 SQLite，并停止
    `live/<sid>.json` writer。退出证据包括 schema v2→v3、Hook/serve 跨版本、事件去重/
    乱序、hot-set、SSE/desktop feed 与隔离真实生命周期回归。
-4. **收 Workbench。** Reader 与 terminal tab intent 全部走
+4. **收 Workbench（已完成）。** Reader 与 terminal tab intent 全部走
    `Store.apply_workbench` 和 revision；迁移 hidden override；随后停止
    `reader_state.json`、`terminal-tabs.json` writer。
 5. **收 Terminal Supervisor。** SQLite/进程重建成为注册表，破坏性 reaper 校验

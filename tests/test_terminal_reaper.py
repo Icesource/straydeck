@@ -541,34 +541,40 @@ class TestTerminalTabIntent(unittest.TestCase):
     def setUp(self):
         with serve._TERMINAL_TAB_INTENTS_LOCK:
             serve._TERMINAL_TAB_INTENTS.clear()
-        # These characterize the legacy JSON adapter. Never let the developer's
-        # production cache/config promote them into the authoritative SQLite
-        # path merely because serve.py was imported from the real worktree.
-        self.control_authoritative = mock.patch.object(
-            serve, "_control_authoritative", return_value=False)
-        self.control_authoritative.start()
-        self.control_store = mock.patch.object(
-            serve, "_control_store", return_value=None)
-        self.control_store.start()
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.cache = Path(self.tempdir.name)
+        self.cache_patch = mock.patch.object(serve, "CACHE_DIR", self.cache)
+        self.cache_patch.start()
+        self.store = serve._control_store()
 
     def tearDown(self):
-        self.control_store.stop()
-        self.control_authoritative.stop()
+        self.cache_patch.stop()
+        self.tempdir.cleanup()
+
+    def card(self, identity):
+        return self.store.create_card(
+            idempotency_key="tab-" + identity,
+            launch_token=identity,
+            open_tab=False,
+        )
 
     def test_liveness_never_forgets_tabs_only_explicit_close_does(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = serve.TERMINAL_TABS_JSON
-            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
-            try:
-                serve._remember_terminal_tabs(["a", "b"], "b")
-                serve._remember_terminal_tabs(["c"], "c")
-                self.assertEqual(serve._load_terminal_tabs(), {"sids": ["a", "b", "c"], "active": "c"})
-                serve._forget_terminal_tab("b")
-                self.assertEqual(serve._load_terminal_tabs()["sids"], ["a", "c"])
-                serve._forget_terminal_tab("c")
-                self.assertEqual(serve._load_terminal_tabs(), {"sids": ["a"], "active": "a"})
-            finally:
-                serve.TERMINAL_TABS_JSON = old
+        for identity in ("a", "b", "c"):
+            self.card(identity)
+        serve._remember_terminal_tabs(["a", "b"], "b")
+        serve._remember_terminal_tabs(["c"], "c")
+        self.assertEqual(
+            serve._control_terminal_tabs_doc(),
+            {"sids": ["a", "b", "c"], "active": "c"},
+        )
+        serve._forget_terminal_tab("b")
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], ["a", "c"])
+        serve._forget_terminal_tab("c")
+        self.assertEqual(
+            serve._control_terminal_tabs_doc(),
+            {"sids": ["a"], "active": "a"},
+        )
+        self.assertFalse((self.cache / "terminal-tabs.json").exists())
 
     def test_refresh_restarts_holder_and_preserves_tab_intent(self):
         h = object.__new__(serve.Handler)
@@ -585,75 +591,56 @@ class TestTerminalTabIntent(unittest.TestCase):
         h._open_terminal.assert_called_once_with("card", {"sid": "card", "refreshed": True}, "/opt/ttyd")
 
     def test_api_accepts_actions_not_stale_full_snapshots(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = serve.TERMINAL_TABS_JSON
-            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
-            h = object.__new__(serve.Handler)
-            h._reply = lambda status, payload: (status, payload)
-            try:
-                h._handle_terminal_tabs({"action": "open", "sid": "kept"})
-                # A stale work surface may still hold this old array. It is a read,
-                # never a union/replace command, so closed tabs cannot resurrect.
-                h._handle_terminal_tabs({"sids": ["kept", "ghost"]})
-                self.assertEqual(serve._load_terminal_tabs()["sids"], ["kept"])
-                h._handle_terminal_tabs({"action": "close", "sid": "kept"})
-                self.assertEqual(serve._load_terminal_tabs()["sids"], [])
-            finally:
-                serve.TERMINAL_TABS_JSON = old
+        self.card("kept")
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._handle_terminal_tabs({"action": "open", "sid": "kept"})
+        # A stale work surface may still hold this old array. It is a read,
+        # never a union/replace command, so closed tabs cannot resurrect.
+        h._handle_terminal_tabs({"sids": ["kept", "ghost"]})
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], ["kept"])
+        h._handle_terminal_tabs({"action": "close", "sid": "kept"})
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], [])
 
     def test_newer_close_cannot_be_resurrected_by_late_cross_window_open(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = serve.TERMINAL_TABS_JSON
-            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
-            h = object.__new__(serve.Handler)
-            h._reply = lambda status, payload: (status, payload)
-            try:
-                h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 100})
-                h._handle_terminal_tabs({"action": "close", "sid": "cockpit", "issuedAt": 300})
-                # This request was created in another window before the click on
-                # ×, but reached the threaded server afterwards.
-                h._handle_terminal_tabs({"action": "activate", "sid": "cockpit", "issuedAt": 200})
-                self.assertEqual(serve._load_terminal_tabs()["sids"], [])
-                # A genuinely later user click is still allowed to reopen it.
-                h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 400})
-                self.assertEqual(serve._load_terminal_tabs(),
-                                 {"sids": ["cockpit"], "active": "cockpit"})
-            finally:
-                serve.TERMINAL_TABS_JSON = old
+        self.card("cockpit")
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 100})
+        h._handle_terminal_tabs({"action": "close", "sid": "cockpit", "issuedAt": 300})
+        # This request was created in another window before the click on ×, but
+        # reached the threaded server afterwards.
+        h._handle_terminal_tabs({"action": "activate", "sid": "cockpit", "issuedAt": 200})
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], [])
+        h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 400})
+        self.assertEqual(
+            serve._control_terminal_tabs_doc(),
+            {"sids": ["cockpit"], "active": "cockpit"},
+        )
 
     def test_legacy_unversioned_window_cannot_cross_a_versioned_close(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = serve.TERMINAL_TABS_JSON
-            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
-            h = object.__new__(serve.Handler)
-            h._reply = lambda status, payload: (status, payload)
-            try:
-                h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 100})
-                h._handle_terminal_tabs({"action": "close", "sid": "cockpit", "issuedAt": 200})
-                h._handle_terminal_tabs({"action": "activate", "sid": "cockpit"})
-                self.assertEqual(serve._load_terminal_tabs()["sids"], [])
-                h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 300})
-                self.assertEqual(serve._load_terminal_tabs()["sids"], ["cockpit"])
-            finally:
-                serve.TERMINAL_TABS_JSON = old
+        self.card("cockpit")
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 100})
+        h._handle_terminal_tabs({"action": "close", "sid": "cockpit", "issuedAt": 200})
+        h._handle_terminal_tabs({"action": "activate", "sid": "cockpit"})
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], [])
+        h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 300})
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], ["cockpit"])
 
     def test_late_terminal_close_does_not_kill_a_newer_reopen(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = serve.TERMINAL_TABS_JSON
-            serve.TERMINAL_TABS_JSON = Path(d) / "tabs.json"
-            h = object.__new__(serve.Handler)
-            h._reply = lambda status, payload: (status, payload)
-            h._close_terminal = mock.Mock()
-            try:
-                h._handle_terminal_tabs({"action": "close", "sid": "card", "issuedAt": 200})
-                h._handle_terminal_tabs({"action": "open", "sid": "card", "issuedAt": 300})
-                status, payload = h._handle_terminal_close({"sid": "card", "issuedAt": 200})
-                self.assertEqual(status, 200)
-                self.assertTrue(payload["stale"])
-                h._close_terminal.assert_not_called()
-                self.assertEqual(serve._load_terminal_tabs()["sids"], ["card"])
-            finally:
-                serve.TERMINAL_TABS_JSON = old
+        self.card("card")
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._close_terminal = mock.Mock()
+        h._handle_terminal_tabs({"action": "close", "sid": "card", "issuedAt": 200})
+        h._handle_terminal_tabs({"action": "open", "sid": "card", "issuedAt": 300})
+        status, payload = h._handle_terminal_close({"sid": "card", "issuedAt": 200})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["stale"])
+        h._close_terminal.assert_not_called()
+        self.assertEqual(serve._control_terminal_tabs_doc()["sids"], ["card"])
 
 
 if __name__ == "__main__":

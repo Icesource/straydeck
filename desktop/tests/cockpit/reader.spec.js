@@ -62,12 +62,18 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
     });
     window.__READER_RESOURCES = resources;
     let readerResourceLoads = 0;
+    let readerRevision = 0;
     window.fetch = (url, opts = {}) => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card, child] }] }, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/live')) return ok({ live: {} });
       if (u.includes('/api/reader/resources')) {
-        const response = ok({ card_id: 'card-1', resources, state: {} });
+        const response = ok({
+          card_id: 'card-1',
+          resources,
+          state: {},
+          workbench_revision: readerRevision,
+        });
         return ++readerResourceLoads === 1
           ? new Promise(resolve => setTimeout(() => resolve(response), 4250))
           : response;
@@ -77,7 +83,12 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
         : u.includes('rid-commits') ? ok({ id:'rid-commits',kind:'commits',text:'commit abc\n    stabilize reader',count:1,mtime:1 })
         : ok({ id: 'rid-md', kind: 'markdown', text: '# 双路线\n\n**Codex** 接棒。', mtime: 1 });
       if (u.includes('/api/reader/hide') && opts.method === 'POST') { const {rid}=JSON.parse(opts.body);const at=resources.findIndex(x=>x.id===rid);if(at>=0)resources.splice(at,1);return ok({ok:true}); }
-      if (u.includes('/api/reader/state') && opts.method === 'POST') { window.__READER_SAVES.push(JSON.parse(opts.body)); return ok({}); }
+      if (u.includes('/api/reader/state') && opts.method === 'POST') {
+        const intent = JSON.parse(opts.body);
+        window.__READER_SAVES.push(intent);
+        readerRevision += 1;
+        return ok({ workbench_revision: readerRevision, state: {} });
+      }
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
       return ok({});
     };
@@ -266,6 +277,17 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' })).toHaveCount(0);
   if(process.env.STRAY_CAPTURE) await page.screenshot({path:'/tmp/stray-v3-reader-code.png'});
   await expect.poll(() => page.evaluate(() => window.__READER_SAVES.length)).toBeGreaterThan(0);
+  const readerSaves = await page.evaluate(() => window.__READER_SAVES);
+  expect(readerSaves.every(save => (
+    typeof save.event_id === 'string'
+    && Number.isInteger(save.expected_revision)
+    && typeof save.action === 'string'
+    && ['open', 'activate', 'close', 'mode', 'ratio'].includes(save.action)
+    && !Object.hasOwn(save, 'state')
+  ))).toBe(true);
+  expect(readerSaves.map(save => save.action)).toEqual(
+    expect.arrayContaining(['open', 'close', 'mode']),
+  );
   expect(pageErrors).toEqual([]);
 });
 

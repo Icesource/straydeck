@@ -22,6 +22,7 @@ from _control_plane import (  # noqa: E402
     StaleRevisionError,
     Store,
     import_legacy,
+    import_reader_state,
 )
 
 
@@ -103,6 +104,25 @@ def test_v2_attention_migration_separates_phase_clock_from_causal_watermark(tmp_
         assert row["phase_since"] == "2026-07-30T01:02:03.000000Z"
         assert row["observed_at"] == "2026-07-30T01:02:03.000000Z"
         assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_v3_reader_migration_adds_typed_resource_overrides(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    store.initialize()
+    with store.connect() as con:
+        con.execute("DROP TABLE resource_overrides")
+        con.execute("PRAGMA user_version=3")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert con.execute(
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type='table' AND name='resource_overrides'"
+        ).fetchone()[0] == 1
 
 
 def test_create_card_is_one_atomic_idempotent_command(store):
@@ -501,6 +521,66 @@ def test_workbench_activation_never_reorders_existing_tabs(store):
     assert workbench["active_card_id"] == c["card_id"]
 
 
+def test_reader_intents_share_workbench_revision_without_replacing_other_cards(store):
+    a = store.create_card(idempotency_key="reader-a", open_tab=False)
+    b = store.create_card(idempotency_key="reader-b", open_tab=False)
+
+    first = store.apply_reader_intent(
+        a["card_id"], "open", resource_id="resource-a",
+        expected_revision=0, event_id="reader-a-open",
+    )
+    assert first["reader_by_card"][a["card_id"]] == {
+        "open": ["resource-a"], "active": "resource-a",
+        "mode": "split", "ratio": 0.52,
+    }
+    second = store.apply_reader_intent(
+        b["card_id"], "open", resource_id="resource-b",
+        expected_revision=1, event_id="reader-b-open",
+    )
+    assert second["reader_by_card"][a["card_id"]]["open"] == ["resource-a"]
+    assert second["reader_by_card"][b["card_id"]]["open"] == ["resource-b"]
+
+    with pytest.raises(StaleRevisionError):
+        store.apply_reader_intent(
+            a["card_id"], "close", resource_id="resource-a",
+            expected_revision=first["revision"], event_id="late-reader-close",
+        )
+    assert store.workbench()["reader_by_card"][a["card_id"]]["active"] == "resource-a"
+
+    closed = store.apply_reader_intent(
+        a["card_id"], "close", resource_id="resource-a",
+        expected_revision=second["revision"], event_id="reader-a-close",
+    )
+    assert closed["reader_by_card"][a["card_id"]]["mode"] == "hidden"
+    assert closed["reader_by_card"][b["card_id"]]["active"] == "resource-b"
+    assert store.apply_reader_intent(
+        a["card_id"], "close", resource_id="resource-a",
+        expected_revision=0, event_id="reader-a-close",
+    ) == closed
+
+
+def test_resource_overrides_are_card_scoped_revisioned_user_choices(store):
+    a = store.create_card(idempotency_key="override-a", open_tab=False)
+    b = store.create_card(idempotency_key="override-b", open_tab=False)
+
+    hidden = store.set_resource_override(
+        a["card_id"], "resource-one", hidden=True,
+        expected_revision=0, event_id="hide-resource",
+    )
+    assert hidden["revision"] == 1
+    assert store.resource_overrides(a["card_id"])["resource-one"]["hidden"] is True
+    assert store.resource_overrides(b["card_id"]) == {}
+    with pytest.raises(StaleRevisionError):
+        store.set_resource_override(
+            a["card_id"], "resource-one", hidden=False,
+            expected_revision=0, event_id="stale-show-resource",
+        )
+    assert store.set_resource_override(
+        a["card_id"], "resource-one", hidden=True,
+        expected_revision=0, event_id="hide-resource",
+    )["revision"] == 1
+
+
 def test_resident_chat_and_cards_share_one_stable_typed_tab_order(store):
     a = store.create_card(idempotency_key="typed-a", open_tab=False)
     b = store.create_card(idempotency_key="typed-b", open_tab=False)
@@ -602,6 +682,75 @@ def _write_json(path: Path, value):
 
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_reader_state_import_is_explicit_idempotent_and_preserves_sqlite_choices(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    store = Store(cache / "control-plane.sqlite")
+    imported_card = store.create_card(
+        idempotency_key="reader-imported", open_tab=False,
+    )["card_id"]
+    authoritative_card = store.create_card(
+        idempotency_key="reader-authoritative", open_tab=False,
+    )["card_id"]
+    store.apply_reader_intent(
+        authoritative_card, "open", resource_id="sqlite-resource",
+    )
+    store.set_resource_override(
+        authoritative_card, "sqlite-hidden", hidden=True,
+    )
+    _write_json(cache / "reader_state.json", {
+        imported_card: {
+            "open": ["legacy-open"], "active": "legacy-open",
+            "mode": "focus", "ratio": 0.7, "hidden": ["legacy-hidden"],
+        },
+        authoritative_card: {
+            "open": ["must-not-replace"], "active": "must-not-replace",
+            "mode": "split", "ratio": 0.4, "hidden": ["sqlite-hidden"],
+        },
+        "card::missing": {"open": ["missing"], "hidden": ["missing-hidden"]},
+    })
+
+    first = import_reader_state(cache)
+    second = import_reader_state(cache)
+
+    assert first["changed"] is True
+    assert first["imported"] == {
+        "reader_layouts": 1,
+        "resource_overrides": 1,
+    }
+    assert first["skipped_cards"] == ["card::missing"]
+    assert second["changed"] is False
+    readers = store.workbench()["reader_by_card"]
+    assert readers[imported_card] == {
+        "open": ["legacy-open"], "active": "legacy-open",
+        "mode": "focus", "ratio": 0.7,
+    }
+    assert readers[authoritative_card]["open"] == ["sqlite-resource"]
+    assert store.resource_overrides(imported_card)["legacy-hidden"]["hidden"] is True
+    assert set(store.resource_overrides(authoritative_card)) == {"sqlite-hidden"}
+    assert store.snapshot()["counts"]["resource_overrides"] == 2
+
+
+def test_audit_reports_reader_state_for_an_unknown_card(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize()
+    with store.connect() as con:
+        con.execute(
+            "UPDATE workbench_state SET reader_json=? WHERE profile='default'",
+            (json.dumps({
+                "card::missing": {
+                    "open": ["rid"], "active": "rid",
+                    "mode": "split", "ratio": 0.52,
+                },
+            }),),
+        )
+
+    audit = store.audit()
+
+    assert audit["ok"] is False
+    assert {"code": "unknown_reader_card", "card_id": "card::missing"} in audit["errors"]
 
 
 def test_legacy_import_is_read_only_idempotent_and_preserves_relationships(tmp_path):

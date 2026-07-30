@@ -209,16 +209,12 @@ def test_explicit_document_in_unrelated_repository_stays_outside_card_boundary(t
     assert not [r for r in got["resources"] if r["type"] == "file"]
 
 
-def test_registry_rejects_unissued_path_and_persists_state(tmp_path):
+def test_registry_rejects_unissued_path(tmp_path):
     reg = _reader.Registry(tmp_path / "cache")
     assert reg.content("../../etc/passwd", "card::1") is None
-    saved = reg.save_state("card::1", {"open": ["a"], "active": "a", "mode": "split", "ratio": .5,
-                                        "ignored": "x"})
-    assert saved["open"] == ["a"]
-    assert "ignored" not in reg.load_state("card::1")
 
 
-def test_hidden_resource_is_card_scoped_persistent_and_non_destructive(tmp_path):
+def test_registry_keeps_issued_resource_content_non_destructive(tmp_path):
     root = tmp_path / "workspace"; root.mkdir()
     doc = root / "guide.md"; doc.write_text("# Guide\n")
     reg = _reader.Registry(tmp_path / "cache")
@@ -226,9 +222,8 @@ def test_hidden_resource_is_card_scoped_persistent_and_non_destructive(tmp_path)
     first = reg.collect(card, str(root), [{"cwd": str(root), "opened_files": [str(doc)]}])
     item = next(row for row in first["resources"] if row["type"] == "file")
 
-    assert reg.hide_resource(card["id"], item["id"])["ok"] is True
-    assert reg.collect(card, str(root), [{"cwd": str(root), "opened_files": [str(doc)]}])["resources"] == []
     assert reg.content(item["id"], card["id"])["text"] == "# Guide\n"
-    # A later reader-tab state save must preserve the hidden preference.
-    reg.save_state(card["id"], {"open": [], "active": None, "mode": "hidden", "ratio": .5})
-    assert item["id"] in reg.load_state(card["id"])["hidden"]
+    collected_again = reg.collect(
+        card, str(root), [{"cwd": str(root), "opened_files": [str(doc)]}],
+    )
+    assert item["id"] in {row["id"] for row in collected_again["resources"]}
