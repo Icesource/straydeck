@@ -210,25 +210,27 @@
       .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
       /* The resource map is a reading surface: keep its smallest useful copy
          above the denser terminal chrome instead of inheriting prototype scale. */
-      body.surface-mode .termmask.task-map-surface{--ink-dim:#aaaab3;--ink-faint:#777984}
-      .tm-brand{font-size:9px}.tm-scope,.tm-mode{font-size:10.5px}
-      .tm-kicker{font-size:9px}.tm-hero h1{font-size:28px}.tm-hero p{font-size:12px}.tm-score b{font-size:22px}.tm-score span{font-size:10px}.tm-state{font-size:9.5px}
-      .tm-next-label{font-size:10px}.tm-next-item b{font-size:12px}.tm-next-item span{font-size:9.5px}.tm-rule{font-size:9.5px}
-      .tm-section-head h2{font-size:13px}.tm-section-head span{font-size:10px}.tm-stage em{font-size:9.5px}.tm-stage b{font-size:12px}.tm-stage span{font-size:9.5px}
-      .tm-type-id b{font-size:11.5px}.tm-type-id small{font-size:9px}.tm-type-summary{font-size:10.5px}.tm-group-meta{font-size:10px}
-      .tm-overview-mr-head b{font-size:10.5px}.tm-overview-mr-head span{font-size:9px}.tm-overview-copy>b{font-size:11px}.tm-overview-copy>small{font-size:9px}.tm-overview-purpose{font-size:9.5px}.tm-overview-state{font-size:9px}.tm-gate{font-size:8px}
-      .tm-nav-copy b{font-size:11.5px}.tm-nav-copy small{font-size:9.5px}.tm-nav-count{font-size:9px}.tm-side-foot{font-size:9.5px}
-      body.surface-mode .task-map-surface .termside .ws-kicker{font-size:9px}
-      body.surface-mode .task-map-surface .termside .tside-h-n{font-size:16px}
-      body.surface-mode .task-map-surface .termside .tside-h-sub{font-size:10.5px}
-      body.surface-mode .task-map-surface .termside .ws-side-status{font-size:10.5px}
-      body.surface-mode .task-map-surface .termside .tside-sub-h{font-size:9px}
-      body.surface-mode .task-map-surface .termside .tside-item{font-size:11.5px}
-      body.surface-mode .task-map-surface .termside .tside-item .ts-sub{font-size:10px}
-      body.surface-mode .task-map-surface .ttab{font-size:11px}
-      body.surface-mode .task-map-surface .termhead .btn,body.surface-mode .task-map-surface .termhead .ttnew{font-size:10.5px}
-      .tm-inspector-head h2{font-size:16px}.tm-inspector-head p{font-size:10.5px}.tm-inspect-role{font-size:9px}.tm-inspect h3{font-size:17px}.tm-inspect-id{font-size:9px}.tm-inspect-status{font-size:10.5px}
-      .tm-inspect-block h4{font-size:8.5px}.tm-inspect-block p{font-size:11px}.tm-chip{font-size:10px}.tm-wing h3{font-size:9px}.tm-wing-diag{font-size:9px}.tm-wing-group summary{font-size:10px}.tm-wing-row b{font-size:10.5px}.tm-wing-row small,.tm-wing-row span{font-size:9px}
+      body.surface-mode .termmask.task-map-surface{--ink-dim:#b3b3bc;--ink-faint:#858792}
+      .tm-scope,.tm-mode{font-size:11.5px}
+      .tm-kicker{font-size:10px}.tm-hero h1{font-size:30px}.tm-hero p{font-size:13px}.tm-score b{font-size:24px}.tm-score span{font-size:11px}.tm-state{font-size:11px}
+      .tm-next-label{font-size:11px}.tm-next-item b{font-size:13.5px}.tm-next-item span{font-size:11px}.tm-rule{font-size:10.5px}
+      .tm-section-head h2{font-size:14px}.tm-section-head span{font-size:11px}.tm-stage em{font-size:10.5px}.tm-stage b{font-size:13px}.tm-stage span{font-size:11px}
+      .tm-type-id b{font-size:13px}.tm-type-id small{font-size:10.5px}.tm-type-summary{font-size:12px}.tm-group-meta{font-size:11.5px}
+      .tm-resource b{font-size:13px}.tm-resource small{font-size:11px}.tm-resource-reason{font-size:12px}.tm-status{font-size:11px}
+      .tm-overview-mr-head b{font-size:12px}.tm-overview-mr-head span{font-size:10.5px}.tm-overview-order{font-size:10px}.tm-overview-copy>b{font-size:12.5px}.tm-overview-copy>small{font-size:10.5px}.tm-overview-purpose{font-size:11px}.tm-overview-state{font-size:10.5px}.tm-gate{font-size:10px}
+      .tm-subhead h1{font-size:24px}.tm-subhead p{font-size:13px}.tm-copy{font-size:11.5px}.tm-merge-row b{font-size:13px}.tm-merge-row small{font-size:11px}.tm-repo-name b{font-size:12px}.tm-repo-name small{font-size:10.5px}.tm-owner-note{font-size:11.5px}.tm-empty{font-size:12px}.tm-error{font-size:11.5px}
+      .tm-nav-copy b{font-size:13px}.tm-nav-copy small{font-size:11px}.tm-nav-count{font-size:10.5px}.tm-side-foot{font-size:10.5px}
+      body.surface-mode .task-map-surface .termside .ws-kicker{font-size:10px}
+      body.surface-mode .task-map-surface .termside .tside-h-n{font-size:17px}
+      body.surface-mode .task-map-surface .termside .tside-h-sub{font-size:11.5px}
+      body.surface-mode .task-map-surface .termside .ws-side-status{font-size:11.5px}
+      body.surface-mode .task-map-surface .termside .tside-sub-h{font-size:10px}
+      body.surface-mode .task-map-surface .termside .tside-item{font-size:13px}
+      body.surface-mode .task-map-surface .termside .tside-item .ts-sub{font-size:11px}
+      body.surface-mode .task-map-surface .ttab{font-size:12px}
+      body.surface-mode .task-map-surface .termhead .btn,body.surface-mode .task-map-surface .termhead .ttnew{font-size:11.5px}
+      .tm-inspector-head h2{font-size:17px}.tm-inspector-head p{font-size:11.5px}.tm-inspect-role{font-size:10.5px}.tm-inspect h3{font-size:18px}.tm-inspect-id{font-size:10px}.tm-inspect-status{font-size:12px}
+      .tm-inspect-block h4{font-size:10.5px}.tm-inspect-block p{font-size:12px}.tm-chip{font-size:10.5px}.tm-wing h3{font-size:10.5px}.tm-wing-diag{font-size:10px}.tm-wing-group summary{font-size:11.5px}.tm-wing-row b{font-size:12px}.tm-wing-row small,.tm-wing-row span{font-size:10px}.tm-inspect-actions button{font-size:11.5px}
       @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-overview-mr-row{grid-template-columns:30px minmax(0,1fr) 72px}.tm-overview-purpose{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
     `;
     document.head.appendChild(style);
@@ -324,7 +326,7 @@
       + `<div class="tm-overview-mr-items">${sorted.map(row => (
         `<button class="tm-overview-mr-row${row.id === S.selectedId ? ' on' : ''}" data-tm-resource="${esc(row.id)}">`
         + `<span class="tm-overview-order">${esc(order.labels.get(row.id) || '—')}</span>`
-        + `<span class="tm-overview-copy"><b>${esc(row.display_title)}</b><small>${esc(resourceMeta(row))}${row.reason ? ` · ${esc(row.reason)}` : ''}</small>${gateHtml(row)}</span>`
+        + `<span class="tm-overview-copy"><b>${esc(row.display_title)}</b><small>${esc(resourceMeta(row))}</small>${gateHtml(row)}</span>`
         + `<span class="tm-overview-purpose">${esc(roleLabel(row.role))}</span>`
         + `<span class="tm-overview-state ${statusTone(row)}">${esc(statusText(row))}</span></button>`
       )).join('')}</div></div>`;
@@ -350,12 +352,14 @@
   }
 
   function stateHtml() {
+    const state = S.data && S.data.map_state;
+    if (state === 'ready' || state === 'deterministic') return '';
     const label = {
       ready: 'AI 结构已生成', building: '正在生成任务结构',
       updating: '事实已变化，正在更新结构', stale: '沿用最近结构 · 更新待重试',
       deterministic: '按事实自动整理',
-    }[S.data && S.data.map_state] || '任务结构';
-    return `<span class="tm-state ${esc(S.data && S.data.map_state || '')}"><i></i>${esc(label)}</span>`;
+    }[state] || '任务结构';
+    return `<span class="tm-state ${esc(state || '')}"><i></i>${esc(label)}</span>`;
   }
 
   function ownerNote() {
@@ -368,8 +372,7 @@
   function hero(rows) {
     const mrs = rows.filter(row => ['MR', 'PR'].includes(row.map_type));
     const done = mrs.filter(row => row.status_bucket === 'done').length;
-    return `<header class="tm-hero"><div><div class="tm-kicker">主卡资源总览 · ${esc(S.data.root_card && S.data.root_card.name || '')}</div>`
-      + '<h1>资源总览</h1>'
+    return `<header class="tm-hero"><div><h1>资源总览</h1>`
       + `<p>${esc(S.data.summary || '当前主卡与子卡的关键任务资源。')}</p>${stateHtml()}</div>`
       + `<div class="tm-score"><b>${done} / ${mrs.length}</b><span>MR 已就绪</span></div></header>`;
   }
@@ -393,7 +396,7 @@
   }
 
   function stages(rows) {
-    return `<div class="tm-section-head"><h2>交付阶段</h2><span>用于判断任务走到哪里；点击直接展开对应资源</span></div>`
+    return `<div class="tm-section-head"><h2>交付阶段</h2></div>`
       + `<div class="tm-stages">${(S.data.stages || []).map((stage, index) => {
         const types = (stage.resource_types || []).filter(type => rows.some(row => row.map_type === type));
         return `<button class="tm-stage" data-tm-stage="${esc(types[0] || '')}"><em>0${index + 1}</em>`
@@ -404,7 +407,7 @@
   function overview(rows) {
     const groups = (S.data.groups || []).filter(group => rows.some(row => row.map_type === group.type));
     return ownerNote() + hero(rows) + nextActions(rows) + stages(rows)
-      + `<div class="tm-section-head"><h2>资源概览</h2><span>类型完整可见；详细内容按需展开</span></div>`
+      + `<div class="tm-section-head"><h2>资源概览</h2></div>`
       + `<div class="tm-groups">${groups.length
         ? groups.map(group => typeGroup(group, rows)).join('')
         : '<div class="tm-empty">当前任务地图还没有准入资源。会话中偶然出现的链接不会直接进入这里。</div>'
@@ -463,13 +466,12 @@
   }
 
   function paneHtml() {
-    if (S.loading && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span><span class="tm-scope">正在读取当前主卡的任务资源…</span></div><div class="tm-scroll"><div class="tm-empty">正在组装 Card 树与资源事实…</div></div></div>`;
-    if (S.error && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span><span class="tm-scope">资源总览</span></div><div class="tm-scroll"><div class="tm-error">${esc(S.error)}</div><button class="tm-copy" data-tm-retry>重试</button></div></div>`;
+    if (S.loading && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-scope">正在读取当前主卡的任务资源…</span></div><div class="tm-scroll"><div class="tm-empty">正在组装 Card 树与资源事实…</div></div></div>`;
+    if (S.error && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-scope">资源总览</span></div><div class="tm-scroll"><div class="tm-error">${esc(S.error)}</div><button class="tm-copy" data-tm-retry>重试</button></div></div>`;
     if (!S.data) return '';
     const rows = currentRows();
     const body = S.mode === 'mr' ? mrView(rows) : S.mode === 'materials' ? materialsView(rows) : overview(rows);
-    return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span>`
-      + `<span class="tm-scope"><b>资源总览</b> · ${esc(S.data.root_card && S.data.root_card.name || '')}</span>`
+    return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-scope"><b>资源总览</b> · ${esc(S.data.root_card && S.data.root_card.name || '')}</span>`
       + `<nav class="tm-modes"><button class="tm-mode${S.mode === 'overview' ? ' on' : ''}" data-tm-mode="overview">概览</button>`
       + `<button class="tm-mode${S.mode === 'mr' ? ' on' : ''}" data-tm-mode="mr">MR / 合并</button>`
       + `<button class="tm-mode${S.mode === 'materials' ? ' on' : ''}" data-tm-mode="materials">资料</button></nav></div>`
@@ -506,14 +508,15 @@
         + `<div>${rows.map(item => resourceRow(item, 'tm-wing-row')).join('')}</div></details>`;
     }).join('');
     const diagnostics = S.data.diagnostics || {};
-    const diagnosticLine = `<div class="tm-wing-diag">当前 ${diagnostics.current_count || 0} · 过程 ${diagnostics.process_count || 0} · 研究 ${diagnostics.research_count || 0} · 已排除 ${diagnostics.excluded_count || 0}</div>`;
+    const diagnosticLine = diagnostics.excluded_count
+      ? `<div class="tm-wing-diag">已过滤 ${diagnostics.excluded_count} 项未进入当前视图的资源</div>` : '';
     if (!row) return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>资源速览</h3>${quick || '<div class="tm-empty">暂无资源</div>'}</div></div></div>`;
     const owner = (row.owners || []).find(item => !item.is_root) || (row.owners || [])[0];
     const source = (row.owners || []).map(item => `<span class="tm-chip">${esc(item.is_root ? '主卡' : '子卡')} · ${esc(item.name)}</span>`).join('')
       + `<span class="tm-chip">${esc({ hard: '强证据', medium: '中证据', weak: '弱证据' }[row.evidence_strength] || '有来源')}</span>`;
-    return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>解释选中对象；下方可直接展开其他资源</p></header>`
+    return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>对象详情</h2></header>`
       + `<div class="tm-inspector-scroll"><div class="tm-inspect"><div class="tm-inspect-role">${esc(roleLabel(row.role))} · ${esc(row.map_type)}</div>`
-      + `<h3>${esc(row.display_title)}</h3><div class="tm-inspect-id">${esc(row.display_id || row.id)}${row.url ? ` · ${esc(row.url)}` : ''}</div>`
+      + `<h3>${esc(row.display_title)}</h3><div class="tm-inspect-id">${esc(row.display_id || row.id)}</div>`
       + `<div class="tm-inspect-status ${statusTone(row)}">实时状态 · ${esc(statusText(row))}</div>`
       + `<section class="tm-inspect-block"><h4>保留原因</h4><p>${esc(row.reason || '当前任务的准入资源。')}</p></section>`
       + (row.merge_gate ? `<section class="tm-inspect-block"><h4>合并门槛</h4><p>${['comments', 'blocking_ci', 'review_evidence'].map(key => `<span class="tm-chip">${esc(gateLabel(key, row.merge_gate[key]))}</span>`).join('')}</p></section>` : '')
@@ -771,7 +774,7 @@
   }
 
   function sideFootHtml() {
-    return '<div class="tm-side-foot">资源总览汇总当前主卡及其子卡；点击子卡只筛选它承担的资源。</div>';
+    return '<div class="tm-side-foot">点击子卡，仅查看它承担的资源。</div>';
   }
 
   function configure(next) {

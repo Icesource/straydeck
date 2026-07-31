@@ -115,7 +115,8 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.termstack')).toBeHidden();
   await expect(page.locator('.termidentity')).toBeHidden();
   await expect(page.locator('.task-map-pane h1')).toHaveText('资源总览');
-  await expect(page.locator('.tm-hero')).toContainText('HSF 研发推进');
+  await expect(page.locator('.tm-scope')).toContainText('HSF 研发推进');
+  await expect(page.locator('.tm-brand')).toHaveCount(0);
   await expect(page.locator('.tm-group')).toHaveCount(3);
   await expect(page.locator('.tm-group.mr')).toContainText('MR');
   await expect(page.locator('.tm-group.issue')).toContainText('ISSUE');
@@ -130,7 +131,9 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('卡点 CI 失败');
   await expect(page.locator('.tm-group.mr [data-tm-copy]')).toBeVisible();
   await expect(page.locator('.tm-wing-group.mr')).toBeVisible();
-  await expect(page.locator('.termside .tm-side-foot')).toContainText('点击子卡只筛选');
+  await expect(page.locator('.termside .tm-side-foot')).toContainText('点击子卡');
+  await expect(page.locator('.tm-state')).toHaveCount(0);
+  await expect(page.locator('.tm-inspect-id')).not.toContainText('https://');
   await expect.poll(() => page.evaluate(() => {
     const box = document.querySelector('.termbox').getBoundingClientRect();
     const rail = document.querySelector('.termres').getBoundingClientRect();
@@ -148,7 +151,7 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
     resourceTitleSize: getComputedStyle(document.querySelector('.tm-overview-copy > b')).fontSize,
     inspectorSize: getComputedStyle(document.querySelector('.tm-inspect h3')).fontSize,
   }));
-  expect(typography).toEqual({ heroSize: '28px', navWeight: '600', resourceTitleSize: '11px', inspectorSize: '17px' });
+  expect(typography).toEqual({ heroSize: '30px', navWeight: '600', resourceTitleSize: '12.5px', inspectorSize: '18px' });
   if (process.env.STRAY_CAPTURE) {
     await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
   }
