@@ -125,10 +125,11 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-inspector')).toContainText('卡点 CI 失败');
   await expect(page.locator('.tm-inspector')).toContainText('评论 待同步');
 
-  await page.locator('.tm-group.mr summary').click();
+  await expect(page.locator('.tm-group.mr')).toHaveAttribute('open', '');
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('MR !193');
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('卡点 CI 失败');
   await expect(page.locator('.tm-group.mr [data-tm-copy]')).toBeVisible();
+  await expect(page.locator('.tm-wing-group.mr')).toBeVisible();
   const geometry = await page.evaluate(() => {
     const box = document.querySelector('.termbox').getBoundingClientRect();
     const rail = document.querySelector('.termres').getBoundingClientRect();
