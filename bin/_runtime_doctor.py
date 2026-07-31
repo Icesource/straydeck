@@ -3,9 +3,9 @@
 
 The runtime is a process graph, not one HTTP port.  A healthy ``/ping`` cannot
 prove that another serve process is not sharing the same cache, that the owner
-lease belongs to the listener, or that old ttyd adapters are still claimed by
-the current terminal registry.  This module inventories those boundaries in
-one pass without starting, stopping, focusing, or mutating any process.
+lease belongs to the listener, or that old ttyd adapters and tmux holders still
+have persisted owners. This module inventories those boundaries in one pass
+without starting, stopping, focusing, or mutating any process.
 """
 from __future__ import annotations
 
@@ -255,6 +255,134 @@ def _registry(cache: Path) -> list[dict[str, Any]]:
         "cache_dir": str(cache),
     } for row in adapters if (row["pid"], row["port"]) not in current_processes]
     return current + historical
+
+
+def _tmux_holders() -> list[dict[str, Any]]:
+    """Return one read-only snapshot of Stray's production tmux namespace."""
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return []
+    socket = os.environ.get("STRAY_TMUX_SOCKET") or "stray"
+    result = _run([
+        tmux, "-L", socket, "list-panes", "-a", "-F",
+        "#{session_name}\t#{pane_pid}\t#{pane_current_path}\t"
+        "#{session_created}\t#{session_activity}",
+    ], timeout=5.0)
+    holders: dict[str, dict[str, Any]] = {}
+    for raw in result.stdout.splitlines():
+        parts = raw.split("\t", 4)
+        if len(parts) != 5 or not parts[0].startswith("stray-"):
+            continue
+        name, pid, cwd, created, activity = parts
+        item = holders.setdefault(name, {
+            "name": name,
+            "socket": socket,
+            "pane_pids": [],
+            "cwd": cwd,
+            "created_at": int(created) if created.isdigit() else None,
+            "activity_at": int(activity) if activity.isdigit() else None,
+        })
+        if pid.isdigit() and int(pid) not in item["pane_pids"]:
+            item["pane_pids"].append(int(pid))
+    return sorted(holders.values(), key=lambda item: item["name"])
+
+
+def _holder_name(identity: Any) -> str | None:
+    value = str(identity or "").strip()
+    return "stray-" + value[:8] if value else None
+
+
+def _holder_ownership(cache: Path) -> dict[str, list[dict[str, Any]]]:
+    """Map exact holder names to persisted Card/runtime/chat ownership facts.
+
+    Historical holders keep the launch token or Session id used by
+    ``_wrap_in_holder``. Deriving that deterministic name from persisted facts
+    is safe for diagnosis; it is deliberately not process ownership authority
+    for a destructive command.
+    """
+    owners: dict[str, list[dict[str, Any]]] = {}
+
+    def add(name: str | None, owner: dict[str, Any]) -> None:
+        if not name:
+            return
+        bucket = owners.setdefault(name, [])
+        signature = (
+            owner.get("source"), owner.get("card_id"), owner.get("identity"),
+        )
+        if not any((
+            item.get("source"), item.get("card_id"), item.get("identity"),
+        ) == signature for item in bucket):
+            bucket.append(owner)
+
+    path = cache / "control-plane.sqlite"
+    if path.exists():
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.25)
+            con.row_factory = sqlite3.Row
+            try:
+                tables = {
+                    row[0] for row in con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                if "terminal_runtime" in tables:
+                    for row in con.execute(
+                        "SELECT r.holder_name,r.identity_key,r.card_id,"
+                        "c.work_state FROM terminal_runtime r "
+                        "LEFT JOIN cards c ON c.id=r.card_id "
+                        "WHERE r.holder_kind='tmux' AND r.holder_name!=''"
+                    ):
+                        add(str(row["holder_name"]), {
+                            "source": "terminal_runtime",
+                            "identity": str(row["identity_key"]),
+                            "card_id": row["card_id"],
+                            "work_state": row["work_state"],
+                            "cache_dir": str(cache),
+                        })
+                if {"sessions", "cards"}.issubset(tables):
+                    for row in con.execute(
+                        "SELECT s.sid,s.card_id,c.work_state FROM sessions s "
+                        "JOIN cards c ON c.id=s.card_id"
+                    ):
+                        add(_holder_name(row["sid"]), {
+                            "source": "card_session",
+                            "identity": str(row["sid"]),
+                            "card_id": str(row["card_id"]),
+                            "work_state": str(row["work_state"]),
+                            "cache_dir": str(cache),
+                        })
+                if {"launch_attempts", "cards"}.issubset(tables):
+                    for row in con.execute(
+                        "SELECT a.token,a.card_id,c.work_state "
+                        "FROM launch_attempts a JOIN cards c ON c.id=a.card_id"
+                    ):
+                        add(_holder_name(row["token"]), {
+                            "source": "card_attempt",
+                            "identity": str(row["token"]),
+                            "card_id": str(row["card_id"]),
+                            "work_state": str(row["work_state"]),
+                            "cache_dir": str(cache),
+                        })
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError):
+            pass
+
+    chat = _read_json(cache / "chat.json")
+    sessions = chat.get("sessions") if isinstance(chat, dict) else None
+    if isinstance(sessions, dict):
+        for agent, value in sessions.items():
+            if not isinstance(value, dict):
+                continue
+            for field in ("sid", "token"):
+                identity = str(value.get(field) or "").strip()
+                add(_holder_name(identity), {
+                    "source": "resident_chat",
+                    "identity": identity,
+                    "agent": str(agent),
+                    "cache_dir": str(cache),
+                })
+    return owners
 
 
 def _recent_events(cache: Path, limit: int = 12) -> list[dict[str, Any]]:
@@ -520,6 +648,31 @@ def collect() -> dict[str, Any]:
                 pid=pid, route=item["route"], cache_dir=item["cache_dir"],
             ))
 
+    tmux_holders = _tmux_holders()
+    holder_owners: dict[str, list[dict[str, Any]]] = {}
+    for cache in sorted(caches):
+        for name, owners in _holder_ownership(cache).items():
+            holder_owners.setdefault(name, []).extend(owners)
+    for holder in tmux_holders:
+        owners = holder_owners.get(holder["name"], [])
+        holder["owners"] = owners
+        deleted = [
+            owner for owner in owners if owner.get("work_state") == "deleted"
+        ]
+        if deleted:
+            findings.append(_finding(
+                "error", "deleted_card_holder",
+                f"tmux holder {holder['name']} still belongs to a deleted Card",
+                holder=holder["name"], owners=deleted,
+            ))
+        elif not owners:
+            findings.append(_finding(
+                "warning", "unowned_tmux_holder",
+                f"tmux holder {holder['name']} has no persisted Card or chat owner",
+                holder=holder["name"], pane_pids=holder["pane_pids"],
+                cwd=holder["cwd"],
+            ))
+
     events = {
         str(cache): _recent_events(cache) for cache in sorted(caches)
     }
@@ -533,12 +686,15 @@ def collect() -> dict[str, Any]:
         "serves": serves,
         "desktops": desktops,
         "ttyds": ttyds,
+        "tmux_holders": tmux_holders,
         "recent_events": events,
         "findings": findings,
         "summary": {
             "serves": len(serves), "desktops": len(desktops),
             "ttyds": len(ttyds),
             "registered_ttyds": sum(bool(item["registered"]) for item in ttyds),
+            "tmux_holders": len(tmux_holders),
+            "owned_tmux_holders": sum(bool(item["owners"]) for item in tmux_holders),
             "errors": sum(item["severity"] == "error" for item in findings),
             "warnings": sum(item["severity"] == "warning" for item in findings),
         },
@@ -609,6 +765,24 @@ def render(report: dict[str, Any]) -> str:
             f"cache {item['cache_dir'] or '?'}"
         )
 
+    tmux_holders = report.get("tmux_holders") or []
+    lines.extend([
+        "",
+        f"Agent holders · {summary.get('owned_tmux_holders', 0)}/"
+        f"{summary.get('tmux_holders', len(tmux_holders))} owned",
+    ])
+    for item in tmux_holders:
+        owners = item.get("owners") or []
+        marker = "✓" if owners else "!"
+        label = ", ".join(
+            str(owner.get("card_id") or owner.get("source") or "?")
+            for owner in owners[:2]
+        ) or "unowned"
+        lines.append(
+            f"  {marker} {item['name']} · panes "
+            f"{','.join(map(str, item.get('pane_pids') or [])) or '-'} · {label}"
+        )
+
     event_count = sum(len(items) for items in report["recent_events"].values())
     lines.extend(["", f"Recent destructive lifecycle events · {event_count}"])
     for cache, events in report["recent_events"].items():
@@ -635,7 +809,9 @@ def render(report: dict[str, Any]) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stray doctor",
-        description="Inspect live serve/desktop/ttyd ownership without changing it.",
+        description=(
+            "Inspect live serve/desktop/ttyd/tmux ownership without changing it."
+        ),
     )
     parser.add_argument("--json", action="store_true", help="emit the full machine-readable report")
     return parser
