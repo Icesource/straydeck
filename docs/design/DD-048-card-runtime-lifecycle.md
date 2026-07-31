@@ -98,6 +98,9 @@ dashboard:          id=pending::new-028660f5, sessions=[]
 
 - `card_id` 在 `CreateCard` 事务内生成，API 返回前已经持久化。
 - 旧卡的 `card::<sid>` 字符串原样保留，但从此只当不透明 id，不再从中解析 sid。
+- 唯一例外是兼容入口收到一个形如 `card::<sid>` 的旧引用，而 `sessions.sid` 已明确属于
+  另一张稳定 Card：Session 唯一索引优先，旧引用解析到稳定 Card，不能让后来导入的机械
+  id 铸出第二张影子卡。
 - 主卡、子卡和自动发现卡使用同一个对象。子卡只多 `parent_id/worktree`，不另造生命周期。
 - 一张卡是一条连续工作线，可以由多个物理 Session 段续接；不是多个不相关任务的聚类。
 
@@ -690,6 +693,13 @@ control-plane-card-actions-e2e:
 五条链路最终均保持稳定 `card_id`，没有旧卡抢首句、重复 driver 或 stale tab；每次
 control-plane audit 均无错误。耗时来自真实 Codex 启动/生成而非前端挂载，加载诊断必须继续
 按 owner 阶段展示，不能合并成一句“正在恢复”。
+
+旧 JSON 导入必须先读取 SQLite 已存在的 `sid → card_id` 所有权，再处理 dashboard/archive
+投影；不得因为派生文件仍写着 `card::<sid>` 就插入第二张 Card。历史版本已产生的纯影子卡
+由离线 `control-plane.py repair-card-identities` 在 cache owner lease 下显式删除：只允许
+删除没有 attempt/session/terminal/attention/resource override/event/子卡/工作面引用的空壳；
+发现任何依赖即停止并要求人工合并。`audit` 将此类冲突报告为
+`duplicate_session_card`。
 
 用户完成 19876 验收后，生产切换先完整备份 cache，再在副本预演 importer。正式导入得到
 125 张 Card、108 个 Session、14 个 LaunchAttempt 和 5 个工作面 tab，0 冲突且 audit

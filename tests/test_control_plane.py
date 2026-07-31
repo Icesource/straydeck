@@ -856,6 +856,104 @@ def test_card_identity_and_public_state_are_card_first(store):
     assert store.events(created["card_id"])
 
 
+def test_legacy_shadow_card_resolves_to_session_owner_and_repairs_offline(store):
+    created = store.create_card(
+        name="", agent="codex", cwd="",
+        idempotency_key="shadow-owner", launch_token="shadow-launch",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-shadow", agent="codex", launch_token="shadow-launch",
+    )
+    shadow = "card::sid-shadow"
+    with store.connect() as con:
+        con.execute(
+            "INSERT INTO cards"
+            "(id,name,agent,cwd,work_state,generation,created_at,updated_at)"
+            "VALUES(?,?,?,?,?,0,?,?)",
+            (shadow, "中文任务名", "codex", "/repo", "active",
+             "2026-07-31T00:00:00Z", "2026-07-31T00:00:00Z"),
+        )
+
+    assert store.resolve_card_id(shadow) == created["card_id"]
+    audit = store.audit()
+    assert audit["ok"] is False
+    assert [error["code"] for error in audit["errors"]] == [
+        "duplicate_session_card",
+    ]
+
+    result = store.repair_shadow_cards()
+
+    assert result["ok"] is True
+    assert result["repaired"][0]["shadow_card_id"] == shadow
+    assert store.card(shadow) is None
+    canonical = store.card(created["card_id"])
+    assert canonical["name"] == "中文任务名"
+    assert canonical["cwd"] == "/repo"
+    assert store.audit()["ok"] is True
+
+
+def test_shadow_card_repair_refuses_to_move_dependent_state(store):
+    store.create_card(
+        idempotency_key="blocked-owner", launch_token="blocked-launch",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-blocked", agent="codex", launch_token="blocked-launch",
+    )
+    shadow = "card::sid-blocked"
+    with store.connect() as con:
+        con.execute(
+            "INSERT INTO cards"
+            "(id,name,agent,cwd,work_state,generation,created_at,updated_at)"
+            "VALUES(?,?,?,?,?,0,?,?)",
+            (shadow, "shadow", "codex", "/repo", "active",
+             "2026-07-31T00:00:00Z", "2026-07-31T00:00:00Z"),
+        )
+        con.execute(
+            "INSERT INTO resource_overrides"
+            "(card_id,resource_id,hidden,pinned,revision,updated_at)"
+            "VALUES(?,?,0,0,1,?)",
+            (shadow, "resource::kept", "2026-07-31T00:00:00Z"),
+        )
+
+    result = store.repair_shadow_cards()
+
+    assert result["ok"] is False
+    assert result["repaired"] == []
+    assert result["blocked"][0]["blockers"] == {"resource_overrides": 1}
+    assert store.card(shadow) is not None
+
+
+def test_legacy_import_prefers_existing_session_owner_over_dashboard_shadow(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    store = Store(cache / "control-plane.sqlite")
+    store.initialize()
+    created = store.create_card(
+        name="", agent="codex", idempotency_key="import-owner",
+        launch_token="import-launch", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-import-owner", agent="codex", launch_token="import-launch",
+    )
+    _write_json(cache / "dashboard.json", {"workspaces": [{
+        "cwd": "/repo",
+        "initiatives": [{
+            "id": "card::sid-import-owner",
+            "name": "导入后的中文标题",
+            "sessions": ["sid-import-owner"],
+        }],
+    }]})
+
+    import_legacy(cache)
+
+    assert store.snapshot()["counts"]["cards"] == 1
+    assert store.card(created["card_id"])["name"] == "导入后的中文标题"
+    assert store.resolve_card_id("card::sid-import-owner") == created["card_id"]
+    assert store.audit()["ok"] is True
+
+
 def test_workbench_terminal_projection_uses_current_session_or_attempt_token(store):
     bound = store.create_card(
         idempotency_key="projection-bound", launch_token="bound-launch",

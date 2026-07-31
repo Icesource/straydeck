@@ -39,6 +39,10 @@ def _parser() -> argparse.ArgumentParser:
         "import-terminals",
         help="import retired terminals.json into the SQLite runtime registry",
     )
+    sub.add_parser(
+        "repair-card-identities",
+        help="remove provably empty legacy card::<sid> identity shadows",
+    )
     sub.add_parser("audit", help="check relational/runtime invariants")
     sub.add_parser("snapshot", help="print table counts and workbench state")
     sub.add_parser("cards", help="list the small card control projection")
@@ -56,7 +60,10 @@ def main(argv: list[str] | None = None) -> int:
     db = Path(args.db).expanduser().resolve() if args.db else cache / "control-plane.sqlite"
     store = Store(db)
     lease = None
-    if args.command in ("migrate", "import", "import-reader", "import-terminals"):
+    if args.command in (
+        "migrate", "import", "import-reader", "import-terminals",
+        "repair-card-identities",
+    ):
         try:
             # Schema migration and legacy import are offline maintenance
             # operations. Sharing the serve owner lease makes it impossible to
@@ -81,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
             value = import_reader_state(cache, db, allow_migrate=True)
         elif args.command == "import-terminals":
             value = import_terminal_runtime(cache, db, allow_migrate=True)
+        elif args.command == "repair-card-identities":
+            value = store.repair_shadow_cards()
         elif args.command == "audit":
             value = store.audit()
         elif args.command == "snapshot":

@@ -24,7 +24,7 @@ from typing import Any, Iterator
 
 
 SCHEMA_VERSION = 6
-LEGACY_IMPORT_VERSION = 2
+LEGACY_IMPORT_VERSION = 3
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
@@ -1892,6 +1892,17 @@ class Store:
             return None
         self.initialize()
         with self.connection() as con:
+            # A legacy projection may have materialized ``card::<sid>`` after
+            # the Session had already been bound to a stable Card. Session
+            # ownership is authoritative: do not let the exact-but-shadow Card
+            # row win merely because a caller passes the old mechanical id.
+            if identity.startswith(CARD_PREFIX):
+                row = con.execute(
+                    "SELECT card_id FROM sessions WHERE sid=?",
+                    (identity[len(CARD_PREFIX):],),
+                ).fetchone()
+                if row:
+                    return row["card_id"]
             if con.execute("SELECT 1 FROM cards WHERE id=?", (identity,)).fetchone():
                 return identity
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (identity,)).fetchone()
@@ -1901,6 +1912,112 @@ class Store:
                 "SELECT card_id FROM launch_attempts WHERE token=?", (identity,)
             ).fetchone()
             return row["card_id"] if row else None
+
+    @staticmethod
+    def _shadow_card_rows(con: sqlite3.Connection) -> list[sqlite3.Row]:
+        """Legacy ``card::<sid>`` rows shadowed by the Session's real owner."""
+        return con.execute(
+            "SELECT s.sid,s.card_id AS canonical_card_id,"
+            "shadow.id AS shadow_card_id,shadow.name AS shadow_name,"
+            "shadow.cwd AS shadow_cwd,shadow.parent_id AS shadow_parent_id,"
+            "shadow.worktree AS shadow_worktree,"
+            "shadow.current_session_id AS shadow_current_session_id,"
+            "shadow.current_attempt_id AS shadow_current_attempt_id,"
+            "shadow.generation AS shadow_generation,"
+            "shadow.legacy_token AS shadow_legacy_token "
+            "FROM sessions s JOIN cards shadow ON shadow.id=? || s.sid "
+            "WHERE s.card_id != shadow.id ORDER BY s.started_at,s.sid",
+            (CARD_PREFIX,),
+        ).fetchall()
+
+    def repair_shadow_cards(self) -> dict[str, Any]:
+        """Remove provably empty legacy ``card::<sid>`` identity shadows.
+
+        This is an explicit offline maintenance operation. It refuses to move
+        lifecycle/runtime/user state: a shadow with any dependent reference is
+        reported as blocked for manual reconciliation instead.
+        """
+        self.initialize()
+        repaired: list[dict[str, str]] = []
+        blocked: list[dict[str, Any]] = []
+        reference_tables = (
+            "launch_attempts", "sessions", "terminal_instances",
+            "terminal_runtime", "terminal_adapter_instances", "attention",
+            "resource_overrides", "events",
+        )
+        with self.transaction() as con:
+            for row in self._shadow_card_rows(con):
+                shadow = str(row["shadow_card_id"])
+                canonical = str(row["canonical_card_id"])
+                blockers: dict[str, int | list[str]] = {}
+                for table in reference_tables:
+                    count = int(con.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE card_id=?",
+                        (shadow,),
+                    ).fetchone()[0])
+                    if count:
+                        blockers[table] = count
+                children = int(con.execute(
+                    "SELECT COUNT(*) FROM cards WHERE parent_id=?", (shadow,)
+                ).fetchone()[0])
+                if children:
+                    blockers["children"] = children
+                state_fields = [
+                    field for field in (
+                        "shadow_current_session_id", "shadow_current_attempt_id",
+                        "shadow_legacy_token",
+                    ) if row[field]
+                ]
+                if int(row["shadow_generation"] or 0):
+                    state_fields.append("shadow_generation")
+                if state_fields:
+                    blockers["card_state"] = state_fields
+                profiles = []
+                for workbench in con.execute(
+                    "SELECT profile,open_card_ids,active_card_id,open_tab_refs,"
+                    "active_tab_ref,reader_json FROM workbench_state"
+                ):
+                    opened = set(_loads(workbench["open_card_ids"], []))
+                    tabs = set(_loads(workbench["open_tab_refs"], []))
+                    readers = _loads(workbench["reader_json"], {})
+                    if (shadow in opened or shadow in tabs
+                            or workbench["active_card_id"] == shadow
+                            or workbench["active_tab_ref"] == shadow
+                            or shadow in readers):
+                        profiles.append(str(workbench["profile"]))
+                if profiles:
+                    blockers["workbench_profiles"] = profiles
+                if blockers:
+                    blocked.append({
+                        "sid": str(row["sid"]),
+                        "canonical_card_id": canonical,
+                        "shadow_card_id": shadow,
+                        "blockers": blockers,
+                    })
+                    continue
+                con.execute(
+                    "UPDATE cards SET "
+                    "name=CASE WHEN name='' THEN ? ELSE name END,"
+                    "cwd=CASE WHEN cwd='' THEN ? ELSE cwd END,"
+                    "parent_id=COALESCE(parent_id,?),"
+                    "worktree=COALESCE(worktree,?),updated_at=? WHERE id=?",
+                    (
+                        row["shadow_name"] or "", row["shadow_cwd"] or "",
+                        row["shadow_parent_id"], row["shadow_worktree"], _now(),
+                        canonical,
+                    ),
+                )
+                con.execute("DELETE FROM cards WHERE id=?", (shadow,))
+                self._event(
+                    con, "ShadowCardRemoved", card_id=canonical,
+                    payload={"sid": row["sid"], "shadow_card_id": shadow},
+                )
+                repaired.append({
+                    "sid": str(row["sid"]),
+                    "canonical_card_id": canonical,
+                    "shadow_card_id": shadow,
+                })
+        return {"ok": not blocked, "repaired": repaired, "blocked": blocked}
 
     def cards(self, *, include_deleted: bool = False) -> list[dict[str, Any]]:
         """Return the small control-plane projection, not transcript content."""
@@ -2036,6 +2153,13 @@ class Store:
                 "OR a.state NOT IN ('reserved','active'))"
             ):
                 errors.append({"code": "terminal_adapter_projection", **dict(row)})
+            for row in self._shadow_card_rows(con):
+                errors.append({
+                    "code": "duplicate_session_card",
+                    "sid": row["sid"],
+                    "canonical_card_id": row["canonical_card_id"],
+                    "shadow_card_id": row["shadow_card_id"],
+                })
             wb = self._workbench_row(con, "default")
             known = {row[0] for row in con.execute("SELECT id FROM cards")}
             for cid in wb["open_card_ids"]:
@@ -2387,9 +2511,12 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             row["token"]: row["card_id"]
             for row in con.execute("SELECT token,card_id FROM launch_attempts")
         }
-        existing_session_sids = {
-            row["sid"] for row in con.execute("SELECT sid FROM sessions")
+        existing_session_cards = {
+            row["sid"]: row["card_id"]
+            for row in con.execute("SELECT sid,card_id FROM sessions")
         }
+        existing_session_sids = set(existing_session_cards)
+        sid_to_card.update(existing_session_cards)
         proven_sids.update(existing_session_sids)
     for cid, ent in (cards_doc.items() if isinstance(cards_doc, dict) else []):
         if not isinstance(ent, dict):
@@ -2402,11 +2529,18 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         for session in ent.get("sessions") or []:
             if isinstance(session, dict) and session.get("sid"):
                 sid = str(session["sid"])
-                sid_to_card[sid] = cid
+                sid_to_card.setdefault(sid, cid)
                 proven_sids.add(sid)
     for card in dashboard_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        existing_owners = {
+            sid_to_card[sid] for sid in sessions if sid in sid_to_card
+        }
+        if len(existing_owners) == 1:
+            # Existing SQLite/card-registry ownership predates and outranks a
+            # later transcript-derived ``card::<sid>`` projection.
+            cid = next(iter(existing_owners))
         if not cid:
             cid = _card_id_for_sid(sessions[-1]) if sessions else ""
         if not cid:
@@ -2425,6 +2559,11 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
     for card in archive_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        existing_owners = {
+            sid_to_card[sid] for sid in sessions if sid in sid_to_card
+        }
+        if len(existing_owners) == 1:
+            cid = next(iter(existing_owners))
         if not cid:
             cid = _card_id_for_sid(sessions[-1]) if sessions else ""
         if not cid:
@@ -2450,7 +2589,8 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         # Once an unbound legacy token has been assigned a permanent card id,
         # the later arrival of its SID must enrich that card in place instead
         # of reminting it as card::<sid>.
-        cid = str(ent.get("card_id") or "") or existing_token_cards.get(str(token))
+        cid = existing_session_cards.get(sid) if sid else None
+        cid = cid or str(ent.get("card_id") or "") or existing_token_cards.get(str(token))
         cid = cid or (sid_to_card.get(sid) if sid else None)
         cid = cid or (_card_id_for_sid(sid) if sid else _legacy_pending_card_id(str(token)))
         if sid:

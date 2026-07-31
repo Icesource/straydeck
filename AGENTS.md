@@ -38,6 +38,10 @@ the behavior on current `main`.
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an agent or erase its session.  A terminal is disposable and rebuildable.
+- Session ownership outranks a later legacy `card::<sid>` projection. Explicit
+  legacy import must seed its identity map from SQLite before reading derived
+  dashboard/archive rows; `duplicate_session_card` requires the leased offline
+  identity repair, never another live alias or UI-only dedupe.
 - A session has at most one live driver.  Resume only a dead session; inject or
   focus an existing live one.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
