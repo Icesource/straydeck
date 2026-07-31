@@ -45,14 +45,16 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .rail-head h1,.rail-head h2{margin:7px 0 4px;font-size:15px}.rail-head p{margin:0;color:var(--faint);font-size:9.5px;line-height:1.55}
 .live{margin-top:10px;color:var(--green);font-size:9.5px}.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:7px}
 
-/* Left rail: Card context, current delivery, then owners. */
+/* Left rail: Card context, a distinct cockpit exit, current delivery, then child Cards. */
 .left{display:flex;flex-direction:column}.scope-nav{flex:1;min-height:0;overflow:auto;padding:10px 8px}
 .scope-cap{display:flex;align-items:center;gap:7px;margin:11px 7px 6px;font:8px var(--mono);letter-spacing:.08em;color:var(--faint)}.scope-cap::after{content:"";height:1px;background:var(--line);flex:1}
+.portfolio-link{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-align:left;display:grid;grid-template-columns:42px minmax(0,1fr) 16px;gap:8px;align-items:center;padding:3px 7px 12px;margin-bottom:4px}
+.portfolio-link:hover b{color:#8fb8d5}.portfolio-link-scope{font:7.5px var(--mono);letter-spacing:.1em;color:var(--blue)}.portfolio-link b{display:block;font-size:10px;font-weight:600}.portfolio-link small{display:block;margin-top:3px;color:var(--faint);font-size:8.5px}.portfolio-link-arrow{color:var(--blue);font-size:12px;text-align:right}
 .nav-row{width:100%;border:0;background:transparent;border-radius:6px;cursor:pointer;text-align:left;display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;padding:9px 8px;margin:1px 0}
 .nav-row:hover,.nav-row.on{background:#202127}.nav-row.on{box-shadow:inset 2px 0 var(--green)}
-.nav-row i{width:6px;height:6px;border-radius:50%;background:var(--green);margin-top:5px}.nav-row.needs i{background:var(--amber)}.nav-row.done i{background:#708e86}.nav-row.external i{background:var(--blue)}
+.nav-row i{width:6px;height:6px;border-radius:50%;background:var(--green);margin-top:5px}.nav-row.needs i{background:var(--amber)}.nav-row.done i{background:#708e86}
 .nav-row b{display:block;font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nav-row small{display:block;margin-top:3px;color:var(--faint);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nav-row em{font:8px var(--mono);font-style:normal;color:var(--faint);margin-top:3px}
-.nav-row.external{border:1px solid var(--line);background:#17181d;margin-bottom:9px}.left-foot{padding:11px 13px;border-top:1px solid var(--line);color:var(--faint);font-size:9px;line-height:1.55}
+.left-foot{padding:11px 13px;border-top:1px solid var(--line);color:var(--faint);font-size:9px;line-height:1.55}
 
 /* Work surface chrome. */
 .main{display:flex;flex-direction:column;background:#101116}
@@ -129,10 +131,10 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
     <aside class="rail left">
       <header class="rail-head"><div class="kicker">当前主卡</div><h1>HSF 研发推进</h1><p>长期协调容器 · 当前聚焦一个交付目标</p><div class="live">3 个 Agent 正在推进</div></header>
       <nav class="scope-nav">
-        <button class="nav-row external" id="dashboard-overview"><i></i><span><b>驾驶舱交付总览 ↗</b><small>跨主卡查看全部交付</small></span><em>10 MR</em></button>
+        <button class="portfolio-link" id="dashboard-overview"><span class="portfolio-link-scope">驾驶舱</span><span><b>查看全部交付</b><small>跨主卡总览 · 10 个 MR</small></span><span class="portfolio-link-arrow">↗</span></button>
         <div class="scope-cap">当前交付</div>
         <button class="nav-row on" id="current-delivery"><i></i><span><b>Mixed-SAR 双向兼容</b><small>一个功能交付包</small></span><em>2/5</em></button>
-        <div class="scope-cap">负责人 · 子卡 4</div>
+        <div class="scope-cap">子卡 · 4</div>
         <button class="nav-row" data-owner="hsf-core" data-owner-label="HSF Core 运行时"><i></i><span><b>HSF Core 运行时</b><small>接口与序列化实现</small></span><em>MR 2</em></button>
         <button class="nav-row needs" data-owner="hsfops" data-owner-label="HSF Ops Mini Mock"><i></i><span><b>HSF Ops Mini Mock</b><small>CI 失败 · 等待修复</small></span><em>MR 1</em></button>
         <button class="nav-row" data-owner="e2e" data-owner-label="Mixed-SAR E2E"><i></i><span><b>Mixed-SAR E2E</b><small>等待上游接口合入</small></span><em>MR 1</em></button>
@@ -148,7 +150,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
       </header>
       <div class="statusbar">
         <span class="kicker">DELIVERY</span><span class="status"><b>当前交付</b> · Mixed-SAR 双向兼容</span>
-        <span class="owner-filter" id="owner-filter" hidden><span id="owner-filter-label"></span><button id="clear-owner" aria-label="清除负责人筛选">×</button></span>
+        <span class="owner-filter" id="owner-filter" hidden><span id="owner-filter-label"></span><button id="clear-owner" aria-label="清除子卡筛选">×</button></span>
         <div class="mode"><button class="on" data-mode="overview">交付概览</button><button data-mode="mr">MR / 合并</button><button data-mode="materials">资料</button></div>
       </div>
       <div class="canvas">
@@ -254,7 +256,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
                   <button class="resource-row owner-resource" data-owner-id="docs" data-inspect="mr-docs"><span class="resource-copy"><b>hsf-docs · 接入与迁移手册</b><small>MR !71 · 功能的正式交付说明</small></span><span class="resource-state ok">已合并</span></button>
                 </div></section>
               </div>
-              <div class="owner-empty" id="owner-empty" hidden>当前负责人没有归属到本交付包的 MR。</div>
+              <div class="owner-empty" id="owner-empty" hidden>该子卡没有归属到本交付包的 MR。</div>
             </section>
           </div>
         </section>
@@ -310,7 +312,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
           <details class="wing-resource" data-type="REPORT"><summary><b>REPORT</b><span>1 项 · 16 / 16</span></summary><div class="wing-resource-list"><button class="wing-resource-row" data-inspect="report-validation"><b>跨版本验证矩阵</b><span class="ok">16 / 16</span></button></div></details>
         </div>
       </div>
-      <div class="inspect-actions"><button class="action primary" id="open-source">打开原工具</button><button class="action" id="open-card">进入负责子卡</button></div>
+      <div class="inspect-actions"><button class="action primary" id="open-source">打开原工具</button><button class="action" id="open-card">进入子卡</button></div>
       <div class="right-note">原型数据 · 用户调整会保存为独立 override。</div>
     </aside>
   </section>
@@ -392,7 +394,7 @@ function inspect(id,el){
   document.querySelectorAll(".resource-row,.merge-node").forEach(x=>x.classList.remove("on"));if(el)el.classList.add("on");setInspector(true);document.getElementById("wing-scroll").scrollTo({top:0,behavior:"smooth"});
 }
 function applyOwner(owner,label){
-  ownerFilter.hidden=!owner;ownerFilterLabel.textContent=owner?`负责人：${label}`:"";
+  ownerFilter.hidden=!owner;ownerFilterLabel.textContent=owner?`子卡：${label}`:"";
   document.querySelectorAll("[data-owner]").forEach(x=>x.classList.toggle("on",x.dataset.owner===owner));
   document.getElementById("current-delivery").classList.toggle("on",!owner);
   document.querySelectorAll("[data-owner-group]").forEach(group=>group.hidden=Boolean(owner)&&group.dataset.ownerGroup!==owner);
@@ -407,14 +409,14 @@ document.querySelectorAll(".overview-resource").forEach(x=>x.ontoggle=()=>{if(x.
 document.querySelectorAll(".wing-resource").forEach(x=>x.ontoggle=()=>{if(x.open)document.querySelectorAll(".wing-resource").forEach(other=>{if(other!==x)other.open=false})});
 document.querySelectorAll("[data-stage-resource]").forEach(x=>x.onclick=()=>openOverviewResource(x.dataset.stageResource));
 document.getElementById("copy-review-list").onclick=copyReviewList;
-document.querySelectorAll("[data-owner]").forEach(x=>x.onclick=()=>{applyOwner(x.dataset.owner,x.dataset.ownerLabel);showView("mr");setMrMode("repos");say(`已按 ${x.dataset.ownerLabel} 过滤；没有创建“子卡视图”`)});
+document.querySelectorAll("[data-owner]").forEach(x=>x.onclick=()=>{applyOwner(x.dataset.owner,x.dataset.ownerLabel);showView("mr");setMrMode("repos");say(`已按子卡 ${x.dataset.ownerLabel} 筛选`)});
 document.getElementById("clear-owner").onclick=()=>{applyOwner("","");say("已恢复当前交付的全部 MR")};
 document.getElementById("current-delivery").onclick=()=>{applyOwner("","");showView("overview")};
 document.getElementById("dashboard-overview").onclick=()=>say("跨主卡总览属于驾驶舱层，不在当前卡内切换");
 document.getElementById("attention-rule-trigger").onclick=e=>{const panel=document.getElementById("attention-rule-panel"),open=!panel.classList.contains("show");panel.classList.toggle("show",open);e.currentTarget.setAttribute("aria-expanded",String(open))};
 inspectorToggle.onclick=()=>setInspector(inspectorPanel.classList.contains("collapsed"));
 document.querySelectorAll(".session").forEach(x=>x.onclick=()=>{document.querySelectorAll(".session").forEach(y=>y.classList.remove("on"));x.classList.add("on");say("会话标签切换不改变当前交付范围")});
-document.getElementById("open-source").onclick=()=>say("生产版将在原平台或 VSCode 打开");document.getElementById("open-card").onclick=()=>say("生产版进入实际负责子卡，不创建通用子卡视图");document.getElementById("terminal-action").onclick=()=>say("终端保持独立");document.getElementById("new-tab-action").onclick=()=>say("原型：动作未连接");document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
+document.getElementById("open-source").onclick=()=>say("生产版将在原平台或 VSCode 打开");document.getElementById("open-card").onclick=()=>say("生产版进入该资源所在的子卡");document.getElementById("terminal-action").onclick=()=>say("终端保持独立");document.getElementById("new-tab-action").onclick=()=>say("原型：动作未连接");document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
 setInspector(true);showView("overview");setMrMode("order");
 </script>
 </body>
