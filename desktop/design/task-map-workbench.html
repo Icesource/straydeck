@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Stray · 当前交付工作台原型</title>
+<title>Stray · 资源总览工作台原型</title>
 <!--
   v8.2 · direct stage navigation, rich disclosure, unified right wing
-  - A main Card is a long-lived work container. The current delivery package scopes this map.
-  - Global portfolio belongs to the cockpit, not to a peer tab inside one Card.
+  - A main Card is the visible resource scope; delivery packages remain an internal compaction model.
+  - The left rail exposes one resource overview plus child-Card filters, not delivery objects.
   - Child Cards are owners and drill-down targets, not a generic view mode.
   - Overview / MR / references are task-oriented representations of one delivery package.
   - Merge order and repository grouping are mutually exclusive views of the same MR set.
@@ -45,11 +45,11 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .rail-head h1,.rail-head h2{margin:7px 0 4px;font-size:15px}.rail-head p{margin:0;color:var(--faint);font-size:9.5px;line-height:1.55}
 .live{margin-top:10px;color:var(--green);font-size:9.5px}.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:7px}
 
-/* Left rail: Card context, a distinct cockpit exit, current delivery, then child Cards. */
+/* Left rail: Card context, resource overview, then child Cards. */
 .left{display:flex;flex-direction:column}.scope-nav{flex:1;min-height:0;overflow:auto;padding:10px 8px}
 .scope-cap{display:flex;align-items:center;gap:7px;margin:11px 7px 6px;font:8px var(--mono);letter-spacing:.08em;color:var(--faint)}.scope-cap::after{content:"";height:1px;background:var(--line);flex:1}
-.portfolio-link{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-align:left;display:grid;grid-template-columns:42px minmax(0,1fr) 16px;gap:8px;align-items:center;padding:3px 7px 12px;margin-bottom:4px}
-.portfolio-link:hover b{color:#8fb8d5}.portfolio-link-scope{font:7.5px var(--mono);letter-spacing:.1em;color:var(--blue)}.portfolio-link b{display:block;font-size:10px;font-weight:600}.portfolio-link small{display:block;margin-top:3px;color:var(--faint);font-size:8.5px}.portfolio-link-arrow{color:var(--blue);font-size:12px;text-align:right}
+.resource-overview-nav{width:100%;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-align:left;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:9px;align-items:center;padding:10px 8px;margin:0 0 9px}
+.resource-overview-nav:hover,.resource-overview-nav.on{background:#171b20}.resource-overview-nav.on{box-shadow:inset 2px 0 #5d829d}.resource-overview-icon{width:25px;height:25px;border:1px solid #385367;display:grid;place-items:center;color:#83abc7}.resource-overview-icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7}.resource-overview-nav b{display:block;font-size:10.5px;font-weight:600}.resource-overview-nav small{display:block;margin-top:3px;color:var(--faint);font-size:8.5px}.resource-overview-nav em{font:8px var(--mono);font-style:normal;color:var(--faint)}
 .nav-row{width:100%;border:0;background:transparent;border-radius:6px;cursor:pointer;text-align:left;display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;padding:9px 8px;margin:1px 0}
 .nav-row:hover,.nav-row.on{background:#202127}.nav-row.on{box-shadow:inset 2px 0 var(--green)}
 .nav-row i{width:6px;height:6px;border-radius:50%;background:var(--green);margin-top:5px}.nav-row.needs i{background:var(--amber)}.nav-row.done i{background:#708e86}
@@ -131,16 +131,14 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
     <aside class="rail left">
       <header class="rail-head"><div class="kicker">当前主卡</div><h1>HSF 研发推进</h1><p>长期协调容器 · 当前聚焦一个交付目标</p><div class="live">3 个 Agent 正在推进</div></header>
       <nav class="scope-nav">
-        <button class="portfolio-link" id="dashboard-overview"><span class="portfolio-link-scope">驾驶舱</span><span><b>查看全部交付</b><small>跨主卡总览 · 10 个 MR</small></span><span class="portfolio-link-arrow">↗</span></button>
-        <div class="scope-cap">当前交付</div>
-        <button class="nav-row on" id="current-delivery"><i></i><span><b>Mixed-SAR 双向兼容</b><small>一个功能交付包</small></span><em>2/5</em></button>
+        <button class="resource-overview-nav on" id="resource-overview-nav"><span class="resource-overview-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg></span><span><b>资源总览</b><small>当前主卡 + 4 张子卡</small></span><em>8 项</em></button>
         <div class="scope-cap">子卡 · 4</div>
         <button class="nav-row" data-owner="hsf-core" data-owner-label="HSF Core 运行时"><i></i><span><b>HSF Core 运行时</b><small>接口与序列化实现</small></span><em>MR 2</em></button>
         <button class="nav-row needs" data-owner="hsfops" data-owner-label="HSF Ops Mini Mock"><i></i><span><b>HSF Ops Mini Mock</b><small>CI 失败 · 等待修复</small></span><em>MR 1</em></button>
         <button class="nav-row" data-owner="e2e" data-owner-label="Mixed-SAR E2E"><i></i><span><b>Mixed-SAR E2E</b><small>等待上游接口合入</small></span><em>MR 1</em></button>
         <button class="nav-row done" data-owner="docs" data-owner-label="接入文档"><i></i><span><b>接入文档</b><small>已经合并</small></span><em>✓</em></button>
       </nav>
-      <div class="left-foot">主卡长期存在；交付包有开始和结束；子卡只承担其中一部分责任。</div>
+      <div class="left-foot">资源总览汇总当前主卡及其子卡；点击子卡只筛选它承担的资源。</div>
     </aside>
 
     <section class="main">
@@ -149,15 +147,15 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
         <div class="top-actions"><button id="terminal-action">终端</button><button id="new-tab-action">新标签</button><button id="close-action">关闭</button></div>
       </header>
       <div class="statusbar">
-        <span class="kicker">DELIVERY</span><span class="status"><b>当前交付</b> · Mixed-SAR 双向兼容</span>
+        <span class="kicker">RESOURCE MAP</span><span class="status"><b>资源总览</b> · HSF 研发推进</span>
         <span class="owner-filter" id="owner-filter" hidden><span id="owner-filter-label"></span><button id="clear-owner" aria-label="清除子卡筛选">×</button></span>
-        <div class="mode"><button class="on" data-mode="overview">交付概览</button><button data-mode="mr">MR / 合并</button><button data-mode="materials">资料</button></div>
+        <div class="mode"><button class="on" data-mode="overview">概览</button><button data-mode="mr">MR / 合并</button><button data-mode="materials">资料</button></div>
       </div>
       <div class="canvas">
         <section class="view on" data-view="overview">
           <div class="view-shell">
             <header class="delivery-head">
-              <div><div class="kicker">当前交付包</div><h2>Mixed-SAR 双向兼容</h2><p>五个仓库、四张子卡共同完成一个功能；当前主卡仍可继续承接后续交付。</p></div>
+              <div><div class="kicker">主卡资源总览</div><h2>资源总览</h2><p>汇总 HSF 研发推进主卡及四张子卡；当前主要围绕 Mixed-SAR 双向兼容。</p></div>
               <div class="progress"><strong>2 / 5</strong><span>MR 已就绪</span></div>
             </header>
 
@@ -218,7 +216,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
         <section class="view" data-view="mr">
           <div class="view-shell">
             <header class="subview-head">
-              <div><div class="kicker">当前交付 · 代码评审</div><h2>MR 与合并</h2><p>同一批 MR 只显示一种组织方式，避免合并图和仓库列表重复出现。</p></div>
+              <div><div class="kicker">主卡资源 · 代码评审</div><h2>MR 与合并</h2><p>同一批 MR 只显示一种组织方式，避免合并图和仓库列表重复出现。</p></div>
               <div class="view-toggle"><button class="on" data-mr-mode="order">合并顺序</button><button data-mr-mode="repos">按仓库</button></div>
             </header>
             <div class="mr-status"><span><b>5 个 MR</b></span><span class="bad">1 个 CI 失败</span><span class="warn">1 个缺评审</span><span class="warn">1 个等待上游</span><span>1 个已合并</span></div>
@@ -256,14 +254,14 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
                   <button class="resource-row owner-resource" data-owner-id="docs" data-inspect="mr-docs"><span class="resource-copy"><b>hsf-docs · 接入与迁移手册</b><small>MR !71 · 功能的正式交付说明</small></span><span class="resource-state ok">已合并</span></button>
                 </div></section>
               </div>
-              <div class="owner-empty" id="owner-empty" hidden>该子卡没有归属到本交付包的 MR。</div>
+              <div class="owner-empty" id="owner-empty" hidden>该子卡没有归属到当前主卡的 MR。</div>
             </section>
           </div>
         </section>
 
         <section class="view" data-view="materials">
           <div class="view-shell">
-            <header class="subview-head"><div><div class="kicker">当前交付 · 资料</div><h2>需求、文档与证据</h2><p>类型与数量始终可见；正文默认折叠，需要时再展开。</p></div></header>
+            <header class="subview-head"><div><div class="kicker">主卡资源 · 资料</div><h2>需求、文档与证据</h2><p>类型与数量始终可见；正文默认折叠，需要时再展开。</p></div></header>
             <div class="materials">
               <details class="type-block" data-type="ISSUE" id="issue-material">
                 <summary><span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5.4"/><path d="M12 16.5h.01"/></svg></span><h3>ISSUE<small>需求问题</small></h3></span><p>序列化参数语义与验收边界</p><span class="type-count">1 项</span></summary>
@@ -279,7 +277,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
               </details>
               <details class="type-block evidence-block" id="research-material">
                 <summary><span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 12h14M5 17.5h9"/></svg></span><h3>研究证据<small>非交付资源</small></h3></span><p>Codex 外部贡献者案例 · 默认不进入主视线</p><span class="type-count">10 项</span></summary>
-                <div class="evidence-note">十个案例聚合为一个证据组；只支撑研究结论，不属于当前交付结构。</div>
+                <div class="evidence-note">十个案例聚合为一个证据组；只支撑研究结论，不属于当前开发重点。</div>
                 <div class="resource-list">
                   <button class="resource-row" data-inspect="research-pr"><span class="resource-copy"><b>#17958 · 成功合入案例</b><small>外部贡献者研究证据</small></span><span class="resource-state ok">已合并</span></button>
                   <button class="resource-row" data-inspect="research-pr"><span class="resource-copy"><b>#12505 · 邀请关闭反例</b><small>其余 8 项在生产版继续折叠</small></span><span class="resource-state">已关闭</span></button>
@@ -293,7 +291,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 
     <aside class="rail right collapsed" id="inspector-panel">
       <header class="rail-head">
-        <div class="inspector-head-copy"><div class="kicker">当前交付</div><h2>对象详情</h2><p>解释选中对象；下方可直接展开其他资源</p></div>
+        <div class="inspector-head-copy"><div class="kicker">主卡资源</div><h2>对象详情</h2><p>解释选中对象；下方可直接展开其他资源</p></div>
         <button class="inspector-toggle" id="inspector-toggle">详情</button>
       </header>
       <div class="wing-scroll" id="wing-scroll">
@@ -396,7 +394,7 @@ function inspect(id,el){
 function applyOwner(owner,label){
   ownerFilter.hidden=!owner;ownerFilterLabel.textContent=owner?`子卡：${label}`:"";
   document.querySelectorAll("[data-owner]").forEach(x=>x.classList.toggle("on",x.dataset.owner===owner));
-  document.getElementById("current-delivery").classList.toggle("on",!owner);
+  document.getElementById("resource-overview-nav").classList.toggle("on",!owner);
   document.querySelectorAll("[data-owner-group]").forEach(group=>group.hidden=Boolean(owner)&&group.dataset.ownerGroup!==owner);
   const visible=[...document.querySelectorAll("[data-owner-group]")].some(group=>!group.hidden);document.getElementById("owner-empty").hidden=visible;
 }
@@ -410,12 +408,11 @@ document.querySelectorAll(".wing-resource").forEach(x=>x.ontoggle=()=>{if(x.open
 document.querySelectorAll("[data-stage-resource]").forEach(x=>x.onclick=()=>openOverviewResource(x.dataset.stageResource));
 document.getElementById("copy-review-list").onclick=copyReviewList;
 document.querySelectorAll("[data-owner]").forEach(x=>x.onclick=()=>{applyOwner(x.dataset.owner,x.dataset.ownerLabel);showView("mr");setMrMode("repos");say(`已按子卡 ${x.dataset.ownerLabel} 筛选`)});
-document.getElementById("clear-owner").onclick=()=>{applyOwner("","");say("已恢复当前交付的全部 MR")};
-document.getElementById("current-delivery").onclick=()=>{applyOwner("","");showView("overview")};
-document.getElementById("dashboard-overview").onclick=()=>say("跨主卡总览属于驾驶舱层，不在当前卡内切换");
+document.getElementById("clear-owner").onclick=()=>{applyOwner("","");say("已恢复当前主卡的全部资源")};
+document.getElementById("resource-overview-nav").onclick=()=>{applyOwner("","");showView("overview")};
 document.getElementById("attention-rule-trigger").onclick=e=>{const panel=document.getElementById("attention-rule-panel"),open=!panel.classList.contains("show");panel.classList.toggle("show",open);e.currentTarget.setAttribute("aria-expanded",String(open))};
 inspectorToggle.onclick=()=>setInspector(inspectorPanel.classList.contains("collapsed"));
-document.querySelectorAll(".session").forEach(x=>x.onclick=()=>{document.querySelectorAll(".session").forEach(y=>y.classList.remove("on"));x.classList.add("on");say("会话标签切换不改变当前交付范围")});
+document.querySelectorAll(".session").forEach(x=>x.onclick=()=>{document.querySelectorAll(".session").forEach(y=>y.classList.remove("on"));x.classList.add("on");say("会话标签切换不改变当前主卡的资源范围")});
 document.getElementById("open-source").onclick=()=>say("生产版将在原平台或 VSCode 打开");document.getElementById("open-card").onclick=()=>say("生产版进入该资源所在的子卡");document.getElementById("terminal-action").onclick=()=>say("终端保持独立");document.getElementById("new-tab-action").onclick=()=>say("原型：动作未连接");document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
 setInspector(true);showView("overview");setMrMode("order");
 </script>
