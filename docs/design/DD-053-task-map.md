@@ -1,7 +1,7 @@
 # DD-053: 任务地图——跨卡片、跨仓库的 AI 派生交付上下文
 
-**Status**: Proposed
-**Date**: 2026-07-30
+**Status**: Accepted for production implementation; automation runner and share page remain follow-up slices
+**Date**: 2026-07-31
 **Depends on**: DD-048 Card/Session 树与稳定身份、DD-049 资源事实层、DD-050 模块边界
 **Prototype**: `desktop/design/task-map-workbench.html`
 
@@ -569,6 +569,52 @@ MR 模式提供两种互斥表示：
 - 需要快速核对时可以复用 Reader preview，但不把内嵌阅读器作为核心价值；
 - 点击子卡进入其 terminal，不创建重复 Session 或 terminal。
 
+### 8.7 AI 自动推进的兼容边界
+
+MR 的评论、卡点 CI 和明确评审证据是客观门槛；“由谁、以什么权限去消除门槛”属于另一层
+执行状态。Task Map 不把两者揉成一个 `status`：
+
+```text
+Resource / Provider facts
+  评论未闭环 · 卡点 CI 失败 · 已有 AI 评审
+                    │
+                    ▼
+Remediation action（未来独立模块）
+  Agent 正在修复 · 等待 CI · 需要人工接管 · 已完成
+```
+
+未来自动推进可以覆盖明确评论修复、提交代码、回复不采纳理由、诊断/修复 CI 和重跑验证，但必须
+以稳定 `card_id + resource_id + provider_revision` 创建 action，并记录授权策略、执行 Agent、
+提交/回复证据、开始结束时间和失败原因。AI 不能因为“通常能修”就自行获得写权限，过期 action
+也不能作用于新的 MR revision。最终合并是否自动化属于单独策略，不由本 DD 推断。
+
+当前 UI 不预留空按钮或常驻“AI”标签。未来接入时只使用两个扩展位：
+
+1. “下一步”行可把“修复 CI”原位升级为“Agent 正在修复 · 等待 CI”，仍然只占一个行动对象；
+2. Inspector 在事实状态之后按需增加“自动推进”块，展示执行者、授权、最近动作、证据和人工接管。
+
+MR 行的三项门槛、建议顺序、资源分组和复制评审清单均不需要改变。自动化成功后 Provider facts
+刷新，现有 UI 自然收敛；执行日志不进入资源列表，也不制造新的资源类型。
+
+### 8.8 只读任务评审页
+
+任务工作面服务于执行；分享给评审人需要另一个更像简报、没有终端和卡片控制的页面。后续可以从
+同一 TaskMap Snapshot + 生成时 Provider facts 生成独立、自包含的只读 HTML：
+
+```text
+任务摘要 / 当前进展 / 下一步
+MR 清单 / 完整链接 / 合并门槛 / 建议顺序
+Issue 与需求边界
+设计文档 / 验证报告 / 发布信息
+关系与过程记录（默认折叠）
+生成时间 / 数据新鲜度
+```
+
+它是 Task Map 的第二个 renderer，不是第二套 Collector、Builder 或 AI 总结。页面生成时必须
+使用明确 allowlist，移除绝对路径、Session id、终端地址、LAN token、用户私密会话和未选择的
+研究证据；远程链接只保留可分享的 Provider URL。静态文件必须标明生成时间，不能伪装成实时状态。
+本地实时预览与“导出可分享 HTML”是两个动作，导出只能由用户显式触发。
+
 ## 9. 触发、刷新与成本
 
 地图重建只由语义结构变化触发：
@@ -613,6 +659,8 @@ MR 模式提供两种互斥表示：
 | `prompts/build-task-map.md` | 角色、关系、排除与连续性提示词 |
 | HTTP adapter | 只转发 snapshot、facts join 和 typed commands |
 | 前端 task-map controller | 纯 reducer、scope/revision token、渲染适配 |
+| 后续 review-brief renderer | 从同一 sanitized read model 生成只读 HTML，不读取 transcript |
+| 后续 remediation 模块 | 执行授权、action 状态和审计；不写 TaskMap Snapshot |
 
 独立 HTML 原型阶段只新增文档和 `desktop/design/task-map-workbench.html`，不创建上述生产模块。
 该文件只验证信息架构和交互方向，不是生产外壳的像素或运行契约。
@@ -687,6 +735,7 @@ MR 模式提供两种互斥表示：
 14. 点击交付模式、子卡、MR 和资料组均有明确反馈；
 15. 1366×900 与 1920×1080 无横向溢出和不可达操作；
 16. 控制台无错误，交互由 Playwright 覆盖。
+17. 当前结构不显示空的自动化占位；未来 action 只进入“下一步”和 Inspector，不改变资源分组；
 
 独立 HTML 通过以上条目只代表信息架构验收。进入生产实现前，还必须在隔离端口使用真实
 Cockpit 外壳、宽度、样式和打开行为复验；不得以手工重画的外壳替代这一步。
