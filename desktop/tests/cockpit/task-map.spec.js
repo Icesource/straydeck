@@ -130,16 +130,24 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('卡点 CI 失败');
   await expect(page.locator('.tm-group.mr [data-tm-copy]')).toBeVisible();
   await expect(page.locator('.tm-wing-group.mr')).toBeVisible();
-  const geometry = await page.evaluate(() => {
+  await expect(page.locator('.termside .tm-side-foot')).toContainText('点击子卡只筛选');
+  await expect.poll(() => page.evaluate(() => {
     const box = document.querySelector('.termbox').getBoundingClientRect();
     const rail = document.querySelector('.termres').getBoundingClientRect();
-    return {
-      topDelta: Math.abs(box.top - rail.top),
-      heightDelta: Math.abs(box.height - rail.height),
-    };
-  });
-  expect(geometry.topDelta).toBeLessThanOrEqual(1);
-  expect(geometry.heightDelta).toBeLessThanOrEqual(1);
+    const side = document.querySelector('.termside').getBoundingClientRect();
+    return Math.max(
+      Math.abs(box.top - rail.top),
+      Math.abs(box.height - rail.height),
+      Math.abs(box.top - side.top),
+      Math.abs(box.height - side.height),
+    );
+  })).toBeLessThanOrEqual(1);
+  const typography = await page.evaluate(() => ({
+    heroSize: getComputedStyle(document.querySelector('.tm-hero h1')).fontSize,
+    navWeight: getComputedStyle(document.querySelector('.tm-nav-copy b')).fontWeight,
+    inspectorSize: getComputedStyle(document.querySelector('.tm-inspect h3')).fontSize,
+  }));
+  expect(typography).toEqual({ heroSize: '25px', navWeight: '600', inspectorSize: '16px' });
   if (process.env.STRAY_CAPTURE) {
     await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
   }

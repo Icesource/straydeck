@@ -3160,16 +3160,26 @@
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
   function alignSurfaceResourceRail(){
     if(!document.body.classList.contains('surface-mode'))return;
-    const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),box=m&&m.querySelector('.termbox');
-    if(!rail||!box||rail.hidden)return;
+    const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),side=m&&m.querySelector('.termside'),box=m&&m.querySelector('.termbox');
+    if(!box)return;
+    const br=box.getBoundingClientRect();
+    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive());
+    if(side){
+      if(taskMapActive&&!side.hidden&&side.style.display!=='none'){
+        side.style.height=Math.round(br.height)+'px';
+        side.style.maxHeight=Math.round(br.height)+'px';
+        side.style.top=Math.round(br.top)+'px';
+      }else{
+        side.style.height='';side.style.maxHeight='';side.style.top='';
+      }
+    }
+    if(!rail||rail.hidden)return;
     if(!rail._readerAlignObserver&&typeof ResizeObserver==='function'){
       rail._readerAlignObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{
         if(rail.isConnected&&!rail.hidden)alignSurfaceResourceRail();
       }));
       rail._readerAlignObserver.observe(rail);
     }
-    const br=box.getBoundingClientRect();
-    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive());
     rail.style.maxHeight=Math.max(120,Math.round(br.height))+'px';rail.style.transform='none';
     if(taskMapActive){
       rail.style.height=Math.round(br.height)+'px';
@@ -3394,6 +3404,7 @@
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
     if(!nSub) html+=`<div class="tside-empty">${t('ts_no_subs','还没有子卡')}</div>`;
     html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
+    if(taskMapActive&&StrayTaskMap.sideFootHtml)html+=StrayTaskMap.sideFootHtml();
     side.innerHTML=html;
   }
   function openTaskMap(e,rootId){
