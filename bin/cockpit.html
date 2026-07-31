@@ -3045,7 +3045,8 @@
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
     if(window.StrayTaskMap&&StrayTaskMap.isActive()){
-      res.hidden=false;StrayTaskMap.renderInspector();return;
+      res.hidden=false;StrayTaskMap.renderInspector();
+      requestAnimationFrame(alignSurfaceResourceRail);return;
     }
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
     // V3 has one click contract from its very first frame: every resource opens
@@ -3168,7 +3169,14 @@
       rail._readerAlignObserver.observe(rail);
     }
     const br=box.getBoundingClientRect();
+    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive());
     rail.style.maxHeight=Math.max(120,Math.round(br.height))+'px';rail.style.transform='none';
+    if(taskMapActive){
+      rail.style.height=Math.round(br.height)+'px';
+      rail.style.top=Math.round(br.top)+'px';
+      return;
+    }
+    rail.style.height='';
     const rh=Math.min(br.height,rail.getBoundingClientRect().height);
     rail.style.top=Math.round(br.top+(br.height-rh)/2)+'px';
   }

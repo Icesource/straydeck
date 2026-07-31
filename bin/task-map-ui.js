@@ -48,10 +48,20 @@
   const statusTone = row => ({
     bad: 'bad', done: 'ok', pending: 'warn', unknown: 'muted',
   })[row.status_bucket] || 'muted';
-  const typeGlyph = type => ({
-    MR: '⑂', PR: '⑂', ISSUE: '!', CR: '↗', DEPLOY: '⇧',
-    DOC: '▤', REPORT: '⌁', CHANGE: '±', LINK: '↗',
-  })[type] || '·';
+  const typeIcon = type => {
+    const paths = {
+      MR: '<circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.5v9M8.5 7h3.5a6 6 0 0 1 6 6v2.5"/>',
+      PR: '<circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.5v9M8.5 7h3.5a6 6 0 0 1 6 6v2.5"/>',
+      ISSUE: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5.4M12 16.5h.01"/>',
+      DOC: '<path d="M7 3.5h7l4 4V20.5H7zM14 3.5v4h4M10 12h5M10 15.5h5"/>',
+      REPORT: '<path d="M5 19.5h14M7.5 16V11M12 16V6.5M16.5 16V9M7.5 7l3-2 3 1 3-2"/>',
+      CR: '<path d="M7 17 17 7M10 7h7v7M6 5h5M5 6v13h13v-5"/>',
+      DEPLOY: '<path d="M12 19V6M7.5 10.5 12 6l4.5 4.5M6 19h12"/>',
+      CHANGE: '<path d="M5 8h14M5 16h14M9 5v6M15 13v6"/>',
+      LINK: '<path d="M10 13.5 13.5 10M8.5 16H7a4 4 0 0 1 0-8h3M15.5 8H17a4 4 0 0 1 0 8h-3"/>',
+    };
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[type] || '<circle cx="12" cy="12" r="2"/>'}</svg>`;
+  };
   const gateLabel = (key, value) => {
     const labels = {
       comments: '评论', blocking_ci: '卡点 CI', review_evidence: '评审',
@@ -73,6 +83,11 @@
       .termbody.task-map-open .termstack,.termbody.task-map-open>.termshots{display:none!important}
       .termbody.task-map-open .termwork>.readerpane{display:none!important}
       .termbody.task-map-open .termwork{min-width:0}
+      body.surface-mode .termmask.task-map-surface{--ws-cluster-w:min(1840px,100vw)}
+      body.surface-mode .termmask.task-map-surface .termbox{left:calc(50% - var(--ws-cluster-w)/2 + 226px);width:calc(var(--ws-cluster-w) - 536px)}
+      body.surface-mode .termmask.task-map-surface .termside{width:218px}
+      body.surface-mode .termmask.task-map-surface .termres{left:calc(50% + var(--ws-cluster-w)/2 - 302px);width:302px}
+      .termbox.task-map-active .termidentity{display:none}
       .tm-shell{display:flex;flex-direction:column;min-width:0;min-height:0;width:100%;height:100%;font-family:var(--sans)}
       .tm-topbar{height:42px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.07);gap:13px;background:rgba(17,18,23,.94)}
       .tm-brand{font:700 9px/1 var(--mono);letter-spacing:.14em;color:var(--ink-faint)}
@@ -115,7 +130,8 @@
       .tm-group{border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.012)}
       .tm-group summary{list-style:none;display:grid;grid-template-columns:42px 150px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:56px;padding:0 13px;cursor:pointer}
       .tm-group summary::-webkit-details-marker{display:none}.tm-group:hover>summary{background:rgba(255,255,255,.025)}
-      .tm-type-icon{width:30px;height:30px;display:grid;place-items:center;border:1px solid currentColor;font:15px var(--mono);opacity:.8}
+      .tm-type-icon{width:30px;height:30px;display:grid;place-items:center;border:1px solid color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 8%,transparent)}
+      .tm-type-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
       .tm-type-id b{display:block;font:700 11px var(--mono);letter-spacing:.08em}.tm-type-id small{display:block;font-size:9px;color:var(--ink-faint);margin-top:2px}
       .tm-type-summary{font-size:11px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .tm-group-meta{display:flex;align-items:center;gap:12px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap}
@@ -130,6 +146,15 @@
       .tm-resource small{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .tm-resource-reason{font-size:10px;line-height:1.4;color:var(--ink-dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
       .tm-status{font-size:9.5px;white-space:nowrap}.tm-status.bad{color:#df7378}.tm-status.ok{color:var(--done)}.tm-status.warn{color:#d4a45d}.tm-status.muted{color:var(--ink-faint)}
+      .tm-overview-mr{padding:10px 12px 12px;border-top:1px solid rgba(255,255,255,.065);background:rgba(83,139,177,.025)}
+      .tm-overview-mr-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:2px 0 9px;margin-bottom:7px;border-bottom:1px solid rgba(255,255,255,.075)}
+      .tm-overview-mr-head b{display:block;font-size:10px;color:var(--ink)}.tm-overview-mr-head span{display:block;margin-top:3px;font-size:8.5px;line-height:1.45;color:var(--ink-faint)}
+      .tm-overview-mr-items{display:grid;gap:5px}
+      .tm-overview-mr-row{width:100%;min-width:0;min-height:63px;display:grid;grid-template-columns:30px minmax(0,1fr) 110px 80px;gap:10px;align-items:center;padding:7px 9px;border:1px solid rgba(255,255,255,.095);background:#17181d;color:var(--ink);text-align:left;cursor:pointer}
+      .tm-overview-mr-row:hover,.tm-overview-mr-row.on{border-color:rgba(120,175,210,.42);background:#1b1e23}
+      .tm-overview-order{width:25px;height:20px;display:grid;place-items:center;background:rgba(121,168,207,.1);color:#8ab2d2;font:8px var(--mono)}
+      .tm-overview-copy{min-width:0}.tm-overview-copy>b{display:block;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-overview-copy>small{display:block;margin-top:3px;color:var(--ink-faint);font-size:8.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-overview-purpose{font-size:9px;color:var(--ink-dim)}.tm-overview-state{text-align:right;font:9px var(--mono);white-space:nowrap;color:var(--ink-faint)}.tm-overview-state.bad{color:#df7378}.tm-overview-state.ok{color:var(--done)}.tm-overview-state.warn{color:#d4a45d}
       .tm-empty{padding:28px;text-align:center;color:var(--ink-faint);font-size:11px;border:1px dashed rgba(255,255,255,.08)}
       .tm-error{margin:0 0 12px;padding:9px 11px;border:1px solid rgba(216,109,114,.26);color:#d8868a;font-size:10px}
       .tm-subhead{display:flex;justify-content:space-between;align-items:flex-end;margin:0 0 15px}
@@ -141,7 +166,7 @@
       .tm-level-items{display:grid}.tm-merge-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.065);cursor:pointer}
       .tm-merge-row:last-child{border-bottom:0}.tm-merge-row:hover{background:rgba(255,255,255,.03)}
       .tm-merge-row b{font-size:11.5px}.tm-merge-row small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9.5px}
-      .tm-gates{display:flex;gap:8px;align-items:center}.tm-gate{font-size:9px;color:var(--ink-faint)}.tm-gate.bad{color:#df7378}.tm-gate.ok{color:var(--done)}
+      .tm-gates{display:flex;gap:4px;align-items:center;margin-top:5px;overflow:hidden}.tm-gate{border:1px solid rgba(255,255,255,.11);padding:2px 4px;font:8px var(--mono);color:var(--ink-faint);white-space:nowrap}.tm-gate.bad{border-color:rgba(223,115,120,.42);color:#df7378}.tm-gate.ok{border-color:rgba(91,203,177,.36);color:var(--done)}
       .tm-repos{display:grid;gap:8px}.tm-repo{display:grid;grid-template-columns:170px minmax(0,1fr);border:1px solid rgba(255,255,255,.085)}
       .tm-repo-name{padding:12px;border-right:1px solid rgba(255,255,255,.085)}.tm-repo-name b{font-size:11px}.tm-repo-name small{display:block;margin-top:4px;color:var(--ink-faint);font-size:9px}
       .tm-materials{display:grid;gap:7px}
@@ -150,7 +175,7 @@
       .tm-owner-note b{color:var(--run)}.tm-owner-note button{margin-left:auto;border:0;background:transparent;color:var(--ink-faint);cursor:pointer}
       .tm-nav{display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 9px;border:1px solid rgba(255,255,255,.08);border-left:2px solid #78afd2;border-radius:7px;background:rgba(95,145,177,.055);color:var(--ink);text-align:left;cursor:pointer}
       .tm-nav:hover,.tm-nav.on{background:rgba(95,145,177,.1);border-color:rgba(120,175,210,.35)}
-      .tm-nav-icon{font:17px var(--mono);color:#78afd2}.tm-nav-copy{min-width:0}.tm-nav-copy b{display:block;font-size:11.5px}.tm-nav-copy small{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-nav-count{font:9px var(--mono);color:var(--ink-faint)}
+      .tm-nav-icon{width:25px;height:25px;display:grid;place-items:center;border:1px solid rgba(120,175,210,.42);color:#78afd2}.tm-nav-icon svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7}.tm-nav-copy{min-width:0}.tm-nav-copy b{display:block;font-size:11.5px}.tm-nav-copy small{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-nav-count{font:9px var(--mono);color:var(--ink-faint)}
       .tside-item.tm-owner-on{background:rgba(91,203,177,.08)!important;border-left-color:var(--run)!important}
       .tm-inspector{height:100%;display:flex;flex-direction:column;min-height:0}
       .tm-inspector-head{padding:15px 14px 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.3)}
@@ -166,7 +191,7 @@
       .tm-wing-group{border-bottom:1px solid rgba(255,255,255,.065)}.tm-wing-group summary{list-style:none;display:grid;grid-template-columns:48px minmax(0,1fr) auto;padding:8px 3px;cursor:pointer;font-size:9.5px}.tm-wing-group summary::-webkit-details-marker{display:none}.tm-wing-group summary b{color:var(--ink)}.tm-wing-group summary span{color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-group summary i{font-style:normal;color:var(--ink-faint)}
       .tm-wing-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--ink-dim);padding:7px 3px;text-align:left;cursor:pointer}.tm-wing-row:hover,.tm-wing-row.on{background:rgba(255,255,255,.035);color:var(--ink)}.tm-wing-row b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-row small{display:block;margin-top:2px;color:var(--ink-faint);font-size:8.5px}.tm-wing-row span{font-size:8.5px;white-space:nowrap}
       .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
-      @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
+      @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-overview-mr-row{grid-template-columns:30px minmax(0,1fr) 72px}.tm-overview-purpose{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
     `;
     document.head.appendChild(style);
   }
@@ -214,12 +239,68 @@
       + `<span class="tm-status ${statusTone(row)}">${esc(statusText(row))}</span></button>`;
   }
 
+  function reviewOrder(rows) {
+    const active = rows.filter(row => row.status_bucket !== 'done');
+    const completed = rows.filter(row => row.status_bucket === 'done');
+    const levels = new Map();
+    active.forEach(row => {
+      const key = row.order_hint == null ? null : String(row.order_hint);
+      if (!levels.has(key)) levels.set(key, []);
+      levels.get(key).push(row);
+    });
+    const labels = new Map();
+    [...levels.entries()]
+      .filter(([key]) => key != null)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .forEach(([key, members]) => members.forEach((row, index) => {
+        labels.set(row.id, members.length > 1 ? `${key}${String.fromCharCode(65 + index)}` : key);
+      }));
+    (levels.get(null) || []).forEach(row => labels.set(row.id, '—'));
+    completed.forEach(row => labels.set(row.id, '✓'));
+    const sequence = [...levels.entries()]
+      .filter(([key]) => key != null)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([key, members]) => members.length > 1
+        ? members.map((_, index) => `${key}${String.fromCharCode(65 + index)}`).join(' / ')
+        : key)
+      .join(' → ');
+    return {
+      labels,
+      summary: sequence ? `建议顺序 · ${sequence}` : '暂未形成可靠依赖顺序 · 可并行评审',
+    };
+  }
+
+  function overviewMrBody(members) {
+    const order = reviewOrder(members);
+    const sorted = [...members].sort((a, b) => {
+      if (a.status_bucket === 'done' && b.status_bucket !== 'done') return 1;
+      if (b.status_bucket === 'done' && a.status_bucket !== 'done') return -1;
+      if (a.order_hint == null && b.order_hint != null) return 1;
+      if (b.order_hint == null && a.order_hint != null) return -1;
+      return (a.order_hint || 99) - (b.order_hint || 99)
+        || a.display_title.localeCompare(b.display_title);
+    });
+    return `<div class="tm-overview-mr"><div class="tm-overview-mr-head"><div><b>${esc(order.summary)}</b>`
+      + '<span>可合并口径：评论闭环 · 卡点 CI 通过或有跳过说明 · 存在明确评审意见</span></div>'
+      + '<button class="tm-copy" data-tm-copy>复制评审清单</button></div>'
+      + `<div class="tm-overview-mr-items">${sorted.map(row => (
+        `<button class="tm-overview-mr-row${row.id === S.selectedId ? ' on' : ''}" data-tm-resource="${esc(row.id)}">`
+        + `<span class="tm-overview-order">${esc(order.labels.get(row.id) || '—')}</span>`
+        + `<span class="tm-overview-copy"><b>${esc(row.display_title)}</b><small>${esc(resourceMeta(row))}${row.reason ? ` · ${esc(row.reason)}` : ''}</small>${gateHtml(row)}</span>`
+        + `<span class="tm-overview-purpose">${esc(roleLabel(row.role))}</span>`
+        + `<span class="tm-overview-state ${statusTone(row)}">${esc(statusText(row))}</span></button>`
+      )).join('')}</div></div>`;
+  }
+
   function typeGroup(group, rows, material = false) {
     const members = rows.filter(row => row.map_type === group.type);
     if (!members.length) return '';
     const open = S.expandedType === group.type;
+    const body = ['MR', 'PR'].includes(group.type)
+      ? overviewMrBody(members)
+      : `<div class="tm-resource-list">${members.map(row => resourceRow(row)).join('')}</div>`;
     return `<details class="tm-group ${typeClass(group.type)}" data-tm-group="${esc(group.type)}"${open ? ' open' : ''}>`
-      + `<summary><span class="tm-type-icon">${esc(typeGlyph(group.type))}</span>`
+      + `<summary><span class="tm-type-icon">${typeIcon(group.type)}</span>`
       + `<span class="tm-type-id"><b>${esc(group.type)}</b><small>${esc({
         MR: '代码评审', PR: '代码评审', ISSUE: '需求问题', CR: '变更单',
         DEPLOY: '发布部署', DOC: '设计文档', REPORT: '验证报告',
@@ -227,7 +308,7 @@
       }[group.type] || '任务资源')}</small></span>`
       + `<span class="tm-type-summary">${esc(group.summary || members[0].reason || '')}</span>`
       + `<span class="tm-group-meta"><span>${esc(groupStats(group, rows))}</span><span>${members.length} 项</span><i>${open ? '−' : '+'}</i></span></summary>`
-      + `<div class="tm-resource-list">${members.map(row => resourceRow(row)).join('')}</div></details>`;
+      + `${body}</details>`;
   }
 
   function stateHtml() {
@@ -249,10 +330,10 @@
   function hero(rows) {
     const mrs = rows.filter(row => ['MR', 'PR'].includes(row.map_type));
     const done = mrs.filter(row => row.status_bucket === 'done').length;
-    return `<header class="tm-hero"><div><div class="tm-kicker">当前主卡 · 资源总览</div>`
-      + `<h1>${esc(S.data.title || S.data.root_card.name)}</h1>`
+    return `<header class="tm-hero"><div><div class="tm-kicker">主卡资源总览 · ${esc(S.data.root_card && S.data.root_card.name || '')}</div>`
+      + '<h1>资源总览</h1>'
       + `<p>${esc(S.data.summary || '当前主卡与子卡的关键任务资源。')}</p>${stateHtml()}</div>`
-      + `<div class="tm-score"><b>${done} / ${mrs.length}</b><span>MR 已完成</span></div></header>`;
+      + `<div class="tm-score"><b>${done} / ${mrs.length}</b><span>MR 已就绪</span></div></header>`;
   }
 
   function nextActions(rows) {
@@ -604,12 +685,12 @@
     }
     const body = modal.querySelector('.termbody');
     body?.classList.add('task-map-open');
+    modal.classList.add('task-map-surface');
+    modal.querySelector('.termbox')?.classList.add('task-map-active');
     pane.hidden = false;
     const reader = modal.querySelector('.readerpane');
     if (reader) reader.hidden = true;
     modal.querySelector('.termtl')?.setAttribute('hidden', '');
-    const identity = modal.querySelector('.termidentity');
-    if (identity) identity.innerHTML = `<span>resource map · <b>资源总览</b></span><span class="term-agent">AI derived · Provider facts</span>`;
     render();
     load(false);
     callbacks.onStateChange({ ...S });
@@ -624,6 +705,8 @@
     const body = modal && modal.querySelector('.termbody');
     if (pane) pane.hidden = true;
     if (body) body.classList.remove('task-map-open');
+    modal?.classList.remove('task-map-surface');
+    modal?.querySelector('.termbox')?.classList.remove('task-map-active');
     callbacks.onStateChange({ ...S });
   }
 
@@ -638,7 +721,8 @@
     const count = active && S.data ? (S.data.resources || []).length : 0;
     const children = active && S.data ? Math.max(0, (S.data.cards || []).length - 1) : 0;
     return `<button class="tm-nav${active ? ' on' : ''}" onclick="StrayTaskMap.open('${esc(rootId)}')" title="查看当前主卡与子卡共同的任务资源">`
-      + `<span class="tm-nav-icon">⌘</span><span class="tm-nav-copy"><b>资源总览</b>`
+      + '<span class="tm-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg></span>'
+      + `<span class="tm-nav-copy"><b>资源总览</b>`
       + `<small>当前主卡${children ? ` + ${children} 张子卡` : ''}</small></span>`
       + `<span class="tm-nav-count">${count ? `${count} 项` : '↗'}</span></button>`;
   }

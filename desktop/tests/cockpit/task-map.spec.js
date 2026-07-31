@@ -108,11 +108,14 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   const nav = page.locator('.tm-nav');
   await expect(nav).toContainText('资源总览');
   await expect(nav).not.toHaveClass(/tside-item/);
+  await expect(nav.locator('svg rect')).toHaveCount(4);
   await nav.click();
 
   await expect(page.locator('.task-map-pane')).toBeVisible();
   await expect(page.locator('.termstack')).toBeHidden();
-  await expect(page.locator('.task-map-pane h1')).toHaveText('Mixed-SAR 双向兼容');
+  await expect(page.locator('.termidentity')).toBeHidden();
+  await expect(page.locator('.task-map-pane h1')).toHaveText('资源总览');
+  await expect(page.locator('.tm-hero')).toContainText('HSF 研发推进');
   await expect(page.locator('.tm-group')).toHaveCount(3);
   await expect(page.locator('.tm-group.mr')).toContainText('MR');
   await expect(page.locator('.tm-group.issue')).toContainText('ISSUE');
@@ -123,7 +126,22 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-inspector')).toContainText('评论 待同步');
 
   await page.locator('.tm-group.mr summary').click();
-  await expect(page.locator('.tm-group.mr .tm-resource')).toContainText('MR !193');
+  await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('MR !193');
+  await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('卡点 CI 失败');
+  await expect(page.locator('.tm-group.mr [data-tm-copy]')).toBeVisible();
+  const geometry = await page.evaluate(() => {
+    const box = document.querySelector('.termbox').getBoundingClientRect();
+    const rail = document.querySelector('.termres').getBoundingClientRect();
+    return {
+      topDelta: Math.abs(box.top - rail.top),
+      heightDelta: Math.abs(box.height - rail.height),
+    };
+  });
+  expect(geometry.topDelta).toBeLessThanOrEqual(1);
+  expect(geometry.heightDelta).toBeLessThanOrEqual(1);
+  if (process.env.STRAY_CAPTURE) {
+    await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
+  }
   await page.locator('[data-tm-mode="mr"]').click();
   await expect(page.locator('.tm-merge-level')).toContainText('Mini Mock 参数透传');
   await page.locator('[data-tm-copy]').click();
@@ -133,9 +151,6 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await page.locator('.termside .tside-item', { hasText: 'HSF Ops Mini Mock' }).click();
   await expect(page.locator('.tm-owner-note')).toContainText('HSF Ops Mini Mock');
   await expect(page.locator('.tside-item.tm-owner-on')).toContainText('HSF Ops Mini Mock');
-  if (process.env.STRAY_CAPTURE) {
-    await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
-  }
 
   // The main-card title remains a Card/terminal entry. Returning there must
   // leave the Task Map without closing or recreating the terminal.
