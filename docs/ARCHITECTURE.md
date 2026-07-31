@@ -110,6 +110,11 @@ The content pipeline and runtime control plane have different ownership:
   explicitly retryable in `deleting`. `parked.json`, archive payloads,
   `deleted_ids.json`, and immediate dashboard patches are downstream
   compatibility projections, never permission to bypass the control plane.
+- ttyd adapters and Agent holders have separate durable ledgers. The current
+  runtime row is only a route projection: replacing or closing it does not
+  erase process ownership. Destructive cleanup requires the exact adapter
+  `route + port + pid` or holder `kind + namespace + name` from SQLite and the
+  current cache-owner lease; process discovery remains diagnostic evidence.
 - lifecycle requests carry an idempotent event id and may carry the expected
   Card generation. Unknown Cards, stale generations, and invalid transitions
   are rejected before projection. A post-commit projection failure is reported

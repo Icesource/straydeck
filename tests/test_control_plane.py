@@ -214,6 +214,45 @@ def test_v5_adapter_migration_seeds_exact_current_process_ownership(tmp_path):
     assert adapters[0]["state"] == "active"
 
 
+def test_v6_holder_migration_adds_empty_ledger_without_guessing_history(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    launch = store.create_card(
+        agent="codex", idempotency_key="holder-migration",
+        launch_token="new-holder-migration",
+    )
+    store.sync_terminal_runtime({
+        "new-holder-migration": {
+            "kind": "card", "card_id": launch["card_id"],
+            "generation": launch["generation"],
+            "route_key": "new-holder-migration", "holder": "tmux",
+            "holder_namespace": "migration-socket", "name": "stray-migrated",
+            "pid": 101, "port": 8101, "spawned_at": 1.0,
+        },
+    })
+    with store.connect() as con:
+        con.execute("UPDATE terminal_runtime SET holder_id=NULL")
+        con.execute("DELETE FROM terminal_holder_instances")
+        con.execute("DROP TABLE terminal_holder_instances")
+        con.execute("PRAGMA user_version=6")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        columns = {
+            row["name"] for row in con.execute(
+                "PRAGMA table_info(terminal_runtime)"
+            )
+        }
+        assert {"holder_id", "holder_namespace"} <= columns
+    # Migration has no process evidence and therefore never fabricates
+    # destructive authority from the old current projection.
+    assert store.terminal_holders() == []
+
+
 def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
     launch = store.create_card(
         agent="codex", idempotency_key="runtime-card", launch_token="new-runtime",
@@ -300,6 +339,78 @@ def test_terminal_adapter_ledger_retains_superseded_process_authority(store):
     assert {
         row["id"]: row["state"] for row in store.terminal_adapters()
     }["adapter::one"] == "stopped"
+
+
+def test_terminal_holder_ledger_survives_rekey_and_projection_close(store):
+    launch = store.create_card(
+        agent="codex", idempotency_key="holder-ledger",
+        launch_token="new-holder-ledger",
+    )
+    base = {
+        "kind": "card", "card_id": launch["card_id"],
+        "generation": launch["generation"], "route_key": "new-holder-ledger",
+        "holder": "tmux", "holder_namespace": "isolated-socket",
+        "name": "stray-holder-ledger", "agent": "codex",
+        "pid": 101, "port": 8101, "spawned_at": 1.0,
+    }
+    first = store.sync_terminal_runtime({
+        "new-holder-ledger": base,
+    })["new-holder-ledger"]
+    holder_id = first["holder_id"]
+
+    rekeyed = store.sync_terminal_runtime({
+        "session-holder": {
+            **base, "route_key": "session-holder",
+            "session_id": "session-holder",
+        },
+    })["session-holder"]
+    assert rekeyed["holder_id"] == holder_id
+    holder = store.terminal_holders()[0]
+    assert holder["identity_key"] == "session-holder"
+    assert holder["route_key"] == "new-holder-ledger"
+    assert holder["session_id"] == "session-holder"
+    assert holder["state"] == "active"
+
+    store.sync_terminal_runtime({})
+    assert store.terminal_runtime("new-holder-ledger") is None
+    assert store.authorize_terminal_holder_stop(
+        holder_id, holder_kind="tmux", holder_namespace="isolated-socket",
+        holder_name="stray-holder-ledger",
+    ) == (True, "authorized")
+    assert store.authorize_terminal_holder_stop(
+        holder_id, holder_kind="tmux", holder_namespace="wrong-socket",
+        holder_name="stray-holder-ledger",
+    ) == (False, "holder_changed")
+    assert store.finish_terminal_holder(
+        holder_id, state="stopped", reason="test exact holder close",
+    ) is True
+    assert store.terminal_holders()[0]["state"] == "stopped"
+
+
+def test_terminal_holder_exact_process_cannot_be_claimed_by_two_cards(store):
+    one = store.create_card(
+        agent="codex", idempotency_key="holder-one", launch_token="holder-one",
+    )
+    two = store.create_card(
+        agent="codex", idempotency_key="holder-two", launch_token="holder-two",
+    )
+    store.sync_terminal_runtime({
+        "holder-one": {
+            "kind": "card", "card_id": one["card_id"],
+            "generation": one["generation"], "route_key": "holder-one",
+            "holder": "tmux", "holder_namespace": "shared-socket",
+            "name": "stray-shared", "pid": 101, "port": 8101,
+        },
+    })
+    with pytest.raises(ConflictError, match="holder identity changed"):
+        store.sync_terminal_runtime({
+            "holder-two": {
+                "kind": "card", "card_id": two["card_id"],
+                "generation": two["generation"], "route_key": "holder-two",
+                "holder": "tmux", "holder_namespace": "shared-socket",
+                "name": "stray-shared", "pid": 102, "port": 8102,
+            },
+        })
 
 
 def test_terminal_runtime_supports_chat_without_creating_a_card(store):
@@ -949,8 +1060,12 @@ def test_audit_rejects_current_runtime_owned_by_deleted_card(store):
 
     errors = store.audit()["errors"]
 
-    assert [error["code"] for error in errors] == ["deleted_card_runtime"]
-    assert errors[0]["identity_key"] == "deleted-runtime-token"
+    assert {error["code"] for error in errors} == {
+        "deleted_card_runtime", "deleted_card_holder",
+    }
+    runtime = next(error for error in errors
+                   if error["code"] == "deleted_card_runtime")
+    assert runtime["identity_key"] == "deleted-runtime-token"
 
 
 def test_legacy_import_prefers_existing_session_owner_over_dashboard_shadow(tmp_path):

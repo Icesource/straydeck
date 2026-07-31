@@ -55,10 +55,16 @@ the behavior on current `main`.
   that writes the first prompt into a launch shell is silent data loss.
 - A current terminal registry row is not sufficient ownership for destructive
   cleanup. Every ttyd spawn has a durable adapter ledger entry retained after
-  replacement; only the current cache owner may stop it, after the ledger's
-  route, port and pid match the real argv. Process scans are diagnostic only.
+  replacement, and every tmux/screen holder has a durable exact
+  `kind + namespace + name` ledger entry retained after its tab/current
+  projection closes. Only the current cache owner may stop either instance
+  after exact ledger revalidation. Process scans are diagnostic only.
   In particular, a detached tmux with a live Agent is not an orphan and must
   never be bulk-killed merely because no client is attached.
+- A holder name is a reusable process slot, not an instance id. Before a dead
+  holder is replaced under the same tmux/screen name, force-probe that exact
+  namespace/name again, finish the old holder ledger row, and allocate a new
+  `holder_id`. If the holder reappeared, do not finish or kill it.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
@@ -105,8 +111,9 @@ the behavior on current `main`.
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
   `dashboard.json` contains a transcript-derived row.
-- Delete is a two-boundary command: commit `deleting`, stop every current
-  adapter/holder already owned by that Card, then commit `deleted`. A rejected
+- Delete is a two-boundary command: commit `deleting`, enumerate and stop every
+  durable adapter/holder already owned by that Card (including off-tab and
+  superseded instances), then commit `deleted`. A rejected
   cleanup remains retryable `deleting`; `deleted + terminal_runtime` is an
   audit failure, never a successful tombstone.
 - Merge newly-created Card projections before attaching parked/resource/status

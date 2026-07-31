@@ -874,6 +874,10 @@ def _persist_terminal_registry() -> bool:
             for identity, row in written.items():
                 if identity in _TERMINALS:
                     _TERMINALS[identity]["runtime_revision"] = int(row["revision"])
+                    _TERMINALS[identity]["holder_id"] = row.get("holder_id")
+                    _TERMINALS[identity]["holder_namespace"] = (
+                        row.get("holder_namespace") or ""
+                    )
         return True
     except Exception as error:
         print(f"[serve] terminal registry persistence failed: {error}",
@@ -885,6 +889,11 @@ def _prepare_terminal_runtime_entry(identity: str, raw: dict) -> dict:
     """Attach durable Card identity before a runtime row may be persisted."""
     ent = dict(raw or {})
     ent.setdefault("route_key", identity)
+    if ent.get("holder") == "tmux" or ent.get("holder_kind") == "tmux":
+        if not ent.get("holder_namespace"):
+            ent["holder_namespace"] = _TMUX_SOCKET
+    elif ent.get("holder") == "screen" or ent.get("holder_kind") == "screen":
+        ent.setdefault("holder_namespace", "")
     if ent.get("kind") == "chat":
         ent["card_id"] = None
         ent["generation"] = None
@@ -992,6 +1001,14 @@ def _discard_terminal_reservation(identity: str, reserved: dict, *,
                 ),
                 context="terminal reservation failure",
             )
+    if not keep_holder and reserved.get("holder_id"):
+        # Popen may have succeeded far enough for tmux/screen to detach before
+        # ttyd publication failed.  Never abandon that durable holder behind a
+        # failed adapter reservation; if exact stop cannot be proven, retain
+        # the projection so a later lifecycle command can retry safely.
+        keep_holder = not _stop_terminal_holder(
+            identity, reserved, reason="adapter spawn failed",
+        )
     if keep_holder:
         _TERMINALS[identity] = {
             **reserved,
@@ -1208,6 +1225,11 @@ def _load_terminals() -> None:
                 "generation": raw.get("generation"),
                 "session_id": raw.get("session_id"),
                 "holder": raw.get("holder_kind"),
+                "holder_id": raw.get("holder_id"),
+                "holder_namespace": (
+                    raw.get("holder_namespace")
+                    or (_TMUX_SOCKET if raw.get("holder_kind") == "tmux" else "")
+                ),
                 "name": raw.get("holder_name"),
                 "agent": raw.get("agent"),
                 "pid": raw.get("pid"),
@@ -1487,23 +1509,24 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
                           reason: str = "terminal holder close") -> bool:
     """Stop the exact recorded holder after durable identity revalidation."""
     holder_kind = str(entry.get("holder") or "")
+    holder_id = str(entry.get("holder_id") or "")
+    holder_namespace = str(entry.get("holder_namespace") or "")
     holder_name = str(entry.get("name") or "")
     if not holder_kind or not holder_name:
         return True
-    if not _owns_terminal_registry():
+    if not holder_id:
+        print(f"[serve] refused holder stop without durable id: {identity}",
+              file=sys.stderr)
         return False
-    try:
-        revision = int(entry.get("runtime_revision"))
-    except (TypeError, ValueError):
+    if not _owns_terminal_registry():
         return False
     store = _control_store()
     if store is None:
         return False
     allowed, detail = store.authorize_terminal_holder_stop(
-        identity,
-        revision=revision,
-        route_key=str(entry.get("route_key") or identity),
+        holder_id,
         holder_kind=holder_kind,
+        holder_namespace=holder_namespace,
         holder_name=holder_name,
     )
     if not allowed:
@@ -1511,20 +1534,35 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
               file=sys.stderr)
         return False
     if holder_kind == "tmux":
+        if holder_namespace != _TMUX_SOCKET:
+            print(
+                f"[serve] refused foreign tmux namespace: {holder_namespace}",
+                file=sys.stderr,
+            )
+            return False
         tmux = shutil.which("tmux")
-        if not tmux or holder_name not in _tmux_sessions(force=True):
-            return True
-        result = subprocess.run(
-            [tmux, "-L", _TMUX_SOCKET, "kill-session", "-t", holder_name],
-            capture_output=True, timeout=5,
-        )
-        stopped = result.returncode == 0
+        if not tmux:
+            return False
+        if holder_name not in _tmux_sessions(force=True):
+            stopped = True
+        else:
+            result = subprocess.run(
+                [tmux, "-L", holder_namespace, "kill-session", "-t", holder_name],
+                capture_output=True, timeout=5,
+            )
+            stopped = result.returncode == 0
     elif holder_kind == "screen":
+        screen = shutil.which("screen")
+        if not screen:
+            return False
         result = subprocess.run(
-            ["screen", "-S", holder_name, "-X", "quit"],
+            [screen, "-S", holder_name, "-X", "quit"],
             capture_output=True, timeout=5,
         )
-        stopped = result.returncode == 0
+        # screen returns non-zero when the exact session is already absent.
+        stopped = result.returncode == 0 or not _holder_session_alive(
+            entry, force=True,
+        )
     else:
         print(f"[serve] refused unknown holder stop: {holder_kind}",
               file=sys.stderr)
@@ -1532,7 +1570,54 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
     if not stopped:
         print(f"[serve] holder stop failed ({reason}): {identity}",
               file=sys.stderr)
+        return False
+    if not store.finish_terminal_holder(
+            holder_id, state="stopped", reason=reason):
+        print(f"[serve] holder stop state changed: {identity}", file=sys.stderr)
+        return False
     return stopped
+
+
+def _finish_absent_terminal_holder(identity: str, entry: dict, *,
+                                   reason: str) -> bool:
+    """Finish one ledger instance only after its exact holder is still absent.
+
+    Recovery and the periodic reaper already observed a missing holder, but a
+    cached observation is not authority for a destructive command.  Probe the
+    exact namespace/name again and never kill a holder that appeared in the
+    meantime.  Once absence is proven, terminalizing the old ledger row lets a
+    same-name replacement acquire a new instance id.
+    """
+    holder_kind = str(entry.get("holder") or entry.get("holder_kind") or "")
+    holder_id = str(entry.get("holder_id") or "")
+    holder_namespace = str(entry.get("holder_namespace") or "")
+    holder_name = str(entry.get("name") or entry.get("holder_name") or "")
+    if not holder_kind or not holder_name:
+        return True
+    if not holder_id or not _owns_terminal_registry():
+        return False
+    if holder_kind == "tmux" and holder_namespace != _TMUX_SOCKET:
+        return False
+    store = _control_store()
+    if store is None:
+        return False
+    allowed, detail = store.authorize_terminal_holder_stop(
+        holder_id,
+        holder_kind=holder_kind,
+        holder_namespace=holder_namespace,
+        holder_name=holder_name,
+    )
+    if not allowed:
+        print(f"[serve] refused absent holder finish ({detail}): {identity}",
+              file=sys.stderr)
+        return False
+    if _holder_session_alive(entry, force=True):
+        print(f"[serve] holder reappeared before finish: {identity}",
+              file=sys.stderr)
+        return False
+    return store.finish_terminal_holder(
+        holder_id, state="failed", reason=reason,
+    )
 
 
 def _argv_is_agent(argv: tuple[str, ...], expected: str = "") -> bool:
@@ -1836,6 +1921,17 @@ def _reap_dead_terminals() -> int:
             if not stopped:
                 keep[sid] = ent
                 continue
+        if (ent.get("holder_id") and ent.get("holder")
+                and not _finish_absent_terminal_holder(
+                    sid, ent, reason="holder absent during terminal reap")):
+            ent["last_adapter_pid"] = ent.get("pid")
+            ent["pid"] = None
+            ent["port"] = None
+            ent["interactive"] = False
+            ent["adapter_status"] = "disconnected"
+            keep[sid] = ent
+            changed = True
+            continue
         _control_terminal_observed(
             sid, ent,
             transport_phase="failed",
@@ -6518,6 +6614,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         "hint": "终端身份已变化，已拒绝恢复过期进程，请重试。",
                         "retryable": True,
                     })
+            if (ex.get("holder_id") and ex.get("holder")
+                    and not observation.holder_alive
+                    and not _finish_absent_terminal_holder(
+                        sid, ex, reason="holder absent before terminal resume")):
+                ex["last_adapter_pid"] = ex.get("pid")
+                ex["pid"] = None
+                ex["port"] = None
+                ex["interactive"] = False
+                ex["adapter_status"] = "disconnected"
+                _persist_terminal_registry()
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "终端持有者状态刚刚变化，已拒绝覆盖，请重试。",
+                    "retryable": True,
+                })
             _TERMINALS.pop(sid, None)
             _persist_terminal_registry()
 
@@ -6710,6 +6821,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         "hint": "闲聊终端身份已变化，已拒绝恢复过期进程，请重试。",
                         "retryable": True,
                     })
+            if (ex.get("holder_id") and ex.get("holder")
+                    and not _finish_absent_terminal_holder(
+                        term_key, ex, reason="holder absent before chat resume")):
+                ex["last_adapter_pid"] = ex.get("pid")
+                ex["pid"] = None
+                ex["port"] = None
+                ex["interactive"] = False
+                ex["adapter_status"] = "disconnected"
+                _persist_terminal_registry()
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "闲聊终端持有者状态刚刚变化，已拒绝覆盖，请重试。",
+                    "retryable": True,
+                })
             _TERMINALS.pop(term_key, None)
             _persist_terminal_registry()
 
@@ -7128,7 +7253,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return []
 
     def _close_card_terminals(self, card_id: str) -> tuple[bool, list[str]]:
-        """Stop every current runtime owned by one Card before final deletion.
+        """Stop every durable runtime process owned by one Card before deletion.
 
         A Card can be addressed by its stable id while the in-memory terminal
         is still keyed by a launch token or Session id.  Match only identities
@@ -7167,6 +7292,55 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             ]
             for identity in identities:
                 if not self._close_terminal(identity, kill_holder=True):
+                    return False, identities
+            # A closed tab removes the current projection but deliberately
+            # leaves the Agent holder alive.  Deletion is different: enumerate
+            # the durable instance ledgers so a historical/off-tab holder or a
+            # superseded ttyd cannot survive merely because it is absent from
+            # `_TERMINALS`. Process scans remain diagnostic only.
+            try:
+                holders = store.terminal_holders(
+                    card_id=card_id, states=("reserved", "active"),
+                )
+                adapters = [
+                    row for row in store.terminal_adapters(
+                        states=("reserved", "active", "retiring"),
+                    )
+                    if str(row.get("card_id") or "") == card_id
+                ]
+            except Exception:
+                return False, identities
+            for holder in holders:
+                route = str(holder.get("identity_key") or holder.get("route_key") or "")
+                entry = {
+                    "holder_id": holder.get("id"),
+                    "holder": holder.get("holder_kind"),
+                    "holder_namespace": holder.get("holder_namespace") or "",
+                    "name": holder.get("holder_name"),
+                    "route_key": holder.get("route_key"),
+                }
+                if not _stop_terminal_holder(
+                        route, entry, reason="card deletion"):
+                    return False, identities
+                if route and route not in identities:
+                    identities.append(route)
+            for adapter in adapters:
+                adapter_id = str(adapter.get("id") or "")
+                route = str(adapter.get("identity_key") or adapter.get("route_key") or "")
+                if adapter.get("pid") is None:
+                    if adapter_id and not store.finish_terminal_adapter(
+                            adapter_id, state="failed",
+                            reason="card deleted before adapter publication"):
+                        return False, identities
+                    continue
+                entry = {
+                    "adapter_id": adapter_id,
+                    "route_key": adapter.get("route_key"),
+                    "pid": adapter.get("pid"),
+                    "port": adapter.get("port"),
+                }
+                if not _stop_terminal_adapter(
+                        route, entry, reason="card deletion"):
                     return False, identities
         return True, identities
 

@@ -201,6 +201,13 @@ class TestTerminalStopAuthority(unittest.TestCase):
             "runtime_revision": 7, "holder": "tmux", "name": "stray-route",
         }
 
+    def holder_entry(self):
+        return {
+            "holder_id": "holder::one", "holder": "tmux",
+            "holder_namespace": serve._TMUX_SOCKET,
+            "name": "stray-route", "route_key": "route-one",
+        }
+
     def test_ttyd_identity_requires_exact_executable_route_and_port(self):
         rows = {
             42: (1, ("/opt/bin/ttyd", "-p", "9010", "-W",
@@ -354,6 +361,89 @@ class TestTerminalStopAuthority(unittest.TestCase):
         matches.assert_not_called()
         kill.assert_not_called()
 
+    def test_holder_ledger_authorizes_already_absent_exact_session(self):
+        store = mock.Mock()
+        store.authorize_terminal_holder_stop.return_value = (
+            True, "authorized",
+        )
+        store.finish_terminal_holder.return_value = True
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
+             mock.patch.object(serve, "_tmux_sessions",
+                               return_value=frozenset()), \
+             mock.patch.object(serve.subprocess, "run") as run:
+            self.assertTrue(serve._stop_terminal_holder(
+                "card", self.holder_entry(), reason="test close",
+            ))
+        store.authorize_terminal_holder_stop.assert_called_once_with(
+            "holder::one", holder_kind="tmux",
+            holder_namespace=serve._TMUX_SOCKET, holder_name="stray-route",
+        )
+        store.finish_terminal_holder.assert_called_once_with(
+            "holder::one", state="stopped", reason="test close",
+        )
+        run.assert_not_called()
+
+    def test_foreign_tmux_namespace_never_reaches_process_command(self):
+        store = mock.Mock()
+        store.authorize_terminal_holder_stop.return_value = (
+            True, "authorized",
+        )
+        entry = {**self.holder_entry(), "holder_namespace": "other-socket"}
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve.subprocess, "run") as run:
+            self.assertFalse(serve._stop_terminal_holder("card", entry))
+        run.assert_not_called()
+        store.finish_terminal_holder.assert_not_called()
+
+    def test_holder_without_durable_id_never_reaches_process_command(self):
+        entry = {**self.holder_entry(), "holder_id": None}
+        with mock.patch.object(serve.subprocess, "run") as run:
+            self.assertFalse(serve._stop_terminal_holder("card", entry))
+        run.assert_not_called()
+
+    def test_absent_holder_finishes_failed_without_process_command(self):
+        store = mock.Mock()
+        store.authorize_terminal_holder_stop.return_value = (
+            True, "authorized",
+        )
+        store.finish_terminal_holder.return_value = True
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_holder_session_alive",
+                               return_value=False), \
+             mock.patch.object(serve.subprocess, "run") as run:
+            self.assertTrue(serve._finish_absent_terminal_holder(
+                "card", self.holder_entry(), reason="observed absent",
+            ))
+        store.finish_terminal_holder.assert_called_once_with(
+            "holder::one", state="failed", reason="observed absent",
+        )
+        run.assert_not_called()
+
+    def test_reappeared_holder_is_never_finished_or_killed(self):
+        store = mock.Mock()
+        store.authorize_terminal_holder_stop.return_value = (
+            True, "authorized",
+        )
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_holder_session_alive",
+                               return_value=True) as alive, \
+             mock.patch.object(serve.subprocess, "run") as run:
+            self.assertFalse(serve._finish_absent_terminal_holder(
+                "card", self.holder_entry(), reason="observed absent",
+            ))
+        alive.assert_called_once_with(self.holder_entry(), force=True)
+        store.finish_terminal_holder.assert_not_called()
+        run.assert_not_called()
+
     def test_duplicate_scanner_is_diagnostic_only(self):
         old = serve._TERMINALS
         serve._TERMINALS = {
@@ -408,6 +498,42 @@ class TestTerminalStopAuthority(unittest.TestCase):
         store.authorize_terminal_adapter_stop.assert_called_once()
         store.finish_terminal_adapter.assert_called_once()
         kill.assert_called_once_with(43)
+
+
+class TestCardTerminalCleanup(unittest.TestCase):
+    def test_delete_stops_off_tab_holder_and_unpublished_adapter_from_ledgers(self):
+        handler = object.__new__(serve.Handler)
+        store = mock.Mock()
+        store.card.return_value = {"sessions": [], "attempts": []}
+        store.terminal_holders.return_value = [{
+            "id": "holder::off-tab", "identity_key": "sid-off-tab",
+            "route_key": "token-off-tab", "holder_kind": "tmux",
+            "holder_namespace": serve._TMUX_SOCKET,
+            "holder_name": "stray-off-tab", "state": "active",
+        }]
+        store.terminal_adapters.return_value = [{
+            "id": "adapter::reserved", "identity_key": "sid-off-tab",
+            "route_key": "token-off-tab", "card_id": "card::one",
+            "pid": None, "port": 9010, "state": "reserved",
+        }]
+        store.finish_terminal_adapter.return_value = True
+        old = serve._TERMINALS
+        serve._TERMINALS = {}
+        try:
+            with mock.patch.object(serve, "_control_store", return_value=store), \
+                 mock.patch.object(
+                     serve, "_stop_terminal_holder", return_value=True,
+                 ) as stop_holder:
+                cleaned, identities = handler._close_card_terminals("card::one")
+        finally:
+            serve._TERMINALS = old
+        self.assertTrue(cleaned)
+        self.assertEqual(identities, ["sid-off-tab"])
+        stop_holder.assert_called_once()
+        store.finish_terminal_adapter.assert_called_once_with(
+            "adapter::reserved", state="failed",
+            reason="card deleted before adapter publication",
+        )
 
 
 class TestTerminalRepaint(unittest.TestCase):
