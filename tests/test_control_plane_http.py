@@ -564,14 +564,33 @@ def test_delete_uses_two_phase_authority_before_projecting_tombstone(
         launch_token="new-two-phase-delete",
     )
     monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "new-two-phase-delete": {
+            "card_id": created["card_id"],
+            "route_key": "new-two-phase-delete",
+        },
+    })
+    close_states = []
+    h = _handler()
 
-    status, payload = _handler()._handle_delete({
+    def close_terminal(identity, kill_holder=False):
+        close_states.append(
+            (identity, kill_holder, store.card(created["card_id"])["work_state"])
+        )
+        serve._TERMINALS.pop(identity, None)
+        return True
+
+    h._close_terminal = close_terminal
+
+    status, payload = h._handle_delete({
         "id": created["card_id"],
         "event_id": "delete-two-phase",
     })
 
     assert status == 200
     assert payload["work_state"] == "deleted"
+    assert payload["closed_terminals"] == ["new-two-phase-delete"]
+    assert close_states == [("new-two-phase-delete", True, "deleting")]
     assert [
         event["type"] for event in store.events(created["card_id"])
         if event["type"] in {"CardDeleting", "CardDeleted"}
@@ -579,6 +598,39 @@ def test_delete_uses_two_phase_authority_before_projecting_tombstone(
     assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
         "id"
     ] == created["card_id"]
+
+
+def test_delete_stays_retryable_deleting_when_holder_stop_is_rejected(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="不能假删除", idempotency_key="create-cleanup-failure",
+        launch_token="new-cleanup-failure",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "new-cleanup-failure": {
+            "card_id": created["card_id"],
+            "route_key": "new-cleanup-failure",
+        },
+    })
+    h = _handler()
+    h._close_terminal = lambda _identity, kill_holder=False: False
+
+    status, payload = h._handle_delete({
+        "id": created["card_id"],
+        "event_id": "delete-cleanup-failure",
+    })
+
+    assert status == 409
+    assert payload["error"] == "card_delete_cleanup_failed"
+    assert payload["retryable"] is True
+    assert payload["work_state"] == "deleting"
+    assert store.card(created["card_id"])["work_state"] == "deleting"
+    assert not (tmp_path / "deleted.json").exists()
 
 
 def test_save_endpoint_cannot_batch_overwrite_card_lifecycle(

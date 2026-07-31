@@ -105,6 +105,10 @@ the behavior on current `main`.
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
   `dashboard.json` contains a transcript-derived row.
+- Delete is a two-boundary command: commit `deleting`, stop every current
+  adapter/holder already owned by that Card, then commit `deleted`. A rejected
+  cleanup remains retryable `deleting`; `deleted + terminal_runtime` is an
+  audit failure, never a successful tombstone.
 - Merge newly-created Card projections before attaching parked/resource/status
   overlays.  A success response whose authoritative state/read model does not
   change is a failed lifecycle command.

@@ -925,6 +925,34 @@ def test_shadow_card_repair_refuses_to_move_dependent_state(store):
     assert store.card(shadow) is not None
 
 
+def test_audit_rejects_current_runtime_owned_by_deleted_card(store):
+    created = store.create_card(
+        idempotency_key="deleted-runtime", launch_token="deleted-runtime-token",
+        open_tab=False,
+    )
+    store.sync_terminal_runtime({
+        "deleted-runtime-token": {
+            "route_key": "deleted-runtime-token",
+            "kind": "card",
+            "terminal_id": "terminal::deleted-runtime",
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "holder": "tmux",
+            "name": "stray-deleted",
+            "agent": "codex",
+            "pid": None,
+            "port": None,
+        },
+    })
+    store.set_work_state(created["card_id"], "deleting")
+    store.set_work_state(created["card_id"], "deleted")
+
+    errors = store.audit()["errors"]
+
+    assert [error["code"] for error in errors] == ["deleted_card_runtime"]
+    assert errors[0]["identity_key"] == "deleted-runtime-token"
+
+
 def test_legacy_import_prefers_existing_session_owner_over_dashboard_shadow(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()

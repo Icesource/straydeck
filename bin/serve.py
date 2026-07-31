@@ -7127,6 +7127,49 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 pass
         return []
 
+    def _close_card_terminals(self, card_id: str) -> tuple[bool, list[str]]:
+        """Stop every current runtime owned by one Card before final deletion.
+
+        A Card can be addressed by its stable id while the in-memory terminal
+        is still keyed by a launch token or Session id.  Match only identities
+        already owned by the Card in SQLite; cwd/tmux process scans are not
+        ownership evidence.  Keeping the Card in ``deleting`` when any stop is
+        rejected makes a retry safe instead of committing a false tombstone.
+        """
+        store = _control_store()
+        if store is None:
+            return False, []
+        try:
+            state = store.card(card_id)
+            if not state:
+                return False, []
+            owned_routes = {
+                str(row.get("sid") or "")
+                for row in state.get("sessions") or []
+                if row.get("sid")
+            }
+            owned_routes.update(
+                str(row.get("token") or "")
+                for row in state.get("attempts") or []
+                if row.get("token")
+            )
+        except Exception:
+            return False, []
+        with _TERMINAL_REGISTRY_LOCK:
+            identities = [
+                str(identity)
+                for identity, ent in list(_TERMINALS.items())
+                if (
+                    str((ent or {}).get("card_id") or "") == card_id
+                    or str(identity) in owned_routes
+                    or str((ent or {}).get("route_key") or "") in owned_routes
+                )
+            ]
+            for identity in identities:
+                if not self._close_terminal(identity, kill_holder=True):
+                    return False, identities
+        return True, identities
+
     def _control_work_state(self, identity: str, state: str, *,
                             close_workbench: bool | None = None,
                             expected_generation: int | None = None,
@@ -7269,8 +7312,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 event_id=(base_event_id + "::deleting") if base_event_id else None,
                 **lifecycle_args,
             )
+            card_id = (control_card or {}).get("id") or iid
+            cleaned, terminal_identities = self._close_card_terminals(card_id)
+            if not cleaned:
+                return self._reply(409, {
+                    "error": "card_delete_cleanup_failed",
+                    "hint": "卡片已进入删除中，但终端身份发生变化；请重试删除。",
+                    "committed": True,
+                    "retryable": True,
+                    "card_id": card_id,
+                    "work_state": "deleting",
+                })
             control_card = self._control_work_state(
-                iid, "deleted",
+                card_id, "deleted",
                 event_id=(base_event_id + "::deleted") if base_event_id else None,
                 **lifecycle_args,
             )
@@ -7324,6 +7378,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "ok": True,
                 "card_id": (control_card or {}).get("id") or iid,
                 "work_state": "deleted",
+                "closed_terminals": terminal_identities,
             })
         except Exception as e:
             return self._reply_projection_error(e, control_card, "deleted")

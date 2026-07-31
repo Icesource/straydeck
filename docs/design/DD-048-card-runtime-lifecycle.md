@@ -458,7 +458,9 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 
 - 完成：改变 work_state；Session 历史和继续入口仍在。
 - 归档：从默认看板隐藏，可恢复；不自动删 worktree。
-- 删除：二次确认后依次停止 adapter/holder、写墓碑、移除工作面 tab；子卡可选择是否清理 worktree/分支。
+- 删除：二次确认后先提交 `deleting`，再停止该 Card 当前拥有的全部 adapter/holder；
+  只有清理成功才能提交 `deleted`、写墓碑。身份校验失败时保持可重试的 `deleting`，
+  不能返回成功或留下 `deleted + terminal_runtime`。子卡可选择是否清理 worktree/分支。
 - tab 上的 `×` 永远只是 CloseTab。删除只在明确菜单里出现并写“删除卡片”。
 
 ---

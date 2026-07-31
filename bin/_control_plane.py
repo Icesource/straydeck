@@ -2160,6 +2160,15 @@ class Store:
                     "canonical_card_id": row["canonical_card_id"],
                     "shadow_card_id": row["shadow_card_id"],
                 })
+            for row in con.execute(
+                "SELECT r.card_id,r.identity_key,r.route_key,r.holder_name "
+                "FROM terminal_runtime r JOIN cards c ON c.id=r.card_id "
+                "WHERE c.work_state='deleted'"
+            ):
+                errors.append({
+                    "code": "deleted_card_runtime",
+                    **dict(row),
+                })
             wb = self._workbench_row(con, "default")
             known = {row[0] for row in con.execute("SELECT id FROM cards")}
             for cid in wb["open_card_ids"]:
