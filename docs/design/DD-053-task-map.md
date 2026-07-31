@@ -190,6 +190,44 @@ AI 不再只输出 `category/importance`，而是为候选赋予任务角色：
 
 只有当用户展开证据组时才显示具体 PR。
 
+### 4.4 准入、过程谱系与收敛
+
+Collector 可以持续发现事实，但“被采集”不等于“进入当前交付”。Task Map Builder 必须为每个
+候选给出一种 `disposition`，并保持角色与可见性是两个独立维度：
+
+| disposition | 含义 | 默认呈现 |
+|---|---|---|
+| `current_delivery` | 当前交付必需、仍需跟踪的对象 | 进入对应类型组 |
+| `process_history` | 被替代、废弃或只用于解释演进过程的对象 | 按项目/职责聚合为“过程记录 N”，默认折叠 |
+| `research_evidence` | 支撑一个研究结论的外部案例 | 按结论聚合，默认折叠 |
+| `excluded` | 偶然出现、无法证明与交付稳定相关 | 不进入用户视图，只保留有界诊断计数 |
+
+准入规则不是 AI 自由相关性评分：
+
+1. 只有强证据可以直接进入 `current_delivery`；中证据必须能说明它服务的交付角色；
+2. transcript 中出现的 URL、Agent 搜索结果和工具输出只是弱候选，不能仅凭语义相似被 AI
+   提升为 `current_delivery`；
+3. 弱候选只有获得独立证据（用户固定、显式任务引用、真实交付物反链、明确打开/编辑行为）
+   后才可升级；用户明确说“用这个文件/MR”属于显式任务输入，不是普通会话提及；
+4. hard inclusion 即使暂时无法归类，也进入“未归类”，不能被数量预算或 AI 排除；
+5. AI 可以命名、归组、提出过程关系和解释排除原因，但不能发明资源、负责人或 Provider 关系。
+
+长跑 Card 每次只围绕当前 `Delivery Package` 组装候选，不重放整个生命周期的 transcript。
+已完成交付的资源随交付包归档；新交付只有在存在显式依赖、用户固定或真实反链时才继承旧资源。
+因此主 Card 可以长期存在，而默认视图不会把历次任务累积成一个永久增长的清单。
+
+MR 还需要维护交付内的过程谱系。只有 Provider replacement/branch 关系、子卡交付声明或用户确认
+能够证明“新 MR 替代旧 MR”时，旧项才进入 `process_history`；不能因为两个 MR 来自同一仓库
+就擅自折叠。默认保留：
+
+- 当前有效 MR；
+- 当前有效 MR 的必需、已合并上游；
+- 用户固定的 MR。
+
+已关闭、已废弃、被 replacement 取代的尝试，以及只用于中间验证且不再参与最终交付的 MR，
+收进对应项目/职责下的“过程记录 N”。若关系证据不足，hard candidate 留在“未归类”等待确认，
+不能静默消失。
+
 ## 5. TaskMap Snapshot
 
 建议的派生文件位于：
@@ -272,6 +310,15 @@ cache/task-maps/<root-card-id>.json
       "collapsed": true
     }
   ],
+  "process_groups": [
+    {
+      "id": "hsfops-mini-mock-attempts",
+      "title": "hsfops-mini · Mini Mock 过程记录",
+      "resource_ids": ["mr::hsfops::181", "mr::hsfops::187"],
+      "reason": "已由当前 MR !193 替代",
+      "collapsed": true
+    }
+  ],
   "excluded_soft_candidates": [
     {
       "resource_id": "pr::codex::unrelated-tooling",
@@ -283,7 +330,8 @@ cache/task-maps/<root-card-id>.json
 ```
 
 Snapshot 不保存 `待评审 / CI 失败 / 已合并` 等实时状态。UI 以 `resource_id` 与 Provider
-当前事实做 join，避免一次状态变化触发 AI 重建。
+当前事实做 join，避免一次状态变化触发 AI 重建。`excluded_soft_candidates` 只保存有界的
+排除样本和诊断理由，不复制完整弱候选库存；完整事实仍由 DD-049 的事实层拥有。
 
 ## 6. AI Task Map Builder 契约
 
@@ -322,7 +370,9 @@ Worker 只允许返回严格 JSON。服务端必须验证：
 3. 用户排除项不会因新一轮生成复活；
 4. 新 Snapshot 提交前校验 `root_generation + candidate_revision`；
 5. 迟到结果只能缓存为废弃尝试，不能覆盖当前 Card 树；
-6. AI 失败时继续展示最近一份有效地图，并标注“结构可能已过期”。
+6. 已准入对象不会因一次模型措辞变化在 `current_delivery / excluded` 间闪烁；降级必须有
+   Provider 生命周期变化、确认的 replacement/交付切换或用户 override；
+7. AI 失败时继续展示最近一份有效地图，并标注“结构可能已过期”。
 
 ## 7. 用户覆盖
 
@@ -358,7 +408,7 @@ Worker 只允许返回严格 JSON。服务端必须验证：
 
 三个模式共享同一 Task Map，但同一时刻只展示一种主要表示。概览不重复完整 MR 清单；
 MR 页的“合并顺序”和“按仓库”互斥；资料只露出类型、数量和一句摘要，明细默认折叠；
-Inspector 默认收起，选择具体对象后才展开。减少疲劳的关键是消除重复表示和长距离扫视，
+Inspector 默认展开并显示第一项当前卡点，用户可以手动收起。减少疲劳的关键是消除重复表示和长距离扫视，
 不是把同样的信息换成更淡的 CSS。
 
 类型仍采用固定语法：`MR / PR / Issue / CR / Deploy / Doc / Report / Link`。图标与一种
@@ -422,8 +472,9 @@ MR 主标题使用“项目/仓库名 · 内容”，例如 `hsf-core · Runtime
 类型图标使用固定的低饱和类别色，状态文字仍只使用红、黄、绿；类别色与状态色不能混用。
 “下一步”是唯一高对比区域；没有可行动对象时明确显示“目前无需要处理”。
 
-点任一具体对象后，右侧 Inspector 才展开并回答：地图角色、保留原因、负责子卡/Session、
-实时状态、关联对象，以及“打开原工具”和“进入负责子卡”。
+点任一具体对象后，右侧 Inspector 原位更新并回答：地图角色、保留原因、负责子卡/Session、
+实时状态、关联对象，以及“打开原工具”和“进入负责子卡”。没有当前卡点时，默认对象退化为
+当前交付的首个未完成对象；全部完成时显示交付摘要。
 
 主子卡簇的右侧窄翼只保留一个“对象详情”入口。Inspector 下方内嵌按类型折叠的资源速览；
 用户可以在右翼原地展开并选择另一个对象，选择后更新上方详情，不强制跳转完整 MR 或资料界面。
@@ -501,6 +552,10 @@ MR 模式提供两种互斥表示：
 收敛为一个证据组，不能混进 MR 交付组。用户可以搜索已进入地图的资料，但默认不展示常驻搜索框；
 只有当前交付的资料超过 20 项时出现搜索与类型筛选。
 
+过程 MR 不混入当前 MR 主清单。在对应项目或职责末尾只显示“过程记录 N”，展开后才展示
+被替代/废弃对象、替代关系和保留原因。主界面不再出现没有语义的“更多资料 43”；若需要排查
+采集质量，只在 Inspector 的诊断区域显示“当前交付 X / 过程记录 Y / 研究证据 Z / 已排除 N”。
+
 子卡自己的工作面不复制整张地图，只保留当前交付摘要和“本卡负责”的交付物，并提供返回主卡
 当前交付的入口。
 
@@ -534,8 +589,11 @@ MR 模式提供两种互斥表示：
 
 成本上限建议：
 
-- 每次最多 60 个候选；
-- hard candidate 全部输入，weak candidate 先机械去重和域名聚合；
+- 当前交付的 soft candidate 每轮最多输入 60 个；hard candidate 不因这个上限丢失；
+- hard candidate 超出单次 prompt 预算时按稳定 identity 分批归组，先以机械事实进入“未归类”，
+  不能截断后假装完整；
+- weak candidate 先按规范 identity、内容指纹和域名去重；同一研究结论下的对象先聚合 metadata；
+- 没有当前交付时间、Card、repo、反链或用户固定证据的旧 weak candidate 不进入 Builder 输入；
 - prompt ≤ 96KB；
 - 复用现有总结 Provider 的调用、token 与失败记账，并设置每图可配置预算；
 - 研究案例超过 12 项时先聚合 metadata，不发送每项正文。
@@ -553,17 +611,20 @@ MR 模式提供两种互斥表示：
 | HTTP adapter | 只转发 snapshot、facts join 和 typed commands |
 | 前端 task-map controller | 纯 reducer、scope/revision token、渲染适配 |
 
-原型阶段只新增文档和 `desktop/design/task-map-workbench.html`，不创建上述生产模块。
+独立 HTML 原型阶段只新增文档和 `desktop/design/task-map-workbench.html`，不创建上述生产模块。
+该文件只验证信息架构和交互方向，不是生产外壳的像素或运行契约。
 
 ## 11. 迁移
 
 1. 保留 DD-049 Collector、Provider、Enricher 和 resource overrides；
 2. 先以独立原型验证“当前交付 + 三种任务模式”，不改生产；
-3. 实现 TaskMap Builder shadow 模式，只生成文件，不影响 UI；
-4. 用真实长跑主卡比较“当前资源栏”和“地图建议”的保留/排除结果；
-5. 用户验收后，将工作面右栏替换为地图摘要；
-6. 最后移除通用“外部资源”入口；Reader preview 作为次级动作保留；
-7. 删除 TaskMap 缓存可完全回退到机械事实，不影响 Card/terminal。
+3. 信息架构确认后停止继续美化独立外壳；在隔离端口用真实 `bin/cockpit.html`、真实工作面尺寸、
+   DOM/CSS 和 Reader 打开路径接入 fixture/shadow TaskMap，作为实现前的集成原型；
+4. 实现 TaskMap Builder shadow 模式，只生成文件，不影响生产 UI；
+5. 用真实长跑主卡比较“当前资源栏”和“地图建议”的保留/排除结果，重点检查过程 MR 和研究案例；
+6. 用户在真实 Cockpit 外壳验收后，将工作面右栏替换为地图摘要；
+7. 最后移除通用“外部资源”入口；Reader preview 作为次级动作保留；
+8. 删除 TaskMap 缓存可完全回退到机械事实，不影响 Card/terminal。
 
 ## 12. 风险与控制
 
@@ -574,6 +635,8 @@ MR 模式提供两种互斥表示：
 | 地图频繁漂移 | continuity id、用户 override、candidate revision |
 | Provider 状态使地图过期 | 状态实时 join，不复制进 Snapshot |
 | 研究案例仍然铺满 | `research_evidence` 聚合组默认折叠 |
+| 长会话积累过程 MR | 当前交付准入 + 有证据的 MR replacement 谱系 + “过程记录 N”折叠 |
+| AI 把会话提及升级成资源 | weak candidate 不得无独立证据进入 `current_delivery` |
 | 长跑主卡 prompt 过大 | 按 Card 树、证据强度、metadata 聚合预算 |
 | AI 失败导致空白 | 最近有效 Snapshot + 机械 fallback |
 | UI 又变成高密度库存 | 默认概览只展示下一步、阶段和类型摘要；完整表示按模式互斥 |
@@ -616,10 +679,14 @@ MR 模式提供两种互斥表示：
 9. MR 的“合并顺序 / 按仓库”互斥，负责人筛选不创造子卡视图；
 10. Issue、Doc、Report 与研究证据按类型分组，明细默认折叠；
 11. 十个示例 PR 收敛为一个研究证据组，不进入交付 MR；
-12. Inspector 默认收起，选择对象后展示“为什么保留 / 来源 / 实时状态 / 打开原工具”；
-13. 点击交付模式、子卡负责人、MR 和资料组均有明确反馈；
-14. 1366×900 与 1920×1080 无横向溢出和不可达操作；
-15. 控制台无错误，交互由 Playwright 覆盖。
+12. 同一职责的替代/废弃 MR 收敛为“过程记录 N”，不与当前 MR 并列；
+13. Inspector 默认展开首个当前卡点，并可手动收起；选择对象后原位更新“为什么保留 / 来源 / 实时状态 / 打开原工具”；
+14. 点击交付模式、子卡负责人、MR 和资料组均有明确反馈；
+15. 1366×900 与 1920×1080 无横向溢出和不可达操作；
+16. 控制台无错误，交互由 Playwright 覆盖。
+
+独立 HTML 通过以上条目只代表信息架构验收。进入生产实现前，还必须在隔离端口使用真实
+Cockpit 外壳、宽度、样式和打开行为复验；不得以手工重画的外壳替代这一步。
 
 ## 15. 生产实现验收
 
@@ -628,6 +695,10 @@ MR 模式提供两种互斥表示：
 - AI 返回未知 identity 时整批或非法项被拒绝；
 - hard inclusion 不因 AI 结果缺失而消失；
 - “读书学习”案例 PR 被聚合为研究证据或排除，不进入交付主图；
+- 只有 transcript 提及、搜索结果或工具输出证据的 URL 不进入当前交付；
+- 长跑 Card 切换交付后不继承无显式关系的旧资源；
+- replacement 关系明确的旧 MR 只进入折叠过程记录；关系不明确的 hard MR 进入未归类而非消失；
+- 用户固定的弱候选不被预算、交付切换或模型重建排除；
 - 一个主卡下五个子仓 MR 能按 workstream 聚合并关联负责子卡；
 - MR 状态刷新不触发 AI；
 - Card generation 变化后迟到地图不能覆盖当前 scope；

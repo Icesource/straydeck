@@ -415,7 +415,7 @@ document.getElementById("attention-rule-trigger").onclick=e=>{const panel=docume
 inspectorToggle.onclick=()=>setInspector(inspectorPanel.classList.contains("collapsed"));
 document.querySelectorAll(".session").forEach(x=>x.onclick=()=>{document.querySelectorAll(".session").forEach(y=>y.classList.remove("on"));x.classList.add("on");say("会话标签切换不改变当前交付范围")});
 document.getElementById("open-source").onclick=()=>say("生产版将在原平台或 VSCode 打开");document.getElementById("open-card").onclick=()=>say("生产版进入实际负责子卡，不创建通用子卡视图");document.getElementById("terminal-action").onclick=()=>say("终端保持独立");document.getElementById("new-tab-action").onclick=()=>say("原型：动作未连接");document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
-setInspector(false);showView("overview");setMrMode("order");
+setInspector(true);showView("overview");setMrMode("order");
 </script>
 </body>
 </html>
