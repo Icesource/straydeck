@@ -995,6 +995,7 @@
 </style>
 </head>
 <script src="workbench-state.js"></script>
+<script src="task-map-ui.js"></script>
 <body>
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
@@ -3043,6 +3044,9 @@
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
+    if(window.StrayTaskMap&&StrayTaskMap.isActive()){
+      res.hidden=false;StrayTaskMap.renderInspector();return;
+    }
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
     // V3 has one click contract from its very first frame: every resource opens
     // in the workbench reader.  Rendering the legacy target=_blank links while
@@ -3112,7 +3116,9 @@
   }
   function readerLoadError(card,res,message){
     const h=readerRailHead()+`<div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
-    READER_HTML[card]=h;res.innerHTML=h;res.hidden=false;
+    READER_HTML[card]=h;
+    if(window.StrayTaskMap&&StrayTaskMap.isActive())return;
+    res.innerHTML=h;res.hidden=false;
   }
   function retryReaderResources(card){
     const m=document.getElementById('termModal'),res=m&&m.querySelector('.termres');
@@ -3137,6 +3143,13 @@
       rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">状态只影响组内先后，不改变资源所属分组。</div>`;const h=readerRailHead()+`<div class="reader-rail-scroll">${rows}</div>`+foot;
       const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
       READER_HTML[card]=h;READER_SIG[card]=sig;
+      // Task Map and Reader share facts, not presentation ownership. A Reader
+      // request started just before the user opens Task Map may finish later;
+      // cache its snapshot, but never let that stale completion replace the
+      // Task Map inspector in the right wing.
+      if(window.StrayTaskMap&&StrayTaskMap.isActive()){
+        armReaderPoll(readerPollDelay(card));return;
+      }
       if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,materials=res.querySelector('.reader-materials'),materialsOpen=!!(materials&&materials.open),search=materials&&materials.querySelector('.reader-material-search'),query=search&&search.value||'';res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll'),nextMaterials=res.querySelector('.reader-materials'),nextSearch=nextMaterials&&nextMaterials.querySelector('.reader-material-search');if(next)next.scrollTop=top;if(nextMaterials&&materialsOpen)nextMaterials.open=true;if(nextSearch&&query){nextSearch.value=query;filterReaderMaterials(nextSearch);}}
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
@@ -3323,6 +3336,8 @@
     if(!fam){ side.innerHTML=''; side.style.display='none'; return; }
     side.style.display='flex';
     const open=new Set([...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid));
+    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive(fam.root.id));
+    const taskMapOwner=taskMapActive?(StrayTaskMap.state().ownerId||''):'';
     const item=(r,isSub)=>{ const s=r.session||(r.sessions||[])[0]||r.origin_session||'';
       const on=s===sid;
       const close=isSub?`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
@@ -3344,7 +3359,9 @@
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
       const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
-      return `<button class="tside-item${isSub?' sub':''}${on?' on':''}${subt?' two':''}" onclick="openTerminal(event,'${esc(s)}')" title="${tip}">`+
+      const taskOwnerOn=taskMapActive&&isSub&&taskMapOwner===r.id;
+      const click=taskMapActive&&isSub?`StrayTaskMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
+      return `<button class="tside-item${isSub?' sub':''}${on&&!taskMapActive?' on':''}${taskOwnerOn?' tm-owner-on':''}${subt?' two':''}" onclick="${click}" title="${tip}">`+
         statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+reload+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
@@ -3360,8 +3377,9 @@
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
     const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
-    let html=`<div class="tside-context"><div class="ws-kicker">当前卡片家族</div><button class="tside-h${rootOn?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+    let html=`<div class="tside-context"><div class="ws-kicker">${taskMapActive?'当前主卡':'当前卡片家族'}</div><button class="tside-h${rootOn&&!taskMapActive?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span><span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
+    if(window.StrayTaskMap&&fam.root.id)html+=StrayTaskMap.navHtml(fam.root.id);
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
@@ -3370,6 +3388,24 @@
     html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
     side.innerHTML=html;
   }
+  function openTaskMap(e,rootId){
+    if(e&&e.stopPropagation)e.stopPropagation();
+    if(!window.StrayTaskMap||!rootId){toast('资源总览不可用');return;}
+    hideNativeResource();
+    StrayTaskMap.open(rootId);
+    const m=document.getElementById('termModal');
+    if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
+  }
+  if(window.StrayTaskMap)StrayTaskMap.configure({
+    origin:()=>ORIGIN,
+    notify:(message)=>toast(message,2600),
+    enterCard:(owner)=>{if(owner&&owner.session_id)openTerminal(null,owner.session_id);},
+    openResource:()=>false,
+    onStateChange:()=>{
+      const m=document.getElementById('termModal');
+      if(m&&m.dataset.sid)renderTermSide(m.dataset.sid);
+    },
+  });
   // 交互优化 / #3: a horizontal progress timeline for the ACTIVE card, shown atop
   // the terminal. Completed nodes = the card's progress sentences; the trailing
   // hollow node = its next-step (if any). Pure-ish (reads DATA + the modal).
@@ -3385,6 +3421,7 @@
   function renderTermTimeline(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const tl=m.querySelector('.termtl'); if(!tl)return;
+    if(window.StrayTaskMap&&StrayTaskMap.isActive()){tl.hidden=true;tl.innerHTML='';return;}
     const r=findRowForSid(sid);
     const nodes=termTLNodes(r);
     if(!nodes.length){ tl.hidden=true; tl.innerHTML=''; tl.dataset.sig=''; return; }
@@ -3457,6 +3494,10 @@
     return row.parent_session_id||row.session||(row.sessions||[])[0]||sid; }
   function renderTermIdentity(sid){
     const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
+    if(window.StrayTaskMap&&StrayTaskMap.isActive()){
+      bar.innerHTML='<span>resource map · <b>资源总览</b></span><span class="term-agent">AI derived · Provider facts</span>';
+      return;
+    }
     const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');
     const agent=((row&&row.agent)||'agent').toLowerCase();
     const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
@@ -3465,6 +3506,7 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    if(window.StrayTaskMap&&StrayTaskMap.isActive())StrayTaskMap.deactivate();
     paintTermLoading(sid);
     // A native child WebView sits above the DOM, so it must be hidden before a
     // card switch. Otherwise the previous card's MR visually follows the user

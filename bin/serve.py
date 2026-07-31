@@ -71,6 +71,7 @@ PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (i
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
+TASK_MAP_UI_FILE = REPO_ROOT / "bin" / "task-map-ui.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -464,6 +465,19 @@ try:
 except Exception as _resource_enrichment_error:
     print(f"[serve] resource enrichment unavailable: {_resource_enrichment_error}", file=sys.stderr)
     _RESOURCE_ENRICHER = None
+
+try:
+    import _task_map
+    _TASK_MAP = _task_map.TaskMapService(
+        CACHE_DIR,
+        enabled=(not _NO_BG and os.environ.get("STRAY_TASK_MAP_AI", "1") != "0"),
+        # Like resource presentation, Task Map is disposable background
+        # understanding and follows the configured worker Agent.
+        worker_factory=lambda _card: _background_worker(),
+    )
+except Exception as _task_map_error:
+    print(f"[serve] task map unavailable: {_task_map_error}", file=sys.stderr)
+    _TASK_MAP = None
 
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
@@ -5365,6 +5379,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         card = self._reader_card(card_id)
         if not card:
             return self._reply(404, {"error": "card not found"})
+        data = self._collect_reader_resources(card)
+        if data is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        store = _control_store()
+        workbench = store.workbench()
+        data["state"] = (
+            workbench.get("reader_by_card", {}).get(card_id)
+            or {"open": [], "active": None, "mode": "hidden", "ratio": 0.52}
+        )
+        data["workbench_revision"] = workbench["revision"]
+        return self._reply(200, data)
+    def _collect_reader_resources(self, card: dict):
+        """One family-safe Reader fact collection path for Reader and Task Map."""
         sids = card.get("sessions") or ([card.get("origin_session")] if card.get("origin_session") else [])
         root = ""
         metas = []
@@ -5391,8 +5418,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 card, data.get("resources") or [], _READER)
         store = _control_store()
         if store is None:
-            return self._reply(503, {"error": "control plane unavailable"})
-        workbench = store.workbench()
+            return None
+        card_id = str(card.get("id") or "")
         hidden = {
             rid for rid, override in store.resource_overrides(card_id).items()
             if override.get("hidden")
@@ -5402,12 +5429,82 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 item for item in data.get("resources") or []
                 if item.get("id") not in hidden
             ]
-        data["state"] = (
-            workbench.get("reader_by_card", {}).get(card_id)
-            or {"open": [], "active": None, "mode": "hidden", "ratio": 0.52}
+        return data
+    def _handle_task_map(self):
+        if _TASK_MAP is None or _READER is None:
+            return self._reply(503, {"error": "task map unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        requested = (q.get("card") or q.get("id") or [""])[0]
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        try:
+            card_id = store.resolve_card_id(requested)
+            states = store.cards()
+        except Exception:
+            card_id, states = None, []
+        if not card_id:
+            return self._reply(404, {"error": "card not found"})
+        state_by_id = {str(row.get("id") or ""): row for row in states}
+        selected = state_by_id.get(card_id)
+        if not selected:
+            return self._reply(404, {"error": "card not found"})
+
+        # Walk to the stable root, then include every descendant in stable
+        # creation order. DOM tabs and current sessions never define scope.
+        root_state = selected
+        seen = set()
+        while root_state.get("parent_id") and root_state["id"] not in seen:
+            seen.add(root_state["id"])
+            parent = state_by_id.get(str(root_state.get("parent_id") or ""))
+            if not parent:
+                break
+            root_state = parent
+        family_states = [root_state]
+        family_ids = {str(root_state["id"])}
+        changed = True
+        while changed:
+            changed = False
+            for row in sorted(states, key=lambda item: (
+                    str(item.get("created_at") or ""), str(item.get("id") or ""))):
+                row_id = str(row.get("id") or "")
+                if row_id in family_ids:
+                    continue
+                if str(row.get("parent_id") or "") in family_ids:
+                    family_states.append(row)
+                    family_ids.add(row_id)
+                    changed = True
+
+        cards = []
+        resources_by_card = {}
+        for state in family_states:
+            projection = self._reader_card(str(state["id"]))
+            if not projection:
+                continue
+            projection.update({
+                "parent_id": state.get("parent_id"),
+                "generation": state.get("generation"),
+                "cwd": state.get("cwd") or projection.get("cwd"),
+                "worktree": state.get("worktree") or projection.get("worktree"),
+                "current_session_id": state.get("current_session_id"),
+            })
+            collected = self._collect_reader_resources(projection)
+            if collected is None:
+                return self._reply(503, {"error": "control plane unavailable"})
+            cards.append(projection)
+            resources_by_card[projection["id"]] = collected.get("resources") or []
+        if not cards:
+            return self._reply(404, {"error": "card projections unavailable"})
+        root = next(
+            (card for card in cards if card.get("id") == root_state.get("id")),
+            cards[0],
         )
-        data["workbench_revision"] = workbench["revision"]
-        return self._reply(200, data)
+        try:
+            result = _TASK_MAP.assemble(root, cards, resources_by_card)
+        except Exception as error:
+            return self._reply(500, {"error": "task map assembly failed",
+                                     "detail": str(error)[:300]})
+        return self._reply(200, result)
     def _handle_reader_content(self):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
@@ -5475,6 +5572,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/resources": "_handle_reader_resources",
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
+        "/api/task-map": "_handle_task_map",
     }
 
     def _proxy_term(self):
@@ -5656,6 +5754,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path == "/workbench-state.js":
             return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
+        if path == "/task-map-ui.js":
+            return self._serve_file(TASK_MAP_UI_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":

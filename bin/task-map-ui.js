@@ -1,0 +1,656 @@
+/* DD-053 Task Map UI.
+ *
+ * The Cockpit owns terminal/Card lifecycle. This module owns only the
+ * disposable Task Map view state and renders into the existing three-pane work
+ * surface. Keeping it here avoids adding another state domain to cockpit.html.
+ */
+(() => {
+  'use strict';
+
+  const S = {
+    active: false,
+    rootId: '',
+    ownerId: '',
+    mode: 'overview',
+    expandedType: '',
+    selectedId: '',
+    data: null,
+    loading: false,
+    error: '',
+    request: 0,
+    poll: 0,
+  };
+  let callbacks = {
+    origin: () => location.origin === 'null' ? 'http://127.0.0.1:9876' : location.origin,
+    notify: () => {},
+    enterCard: () => {},
+    openResource: () => false,
+    onStateChange: () => {},
+  };
+
+  const esc = value => String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const byId = id => (S.data && S.data.resources || []).find(row => row.id === id);
+  const typeClass = type => String(type || 'LINK').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const roleLabel = role => ({
+    requirement: '需求边界', design_basis: '设计依据', implementation: '实现交付',
+    validation: '验证证据', release: '发布交付',
+    research_evidence: '研究证据', incidental: '参考',
+  })[role] || '任务资源';
+  const statusText = row => {
+    if (row.status) return row.status;
+    if (row.status_bucket === 'done') return '已完成';
+    if (row.status_bucket === 'bad') return '需要处理';
+    if (row.status_bucket === 'pending') return '进行中';
+    return '状态待同步';
+  };
+  const statusTone = row => ({
+    bad: 'bad', done: 'ok', pending: 'warn', unknown: 'muted',
+  })[row.status_bucket] || 'muted';
+  const typeGlyph = type => ({
+    MR: '⑂', PR: '⑂', ISSUE: '!', CR: '↗', DEPLOY: '⇧',
+    DOC: '▤', REPORT: '⌁', CHANGE: '±', LINK: '↗',
+  })[type] || '·';
+  const gateLabel = (key, value) => {
+    const labels = {
+      comments: '评论', blocking_ci: '卡点 CI', review_evidence: '评审',
+    };
+    const values = {
+      unknown: '待同步', failed: '失败', present: '已有证据',
+      closed: '已闭环', passed: '通过', waived: '已说明豁免',
+    };
+    return `${labels[key]} ${values[value] || value || '待同步'}`;
+  };
+
+  function injectStyle() {
+    if (document.getElementById('task-map-style')) return;
+    const style = document.createElement('style');
+    style.id = 'task-map-style';
+    style.textContent = `
+      .task-map-pane{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;background:#111217;color:var(--ink)}
+      .task-map-pane[hidden]{display:none}
+      .termbody.task-map-open .termstack,.termbody.task-map-open>.termshots{display:none!important}
+      .termbody.task-map-open .termwork>.readerpane{display:none!important}
+      .termbody.task-map-open .termwork{min-width:0}
+      .tm-shell{display:flex;flex-direction:column;min-width:0;min-height:0;width:100%;height:100%;font-family:var(--sans)}
+      .tm-topbar{height:42px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.07);gap:13px;background:rgba(17,18,23,.94)}
+      .tm-brand{font:700 9px/1 var(--mono);letter-spacing:.14em;color:var(--ink-faint)}
+      .tm-scope{font-size:11px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-scope b{color:var(--run);font-weight:650}
+      .tm-modes{margin-left:auto;display:flex;gap:3px}
+      .tm-mode{border:0;background:transparent;color:var(--ink-faint);font:11px var(--sans);padding:6px 9px;border-radius:6px;cursor:pointer}
+      .tm-mode:hover{color:var(--ink);background:rgba(255,255,255,.045)}
+      .tm-mode.on{color:var(--ink);background:rgba(255,255,255,.075)}
+      .tm-scroll{flex:1;min-height:0;overflow:auto;padding:23px 24px 50px;scrollbar-width:thin;scrollbar-color:transparent transparent}
+      .tm-scroll:hover{scrollbar-color:rgba(255,255,255,.14) transparent}
+      .tm-scroll::-webkit-scrollbar{width:6px}.tm-scroll::-webkit-scrollbar-thumb{background:transparent;border-radius:10px}
+      .tm-scroll:hover::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14)}
+      .tm-hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;padding:0 0 21px;border-bottom:1px solid rgba(255,255,255,.075)}
+      .tm-kicker{font:9px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:7px}
+      .tm-hero h1{font-size:27px;line-height:1.15;margin:0 0 8px;letter-spacing:-.025em;color:#ececf0}
+      .tm-hero p{font-size:12px;line-height:1.55;margin:0;color:var(--ink-dim);max-width:760px}
+      .tm-score{text-align:right;min-width:92px}.tm-score b{font:700 22px/1.1 var(--mono);color:#e8e8ec}.tm-score span{display:block;margin-top:5px;font-size:9.5px;color:var(--ink-faint)}
+      .tm-state{display:inline-flex;align-items:center;gap:5px;margin-top:9px;font:9px var(--mono);color:var(--ink-faint)}
+      .tm-state i{width:5px;height:5px;border-radius:50%;background:var(--done)}
+      .tm-state.building i,.tm-state.updating i{background:var(--needs);animation:pulse 1.7s infinite}
+      .tm-next{display:grid;grid-template-columns:82px repeat(2,minmax(0,1fr)) auto;margin:14px 0 18px;border:1px solid rgba(220,164,85,.24);background:rgba(166,111,40,.035)}
+      .tm-next-label{display:flex;align-items:center;padding:13px 14px;color:#d4a45d;font:700 10px var(--mono)}
+      .tm-next-item{border-left:1px solid rgba(220,164,85,.18);padding:11px 14px;min-width:0;cursor:pointer}
+      .tm-next-item:hover{background:rgba(220,164,85,.055)}
+      .tm-next-item b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-next-item span{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-rule{border:0;border-left:1px solid rgba(220,164,85,.18);background:transparent;color:#a98452;padding:0 13px;cursor:pointer;font:10px var(--sans)}
+      .tm-rule:hover{color:#d4a45d}
+      .tm-rule-note{margin:-11px 0 18px;padding:11px 14px;border:1px solid rgba(220,164,85,.18);border-top:0;color:var(--ink-dim);font-size:10.5px;line-height:1.65}
+      .tm-section-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 9px}
+      .tm-section-head h2{font-size:12px;margin:0;color:#dedee3}.tm-section-head span{font-size:9.5px;color:var(--ink-faint)}
+      .tm-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:20px}
+      .tm-stage{position:relative;text-align:left;border:0;border-right:1px solid rgba(255,255,255,.08);background:transparent;padding:13px 15px;cursor:pointer;color:var(--ink)}
+      .tm-stage:last-child{border-right:0}.tm-stage:hover{background:rgba(255,255,255,.035)}
+      .tm-stage em{display:block;font:9px var(--mono);font-style:normal;color:var(--ink-faint);margin-bottom:5px}
+      .tm-stage b{display:block;font-size:12px}.tm-stage span{display:block;margin-top:4px;font-size:9.5px}
+      .tm-stage .done{color:var(--done)}.tm-stage .bad{color:#d86d72}.tm-stage .pending{color:#d0a058}.tm-stage .muted{color:var(--ink-faint)}
+      .tm-groups{border-top:1px solid rgba(255,255,255,.08)}
+      .tm-group{border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.012)}
+      .tm-group summary{list-style:none;display:grid;grid-template-columns:42px 150px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:56px;padding:0 13px;cursor:pointer}
+      .tm-group summary::-webkit-details-marker{display:none}.tm-group:hover>summary{background:rgba(255,255,255,.025)}
+      .tm-type-icon{width:30px;height:30px;display:grid;place-items:center;border:1px solid currentColor;font:15px var(--mono);opacity:.8}
+      .tm-type-id b{display:block;font:700 11px var(--mono);letter-spacing:.08em}.tm-type-id small{display:block;font-size:9px;color:var(--ink-faint);margin-top:2px}
+      .tm-type-summary{font-size:11px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-group-meta{display:flex;align-items:center;gap:12px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap}
+      .tm-group-meta i{font-style:normal;font-size:14px;transition:transform .16s}.tm-group[open] .tm-group-meta i{transform:rotate(45deg)}
+      .tm-group.mr{color:#78afd2;background:rgba(83,139,177,.055)}.tm-group.issue{color:#d2a552;background:rgba(185,132,42,.045)}
+      .tm-group.doc{color:#a793cf;background:rgba(132,104,184,.045)}.tm-group.report{color:#72b6a7;background:rgba(62,142,124,.045)}
+      .tm-group.cr,.tm-group.deploy{color:#c38e66}.tm-group.change{color:#8da7b0}.tm-group.link{color:#9b9ba4}
+      .tm-resource-list{border-top:1px solid rgba(255,255,255,.065);padding:5px 8px 8px;display:grid;gap:3px}
+      .tm-resource{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(180px,1fr) auto;gap:16px;align-items:center;min-height:48px;padding:6px 9px;border:1px solid transparent;background:rgba(8,9,12,.18);color:var(--ink);text-align:left;cursor:pointer}
+      .tm-resource:hover,.tm-resource.on{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.035)}
+      .tm-resource b{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-resource small{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .tm-resource-reason{font-size:10px;line-height:1.4;color:var(--ink-dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+      .tm-status{font-size:9.5px;white-space:nowrap}.tm-status.bad{color:#df7378}.tm-status.ok{color:var(--done)}.tm-status.warn{color:#d4a45d}.tm-status.muted{color:var(--ink-faint)}
+      .tm-empty{padding:28px;text-align:center;color:var(--ink-faint);font-size:11px;border:1px dashed rgba(255,255,255,.08)}
+      .tm-error{margin:0 0 12px;padding:9px 11px;border:1px solid rgba(216,109,114,.26);color:#d8868a;font-size:10px}
+      .tm-subhead{display:flex;justify-content:space-between;align-items:flex-end;margin:0 0 15px}
+      .tm-subhead h1{font-size:21px;margin:0 0 5px}.tm-subhead p{margin:0;font-size:11px;color:var(--ink-dim)}
+      .tm-copy{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.03);color:var(--ink-dim);padding:7px 11px;border-radius:6px;font:10.5px var(--sans);cursor:pointer}
+      .tm-copy:hover{border-color:var(--run);color:var(--run)}
+      .tm-merge-plan{display:grid;gap:8px}.tm-merge-level{display:grid;grid-template-columns:42px minmax(0,1fr);border:1px solid rgba(255,255,255,.085)}
+      .tm-level-no{display:grid;place-items:center;border-right:1px solid rgba(255,255,255,.085);font:700 10px var(--mono);color:#75a9c9}
+      .tm-level-items{display:grid}.tm-merge-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.065);cursor:pointer}
+      .tm-merge-row:last-child{border-bottom:0}.tm-merge-row:hover{background:rgba(255,255,255,.03)}
+      .tm-merge-row b{font-size:11.5px}.tm-merge-row small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9.5px}
+      .tm-gates{display:flex;gap:8px;align-items:center}.tm-gate{font-size:9px;color:var(--ink-faint)}.tm-gate.bad{color:#df7378}.tm-gate.ok{color:var(--done)}
+      .tm-repos{display:grid;gap:8px}.tm-repo{display:grid;grid-template-columns:170px minmax(0,1fr);border:1px solid rgba(255,255,255,.085)}
+      .tm-repo-name{padding:12px;border-right:1px solid rgba(255,255,255,.085)}.tm-repo-name b{font-size:11px}.tm-repo-name small{display:block;margin-top:4px;color:var(--ink-faint);font-size:9px}
+      .tm-materials{display:grid;gap:7px}
+      .tm-materials .tm-group{border:1px solid rgba(255,255,255,.085)}
+      .tm-owner-note{display:flex;align-items:center;gap:8px;margin-bottom:12px;padding:8px 10px;border:1px solid rgba(91,203,177,.2);font-size:10.5px;color:var(--ink-dim)}
+      .tm-owner-note b{color:var(--run)}.tm-owner-note button{margin-left:auto;border:0;background:transparent;color:var(--ink-faint);cursor:pointer}
+      .tm-nav{display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 9px;border:1px solid rgba(255,255,255,.08);border-left:2px solid #78afd2;border-radius:7px;background:rgba(95,145,177,.055);color:var(--ink);text-align:left;cursor:pointer}
+      .tm-nav:hover,.tm-nav.on{background:rgba(95,145,177,.1);border-color:rgba(120,175,210,.35)}
+      .tm-nav-icon{font:17px var(--mono);color:#78afd2}.tm-nav-copy{min-width:0}.tm-nav-copy b{display:block;font-size:11.5px}.tm-nav-copy small{display:block;margin-top:3px;font-size:9.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-nav-count{font:9px var(--mono);color:var(--ink-faint)}
+      .tside-item.tm-owner-on{background:rgba(91,203,177,.08)!important;border-left-color:var(--run)!important}
+      .tm-inspector{height:100%;display:flex;flex-direction:column;min-height:0}
+      .tm-inspector-head{padding:15px 14px 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.3)}
+      .tm-inspector-head .tm-kicker{margin-bottom:5px}.tm-inspector-head h2{font-size:15px;margin:0}.tm-inspector-head p{font-size:10px;line-height:1.45;color:var(--ink-faint);margin:5px 0 0}
+      .tm-inspector-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:transparent transparent}
+      .tm-inspector-scroll:hover{scrollbar-color:rgba(255,255,255,.14) transparent}
+      .tm-inspect{padding:14px}.tm-inspect-role{font:9px var(--mono);letter-spacing:.08em;color:#78afd2;text-transform:uppercase}.tm-inspect h3{font-size:14px;line-height:1.35;margin:8px 0 4px}.tm-inspect-id{font:9px/1.45 var(--mono);color:var(--ink-faint);word-break:break-all}
+      .tm-inspect-status{margin-top:12px;padding:9px 0;border-top:1px solid rgba(255,255,255,.065);border-bottom:1px solid rgba(255,255,255,.065);font-size:10px}.tm-inspect-status.bad{color:#df7378}.tm-inspect-status.ok{color:var(--done)}.tm-inspect-status.warn{color:#d4a45d}.tm-inspect-status.muted{color:var(--ink-faint)}
+      .tm-inspect-block{padding:11px 0;border-bottom:1px solid rgba(255,255,255,.065)}.tm-inspect-block h4{font:8.5px var(--mono);letter-spacing:.1em;color:var(--ink-faint);margin:0 0 6px;text-transform:uppercase}.tm-inspect-block p{font-size:10.5px;line-height:1.55;color:var(--ink-dim);margin:0}
+      .tm-chip{display:inline-block;border:1px solid rgba(255,255,255,.09);padding:3px 5px;margin:0 3px 3px 0;font-size:9px;color:var(--ink-dim)}
+      .tm-wing{border-top:1px solid rgba(255,255,255,.07);padding:10px}.tm-wing h3{font:8.5px var(--mono);letter-spacing:.1em;color:var(--ink-faint);margin:0 0 6px}
+      .tm-wing-diag{padding:8px 3px 2px;color:var(--ink-faint);font:8.5px/1.45 var(--mono)}
+      .tm-wing-group{border-bottom:1px solid rgba(255,255,255,.065)}.tm-wing-group summary{list-style:none;display:grid;grid-template-columns:48px minmax(0,1fr) auto;padding:8px 3px;cursor:pointer;font-size:9.5px}.tm-wing-group summary::-webkit-details-marker{display:none}.tm-wing-group summary b{color:var(--ink)}.tm-wing-group summary span{color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-group summary i{font-style:normal;color:var(--ink-faint)}
+      .tm-wing-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--ink-dim);padding:7px 3px;text-align:left;cursor:pointer}.tm-wing-row:hover,.tm-wing-row.on{background:rgba(255,255,255,.035);color:var(--ink)}.tm-wing-row b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-row small{display:block;margin-top:2px;color:var(--ink-faint);font-size:8.5px}.tm-wing-row span{font-size:8.5px;white-space:nowrap}
+      .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
+      @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  function ensurePane() {
+    injectStyle();
+    const modal = document.getElementById('termModal');
+    if (!modal) return null;
+    let pane = modal.querySelector('.task-map-pane');
+    if (!pane) {
+      pane = document.createElement('section');
+      pane.className = 'task-map-pane';
+      pane.hidden = true;
+      modal.querySelector('.termwork')?.appendChild(pane);
+    }
+    return pane;
+  }
+
+  function currentRows() {
+    const rows = (S.data && S.data.resources || []);
+    if (!S.ownerId) return rows;
+    return rows.filter(row => (row.owners || []).some(owner => owner.id === S.ownerId));
+  }
+
+  function resourceMeta(row) {
+    const owner = (row.owners || []).find(item => !item.is_root) || (row.owners || [])[0];
+    const bits = [row.display_id, row.repo, owner && owner.name].filter(Boolean);
+    return bits.join(' · ');
+  }
+
+  function groupStats(group, rows) {
+    const members = rows.filter(row => row.map_type === group.type);
+    const bad = members.filter(row => row.status_bucket === 'bad').length;
+    const pending = members.filter(row => row.status_bucket === 'pending').length;
+    if (bad) return `${bad} 项有卡点`;
+    if (pending) return `${pending} 项推进中`;
+    if (members.length && members.every(row => row.status_bucket === 'done')) return '均已完成';
+    return `${members.length} 项`;
+  }
+
+  function resourceRow(row, cls = 'tm-resource') {
+    return `<button class="${cls}${row.id === S.selectedId ? ' on' : ''}" data-tm-resource="${esc(row.id)}">`
+      + `<span><b>${esc(row.display_title)}</b><small>${esc(resourceMeta(row))}</small></span>`
+      + (cls === 'tm-resource' ? `<span class="tm-resource-reason">${esc(row.reason || row.summary || '')}</span>` : '')
+      + `<span class="tm-status ${statusTone(row)}">${esc(statusText(row))}</span></button>`;
+  }
+
+  function typeGroup(group, rows, material = false) {
+    const members = rows.filter(row => row.map_type === group.type);
+    if (!members.length) return '';
+    const open = S.expandedType === group.type;
+    return `<details class="tm-group ${typeClass(group.type)}" data-tm-group="${esc(group.type)}"${open ? ' open' : ''}>`
+      + `<summary><span class="tm-type-icon">${esc(typeGlyph(group.type))}</span>`
+      + `<span class="tm-type-id"><b>${esc(group.type)}</b><small>${esc({
+        MR: '代码评审', PR: '代码评审', ISSUE: '需求问题', CR: '变更单',
+        DEPLOY: '发布部署', DOC: '设计文档', REPORT: '验证报告',
+        CHANGE: '代码变更', LINK: '参考链接',
+      }[group.type] || '任务资源')}</small></span>`
+      + `<span class="tm-type-summary">${esc(group.summary || members[0].reason || '')}</span>`
+      + `<span class="tm-group-meta"><span>${esc(groupStats(group, rows))}</span><span>${members.length} 项</span><i>${open ? '−' : '+'}</i></span></summary>`
+      + `<div class="tm-resource-list">${members.map(row => resourceRow(row)).join('')}</div></details>`;
+  }
+
+  function stateHtml() {
+    const label = {
+      ready: 'AI 结构已生成', building: '正在生成任务结构',
+      updating: '事实已变化，正在更新结构', stale: '沿用最近结构 · 更新待重试',
+      deterministic: '按事实自动整理',
+    }[S.data && S.data.map_state] || '任务结构';
+    return `<span class="tm-state ${esc(S.data && S.data.map_state || '')}"><i></i>${esc(label)}</span>`;
+  }
+
+  function ownerNote() {
+    if (!S.ownerId || !S.data) return '';
+    const owner = S.data.cards.find(card => card.id === S.ownerId);
+    return `<div class="tm-owner-note">当前按子卡筛选：<b>${esc(owner && owner.name || '子卡')}</b>`
+      + `<button data-tm-clear-owner>清除筛选 ×</button></div>`;
+  }
+
+  function hero(rows) {
+    const mrs = rows.filter(row => ['MR', 'PR'].includes(row.map_type));
+    const done = mrs.filter(row => row.status_bucket === 'done').length;
+    return `<header class="tm-hero"><div><div class="tm-kicker">当前主卡 · 资源总览</div>`
+      + `<h1>${esc(S.data.title || S.data.root_card.name)}</h1>`
+      + `<p>${esc(S.data.summary || '当前主卡与子卡的关键任务资源。')}</p>${stateHtml()}</div>`
+      + `<div class="tm-score"><b>${done} / ${mrs.length}</b><span>MR 已完成</span></div></header>`;
+  }
+
+  function nextActions(rows) {
+    const actions = (S.data.attention_resource_ids || []).map(byId)
+      .filter(Boolean).filter(row => !S.ownerId || rows.includes(row)).slice(0, 2);
+    const fallback = rows.filter(row => row.status_bucket !== 'done').slice(0, 2);
+    const shown = actions.length ? actions : fallback;
+    if (!shown.length) {
+      return `<div class="tm-next"><div class="tm-next-label">下一步</div>`
+        + `<div class="tm-next-item"><b>目前无需要处理</b><span>继续关注 Provider 状态变化</span></div>`
+        + `<button class="tm-rule" data-tm-rule>判定规则 +</button></div><div class="tm-rule-note" hidden data-tm-rule-note></div>`;
+    }
+    return `<div class="tm-next"><div class="tm-next-label">下一步</div>`
+      + shown.map(row => `<div class="tm-next-item" data-tm-resource="${esc(row.id)}"><b>${esc(
+        row.status_bucket === 'bad' ? `处理 ${row.display_title}` : `推进 ${row.display_title}`
+      )}</b><span>${esc(statusText(row))} · ${esc(row.reason || '')}</span></div>`).join('')
+      + `<button class="tm-rule" data-tm-rule>判定规则 +</button></div>`
+      + `<div class="tm-rule-note" hidden data-tm-rule-note>只有“未终结、当前任务家族可行动、并且影响交付”的对象才进入下一步。排序固定为：失败或冲突 → 当前用户必需动作 → 阻塞深度；AI 相关性不会直接决定这里。</div>`;
+  }
+
+  function stages(rows) {
+    return `<div class="tm-section-head"><h2>交付阶段</h2><span>用于判断任务走到哪里；点击直接展开对应资源</span></div>`
+      + `<div class="tm-stages">${(S.data.stages || []).map((stage, index) => {
+        const types = (stage.resource_types || []).filter(type => rows.some(row => row.map_type === type));
+        return `<button class="tm-stage" data-tm-stage="${esc(types[0] || '')}"><em>0${index + 1}</em>`
+          + `<b>${esc(stage.name)}</b><span class="${esc(stage.tone)}">${esc(stage.status)}</span></button>`;
+      }).join('')}</div>`;
+  }
+
+  function overview(rows) {
+    const groups = (S.data.groups || []).filter(group => rows.some(row => row.map_type === group.type));
+    return ownerNote() + hero(rows) + nextActions(rows) + stages(rows)
+      + `<div class="tm-section-head"><h2>资源概览</h2><span>类型完整可见；详细内容按需展开</span></div>`
+      + `<div class="tm-groups">${groups.length
+        ? groups.map(group => typeGroup(group, rows)).join('')
+        : '<div class="tm-empty">当前任务地图还没有准入资源。会话中偶然出现的链接不会直接进入这里。</div>'
+      }</div>`;
+  }
+
+  function gateHtml(row) {
+    const gate = row.merge_gate || {};
+    return `<div class="tm-gates">`
+      + ['comments', 'blocking_ci', 'review_evidence'].map(key => {
+        const value = gate[key] || 'unknown';
+        return `<span class="tm-gate ${value === 'failed' ? 'bad' : value === 'present' || value === 'closed' || value === 'passed' ? 'ok' : ''}">${esc(gateLabel(key, value))}</span>`;
+      }).join('') + `</div>`;
+  }
+
+  function mergeRow(row) {
+    return `<div class="tm-merge-row" data-tm-resource="${esc(row.id)}"><span><b>${esc(row.display_title)}</b>`
+      + `<small>${esc(resourceMeta(row))} · ${esc(row.reason || '')}</small></span>${gateHtml(row)}</div>`;
+  }
+
+  function mrView(rows) {
+    const mrs = rows.filter(row => ['MR', 'PR'].includes(row.map_type));
+    const active = mrs.filter(row => row.status_bucket !== 'done');
+    const byRepo = new Map();
+    for (const row of mrs) {
+      const repo = row.repo || '未识别项目';
+      if (!byRepo.has(repo)) byRepo.set(repo, []);
+      byRepo.get(repo).push(row);
+    }
+    const levels = (S.data.merge_plan && S.data.merge_plan.levels || [])
+      .map(level => ({
+        ...level,
+        rows: level.resource_ids.map(byId).filter(row => row && active.includes(row)),
+      })).filter(level => level.rows.length);
+    const inLevels = new Set(levels.flatMap(level => level.rows.map(row => row.id)));
+    const independent = active.filter(row => !inLevels.has(row.id));
+    const order = levels.map(level => `<div class="tm-merge-level"><div class="tm-level-no">${esc(level.label)}</div><div class="tm-level-items">${level.rows.map(mergeRow).join('')}</div></div>`).join('')
+      + (independent.length ? `<div class="tm-merge-level"><div class="tm-level-no">—</div><div class="tm-level-items">${independent.map(mergeRow).join('')}</div></div>` : '');
+    return ownerNote() + `<header class="tm-subhead"><div><div class="tm-kicker">当前主卡 · MR / 合并</div><h1>MR 评审与建议顺序</h1>`
+      + `<p>${levels.length ? '顺序是 AI 提出的依赖解释，未经确认前不用于自动合并。' : '当前没有可靠依赖证据；MR 分开放置，不强行编造线性顺序。'}</p></div>`
+      + `<button class="tm-copy" data-tm-copy>复制评审清单</button></header>`
+      + `<div class="tm-section-head"><h2>建议评审顺序</h2><span>${active.length} 个待处理 · ${mrs.length - active.length} 个已完成</span></div>`
+      + `<div class="tm-merge-plan">${order || '<div class="tm-empty">当前没有待评审 MR。</div>'}</div>`
+      + `<div class="tm-section-head" style="margin-top:22px"><h2>按项目查看</h2><span>MR、Issue 和资料仍在各自类型中分开</span></div>`
+      + `<div class="tm-repos">${[...byRepo].map(([repo, repoRows]) => `<section class="tm-repo"><div class="tm-repo-name"><b>${esc(repo)}</b><small>${repoRows.length} 项</small></div><div>${repoRows.map(mergeRow).join('')}</div></section>`).join('')}</div>`;
+  }
+
+  function materialsView(rows) {
+    const groups = (S.data.groups || []).filter(group => !['MR', 'PR', 'CHANGE'].includes(group.type)
+      && rows.some(row => row.map_type === group.type));
+    return ownerNote() + `<header class="tm-subhead"><div><div class="tm-kicker">当前主卡 · 资料</div><h1>需求、文档与证据</h1>`
+      + `<p>不同资源类型分开放置；标题、数量和用途始终可见，明细按需展开。</p></div></header>`
+      + `<div class="tm-materials">${groups.length ? groups.map(group => typeGroup(group, rows, true)).join('') : '<div class="tm-empty">当前没有准入的需求或资料。</div>'}</div>`
+      + ((S.data.research_groups || []).length ? `<div class="tm-section-head" style="margin-top:22px"><h2>研究证据</h2><span>默认不进入交付主视线</span></div>`
+        + `<div class="tm-empty">${esc(S.data.research_groups[0].title)} · ${S.data.research_groups[0].resource_ids.length} 项已聚合折叠</div>` : '');
+  }
+
+  function paneHtml() {
+    if (S.loading && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span><span class="tm-scope">正在读取当前主卡的任务资源…</span></div><div class="tm-scroll"><div class="tm-empty">正在组装 Card 树与资源事实…</div></div></div>`;
+    if (S.error && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span><span class="tm-scope">资源总览</span></div><div class="tm-scroll"><div class="tm-error">${esc(S.error)}</div><button class="tm-copy" data-tm-retry>重试</button></div></div>`;
+    if (!S.data) return '';
+    const rows = currentRows();
+    const body = S.mode === 'mr' ? mrView(rows) : S.mode === 'materials' ? materialsView(rows) : overview(rows);
+    return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-brand">RESOURCE MAP</span>`
+      + `<span class="tm-scope"><b>资源总览</b> · ${esc(S.data.root_card && S.data.root_card.name || '')}</span>`
+      + `<nav class="tm-modes"><button class="tm-mode${S.mode === 'overview' ? ' on' : ''}" data-tm-mode="overview">概览</button>`
+      + `<button class="tm-mode${S.mode === 'mr' ? ' on' : ''}" data-tm-mode="mr">MR / 合并</button>`
+      + `<button class="tm-mode${S.mode === 'materials' ? ' on' : ''}" data-tm-mode="materials">资料</button></nav></div>`
+      + `<div class="tm-scroll">${S.error ? `<div class="tm-error">地图更新失败，继续展示上一份有效结构：${esc(S.error)}</div>` : ''}${body}</div></div>`;
+  }
+
+  function selectedResource() {
+    const rows = currentRows();
+    let row = rows.find(item => item.id === S.selectedId);
+    if (!row) {
+      row = (S.data && S.data.attention_resource_ids || []).map(byId).find(item => item && rows.includes(item)) || rows[0];
+      S.selectedId = row && row.id || '';
+    }
+    return row;
+  }
+
+  function relationText(row) {
+    if (!row) return '';
+    const upstream = (row.depends_on || []).map(byId).filter(Boolean).map(item => item.display_title);
+    const downstream = (S.data.resources || []).filter(item => (item.depends_on || []).includes(row.id)).map(item => item.display_title);
+    const bits = [];
+    if (upstream.length) bits.push(`依赖：${upstream.join('、')}`);
+    if (downstream.length) bits.push(`影响：${downstream.join('、')}`);
+    return bits.join('；') || '当前地图没有已确认的对象关系。';
+  }
+
+  function inspectorHtml() {
+    if (!S.data) return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>等待任务地图加载</p></header></div>`;
+    const row = selectedResource();
+    const groups = (S.data.groups || []).filter(group => (S.data.resources || []).some(item => item.map_type === group.type));
+    const quick = groups.map(group => {
+      const rows = (S.data.resources || []).filter(item => item.map_type === group.type);
+      return `<details class="tm-wing-group"><summary><b>${esc(group.type)}</b><span>${esc(groupStats(group, S.data.resources || []))}</span><i>+</i></summary>`
+        + `<div>${rows.map(item => resourceRow(item, 'tm-wing-row')).join('')}</div></details>`;
+    }).join('');
+    const diagnostics = S.data.diagnostics || {};
+    const diagnosticLine = `<div class="tm-wing-diag">当前 ${diagnostics.current_count || 0} · 过程 ${diagnostics.process_count || 0} · 研究 ${diagnostics.research_count || 0} · 已排除 ${diagnostics.excluded_count || 0}</div>`;
+    if (!row) return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>资源速览</h3>${quick || '<div class="tm-empty">暂无资源</div>'}</div></div></div>`;
+    const owner = (row.owners || []).find(item => !item.is_root) || (row.owners || [])[0];
+    const source = (row.owners || []).map(item => `<span class="tm-chip">${esc(item.is_root ? '主卡' : '子卡')} · ${esc(item.name)}</span>`).join('')
+      + `<span class="tm-chip">${esc({ hard: '强证据', medium: '中证据', weak: '弱证据' }[row.evidence_strength] || '有来源')}</span>`;
+    return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>解释选中对象；下方可直接展开其他资源</p></header>`
+      + `<div class="tm-inspector-scroll"><div class="tm-inspect"><div class="tm-inspect-role">${esc(roleLabel(row.role))} · ${esc(row.map_type)}</div>`
+      + `<h3>${esc(row.display_title)}</h3><div class="tm-inspect-id">${esc(row.display_id || row.id)}${row.url ? ` · ${esc(row.url)}` : ''}</div>`
+      + `<div class="tm-inspect-status ${statusTone(row)}">实时状态 · ${esc(statusText(row))}</div>`
+      + `<section class="tm-inspect-block"><h4>保留原因</h4><p>${esc(row.reason || '当前任务的准入资源。')}</p></section>`
+      + (row.merge_gate ? `<section class="tm-inspect-block"><h4>合并门槛</h4><p>${['comments', 'blocking_ci', 'review_evidence'].map(key => `<span class="tm-chip">${esc(gateLabel(key, row.merge_gate[key]))}</span>`).join('')}</p></section>` : '')
+      + `<section class="tm-inspect-block"><h4>来源</h4><p>${source}</p></section>`
+      + `<section class="tm-inspect-block"><h4>关系</h4><p>${esc(relationText(row))}</p></section></div>`
+      + `<div class="tm-wing"><h3>资源速览 · 原地展开</h3>${quick}${diagnosticLine}</div></div>`
+      + `<div class="tm-inspect-actions"><button class="primary" data-tm-open${row.url ? '' : ' disabled'}>打开原工具</button>`
+      + `<button data-tm-enter-card${owner && owner.session_id ? '' : ' disabled'}>进入子卡</button></div></div>`;
+  }
+
+  function render() {
+    const pane = ensurePane();
+    if (!pane || !S.active) return;
+    pane.innerHTML = paneHtml();
+    const rail = document.querySelector('#termModal .termres');
+    if (rail) {
+      rail.hidden = false;
+      rail.innerHTML = inspectorHtml();
+    }
+    bind(pane, rail);
+    callbacks.onStateChange({ ...S });
+  }
+
+  function bind(pane, rail) {
+    [pane, rail].filter(Boolean).forEach(root => {
+      root.querySelectorAll('[data-tm-resource]').forEach(node => {
+        node.onclick = event => {
+          event.stopPropagation();
+          selectResource(node.dataset.tmResource);
+        };
+      });
+      root.querySelectorAll('[data-tm-mode]').forEach(node => {
+        node.onclick = () => { S.mode = node.dataset.tmMode; render(); };
+      });
+      root.querySelectorAll('[data-tm-group]').forEach(node => {
+        node.ontoggle = () => {
+          if (node.open) {
+            S.expandedType = node.dataset.tmGroup;
+            root.querySelectorAll('[data-tm-group]').forEach(other => {
+              if (other !== node) other.open = false;
+            });
+          } else if (S.expandedType === node.dataset.tmGroup) {
+            S.expandedType = '';
+          }
+        };
+      });
+      root.querySelectorAll('[data-tm-stage]').forEach(node => {
+        node.onclick = () => {
+          const type = node.dataset.tmStage;
+          if (!type) return;
+          S.mode = ['MR', 'PR', 'CHANGE'].includes(type) ? 'mr'
+            : type === 'ISSUE' || type === 'DOC' || type === 'REPORT' ? 'materials' : 'overview';
+          S.expandedType = type;
+          render();
+          requestAnimationFrame(() => document.querySelector(`[data-tm-group="${CSS.escape(type)}"]`)?.scrollIntoView({ block: 'nearest' }));
+        };
+      });
+      root.querySelectorAll('[data-tm-rule]').forEach(node => {
+        node.onclick = () => {
+          const note = root.querySelector('[data-tm-rule-note]');
+          if (!note) return;
+          note.hidden = !note.hidden;
+          node.textContent = note.hidden ? '判定规则 +' : '判定规则 −';
+        };
+      });
+      root.querySelectorAll('[data-tm-clear-owner]').forEach(node => {
+        node.onclick = () => selectOwner(null, '');
+      });
+      root.querySelectorAll('[data-tm-copy]').forEach(node => {
+        node.onclick = copyReviewList;
+      });
+      root.querySelectorAll('[data-tm-retry]').forEach(node => {
+        node.onclick = () => load(true);
+      });
+      root.querySelectorAll('[data-tm-open]').forEach(node => {
+        node.onclick = () => {
+          const row = selectedResource();
+          if (!row || !row.url) return;
+          if (!callbacks.openResource(row)) window.open(row.url, '_blank', 'noopener');
+        };
+      });
+      root.querySelectorAll('[data-tm-enter-card]').forEach(node => {
+        node.onclick = () => {
+          const row = selectedResource();
+          const owner = row && ((row.owners || []).find(item => !item.is_root && item.session_id)
+            || (row.owners || []).find(item => item.session_id));
+          if (owner) callbacks.enterCard(owner);
+        };
+      });
+    });
+  }
+
+  async function copyText(text) {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('clipboard');
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const area = document.createElement('textarea');
+      area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+    }
+  }
+
+  async function copyReviewList() {
+    const rows = currentRows().filter(row => ['MR', 'PR'].includes(row.map_type));
+    const pending = rows.filter(row => row.status_bucket !== 'done');
+    const completed = rows.filter(row => row.status_bucket === 'done');
+    const levels = new Map();
+    for (const row of pending) {
+      const key = row.order_hint == null ? '待确认' : String(row.order_hint);
+      if (!levels.has(key)) levels.set(key, []);
+      levels.get(key).push(row);
+    }
+    const lines = [
+      `【${S.data.title || S.data.root_card.name}】MR 评审请求`,
+      '',
+      S.data.merge_plan && S.data.merge_plan.basis === 'ai-proposed'
+        ? '建议评审顺序：AI 根据任务关系整理，依赖尚未确认，不用于自动合并。'
+        : '建议评审顺序：当前缺少可靠依赖证据，请评审人按项目并行查看。',
+      '',
+    ];
+    let index = 0;
+    for (const [level, items] of levels) {
+      for (let offset = 0; offset < items.length; offset += 1) {
+        const row = items[offset];
+        index += 1;
+        const mark = level === '待确认' ? '—' : items.length > 1 ? `${level}${String.fromCharCode(65 + offset)}` : level;
+        lines.push(`${mark}｜${row.display_title}${row.display_id ? `（${row.display_id}）` : ''}`);
+        lines.push(`链接：${row.url || '未采集到可打开链接'}`);
+        lines.push(`作用：${row.reason || row.summary || '当前任务交付'}`);
+        if (row.merge_gate) {
+          lines.push(`门槛：${gateLabel('comments', row.merge_gate.comments)}｜${gateLabel('blocking_ci', row.merge_gate.blocking_ci)}｜${gateLabel('review_evidence', row.merge_gate.review_evidence)}`);
+        }
+        lines.push('');
+      }
+    }
+    lines.push('统一合并口径：');
+    lines.push('1. 每条有效评论必须解决；不采纳的评论必须回复说明原因。');
+    lines.push('2. 卡点 CI 必须通过；已知不可运行的 CI 只能在写明跳过原因后豁免。');
+    lines.push('3. 必须存在明确评审意见；人工评审或 Code 平台 AI 评审均可。');
+    if (completed.length) {
+      lines.push('', '已完成：');
+      completed.forEach(row => {
+        lines.push(`- ${row.display_title}${row.display_id ? `（${row.display_id}）` : ''}`);
+        if (row.url) lines.push(`  ${row.url}`);
+      });
+    }
+    await copyText(lines.join('\n'));
+    callbacks.notify(`已复制 ${pending.length} 个待评审 MR、链接、简介与建议顺序`);
+  }
+
+  function selectResource(id) {
+    S.selectedId = id || '';
+    render();
+    document.querySelector('#termModal .tm-inspector-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function selectOwner(event, ownerId) {
+    if (event && event.stopPropagation) event.stopPropagation();
+    S.ownerId = ownerId || '';
+    S.selectedId = '';
+    if (S.ownerId) S.mode = 'mr';
+    render();
+    callbacks.onStateChange({ ...S });
+  }
+
+  async function load(force = false) {
+    if (!S.rootId) return;
+    const seq = ++S.request;
+    S.loading = true; S.error = '';
+    render();
+    try {
+      const origin = callbacks.origin();
+      const url = `${origin}/api/task-map?card=${encodeURIComponent(S.rootId)}${force ? '&refresh=1' : ''}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 60000);
+      let response;
+      try {
+        response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+      } finally {
+        clearTimeout(timeout);
+      }
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
+      if (seq !== S.request || !S.active) return;
+      S.data = body; S.error = body.map_error || ''; S.loading = false;
+      selectedResource();
+      render();
+      clearTimeout(S.poll);
+      const delay = ['building', 'updating'].includes(body.map_state) ? 3500 : 30000;
+      S.poll = setTimeout(() => { if (S.active) load(false); }, delay);
+    } catch (error) {
+      if (seq !== S.request || !S.active) return;
+      S.loading = false; S.error = `资源地图读取失败：${error && error.message || error}`;
+      render();
+    }
+  }
+
+  function open(rootId, ownerId = '') {
+    const pane = ensurePane();
+    const modal = document.getElementById('termModal');
+    if (!pane || !modal || !rootId) return;
+    const changed = S.rootId !== rootId;
+    S.active = true; S.rootId = rootId; S.ownerId = ownerId || '';
+    if (changed) {
+      S.data = null; S.selectedId = ''; S.expandedType = ''; S.mode = 'overview';
+    }
+    const body = modal.querySelector('.termbody');
+    body?.classList.add('task-map-open');
+    pane.hidden = false;
+    const reader = modal.querySelector('.readerpane');
+    if (reader) reader.hidden = true;
+    modal.querySelector('.termtl')?.setAttribute('hidden', '');
+    const identity = modal.querySelector('.termidentity');
+    if (identity) identity.innerHTML = `<span>resource map · <b>资源总览</b></span><span class="term-agent">AI derived · Provider facts</span>`;
+    render();
+    load(false);
+    callbacks.onStateChange({ ...S });
+  }
+
+  function deactivate() {
+    if (!S.active) return;
+    S.active = false; S.ownerId = '';
+    clearTimeout(S.poll);
+    const modal = document.getElementById('termModal');
+    const pane = modal && modal.querySelector('.task-map-pane');
+    const body = modal && modal.querySelector('.termbody');
+    if (pane) pane.hidden = true;
+    if (body) body.classList.remove('task-map-open');
+    callbacks.onStateChange({ ...S });
+  }
+
+  function renderInspector() {
+    if (!S.active) return false;
+    render();
+    return true;
+  }
+
+  function navHtml(rootId) {
+    const active = S.active && S.rootId === rootId;
+    const count = active && S.data ? (S.data.resources || []).length : 0;
+    const children = active && S.data ? Math.max(0, (S.data.cards || []).length - 1) : 0;
+    return `<button class="tm-nav${active ? ' on' : ''}" onclick="StrayTaskMap.open('${esc(rootId)}')" title="查看当前主卡与子卡共同的任务资源">`
+      + `<span class="tm-nav-icon">⌘</span><span class="tm-nav-copy"><b>资源总览</b>`
+      + `<small>当前主卡${children ? ` + ${children} 张子卡` : ''}</small></span>`
+      + `<span class="tm-nav-count">${count ? `${count} 项` : '↗'}</span></button>`;
+  }
+
+  function configure(next) {
+    callbacks = { ...callbacks, ...(next || {}) };
+    injectStyle();
+  }
+
+  window.StrayTaskMap = {
+    configure, open, deactivate, isActive: rootId => S.active && (!rootId || S.rootId === rootId),
+    selectOwner, selectResource, renderInspector, navHtml,
+    state: () => ({ ...S }), load,
+  };
+})();
