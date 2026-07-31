@@ -6,15 +6,13 @@
 <link rel="icon" href="data:,">
 <title>Stray · 当前交付工作台原型</title>
 <!--
-  v9 · overview navigation and contextual inspector
+  v8 · card ≠ delivery package ≠ child card
   - A main Card is a long-lived work container. The current delivery package scopes this map.
   - Global portfolio belongs to the cockpit, not to a peer tab inside one Card.
   - Child Cards are owners and drill-down targets, not a generic view mode.
   - Overview / MR / references are task-oriented representations of one delivery package.
   - Merge order and repository grouping are mutually exclusive views of the same MR set.
-  - Delivery stages are navigable explanations, not passive status decoration.
-  - Resource types live in a compact expandable quick navigator on the overview.
-  - The inspector is a contextual overlay; it reserves no permanent empty column.
+  - The inspector is closed by default and opens only when an object is selected.
   - Prototype data only; no production connection.
 -->
 <style>
@@ -35,8 +33,8 @@ button,summary{font:inherit;color:inherit}
 button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 [hidden]{display:none!important}
 .stage{width:100%;height:100%;padding:22px;display:grid;place-items:center}
-.workbench{position:relative;width:min(1840px,100%);height:min(1000px,100%);min-width:0;min-height:0;display:grid;grid-template-columns:218px minmax(730px,1fr);gap:8px}
-.workbench.inspector-closed{grid-template-columns:218px minmax(730px,1fr)}
+.workbench{width:min(1840px,100%);height:min(1000px,100%);min-width:0;min-height:0;display:grid;grid-template-columns:218px minmax(730px,1fr) 302px;gap:8px}
+.workbench.inspector-closed{grid-template-columns:218px minmax(730px,1fr) 48px}
 .rail,.main{min-width:0;min-height:0;border:1px solid rgba(255,255,255,.08);background:rgba(17,18,23,.97);box-shadow:0 26px 80px #0008}
 .rail{border-radius:13px;overflow:hidden}.main{border-radius:15px;overflow:hidden}
 .kicker{font:8.5px var(--mono);letter-spacing:.12em;color:var(--faint)}
@@ -71,25 +69,23 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .section-title{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 9px}.section-title h3{margin:0;font-size:11.5px}.section-title p{margin:0;color:var(--faint);font-size:8.8px}
 .subview-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;padding:2px 0 15px;border-bottom:1px solid var(--line)}.subview-head h2{margin:5px 0 0;font-size:21px}.subview-head p{margin:5px 0 0;color:var(--faint);font-size:9.5px}
 
-/* Overview: one action strip, navigable delivery stages, compact resource navigator. */
+/* Overview: one action strip, one stage line, one resource index. */
 .next-action{margin-top:14px;min-height:62px;display:grid;grid-template-columns:68px minmax(260px,1.25fr) minmax(220px,.9fr) auto;align-items:stretch;border-top:1px solid #4f3b30;border-bottom:1px solid #4f3b30;background:#171617}
 .next-label{display:grid;place-items:center;border-right:1px solid #342d29;font:700 9px var(--mono);letter-spacing:.06em;color:#d8b17e}
 .next-action button{border:0;border-right:1px solid #342d29;background:transparent;text-align:left;padding:10px 13px;cursor:pointer}.next-action button:hover{background:#1e1c1b}.next-action b{display:block;font-size:11px}.next-action small{display:block;margin-top:4px;color:var(--faint);font-size:8.8px}.next-secondary b{font-weight:560;color:#c8c7cc}
 .rule-trigger{border-right:0!important;color:#c5a376!important;font:8.5px var(--mono)!important;white-space:nowrap}.rule-trigger::after{content:"＋";margin-left:5px}.rule-trigger[aria-expanded="true"]::after{content:"－"}
 .attention-rule{display:none;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;padding:11px 12px;border-bottom:1px solid #342d29;background:#151414}.attention-rule.show{display:grid}.attention-rule b{display:block;margin-bottom:4px;font:8px var(--mono);letter-spacing:.07em;color:#a98c69}.attention-rule p{margin:0;color:var(--muted);font-size:9px;line-height:1.55}.attention-rule code{font:8.5px var(--mono);color:#d1c6b8}
 .delivery-section{margin-top:20px}
-.overview-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start;margin-top:20px}
-.overview-grid .delivery-section{margin-top:0}
 .stage-line{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-.stage-item{position:relative;border:0;border-right:1px solid var(--line);background:transparent;padding:12px 14px;text-align:left;cursor:pointer}.stage-item:last-child{border-right:0}.stage-item:hover{background:#18191e}.stage-item.on{background:#1c1d22;box-shadow:inset 0 -2px var(--blue)}.stage-item span{font:7.5px var(--mono);color:var(--faint)}.stage-item b{display:flex;align-items:center;justify-content:space-between;margin-top:5px;font-size:10.5px}.stage-item b::after{content:"›";color:#747883;font:12px var(--mono)}.stage-item small{display:block;margin-top:3px;font-size:8.5px;color:var(--muted)}.stage-item small.ok{color:var(--green)}.stage-item small.warn{color:var(--amber)}.stage-item small.bad{color:var(--red)}
-.stage-detail{min-height:125px;border-bottom:1px solid var(--line);background:#131419;padding:14px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(180px,.8fr);gap:18px}.stage-detail h4{margin:5px 0 7px;font-size:13px}.stage-detail p{margin:0;color:var(--muted);font-size:9.5px;line-height:1.6}.stage-facts{display:grid;gap:9px}.stage-fact{border-left:1px solid #3b3d45;padding-left:10px}.stage-fact b{display:block;margin-bottom:3px;font:7.8px var(--mono);letter-spacing:.07em;color:var(--faint)}.stage-fact span{display:block;color:var(--muted);font-size:9px;line-height:1.45}.stage-jump{align-self:end;justify-self:start;border:1px solid #3b5262;background:#172029;color:#98bad3;border-radius:4px;padding:6px 9px;font-size:8.8px;cursor:pointer}.stage-jump:hover{background:#1d2a35}
+.stage-item{position:relative;padding:12px 14px;border-right:1px solid var(--line)}.stage-item:last-child{border-right:0}.stage-item span{font:7.5px var(--mono);color:var(--faint)}.stage-item b{display:block;margin-top:5px;font-size:10.5px}.stage-item small{display:block;margin-top:3px;font-size:8.5px;color:var(--muted)}.stage-item small.ok{color:var(--green)}.stage-item small.warn{color:var(--amber)}.stage-item small.bad{color:var(--red)}
 
 /* Stable type identity. */
-.type-block[data-type="MR"]{--type:#79a8cf;--type-wash:rgba(121,168,207,.06)}.type-block[data-type="ISSUE"]{--type:#c6a163;--type-wash:rgba(198,161,99,.055)}.type-block[data-type="DOC"]{--type:#a395c5;--type-wash:rgba(163,149,197,.055)}.type-block[data-type="REPORT"]{--type:#72b4a3;--type-wash:rgba(114,180,163,.055)}
+.resource-summary{border-top:1px solid var(--line)}
+.type-row{--type:#9ca0aa;--type-wash:rgba(156,160,170,.045);width:100%;min-height:58px;border:0;border-bottom:1px solid var(--line);background:var(--type-wash);display:grid;grid-template-columns:165px minmax(0,1fr) 180px 62px;gap:16px;align-items:center;padding:8px 12px;text-align:left;cursor:pointer}
+.type-row:hover{background:color-mix(in srgb,var(--type) 8%,#15161a)}.type-row[data-type="MR"],.type-block[data-type="MR"]{--type:#79a8cf;--type-wash:rgba(121,168,207,.06)}.type-row[data-type="ISSUE"],.type-block[data-type="ISSUE"]{--type:#c6a163;--type-wash:rgba(198,161,99,.055)}.type-row[data-type="DOC"],.type-block[data-type="DOC"]{--type:#a395c5;--type-wash:rgba(163,149,197,.055)}.type-row[data-type="REPORT"],.type-block[data-type="REPORT"]{--type:#72b4a3;--type-wash:rgba(114,180,163,.055)}
 .type-identity{display:flex;align-items:center;gap:10px;min-width:0}.type-icon{width:28px;height:28px;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--type) 45%,transparent);background:color-mix(in srgb,var(--type) 8%,transparent);color:var(--type)}.type-icon svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .type-identity h3{margin:0;font:700 10.5px var(--mono);letter-spacing:.07em;color:var(--type)}.type-identity h3 small{display:block;margin-top:3px;font:8px var(--sans);font-weight:500;letter-spacing:0;color:var(--faint)}
-.quick-resources{border:1px solid var(--line);background:#121318}.quick-head{padding:11px 12px;border-bottom:1px solid var(--line);background:#17181d}.quick-head h3{margin:0;font-size:11px}.quick-head p{margin:4px 0 0;color:var(--faint);font-size:8.5px}.quick-resource{--type:#9ca0aa;--type-wash:rgba(156,160,170,.045);border-bottom:1px solid var(--line);background:var(--type-wash)}.quick-resource:last-child{border-bottom:0}.quick-resource[data-type="MR"]{--type:#79a8cf;--type-wash:rgba(121,168,207,.06)}.quick-resource[data-type="ISSUE"]{--type:#c6a163;--type-wash:rgba(198,161,99,.055)}.quick-resource[data-type="DOC"]{--type:#a395c5;--type-wash:rgba(163,149,197,.055)}.quick-resource[data-type="REPORT"]{--type:#72b4a3;--type-wash:rgba(114,180,163,.055)}
-.quick-resource summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:32px minmax(0,1fr) auto 10px;gap:9px;align-items:center;padding:9px 10px}.quick-resource summary::-webkit-details-marker{display:none}.quick-resource summary:hover{background:color-mix(in srgb,var(--type) 8%,#15161a)}.quick-resource summary::after{content:"＋";grid-column:4;grid-row:1;color:var(--faint);font:9px var(--mono)}.quick-resource[open] summary::after{content:"－"}.quick-resource .type-icon{width:25px;height:25px}.quick-copy{min-width:0}.quick-copy b{display:block;color:var(--type);font:700 9px var(--mono);letter-spacing:.06em}.quick-copy small{display:block;margin-top:3px;color:var(--faint);font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.quick-count{color:var(--muted);font:8px var(--mono);white-space:nowrap}.quick-body{border-top:1px solid color-mix(in srgb,var(--type) 18%,transparent);padding:5px 8px 8px}.quick-link{width:100%;border:0;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:7px 5px;text-align:left;cursor:pointer}.quick-link:hover{background:#1c1d22}.quick-link b{font-size:8.8px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.quick-link em{font:7.8px var(--mono);font-style:normal;color:var(--muted);white-space:nowrap}.quick-link em.bad{color:var(--red)}.quick-link em.warn{color:var(--amber)}.quick-link em.ok{color:var(--green)}.quick-more{width:100%;border:1px solid #30323a;background:#18191e;color:var(--muted);padding:6px 8px;text-align:left;font-size:8.3px;cursor:pointer}.quick-more:hover{border-color:#474a55;color:var(--ink)}
+.type-row>p{margin:0;color:var(--muted);font-size:9.5px}.type-stats{font-size:9px;color:var(--faint);text-align:right}.type-row>em{font:8.5px var(--mono);font-style:normal;color:var(--muted);text-align:right}
 
 /* MR view: one representation at a time. */
 .view-toggle{display:flex;gap:3px}.view-toggle button{background:transparent;color:var(--faint)}.view-toggle button.on{color:var(--ink);background:#25262c;border-color:#4a4c55}
@@ -105,9 +101,10 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .materials{display:grid;gap:12px;margin-top:16px}.type-block{--type:#9ca0aa;--type-wash:rgba(156,160,170,.045);border:1px solid var(--line);background:#111217}.type-block summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:165px minmax(0,1fr) auto;gap:16px;align-items:center;padding:9px 12px;background:var(--type-wash)}.type-block summary::-webkit-details-marker{display:none}.type-block summary>p{margin:0;color:var(--muted);font-size:9.3px}.type-count{font:8.5px var(--mono);color:var(--muted)}.type-count::after{content:" · 展开";color:var(--faint)}.type-block[open] .type-count::after{content:" · 收起"}.type-block .resource-list{border-top:1px solid var(--line)}
 .evidence-block{border-style:dashed}.evidence-block .type-identity h3{color:var(--muted)}.evidence-note{padding:10px 12px;color:var(--faint);font-size:8.5px;border-top:1px solid var(--line)}
 
-/* Inspector: an on-demand object explanation, never a permanent layout column. */
-.right{position:absolute;z-index:8;right:12px;top:12px;bottom:12px;width:302px;display:flex;flex-direction:column;box-shadow:0 26px 80px #000d}.right.collapsed{display:none}.inspector-toggle{border:0;background:transparent;color:var(--muted);cursor:pointer;font:8.5px var(--mono)}
-.inspector-head-copy{min-width:0}.right:not(.collapsed) .rail-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.right:not(.collapsed) .inspector-toggle{padding:2px 0}
+/* Inspector: closed until an object is selected. */
+.right{display:flex;flex-direction:column}.inspector-toggle{border:0;background:transparent;color:var(--muted);cursor:pointer;font:8.5px var(--mono)}
+.inspector-head-copy{min-width:0}.right.collapsed .rail-head{height:100%;padding:14px 0;border:0;display:flex;justify-content:center;align-items:flex-start}.right.collapsed .inspector-head-copy,.right.collapsed .inspector,.right.collapsed .inspect-actions,.right.collapsed .right-note{display:none}.right.collapsed .inspector-toggle{writing-mode:vertical-rl;letter-spacing:.15em;color:#8e929d}
+.right:not(.collapsed) .rail-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.right:not(.collapsed) .inspector-toggle{padding:2px 0}
 .inspector{flex:1;min-height:0;overflow:auto;padding:15px}.inspect-role{font:700 8.5px var(--mono);letter-spacing:.08em;color:var(--faint)}.inspect-title{font-size:16px;line-height:1.4;margin:8px 0 4px}.inspect-id{font:8.5px var(--mono);color:var(--faint);word-break:break-all}
 .inspect-state{display:flex;align-items:center;gap:7px;margin:15px 0;padding:9px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:9.5px}.inspect-state i{width:6px;height:6px;border-radius:50%;background:var(--green)}.inspect-state.bad i{background:var(--red)}.inspect-state.warn i{background:var(--amber)}
 .inspect-block{padding:12px 0;border-bottom:1px solid var(--line)}.inspect-block h3{font:8px var(--mono);letter-spacing:.08em;color:var(--faint);margin:0 0 7px}.inspect-block p{margin:0;color:var(--muted);font-size:10px;line-height:1.65}.chip{display:inline-block;border:1px solid var(--line);padding:4px 6px;margin:2px 3px 2px 0;font-size:8.5px;color:var(--muted)}
@@ -115,13 +112,10 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
 .toast{position:fixed;z-index:20;left:50%;bottom:27px;transform:translate(-50%,12px);opacity:0;pointer-events:none;background:#292a31;border:1px solid #464750;padding:8px 12px;font-size:9.5px;transition:.18s}.toast.show{opacity:1;transform:translate(-50%,0)}
 
 @media(max-width:1500px){
-  .stage{padding:14px}.workbench,.workbench.inspector-closed{grid-template-columns:205px minmax(650px,1fr)}.view-shell{padding-left:18px;padding-right:18px}.overview-grid{grid-template-columns:minmax(0,1fr) 280px;gap:14px}.repo-group{grid-template-columns:135px minmax(0,1fr)}.merge-node{grid-template-columns:27px minmax(0,1fr)}.merge-node em{display:none}
+  .stage{padding:14px}.workbench{grid-template-columns:205px minmax(650px,1fr) 285px}.workbench.inspector-closed{grid-template-columns:205px minmax(650px,1fr) 46px}.view-shell{padding-left:18px;padding-right:18px}.type-row{grid-template-columns:145px minmax(0,1fr) 145px 54px}.repo-group{grid-template-columns:135px minmax(0,1fr)}.merge-node{grid-template-columns:27px minmax(0,1fr)}.merge-node em{display:none}
 }
 @media(max-width:1180px){
-  .workbench,.workbench.inspector-closed{grid-template-columns:minmax(650px,1fr)}.left{display:none}.right:not(.collapsed){right:14px;top:14px;bottom:14px;width:285px}
-}
-@media(max-width:900px){
-  .overview-grid{grid-template-columns:1fr}.stage-detail{grid-template-columns:1fr}.quick-resources{margin-top:2px}
+  .workbench,.workbench.inspector-closed{grid-template-columns:minmax(650px,1fr) 46px}.left{display:none}.right:not(.collapsed){position:absolute;right:14px;top:14px;bottom:14px;width:285px;z-index:5}
 }
 </style>
 </head>
@@ -172,41 +166,37 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--green);outlin
               <div><b>信息边界</b><p>状态来自 Provider；责任与阻塞来自 Task Map。AI 只解释，不凭“相关”把对象塞进来。</p></div>
             </div>
 
-            <div class="overview-grid">
-              <section class="delivery-section">
-                <div class="section-title"><h3>交付阶段</h3><p>点击查看完成标准、当前结论和关联资源</p></div>
-                <div class="stage-line">
-                  <button class="stage-item" data-stage="requirement"><span>01</span><b>需求</b><small class="ok">验收边界已确认</small></button>
-                  <button class="stage-item on" data-stage="implementation"><span>02</span><b>实现</b><small class="bad">2 项需要处理</small></button>
-                  <button class="stage-item" data-stage="validation"><span>03</span><b>验证</b><small class="warn">等待两个上游</small></button>
-                  <button class="stage-item" data-stage="documentation"><span>04</span><b>文档</b><small class="ok">正式说明已合并</small></button>
-                </div>
-                <div class="stage-detail" id="stage-detail">
-                  <div><div class="kicker" id="stage-detail-kicker">当前阶段 · 02</div><h4 id="stage-detail-title">实现：让约定在各仓库真正生效</h4><p id="stage-detail-goal">完成接口、运行时和 Mini Mock 适配；它说明功能正在被做出来，而不是只完成了设计。</p><button class="stage-jump" id="stage-jump">查看 5 个 MR →</button></div>
-                  <div class="stage-facts"><div class="stage-fact"><b>完成标准</b><span id="stage-detail-done">API、Runtime 与 Mock MR 均达到可合并状态</span></div><div class="stage-fact"><b>当前结论</b><span id="stage-detail-state">!193 CI 失败；!2771 缺 1 位评审</span></div></div>
-                </div>
-              </section>
+            <section class="delivery-section">
+              <div class="section-title"><h3>交付阶段</h3><p>用于判断功能走到哪里，不展开全部资源</p></div>
+              <div class="stage-line">
+                <div class="stage-item"><span>01</span><b>需求</b><small class="ok">验收边界已确认</small></div>
+                <div class="stage-item"><span>02</span><b>实现</b><small class="bad">2 项需要处理</small></div>
+                <div class="stage-item"><span>03</span><b>验证</b><small class="warn">等待两个上游</small></div>
+                <div class="stage-item"><span>04</span><b>文档</b><small class="ok">正式说明已合并</small></div>
+              </div>
+            </section>
 
-              <aside class="quick-resources" aria-label="资源快捷导航">
-                <header class="quick-head"><h3>资源导航</h3><p>展开看关键项；点击进入完整视图</p></header>
-                <details class="quick-resource" data-type="MR">
-                  <summary><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.5v9M8.5 7h3.5a6 6 0 0 1 6 6v2.5"/></svg></span><span class="quick-copy"><b>MR</b><small>1 CI 失败 · 1 缺评审</small></span><span class="quick-count">5 项</span></summary>
-                  <div class="quick-body"><button class="quick-link" data-inspect="mr-mock"><b>!193 · Mini Mock</b><em class="bad">CI 失败</em></button><button class="quick-link" data-inspect="mr-runtime"><b>!2771 · Runtime</b><em class="warn">缺评审</em></button><button class="quick-more" data-open-mode="mr">查看 MR 与合并 →</button></div>
-                </details>
-                <details class="quick-resource" data-type="ISSUE">
-                  <summary><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5.4"/><path d="M12 16.5h.01"/></svg></span><span class="quick-copy"><b>ISSUE</b><small>需求与验收边界</small></span><span class="quick-count">1 项</span></summary>
-                  <div class="quick-body"><button class="quick-link" data-inspect="issue-serialization"><b>#18396 · 参数语义</b><em class="ok">已确认</em></button><button class="quick-more" data-open-material="issue-material">进入需求资料 →</button></div>
-                </details>
-                <details class="quick-resource" data-type="DOC">
-                  <summary><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5v4h4M10 12h5M10 15.5h5"/></svg></span><span class="quick-copy"><b>DOC</b><small>双向兼容设计</small></span><span class="quick-count">1 项</span></summary>
-                  <div class="quick-body"><button class="quick-link" data-inspect="doc-design"><b>Mixed-SAR 设计</b><em>当前版本</em></button><button class="quick-more" data-open-material="doc-material">进入设计资料 →</button></div>
-                </details>
-                <details class="quick-resource" data-type="REPORT">
-                  <summary><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19.5h14M7.5 16V11M12 16V6.5M16.5 16V9"/><path d="m7.5 7 3-2 3 1 3-2"/></svg></span><span class="quick-copy"><b>REPORT</b><small>跨版本验证矩阵</small></span><span class="quick-count">1 项</span></summary>
-                  <div class="quick-body"><button class="quick-link" data-inspect="report-validation"><b>HSF1 / HSF2 矩阵</b><em class="ok">16 / 16</em></button><button class="quick-more" data-open-material="report-material">进入验证资料 →</button></div>
-                </details>
-              </aside>
-            </div>
+            <section class="delivery-section">
+              <div class="section-title"><h3>资源概览</h3><p>类型完整可见；详细内容按需展开</p></div>
+              <div class="resource-summary">
+                <button class="type-row" data-type="MR" data-open-mode="mr">
+                  <span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.5v9M8.5 7h3.5a6 6 0 0 1 6 6v2.5"/></svg></span><h3>MR<small>代码评审</small></h3></span>
+                  <p>跨 4 个仓库的功能交付</p><span class="type-stats">1 CI 失败 · 1 缺评审</span><em>5 项 →</em>
+                </button>
+                <button class="type-row" data-type="ISSUE" data-open-material="issue-material">
+                  <span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5.4"/><path d="M12 16.5h.01"/></svg></span><h3>ISSUE<small>需求问题</small></h3></span>
+                  <p>序列化参数语义与验收边界</p><span class="type-stats">已确认</span><em>1 项 →</em>
+                </button>
+                <button class="type-row" data-type="DOC" data-open-material="doc-material">
+                  <span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5v4h4M10 12h5M10 15.5h5"/></svg></span><h3>DOC<small>设计文档</small></h3></span>
+                  <p>Mixed-SAR 双向兼容设计</p><span class="type-stats">当前版本</span><em>1 项 →</em>
+                </button>
+                <button class="type-row" data-type="REPORT" data-open-material="report-material">
+                  <span class="type-identity"><span class="type-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19.5h14M7.5 16V11M12 16V6.5M16.5 16V9"/><path d="m7.5 7 3-2 3 1 3-2"/></svg></span><h3>REPORT<small>验证报告</small></h3></span>
+                  <p>HSF1 / HSF2 跨版本验证矩阵</p><span class="type-stats">16 / 16 通过</span><em>1 项 →</em>
+                </button>
+              </div>
+            </section>
           </div>
         </section>
 
@@ -317,12 +307,6 @@ const data={
   "report-validation":{role:"验证证据 · Report",title:"Mixed-SAR 跨版本验证报告",id:"file::mixed-sar-validation-report",state:"验证事实 · 16 / 16 通过",tone:"",why:"它记录实际兼容矩阵结果，证明 E2E MR 满足验收条件。",source:["E2E 子卡生成","验证结果","中证据"],relations:"验证 MR !311；覆盖 HSF1 / HSF2 双向兼容。",card:true},
   "research-pr":{role:"研究证据 · PR",title:"外部贡献者案例（示例）",id:"pr::codex::example",state:"已合并或已关闭",tone:"",why:"单条 PR 只是研究证据，默认不进入主要视线。",source:["Agent 回答中的案例","弱证据","默认折叠"],relations:"属于外部贡献者案例证据组。",card:false}
 };
-const stageData={
-  requirement:{kicker:"完成阶段 · 01",title:"需求：先固定做什么与如何验收",goal:"把参数语义、兼容范围和验收条件固定下来，避免多个仓库各自理解。",done:"Issue 与验收边界经过确认",state:"Issue #18396 已确认，可作为实现与验证共同输入",action:"查看 1 个 Issue →",mode:"material",target:"issue-material"},
-  implementation:{kicker:"当前阶段 · 02",title:"实现：让约定在各仓库真正生效",goal:"完成接口、运行时和 Mini Mock 适配；它说明功能正在被做出来，而不是只完成了设计。",done:"API、Runtime 与 Mock MR 均达到可合并状态",state:"!193 CI 失败；!2771 缺 1 位评审",action:"查看 5 个 MR →",mode:"mr"},
-  validation:{kicker:"等待阶段 · 03",title:"验证：证明跨版本组合真的可用",goal:"用 E2E 与矩阵报告覆盖 HSF1 / HSF2 双向组合，验证不是“跑过测试”而是交付证据。",done:"上游合入，E2E MR 可完成并产出完整报告",state:"报告已有 16 / 16 结果；E2E MR 仍等待两个上游",action:"查看验证 MR →",mode:"mr"},
-  documentation:{kicker:"完成阶段 · 04",title:"文档：把使用方式变成正式交付",goal:"沉淀接入与迁移说明，让功能离开当前会话后仍然可采用。",done:"正式说明合入并与最终接口一致",state:"接入与迁移手册 !71 已合并",action:"查看设计与文档 →",mode:"material",target:"doc-material"}
-};
 const workbench=document.getElementById("workbench"),inspectorPanel=document.getElementById("inspector-panel"),inspectorToggle=document.getElementById("inspector-toggle"),toast=document.getElementById("toast"),ownerFilter=document.getElementById("owner-filter"),ownerFilterLabel=document.getElementById("owner-filter-label");
 function say(text){toast.textContent=text;toast.classList.add("show");clearTimeout(say.timer);say.timer=setTimeout(()=>toast.classList.remove("show"),1500)}
 function setInspector(open){workbench.classList.toggle("inspector-closed",!open);inspectorPanel.classList.toggle("collapsed",!open);inspectorToggle.textContent=open?"收起":"详情"}
@@ -333,15 +317,6 @@ function showView(view){
 function setMrMode(mode){
   document.querySelectorAll("[data-mr-view]").forEach(x=>x.hidden=x.dataset.mrView!==mode);
   document.querySelectorAll("[data-mr-mode]").forEach(x=>x.classList.toggle("on",x.dataset.mrMode===mode));
-}
-function openMaterial(id){
-  showView("materials");document.querySelectorAll(".type-block").forEach(x=>x.open=x.id===id);
-}
-function showStage(id){
-  const d=stageData[id];if(!d)return;
-  document.querySelectorAll("[data-stage]").forEach(x=>x.classList.toggle("on",x.dataset.stage===id));
-  document.getElementById("stage-detail-kicker").textContent=d.kicker;document.getElementById("stage-detail-title").textContent=d.title;document.getElementById("stage-detail-goal").textContent=d.goal;document.getElementById("stage-detail-done").textContent=d.done;document.getElementById("stage-detail-state").textContent=d.state;
-  const jump=document.getElementById("stage-jump");jump.textContent=d.action;jump.dataset.jumpMode=d.mode;jump.dataset.jumpTarget=d.target||"";
 }
 function inspect(id,el){
   const d=data[id];if(!d)return;
@@ -360,9 +335,7 @@ function applyOwner(owner,label){
 document.querySelectorAll("[data-mode]").forEach(x=>x.onclick=()=>showView(x.dataset.mode));
 document.querySelectorAll("[data-mr-mode]").forEach(x=>x.onclick=()=>setMrMode(x.dataset.mrMode));
 document.querySelectorAll("[data-open-mode]").forEach(x=>x.onclick=()=>showView(x.dataset.openMode));
-document.querySelectorAll("[data-open-material]").forEach(x=>x.onclick=()=>openMaterial(x.dataset.openMaterial));
-document.querySelectorAll("[data-stage]").forEach(x=>x.onclick=()=>showStage(x.dataset.stage));
-document.getElementById("stage-jump").onclick=e=>e.currentTarget.dataset.jumpMode==="mr"?showView("mr"):openMaterial(e.currentTarget.dataset.jumpTarget);
+document.querySelectorAll("[data-open-material]").forEach(x=>x.onclick=()=>{showView("materials");const target=document.getElementById(x.dataset.openMaterial);target.open=true});
 document.querySelectorAll("[data-inspect]").forEach(x=>x.onclick=()=>inspect(x.dataset.inspect,x));
 document.querySelectorAll("[data-owner]").forEach(x=>x.onclick=()=>{applyOwner(x.dataset.owner,x.dataset.ownerLabel);showView("mr");setMrMode("repos");say(`已按 ${x.dataset.ownerLabel} 过滤；没有创建“子卡视图”`)});
 document.getElementById("clear-owner").onclick=()=>{applyOwner("","");say("已恢复当前交付的全部 MR")};
@@ -372,7 +345,7 @@ document.getElementById("attention-rule-trigger").onclick=e=>{const panel=docume
 inspectorToggle.onclick=()=>setInspector(inspectorPanel.classList.contains("collapsed"));
 document.querySelectorAll(".session").forEach(x=>x.onclick=()=>{document.querySelectorAll(".session").forEach(y=>y.classList.remove("on"));x.classList.add("on");say("会话标签切换不改变当前交付范围")});
 document.getElementById("open-source").onclick=()=>say("生产版将在原平台或 VSCode 打开");document.getElementById("open-card").onclick=()=>say("生产版进入实际负责子卡，不创建通用子卡视图");document.getElementById("terminal-action").onclick=()=>say("终端保持独立");document.getElementById("new-tab-action").onclick=()=>say("原型：动作未连接");document.getElementById("close-action").onclick=()=>say("原型：工作面保持打开");
-setInspector(false);showView("overview");setMrMode("order");showStage("implementation");
+setInspector(false);showView("overview");setMrMode("order");
 </script>
 </body>
 </html>
