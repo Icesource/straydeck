@@ -2993,9 +2993,10 @@ def _ttyd_server_args(ttyd: str, port: int) -> list[str]:
 def _ttyd_terminal_options(title: str) -> list[str]:
     """Common xterm options for every embedded ttyd launch path.
 
-    Canvas is materially cheaper than DOM for long Agent transcripts while
-    xterm's selection API keeps the existing clipboard bridge renderer
-    independent.  Keep DOM/WebGL as explicit diagnostic overrides.
+    A controlled same-PTY workload in DD-052 found DOM more responsive for long
+    Agent transcripts in both WebKit and Chromium.  Selection and clipboard
+    remain renderer-independent, so Canvas/WebGL stay available as explicit
+    diagnostic overrides without becoming separate launch paths.
     """
     renderer = _ttyd_renderer()
     return [
@@ -3007,8 +3008,8 @@ def _ttyd_terminal_options(title: str) -> list[str]:
 
 def _ttyd_renderer() -> str:
     """Return the one configured renderer for every newly-created adapter."""
-    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
-    return renderer if renderer in {"canvas", "dom", "webgl"} else "canvas"
+    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "dom").strip().lower()
+    return renderer if renderer in {"canvas", "dom", "webgl"} else "dom"
 
 
 def _ttyd_patched_index():

@@ -40,11 +40,12 @@ DOM 文本节点，因此复制契约可以保留。
 
 ## 3. 决策
 
-### 3.1 ttyd 默认使用 Canvas
+### 3.1 ttyd renderer 由统一入口选择
 
 - 所有终端创建路径统一通过 `_ttyd_terminal_options()`；
-- 默认 renderer 为 `canvas`；
-- 保留 `STRAY_TTYD_RENDERER=dom` 作为诊断和兼容回退；
+- 默认 renderer 为 `dom`；最初基于一次非持久化实验采用过 Canvas，后由 3.13
+  的同场景基准纠正；
+- 保留 `STRAY_TTYD_RENDERER=canvas|webgl` 作为诊断和兼容对照；
 - 不允许不同创建路径各自硬编码 renderer。
 
 复制依旧由 xterm 选区和 Stray 的 Clipboard API 桥接完成。测试必须验证“选区文本与
@@ -236,9 +237,53 @@ Store 因此提供一次查询的最小 workbench terminal projection：生产�
 失效协议，会增加比收益更大的状态复杂度，因此本轮明确停止在此处。只有新的用户可感知
 证据或性能预算回归，才重新打开该边界。
 
+### 3.13 renderer 必须用同场景基准决策
+
+3.1 最初采用 Canvas 的依据来自一次没有保留脚本的 4000 行实验。后续在生产工作面
+迁移一张真实长跑终端后，桌面壳与 WebKit 进程 CPU 中位数没有下降；但迁移前后画面
+状态不完全一致，仍不足以单独推翻决策。这暴露出的真正问题是：仓库里没有能复跑、
+能保证输入完全相同的 renderer 基准。
+
+`test/perf/ttyd-renderer-benchmark.js` 因此成为 renderer 决策的证据入口：
+
+- 每次运行在临时 cache 中生成与生产一致的 patched ttyd index；
+- DOM 和 Canvas 分别启动一次性的 ttyd/PTTY，但都运行同一个确定性 fixture；
+- 固定 viewport、字体、4000 行字节流和输入轮次；
+- 每轮交错 DOM/Canvas 顺序，并丢弃预热轮，避免把冷启动或固定顺序当成收益；
+- 通过 xterm buffer 判断输出完成，不使用 Canvas 下必然为空的 DOM 文本；
+- 同时记录首个可用终端帧、term ready、首个 render、FCP、回车到响应、批量输出进入
+  buffer、批量输出到后续 paint，以及 Chromium 的 Task/Script/Layout 指标；
+- 支持 Chromium 与 Playwright WebKit。后者比 Chromium 更接近 macOS WebKit 行为，
+  但仍不能替代真实 WKWebView/macOS 验收。
+
+复跑命令：
+
+```bash
+node test/perf/ttyd-renderer-benchmark.js \
+  --browsers=chromium,webkit \
+  --iterations=5 --warmups=1 --lines=4000 --input-rounds=4 \
+  --output=/tmp/stray-ttyd-renderers.json
+```
+
+2026-07-31 在 Apple Silicon 上分别做 1 轮预热、5 轮记录后的中位数如下（单位
+ms，越低越好）：
+
+| engine / renderer | 首个可用帧 | 4000 行到 paint | 输入响应 | browser task | layout |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chromium / DOM | 148.8 | 73.7 | 24.3 | 45.3 | 7.0 |
+| Chromium / Canvas | 142.0 | 180.2 | 23.6 | 161.8 | 0.5 |
+| WebKit / DOM | 120.0 | 85.0 | 21.0 | — | — |
+| WebKit / Canvas | 120.0 | 94.0 | 34.0 | — | — |
+
+Canvas 的首屏在 WebKit 中略快且布局成本更低，但持续字节流进入 xterm 后的脚本/绘制
+成本抵消了这一点：4000 行到可见 paint 在 WebKit 中慢约 11%，在 Chromium 中慢约
+145%，输入响应没有稳定收益。这与生产单卡观察方向一致。因此默认 renderer 恢复为
+DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量重建，继续遵循 3.10
+的确认边界。
+
 ## 4. 性能预算
 
-- ttyd renderer 配置必须由一个 helper 统一拥有；
+- ttyd renderer 配置必须由一个 helper 统一拥有，默认值变更必须附同场景可复跑基准；
 - 工作面稳态完整快照频率不得高于每 60 秒一次；
 - 已完成资源的稳态轮询不得高于每 30 秒一次；
 - 普通 `/api/data` 不得重新携带归档视图才能消费的完整历史；
@@ -263,7 +308,7 @@ Store 因此提供一次查询的最小 workbench terminal projection：生产�
 
 1. Python：renderer 默认值、环境回退与非法值降级；
 2. 浏览器：看板/工作面快照周期与 pending/ready 资源周期；
-3. 真实 ttyd：Canvas 下输出、选区和剪贴板；
+3. 隔离真实 ttyd：DOM/Canvas 接收相同输出，且用 xterm buffer 验证；
 4. Python：adapter 重建要求 live holder，且只替换 ttyd；
 5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
 6. 组件回归：共享标签、资源阅读器和终端切换。
