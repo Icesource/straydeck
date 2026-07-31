@@ -145,9 +145,10 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   const typography = await page.evaluate(() => ({
     heroSize: getComputedStyle(document.querySelector('.tm-hero h1')).fontSize,
     navWeight: getComputedStyle(document.querySelector('.tm-nav-copy b')).fontWeight,
+    resourceTitleSize: getComputedStyle(document.querySelector('.tm-overview-copy > b')).fontSize,
     inspectorSize: getComputedStyle(document.querySelector('.tm-inspect h3')).fontSize,
   }));
-  expect(typography).toEqual({ heroSize: '25px', navWeight: '600', inspectorSize: '16px' });
+  expect(typography).toEqual({ heroSize: '28px', navWeight: '600', resourceTitleSize: '11px', inspectorSize: '17px' });
   if (process.env.STRAY_CAPTURE) {
     await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
   }

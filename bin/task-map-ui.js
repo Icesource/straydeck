@@ -208,6 +208,27 @@
       .tm-wing-group.mr,.tm-wing-group.pr{--tm-wing-type:#78afd2}.tm-wing-group.issue{--tm-wing-type:#d2a552}.tm-wing-group.doc{--tm-wing-type:#a793cf}.tm-wing-group.report{--tm-wing-type:#72b6a7}.tm-wing-group.cr,.tm-wing-group.deploy{--tm-wing-type:#c38e66}
       .tm-wing-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--ink-dim);padding:7px 3px;text-align:left;cursor:pointer}.tm-wing-row:hover,.tm-wing-row.on{background:rgba(255,255,255,.035);color:var(--ink)}.tm-wing-row b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-row small{display:block;margin-top:2px;color:var(--ink-faint);font-size:8.5px}.tm-wing-row span{font-size:8.5px;white-space:nowrap}
       .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
+      /* The resource map is a reading surface: keep its smallest useful copy
+         above the denser terminal chrome instead of inheriting prototype scale. */
+      body.surface-mode .termmask.task-map-surface{--ink-dim:#aaaab3;--ink-faint:#777984}
+      .tm-brand{font-size:9px}.tm-scope,.tm-mode{font-size:10.5px}
+      .tm-kicker{font-size:9px}.tm-hero h1{font-size:28px}.tm-hero p{font-size:12px}.tm-score b{font-size:22px}.tm-score span{font-size:10px}.tm-state{font-size:9.5px}
+      .tm-next-label{font-size:10px}.tm-next-item b{font-size:12px}.tm-next-item span{font-size:9.5px}.tm-rule{font-size:9.5px}
+      .tm-section-head h2{font-size:13px}.tm-section-head span{font-size:10px}.tm-stage em{font-size:9.5px}.tm-stage b{font-size:12px}.tm-stage span{font-size:9.5px}
+      .tm-type-id b{font-size:11.5px}.tm-type-id small{font-size:9px}.tm-type-summary{font-size:10.5px}.tm-group-meta{font-size:10px}
+      .tm-overview-mr-head b{font-size:10.5px}.tm-overview-mr-head span{font-size:9px}.tm-overview-copy>b{font-size:11px}.tm-overview-copy>small{font-size:9px}.tm-overview-purpose{font-size:9.5px}.tm-overview-state{font-size:9px}.tm-gate{font-size:8px}
+      .tm-nav-copy b{font-size:11.5px}.tm-nav-copy small{font-size:9.5px}.tm-nav-count{font-size:9px}.tm-side-foot{font-size:9.5px}
+      body.surface-mode .task-map-surface .termside .ws-kicker{font-size:9px}
+      body.surface-mode .task-map-surface .termside .tside-h-n{font-size:16px}
+      body.surface-mode .task-map-surface .termside .tside-h-sub{font-size:10.5px}
+      body.surface-mode .task-map-surface .termside .ws-side-status{font-size:10.5px}
+      body.surface-mode .task-map-surface .termside .tside-sub-h{font-size:9px}
+      body.surface-mode .task-map-surface .termside .tside-item{font-size:11.5px}
+      body.surface-mode .task-map-surface .termside .tside-item .ts-sub{font-size:10px}
+      body.surface-mode .task-map-surface .ttab{font-size:11px}
+      body.surface-mode .task-map-surface .termhead .btn,body.surface-mode .task-map-surface .termhead .ttnew{font-size:10.5px}
+      .tm-inspector-head h2{font-size:16px}.tm-inspector-head p{font-size:10.5px}.tm-inspect-role{font-size:9px}.tm-inspect h3{font-size:17px}.tm-inspect-id{font-size:9px}.tm-inspect-status{font-size:10.5px}
+      .tm-inspect-block h4{font-size:8.5px}.tm-inspect-block p{font-size:11px}.tm-chip{font-size:10px}.tm-wing h3{font-size:9px}.tm-wing-diag{font-size:9px}.tm-wing-group summary{font-size:10px}.tm-wing-row b{font-size:10.5px}.tm-wing-row small,.tm-wing-row span{font-size:9px}
       @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-overview-mr-row{grid-template-columns:30px minmax(0,1fr) 72px}.tm-overview-purpose{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
     `;
     document.head.appendChild(style);
