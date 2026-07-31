@@ -99,6 +99,44 @@ class RuntimeDoctorTests(unittest.TestCase):
                 "cache_dir": str(cache),
             }])
 
+    def test_registry_claims_superseded_adapter_from_durable_ledger(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cache = Path(raw)
+            con = sqlite3.connect(cache / "control-plane.sqlite")
+            try:
+                con.execute(
+                    "CREATE TABLE terminal_runtime("
+                    "identity_key TEXT,route_key TEXT,pid INTEGER,port INTEGER,"
+                    "card_id TEXT,holder_kind TEXT,revision INTEGER,kind TEXT)"
+                )
+                con.execute(
+                    "CREATE TABLE terminal_adapter_instances("
+                    "id TEXT,identity_key TEXT,route_key TEXT,pid INTEGER,"
+                    "port INTEGER,card_id TEXT,state TEXT,kind TEXT)"
+                )
+                con.execute(
+                    "INSERT INTO terminal_adapter_instances VALUES(?,?,?,?,?,?,?,?)",
+                    ("adapter::old", "sid-one", "route-one", 41, 9009,
+                     "card::one", "retiring", "card"),
+                )
+                con.commit()
+            finally:
+                con.close()
+
+            self.assertEqual(doctor._registry(cache), [{
+                "identity": "sid-one",
+                "route": "route-one",
+                "pid": 41,
+                "port": 9009,
+                "card_id": "card::one",
+                "holder": None,
+                "revision": None,
+                "kind": "card",
+                "adapter_id": "adapter::old",
+                "adapter_state": "retiring",
+                "cache_dir": str(cache),
+            }])
+
     def test_duplicate_cache_owners_are_reported_even_on_different_ports(self):
         with tempfile.TemporaryDirectory() as raw:
             repo = Path(raw) / "repo"

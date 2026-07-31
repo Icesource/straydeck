@@ -33,6 +33,7 @@ import shutil
 import shlex
 import signal
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
@@ -928,6 +929,7 @@ def _reserve_terminal_adapter(identity: str, raw: dict, port: int) -> dict:
     previous = dict(_TERMINALS[identity]) if identity in _TERMINALS else None
     reserved = _prepare_terminal_runtime_entry(identity, {
         **(raw or {}),
+        "adapter_id": "adapter::" + str(uuid.uuid4()),
         "route_key": str((raw or {}).get("route_key") or identity),
         "pid": None,
         "port": int(port),
@@ -980,9 +982,20 @@ def _discard_terminal_reservation(identity: str, reserved: dict, *,
             or current.get("route_key") != reserved.get("route_key")
             or current.get("port") != reserved.get("port")):
         return
+    adapter_id = str(reserved.get("adapter_id") or "")
+    if adapter_id:
+        store = _control_store()
+        if store is not None:
+            _control_best_effort(
+                lambda: store.finish_terminal_adapter(
+                    adapter_id, state="failed", reason="spawn failed",
+                ),
+                context="terminal reservation failure",
+            )
     if keep_holder:
         _TERMINALS[identity] = {
             **reserved,
+            "adapter_id": None,
             "pid": None,
             "port": None,
             "interactive": False,
@@ -1189,6 +1202,7 @@ def _load_terminals() -> None:
             ent = {
                 "route_key": raw["route_key"],
                 "kind": raw["kind"],
+                "adapter_id": raw.get("adapter_id"),
                 "terminal_id": raw.get("terminal_id"),
                 "card_id": raw.get("card_id"),
                 "generation": raw.get("generation"),
@@ -1412,7 +1426,6 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
               file=sys.stderr)
         return False
     try:
-        revision = int(entry.get("runtime_revision"))
         pid = int(entry.get("pid"))
         port = int(entry.get("port"))
         route = str(entry.get("route_key") or identity)
@@ -1423,9 +1436,24 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
     store = _control_store()
     if store is None:
         return False
-    allowed, detail = store.authorize_terminal_stop(
-        identity, revision=revision, route_key=route, pid=pid, port=port,
-    )
+    adapter_id = str(entry.get("adapter_id") or "")
+    if adapter_id:
+        allowed, detail = store.authorize_terminal_adapter_stop(
+            adapter_id, route_key=route, pid=pid, port=port,
+        )
+    else:
+        # Schema-v5 compatibility while a production serve is rolling over.
+        try:
+            revision = int(entry.get("runtime_revision"))
+        except (TypeError, ValueError):
+            print(
+                f"[serve] refused legacy terminal stop without revision: {identity}",
+                file=sys.stderr,
+            )
+            return False
+        allowed, detail = store.authorize_terminal_stop(
+            identity, revision=revision, route_key=route, pid=pid, port=port,
+        )
     if not allowed:
         print(f"[serve] refused stale terminal stop ({detail}): {identity}",
               file=sys.stderr)
@@ -1435,15 +1463,23 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
     # recovery path into a false stale-identity conflict.  PID reuse remains
     # protected below: a live replacement must still match route and port.
     if not _pid_alive(pid):
-        return True
-    if not _ttyd_process_matches(entry):
+        stopped = True
+    elif not _ttyd_process_matches(entry):
         print(f"[serve] refused terminal stop after PID/route mismatch: {identity}",
               file=sys.stderr)
         return False
-    stopped = _kill_pid_verified(pid)
+    else:
+        stopped = _kill_pid_verified(pid)
     if not stopped:
         print(f"[serve] terminal stop did not terminate pid={pid}: {reason}",
               file=sys.stderr)
+        return False
+    if adapter_id:
+        store.finish_terminal_adapter(
+            adapter_id, state="stopped", reason=reason,
+        )
+        entry["last_adapter_id"] = adapter_id
+        entry["adapter_id"] = None
     return stopped
 
 
@@ -5746,6 +5782,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
                         def mark_interactive():
                             ent["interactive"] = True
+                            ent["adapter_status"] = "interactive"
                             _persist_terminal_registry()
                             _control_terminal_observed(
                                 key, ent, transport_phase="interactive",
@@ -8163,6 +8200,70 @@ def _diagnose_duplicate_ttyds() -> list[dict]:
     return conflicts
 
 
+def _reap_retired_terminal_adapters() -> int:
+    """Stop superseded ttyd instances using durable per-process authority.
+
+    A process scan alone is never destructive authority: another isolated
+    Stray instance may legitimately own the observed ttyd.  The v6 adapter
+    ledger records this cache owner's exact route/port/PID before the current
+    projection can replace it. Only those retiring rows are eligible here.
+    """
+    if not _owns_terminal_registry():
+        return 0
+    store = _control_store()
+    if store is None:
+        return 0
+    store.retire_unclaimed_terminal_adapters()
+    rows = _process_rows()
+    reaped = 0
+    for adapter in store.terminal_adapters(states=("retiring",)):
+        adapter_id = str(adapter["id"])
+        pid = adapter.get("pid")
+        if pid is None:
+            # Crash after durable route/port reservation but before PID publish.
+            # Adopt only a unique exact process, otherwise retain evidence for
+            # doctor rather than guessing.
+            pid = _registered_ttyd_pid(adapter, rows)
+            if pid is None:
+                matches = [
+                    observed_pid for observed_pid, (_ppid, argv) in rows.items()
+                    if _ttyd_process_identity(argv)
+                    == (str(adapter["route_key"]), int(adapter["port"]))
+                ]
+                if matches:
+                    continue
+                store.finish_terminal_adapter(
+                    adapter_id, state="stopped",
+                    reason="retired reservation has no process",
+                )
+                reaped += 1
+                continue
+            if not store.claim_reserved_terminal_adapter(adapter_id, pid=int(pid)):
+                continue
+            adapter["pid"] = int(pid)
+        entry = {
+            "adapter_id": adapter_id,
+            "route_key": adapter["route_key"],
+            "pid": int(pid),
+            "port": int(adapter["port"]),
+        }
+        if not _pid_alive(pid):
+            store.finish_terminal_adapter(
+                adapter_id, state="stopped",
+                reason="retired adapter already exited",
+            )
+            reaped += 1
+            continue
+        if not _ttyd_process_matches(entry, rows):
+            continue
+        if _stop_terminal_adapter(
+            str(adapter["identity_key"]), entry,
+            reason="superseded terminal adapter",
+        ):
+            reaped += 1
+    return reaped
+
+
 def _terminal_reaper_loop(stop_event) -> None:
     """Periodically reap leaked/blank webterminals (see _reap_dead_terminals).
     A ttyd whose tmux holder died serves a black screen and leaks a port; a full
@@ -8171,9 +8272,12 @@ def _terminal_reaper_loop(stop_event) -> None:
     while not stop_event.wait(90.0):
         try:
             _diagnose_duplicate_ttyds()
-            n = _reap_dead_terminals()
-            if n:
-                print(f"[serve] terminal-reaper: reaped {n} dead/blank webterminal(s)",
+            retired = _reap_retired_terminal_adapters()
+            dead = _reap_dead_terminals()
+            if retired or dead:
+                print(
+                    "[serve] terminal-reaper: "
+                    f"reaped {retired} superseded and {dead} dead/blank webterminal(s)",
                       file=sys.stderr)
         except Exception:
             pass
@@ -8382,6 +8486,12 @@ def serve(open_browser: bool = True, lan: bool = False):
         # Recover embedded terminals only after the serve-owned schema
         # migration. Ordinary startup reads SQLite, never terminals.json.
         _load_terminals()
+        retired_adapters = _reap_retired_terminal_adapters()
+        if retired_adapters:
+            print(
+                "[serve] terminal ownership: reaped "
+                f"{retired_adapters} superseded adapter(s)"
+            )
         reconciled = _control_reconcile_startup()
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "

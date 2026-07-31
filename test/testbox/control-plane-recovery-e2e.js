@@ -121,6 +121,20 @@ function registry() {
   return JSON.parse(docker(['python3', '-c', script]) || '{}');
 }
 
+function adapterLedger() {
+  const script = [
+    'import json, sqlite3',
+    'con = sqlite3.connect("/app/cache/control-plane.sqlite")',
+    'con.row_factory = sqlite3.Row',
+    'rows = con.execute("""',
+    'SELECT id,identity_key,route_key,pid,port,state,stop_reason',
+    'FROM terminal_adapter_instances ORDER BY created_at,id',
+    '""").fetchall()',
+    'print(json.dumps([dict(row) for row in rows]))',
+  ].join('\n');
+  return JSON.parse(docker(['python3', '-c', script]) || '[]');
+}
+
 function holderSessions() {
   const output = docker([
     '-u',
@@ -567,6 +581,24 @@ async function main() {
     if (!control.audit?.ok) {
       throw new Error(`control-plane audit failed: ${JSON.stringify(control.audit)}`);
     }
+    const runtimes = Object.values(registry());
+    const adapters = adapterLedger();
+    const projected = new Set(runtimes.map(entry => entry.adapter_id));
+    const active = adapters.filter(entry => entry.state === 'active');
+    const unfinished = adapters.filter(
+      entry => entry.state === 'reserved' || entry.state === 'retiring',
+    );
+    if (
+      projected.has(null) ||
+      active.length !== projected.size ||
+      active.some(entry => !projected.has(entry.id)) ||
+      unfinished.length
+    ) {
+      throw new Error(
+        `terminal adapter ledger did not converge: ` +
+        JSON.stringify({ runtimes, adapters }),
+      );
+    }
 
     console.table(timings);
     console.log(JSON.stringify({
@@ -582,6 +614,7 @@ async function main() {
       resident_chat: chat,
       holder_sessions: holderSessions(),
       holder_panes: holderPanes(),
+      terminal_adapters: adapters,
       audit: control.audit,
       timings,
     }, null, 2));

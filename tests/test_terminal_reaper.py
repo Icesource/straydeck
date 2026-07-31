@@ -262,6 +262,7 @@ class TestTerminalStopAuthority(unittest.TestCase):
             serve._TERMINALS = old
 
         self.assertIsNone(persisted[0]["sid"]["pid"])
+        self.assertTrue(persisted[0]["sid"]["adapter_id"].startswith("adapter::"))
         self.assertEqual(persisted[0]["sid"]["port"], 9010)
         self.assertEqual(persisted[0]["sid"]["adapter_status"], "spawning")
         self.assertEqual(persisted[1]["sid"]["pid"], 42)
@@ -313,6 +314,33 @@ class TestTerminalStopAuthority(unittest.TestCase):
             "card", revision=7, route_key="route-one", pid=42, port=9010)
         kill.assert_called_once_with(42)
 
+    def test_adapter_ledger_authorizes_superseded_process_without_runtime_revision(self):
+        store = mock.Mock()
+        store.authorize_terminal_adapter_stop.return_value = (
+            True, "authorized",
+        )
+        entry = {
+            "adapter_id": "adapter::old",
+            "pid": 42, "port": 9010, "route_key": "route-one",
+        }
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_pid_alive", return_value=True), \
+             mock.patch.object(serve, "_ttyd_process_matches",
+                               return_value=True), \
+             mock.patch.object(serve, "_kill_pid_verified",
+                               return_value=True) as kill:
+            self.assertTrue(serve._stop_terminal_adapter("card", entry))
+        store.authorize_terminal_adapter_stop.assert_called_once_with(
+            "adapter::old", route_key="route-one", pid=42, port=9010,
+        )
+        store.finish_terminal_adapter.assert_called_once_with(
+            "adapter::old", state="stopped", reason="terminal lifecycle",
+        )
+        self.assertIsNone(entry["adapter_id"])
+        kill.assert_called_once_with(42)
+
     def test_authorized_dead_runtime_is_already_stopped(self):
         store = mock.Mock()
         store.authorize_terminal_stop.return_value = (True, "authorized")
@@ -354,6 +382,32 @@ class TestTerminalStopAuthority(unittest.TestCase):
             "expected_port": 9010,
         }])
         kill.assert_not_called()
+
+    def test_retired_adapter_reaper_only_kills_ledger_owned_exact_process(self):
+        store = mock.Mock()
+        store.terminal_adapters.return_value = [{
+            "id": "adapter::old", "identity_key": "card",
+            "route_key": "route-one", "pid": 43, "port": 9011,
+            "state": "retiring",
+        }]
+        store.authorize_terminal_adapter_stop.return_value = (
+            True, "authorized",
+        )
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_process_rows", return_value={
+                 43: (1, ("/opt/bin/ttyd", "-p", "9011",
+                          "-b", "/term/route-one")),
+             }), \
+             mock.patch.object(serve, "_pid_alive", return_value=True), \
+             mock.patch.object(serve, "_kill_pid_verified",
+                               return_value=True) as kill:
+            self.assertEqual(serve._reap_retired_terminal_adapters(), 1)
+        store.retire_unclaimed_terminal_adapters.assert_called_once_with()
+        store.authorize_terminal_adapter_stop.assert_called_once()
+        store.finish_terminal_adapter.assert_called_once()
+        kill.assert_called_once_with(43)
 
 
 class TestTerminalRepaint(unittest.TestCase):

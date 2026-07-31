@@ -215,11 +215,18 @@ def _registry(cache: Path) -> list[dict[str, Any]]:
                 "SELECT identity_key,route_key,pid,port,card_id,holder_kind,"
                 "revision,kind FROM terminal_runtime"
             ).fetchall()
+            adapters = []
+            if "terminal_adapter_instances" in tables:
+                adapters = con.execute(
+                    "SELECT id,identity_key,route_key,pid,port,card_id,state,kind "
+                    "FROM terminal_adapter_instances "
+                    "WHERE state IN ('reserved','active','retiring')"
+                ).fetchall()
         finally:
             con.close()
     except (sqlite3.Error, OSError):
         return []
-    return [{
+    current = [{
         "identity": str(row["identity_key"]),
         "route": str(row["route_key"]),
         "pid": row["pid"],
@@ -230,6 +237,24 @@ def _registry(cache: Path) -> list[dict[str, Any]]:
         "kind": row["kind"],
         "cache_dir": str(cache),
     } for row in rows]
+    current_processes = {
+        (item["pid"], item["port"]) for item in current
+        if item["pid"] is not None and item["port"] is not None
+    }
+    historical = [{
+        "identity": str(row["identity_key"]),
+        "route": str(row["route_key"]),
+        "pid": row["pid"],
+        "port": row["port"],
+        "card_id": row["card_id"],
+        "holder": None,
+        "revision": None,
+        "kind": row["kind"],
+        "adapter_id": row["id"],
+        "adapter_state": row["state"],
+        "cache_dir": str(cache),
+    } for row in adapters if (row["pid"], row["port"]) not in current_processes]
+    return current + historical
 
 
 def _recent_events(cache: Path, limit: int = 12) -> list[dict[str, Any]]:

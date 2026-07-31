@@ -49,6 +49,12 @@ the behavior on current `main`.
   can receive input. New-card sends must wait for the real Agent descendant and
   TUI prompt surface; otherwise return a retryable starting state. An HTTP 200
   that writes the first prompt into a launch shell is silent data loss.
+- A current terminal registry row is not sufficient ownership for destructive
+  cleanup. Every ttyd spawn has a durable adapter ledger entry retained after
+  replacement; only the current cache owner may stop it, after the ledger's
+  route, port and pid match the real argv. Process scans are diagnostic only.
+  In particular, a detached tmux with a live Agent is not an orphan and must
+  never be bulk-killed merely because no client is attached.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.

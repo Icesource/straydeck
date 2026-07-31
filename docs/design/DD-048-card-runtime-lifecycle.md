@@ -145,6 +145,13 @@ Terminal 不等于 Session。它由两层组成：
 1. **holder**：tmux 内运行 Agent，是对话进程的家；浏览器断开不应杀它；
 2. **adapter**：ttyd/WebSocket，把浏览器连接到 holder；坏了可以原地重建。
 
+这两层也不能共用一条“当前终端”记录。实现中分别保留三种事实：
+
+- `terminal_instances`：面向 Card 的 holder/transport 生命周期观察；
+- `terminal_runtime`：当前 adapter 的路由投影，只回答“这个身份现在连到哪里”；
+- `terminal_adapter_instances`：每一次 ttyd spawn 的持久化进程台账。旧 adapter 被替换后，
+  台账仍保留到它被精确停止并进入终态。
+
 ```jsonc
 {
   "id": "terminal::<uuid4>",
@@ -162,6 +169,12 @@ Terminal 不等于 Session。它由两层组成：
 pid 存活只证明进程存在，不能证明浏览器可输入。`interactive` 必须由真实 WebSocket + ttyd
 握手/首帧确认，而不是由“spawn 没报错”推断。
 
+每次 spawn 必须先写入带唯一 `adapter_id` 的 `reserved` 台账，再启动进程并回填精确
+`pid + port`，最后进入 `active`。token 绑定为真实 sid 时，当前身份可以原地 rekey，但
+`adapter_id`、路由、端口和进程所有权不能改变。替换或移除当前投影只把旧 adapter 标记为
+`retiring`；只有持有当前 cache owner lease 的服务，在台账的 `route + port + pid` 与真实
+argv 全部一致时，才允许停止它并写入 `stopped/failed` 终态。
+
 反过来也同样成立：一次瞬时 TCP connect 失败不能证明仍存活的 ttyd 已死亡。后台 reaper、
 `/api/terminals` 等 read model 轮询只允许基于可重复观察的进程/holder 事实更新展示，不能
 在普通读路径里把一次短超时升级成清注册表、杀进程或让 tab 变灰的生命周期命令。只有服务
@@ -174,6 +187,11 @@ server 会分别持有 `_TERMINALS` 内存快照；其中一个的 orphan sweep 
 ttyd 当成重复残骸，并形成严格的周期性全 tab 断链。生产启动以
 `cache/.locks/serve-owner.lock` 非阻塞抢占所有权，已被占用就快速失败；并行开发/验收必须
 使用独立 `STRAY_CACHE_DIR`（Docker testbox 天然满足），不能只换 HTTP 端口。
+
+进程扫描只能用于诊断和核对，不能反向发明所有权。`tmux` 的 detached 状态只表示当前没有
+客户端 attach；它可能仍承载活跃 Agent，绝不是“孤儿”的充分证据。schema v6 升级只为
+升级时仍是 current 且已知 `pid/port` 的 adapter 建立迁移台账；更老的未登记 ttyd 必须通过
+显式离线维护按 cache、argv 和 current 投影逐个核对，普通启动/reaper 不得猜测领养或批量杀死。
 
 ---
 
@@ -456,6 +474,8 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 | `sessions` | sid, card_id, ordinal, agent, source, transcript_path, started/ended_at |
 | `launch_attempts` | id, card_id, generation, token, phase, phase_since, error_code/detail |
 | `terminal_instances` | id, card_id, attempt_id, sid, holder/transport phase, pid, port, heartbeat |
+| `terminal_runtime` | identity_key, route_key, current adapter_id, card/generation/session, current pid/port/revision |
+| `terminal_adapter_instances` | adapter_id, identity/route, card/generation, exact pid/port, reserved/active/retiring/terminal state |
 | `attention` | card_id, sid, phase, reason, unread, updated_at |
 | `workbench_state` | profile, open_card_ids, active_card_id, reader_json, revision |
 | `events` | seq, card_id, attempt_id, type, payload_json, created_at |
@@ -556,6 +576,7 @@ CardArchived / CardRestored / CardDeleted
 |---|---|---|
 | SessionStart Hook 丢失 | 永久 pending/自动删卡 | attempt 保持 waiting_session；第一句仍按 token 路由；rollout 出现后按 agent/真实 cwd/launch time/未占用 sid 唯一匹配，歧义则人工关联 |
 | ttyd 退出 | 卡打不开/Session 被杀 | holder 保持；重建 adapter |
+| ttyd 被替换但旧进程仍存活 | 只覆盖 current 后失去旧 pid 所有权，或按进程扫描误杀 | 旧 adapter 台账进入 retiring；当前 owner 以台账和 argv 精确回收 |
 | holder 退出 | 灰屏无限转圈 | sid 已绑定则 resume；未绑定则 attempt failed |
 | 页面刷新/切卡 | 旧请求抢回 tab/MR | Workbench request token + card generation 双重校验 |
 | 服务重启 | 信任旧 pid/丢 tab | 探活 reconcile；先恢复 tab 壳，再恢复运行时 |
@@ -635,6 +656,10 @@ GET /api/cards/<card_id>/diagnose
   Session 和 Terminal；
 - Terminal Supervisor 已把 holder 与 adapter 分开：ttyd 退出时重挂 adapter，不 resume
   Agent；holder 退出时才 resume 同一 durable Session，并保持每张卡只有一个 driver；
+- schema v6 为每次 ttyd spawn 增加持久化 adapter 台账；current 投影替换不再丢失旧进程
+  的精确所有权，owner 可安全回收 retiring adapter，而 detached tmux 不会被当成孤儿；
+- ttyd 首个真实 WebSocket 帧会把 runtime 从 `connecting` 推进到 `interactive`，避免
+  adapter 已可输入但持久化状态长期漂移；
 - 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端；
 - 缺失 SessionStart 时，Codex 第一条消息仍由 launch token 精确路由，随后用唯一 rollout
   证据恢复 sid；新卡输入在真实 TUI prompt 出现前返回可重试 `agent_starting`，不再静默丢首句。

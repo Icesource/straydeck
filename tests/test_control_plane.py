@@ -178,6 +178,42 @@ def test_v4_terminal_migration_adds_separate_runtime_registry(tmp_path):
         ).fetchone()[0] == 1
 
 
+def test_v5_adapter_migration_seeds_exact_current_process_ownership(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    launch = store.create_card(
+        agent="codex", idempotency_key="adapter-migration",
+        launch_token="new-adapter-migration",
+    )
+    store.sync_terminal_runtime({
+        "new-adapter-migration": {
+            "kind": "card", "card_id": launch["card_id"],
+            "generation": launch["generation"],
+            "route_key": "new-adapter-migration",
+            "pid": 101, "port": 8101, "spawned_at": 1.0,
+        },
+    })
+    with store.connect() as con:
+        con.execute("DELETE FROM terminal_adapter_instances")
+        con.execute(
+            "UPDATE terminal_runtime SET adapter_id=NULL "
+            "WHERE identity_key='new-adapter-migration'"
+        )
+        con.execute("PRAGMA user_version=5")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+
+    runtime = store.terminal_runtime("new-adapter-migration")
+    assert runtime["adapter_id"].startswith("adapter::migrated::")
+    adapters = store.terminal_adapters()
+    assert len(adapters) == 1
+    assert adapters[0]["pid"] == 101
+    assert adapters[0]["port"] == 8101
+    assert adapters[0]["state"] == "active"
+
+
 def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
     launch = store.create_card(
         agent="codex", idempotency_key="runtime-card", launch_token="new-runtime",
@@ -211,6 +247,59 @@ def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store)
         )
     with pytest.raises(StaleGenerationError):
         store.sync_terminal_runtime({"new-runtime": entry})
+
+
+def test_terminal_adapter_ledger_retains_superseded_process_authority(store):
+    launch = store.create_card(
+        agent="codex", idempotency_key="adapter-ledger",
+        launch_token="new-adapter-ledger",
+    )
+    base = {
+        "kind": "card", "card_id": launch["card_id"],
+        "generation": launch["generation"], "route_key": "new-adapter-ledger",
+        "agent": "codex", "spawned_at": 1.0,
+    }
+    first = store.sync_terminal_runtime({
+        "new-adapter-ledger": {
+            **base, "adapter_id": "adapter::one", "pid": 101, "port": 8101,
+        },
+    })["new-adapter-ledger"]
+    second = store.sync_terminal_runtime({
+        "new-adapter-ledger": {
+            **base, "adapter_id": "adapter::two", "pid": 102, "port": 8102,
+        },
+    })["new-adapter-ledger"]
+
+    assert first["adapter_id"] == "adapter::one"
+    assert second["adapter_id"] == "adapter::two"
+    assert second["revision"] == first["revision"] + 1
+    adapters = {row["id"]: row for row in store.terminal_adapters()}
+    assert adapters["adapter::one"]["state"] == "retiring"
+    assert adapters["adapter::two"]["state"] == "active"
+    assert store.authorize_terminal_adapter_stop(
+        "adapter::one", route_key="new-adapter-ledger", pid=101, port=8101,
+    ) == (True, "authorized")
+
+    rekeyed = store.sync_terminal_runtime({
+        "session-one": {
+            **base, "adapter_id": "adapter::two", "pid": 102, "port": 8102,
+        },
+    })["session-one"]
+    assert rekeyed["route_key"] == "new-adapter-ledger"
+    assert store.terminal_runtime("new-adapter-ledger")["identity_key"] == "session-one"
+    assert {
+        row["id"]: row["identity_key"] for row in store.terminal_adapters()
+    }["adapter::two"] == "session-one"
+
+    store.sync_terminal_runtime({})
+    adapters = {row["id"]: row for row in store.terminal_adapters()}
+    assert adapters["adapter::two"]["state"] == "retiring"
+    assert store.finish_terminal_adapter(
+        "adapter::one", state="stopped", reason="test replacement",
+    ) is True
+    assert {
+        row["id"]: row["state"] for row in store.terminal_adapters()
+    }["adapter::one"] == "stopped"
 
 
 def test_terminal_runtime_supports_chat_without_creating_a_card(store):
