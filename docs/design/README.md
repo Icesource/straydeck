@@ -33,7 +33,8 @@ for when to write one.
 | [DD-050](DD-050-technical-debt-convergence.md) | Technical-debt convergence and feature freeze | **Accepted — in progress** |
 | [DD-051](DD-051-macos-dual-desktop-hosts.md) | Split the macOS board and overlay into independent activation domains | **Isolated implementation complete — unlocked macOS acceptance pending** |
 | [DD-052](DD-052-workbench-performance.md) | Workbench terminal performance budgets and refresh strategy | **Accepted** |
-| [DD-053](DD-053-portable-export-and-remote-source.md) | Portable `.straypack` export/import and remote data-source selection | **Accepted** |
+| [DD-053](DD-053-portable-export-and-remote-source.md) | Portable `.straypack` export/import and remote data-source selection | **Implemented (format v1)** |
+| [DD-054](DD-054-mobile-attention-inbox.md) | Mobile `/m` one-handed attention inbox | **Accepted** |
 
 ## Template
 
