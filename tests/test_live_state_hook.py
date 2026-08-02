@@ -21,6 +21,8 @@ def _pending(cache: Path) -> list[dict]:
 
 def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
     monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("STRAY_CREATED_TOKEN", raising=False)
+    monkeypatch.delenv("STRAY_CHAT_TOKEN", raising=False)
     mod = _load()
     mod.record_payload({
         "session_id": "sid-one",

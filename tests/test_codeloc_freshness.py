@@ -13,6 +13,11 @@ def _reset(monkeypatch):
     serve._CODELOC_CACHE.clear()
     serve._CODELOC_INFLIGHT.clear()
     serve._CODELOC_NOTIFY.clear()
+    serve._ATTENTION_DRAIN_STATE.update(
+        pending_mtime_ns=-1,
+        deferred_files=set(),
+        retry_at=0.0,
+    )
     calls = []
     monkeypatch.setattr(serve, "_codeloc_refresh_async", calls.append)
     return calls
@@ -86,7 +91,7 @@ def test_repo_signal_targets_only_cards_in_changed_repo(monkeypatch):
     assert "unrelated" not in calls
 
 
-def test_attention_inbox_change_signals_exact_sid(tmp_path, monkeypatch):
+def test_attention_inbox_owner_drain_signals_exact_sid(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     _bound_store(tmp_path, "hooked")
@@ -94,11 +99,12 @@ def test_attention_inbox_change_signals_exact_sid(tmp_path, monkeypatch):
         tmp_path, sid="hooked", agent="codex", event="Stop",
         status="done_unread", event_id="hooked-stop",
     )
-    serve.live_snapshot()
+    serve._drain_attention_inbox()
     assert calls == ["hooked"]
 
 
-def test_queued_hook_is_not_lost_on_first_poll_after_restart(tmp_path, monkeypatch):
+def test_queued_hook_is_not_lost_on_first_owner_tick_after_restart(
+        tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     _bound_store(tmp_path, "fresh")
@@ -107,7 +113,7 @@ def test_queued_hook_is_not_lost_on_first_poll_after_restart(tmp_path, monkeypat
         status="done_unread", event_id="fresh-stop",
     )
 
-    serve.live_snapshot()
+    serve._drain_attention_inbox()
     assert calls == ["fresh"]
 
 
