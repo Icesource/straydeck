@@ -339,7 +339,8 @@ class Registry:
             common for repo in repos if (common := _git_common_dir(repo)) is not None
         }
 
-        def add_file(path: Path, source: str, status: str = ""):
+        def add_file(path: Path, source: str, status: str = "", *,
+                     provenance: str = "opened_or_mentioned"):
             try:
                 p = path.expanduser().resolve()
             except OSError:
@@ -374,6 +375,7 @@ class Registry:
                 "raw_title": raw_title, "title": _document_title(p, _kind(p)),
                 "subtitle": subtitle, "locator": subtitle, "path": str(p),
                 "source": source, "status": status, "mtime": st.st_mtime,
+                "provenance": [provenance],
                 "root": str(resource_root),
                 "size": st.st_size, "fingerprint": _file_fingerprint(p, st),
             }))
@@ -401,7 +403,9 @@ class Registry:
                 p = Path(raw).expanduser()
                 if not intentional and not _is_material_path(p):
                     continue
-                if add_file(p if p.is_absolute() else cwd / p, "session", "会话相关"):
+                if add_file(
+                        p if p.is_absolute() else cwd / p, "session", "会话相关",
+                        provenance="opened_or_mentioned" if intentional else "edited"):
                     curated_count += 1
 
         for repo in repos:
@@ -421,7 +425,8 @@ class Registry:
                     "type": "diff", "kind": "diff", "title": f"{repo.name} 工作区变更",
                     "raw_title": f"{repo.name} 工作区变更",
                     "subtitle": locator, "locator": locator, "repo": str(repo),
-                    "source": "git", "status": "未提交", **stats,
+                    "repo_name": repo.name, "source": "git", "status": "未提交",
+                    "provenance": ["card_branch"], **stats,
                     # Include status/path plus nanosecond mtimes so deletions,
                     # renames and repeated edits all invalidate the open diff.
                     "mtime": diff_fingerprint, "fingerprint": diff_fingerprint,
@@ -436,8 +441,9 @@ class Registry:
                 items.append(self._put(card_id, identity, {
                     "type": "commits", "kind": "commits", "title": f"{repo.name} 分支提交",
                     "raw_title": f"{repo.name} 分支提交", "subtitle": locator,
-                    "locator": locator, "repo": str(repo), "source": "git",
-                    "status": f"{history['count']} 个", **history,
+                    "locator": locator, "repo": str(repo), "repo_name": repo.name,
+                    "source": "git", "status": f"{history['count']} 个",
+                    "provenance": ["card_branch"], **history,
                     "mtime": fingerprint, "fingerprint": fingerprint,
                 }))
         for art in card.get("artifacts") or []:
@@ -457,6 +463,10 @@ class Registry:
                 "raw_title": art.get("title") or url,
                 "subtitle": _artifact_subtitle(art), "locator": _artifact_subtitle(art),
                 "url": url, "source": "artifact", "fingerprint": fingerprint,
+                "provider_identity": identity,
+                "res_ctx": art.get("res_ctx") or {},
+                "repo_name": (art.get("res_ctx") or {}).get("repo") or "",
+                "provenance": art.get("provenance") or ["transcript"],
                 "status": art.get("status") or "", "mtime": 0,
                 "resource_type": art.get("type") or "url",
                 "ref_id": art.get("ref_id") or "",

@@ -49,7 +49,7 @@ def test_task_map_resolves_root_family_and_collects_each_cards_facts(monkeypatch
     captured = {}
 
     class Maps:
-        def assemble(self, root, cards, resources):
+        def assemble(self, root, cards, resources, **_kwargs):
             captured.update(root=root, cards=cards, resources=resources)
             return {"root_card": {"id": root["id"]}, "resources": []}
 
@@ -73,3 +73,74 @@ def test_task_map_resolves_root_family_and_collects_each_cards_facts(monkeypatch
     assert captured["root"]["id"] == "root"
     assert [row["id"] for row in captured["cards"]] == ["root", "child"]
     assert sorted(captured["resources"]) == ["child", "root"]
+
+
+def test_task_map_override_is_root_scoped_typed_control_plane_state(monkeypatch):
+    saved = []
+
+    class Store:
+        def resource_overrides(self, _card_id):
+            return {}
+
+        def set_resource_override(self, card_id, resource_id, **kwargs):
+            saved.append((card_id, resource_id, kwargs))
+            return {"revision": 1}
+
+    class Maps:
+        def assemble(self, *_args, **_kwargs):
+            return {
+                "resources": [{"id": "mr-one"}], "removed_resources": [],
+            }
+
+    store = Store()
+    monkeypatch.setattr(serve, "_TASK_MAP", Maps())
+    monkeypatch.setattr(serve, "_READER", object())
+    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+        store, {"id": "root"}, {"id": "root"}, [{"id": "root"}], {"root": []},
+    ))
+
+    status, payload = _handler("/api/task-map/override")._handle_task_map_override({
+        "card": "child", "resource_id": "mr-one",
+        "action": "exclude_from_current", "event_id": "exclude-one",
+    })
+
+    assert status == 200
+    assert payload["map_excluded"] is True
+    assert saved == [("root", "mr-one", {
+        "map_excluded": True, "expected_revision": 0, "event_id": "exclude-one",
+    })]
+
+
+def test_explicit_refresh_keeps_coalesced_signal_when_builder_is_deferred(monkeypatch):
+    events = []
+
+    class Store:
+        def resource_overrides(self, _card_id):
+            return {}
+
+    class Maps:
+        def refresh(self, *_args, **_kwargs):
+            return False
+
+        def assemble(self, *_args, **_kwargs):
+            return {"resources": []}
+
+    class Coordinator:
+        def force(self, root_id):
+            events.append(("force", root_id))
+
+        def mark_dispatched(self, root_id):
+            events.append(("dispatched", root_id))
+
+    monkeypatch.setattr(serve, "_TASK_MAP", Maps())
+    monkeypatch.setattr(serve, "_TASK_MAP_COORDINATOR", Coordinator())
+    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+        Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}], {"root": []},
+    ))
+
+    status, _payload = _handler(
+        "/api/task-map?card=root&refresh=1"
+    )._handle_task_map()
+
+    assert status == 200
+    assert events == [("force", "root")]

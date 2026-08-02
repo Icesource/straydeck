@@ -332,6 +332,15 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
         init["next_step"] = fm["next_step"].strip()
     if (fm.get("awaiting_user") or "").strip():
         init["awaiting_user"] = fm["awaiting_user"].strip()
+    signal = (fm.get("resource_map_signal") or "none").strip().lower()
+    if signal not in {"none", "refresh", "new_epoch"}:
+        signal = "none"
+    init["resource_map_signal"] = signal
+    init["resource_map_signal_at"] = (
+        fm.get("updated_at") or fm.get("last_activity_at") or now_iso
+    )
+    if signal != "none" and (fm.get("resource_map_reason") or "").strip():
+        init["resource_map_reason"] = fm["resource_map_reason"].strip()[:100]
     init["level"] = assign_level(init)
     prior_level = (prior_init or {}).get("level")
     if init["level"] == prior_level and (prior_init or {}).get("level_set_at"):

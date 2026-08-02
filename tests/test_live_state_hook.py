@@ -21,6 +21,9 @@ def _pending(cache: Path) -> list[dict]:
 
 def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
     monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    # The suite commonly runs inside a newly-created Stray card whose process
+    # legitimately inherits this token.  This case asserts the no-token path.
+    monkeypatch.delenv("STRAY_CREATED_TOKEN", raising=False)
     mod = _load()
     mod.record_payload({
         "session_id": "sid-one",

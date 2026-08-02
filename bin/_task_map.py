@@ -19,17 +19,17 @@ from pathlib import Path
 from typing import Callable
 
 
-SCHEMA_VERSION = 1
-PROMPT_VERSION = 1
-MAX_CANDIDATES = 80
+SCHEMA_VERSION = 2
+PROMPT_VERSION = 2
+MAX_SOFT_CANDIDATES = 80
 MAX_PROMPT_CHARS = 96 * 1024
-DISPOSITIONS = frozenset({
-    "current_delivery", "process_history", "research_evidence", "excluded",
-})
+PLACEMENTS = frozenset({"current", "history", "research", "excluded", "unresolved"})
 ROLES = frozenset({
     "requirement", "design_basis", "implementation", "validation",
     "release", "research_evidence", "incidental",
 })
+PHASES = frozenset({"requirement", "implementation", "validation", "documentation", "release"})
+CONFIDENCES = frozenset({"low", "medium", "high"})
 EDGE_TYPES = frozenset({"depends_on", "blocks", "implements", "validates", "documents"})
 STATUS_TERMINAL = (
     "merged", "closed", "completed", "complete", "done", "passed", "success",
@@ -89,8 +89,14 @@ def _resource_kind(resource: dict) -> str:
 
 
 def _repo_name(resource: dict) -> str:
-    if resource.get("type") == "file":
-        return ""
+    direct = str(
+        resource.get("repo_name")
+        or resource.get("repo")
+        or (resource.get("res_ctx") or {}).get("repo")
+        or ""
+    ).strip()
+    if direct:
+        return direct.rstrip("/").rsplit("/", 1)[-1]
     locator = str(resource.get("locator") or resource.get("subtitle") or "")
     if " · " not in locator:
         return ""
@@ -132,15 +138,19 @@ def _repo_matches_card(resource: dict, card: dict) -> bool:
 
 def _evidence_strength(resource: dict, card: dict, root_id: str) -> str:
     kind = _resource_kind(resource)
-    is_child = str(card.get("id") or "") != root_id
     if resource.get("type") in {"diff", "commits"}:
         return "hard"
     if kind in {"mr", "pr"}:
-        if is_child or _repo_matches_card(resource, card):
+        provenance = set(resource.get("provenance") or [])
+        if (_repo_matches_card(resource, card)
+                or provenance & {
+                    "user_input", "delivery_declaration", "provider_relation",
+                    "opened", "edited",
+                }):
             return "hard"
         return "weak"
     if kind in {"issue", "cr", "deploy"}:
-        return "hard" if is_child else "medium"
+        return "medium"
     if kind in {"doc", "report"}:
         return "medium"
     return "weak"
@@ -160,15 +170,14 @@ def _default_role(kind: str, resource: dict) -> str:
     return "incidental"
 
 
-def _default_disposition(candidate: dict) -> str:
+def _default_placement(candidate: dict) -> str:
     if candidate["evidence_strength"] == "hard":
-        return "current_delivery"
+        return "current"
     resource = candidate["fact"]
-    kind = candidate["kind"]
     if resource.get("category") == "research":
-        return "research_evidence"
+        return "research"
     if candidate["evidence_strength"] == "medium":
-        return "current_delivery"
+        return "current"
     return "excluded"
 
 
@@ -212,6 +221,9 @@ def build_candidates(root: dict, cards: list[dict],
                     "evidence_strength": strength,
                     "evidence_card_ids": [card_id],
                     "fact": resource,
+                    "provenance": list(dict.fromkeys(
+                        resource.get("provenance") or [resource.get("source") or "unknown"]
+                    )),
                     "structural_parts": [],
                 }
                 merged[key] = current
@@ -221,6 +233,9 @@ def build_candidates(root: dict, cards: list[dict],
                     current["alias_ids"].append(str(resource["id"]))
                 if card_id not in current["evidence_card_ids"]:
                     current["evidence_card_ids"].append(card_id)
+                for provenance in resource.get("provenance") or [resource.get("source") or "unknown"]:
+                    if provenance not in current["provenance"]:
+                        current["provenance"].append(provenance)
                 if {"weak": 0, "medium": 1, "hard": 2}[strength] > {
                         "weak": 0, "medium": 1, "hard": 2
                 }[current["evidence_strength"]]:
@@ -249,7 +264,13 @@ def build_candidates(root: dict, cards: list[dict],
                 ], ensure_ascii=False, sort_keys=True)
             )
             current["structural_parts"].append(structural)
-    out = [merged[key] for key in order][:MAX_CANDIDATES]
+    ordered = [merged[key] for key in order]
+    # Hard evidence is never discarded by an input budget.  Only the weak and
+    # medium candidate tail is bounded, otherwise a long research transcript
+    # can crowd an actual child-worktree delivery out of the Builder input.
+    hard = [row for row in ordered if row["evidence_strength"] == "hard"]
+    soft = [row for row in ordered if row["evidence_strength"] != "hard"]
+    out = hard + soft[:MAX_SOFT_CANDIDATES]
     for candidate in out:
         candidate["structural_fingerprint"] = hashlib.sha256(
             "\0".join(sorted(candidate.pop("structural_parts", []))).encode()
@@ -267,14 +288,20 @@ def build_candidates(root: dict, cards: list[dict],
 
 
 def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
-                      revision: str) -> dict:
+                      revision: str, previous: dict | None = None) -> dict:
     refs = []
     for candidate in candidates:
-        disposition = _default_disposition(candidate)
+        placement = _default_placement(candidate)
+        role = _default_role(candidate["kind"], candidate["fact"])
         refs.append({
             "resource_id": candidate["resource_id"],
-            "disposition": disposition,
-            "role": _default_role(candidate["kind"], candidate["fact"]),
+            "placement": placement,
+            "role": role,
+            "phase": {
+                "requirement": "requirement", "implementation": "implementation",
+                "validation": "validation", "design_basis": "documentation",
+                "release": "release",
+            }.get(role, "requirement"),
             "reason": (
                 "来自子卡实际交付或当前代码状态。"
                 if candidate["evidence_strength"] == "hard"
@@ -282,10 +309,16 @@ def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
                 if candidate["evidence_strength"] == "medium"
                 else "仅在会话中出现，尚无独立交付证据。"
             ),
-            "workstream_id": "current",
-            "order_hint": None,
-            "depends_on": [],
+            "owner_card_ids": candidate["evidence_card_ids"],
+            "replaces": [],
+            "confidence": "high" if candidate["hard_inclusion"] else "medium",
         })
+    old_epoch = (previous or {}).get("epoch") or {}
+    epoch_id = str(old_epoch.get("id") or "") or (
+        "epoch::" + hashlib.sha256(
+            f"{root.get('id')}\0{root.get('generation')}".encode()
+        ).hexdigest()[:12]
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "prompt_version": PROMPT_VERSION,
@@ -293,102 +326,112 @@ def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
         "root_generation": root.get("generation"),
         "candidate_revision": revision,
         "generated_at": None,
-        "title": _clean(root.get("name"), 60) or "资源总览",
-        "summary": _clean(
-            root.get("progress") or root.get("subtitle")
-            or f"当前主卡与 {max(0, len(cards) - 1)} 张子卡的任务资源。",
-            180,
-        ),
-        "focus": _clean(root.get("next_step") or root.get("awaiting_user"), 100),
-        "workstreams": [{
-            "id": "current", "title": "当前任务",
-            "purpose": "当前主卡及其子卡正在推进的交付。",
+        "epoch": {
+            "id": epoch_id, "state": "active",
+            "title": _clean(root.get("name"), 60) or "资源总览",
+            "summary": _clean(
+                root.get("progress") or root.get("subtitle")
+                or f"当前主卡与 {max(0, len(cards) - 1)} 张子卡的任务资源。",
+                180,
+            ),
+            "focus": _clean(root.get("next_step") or root.get("awaiting_user"), 100),
             "card_ids": [str(card.get("id")) for card in cards if card.get("id")],
-        }],
-        "resource_refs": refs,
-        "edges": [],
+        },
+        "epoch_decision": {
+            "action": "continue", "reason": "沿用当前任务阶段。",
+            "confidence": "high",
+        },
+        "resources": refs,
+        "relations": [],
+        "merge_plan": {"levels": [], "reason": "当前没有可靠的合并依赖证据。"},
+        "next_actions": [],
         "source": "deterministic",
     }
 
 
 def validate_snapshot(raw: str, root: dict, cards: list[dict],
-                      candidates: list[dict], revision: str) -> dict:
+                      candidates: list[dict], revision: str, *,
+                      previous: dict | None = None,
+                      requested_signal: str = "refresh") -> dict:
     value = _json_object(raw)
     known_resources = {row["resource_id"]: row for row in candidates}
     known_cards = {str(card.get("id") or "") for card in cards}
-    title = _clean(value.get("title"), 60)
-    summary = _clean(value.get("summary"), 220)
-    focus = _clean(value.get("focus"), 120)
+    raw_epoch = value.get("epoch") if isinstance(value.get("epoch"), dict) else value
+    title = _clean(raw_epoch.get("title"), 60)
+    summary = _clean(raw_epoch.get("summary"), 220)
+    focus = _clean(raw_epoch.get("focus"), 120)
     if not title or not summary:
         raise ValueError("task map needs title and summary")
 
-    workstreams = []
-    known_workstreams = set()
-    for raw_stream in value.get("workstreams") or []:
-        if not isinstance(raw_stream, dict) or len(workstreams) >= 12:
-            continue
-        sid = re.sub(r"[^a-zA-Z0-9_-]", "-", str(raw_stream.get("id") or ""))[:40]
-        stream_title = _clean(raw_stream.get("title"), 50)
-        if not sid or not stream_title or sid in known_workstreams:
-            continue
-        card_ids = [
-            str(card_id) for card_id in raw_stream.get("card_ids") or []
-            if str(card_id) in known_cards
-        ]
-        workstreams.append({
-            "id": sid, "title": stream_title,
-            "purpose": _clean(raw_stream.get("purpose"), 140),
-            "card_ids": list(dict.fromkeys(card_ids)),
-        })
-        known_workstreams.add(sid)
-    if not workstreams:
-        workstreams = [{
-            "id": "current", "title": "当前任务",
-            "purpose": "当前主卡及其子卡正在推进的交付。",
-            "card_ids": sorted(known_cards),
-        }]
-        known_workstreams = {"current"}
+    decision = value.get("epoch_decision") or {}
+    confidence = str(decision.get("confidence") or "medium")
+    if confidence not in CONFIDENCES:
+        confidence = "medium"
+    requested_action = str(decision.get("action") or "continue")
+    previous_epoch = (previous or {}).get("epoch") or {}
+    allow_new = (
+        requested_action == "start_new"
+        and requested_signal == "new_epoch"
+        and confidence == "high"
+    )
+    if previous_epoch and not allow_new:
+        epoch_id = str(previous_epoch.get("id") or "")
+        action = "continue"
+    else:
+        epoch_id = re.sub(
+            r"[^a-zA-Z0-9:_-]", "-", str(raw_epoch.get("id") or "")
+        )[:80]
+        if not epoch_id or (previous_epoch and epoch_id == previous_epoch.get("id")):
+            epoch_id = "epoch::" + hashlib.sha256(
+                f"{root.get('id')}\0{title}\0{revision}".encode()
+            ).hexdigest()[:12]
+        action = "start_new" if previous_epoch and allow_new else "continue"
+    epoch_cards = [
+        str(card_id) for card_id in raw_epoch.get("card_ids") or []
+        if str(card_id) in known_cards
+    ] or sorted(known_cards)
 
     refs: list[dict] = []
     seen: set[str] = set()
-    for row in value.get("resources") or value.get("resource_refs") or []:
+    for row in value.get("resources") or []:
         if not isinstance(row, dict):
             continue
         resource_id = str(row.get("resource_id") or "")
-        disposition = str(row.get("disposition") or "")
+        placement = str(row.get("placement") or "")
         role = str(row.get("role") or "")
+        phase = str(row.get("phase") or "")
         candidate = known_resources.get(resource_id)
-        if (not candidate or resource_id in seen or disposition not in DISPOSITIONS
-                or role not in ROLES):
+        if (not candidate or resource_id in seen or placement not in PLACEMENTS
+                or role not in ROLES or phase not in PHASES):
             continue
-        if candidate["hard_inclusion"] and disposition == "excluded":
-            continue
+        if candidate["hard_inclusion"] and placement not in {
+                "current", "history", "unresolved"}:
+            placement = "unresolved"
         if (candidate["evidence_strength"] == "weak"
-                and disposition == "current_delivery"):
-            continue
+                and placement == "current"):
+            placement = "excluded"
         if role == "incidental" and candidate["evidence_strength"] != "weak":
-            continue
-        stream_id = str(row.get("workstream_id") or "")
-        if stream_id not in known_workstreams:
-            stream_id = workstreams[0]["id"]
-        try:
-            order_hint = int(row["order_hint"]) if row.get("order_hint") is not None else None
-        except (TypeError, ValueError):
-            order_hint = None
-        if order_hint is not None and not 1 <= order_hint <= 99:
-            order_hint = None
-        deps = [
-            str(dep) for dep in row.get("depends_on") or []
-            if str(dep) in known_resources and str(dep) != resource_id
+            role = _default_role(candidate["kind"], candidate["fact"])
+        row_confidence = str(row.get("confidence") or "medium")
+        if row_confidence not in CONFIDENCES:
+            row_confidence = "medium"
+        owners = [
+            str(card_id) for card_id in row.get("owner_card_ids") or []
+            if str(card_id) in known_cards
+        ] or list(candidate["evidence_card_ids"])
+        replaces = [
+            str(other) for other in row.get("replaces") or []
+            if str(other) in known_resources and str(other) != resource_id
         ][:12]
         refs.append({
             "resource_id": resource_id,
-            "disposition": disposition,
+            "placement": placement,
             "role": role,
+            "phase": phase,
             "reason": _clean(row.get("reason"), 180) or "与当前任务存在稳定关系。",
-            "workstream_id": stream_id,
-            "order_hint": order_hint,
-            "depends_on": list(dict.fromkeys(deps)),
+            "owner_card_ids": list(dict.fromkeys(owners)),
+            "replaces": list(dict.fromkeys(replaces)),
+            "confidence": row_confidence,
         })
         seen.add(resource_id)
 
@@ -402,21 +445,106 @@ def validate_snapshot(raw: str, root: dict, cards: list[dict],
             continue
         refs.append({
             "resource_id": candidate["resource_id"],
-            "disposition": "excluded",
-            "role": "incidental",
-            "reason": "总结未发现足以进入当前任务地图的独立证据。",
-            "workstream_id": workstreams[0]["id"],
-            "order_hint": None,
-            "depends_on": [],
+            "placement": "unresolved" if candidate["hard_inclusion"] else "excluded",
+            "role": _default_role(candidate["kind"], candidate["fact"])
+            if candidate["hard_inclusion"] else "incidental",
+            "phase": "implementation" if candidate["kind"] in {"mr", "pr", "change"}
+            else "requirement",
+            "reason": "强证据资源尚未安全归类。" if candidate["hard_inclusion"]
+            else "总结未发现足以进入当前任务地图的独立证据。",
+            "owner_card_ids": candidate["evidence_card_ids"],
+            "replaces": [],
+            "confidence": "low",
         })
 
-    edges = []
-    for ref in refs:
-        for dep in ref["depends_on"]:
-            edges.append({
-                "from": ref["resource_id"], "to": dep,
-                "type": "depends_on",
-                "reason": ref["reason"], "confirmed": False,
+    previous_refs = {
+        str(row.get("resource_id")): row
+        for row in (previous or {}).get("resources") or []
+    }
+    for row in refs:
+        old = previous_refs.get(row["resource_id"])
+        candidate = known_resources[row["resource_id"]]
+        terminal = _status_bucket(str(candidate["fact"].get("status") or "")) == "done"
+        if (old and old.get("placement") == "current" and action == "continue"
+                and row["placement"] in {"excluded", "research", "history"}
+                and not terminal and not row.get("replaces")):
+            row["placement"] = "current"
+            row["reason"] = old.get("reason") or row["reason"]
+
+    relations = []
+    for row in value.get("relations") or []:
+        if not isinstance(row, dict) or len(relations) >= 80:
+            continue
+        source = str(row.get("from") or "")
+        target = str(row.get("to") or "")
+        edge_type = str(row.get("type") or "")
+        edge_confidence = str(row.get("confidence") or "medium")
+        if (source not in known_resources or target not in known_resources
+                or source == target or edge_type not in EDGE_TYPES
+                or edge_confidence not in CONFIDENCES or edge_confidence == "low"):
+            continue
+        relations.append({
+            "from": source, "to": target, "type": edge_type,
+            "reason": _clean(row.get("reason"), 180) or "AI 根据任务上下文提出。",
+            "confidence": edge_confidence,
+        })
+
+    dependency_graph: dict[str, list[str]] = {}
+    for edge in relations:
+        if edge["type"] == "depends_on":
+            dependency_graph.setdefault(edge["from"], []).append(edge["to"])
+        elif edge["type"] == "blocks":
+            dependency_graph.setdefault(edge["to"], []).append(edge["from"])
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(resource_id: str) -> None:
+        if resource_id in visiting:
+            raise ValueError("task map dependency cycle")
+        if resource_id in visited:
+            return
+        visiting.add(resource_id)
+        for dependency in dependency_graph.get(resource_id, []):
+            visit(dependency)
+        visiting.remove(resource_id)
+        visited.add(resource_id)
+
+    for resource_id in dependency_graph:
+        visit(resource_id)
+
+    merge_levels = []
+    merge_seen = set()
+    raw_plan = value.get("merge_plan") or {}
+    for raw_level in raw_plan.get("levels") or []:
+        if not isinstance(raw_level, dict) or len(merge_levels) >= 30:
+            continue
+        try:
+            order = int(raw_level.get("order"))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= order <= 99:
+            continue
+        ids = []
+        for resource_id in raw_level.get("resource_ids") or []:
+            resource_id = str(resource_id)
+            candidate = known_resources.get(resource_id)
+            if (candidate and candidate["kind"] in {"mr", "pr"}
+                    and resource_id not in merge_seen):
+                ids.append(resource_id)
+                merge_seen.add(resource_id)
+        if ids:
+            merge_levels.append({"order": order, "resource_ids": ids})
+
+    next_actions = []
+    for row in value.get("next_actions") or []:
+        if not isinstance(row, dict) or len(next_actions) >= 12:
+            continue
+        resource_id = str(row.get("resource_id") or "")
+        action_text = _clean(row.get("action"), 100)
+        if resource_id in known_resources and action_text:
+            next_actions.append({
+                "resource_id": resource_id, "action": action_text,
+                "reason": _clean(row.get("reason"), 140),
             })
     return {
         "schema_version": SCHEMA_VERSION,
@@ -425,12 +553,23 @@ def validate_snapshot(raw: str, root: dict, cards: list[dict],
         "root_generation": root.get("generation"),
         "candidate_revision": revision,
         "generated_at": _utc_now(),
-        "title": title,
-        "summary": summary,
-        "focus": focus,
-        "workstreams": workstreams,
-        "resource_refs": refs,
-        "edges": edges,
+        "epoch": {
+            "id": epoch_id, "state": "active", "title": title,
+            "summary": summary, "focus": focus,
+            "card_ids": list(dict.fromkeys(epoch_cards)),
+        },
+        "epoch_decision": {
+            "action": action,
+            "reason": _clean(decision.get("reason"), 180) or "继续当前任务阶段。",
+            "confidence": confidence,
+        },
+        "resources": refs,
+        "relations": relations,
+        "merge_plan": {
+            "levels": sorted(merge_levels, key=lambda row: row["order"]),
+            "reason": _clean(raw_plan.get("reason"), 180),
+        },
+        "next_actions": next_actions,
         "source": "ai",
     }
 
@@ -486,9 +625,17 @@ def _group_label(kind: str) -> str:
 
 
 def project(snapshot: dict, root: dict, cards: list[dict],
-            candidates: list[dict], state: str, error: str = "") -> dict:
+            candidates: list[dict], state: str, error: str = "",
+            overrides: dict[str, dict] | None = None) -> dict:
+    overrides = overrides or {}
     candidate_by_id = {row["resource_id"]: row for row in candidates}
-    ref_by_id = {row["resource_id"]: row for row in snapshot.get("resource_refs") or []}
+    ref_by_id = {row["resource_id"]: row for row in snapshot.get("resources") or []}
+    relations = snapshot.get("relations") or []
+    plan_levels = (snapshot.get("merge_plan") or {}).get("levels") or []
+    order_by_id = {
+        resource_id: level.get("order")
+        for level in plan_levels for resource_id in level.get("resource_ids") or []
+    }
     card_by_id = {str(card.get("id") or ""): card for card in cards}
     resources = []
     for resource_id, ref in ref_by_id.items():
@@ -497,7 +644,7 @@ def project(snapshot: dict, root: dict, cards: list[dict],
             continue
         fact = dict(candidate["fact"])
         owner_cards = []
-        for card_id in candidate["evidence_card_ids"]:
+        for card_id in ref.get("owner_card_ids") or candidate["evidence_card_ids"]:
             card = card_by_id.get(card_id) or {}
             sessions = card.get("sessions") or []
             owner_cards.append({
@@ -507,12 +654,26 @@ def project(snapshot: dict, root: dict, cards: list[dict],
                 "session_id": card.get("current_session_id")
                 or card.get("session") or (sessions[-1] if sessions else None),
             })
+        overridden = any(
+            (overrides.get(alias_id) or {}).get("map_excluded")
+            for alias_id in candidate["alias_ids"]
+        )
+        placement = "excluded" if overridden else ref["placement"]
+        depends_on = [
+            str(edge.get("to")) for edge in relations
+            if edge.get("from") == resource_id and edge.get("type") == "depends_on"
+        ]
+        depends_on.extend(
+            str(edge.get("from")) for edge in relations
+            if edge.get("to") == resource_id and edge.get("type") == "blocks"
+        )
         resources.append({
             **{key: fact.get(key) for key in (
                 "id", "card_id", "type", "kind", "resource_type", "ref_id",
                 "url", "subtitle", "locator", "status", "status_source",
                 "status_fetched_at", "status_error", "fingerprint", "mtime",
                 "summary", "category", "importance", "enrichment_state",
+                "provider_identity",
             ) if fact.get(key) not in (None, "")},
             "id": resource_id,
             "alias_ids": candidate["alias_ids"],
@@ -527,12 +688,21 @@ def project(snapshot: dict, root: dict, cards: list[dict],
             "repo": _repo_name(fact),
             "owners": owner_cards,
             "evidence_strength": candidate["evidence_strength"],
-            "disposition": ref["disposition"],
+            "placement": placement,
+            # Compatibility name retained for the already-accepted UI module;
+            # the Snapshot authority uses the v2 placement vocabulary.
+            "disposition": {
+                "current": "current_delivery", "history": "process_history",
+                "research": "research_evidence", "excluded": "excluded",
+                "unresolved": "unresolved",
+            }[placement],
             "role": ref["role"],
             "reason": ref["reason"],
-            "workstream_id": ref["workstream_id"],
-            "order_hint": ref.get("order_hint"),
-            "depends_on": ref.get("depends_on") or [],
+            "phase": ref.get("phase"),
+            "workstream_id": "current",
+            "order_hint": order_by_id.get(resource_id),
+            "depends_on": list(dict.fromkeys(depends_on)),
+            "map_excluded": overridden,
             "status_bucket": _status_bucket(str(fact.get("status") or "")),
             "merge_gate": (
                 _gate_projection(fact)
@@ -540,7 +710,20 @@ def project(snapshot: dict, root: dict, cards: list[dict],
             ),
         })
 
-    current = [row for row in resources if row["disposition"] == "current_delivery"]
+    current = [row for row in resources if row["placement"] == "current"]
+    removed = [row for row in resources if row.get("map_excluded")]
+    history = [
+        row for row in resources
+        if row["placement"] == "history" and not row.get("map_excluded")
+    ]
+    research = [
+        row for row in resources
+        if row["placement"] == "research" and not row.get("map_excluded")
+    ]
+    unresolved = [
+        row for row in resources
+        if row["placement"] == "unresolved" and not row.get("map_excluded")
+    ]
     current.sort(key=lambda row: (
         ["MR", "PR", "ISSUE", "CR", "DEPLOY", "DOC", "REPORT", "CHANGE", "LINK"]
         .index(row["map_type"])
@@ -588,9 +771,12 @@ def project(snapshot: dict, root: dict, cards: list[dict],
         })
     independent = [row["id"] for row in ordered if row["order_hint"] is None]
 
+    suggested_actions = {
+        str(row.get("resource_id")) for row in snapshot.get("next_actions") or []
+    }
     attention = [
         row["id"] for row in current
-        if row["status_bucket"] == "bad"
+        if row["status_bucket"] == "bad" or row["id"] in suggested_actions
     ]
     stage_defs = [
         ("需求", {"ISSUE"}, "需求与验收边界"),
@@ -646,13 +832,18 @@ def project(snapshot: dict, root: dict, cards: list[dict],
         "map_error": error,
         "root_card": card_rows[0] if card_rows else {"id": root_id, "name": "资源总览"},
         "cards": card_rows,
-        "title": snapshot.get("title") or root.get("name") or "资源总览",
-        "summary": snapshot.get("summary") or "",
-        "focus": snapshot.get("focus") or "",
+        "title": (snapshot.get("epoch") or {}).get("title") or root.get("name") or "资源总览",
+        "summary": (snapshot.get("epoch") or {}).get("summary") or "",
+        "focus": (snapshot.get("epoch") or {}).get("focus") or "",
+        "epoch": snapshot.get("epoch") or {},
         "generated_at": snapshot.get("generated_at"),
         "candidate_revision": snapshot.get("candidate_revision"),
-        "workstreams": snapshot.get("workstreams") or [],
+        "workstreams": [],
         "resources": current,
+        "removed_resources": removed,
+        "history_resources": history,
+        "research_resources": research,
+        "unresolved_resources": unresolved,
         "groups": groups,
         "attention_resource_ids": attention,
         "stages": stages,
@@ -666,20 +857,23 @@ def project(snapshot: dict, root: dict, cards: list[dict],
             "title": "研究证据",
             "resource_ids": [
                 row["id"] for row in resources
-                if row["disposition"] == "research_evidence"
+                if row["placement"] == "research"
             ],
-        }] if any(row["disposition"] == "research_evidence" for row in resources) else [],
+        }] if any(row["placement"] == "research" for row in resources) else [],
         "diagnostics": {
             "candidate_count": len(candidates),
             "current_count": len(current),
             "process_count": sum(
-                row["disposition"] == "process_history" for row in resources
+                row["placement"] == "history" for row in resources
             ),
             "research_count": sum(
-                row["disposition"] == "research_evidence" for row in resources
+                row["placement"] == "research" for row in resources
             ),
             "excluded_count": sum(
-                row["disposition"] == "excluded" for row in resources
+                row["placement"] == "excluded" for row in resources
+            ),
+            "unresolved_count": sum(
+                row["placement"] == "unresolved" for row in resources
             ),
         },
     }
@@ -706,6 +900,13 @@ class TaskMapService:
     def _path(self, root_id: str) -> Path:
         return self.cache_dir / f"{self._key(root_id)}.json"
 
+    def _provider_path(self, root_id: str) -> Path:
+        return self.cache_dir / f"{self._key(root_id)}.providers.json"
+
+    def _history_path(self, root_id: str, epoch_id: str) -> Path:
+        safe_epoch = hashlib.sha256(epoch_id.encode()).hexdigest()[:20]
+        return self.cache_dir / "history" / self._key(root_id) / f"{safe_epoch}.json"
+
     def _load(self, root_id: str) -> dict | None:
         try:
             value = json.loads(self._path(root_id).read_text())
@@ -720,8 +921,33 @@ class TaskMapService:
         tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2))
         os.replace(tmp, target)
 
+    def _archive_epoch(self, root_id: str, snapshot: dict) -> None:
+        epoch_id = str((snapshot.get("epoch") or {}).get("id") or "")
+        if not epoch_id:
+            return
+        target = self._history_path(root_id, epoch_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        os.replace(tmp, target)
+
+    def _save_provider_index(self, root_id: str, projection: dict) -> None:
+        identities = sorted({
+            str(row.get("provider_identity")) for row in projection.get("resources") or []
+            if row.get("provider_identity") and row.get("status_bucket") != "done"
+        })
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        target = self._provider_path(root_id)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps({
+            "root_card_id": root_id, "updated_at": _utc_now(),
+            "identities": identities,
+        }, ensure_ascii=False, indent=2))
+        os.replace(tmp, target)
+
     def assemble(self, root: dict, cards: list[dict],
-                 resources_by_card: dict[str, list[dict]]) -> dict:
+                 resources_by_card: dict[str, list[dict]], *,
+                 overrides: dict[str, dict] | None = None) -> dict:
         cards = list(cards)
         if not cards or cards[0].get("id") != root.get("id"):
             cards = [root] + [
@@ -731,41 +957,86 @@ class TaskMapService:
         revision = _candidate_revision(root, cards, candidates)
         root_id = str(root.get("id") or "")
         cached = self._load(root_id)
-        fresh = bool(
+        usable = bool(
             cached
             and cached.get("schema_version") == SCHEMA_VERSION
             and cached.get("prompt_version") == PROMPT_VERSION
             and cached.get("root_generation") == root.get("generation")
+        )
+        fresh = bool(
+            usable
             and cached.get("candidate_revision") == revision
         )
         with self._lock:
             pending = root_id in self._pending
             error = self._errors.get(root_id, "")
-            retry_after = self._retry_after.get(root_id, 0)
-        if fresh:
-            return project(cached, root, cards, candidates, "ready")
-        snapshot = cached or fallback_snapshot(root, cards, candidates, revision)
-        if self.enabled and candidates and not pending and time.time() >= retry_after:
-            with self._lock:
-                if root_id not in self._pending:
-                    self._pending.add(root_id)
-                    self._errors.pop(root_id, None)
-                    self._executor.submit(
-                        self._run, root_id, dict(root), [dict(card) for card in cards],
-                        candidates, revision,
-                    )
-            pending = True
+        snapshot = cached if usable else fallback_snapshot(
+            root, cards, candidates, revision, cached if usable else None)
         state = (
-            "updating" if cached and pending
+            "ready" if fresh
+            else "updating" if usable and pending
             else "building" if pending
-            else "stale" if cached
+            else "stale" if usable
             else "deterministic"
         )
-        return project(snapshot, root, cards, candidates, state, error)
+        result = project(
+            snapshot, root, cards, candidates, state, error, overrides=overrides)
+        self._save_provider_index(root_id, result)
+        return result
+
+    def refresh(self, root: dict, cards: list[dict],
+                resources_by_card: dict[str, list[dict]], *,
+                signal: str = "refresh",
+                overrides: dict[str, dict] | None = None) -> bool | None:
+        """Schedule one Builder run.
+
+        ``True`` means scheduled, ``False`` means temporarily deferred by the
+        single-flight/backoff guard, and ``None`` means there are no candidates
+        to summarize.  It is never called from the synchronous Agent hook.
+        """
+        if not self.enabled:
+            return False
+        cards = list(cards)
+        if not cards or cards[0].get("id") != root.get("id"):
+            cards = [root] + [card for card in cards if card.get("id") != root.get("id")]
+        candidates = build_candidates(root, cards, resources_by_card)
+        if not candidates:
+            return None
+        revision = _candidate_revision(root, cards, candidates)
+        root_id = str(root.get("id") or "")
+        previous = self._load(root_id)
+        usable = bool(
+            previous
+            and previous.get("schema_version") == SCHEMA_VERSION
+            and previous.get("prompt_version") == PROMPT_VERSION
+            and previous.get("root_generation") == root.get("generation")
+        )
+        provider_snapshot = previous if usable else fallback_snapshot(
+            root, cards, candidates, revision, previous if usable else None)
+        self._save_provider_index(root_id, project(
+            provider_snapshot, root, cards, candidates, "stale",
+            overrides=overrides,
+        ))
+        with self._lock:
+            if (root_id in self._pending
+                    or time.time() < self._retry_after.get(root_id, 0)):
+                return False
+            self._pending.add(root_id)
+            self._errors.pop(root_id, None)
+        self._executor.submit(
+            self._run, root_id, dict(root), [dict(card) for card in cards],
+            candidates, revision, previous, signal,
+            dict(overrides or {}),
+        )
+        return True
 
     @staticmethod
-    def _prompt_payload(root: dict, cards: list[dict], candidates: list[dict]) -> dict:
+    def _prompt_payload(root: dict, cards: list[dict], candidates: list[dict], *,
+                        previous: dict | None = None,
+                        signal: str = "refresh",
+                        overrides: dict[str, dict] | None = None) -> dict:
         return {
+            "requested_signal": signal if signal in {"refresh", "new_epoch"} else "refresh",
             "root_card": {
                 "id": root.get("id"), "name": root.get("name"),
                 "progress": root.get("progress") or root.get("subtitle") or "",
@@ -789,13 +1060,26 @@ class TaskMapService:
                 "evidence_strength": row["evidence_strength"],
                 "hard_inclusion": row["hard_inclusion"],
                 "evidence_card_ids": row["evidence_card_ids"],
+                "provenance": row["provenance"],
             } for row in candidates],
+            "previous_snapshot": previous if (
+                previous and previous.get("schema_version") == SCHEMA_VERSION
+            ) else None,
+            "user_overrides": {
+                resource_id: {"map_excluded": True}
+                for resource_id, override in (overrides or {}).items()
+                if override.get("map_excluded")
+            },
         }
 
-    def _prompt(self, root: dict, cards: list[dict], candidates: list[dict]) -> str:
+    def _prompt(self, root: dict, cards: list[dict], candidates: list[dict], *,
+                previous: dict | None = None, signal: str = "refresh",
+                overrides: dict[str, dict] | None = None) -> str:
         prompt_file = Path(__file__).resolve().parent.parent / "prompts" / "build-task-map.md"
         instructions = prompt_file.read_text(encoding="utf-8")
-        payload = self._prompt_payload(root, cards, candidates)
+        payload = self._prompt_payload(
+            root, cards, candidates, previous=previous,
+            signal=signal, overrides=overrides)
         encoded = json.dumps(payload, ensure_ascii=False)
         if len(instructions) + len(encoded) > MAX_PROMPT_CHARS:
             for row in payload["candidates"]:
@@ -829,16 +1113,41 @@ class TaskMapService:
         return text, rc
 
     def _run(self, root_id: str, root: dict, cards: list[dict],
-             candidates: list[dict], revision: str) -> None:
+             candidates: list[dict], revision: str,
+             previous: dict | None, signal: str,
+             overrides: dict[str, dict]) -> None:
         error = ""
         try:
-            raw, rc = self._call_worker(root, self._prompt(root, cards, candidates))
+            raw, rc = self._call_worker(root, self._prompt(
+                root, cards, candidates, previous=previous,
+                signal=signal, overrides=overrides))
             if rc != 0:
                 raise RuntimeError(str(raw or f"worker exited {rc}")[:300])
-            snapshot = validate_snapshot(str(raw or ""), root, cards, candidates, revision)
+            snapshot = validate_snapshot(
+                str(raw or ""), root, cards, candidates, revision,
+                previous=previous, requested_signal=signal)
+            # A user exclusion is a projection override, not AI authority.
+            # Preserve the underlying placement so "restore" is immediate and
+            # cannot strand the resource outside both current and removed rows.
+            previous_refs = {
+                row.get("resource_id"): row
+                for row in (previous or {}).get("resources") or []
+            }
+            for row in snapshot.get("resources") or []:
+                if (overrides.get(str(row.get("resource_id"))) or {}).get(
+                        "map_excluded") and row.get("resource_id") in previous_refs:
+                    row["placement"] = previous_refs[row["resource_id"]].get(
+                        "placement", row["placement"])
+            if (previous and (snapshot.get("epoch_decision") or {}).get("action")
+                    == "start_new"):
+                self._archive_epoch(root_id, previous)
             # A newer request may already have entered the executor.  The file
             # remains harmless because assemble verifies its revision before use.
             self._save(root_id, snapshot)
+            self._save_provider_index(root_id, project(
+                snapshot, root, cards, candidates, "ready",
+                overrides=overrides,
+            ))
         except Exception as exc:
             error = str(exc)[:300]
         with self._lock:
@@ -866,3 +1175,20 @@ class TaskMapService:
 
     def close(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+
+
+def current_provider_identities(
+        cache_dir: str | Path, active_root_ids: set[str] | None = None) -> set[str]:
+    """Return the derived allow-list for the cheap three-minute status sweep."""
+    directory = Path(cache_dir) / "task-maps"
+    identities: set[str] = set()
+    for path in directory.glob("*.providers.json"):
+        try:
+            value = json.loads(path.read_text())
+            if (active_root_ids is not None
+                    and str(value.get("root_card_id") or "") not in active_root_ids):
+                continue
+            identities.update(str(item) for item in value.get("identities") or [] if item)
+        except Exception:
+            continue
+    return identities

@@ -102,7 +102,9 @@ def test_subcard_close_orders_authority_cleanup_finalize_and_projection(
     steps = []
     h = _handler()
     h._subcard_cwd = lambda _sid: None
-    h._close_terminal = lambda _sid: steps.append("cleanup")
+    h._close_terminal = lambda _sid, **_kwargs: (
+        steps.append("cleanup") or True
+    )
     h._control_work_state = lambda _identity, state, **_kwargs: (
         steps.append("sqlite:" + state)
         or {"id": "card::sub", "work_state": state}

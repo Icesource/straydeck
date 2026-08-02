@@ -156,6 +156,10 @@ def test_v3_reader_migration_adds_typed_resource_overrides(tmp_path):
             "SELECT COUNT(*) FROM sqlite_master "
             "WHERE type='table' AND name='resource_overrides'"
         ).fetchone()[0] == 1
+        assert "map_excluded" in {
+            row["name"] for row in con.execute(
+                "PRAGMA table_info(resource_overrides)")
+        }
 
 
 def test_v4_terminal_migration_adds_separate_runtime_registry(tmp_path):
@@ -673,15 +677,25 @@ def test_resource_overrides_are_card_scoped_revisioned_user_choices(store):
     assert hidden["revision"] == 1
     assert store.resource_overrides(a["card_id"])["resource-one"]["hidden"] is True
     assert store.resource_overrides(b["card_id"]) == {}
+    assert store.set_resource_override(
+        a["card_id"], "resource-one", hidden=True,
+        expected_revision=0, event_id="hide-resource",
+    )["revision"] == 1
+    excluded = store.set_resource_override(
+        a["card_id"], "resource-one", map_excluded=True,
+        expected_revision=1, event_id="exclude-from-map",
+    )
+    assert excluded["revision"] == 2
+    assert excluded["hidden"] == 1
+    assert excluded["map_excluded"] == 1
+    override = store.resource_overrides(a["card_id"])["resource-one"]
+    assert override["hidden"] is True
+    assert override["map_excluded"] is True
     with pytest.raises(StaleRevisionError):
         store.set_resource_override(
             a["card_id"], "resource-one", hidden=False,
             expected_revision=0, event_id="stale-show-resource",
         )
-    assert store.set_resource_override(
-        a["card_id"], "resource-one", hidden=True,
-        expected_revision=0, event_id="hide-resource",
-    )["revision"] == 1
 
 
 def test_resident_chat_and_cards_share_one_stable_typed_tab_order(store):

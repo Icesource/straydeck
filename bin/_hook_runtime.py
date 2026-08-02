@@ -107,10 +107,11 @@ def dispatch(payload: dict, agent: str = "claude") -> list[str]:
     except Exception:
         pass
     if event == "UserPromptSubmit":
-        for name, filename in (
-            ("_stray_subcard_context", "subcard-context.py"),
-            ("_stray_resource_context", "resource-context.py"),
-        ):
+        # DD-053: Task Map is a human-facing derived view.  The former resource
+        # context re-injected up to 20 artifacts every three turns and caused
+        # unbounded transcript/token growth.  Agents can query the map or the
+        # Provider on demand; only parent/sub-card coordination remains here.
+        for name, filename in (("_stray_subcard_context", "subcard-context.py"),):
             try:
                 text = _load(name, filename).context_for_payload(payload)
                 if text:

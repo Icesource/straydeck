@@ -32,7 +32,13 @@
   const esc = value => String(value == null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  const byId = id => (S.data && S.data.resources || []).find(row => row.id === id);
+  const allResources = () => S.data ? [
+    ...(S.data.resources || []),
+    ...(S.data.history_resources || []),
+    ...(S.data.research_resources || []),
+    ...(S.data.unresolved_resources || []),
+  ] : [];
+  const byId = id => allResources().find(row => row.id === id);
   const typeClass = type => String(type || 'LINK').toLowerCase().replace(/[^a-z0-9-]/g, '');
   const roleLabel = role => ({
     requirement: '需求边界', design_basis: '设计依据', implementation: '实现交付',
@@ -207,7 +213,8 @@
       .tm-wing-group{border-bottom:1px solid rgba(255,255,255,.065);--tm-wing-type:var(--ink-dim)}.tm-wing-group summary{list-style:none;display:grid;grid-template-columns:48px minmax(0,1fr) auto;padding:8px 6px;cursor:pointer;font-size:9.5px;background:color-mix(in srgb,var(--tm-wing-type) 5%,transparent)}.tm-wing-group summary::-webkit-details-marker{display:none}.tm-wing-group summary b{color:var(--tm-wing-type)}.tm-wing-group summary span{color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-group summary i{font-style:normal;color:var(--ink-faint)}
       .tm-wing-group.mr,.tm-wing-group.pr{--tm-wing-type:#78afd2}.tm-wing-group.issue{--tm-wing-type:#d2a552}.tm-wing-group.doc{--tm-wing-type:#a793cf}.tm-wing-group.report{--tm-wing-type:#72b6a7}.tm-wing-group.cr,.tm-wing-group.deploy{--tm-wing-type:#c38e66}
       .tm-wing-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--ink-dim);padding:7px 3px;text-align:left;cursor:pointer}.tm-wing-row:hover,.tm-wing-row.on{background:rgba(255,255,255,.035);color:var(--ink)}.tm-wing-row b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-row small{display:block;margin-top:2px;color:var(--ink-faint);font-size:8.5px}.tm-wing-row span{font-size:8.5px;white-space:nowrap}
-      .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
+      .tm-wing-removed{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 5px;border-top:1px solid rgba(255,255,255,.05);color:var(--ink-dim)}.tm-wing-removed b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-removed button{border:0;background:transparent;color:#78afd2;font:9px var(--sans);cursor:pointer}
+      .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button.quiet{color:var(--ink-faint)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
       /* The resource map is a reading surface: keep its smallest useful copy
          above the denser terminal chrome instead of inheriting prototype scale. */
       body.surface-mode .termmask.task-map-surface{--ink-dim:#b3b3bc;--ink-faint:#858792}
@@ -480,7 +487,8 @@
 
   function selectedResource() {
     const rows = currentRows();
-    let row = rows.find(item => item.id === S.selectedId);
+    let row = byId(S.selectedId);
+    if (row && S.ownerId && !(row.owners || []).some(owner => owner.id === S.ownerId)) row = null;
     if (!row) {
       row = (S.data && S.data.attention_resource_ids || []).map(byId).find(item => item && rows.includes(item)) || rows[0];
       S.selectedId = row && row.id || '';
@@ -510,7 +518,20 @@
     const diagnostics = S.data.diagnostics || {};
     const diagnosticLine = diagnostics.excluded_count
       ? `<div class="tm-wing-diag">已过滤 ${diagnostics.excluded_count} 项未进入当前视图的资源</div>` : '';
-    if (!row) return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>资源详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>其他资源</h3>${quick || '<div class="tm-empty">暂无资源</div>'}</div></div></div>`;
+    const removed = S.data.removed_resources || [];
+    const removedHtml = removed.length ? `<details class="tm-wing-group" open><summary><b>已移出</b><span>${removed.length} 项</span><i>−</i></summary><div>${removed.map(item => `<div class="tm-wing-removed"><b>${esc(item.display_title)}</b><button data-tm-restore="${esc(item.id)}">恢复</button></div>`).join('')}</div></details>` : '';
+    const secondary = [
+      ['待确认', S.data.unresolved_resources || []],
+      ['过程记录', S.data.history_resources || []],
+      ['研究证据', S.data.research_resources || []],
+    ].filter(([, items]) => items.length).map(([label, items]) => (
+      `<details class="tm-wing-group"><summary><b>${label}</b><span>${items.length} 项</span><i>+</i></summary>`
+      + `<div>${items.map(item => resourceRow(item, 'tm-wing-row')).join('')}</div></details>`
+    )).join('');
+    if (!row) {
+      const inventory = quick + secondary + removedHtml;
+      return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>资源详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>其他资源</h3>${inventory || '<div class="tm-empty">暂无资源</div>'}${diagnosticLine}</div></div></div>`;
+    }
     const childOwner = (row.owners || []).find(item => !item.is_root && item.session_id);
     const source = (row.owners || []).map(item => `<span class="tm-chip">${esc(item.is_root ? '主卡' : '子卡')} · ${esc(item.name)}</span>`).join('');
     const relation = relationText(row);
@@ -526,9 +547,10 @@
       + (row.merge_gate ? `<section class="tm-inspect-block"><h4>合并前检查</h4><p>${['comments', 'blocking_ci', 'review_evidence'].map(key => `<span class="tm-chip">${esc(gateLabel(key, row.merge_gate[key]))}</span>`).join('')}</p></section>` : '')
       + (source ? `<section class="tm-inspect-block"><h4>由谁推进</h4><p>${source}</p></section>` : '')
       + (relation ? `<section class="tm-inspect-block"><h4>依赖关系</h4><p>${esc(relation)}</p></section>` : '') + `</div>`
-      + `<div class="tm-wing"><h3>其他资源</h3>${quick}${diagnosticLine}</div></div>`
+      + `<div class="tm-wing"><h3>其他资源</h3>${quick}${secondary}${removedHtml}${diagnosticLine}</div></div>`
       + `<div class="tm-inspect-actions"><button class="primary" data-tm-open${row.url ? '' : ' disabled'}>打开原工具</button>`
-      + `<button data-tm-enter-card${childOwner ? '' : ' disabled'}>进入负责子卡</button></div></div>`;
+      + `<button data-tm-enter-card${childOwner ? '' : ' disabled'}>进入负责子卡</button>`
+      + `<button class="quiet" data-tm-exclude${row.placement === 'current' ? '' : ' disabled'}>移出当前地图</button></div></div>`;
   }
 
   function render() {
@@ -609,7 +631,33 @@
           if (owner) callbacks.enterCard(owner);
         };
       });
+      root.querySelectorAll('[data-tm-exclude]').forEach(node => {
+        node.onclick = () => {
+          const row = selectedResource();
+          if (row) updateOverride('exclude_from_current', row.id);
+        };
+      });
+      root.querySelectorAll('[data-tm-restore]').forEach(node => {
+        node.onclick = () => updateOverride('restore_to_current', node.dataset.tmRestore);
+      });
     });
+  }
+
+  async function updateOverride(action, resourceId) {
+    if (!S.rootId || !resourceId) return;
+    try {
+      const response = await fetch(`${callbacks.origin()}/api/task-map/override`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ card: S.rootId, resource_id: resourceId, action }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
+      S.selectedId = '';
+      callbacks.notify(action === 'exclude_from_current' ? '已移出当前地图' : '已恢复到当前地图');
+      await load(false);
+    } catch (error) {
+      callbacks.notify(`资源纠错失败：${error && error.message || error}`);
+    }
   }
 
   async function copyText(text) {

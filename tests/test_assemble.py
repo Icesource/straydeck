@@ -16,15 +16,20 @@ COLD_LA = "2026-06-01T10:00:00Z"     # way outside 48h
 def mk_summary(sid, *, la=HOT_LA, cwd="/repo/myproj", turns="5",
                sg="active", title="", tasks="", artifacts="", blockers="",
                next_step="", awaiting="", goal="修复 HSF 超时问题。细节略。",
-               state="已定位根因,准备提 MR。"):
+               state="已定位根因,准备提 MR。", resource_signal="none",
+               resource_reason=""):
     fm = {"session_id": sid, "cwd": cwd, "last_activity_at": la,
-          "user_turns": turns, "status_guess": sg}
+          "user_turns": turns, "status_guess": sg,
+          "resource_map_signal": resource_signal,
+          "updated_at": la}
     if title:
         fm["title"] = title
     if next_step:
         fm["next_step"] = next_step
     if awaiting:
         fm["awaiting_user"] = awaiting
+    if resource_reason:
+        fm["resource_map_reason"] = resource_reason
     raw = f"session_id: {sid}\nlast_activity_at: {la}\n"
     raw += tasks + artifacts + blockers
     body = f"# 目标\n{goal}\n# 当前状态\n{state}\n"
@@ -74,6 +79,20 @@ def test_status_mapping():
               mk_summary("s3", sg="active")])
     by_sid = {c["sessions"][0]: c["status"] for c in cards_of(mm)}
     assert by_sid == {"s1": "done", "s2": "paused", "s3": "active"}
+
+
+def test_resource_map_signal_is_bounded_and_projected():
+    cards = cards_of(run([
+        mk_summary("s1", resource_signal="refresh",
+                   resource_reason="新建实际 MR 并明确依赖"),
+        mk_summary("s2", resource_signal="invented", resource_reason="noise"),
+    ]))
+    by_sid = {card["sessions"][0]: card for card in cards}
+    assert by_sid["s1"]["resource_map_signal"] == "refresh"
+    assert by_sid["s1"]["resource_map_reason"] == "新建实际 MR 并明确依赖"
+    assert by_sid["s1"]["resource_map_signal_at"] == HOT_LA
+    assert by_sid["s2"]["resource_map_signal"] == "none"
+    assert "resource_map_reason" not in by_sid["s2"]
 
 
 def test_mechanical_transcript_artifacts_join_layer1_artifacts():

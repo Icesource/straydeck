@@ -468,6 +468,7 @@ except Exception as _resource_enrichment_error:
 
 try:
     import _task_map
+    import _task_map_pipeline
     _TASK_MAP = _task_map.TaskMapService(
         CACHE_DIR,
         enabled=(not _NO_BG and os.environ.get("STRAY_TASK_MAP_AI", "1") != "0"),
@@ -475,9 +476,11 @@ try:
         # understanding and follows the configured worker Agent.
         worker_factory=lambda _card: _background_worker(),
     )
+    _TASK_MAP_COORDINATOR = _task_map_pipeline.Coordinator(CACHE_DIR)
 except Exception as _task_map_error:
     print(f"[serve] task map unavailable: {_task_map_error}", file=sys.stderr)
     _TASK_MAP = None
+    _TASK_MAP_COORDINATOR = None
 
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
@@ -3456,9 +3459,9 @@ RESOURCE_EVENTS_JSON = CACHE_DIR / "resource-events.json"   # DD-035 S4 transiti
 # elsewhere), so we refresh proactively on a timer rather than only on-view.
 # Kept lean: only two "free" optimizations survive — terminal resources are never
 # re-queried, and errored ones back off — everything else is just the interval.
-_RES_POLL_INTERVAL = 600.0        # poll every 10 min
+_RES_POLL_INTERVAL = 180.0        # current-map Provider facts every 3 min
 _RES_POLL_IDLE_PAUSE = 7200.0     # pause polling if nobody's opened the dashboard in 2h
-_RES_POLL_TTL = 540.0             # don't re-query a resource fetched < 9 min ago (e.g. a manual ⟳)
+_RES_POLL_TTL = 170.0             # leave margin before the next 3 min sweep
 _RES_POLL_ACTIVE_DAYS = 30.0      # skip resources on cards untouched > 30 days
 _RES_POLL_BUDGET = 60             # per-cycle safety cap (well above the typical ~30 non-terminal)
 _DASHBOARD_LAST_VIEW = [0.0]      # wall-clock of the last /api/data render (drives idle-pause)
@@ -3512,7 +3515,8 @@ def _run_status_cli(argv: list) -> str:
 
 def _resource_status_sweep(mindmap: dict, budget: int = 60,
                            force_artifacts: list = None,
-                           ttl_sec: float = None, active_days: float = None) -> list:
+                           ttl_sec: float = None, active_days: float = None,
+                           allowed_identities: set[str] | None = None) -> list:
     """One refresh pass. Holds the sidecar lock for the whole read-run-write so
     the manual button and the background poll can't clobber each other."""
     if _status_refresh is None:
@@ -3539,6 +3543,11 @@ def _resource_status_sweep(mindmap: dict, budget: int = 60,
                 mindmap, sidecar, now_ts,
                 ttl_sec if ttl_sec is not None else _RES_POLL_TTL,
                 active_days if active_days is not None else _RES_POLL_ACTIVE_DAYS)]
+            if allowed_identities is not None:
+                due = [
+                    artifact for artifact in due
+                    if str(artifact.get("identity") or "") in allowed_identities
+                ]
         events = _status_refresh.run_sweep(
             due, providers, run=_run_status_cli, now_iso=_now_iso(),
             sidecar=sidecar, which=which, budget=budget)
@@ -3629,11 +3638,7 @@ def _attach_dimmed(mindmap: dict) -> int:
 
 
 def _resource_poll_loop() -> None:
-    """DD-035: the background resource poll. Every interval, refresh non-terminal
-    resources across recently-active cards — so a CR/MR coming back for review
-    raises the card's band even while you're working elsewhere. Pauses itself when
-    the dashboard's been idle a while, so a laptop left open doesn't keep hitting
-    the platform for nobody."""
+    """Refresh only non-terminal Provider facts in active Task Map projections."""
     if _status_refresh is None:
         return
     while True:
@@ -3644,7 +3649,17 @@ def _resource_poll_loop() -> None:
             mm = json.loads(DASHBOARD_JSON.read_text())
             _attach_resource_urls(mm)              # backfill urls
             _attach_resource_identity(mm)          # canonical identity + deploy app_id
-            evs = _resource_status_sweep(mm, budget=_RES_POLL_BUDGET)
+            store = _control_store()
+            active_roots = {
+                str(card.get("id") or "") for card in (store.cards() if store else [])
+                if not card.get("parent_id")
+                and str(card.get("work_state") or "active") == "active"
+            }
+            identities = _task_map.current_provider_identities(
+                CACHE_DIR, active_root_ids=active_roots)
+            evs = _resource_status_sweep(
+                mm, budget=_RES_POLL_BUDGET,
+                allowed_identities=identities)
             if evs:
                 print(f"[resource-poll] {len(evs)} status transition(s)")
         except Exception:
@@ -5435,76 +5450,74 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(503, {"error": "task map unavailable"})
         q = parse_qs(urlparse(self.path).query)
         requested = (q.get("card") or q.get("id") or [""])[0]
-        store = _control_store()
-        if store is None:
-            return self._reply(503, {"error": "control plane unavailable"})
         try:
-            card_id = store.resolve_card_id(requested)
-            states = store.cards()
-        except Exception:
-            card_id, states = None, []
-        if not card_id:
-            return self._reply(404, {"error": "card not found"})
-        state_by_id = {str(row.get("id") or ""): row for row in states}
-        selected = state_by_id.get(card_id)
-        if not selected:
-            return self._reply(404, {"error": "card not found"})
-
-        # Walk to the stable root, then include every descendant in stable
-        # creation order. DOM tabs and current sessions never define scope.
-        root_state = selected
-        seen = set()
-        while root_state.get("parent_id") and root_state["id"] not in seen:
-            seen.add(root_state["id"])
-            parent = state_by_id.get(str(root_state.get("parent_id") or ""))
-            if not parent:
-                break
-            root_state = parent
-        family_states = [root_state]
-        family_ids = {str(root_state["id"])}
-        changed = True
-        while changed:
-            changed = False
-            for row in sorted(states, key=lambda item: (
-                    str(item.get("created_at") or ""), str(item.get("id") or ""))):
-                row_id = str(row.get("id") or "")
-                if row_id in family_ids:
-                    continue
-                if str(row.get("parent_id") or "") in family_ids:
-                    family_states.append(row)
-                    family_ids.add(row_id)
-                    changed = True
-
-        cards = []
-        resources_by_card = {}
-        for state in family_states:
-            projection = self._reader_card(str(state["id"]))
-            if not projection:
-                continue
-            projection.update({
-                "parent_id": state.get("parent_id"),
-                "generation": state.get("generation"),
-                "cwd": state.get("cwd") or projection.get("cwd"),
-                "worktree": state.get("worktree") or projection.get("worktree"),
-                "current_session_id": state.get("current_session_id"),
-            })
-            collected = self._collect_reader_resources(projection)
-            if collected is None:
-                return self._reply(503, {"error": "control plane unavailable"})
-            cards.append(projection)
-            resources_by_card[projection["id"]] = collected.get("resources") or []
-        if not cards:
-            return self._reply(404, {"error": "card projections unavailable"})
-        root = next(
-            (card for card in cards if card.get("id") == root_state.get("id")),
-            cards[0],
-        )
-        try:
-            result = _TASK_MAP.assemble(root, cards, resources_by_card)
+            family = _collect_task_map_family(requested)
+            store, root_state, root, cards, resources_by_card = family
+            overrides = store.resource_overrides(str(root_state["id"]))
+            if (q.get("refresh") or [""])[0] in {"1", "true", "yes"}:
+                if _TASK_MAP_COORDINATOR is not None:
+                    _TASK_MAP_COORDINATOR.force(str(root_state["id"]))
+                scheduled = _TASK_MAP.refresh(
+                    root, cards, resources_by_card,
+                    signal="refresh", overrides=overrides)
+                if _TASK_MAP_COORDINATOR is not None and scheduled is not False:
+                    _TASK_MAP_COORDINATOR.mark_dispatched(str(root_state["id"]))
+            result = _TASK_MAP.assemble(
+                root, cards, resources_by_card, overrides=overrides)
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except RuntimeError as error:
+            return self._reply(503, {"error": str(error)})
         except Exception as error:
             return self._reply(500, {"error": "task map assembly failed",
                                      "detail": str(error)[:300]})
         return self._reply(200, result)
+    def _handle_task_map_override(self, body: dict):
+        if _TASK_MAP is None or _READER is None:
+            return self._reply(503, {"error": "task map unavailable"})
+        requested = str(body.get("card") or body.get("card_id") or "").strip()
+        resource_id = str(body.get("resource_id") or body.get("rid") or "").strip()
+        action = str(body.get("action") or "").strip()
+        if not requested or not resource_id or action not in {
+                "exclude_from_current", "restore_to_current"}:
+            return self._reply(400, {
+                "error": "card, resource_id and a valid task-map action are required"
+            })
+        try:
+            store, root_state, root, cards, resources_by_card = _collect_task_map_family(
+                requested)
+            root_id = str(root_state["id"])
+            overrides = store.resource_overrides(root_id)
+            projection = _TASK_MAP.assemble(
+                root, cards, resources_by_card, overrides=overrides)
+            known_ids = {
+                str(row.get("id")) for row in (
+                    (projection.get("resources") or [])
+                    + (projection.get("removed_resources") or []))
+            }
+            if resource_id not in known_ids:
+                return self._reply(404, {"error": "resource not found in task map"})
+            current = overrides.get(resource_id) or {}
+            changed = store.set_resource_override(
+                root_id, resource_id,
+                map_excluded=action == "exclude_from_current",
+                expected_revision=body.get("expected_revision", current.get("revision", 0)),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {"error": "stale_revision", "detail": str(error)})
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except RuntimeError as error:
+            return self._reply(503, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {"error": "task map override failed",
+                                     "detail": str(error)[:300]})
+        return self._reply(200, {
+            "ok": True, "root_card_id": root_id, "resource_id": resource_id,
+            "map_excluded": action == "exclude_from_current",
+            "revision": changed.get("revision"),
+        })
     def _handle_reader_content(self):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
@@ -5813,6 +5826,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/happy-register": "_handle_happy_register",
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
+        "/api/task-map/override": "_handle_task_map_override",
         "/api/upload-image": "_handle_upload_image",
         "/api/control-plane/import": "_handle_control_plane_import",
         "/api/cards/open": "_handle_card_open",
@@ -7688,6 +7702,102 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"ok": False, "error": str(e)})
 
 
+def _collect_task_map_family(requested: str):
+    """Thin serve adapter: resolve a Card family, then collect Reader facts."""
+    store = _control_store()
+    if store is None:
+        raise RuntimeError("control plane unavailable")
+    card_id = store.resolve_card_id(requested)
+    if not card_id:
+        raise KeyError("card not found")
+    states = store.cards()
+    resolved = _task_map_pipeline.family_for_card(states, card_id)
+    if not resolved:
+        raise KeyError("card not found")
+    root_state, family_states = resolved
+    handler = object.__new__(Handler)
+    cards = []
+    resources_by_card = {}
+    for state in family_states:
+        projection = Handler._reader_card(handler, str(state["id"]))
+        if not projection:
+            continue
+        projection.update({
+            "parent_id": state.get("parent_id"),
+            "generation": state.get("generation"),
+            "cwd": state.get("cwd") or projection.get("cwd"),
+            "worktree": state.get("worktree") or projection.get("worktree"),
+            "current_session_id": state.get("current_session_id"),
+        })
+        collected = Handler._collect_reader_resources(handler, projection)
+        if collected is None:
+            raise RuntimeError("control plane unavailable")
+        cards.append(projection)
+        resources_by_card[projection["id"]] = collected.get("resources") or []
+    if not cards:
+        raise KeyError("card projections unavailable")
+    root = next(
+        (card for card in cards if card.get("id") == root_state.get("id")),
+        cards[0],
+    )
+    return store, root_state, root, cards, resources_by_card
+
+
+def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
+    """Observe cheap summary signals; collect facts only when one family is due."""
+    if (_TASK_MAP is None or not _TASK_MAP.enabled
+            or _TASK_MAP_COORDINATOR is None):
+        return
+    while not stop_event.wait(15):
+        try:
+            store = _control_store()
+            if store is None:
+                continue
+            states = store.cards()
+            try:
+                dashboard = _canonical_card_mindmap(json.loads(DASHBOARD_JSON.read_text()))
+            except Exception:
+                dashboard = {}
+            derived = {
+                str(card.get("id") or ""): card
+                for ws in dashboard.get("workspaces", []) or []
+                for card in ws.get("initiatives", []) or []
+            }
+            active_roots = {}
+            for state in states:
+                if str(state.get("work_state") or "active") != "active":
+                    continue
+                resolved = _task_map_pipeline.family_for_card(states, str(state.get("id") or ""))
+                if not resolved:
+                    continue
+                root_state, family_states = resolved
+                if str(root_state.get("work_state") or "active") != "active":
+                    continue
+                active_roots[str(root_state["id"])] = family_states
+            _TASK_MAP_COORDINATOR.forget_inactive(set(active_roots))
+            for root_id, family_states in active_roots.items():
+                observed = []
+                for state in family_states:
+                    card_id = str(state.get("id") or "")
+                    observed.append({**state, **(derived.get(card_id) or {}), "id": card_id})
+                _TASK_MAP_COORDINATOR.observe(root_id, observed)
+                decision = _TASK_MAP_COORDINATOR.due(root_id)
+                if not decision:
+                    continue
+                current_store, root_state, root, cards, resources = (
+                    _collect_task_map_family(root_id))
+                overrides = current_store.resource_overrides(str(root_state["id"]))
+                scheduled = _TASK_MAP.refresh(
+                    root, cards, resources, signal=decision["signal"],
+                    overrides=overrides)
+                # A pending/backed-off Builder keeps the coalesced signal.  A
+                # scheduled run or an empty candidate set consumes it once.
+                if scheduled is not False:
+                    _TASK_MAP_COORDINATOR.mark_dispatched(root_id)
+        except Exception as error:
+            print(f"[task-map-pipeline] {str(error)[:240]}", file=sys.stderr)
+
+
 def _dashboard_empty() -> bool:
     try:
         data = json.loads(DASHBOARD_JSON.read_text(encoding="utf-8"))
@@ -8376,11 +8486,21 @@ def serve(open_browser: bool = True, lan: bool = False):
             print("[serve] derived scheduler: tips every 2h, weekly Fri noon",
                   file=sys.stderr)
 
-            # DD-035: background resource-status poll (10 min, pauses when idle).
-            if _status_refresh is not None and (shutil.which("a1") or shutil.which("gh")):
+            # DD-053: current-map Provider facts refresh independently of AI.
+            if (_status_refresh is not None and _TASK_MAP is not None
+                    and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,
                                  name="ccw-resource-poll").start()
-                print("[serve] resource poll: every 10 min (pauses when dashboard idle 2h)",
+                print("[serve] resource poll: current map every 3 min (idle pause 2h)",
+                      file=sys.stderr)
+
+            if (_TASK_MAP is not None and _TASK_MAP.enabled
+                    and _TASK_MAP_COORDINATOR is not None):
+                threading.Thread(
+                    target=_task_map_pipeline_loop, args=(stop_scheduler,),
+                    daemon=True, name="ccw-task-map-pipeline",
+                ).start()
+                print("[serve] task map: session signal + one 45 min quiet fallback",
                       file=sys.stderr)
 
             # Background update-checker. Updates cache/update_state.json

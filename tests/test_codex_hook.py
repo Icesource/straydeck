@@ -40,7 +40,7 @@ def test_codex_main_wraps_shared_context_as_json(monkeypatch, capsys):
     }
 
 
-def test_claude_live_hook_keeps_shared_context_as_plain_stdout(tmp_path):
+def test_claude_live_hook_stops_automatic_resource_context(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for filename in ("live-hook.py", "_hook_runtime.py"):
@@ -58,7 +58,7 @@ def test_claude_live_hook_keeps_shared_context_as_plain_stdout(tmp_path):
         input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "sid-1"}),
         text=True, capture_output=True, env=env, check=True,
     )
-    assert result.stdout == "subcard update\nresource update\n"
+    assert result.stdout == "subcard update\n"
 
 
 def test_claude_live_hook_starts_one_interpreter(tmp_path):

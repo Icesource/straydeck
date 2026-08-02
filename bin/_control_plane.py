@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 LEGACY_IMPORT_VERSION = 2
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -351,6 +351,7 @@ class Store:
                       hidden INTEGER NOT NULL DEFAULT 0,
                       title TEXT,
                       pinned INTEGER NOT NULL DEFAULT 0,
+                      map_excluded INTEGER NOT NULL DEFAULT 0,
                       revision INTEGER NOT NULL DEFAULT 1,
                       updated_at TEXT NOT NULL,
                       PRIMARY KEY(card_id, resource_id)
@@ -496,6 +497,22 @@ class Store:
                     """
                 )
                 con.execute("PRAGMA user_version=5")
+                version = 5
+            if version < 6:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(resource_overrides)")
+                }
+                if "map_excluded" not in columns:
+                    con.execute(
+                        "ALTER TABLE resource_overrides ADD COLUMN "
+                        "map_excluded INTEGER NOT NULL DEFAULT 0"
+                    )
+                con.execute("PRAGMA user_version=6")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1333,10 +1350,12 @@ class Store:
             return {
                 row["resource_id"]: {
                     "hidden": bool(row["hidden"]), "title": row["title"],
-                    "pinned": bool(row["pinned"]), "revision": int(row["revision"]),
+                    "pinned": bool(row["pinned"]),
+                    "map_excluded": bool(row["map_excluded"]),
+                    "revision": int(row["revision"]),
                 }
                 for row in con.execute(
-                    "SELECT resource_id,hidden,title,pinned,revision "
+                    "SELECT resource_id,hidden,title,pinned,map_excluded,revision "
                     "FROM resource_overrides WHERE card_id=?",
                     (card_id,),
                 )
@@ -1346,6 +1365,7 @@ class Store:
                               hidden: bool | None = None,
                               title: str | None = None,
                               pinned: bool | None = None,
+                              map_excluded: bool | None = None,
                               expected_revision: int | None = None,
                               event_id: str | None = None) -> dict[str, Any]:
         resource_id = str(resource_id or "").strip()
@@ -1378,23 +1398,29 @@ class Store:
                 else row["title"] if row else None,
                 "pinned": int(bool(pinned)) if pinned is not None
                 else int(row["pinned"]) if row else 0,
+                "map_excluded": int(bool(map_excluded))
+                if map_excluded is not None
+                else int(row["map_excluded"]) if row else 0,
             }
             now = _now()
             con.execute(
                 "INSERT INTO resource_overrides"
-                "(card_id,resource_id,hidden,title,pinned,revision,updated_at) "
-                "VALUES(?,?,?,?,?,?,?) "
+                "(card_id,resource_id,hidden,title,pinned,map_excluded,revision,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(card_id,resource_id) DO UPDATE SET "
                 "hidden=excluded.hidden,title=excluded.title,pinned=excluded.pinned,"
-                "revision=excluded.revision,updated_at=excluded.updated_at",
+                "map_excluded=excluded.map_excluded,revision=excluded.revision,"
+                "updated_at=excluded.updated_at",
                 (card_id, resource_id, values["hidden"], values["title"],
-                 values["pinned"], revision + 1, now),
+                 values["pinned"], values["map_excluded"], revision + 1, now),
             )
             self._event(
                 con, "ResourceOverrideChanged", card_id=card_id,
                 payload={
                     "resource_id": resource_id, "hidden": bool(values["hidden"]),
-                    "pinned": bool(values["pinned"]), "revision": revision + 1,
+                    "pinned": bool(values["pinned"]),
+                    "map_excluded": bool(values["map_excluded"]),
+                    "revision": revision + 1,
                 },
                 event_id=event_id,
             )
