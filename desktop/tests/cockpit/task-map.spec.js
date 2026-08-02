@@ -122,9 +122,18 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-group.issue')).toContainText('ISSUE');
   await expect(page.locator('.tm-group.doc')).toContainText('DOC');
   await expect(page.locator('.tm-inspector')).toBeVisible();
+  await expect(page.locator('.tm-inspector-head')).toContainText('MR 详情');
   await expect(page.locator('.tm-inspector')).toContainText('hsfops-mini · Mini Mock 参数透传');
   await expect(page.locator('.tm-inspector')).toContainText('卡点 CI 失败');
-  await expect(page.locator('.tm-inspector')).toContainText('评论 待同步');
+  await expect(page.locator('.tm-inspector')).toContainText('评论 待检查');
+  await expect(page.locator('.tm-inspector')).toContainText('为什么需要关注');
+  await expect(page.locator('.tm-inspector')).toContainText('合并前检查');
+  await expect(page.locator('.tm-inspector')).toContainText('由谁推进');
+  await expect(page.locator('.tm-inspector')).toContainText('其他资源');
+  await expect(page.locator('.tm-inspector')).not.toContainText('强证据');
+  await expect(page.locator('.tm-inspector')).not.toContainText('依赖关系');
+  await expect(page.locator('[data-tm-enter-card]')).toHaveText('进入负责子卡');
+  await expect(page.locator('[data-tm-enter-card]')).toBeEnabled();
 
   await expect(page.locator('.tm-group.mr')).toHaveAttribute('open', '');
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('MR !193');

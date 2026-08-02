@@ -68,10 +68,10 @@
       comments: '评论', blocking_ci: '卡点 CI', review_evidence: '评审',
     };
     const values = {
-      unknown: '待同步', failed: '失败', present: '已有证据',
+      unknown: '待检查', failed: '失败', present: '已有意见',
       closed: '已闭环', passed: '通过', waived: '已说明豁免',
     };
-    return `${labels[key]} ${values[value] || value || '待同步'}`;
+    return `${labels[key]} ${values[value] || value || '待检查'}`;
   };
 
   function injectStyle() {
@@ -495,11 +495,11 @@
     const bits = [];
     if (upstream.length) bits.push(`依赖：${upstream.join('、')}`);
     if (downstream.length) bits.push(`影响：${downstream.join('、')}`);
-    return bits.join('；') || '当前地图没有已确认的对象关系。';
+    return bits.join('；');
   }
 
   function inspectorHtml() {
-    if (!S.data) return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>等待任务地图加载</p></header></div>`;
+    if (!S.data) return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>资源详情</h2><p>等待任务地图加载</p></header></div>`;
     const row = selectedResource();
     const groups = (S.data.groups || []).filter(group => (S.data.resources || []).some(item => item.map_type === group.type));
     const quick = groups.map(group => {
@@ -510,21 +510,25 @@
     const diagnostics = S.data.diagnostics || {};
     const diagnosticLine = diagnostics.excluded_count
       ? `<div class="tm-wing-diag">已过滤 ${diagnostics.excluded_count} 项未进入当前视图的资源</div>` : '';
-    if (!row) return `<div class="tm-inspector"><header class="tm-inspector-head"><div class="tm-kicker">主卡资源</div><h2>对象详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>资源速览</h3>${quick || '<div class="tm-empty">暂无资源</div>'}</div></div></div>`;
-    const owner = (row.owners || []).find(item => !item.is_root) || (row.owners || [])[0];
-    const source = (row.owners || []).map(item => `<span class="tm-chip">${esc(item.is_root ? '主卡' : '子卡')} · ${esc(item.name)}</span>`).join('')
-      + `<span class="tm-chip">${esc({ hard: '强证据', medium: '中证据', weak: '弱证据' }[row.evidence_strength] || '有来源')}</span>`;
-    return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>对象详情</h2></header>`
-      + `<div class="tm-inspector-scroll"><div class="tm-inspect"><div class="tm-inspect-role">${esc(roleLabel(row.role))} · ${esc(row.map_type)}</div>`
-      + `<h3>${esc(row.display_title)}</h3><div class="tm-inspect-id">${esc(row.display_id || row.id)}</div>`
-      + `<div class="tm-inspect-status ${statusTone(row)}">实时状态 · ${esc(statusText(row))}</div>`
-      + `<section class="tm-inspect-block"><h4>保留原因</h4><p>${esc(row.reason || '当前任务的准入资源。')}</p></section>`
-      + (row.merge_gate ? `<section class="tm-inspect-block"><h4>合并门槛</h4><p>${['comments', 'blocking_ci', 'review_evidence'].map(key => `<span class="tm-chip">${esc(gateLabel(key, row.merge_gate[key]))}</span>`).join('')}</p></section>` : '')
-      + `<section class="tm-inspect-block"><h4>来源</h4><p>${source}</p></section>`
-      + `<section class="tm-inspect-block"><h4>关系</h4><p>${esc(relationText(row))}</p></section></div>`
-      + `<div class="tm-wing"><h3>资源速览 · 原地展开</h3>${quick}${diagnosticLine}</div></div>`
+    if (!row) return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>资源详情</h2><p>当前没有准入资源</p></header><div class="tm-inspector-scroll"><div class="tm-wing"><h3>其他资源</h3>${quick || '<div class="tm-empty">暂无资源</div>'}</div></div></div>`;
+    const childOwner = (row.owners || []).find(item => !item.is_root && item.session_id);
+    const source = (row.owners || []).map(item => `<span class="tm-chip">${esc(item.is_root ? '主卡' : '子卡')} · ${esc(item.name)}</span>`).join('');
+    const relation = relationText(row);
+    const detailTitle = ({
+      MR: 'MR 详情', PR: 'PR 详情', ISSUE: 'Issue 详情', CR: '变更详情',
+      DEPLOY: '发布详情', DOC: '文档详情', REPORT: '报告详情',
+      CHANGE: '代码变更详情', LINK: '链接详情',
+    })[row.map_type] || '资源详情';
+    return `<div class="tm-inspector"><header class="tm-inspector-head"><h2>${detailTitle}</h2></header>`
+      + `<div class="tm-inspector-scroll"><div class="tm-inspect"><h3>${esc(row.display_title)}</h3><div class="tm-inspect-id">${esc(row.display_id || row.id)}</div>`
+      + `<div class="tm-inspect-status ${statusTone(row)}">当前状态 · ${esc(statusText(row))}</div>`
+      + `<section class="tm-inspect-block"><h4>为什么需要关注</h4><p>${esc(row.reason || '与当前任务交付直接相关。')}</p></section>`
+      + (row.merge_gate ? `<section class="tm-inspect-block"><h4>合并前检查</h4><p>${['comments', 'blocking_ci', 'review_evidence'].map(key => `<span class="tm-chip">${esc(gateLabel(key, row.merge_gate[key]))}</span>`).join('')}</p></section>` : '')
+      + (source ? `<section class="tm-inspect-block"><h4>由谁推进</h4><p>${source}</p></section>` : '')
+      + (relation ? `<section class="tm-inspect-block"><h4>依赖关系</h4><p>${esc(relation)}</p></section>` : '') + `</div>`
+      + `<div class="tm-wing"><h3>其他资源</h3>${quick}${diagnosticLine}</div></div>`
       + `<div class="tm-inspect-actions"><button class="primary" data-tm-open${row.url ? '' : ' disabled'}>打开原工具</button>`
-      + `<button data-tm-enter-card${owner && owner.session_id ? '' : ' disabled'}>进入子卡</button></div></div>`;
+      + `<button data-tm-enter-card${childOwner ? '' : ' disabled'}>进入负责子卡</button></div></div>`;
   }
 
   function render() {
@@ -601,8 +605,7 @@
       root.querySelectorAll('[data-tm-enter-card]').forEach(node => {
         node.onclick = () => {
           const row = selectedResource();
-          const owner = row && ((row.owners || []).find(item => !item.is_root && item.session_id)
-            || (row.owners || []).find(item => item.session_id));
+          const owner = row && (row.owners || []).find(item => !item.is_root && item.session_id);
           if (owner) callbacks.enterCard(owner);
         };
       });
