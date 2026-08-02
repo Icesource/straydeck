@@ -1,0 +1,319 @@
+"""DD-053 portable export/import contracts."""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+
+from _control_plane import Store  # noqa: E402
+from _agent import ClaudeAgent, CodexAgent  # noqa: E402
+from _transfer import TransferError, export_pack, import_pack, inspect_pack  # noqa: E402
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args], check=True,
+        capture_output=True, text=True,
+    )
+    return result.stdout.strip()
+
+
+def _seed_source(tmp_path: Path) -> dict:
+    source = tmp_path / "source"
+    cache = source / "cache"
+    home = source / "home"
+    project = source / "code" / "demo"
+    project.mkdir(parents=True)
+    _git(project, "init", "-b", "main")
+    _git(project, "config", "user.email", "stray@example.test")
+    _git(project, "config", "user.name", "Stray Test")
+    (project / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+    (project / "tracked.txt").write_text("committed\n", encoding="utf-8")
+    (project / "deleted.txt").write_text("delete me\n", encoding="utf-8")
+    _git(project, "add", ".")
+    _git(project, "commit", "-m", "seed")
+    head = _git(project, "rev-parse", "HEAD")
+    (project / "tracked.txt").write_text("dirty working tree\n", encoding="utf-8")
+    (project / "deleted.txt").unlink()
+    (project / "untracked.txt").write_text("portable untracked\n", encoding="utf-8")
+    (project / "ignored.txt").write_text("must stay local\n", encoding="utf-8")
+
+    store = Store(cache / "control-plane.sqlite")
+    parent = store.create_card(
+        name="parent", agent="claude", cwd=str(project),
+        idempotency_key="parent", launch_token="launch-parent",
+    )
+    child = store.create_card(
+        name="child", agent="codex", cwd=str(project / "subdir"),
+        parent_id=parent["card_id"], worktree=str(project),
+        idempotency_key="child", launch_token="launch-child",
+    )
+    (project / "subdir").mkdir()
+    claude_transcript = (
+        home / ".claude" / "projects" /
+        str(project.resolve()).replace("/", "-") / "sid-parent.jsonl"
+    )
+    claude_transcript.parent.mkdir(parents=True)
+    claude_transcript.write_text('{"type":"user","message":"hello"}\n', encoding="utf-8")
+    codex_transcript = (
+        home / ".codex" / "sessions" / "2026" / "08" / "02" /
+        "rollout-test-sid-child.jsonl"
+    )
+    codex_transcript.parent.mkdir(parents=True)
+    codex_transcript.write_text('{"type":"session_meta","id":"sid-child"}\n', encoding="utf-8")
+    store.bind_session(
+        sid="sid-parent", agent="claude", launch_token="launch-parent",
+        transcript_path=str(claude_transcript),
+    )
+    store.bind_session(
+        sid="sid-child", agent="codex", launch_token="launch-child",
+        transcript_path=str(codex_transcript),
+    )
+    store.set_resource_override(
+        parent["card_id"], "file::README", title="Read me", pinned=True,
+    )
+    current = store.workbench()
+    store.apply_reader_intent(
+        parent["card_id"], "open", resource_id="file::README",
+        expected_revision=current["revision"],
+    )
+    (cache / "sessions").mkdir(parents=True)
+    (cache / "sessions" / "sid-parent.json").write_text(json.dumps({
+        "session_id": "sid-parent", "source_file": str(claude_transcript),
+        "cwd": str(project), "summary": "hello",
+    }), encoding="utf-8")
+    (cache / "summaries").mkdir(parents=True)
+    (cache / "summaries" / "sid-parent.md").write_text("# Summary\n", encoding="utf-8")
+    (cache / "config.json").write_text(json.dumps({
+        "lang": "zh", "default_agent": "codex",
+        "term_theme": {"key": "dark", "palette": {"background": "#000000"}},
+        "lan_token": "secret-must-not-export",
+    }), encoding="utf-8")
+    skill = home / ".claude" / "skills" / "my-skill" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("# My skill\n", encoding="utf-8")
+    system_skill = home / ".codex" / "skills" / ".system" / "builtin" / "SKILL.md"
+    system_skill.parent.mkdir(parents=True)
+    system_skill.write_text("# Built in\n", encoding="utf-8")
+    return {
+        "source": source, "cache": cache, "home": home, "project": project,
+        "store": store, "parent": parent["card_id"], "child": child["card_id"],
+        "head": head,
+    }
+
+
+def _tree_hash(root: Path, *, exclude: set[str] | None = None) -> str:
+    digest = hashlib.sha256()
+    excluded = exclude or set()
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        relative = path.relative_to(root).as_posix()
+        if any(relative == prefix or relative.startswith(prefix + "/") for prefix in excluded):
+            continue
+        digest.update(relative.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def test_empty_export_is_read_only_and_does_not_create_a_control_plane(tmp_path):
+    cache = tmp_path / "cache"
+    pack = tmp_path / "empty.straypack"
+    result = export_pack(pack, cache=cache, home=tmp_path / "home", repo_root=REPO)
+    assert result["cards"] == 0
+    assert pack.is_file()
+    assert not (cache / "control-plane.sqlite").exists()
+    assert not cache.exists()
+
+
+def test_export_import_restores_logical_state_projects_agents_and_skills(tmp_path):
+    seeded = _seed_source(tmp_path)
+    pack = tmp_path / "move-to-mini.straypack"
+    logical_before = seeded["store"].portable_snapshot()
+    tree_before = _tree_hash(seeded["source"], exclude={"cache/control-plane.sqlite-shm"})
+
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+
+    assert exported["ok"] is True
+    assert inspect_pack(pack)["files"] > 5
+    assert seeded["store"].portable_snapshot() == logical_before
+    assert _tree_hash(seeded["source"], exclude={"cache/control-plane.sqlite-shm"}) == tree_before
+
+    target = tmp_path / "target"
+    target_cache = target / "cache"
+    target_home = target / "home"
+    projects_root = target / "code"
+    imported = import_pack(
+        pack, cache=target_cache, home=target_home, projects_root=projects_root,
+    )
+
+    assert imported["ok"] is True
+    target_store = Store(target_cache / "control-plane.sqlite")
+    cards = {item["id"]: item for item in target_store.cards(include_deleted=True)}
+    assert cards[seeded["child"]]["parent_id"] == seeded["parent"]
+    assert cards[seeded["parent"]]["cwd"] == str((projects_root / "demo").resolve())
+    assert cards[seeded["child"]]["cwd"] == str((projects_root / "demo" / "subdir").resolve())
+    assert cards[seeded["child"]]["worktree"] == str((projects_root / "demo").resolve())
+    assert target_store.card(seeded["parent"])["attempts"] == []
+    assert target_store.card(seeded["parent"])["terminals"] == []
+    assert target_store.resource_overrides(seeded["parent"])["file::README"]["pinned"] is True
+    assert target_store.workbench()["open_tab_refs"] == logical_before["workbenches"][0]["open_tab_refs"]
+    assert target_store.audit()["ok"] is True
+
+    restored = projects_root / "demo"
+    assert _git(restored, "rev-parse", "HEAD") == seeded["head"]
+    assert _git(restored, "branch", "--show-current") == "main"
+    assert (restored / "tracked.txt").read_text(encoding="utf-8") == "dirty working tree\n"
+    assert not (restored / "deleted.txt").exists()
+    assert (restored / "untracked.txt").read_text(encoding="utf-8") == "portable untracked\n"
+    assert not (restored / "ignored.txt").exists()
+
+    assert (target_home / ".claude" / "skills" / "my-skill" / "SKILL.md").is_file()
+    assert not (target_home / ".codex" / "skills" / ".system").exists()
+    parent_session = next(item for item in target_store.card(seeded["parent"])["sessions"]
+                          if item["sid"] == "sid-parent")
+    assert Path(parent_session["transcript_path"]).is_file()
+    codex_path = (target_home / ".codex" / "sessions" / "2026" / "08" / "02" /
+                  "rollout-test-sid-child.jsonl")
+    assert codex_path.is_file()
+    assert ClaudeAgent(target_home / ".claude" / "projects").transcript.find_session(
+        "sid-parent") == Path(parent_session["transcript_path"])
+    assert CodexAgent(target_home / ".codex" / "sessions").transcript.find_session(
+        "sid-child") == codex_path
+    cached = json.loads((target_cache / "sessions" / "sid-parent.json").read_text())
+    assert cached["cwd"] == str(restored.resolve())
+    assert cached["source_file"] == parent_session["transcript_path"]
+    config = json.loads((target_cache / "config.json").read_text())
+    assert config["default_agent"] == "codex"
+    assert "lan_token" not in config
+
+    repeated = import_pack(
+        pack, cache=target_cache, home=target_home, projects_root=projects_root,
+    )
+    assert repeated == {"ok": True, "already_imported": True,
+                        "export_id": exported["export_id"]}
+
+
+def test_corrupt_pack_fails_before_business_state_is_written(tmp_path):
+    seeded = _seed_source(tmp_path)
+    pack = tmp_path / "valid.straypack"
+    export_pack(pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO)
+    corrupt = tmp_path / "corrupt.straypack"
+    with zipfile.ZipFile(pack) as source, zipfile.ZipFile(corrupt, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "state/control-plane.json":
+                data += b"corrupt"
+            target.writestr(info, data)
+
+    target = tmp_path / "target"
+    with pytest.raises(TransferError, match="hash mismatch"):
+        import_pack(
+            corrupt, cache=target / "cache", home=target / "home",
+            projects_root=target / "code",
+        )
+    assert not (target / "cache" / "control-plane.sqlite").exists()
+    assert not (target / "code").exists()
+    assert not (target / "home").exists()
+
+
+def test_card_conflict_is_detected_before_project_or_skill_restore(tmp_path):
+    seeded = _seed_source(tmp_path)
+    pack = tmp_path / "conflict.straypack"
+    export_pack(pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO)
+    target = tmp_path / "target"
+    conflicting = Store(target / "cache" / "control-plane.sqlite")
+    conflicting.create_card(
+        card_id=seeded["parent"], name="different", cwd="/different",
+        idempotency_key="conflict", launch_token="conflict-token",
+    )
+
+    with pytest.raises(Exception, match="Card id conflict"):
+        import_pack(
+            pack, cache=target / "cache", home=target / "home",
+            projects_root=target / "code",
+        )
+    assert not (target / "code").exists()
+    assert not (target / "home" / ".claude" / "skills" / "my-skill").exists()
+
+
+def test_manifest_target_path_traversal_is_rejected_before_restore(tmp_path):
+    seeded = _seed_source(tmp_path)
+    pack = tmp_path / "valid.straypack"
+    export_pack(pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO)
+    malicious = tmp_path / "path-traversal.straypack"
+    with zipfile.ZipFile(pack) as source, zipfile.ZipFile(malicious, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "manifest.json":
+                manifest = json.loads(data)
+                manifest["skills"][0]["files"][0]["path"] = "../../escaped-skill"
+                data = (json.dumps(manifest) + "\n").encode()
+            target.writestr(info, data)
+
+    target = tmp_path / "target"
+    with pytest.raises(TransferError, match="unsafe archive path"):
+        import_pack(
+            malicious, cache=target / "cache", home=target / "home",
+            projects_root=target / "code",
+        )
+    assert not (tmp_path / "escaped-skill").exists()
+    assert not (target / "home").exists()
+    assert not (target / "code").exists()
+
+
+def test_linked_git_worktree_is_rebuilt_with_branch_and_dirty_files(tmp_path):
+    source = tmp_path / "source"
+    cache = source / "cache"
+    home = source / "home"
+    main = source / "code" / "demo"
+    feature = source / "code" / "demo-feature"
+    main.mkdir(parents=True)
+    _git(main, "init", "-b", "main")
+    _git(main, "config", "user.email", "stray@example.test")
+    _git(main, "config", "user.name", "Stray Test")
+    (main / "README.md").write_text("main\n", encoding="utf-8")
+    _git(main, "add", ".")
+    _git(main, "commit", "-m", "seed")
+    _git(main, "branch", "feature")
+    _git(main, "worktree", "add", str(feature), "feature")
+    (feature / "README.md").write_text("dirty feature\n", encoding="utf-8")
+    (feature / "note.txt").write_text("untracked feature\n", encoding="utf-8")
+
+    store = Store(cache / "control-plane.sqlite")
+    first = store.create_card(
+        name="main", cwd=str(main), idempotency_key="main", launch_token="main-token",
+    )
+    second = store.create_card(
+        name="feature", cwd=str(feature), worktree=str(feature),
+        parent_id=first["card_id"], idempotency_key="feature",
+        launch_token="feature-token",
+    )
+    pack = tmp_path / "worktrees.straypack"
+    export_pack(pack, cache=cache, home=home, repo_root=REPO)
+
+    target = tmp_path / "target"
+    projects = target / "code"
+    import_pack(pack, cache=target / "cache", home=target / "home",
+                projects_root=projects)
+
+    restored_main = projects / "demo"
+    restored_feature = projects / "demo-feature"
+    assert _git(restored_main, "branch", "--show-current") == "main"
+    assert _git(restored_feature, "branch", "--show-current") == "feature"
+    assert (restored_feature / "README.md").read_text() == "dirty feature\n"
+    assert (restored_feature / "note.txt").read_text() == "untracked feature\n"
+    target_store = Store(target / "cache" / "control-plane.sqlite")
+    feature_card = target_store.card(second["card_id"])
+    assert feature_card["cwd"] == str(restored_feature.resolve())
+    assert feature_card["worktree"] == str(restored_feature.resolve())

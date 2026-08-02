@@ -1,6 +1,6 @@
 # DD-053：`.straypack` 导出导入与远程数据源
 
-**状态**：Accepted
+**状态**：Implemented（format v1）
 
 **日期**：2026-08-02
 
@@ -106,8 +106,9 @@ HTTP read path 不得自动导入 `.straypack`。
 逻辑状态、重建 read model。目标端导入的 Card 没有 live terminal、holder 或 attempt；
 第一次打开时走普通 `OpenCard/ContinueCard`，创建目标端自己的运行时。
 
-导入绝不静默覆盖。相同内容可幂等跳过；项目路径、Card/Session id 或 Skill 名称冲突时，
-预览冲突并让用户选择跳过、覆盖或另存。用户取消或包校验失败时不得写入业务状态。
+导入绝不静默覆盖。相同内容可幂等跳过；首版遇到项目路径、Card/Session id、配置或
+Skill 文件冲突时整体停止，用户可改用另一个 `--projects-root` 或清理目标后重试。细粒度的
+跳过、覆盖和另存交互以后再单独增加。包校验失败时不得写入业务状态。
 
 ## 7. 数据源切换
 
@@ -128,7 +129,8 @@ HTTP read path 不得自动导入 `.straypack`。
 - 页面、API、SSE 和 `/term/` 全部来自同一 base URL；
 - 切换不修改、同步、归档或冻结任一端 Card；
 - 连接前读取 `/ping`，显示主机和 serve build；
-- macOS Overlay 只管理本机 serve；选择远端后 Board/Overlay 都是 connect-only view；
+- macOS Overlay 仍只管理本机 serve；format v1 的数据源选择器属于完整 cockpit 页面，
+  选择远端后页面退回同源 Web workbench，不授权远端页面控制本机 serve；
 - 手机可直接收藏目标主机的 `/m`，无需经过本机 Stray；
 - 网络可达性沿用用户已有方案，本 DD 不指定 LAN、Tailscale 或反向代理。
 
@@ -164,10 +166,11 @@ testbox 中运行真实导出→导入→resume 验收；不得使用生产 9876
 
 ## 10. 实现切片
 
-1. format v1、逻辑状态导出/导入和源端不变测试；
-2. 项目、Agent transcript、Skills 和真实 resume；
-3. 桌面端数据源注册与切换；
-4. `/m` 继续直接消费目标主机 API，单独打磨移动体验。
+1. 已完成：format v1、逻辑状态导出/导入和源端不变测试；
+2. 已完成：项目、Agent transcript、Skills 恢复，以及 Claude/Codex adapter 可发现性测试；
+   真实账号下的 provider CLI resume 仍需隔离环境验收，命令结果不得把它误报为已验证；
+3. 已完成：完整 cockpit 的数据源注册、`/ping` 验证和整页同源切换；
+4. 已复用：`/m` 继续直接消费目标主机 API；移动页体验不在 format v1 中改造。
 
 ## 11. 否决方案
 

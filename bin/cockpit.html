@@ -63,6 +63,28 @@
   .brand .mark{width:9px;height:9px;border-radius:2px;background:var(--needs);box-shadow:0 0 8px 1px var(--needs-glow);transform:translateY(1px)}
   .brand .name{font-family:var(--mono);font-size:13px;letter-spacing:.04em;color:var(--ink-dim)}
   .brand .sub{font-size:12px;color:var(--ink-faint)}
+  .sourcewrap{position:relative;flex:none}
+  .sourcebtn{display:flex;align-items:center;gap:7px;max-width:190px;height:29px;padding:0 10px;
+    border:1px solid var(--hair);border-radius:7px;background:var(--bg-row);color:var(--ink-dim);
+    font:11.5px var(--mono);cursor:pointer;white-space:nowrap}
+  .sourcebtn:hover,.sourcebtn.open{border-color:var(--run);color:var(--ink)}
+  .sourcebtn .source-dot{width:6px;height:6px;border-radius:50%;background:var(--run);box-shadow:0 0 6px var(--run-glow)}
+  .sourcebtn .source-name{overflow:hidden;text-overflow:ellipsis}
+  .sourcepanel{position:absolute;left:0;top:calc(100% + 8px);z-index:35;width:310px;padding:8px;
+    border:1px solid var(--hair);border-radius:10px;background:var(--bg-elev);box-shadow:0 14px 38px rgba(0,0,0,.4)}
+  .sourcepanel[hidden]{display:none}
+  .sourcepanel-head{display:flex;align-items:center;justify-content:space-between;padding:4px 5px 8px;
+    color:var(--ink-faint);font-size:11px}
+  .source-add{border:0;background:none;color:var(--run);font:11.5px var(--sans);cursor:pointer}
+  .source-row{display:grid;grid-template-columns:12px minmax(0,1fr) auto;align-items:center;gap:8px;
+    width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:none;color:var(--ink);
+    text-align:left;cursor:pointer}
+  .source-row:hover{background:var(--bg-row-hover)} .source-row.current{background:var(--run-bg);border-color:color-mix(in srgb,var(--run) 35%,transparent)}
+  .source-row-dot{width:7px;height:7px;border-radius:50%;border:1px solid var(--ink-faint)}
+  .source-row.current .source-row-dot{border-color:var(--run);background:var(--run)}
+  .source-row-copy{min-width:0}.source-row-name{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .source-row-host{font:10.5px var(--mono);color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .source-current{font-size:10px;color:var(--run)}
   .mid .chip{flex:none;margin-left:8px}
   .allidle{margin:10px 4px;font-size:11.5px;color:var(--ink-faint);text-align:center}
   .hud{display:flex;align-items:baseline;gap:13px;margin-left:4px}
@@ -1001,6 +1023,13 @@
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
     <div class="brand"><span class="mark"></span><span class="name">claude-stray</span><span class="sub">· 注意力驾驶舱</span></div>
+    <div class="sourcewrap">
+      <button class="sourcebtn" id="sourceBtn" title="切换 Stray 数据源"><span class="source-dot"></span><span class="source-name">本机</span><span>⌄</span></button>
+      <div class="sourcepanel" id="sourcePanel" hidden>
+        <div class="sourcepanel-head"><span>当前连接</span><button class="source-add" id="sourceAdd">＋ 添加 Mac</button></div>
+        <div id="sourceList"></div>
+      </div>
+    </div>
     <div class="hud" id="hud"></div>
     <div class="right">
       <button class="experiencebtn" id="experienceBtn" hidden>▶ 体验资源智能层</button>
@@ -1096,6 +1125,117 @@
     const _fetch = window.fetch.bind(window);
     window.fetch = (u, o) => _fetch(withK(u), o);
   }
+  // DD-053: a client selects exactly one Stray source. Switching is a full-page
+  // navigation, so HTML, API, SSE and /term/ naturally share the target origin;
+  // no Card data is mirrored or synchronized in this browser.
+  const SOURCE_STORAGE_KEY='stray-data-sources-v1';
+  const SOURCE_HASH_KEY='stray-sources=';
+  function sourceEncode(value){
+    const bytes=new TextEncoder().encode(JSON.stringify(value));let binary='';
+    bytes.forEach(byte=>binary+=String.fromCharCode(byte));
+    return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  function sourceDecode(value){
+    let encoded=value.replace(/-/g,'+').replace(/_/g,'/');
+    while(encoded.length%4)encoded+='=';
+    const binary=atob(encoded),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  function importedSources(){
+    const raw=location.hash.replace(/^#/,'').split('&');
+    const part=raw.find(value=>value.startsWith(SOURCE_HASH_KEY));
+    if(!part)return null;
+    const rest=raw.filter(value=>value!==part).join('&');
+    try{history.replaceState(null,'',location.pathname+location.search+(rest?'#'+rest:''));}catch(_){}
+    try{return sourceDecode(part.slice(SOURCE_HASH_KEY.length));}catch(_){return null;}
+  }
+  function normalizedSourceUrl(raw){
+    const url=new URL(String(raw||'').trim());
+    if(url.protocol!=='http:'&&url.protocol!=='https:')throw new Error('只支持 http:// 或 https://');
+    if(url.username||url.password)throw new Error('地址里不能包含账号密码');
+    const key=url.searchParams.get('k')||'';
+    url.pathname='/';url.search=key?'?k='+encodeURIComponent(key):'';url.hash='';
+    return url.href;
+  }
+  function sourceIdentity(url){try{return new URL(url).origin}catch(_){return ''}}
+  function sourceDefaultName(){
+    return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)?'本机':location.hostname;
+  }
+  let DATA_SOURCES=(()=>{
+    let values=importedSources();
+    if(!Array.isArray(values)){try{values=JSON.parse(localStorage.getItem(SOURCE_STORAGE_KEY)||'[]')}catch(_){values=[]}}
+    values=(Array.isArray(values)?values:[]).filter(item=>item&&item.name&&sourceIdentity(item.url));
+    const current=values.find(item=>sourceIdentity(item.url)===ORIGIN);
+    const currentUrl=ORIGIN+'/' +(K?'?k='+encodeURIComponent(K):'');
+    if(current){if(K)current.url=currentUrl;}
+    else values.unshift({id:'source-'+Date.now().toString(36),name:sourceDefaultName(),url:currentUrl});
+    try{localStorage.setItem(SOURCE_STORAGE_KEY,JSON.stringify(values))}catch(_){}
+    return values;
+  })();
+  function sourceEsc(value){return String(value==null?'':value).replace(/[&<>"]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[char]));}
+  function currentSource(){return DATA_SOURCES.find(item=>sourceIdentity(item.url)===ORIGIN)||DATA_SOURCES[0]}
+  function saveSources(){try{localStorage.setItem(SOURCE_STORAGE_KEY,JSON.stringify(DATA_SOURCES))}catch(_){}}
+  function renderDataSources(){
+    const current=currentSource(),button=document.getElementById('sourceBtn'),list=document.getElementById('sourceList');
+    if(button&&current)button.querySelector('.source-name').textContent=current.name;
+    if(!list)return;
+    list.innerHTML=DATA_SOURCES.map(item=>{
+      const active=sourceIdentity(item.url)===ORIGIN,host=sourceIdentity(item.url).replace(/^https?:\/\//,'');
+      return `<button class="source-row${active?' current':''}" data-source-id="${sourceEsc(item.id)}"><span class="source-row-dot"></span><span class="source-row-copy"><div class="source-row-name">${sourceEsc(item.name)}</div><div class="source-row-host">${sourceEsc(host)}${item.build?' · '+sourceEsc(item.build):''}</div></span>${active?'<span class="source-current">当前</span>':'<span>›</span>'}</button>`;
+    }).join('');
+  }
+  async function pingSource(item){
+    const url=new URL(item.url),key=url.searchParams.get('k');
+    url.pathname='/ping';url.search=key?'?k='+encodeURIComponent(key):'';
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);
+    try{
+      const response=await fetch(url.href,{signal:controller.signal});
+      if(!response.ok)throw new Error('HTTP '+response.status);
+      const ping=await response.json();
+      if(ping.service!=='claude-stray')throw new Error('目标不是 Stray');
+      const digest=ping.runtime&&ping.runtime.source_digest;
+      item.build=digest?String(digest).slice(0,8):'';saveSources();return ping;
+    }finally{clearTimeout(timer)}
+  }
+  function navigateSource(item){
+    const url=new URL(item.url);
+    url.hash=SOURCE_HASH_KEY+sourceEncode(DATA_SOURCES);
+    location.assign(url.href);
+  }
+  async function chooseSource(id){
+    const item=DATA_SOURCES.find(value=>value.id===id);if(!item)return;
+    if(sourceIdentity(item.url)===ORIGIN){document.getElementById('sourcePanel').hidden=true;return;}
+    try{await pingSource(item);navigateSource(item)}catch(error){toast('连不上 '+item.name+': '+String(error&&error.message||error));}
+  }
+  async function addDataSource(){
+    const name=await promptBox({title:'添加 Stray 数据源',sub:'例如 Mac mini',placeholder:'Mac mini',ok:'下一步 ▸'});
+    if(name===null||!name.trim())return;
+    const raw=await promptBox({title:'连接 '+name.trim(),sub:'粘贴这台 Mac 的 Stray 地址；带 ?k= 的手机访问链接也可以。',placeholder:'http://mac-mini.local:9876/?k=…',ok:'验证并添加'});
+    if(raw===null||!raw.trim())return;
+    try{
+      const url=normalizedSourceUrl(raw),origin=sourceIdentity(url);
+      const existing=DATA_SOURCES.find(value=>sourceIdentity(value.url)===origin);
+      const candidate={id:existing?existing.id:'source-'+Date.now().toString(36),name:name.trim(),url};
+      await pingSource(candidate);
+      if(existing)Object.assign(existing,candidate);else DATA_SOURCES.push(candidate);
+      saveSources();renderDataSources();
+      const panel=document.getElementById('sourcePanel');if(panel)panel.hidden=false;
+      document.getElementById('sourceBtn')?.classList.add('open');toast('已添加 '+candidate.name);
+    }catch(error){toast('添加失败: '+String(error&&error.message||error));}
+  }
+  document.getElementById('sourceBtn')?.addEventListener('click',event=>{
+    event.stopPropagation();const panel=document.getElementById('sourcePanel'),button=document.getElementById('sourceBtn');
+    panel.hidden=!panel.hidden;button.classList.toggle('open',!panel.hidden);renderDataSources();
+  });
+  document.getElementById('sourceAdd')?.addEventListener('click',event=>{event.stopPropagation();addDataSource()});
+  document.getElementById('sourceList')?.addEventListener('click',event=>{
+    const row=event.target.closest('.source-row');if(row)chooseSource(row.dataset.sourceId);
+  });
+  document.addEventListener('click',event=>{
+    if(event.target.closest('.sourcewrap'))return;const panel=document.getElementById('sourcePanel');
+    if(panel){panel.hidden=true;document.getElementById('sourceBtn')?.classList.remove('open');}
+  });
+  renderDataSources();
   function fetchDeadline(url,options,timeoutMs){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs||4000);
     return fetch(url,{...(options||{}),signal:controller.signal}).finally(()=>clearTimeout(timer));

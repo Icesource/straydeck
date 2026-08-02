@@ -78,6 +78,42 @@ http://your-mac.local:9876/?k=<token>
   - 首次打开某条**老会话**的终端会重起一下(它的 ttyd 建于代理之前),之后秒回。
 - 看板、卡片、产出、发消息、spawn 全部可用。
 
+### 把当前 Stray 一次搬到 Mac mini
+
+这不是同步。它只是把当前状态复制一次；导出后原电脑照常使用，两边以后各自演进。
+
+在原电脑导出一个文件（导出不会停 Agent，也不会修改 Card）：
+
+```sh
+stray export ~/Desktop/my-stray.straypack
+stray inspect-pack ~/Desktop/my-stray.straypack
+```
+
+把文件传到 Mac mini。先停掉 Mac mini 上的 Stray，再导入；`--projects-root` 是项目和
+worktree 在 Mac mini 上重建的位置：
+
+```sh
+stray stop
+stray import ~/Downloads/my-stray.straypack --projects-root ~/Code
+stray --serve --lan
+```
+
+包里包含 Card/Session/工作台、summary、非 ignored 项目文件、Git 分支和未提交修改、
+Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、终端、
+锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建自己的
+终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
+
+之后在原电脑的完整驾驶舱顶部点当前数据源（默认显示“本机”）→“添加 Mac”，粘贴
+Mac mini 的完整访问地址，例如：
+
+```text
+http://mac-mini.local:9876/?k=<Mac mini 的 token>
+```
+
+Stray 会先检查目标 `/ping`，成功后才加入。点击“Mac mini”会整页切到那台主机，因此
+页面、API、SSE 和内嵌终端都来自 Mac mini；切回“本机”也只是换连接，不会复制、归档
+或冻结任一端的数据。手机仍然可以直接收藏 Mac mini 的 `/m?k=…`。
+
 ### 在 Windows Chrome 里复用一个 MR 小浏览器
 
 企业 SSO 在普通跨站 iframe 里可能因为第三方 Cookie 限制反复跳回登录页。可选的
