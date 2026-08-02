@@ -89,6 +89,7 @@ dashboard:          id=pending::new-028660f5, sessions=[]
   "parent_id": null,
   "worktree": null,
   "work_state": "active",
+  "runtime_policy": "active",
   "created_at": "...",
   "current_session_id": null,
   "current_attempt_id": "attempt::<uuid4>",
@@ -225,6 +226,19 @@ active ↔ parked ↔ completed → archived
 - `completed` 是工作完成，不代表 terminal/Session 被删除。
 - `archived` 从主看板移出但可恢复。
 - `deleted` 是墓碑终态，只能由显式删除触发。
+
+`work_state` 只表达工作语义，不能从 AI/旧 read model 推导是否允许进程继续运行。Card 另有
+持久的 `runtime_policy=active|hibernated`：
+
+- 用户明确执行挂起、完成、归档或删除时，在同一权威事务中提交 `hibernated`；
+- 用户明确继续、解挂或恢复时提交 `active`；
+- `hibernated` 禁止 terminal resume 和消息注入，Card 仍可打开只读历史；
+- 迁移旧库时全部默认 `active`，即使旧卡已被 AI 标成 `completed`。只有新的用户命令才能
+  产生破坏性休眠意图，避免把派生分类误当成杀 Agent 的授权。
+
+状态提交成功后，当前 cache owner 才按 Card 的持久化 adapter/holder 台账做精确收敛。若
+进程身份在收敛边界发生变化，命令必须返回“已提交、可重试”，不能回滚用户意图，也不能
+用进程扫描猜测并停止别的会话。
 
 ### 3.2 启动阶段 `attempt.phase`（系统过程，持久）
 
@@ -425,7 +439,7 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 | sid 已绑定、holder dead | 在新 holder 中 resume current Session |
 | attempt failed、无 sid | 打开失败详情页，允许原地 RetryLaunch |
 | Session 映射 broken | 打开恢复页：重新扫描、手动关联或重启 Session |
-| completed/archived 卡 | 默认只读历史；用户点“继续”后再 resume |
+| `runtime_policy=hibernated` | 默认只读历史；用户点“继续”提交 active 后再 resume |
 
 “没有关联对话”只能作为只读历史卡的属性说明，不能作为用户创建卡的死路。
 
@@ -470,8 +484,11 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 
 ### 6.8 归档、完成、删除
 
-- 完成：改变 work_state；Session 历史和继续入口仍在。
-- 归档：从默认看板隐藏，可恢复；不自动删 worktree。
+- 挂起/完成：先提交 `work_state + runtime_policy=hibernated`，再精确停止该 Card 的
+  adapter/holder；Session 历史和继续入口仍在。
+- 归档：同样进入 hibernated，从默认看板隐藏，可恢复；不自动删 worktree。
+- 继续/解挂/恢复：先提交 `runtime_policy=active`，之后用户打开 terminal 才按需恢复
+  current Session；不能在状态命令中偷偷启动 Agent。
 - 删除：二次确认后先提交 `deleting`，再从持久化实例台账枚举并停止该 Card 拥有的全部
   adapter/holder（包括已关闭 tab、已被 current 投影替换的实例）；
   只有清理成功才能提交 `deleted`、写墓碑。身份校验失败时保持可重试的 `deleting`，
@@ -490,7 +507,7 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 
 | 表 | 关键字段 |
 |---|---|
-| `cards` | id, name, agent, cwd, parent_id, work_state, current_session_id, current_attempt_id, generation |
+| `cards` | id, name, agent, cwd, parent_id, work_state, runtime_policy, current_session_id, current_attempt_id, generation |
 | `sessions` | sid, card_id, ordinal, agent, source, transcript_path, started/ended_at |
 | `launch_attempts` | id, card_id, generation, token, phase, phase_since, error_code/detail |
 | `terminal_instances` | id, card_id, attempt_id, sid, holder/transport phase, pid, port, heartbeat |
@@ -682,6 +699,9 @@ GET /api/cards/<card_id>/diagnose
 - schema v7 为 holder 增加独立持久化台账；删除不再只遍历内存 `_TERMINALS`，而会精确
   清理该 Card 已登记的 off-tab holder 与 superseded/reserved adapter。迁移不猜测旧 holder，
   当前精确投影仅由唯一 serve owner 在恢复时登记；
+- schema v8 增加独立 `runtime_policy`。旧卡迁移一律保持 active；只有显式挂起、完成、
+  归档和删除命令才提交 hibernated，并按持久化 Card 所有权停止 runtime。启动收敛只处理
+  已明确 hibernated 的 Card，休眠卡打开为只读历史，显式继续后才允许 terminal/input；
 - ttyd 首个真实 WebSocket 帧会把 runtime 从 `connecting` 推进到 `interactive`，避免
   adapter 已可输入但持久化状态长期漂移；
 - 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端；

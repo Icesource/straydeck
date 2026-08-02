@@ -212,7 +212,12 @@ The E2E asserts:
    Terminal identity;
 10. a Card without a dashboard transcript can load resources and visibly
    park/unpark/archive/restore/delete through the same browser command path;
-11. every scenario ends with a clean SQLite audit.
+11. explicit park/complete/archive commits `runtime_policy=hibernated`, stops
+    only that Card's durable adapter/holder identities, and exposes read-only
+    history; Continue reactivates before the same Session may resume;
+12. migrating a legacy completed Card defaults its runtime policy to active,
+    so an AI/read-model label never becomes destructive process authority;
+13. every scenario ends with a clean SQLite audit.
 
 The testbox keeps a tiny test-only PID 1 supervisor. `docker kill --signal=HUP
 stray-testbox` restarts only `serve.py`; detached ttyd/tmux/Agent processes stay

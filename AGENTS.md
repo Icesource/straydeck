@@ -111,6 +111,12 @@ the behavior on current `main`.
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
   `dashboard.json` contains a transcript-derived row.
+- `cards.runtime_policy` is the separate durable permission for live runtime.
+  Explicit park/complete/archive/delete commands commit `hibernated` before
+  exact adapter/holder convergence; continue/unpark/restore commit `active`.
+  Legacy or AI-derived `completed` status never implies hibernation. A
+  hibernated Card opens as read-only history and cannot resume or receive
+  input until an explicit Continue command.
 - Delete is a two-boundary command: commit `deleting`, enumerate and stop every
   durable adapter/holder already owned by that Card (including off-tab and
   superseded instances), then commit `deleted`. A rejected

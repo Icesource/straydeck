@@ -89,6 +89,19 @@ async function json(response, label) {
   return response.json();
 }
 
+async function expectJsonStatus(response, expected, label) {
+  const body = await response.json().catch(async () => ({
+    raw: await response.text(),
+  }));
+  if (response.status() !== expected) {
+    throw new Error(
+      `${label} returned HTTP ${response.status()}, expected ${expected}: ` +
+        JSON.stringify(body),
+    );
+  }
+  return body;
+}
+
 function assertAgentEnvironment(text) {
   if (/login expired|not logged in|run \/login/i.test(text)) {
     throw new Error(
@@ -250,6 +263,153 @@ async function main() {
       return opened;
     });
 
+    const hibernated = await timed('complete card and converge runtime to hibernated', async () => {
+      const response = await json(
+        await context.request.post(`${base}/api/complete-card`, {
+          data: {
+            id: created.card_id,
+            event_id: `e2e::complete::${created.card_id}::${Date.now()}`,
+          },
+        }),
+        'complete card',
+      );
+      if (response.runtime_policy !== 'hibernated') {
+        throw new Error(`completion did not hibernate card: ${JSON.stringify(response)}`);
+      }
+      return poll('hibernated runtime convergence', async () => {
+        const state = await json(
+          await context.request.get(
+            `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
+          ),
+          'read hibernated card state',
+        );
+        const liveHolders = (state.card?.holders || []).filter(holder =>
+          ['reserved', 'active'].includes(holder.state),
+        );
+        return state.card?.work_state === 'completed' &&
+          state.card?.runtime_policy === 'hibernated' &&
+          liveHolders.length === 0
+          ? state
+          : null;
+      });
+    });
+
+    await terminal.close();
+    terminal = null;
+
+    const history = await timed('open hibernated card as read-only history', async () => {
+      const cards = await json(
+        await context.request.get(`${base}/api/cards`),
+        'read hibernated workbench',
+      );
+      const opened = await json(
+        await context.request.post(`${base}/api/cards/open`, {
+          data: {
+            card_id: created.card_id,
+            expected_revision: cards.workbench.revision,
+            event_id: `e2e::history::${created.card_id}::${Date.now()}`,
+          },
+        }),
+        'open hibernated history',
+      );
+      if (
+        opened.presentation !== 'history' ||
+        opened.read_only !== true ||
+        opened.can_continue !== true ||
+        opened.url !== null ||
+        opened.state.card.current_session_id !== bound.card.current_session_id
+      ) {
+        throw new Error(`hibernated card was not read-only history: ${JSON.stringify(opened)}`);
+      }
+      return opened;
+    });
+
+    const blockedTerminal = await expectJsonStatus(
+      await context.request.post(`${base}/api/terminal`, {
+        data: { sid: bound.card.current_session_id },
+      }),
+      409,
+      'start terminal while hibernated',
+    );
+    if (blockedTerminal.error !== 'card_hibernated') {
+      throw new Error(`terminal did not fail closed: ${JSON.stringify(blockedTerminal)}`);
+    }
+    const blockedSend = await expectJsonStatus(
+      await context.request.post(`${base}/api/send`, {
+        data: {
+          sid: bound.card.current_session_id,
+          text: 'this message must never reach a hibernated Agent',
+        },
+      }),
+      409,
+      'send while hibernated',
+    );
+    if (blockedSend.error !== 'card_hibernated') {
+      throw new Error(`send did not fail closed: ${JSON.stringify(blockedSend)}`);
+    }
+
+    const resumed = await timed('continue card and resume original session once', async () => {
+      const continued = await json(
+        await context.request.post(`${base}/api/continue-card`, {
+          data: {
+            id: created.card_id,
+            event_id: `e2e::continue::${created.card_id}::${Date.now()}`,
+          },
+        }),
+        'continue card',
+      );
+      if (continued.runtime_policy !== 'active') {
+        throw new Error(`continue did not reactivate card: ${JSON.stringify(continued)}`);
+      }
+      const openedTerminal = await json(
+        await context.request.post(`${base}/api/terminal`, {
+          data: { sid: bound.card.current_session_id },
+          timeout: 60_000,
+        }),
+        'resume terminal',
+      );
+      if (!openedTerminal.url) {
+        throw new Error(`resume returned no terminal URL: ${JSON.stringify(openedTerminal)}`);
+      }
+
+      terminal = await context.newPage();
+      await terminal.goto(base + openedTerminal.url, {
+        waitUntil: 'domcontentloaded',
+        timeout: 15_000,
+      });
+      await poll('resumed xterm mount', async () => terminal.locator('.xterm').count());
+
+      return poll('single resumed holder', async () => {
+        const text = await terminalText(terminal);
+        assertAgentEnvironment(text);
+        const state = await json(
+          await context.request.get(
+            `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
+          ),
+          'read resumed card state',
+        );
+        const liveHolders = (state.card?.holders || []).filter(holder =>
+          ['reserved', 'active'].includes(holder.state),
+        );
+        if (
+          state.card?.runtime_policy !== 'active' ||
+          state.card?.current_session_id !== bound.card.current_session_id ||
+          liveHolders.length !== 1 ||
+          liveHolders[0].state !== 'active'
+        ) {
+          return null;
+        }
+        const terminals = await json(
+          await context.request.post(`${base}/api/terminals`, { data: {} }),
+          'list resumed terminals',
+        );
+        const owned = (terminals.terminals || []).filter(
+          item => item.sid === bound.card.current_session_id,
+        );
+        return owned.length === 1 ? { state, terminal: owned[0] } : null;
+      }, 60_000);
+    });
+
     const controlPlane = await json(
       await context.request.get(`${base}/api/control-plane`),
       'audit control plane',
@@ -275,6 +435,9 @@ async function main() {
           session_id: bound.card.current_session_id,
           terminal_id: completed.terminal.id,
           reopened_url: reopened.url,
+          hibernated_policy: hibernated.card.runtime_policy,
+          history_presentation: history.presentation,
+          resumed_terminal: resumed.terminal.url,
           audit: controlPlane.audit,
           timings,
         },

@@ -161,6 +161,86 @@ test('opening a terminal records the active tab in shared localStorage (not sess
   expect(inSession).toBeNull();
 });
 
+test('a hibernated card opens read-only history and requires Continue before terminal input', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    DATA = {
+      counts: {},
+      rows: [],
+      allRows: [{
+        id: 'card::sleeping',
+        name: '已休眠卡片',
+        session: 'sleeping-session',
+        sessions: ['sleeping-session'],
+        work_state: 'completed',
+        runtime_policy: 'hibernated',
+      }],
+    };
+    window.__CONTINUE_CALLS = [];
+    const originalFetch = window.fetch;
+    const okJson = body => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(body),
+    });
+    window.fetch = (url, opts) => {
+      const value = String(url);
+      if (value.includes('/api/transcript')) {
+        return okJson({ turns: [{ role: 'user', text: '保留的历史' }] });
+      }
+      if (value.includes('/api/continue-card')) {
+        window.__CONTINUE_CALLS.push(JSON.parse(opts.body));
+        DATA.allRows[0].work_state = 'active';
+        DATA.allRows[0].runtime_policy = 'active';
+        return okJson({ ok: true, work_state: 'active', runtime_policy: 'active' });
+      }
+      return originalFetch(url, opts);
+    };
+  });
+
+  await page.evaluate(async () => { await window.openTerminal(null, 'sleeping-session'); });
+  await expect(page.locator('#histModal')).toBeVisible();
+  await expect(page.locator('#histModal .histbody')).toContainText('保留的历史');
+  await expect(page.locator('#histModal .histfoot')).toContainText('只读历史');
+  await expect(page.locator('#histInput')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+
+  await page.getByRole('button', { name: '继续' }).click();
+  await expect.poll(() => page.evaluate(() => window.__CONTINUE_CALLS.length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('sleeping-session');
+});
+
+test('explicit hibernation outranks stale live status without folding legacy AI completion', async ({ page }) => {
+  await mount(page);
+  const bands = await page.evaluate(() => {
+    LIVE = {
+      'explicit-session': { status: 'running' },
+      'legacy-session': { status: 'running' },
+    };
+    return {
+      explicitComplete: bandFor({
+        sessions: ['explicit-session'], work_state: 'completed',
+        runtime_policy: 'hibernated', status: 'active',
+      }).band,
+      explicitPark: bandFor({
+        sessions: ['explicit-session'], work_state: 'parked',
+        runtime_policy: 'hibernated', status: 'active',
+        parked_until: '2030-01-01T00:00:00Z',
+      }).band,
+      legacyAiComplete: bandFor({
+        sessions: ['legacy-session'], work_state: 'completed',
+        runtime_policy: 'active', status: 'done',
+      }).band,
+    };
+  });
+
+  expect(bands).toEqual({
+    explicitComplete: 'done',
+    explicitPark: 'parked',
+    legacyAiComplete: 'running',
+  });
+});
+
 test('open workbench identifies only its active sid for targeted git refresh', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {

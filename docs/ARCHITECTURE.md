@@ -105,7 +105,11 @@ The content pipeline and runtime control plane have different ownership:
   `control-plane.py import` / `import-reader` maintenance commands under the
   cache owner lease.
 - user lifecycle commands resolve a stable Card and commit
-  `cards.work_state` before touching compatibility JSON. Delete and sub-card
+  `cards.work_state` before touching compatibility JSON. `cards.runtime_policy`
+  separately records whether the Card may own a live Agent runtime: explicit
+  park/complete/archive commands hibernate it, while continue/unpark/restore
+  reactivate it. Legacy migration defaults to active even for AI-completed
+  rows; derived status is never permission to kill a process. Delete and sub-card
   teardown use `deleting → cleanup → deleted`; a failed cleanup remains
   explicitly retryable in `deleting`. `parked.json`, archive payloads,
   `deleted_ids.json`, and immediate dashboard patches are downstream
@@ -119,6 +123,10 @@ The content pipeline and runtime control plane have different ownership:
   Card generation. Unknown Cards, stale generations, and invalid transitions
   are rejected before projection. A post-commit projection failure is reported
   as committed/retryable instead of pretending the authority rolled back.
+- A hibernated Card remains readable but cannot resume a terminal or accept
+  injected input. Runtime convergence enumerates only its exact durable
+  adapter/holder ownership; the UI must issue an explicit Continue command
+  before opening a new terminal.
 - Agent hooks never open or migrate the control plane. They atomically append a
   version-neutral Attention envelope under `cache/hook-inbox`; the cache-owning
   serve process drains it and is the sole `attention` writer. `/api/live`, SSE,
