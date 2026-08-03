@@ -38,17 +38,18 @@ test('V3-light rails remain outside the terminal on a laptop viewport', async ({
       rightGap: Math.round(right.left - center.right),
       leftHeight: Math.round(left.height),
       rightHeight: Math.round(right.height),
+      centerHeight: Math.round(center.height),
       viewportHeight: innerHeight,
     };
   });
 
   expect(geometry.leftPosition).toBe('fixed');
   expect(geometry.rightPosition).toBe('fixed');
-  expect(geometry.leftWidth).toBe(248);
-  expect(geometry.rightWidth).toBe(280);
+  expect(geometry.leftWidth).toBe(218);
+  expect(geometry.rightWidth).toBe(302);
   expect(geometry.centerWidth).toBeGreaterThan(900);
-  expect(geometry.leftGap).toBe(10);
+  expect(geometry.leftGap).toBe(8);
   expect(geometry.rightGap).toBe(8);
-  expect(geometry.leftHeight).toBeLessThan(geometry.viewportHeight * 0.8);
-  expect(geometry.rightHeight).toBeLessThan(geometry.viewportHeight * 0.8);
+  expect(Math.abs(geometry.leftHeight - geometry.centerHeight)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.rightHeight - geometry.centerHeight)).toBeLessThanOrEqual(1);
 });

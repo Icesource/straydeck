@@ -90,10 +90,7 @@
       .termbody.task-map-open .termstack,.termbody.task-map-open>.termshots{display:none!important}
       .termbody.task-map-open .termwork>.readerpane{display:none!important}
       .termbody.task-map-open .termwork{min-width:0}
-      body.surface-mode .termmask.task-map-surface{--ws-cluster-w:min(1840px,100vw);--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;--mono:"SFMono-Regular","JetBrains Mono",Consolas,monospace}
-      body.surface-mode .termmask.task-map-surface .termbox{left:calc(50% - var(--ws-cluster-w)/2 + 226px);width:calc(var(--ws-cluster-w) - 536px)}
-      body.surface-mode .termmask.task-map-surface .termside{width:218px;height:87vh;max-height:none}
-      body.surface-mode .termmask.task-map-surface .termres{left:calc(50% + var(--ws-cluster-w)/2 - 302px);width:302px}
+      body.surface-mode .termmask.task-map-surface{--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;--mono:"SFMono-Regular","JetBrains Mono",Consolas,monospace}
       .termbox.task-map-active .termidentity{display:none}
       .tm-shell{display:flex;flex-direction:column;min-width:0;min-height:0;width:100%;height:100%;font-family:var(--sans)}
       .tm-topbar{height:40px;box-sizing:border-box;display:flex;align-items:center;padding:0 13px;border-bottom:1px solid rgba(255,255,255,.07);gap:10px;background:rgba(17,18,23,.94)}

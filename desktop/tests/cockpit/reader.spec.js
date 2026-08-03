@@ -167,11 +167,10 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   await expect(page.locator('.reader-rail-head .rail-sub')).toHaveText('按对象类型分组 · 点击在中央展开');
   await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railCenterGap:Math.round((r.top+r.bottom-c.top-c.bottom)/2),railBottomOver:Math.round(r.bottom-c.bottom)}; });
-  expect(geometry.left).toBe(248); expect(geometry.right).toBe(280);
-  expect(geometry.center).toBeGreaterThanOrEqual(1370);
-  // The accepted V3 prototype uses a 10px left gap and an 8px right gap.
-  expect(geometry.leftGap).toBe(10); expect(geometry.rightGap).toBe(8);
-  expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(geometry.railBottomOver).toBeLessThanOrEqual(0);
+  expect(geometry.left).toBe(218); expect(geometry.right).toBe(302);
+  expect(geometry.center).toBeGreaterThanOrEqual(1300);
+  expect(geometry.leftGap).toBe(8); expect(geometry.rightGap).toBe(8);
+  expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(Math.abs(geometry.railBottomOver)).toBeLessThanOrEqual(1);
   const resourceStyle=await resource.locator('.rc-l').evaluate(el=>({font:getComputedStyle(el).fontSize,whiteSpace:getComputedStyle(el).whiteSpace,lineHeight:getComputedStyle(el).lineHeight}));
   expect(resourceStyle).toEqual({font:'11.5px',whiteSpace:'nowrap',lineHeight:'34px'});
   await page.locator('.ttab.on > .tt-status:not(.ttd)').evaluate(el => el.classList.add('running'));

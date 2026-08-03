@@ -109,6 +109,16 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(nav).toContainText('资源总览');
   await expect(nav).not.toHaveClass(/tside-item/);
   await expect(nav.locator('svg rect')).toHaveCount(4);
+  await page.waitForFunction(() => document.querySelector('.termbox').getAnimations()
+    .every(animation => animation.playState === 'finished'));
+  const shellGeometry = () => page.evaluate(() => {
+    const rect = selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return ['left', 'top', 'width', 'height'].map(key => Math.round(box[key]));
+    };
+    return { left: rect('.termside'), center: rect('.termbox'), right: rect('.termres') };
+  });
+  const terminalGeometry = await shellGeometry();
   await nav.click();
 
   await expect(page.locator('.task-map-pane')).toBeVisible();
@@ -143,6 +153,7 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.termside .tm-side-foot')).toContainText('点击子卡');
   await expect(page.locator('.tm-state')).toHaveCount(0);
   await expect(page.locator('.tm-inspect-id')).not.toContainText('https://');
+  await expect.poll(shellGeometry).toEqual(terminalGeometry);
   await expect.poll(() => page.evaluate(() => {
     const box = document.querySelector('.termbox').getBoundingClientRect();
     const rail = document.querySelector('.termres').getBoundingClientRect();
@@ -180,5 +191,6 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.task-map-pane')).toBeHidden();
   await expect(page.locator('.termstack')).toBeVisible();
   await expect(page.locator('iframe[data-sid="sid-root"]')).toHaveCount(1);
+  await expect.poll(shellGeometry).toEqual(terminalGeometry);
   expect(pageErrors).toEqual([]);
 });

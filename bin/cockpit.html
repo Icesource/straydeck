@@ -441,10 +441,19 @@
      iframe 顶进一个每 220ms 抖动的合成层 → 视网膜屏下缩放重影(「分两屏」)+ 丢滚轮事件。
      终端本就纯黑不透明、毛玻璃根本透不过去,去掉这层纯属消除副作用,视觉几乎无变化。
      两翼面板(.termside/.termres)仍保留毛玻璃(它们半透、不含 iframe,不受影响)。 */
-  body.surface-mode .termmask{--ws-cluster-w:min(1920px,100vw)}
+  /* The three-pane work surface has one geometry owner.  Central modes such as
+     WebTerminal and Task Map may replace content, but must not resize either
+     semantic rail or make the native work surface jump while switching. */
+  body.surface-mode .termmask{
+    --ws-cluster-w:min(1840px,100vw);
+    --ws-side-w:218px;
+    --ws-resource-w:302px;
+    --ws-rail-gap:8px;
+    --ws-work-h:87vh;
+  }
   body.surface-mode .termbox{
-    position:fixed;left:calc(50% - var(--ws-cluster-w)/2 + 258px);top:6.5vh;
-    background:#17171d;flex:none;width:calc(var(--ws-cluster-w) - 546px);height:87vh;max-height:none;
+    position:fixed;left:calc(50% - var(--ws-cluster-w)/2 + var(--ws-side-w) + var(--ws-rail-gap));top:6.5vh;
+    background:#17171d;flex:none;width:calc(var(--ws-cluster-w) - var(--ws-side-w) - var(--ws-resource-w) - var(--ws-rail-gap) - var(--ws-rail-gap));height:var(--ws-work-h);max-height:none;
     border:1px solid var(--hair);border-radius:18px;
     box-shadow:0 30px 88px #000a,inset 0 .5px 0 #ffffff12}
   body.surface-mode .termside,body.surface-mode .termres{
@@ -468,8 +477,8 @@
      below switch both rails to `position:static` + `height:80vh` under
      1640/1700px; without these properties a laptop viewport lays the rails on
      top of the terminal even though the native host window is correctly sized. */
-  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:248px;height:auto;max-height:76vh;margin:0;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - 280px);right:auto;top:6.5vh;transform:none;height:auto;max-height:87vh;margin:0}
+  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:var(--ws-side-w);height:var(--ws-work-h);max-height:none;margin:0;padding:0;gap:0;overflow:hidden}
+  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - var(--ws-resource-w));right:auto;top:6.5vh;transform:none;width:var(--ws-resource-w);height:var(--ws-work-h);max-height:none;margin:0}
   /* On a phone or a very narrow LAN browser the three-column equation would
      make the center width negative. Keep the same workbench component, collapse
      only its auxiliary rails, and give the terminal the usable viewport. */
@@ -521,7 +530,7 @@
   body.surface-mode .reader-rail-head .rail-title{font-size:14px;font-weight:650;color:var(--ink);margin-top:6px}
   body.surface-mode .reader-rail-head .rail-sub{font:11.5px/1.45 var(--sans);color:rgba(224,225,232,.58);margin-top:3px}
   body.surface-mode .reader-rail-loading{padding:24px 14px;color:var(--ink-faint);font:10.5px/1.6 var(--mono)}
-  body.surface-mode .termres{padding:0;width:280px;gap:0;overflow:hidden}
+  body.surface-mode .termres{padding:0;width:var(--ws-resource-w);gap:0;overflow:hidden}
   body.surface-mode .reader-rail-scroll{display:block;padding:11px 8px;overflow:auto;min-height:0}
   /* Low-contrast workbench scrollbars: invisible at rest, a slim thumb appears
      only while the region is hovered or actively scrolling. */
@@ -3163,15 +3172,12 @@
     const m=document.getElementById('termModal'),rail=m&&m.querySelector('.termres'),side=m&&m.querySelector('.termside'),box=m&&m.querySelector('.termbox');
     if(!box)return;
     const br=box.getBoundingClientRect();
-    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive());
-    if(side){
-      if(taskMapActive&&!side.hidden&&side.style.display!=='none'){
-        side.style.height=Math.round(br.height)+'px';
-        side.style.maxHeight=Math.round(br.height)+'px';
-        side.style.top=Math.round(br.top)+'px';
-      }else{
-        side.style.height='';side.style.maxHeight='';side.style.top='';
-      }
+    // Rails are part of the work-surface shell, not the active center mode.
+    // Keep their bounding boxes stable across WebTerminal <-> Task Map.
+    if(side&&!side.hidden&&side.style.display!=='none'){
+      side.style.height=Math.round(br.height)+'px';
+      side.style.maxHeight=Math.round(br.height)+'px';
+      side.style.top=Math.round(br.top)+'px';
     }
     if(!rail||rail.hidden)return;
     if(!rail._readerAlignObserver&&typeof ResizeObserver==='function'){
@@ -3181,14 +3187,8 @@
       rail._readerAlignObserver.observe(rail);
     }
     rail.style.maxHeight=Math.max(120,Math.round(br.height))+'px';rail.style.transform='none';
-    if(taskMapActive){
-      rail.style.height=Math.round(br.height)+'px';
-      rail.style.top=Math.round(br.top)+'px';
-      return;
-    }
-    rail.style.height='';
-    const rh=Math.min(br.height,rail.getBoundingClientRect().height);
-    rail.style.top=Math.round(br.top+(br.height-rh)/2)+'px';
+    rail.style.height=Math.round(br.height)+'px';
+    rail.style.top=Math.round(br.top)+'px';
   }
   async function hideReaderResource(event,rid){
     event&&event.preventDefault();event&&event.stopPropagation();
