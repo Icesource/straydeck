@@ -50,6 +50,7 @@ def _mk_handler(sessions_for=None):
         "id": iid,
         "work_state": state,
     }
+    h._close_card_terminals = lambda _card_id: (True, [])
     h._replies = replies
     return h
 

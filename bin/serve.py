@@ -1578,6 +1578,168 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
     return stopped
 
 
+def _close_terminal_runtime(identity: str, *, kill_holder: bool = False,
+                            reason: str = "terminal view close") -> bool:
+    """Close one exact runtime projection under the serve-owner lease.
+
+    Closing a view normally preserves its holder. Lifecycle hibernation and
+    deletion pass ``kill_holder=True`` because they are authoritative runtime
+    commands rather than tab presentation changes.
+    """
+    with _TERMINAL_REGISTRY_LOCK:
+        ent = _TERMINALS.get(identity)
+        if not ent:
+            return True
+        if ent.get("pid"):
+            try:
+                if not _stop_terminal_adapter(identity, ent, reason=reason):
+                    return False
+            except Exception:
+                return False
+        if kill_holder and ent.get("holder"):
+            if not _stop_terminal_holder(identity, ent, reason=reason):
+                return False
+        if kill_holder:
+            _TERMINALS.pop(identity, None)
+        else:
+            ent["last_adapter_pid"] = ent.get("pid")
+            ent["pid"] = None
+            ent["port"] = None
+            ent["interactive"] = False
+            ent["adapter_status"] = "disconnected"
+        _control_terminal_observed(
+            identity, ent, transport_phase="disconnected",
+            holder_phase="exited" if kill_holder else "alive",
+            event_id=("terminal-closed::"
+                      + str(ent.get("terminal_id") or identity)
+                      + "::" + str(time.time_ns())),
+        )
+        _persist_terminal_registry()
+        return True
+
+
+def _stop_card_runtimes(card_id: str, *,
+                        close_current=None,
+                        reason: str = "card runtime hibernation") \
+        -> tuple[bool, list[str]]:
+    """Converge every exact ttyd/holder ledger owned by one Card to stopped.
+
+    SQLite ownership is the only command authority. Process scans and cwd
+    matches remain diagnostic and are intentionally excluded from this path.
+    """
+    store = _control_store()
+    if store is None:
+        return False, []
+    try:
+        state = store.card(card_id)
+        if not state:
+            return False, []
+        owned_routes = {
+            str(row.get("sid") or "")
+            for row in state.get("sessions") or [] if row.get("sid")
+        }
+        owned_routes.update(
+            str(row.get("token") or "")
+            for row in state.get("attempts") or [] if row.get("token")
+        )
+    except Exception:
+        return False, []
+    closer = close_current or (
+        lambda identity, kill_holder=False: _close_terminal_runtime(
+            identity, kill_holder=kill_holder, reason=reason,
+        )
+    )
+    with _TERMINAL_REGISTRY_LOCK:
+        identities = [
+            str(identity)
+            for identity, ent in list(_TERMINALS.items())
+            if (
+                str((ent or {}).get("card_id") or "") == card_id
+                or str(identity) in owned_routes
+                or str((ent or {}).get("route_key") or "") in owned_routes
+            )
+        ]
+        for identity in identities:
+            if not closer(identity, kill_holder=True):
+                return False, identities
+        try:
+            holders = store.terminal_holders(
+                card_id=card_id, states=("reserved", "active"),
+            )
+            adapters = [
+                row for row in store.terminal_adapters(
+                    states=("reserved", "active", "retiring"),
+                )
+                if str(row.get("card_id") or "") == card_id
+            ]
+        except Exception:
+            return False, identities
+        for holder in holders:
+            route = str(
+                holder.get("identity_key") or holder.get("route_key") or ""
+            )
+            entry = {
+                "holder_id": holder.get("id"),
+                "holder": holder.get("holder_kind"),
+                "holder_namespace": holder.get("holder_namespace") or "",
+                "name": holder.get("holder_name"),
+                "route_key": holder.get("route_key"),
+            }
+            if not _stop_terminal_holder(route, entry, reason=reason):
+                return False, identities
+            if route and route not in identities:
+                identities.append(route)
+        for adapter in adapters:
+            adapter_id = str(adapter.get("id") or "")
+            route = str(
+                adapter.get("identity_key") or adapter.get("route_key") or ""
+            )
+            if adapter.get("pid") is None:
+                if adapter_id and not store.finish_terminal_adapter(
+                        adapter_id, state="failed",
+                        reason=("card deleted before adapter publication"
+                                if reason == "card deletion" else
+                                f"{reason}: adapter was never published")):
+                    return False, identities
+                continue
+            entry = {
+                "adapter_id": adapter_id,
+                "route_key": adapter.get("route_key"),
+                "pid": adapter.get("pid"),
+                "port": adapter.get("port"),
+            }
+            if not _stop_terminal_adapter(route, entry, reason=reason):
+                return False, identities
+            if route and route not in identities:
+                identities.append(route)
+        return True, identities
+
+
+def _converge_hibernated_card_runtimes() -> dict:
+    """Replay durable runtime intent after a serve restart.
+
+    Only schema-v8's explicit ``runtime_policy`` is command authority. Older
+    AI-derived completed states migrated with policy=active and are therefore
+    never killed by this reconciliation.
+    """
+    store = _control_store()
+    result = {"cards": 0, "stopped": 0, "failed": []}
+    if store is None:
+        return result
+    for card in store.cards(include_deleted=True):
+        if card.get("runtime_policy") != "hibernated":
+            continue
+        result["cards"] += 1
+        ok, identities = _stop_card_runtimes(
+            card["id"], reason="startup hibernation convergence",
+        )
+        if ok:
+            result["stopped"] += len(identities)
+        else:
+            result["failed"].append(card["id"])
+    return result
+
+
 def _finish_absent_terminal_holder(identity: str, entry: dict, *,
                                    reason: str) -> bool:
     """Finish one ledger instance only after its exact holder is still absent.
@@ -4288,6 +4450,36 @@ def _canonical_card_mindmap(mindmap, archived_sids: set | None = None):
     return mindmap
 
 
+def _attach_control_lifecycle(mindmap) -> None:
+    """Overlay authoritative Card work/runtime state onto the derived board."""
+    if not isinstance(mindmap, dict):
+        return
+    store = _control_store()
+    if store is None:
+        return
+    aliases = {}
+    for card in store.cards(include_deleted=False):
+        for identity in (
+                card.get("id"), card.get("current_session_id"),
+                card.get("legacy_token")):
+            if identity:
+                aliases[str(identity)] = card
+    for workspace in mindmap.get("workspaces") or []:
+        for init in workspace.get("initiatives") or []:
+            card = aliases.get(str(init.get("id") or ""))
+            if card is None:
+                card = next((
+                    aliases.get(str(identity))
+                    for identity in (init.get("sessions") or [])
+                    if aliases.get(str(identity)) is not None
+                ), None)
+            if card is None:
+                continue
+            init["work_state"] = card.get("work_state") or "active"
+            init["runtime_policy"] = card.get("runtime_policy") or "active"
+            init["generation"] = card.get("generation")
+
+
 def _summary_section(body: str, *titles: str) -> str | None:
     """Extract one H1 section body (e.g. '当前状态') from a Layer-1 summary.
     Returns the trimmed text up to the next '# ' header, or None."""
@@ -5266,18 +5458,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         state = store.public_state(card_id)
         card, attempt = state["card"], state.get("attempt") or {}
         identity = card.get("current_session_id") or attempt.get("token") or ""
+        read_only = card.get("runtime_policy") == "hibernated"
         # Codex starts under a launch token and learns its SID from the hook.
         # Rekey the live adapter before resolving the URL; otherwise the first
         # card-first reopen after SessionBound sees a healthy ttyd only under
         # its old token and incorrectly reports no terminal.
         _rekey_captured_terminals()
         terminal_key = identity if identity in _TERMINALS else str(attempt.get("token") or "")
-        terminal = _TERMINALS.get(terminal_key) if terminal_key else None
+        terminal = (
+            _TERMINALS.get(terminal_key)
+            if terminal_key and not read_only else None
+        )
         _sync_terminal_tabs_from_control(store)
         return self._reply(200, {
             "ok": True, "card_id": card_id, "identity": identity,
             "url": self._term_url(terminal_key) if terminal else None,
             "state": state, "workbench": wb,
+            "presentation": "history" if read_only else "terminal",
+            "read_only": read_only,
+            "can_continue": read_only and card.get("work_state") != "archived",
         })
 
     def _handle_card_close(self, body: dict):
@@ -5466,6 +5665,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data["mindmap"] = _canonical_card_mindmap(
             data["mindmap"], archived_sids=archive_sids,
         )
+        try:
+            _attach_control_lifecycle(data.get("mindmap"))
+        except Exception:
+            pass
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -5990,6 +6193,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
         "/api/unarchive": "_handle_unarchive",
+        "/api/complete-card": "_handle_complete_card",
+        "/api/continue-card": "_handle_continue_card",
         "/api/term-theme": "_handle_term_theme",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
@@ -6198,6 +6403,26 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         text = body.get("text") or ""
         if not sid or not text.strip():
             return self._reply(400, {"error": "sid and text required"})
+        store = _control_store()
+        if store is not None:
+            try:
+                card_id = store.resolve_card_id(sid)
+                card = store.card(card_id) if card_id else None
+            except Exception as error:
+                if _control_authoritative() or _control_required():
+                    return self._reply(503, {
+                        "error": "control_plane_unavailable",
+                        "detail": str(error),
+                    })
+                card = None
+            if card and card.get("runtime_policy") == "hibernated":
+                return self._reply(409, {
+                    "error": "card_hibernated",
+                    "hint": "该卡片已休眠；先点击“继续”再发送消息。",
+                    "can_continue": True,
+                    "card_id": card["id"],
+                    "work_state": card.get("work_state"),
+                })
         tmux = shutil.which("tmux")
         if not tmux:
             return self._reply(503, {"error": "tmux not found"})
@@ -6248,7 +6473,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                      "hint": "AI 没给出建议,稍后再试"})
         return self._reply(200, {"suggestions": sugg})
 
-    def _close_terminal(self, sid: str, kill_holder: bool = False) -> bool:
+    def _close_terminal(self, sid: str, kill_holder: bool = False,
+                        reason: str | None = None) -> bool:
         """Close the ttyd — i.e. the VIEW — for a session, without writing an HTTP
         response (reusable from teardown paths mid-request).
 
@@ -6262,40 +6488,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
         kill_holder=True is for the one path that genuinely wants the session gone —
         restarting it under a different launcher (happy)."""
-        ent = _TERMINALS.get(sid)
-        if not ent:
-            return True
-        if ent.get("pid"):
-            try:
-                if not _stop_terminal_adapter(
-                        sid, ent, reason="terminal view close"):
-                    return False
-            except Exception:
-                return False
-        hn = ent.get("holder")
-        if kill_holder and hn:
-            # Spawned cards name the holder after their TOKEN and are re-keyed to the
-            # sid on capture — the entry's "name" is authoritative; the sid-derived
-            # guess is only a fallback for legacy entries.
-            if not _stop_terminal_holder(
-                    sid, ent, reason="explicit terminal refresh"):
-                return False
-        if kill_holder:
-            _TERMINALS.pop(sid, None)
-        else:
-            ent["last_adapter_pid"] = ent.get("pid")
-            ent["pid"] = None
-            ent["port"] = None
-            ent["interactive"] = False
-            ent["adapter_status"] = "disconnected"
-        _control_terminal_observed(
-            sid, ent, transport_phase="disconnected",
-            holder_phase="exited" if kill_holder else "alive",
-            event_id="terminal-closed::" + str(ent.get("terminal_id") or sid)
-            + "::" + str(time.time_ns()),
+        return _close_terminal_runtime(
+            sid, kill_holder=kill_holder,
+            reason=(reason or ("explicit terminal refresh" if kill_holder
+                               else "terminal view close")),
         )
-        _persist_terminal_registry()
-        return True
 
     def _handle_terminal_close(self, body: dict):
         """Kill the ttyd spawned for a session (called when the cockpit closes
@@ -6514,12 +6711,34 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         (`claude --resume` or `codex resume`) and return its URL. Needs ttyd;
         ttyd absent → 503 with hint
         (the webterminal IS the access path — zellij fallback retired 2026-06-11)."""
-        ttyd = shutil.which("ttyd")
-        if not ttyd:
-            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         sid = (body.get("sid") or "").strip()
         if not sid:
             return self._reply(400, {"error": "sid required"})
+        store = _control_store()
+        if store is not None:
+            try:
+                card_id = store.resolve_card_id(sid)
+                card = store.card(card_id) if card_id else None
+            except Exception as error:
+                if _control_authoritative() or _control_required():
+                    return self._reply(503, {
+                        "error": "control_plane_unavailable",
+                        "detail": str(error),
+                    })
+                card = None
+            if card and card.get("runtime_policy") == "hibernated":
+                return self._reply(409, {
+                    "error": "card_hibernated",
+                    "hint": "该卡片已休眠；先点击“继续”再启动终端。",
+                    "retryable": False,
+                    "can_continue": True,
+                    "card_id": card["id"],
+                    "work_state": card.get("work_state"),
+                    "runtime_policy": "hibernated",
+                })
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         # SessionStart may have captured a Codex sid since the last cockpit
         # poll. Complete token -> sid handoff before deciding to resume, or a
         # direct click can miss the still-live token terminal and start a
@@ -7253,96 +7472,35 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return []
 
     def _close_card_terminals(self, card_id: str) -> tuple[bool, list[str]]:
-        """Stop every durable runtime process owned by one Card before deletion.
+        """Stop every durable runtime process owned by one hibernating Card.
 
         A Card can be addressed by its stable id while the in-memory terminal
         is still keyed by a launch token or Session id.  Match only identities
         already owned by the Card in SQLite; cwd/tmux process scans are not
-        ownership evidence.  Keeping the Card in ``deleting`` when any stop is
-        rejected makes a retry safe instead of committing a false tombstone.
+        ownership evidence. The already-committed work state determines the
+        audit reason; delete keeps its stricter tombstone wording while
+        park/complete/archive are reversible runtime hibernation.
         """
+        reason = "card runtime hibernation"
         store = _control_store()
-        if store is None:
-            return False, []
-        try:
-            state = store.card(card_id)
-            if not state:
-                return False, []
-            owned_routes = {
-                str(row.get("sid") or "")
-                for row in state.get("sessions") or []
-                if row.get("sid")
-            }
-            owned_routes.update(
-                str(row.get("token") or "")
-                for row in state.get("attempts") or []
-                if row.get("token")
-            )
-        except Exception:
-            return False, []
-        with _TERMINAL_REGISTRY_LOCK:
-            identities = [
-                str(identity)
-                for identity, ent in list(_TERMINALS.items())
-                if (
-                    str((ent or {}).get("card_id") or "") == card_id
-                    or str(identity) in owned_routes
-                    or str((ent or {}).get("route_key") or "") in owned_routes
-                )
-            ]
-            for identity in identities:
-                if not self._close_terminal(identity, kill_holder=True):
-                    return False, identities
-            # A closed tab removes the current projection but deliberately
-            # leaves the Agent holder alive.  Deletion is different: enumerate
-            # the durable instance ledgers so a historical/off-tab holder or a
-            # superseded ttyd cannot survive merely because it is absent from
-            # `_TERMINALS`. Process scans remain diagnostic only.
+        if store is not None:
             try:
-                holders = store.terminal_holders(
-                    card_id=card_id, states=("reserved", "active"),
+                card = store.card(card_id) or {}
+                state = str(card.get("work_state") or "")
+                reason = (
+                    "card deletion" if state in {"deleting", "deleted"}
+                    else f"card {state} hibernation" if state
+                    else reason
                 )
-                adapters = [
-                    row for row in store.terminal_adapters(
-                        states=("reserved", "active", "retiring"),
-                    )
-                    if str(row.get("card_id") or "") == card_id
-                ]
             except Exception:
-                return False, identities
-            for holder in holders:
-                route = str(holder.get("identity_key") or holder.get("route_key") or "")
-                entry = {
-                    "holder_id": holder.get("id"),
-                    "holder": holder.get("holder_kind"),
-                    "holder_namespace": holder.get("holder_namespace") or "",
-                    "name": holder.get("holder_name"),
-                    "route_key": holder.get("route_key"),
-                }
-                if not _stop_terminal_holder(
-                        route, entry, reason="card deletion"):
-                    return False, identities
-                if route and route not in identities:
-                    identities.append(route)
-            for adapter in adapters:
-                adapter_id = str(adapter.get("id") or "")
-                route = str(adapter.get("identity_key") or adapter.get("route_key") or "")
-                if adapter.get("pid") is None:
-                    if adapter_id and not store.finish_terminal_adapter(
-                            adapter_id, state="failed",
-                            reason="card deleted before adapter publication"):
-                        return False, identities
-                    continue
-                entry = {
-                    "adapter_id": adapter_id,
-                    "route_key": adapter.get("route_key"),
-                    "pid": adapter.get("pid"),
-                    "port": adapter.get("port"),
-                }
-                if not _stop_terminal_adapter(
-                        route, entry, reason="card deletion"):
-                    return False, identities
-        return True, identities
+                pass
+        return _stop_card_runtimes(
+            card_id,
+            close_current=lambda identity, kill_holder=False: self._close_terminal(
+                identity, kill_holder=kill_holder, reason=reason,
+            ),
+            reason=reason,
+        )
 
     def _control_work_state(self, identity: str, state: str, *,
                             close_workbench: bool | None = None,
@@ -7439,6 +7597,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "retryable": True,
             "card_id": (card or {}).get("id"),
             "work_state": state,
+        })
+
+    def _reply_runtime_convergence_error(self, card: dict | None,
+                                         state: str,
+                                         identities: list[str]):
+        """The desired state committed but one exact runtime did not stop."""
+        return self._reply(409, {
+            "error": "card_runtime_convergence_failed",
+            "detail": "卡片已标记为休眠，但至少一个终端进程身份发生变化；请重试。",
+            "committed": bool(card),
+            "retryable": True,
+            "card_id": (card or {}).get("id"),
+            "work_state": state,
+            "runtime_policy": (card or {}).get("runtime_policy"),
+            "runtime_identities": identities,
         })
 
     def _project_deleted_tombstone(self, iid: str, sessions: list[str],
@@ -7596,6 +7769,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             )
         except _LifecycleCommandError as error:
             return self._reply_lifecycle_error(error)
+        if control_card:
+            stopped, identities = self._close_card_terminals(control_card["id"])
+            if not stopped:
+                return self._reply_runtime_convergence_error(
+                    control_card, "parked", identities,
+                )
         try:
             with _cache_lock("overrides"):
                 doc = _load_parked()
@@ -7714,6 +7893,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 )
             except _LifecycleCommandError as error:
                 return self._reply_lifecycle_error(error)
+            if control_card:
+                stopped, identities = self._close_card_terminals(control_card["id"])
+                if not stopped:
+                    return self._reply_runtime_convergence_error(
+                        control_card, "archived", identities,
+                    )
             try:
                 with _cache_lock("overrides"):
                     ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
@@ -7741,6 +7926,84 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 )
         except Exception as e:
             return self._reply(500, {"error": str(e)})
+
+    def _handle_complete_card(self, body: dict):
+        """Explicit user completion: persist desired hibernation, then drain."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            control_card = self._control_work_state(
+                iid, "completed", **self._lifecycle_args(body, "complete"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        if control_card:
+            stopped, identities = self._close_card_terminals(control_card["id"])
+            if not stopped:
+                return self._reply_runtime_convergence_error(
+                    control_card, "completed", identities,
+                )
+        return self._reply(200, {
+            "ok": True,
+            "card_id": (control_card or {}).get("id") or iid,
+            "work_state": "completed",
+            "runtime_policy": "hibernated",
+        })
+
+    def _handle_continue_card(self, body: dict):
+        """Explicitly reactivate a parked/completed Card before terminal open."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        store = _control_store()
+        try:
+            resolved = store.resolve_card_id(iid) if store is not None else None
+            card = store.card(resolved) if (store is not None and resolved) else None
+        except Exception as error:
+            if _control_authoritative() or _control_required():
+                return self._reply(503, {
+                    "error": "control_plane_unavailable",
+                    "detail": str(error),
+                })
+            resolved = None
+            card = None
+        if card and card.get("work_state") == "archived":
+            return self._reply(409, {
+                "error": "restore_required",
+                "hint": "归档卡片需先恢复到看板。",
+                "card_id": card["id"],
+            })
+        try:
+            control_card = self._control_work_state(
+                iid, "active", close_workbench=False,
+                **self._lifecycle_args(body, "continue"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        # Parked JSON is a compatibility projection. Clear it after the
+        # authoritative active policy commits so assembler refresh cannot put
+        # the card back into the parked band.
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                doc["parked"] = [
+                    entry for entry in (doc.get("parked") or [])
+                    if not isinstance(entry, dict) or entry.get("id") != iid
+                ]
+                doc["version"] = 1
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+        except Exception as error:
+            return self._reply_projection_error(error, control_card, "active")
+        return self._reply(200, {
+            "ok": True,
+            "card_id": (control_card or {}).get("id") or iid,
+            "work_state": "active",
+            "runtime_policy": "active",
+        })
 
     def _handle_term_theme(self, body: dict):
         """切终端主题 → 设成全局默认(持久化)。body {"key": "dracula", "theme": {palette}}。
@@ -8725,6 +8988,12 @@ def serve(open_browser: bool = True, lan: bool = False):
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "
                   + json.dumps(reconciled, ensure_ascii=False, sort_keys=True))
+        hibernated = _converge_hibernated_card_runtimes()
+        if hibernated["cards"] or hibernated["failed"]:
+            print(
+                "[serve] control plane: converged hibernated runtime "
+                + json.dumps(hibernated, ensure_ascii=False, sort_keys=True)
+            )
         attention = _drain_attention_inbox(retry_deferred=True)
         if any(attention.get(key) for key in ("applied", "rejected", "deferred")):
             print("[serve] attention inbox: "

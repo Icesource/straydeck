@@ -1312,6 +1312,23 @@
     // DD-019: sealed historical cards are frozen achievements (no live
     // session); they live in the collapsible done/archive band.
     if(init.sealed) return {band:'done'};
+    // DD-048 schema-v8: only an explicit user lifecycle command can set
+    // runtime_policy=hibernated. That durable intent outranks stale live/AI
+    // telemetry; a killed holder may remain "running" in the last read model
+    // until the next extraction. Legacy AI-completed cards migrate as active,
+    // so this does not turn old presentation labels into lifecycle commands.
+    if(init.runtime_policy==='hibernated'){
+      if(init.work_state==='parked'){
+        const wt=Date.parse(init.parked_until||'');
+        return {band:'parked', parked_until:init.parked_until||null,
+                parked_note:init.parked_note||'',
+                woke:!isNaN(wt)&&Date.now()>=wt,
+                since:init.parked_until||init.last_activity_at};
+      }
+      if(init.work_state==='completed') return {band:'done'};
+      if(['archived','deleting','deleted'].includes(init.work_state))
+        return {band:'archived'};
+    }
     const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;
     for(const s of sids){ const r=LIVE[s]; if(!r)continue;
       if(r.status==='needs_you'){need=true; reason=r.reason; since=r.status_since||since;}
@@ -1397,6 +1414,8 @@
         tasks.filter(x=>(x.status||(x.done?'done':'pending'))==='pending').length;
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
+        work_state:init.work_state||'active', runtime_policy:init.runtime_policy||'active',
+        generation:init.generation,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
@@ -1426,6 +1445,7 @@
       const tasks=init.tasks||[];
       const tasksTotal=Number.isFinite(init.tasks_total)?init.tasks_total:tasks.length;
       rows.push({ id:init.id, name:init.name, ws:a.ws_name||'', status:'archived', level:init.level,
+        work_state:'archived', runtime_policy:'hibernated',
         band:'archived', reason:t('reason_archived','已归档'), idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:[], tasks_total:tasksTotal, tasks_pending:0,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
@@ -1977,7 +1997,15 @@
     const dimBtn=(r.sealed||r.archived)?'':(_isDimmed
       ? `<button class="btn" title="${esc(t('btn_undim_title','取消『不重要』,让它回到正常分带'))}" onclick="dimInit(event,'${_pid}','${_pn}',false)">${t('btn_undim','取消闲置')}</button>`
       : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不重要:从『等你/待看』请到『闲置』,不抢注意力。不是挂起——没有唤醒时间,你对它对话一次就自动变回活跃。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','闲置')}</button>`);
-    h+=`<div class="acts"><button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button><button class="btn" onclick="viewHistory(event,'${sid0}')">${t('btn_history','查看对话')}</button>${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
+    const _hibernated=r.runtime_policy==='hibernated';
+    const primaryBtn=_hibernated
+      ? `<button class="btn primary" onclick="viewHistory(event,'${sid0}',true)">${LANG==='en'?'Read history ▸':'查看历史 ▸'}</button>`
+      : `<button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button>`;
+    const continueBtn=(_hibernated&&!r.archived)
+      ? `<button class="btn" onclick="continueCard(event,'${_pid}','${sid0}')">${LANG==='en'?'Continue':'继续'}</button>`:'';
+    const completeBtn=(!_hibernated&&!r.sealed&&!r.archived)
+      ? `<button class="btn" onclick="completeCard(event,'${_pid}','${_pn}')">${LANG==='en'?'Complete':'完成'}</button>`:'';
+    h+=`<div class="acts">${primaryBtn}<button class="btn" onclick="viewHistory(event,'${sid0}',${_hibernated?'true':'false'})">${t('btn_history','查看对话')}</button>${continueBtn}${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}${completeBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
@@ -2444,6 +2472,25 @@
     try{ const r=await fetch(ORIGIN+'/api/unpark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('unpark',id)})});
       if(!r.ok)throw 0; toast(t('to_unparked','已解挂')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_unpark_fail','解挂失败'));}
   }
+  async function continueCard(e,id,sid){ if(e)e.stopPropagation(); if(!id)return;
+    toast(LANG==='en'?'Reactivating card…':'正在继续卡片…');
+    try{
+      const r=await fetch(ORIGIN+'/api/continue-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('continue',id)})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){toast(j.hint||j.error||t('to_action_fail','操作失败'));return;}
+      await loadData();
+      if(sid)openTerminal(null,sid);
+    }catch(_){toast(t('to_action_fail','操作失败'));}
+  }
+  async function completeCard(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
+    if(!await confirmBox({title:LANG==='en'?`Complete “${name}”?`:'完成「'+name+'」?',sub:LANG==='en'?'Its terminal and Agent process will stop; history remains readable and can be continued later.':'终端和 Agent 进程会停止；历史仍可查看，之后可随时继续。',ok:LANG==='en'?'Complete':'完成'}))return;
+    try{
+      const r=await fetch(ORIGIN+'/api/complete-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('complete',id)})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){toast(j.detail||j.hint||j.error||t('to_action_fail','操作失败'));return;}
+      toast(LANG==='en'?'Card completed':'卡片已完成');setTimeout(()=>loadData(),300);
+    }catch(_){toast(t('to_action_fail','操作失败'));}
+  }
   // 手动「降为闲置」/「取消闲置」:把不重要的卡请到闲置带(不是挂起)。
   async function dimInit(e,id,name,on){ if(e)e.stopPropagation(); if(!id)return;
     try{ const r=await fetch(ORIGIN+'/api/dim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,on})});
@@ -2560,10 +2607,16 @@
       if(atBottom) hb.scrollTop=hb.scrollHeight;
     }catch(_){}
   }
-  function viewHistory(e,sid){ e.stopPropagation(); if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+  function viewHistory(e,sid,readOnly){ if(e)e.stopPropagation(); if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
     let m=document.getElementById('histModal');
     if(!m){m=document.createElement('div');m.id='histModal';m.className='histmask';document.body.appendChild(m);}
-    m.innerHTML=`<div class="histbox"><div class="histhead"><span>${t('hist_head','会话对话 · 最近')} <b class="hist-cnt">…</b> ${t('hist_turns','轮')} · <span style="color:var(--run)">${t('hist_live','● 实时')}</span></span><button class="btn" onclick="closeHist()">${t('tt_close','关闭')}</button></div><div class="histbody"><div style="color:var(--ink-faint);padding:24px;text-align:center">${t('hist_loading','加载中…')}</div></div><div class="histfoot"><input id="histInput" class="histin" placeholder="${esc(t('hist_ph','发条消息到这个会话(注入到它的终端)…'))}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMsg('${esc(sid)}')}"><button class="btn primary" onclick="sendMsg('${esc(sid)}')">${t('hist_send','发送')}</button></div></div>`;
+    const row=findRowForSid(sid)||{};
+    const resume=(readOnly&&row.id&&row.work_state!=='archived')
+      ? `<button class="btn primary" onclick="closeHist();continueCard(event,'${esc(row.id)}','${esc(sid)}')">${LANG==='en'?'Continue':'继续'}</button>`:'';
+    const foot=readOnly
+      ? `<div class="histfoot" style="color:var(--ink-dim)">${LANG==='en'?'Read-only history · click Continue on the card to resume':'只读历史 · 如需继续，请先在卡片上点击「继续」'}</div>`
+      : `<div class="histfoot"><input id="histInput" class="histin" placeholder="${esc(t('hist_ph','发条消息到这个会话(注入到它的终端)…'))}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMsg('${esc(sid)}')}"><button class="btn primary" onclick="sendMsg('${esc(sid)}')">${t('hist_send','发送')}</button></div>`;
+    m.innerHTML=`<div class="histbox"><div class="histhead"><span>${t('hist_head','会话对话 · 最近')} <b class="hist-cnt">…</b> ${t('hist_turns','轮')} · <span style="color:var(--run)">${t('hist_live','● 实时')}</span></span>${resume}<button class="btn" onclick="closeHist()">${t('tt_close','关闭')}</button></div><div class="histbody"><div style="color:var(--ink-faint);padding:24px;text-align:center">${t('hist_loading','加载中…')}</div></div>${foot}</div>`;
     m.onclick=ev=>{if(ev.target===m)closeHist();};
     loadHist(sid);
     clearInterval(_histTimer); _histTimer=setInterval(()=>loadHist(sid), 4000);
@@ -2731,6 +2784,10 @@
   const _openingTerminals=new Set();
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+    const lifecycleRow=findRowForSid(sid)||{};
+    if(lifecycleRow.runtime_policy==='hibernated'){
+      viewHistory(e,sid,true);return;
+    }
     const openToken=WORKBENCH.begin('terminal-open',sid);
     // In a native work surface the explicit card/tab click must beat the
     // persisted active tab restored a few hundred ms earlier during page load.

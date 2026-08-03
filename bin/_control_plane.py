@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 LEGACY_IMPORT_VERSION = 3
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -233,6 +233,9 @@ class Store:
                       parent_id TEXT REFERENCES cards(id),
                       worktree TEXT,
                       work_state TEXT NOT NULL DEFAULT 'active',
+                      runtime_policy TEXT NOT NULL DEFAULT 'active' CHECK(
+                        runtime_policy IN ('active','hibernated')
+                      ),
                       current_session_id TEXT,
                       current_attempt_id TEXT,
                       generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),
@@ -687,6 +690,31 @@ class Store:
                         "ALTER TABLE terminal_runtime ADD COLUMN holder_namespace TEXT"
                     )
                 con.execute("PRAGMA user_version=7")
+                version = 7
+            if version < 8:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Work state and runtime intent are deliberately separate.
+                # Older legacy imports could map an AI-derived dashboard
+                # ``status=done`` to ``completed``. Inferring hibernation from
+                # that historical value would turn presentation data into a
+                # destructive process command. Existing cards therefore
+                # migrate to active runtime policy; only an explicit lifecycle
+                # command written by this schema may request hibernation.
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(cards)")
+                }
+                if "runtime_policy" not in columns:
+                    con.execute(
+                        "ALTER TABLE cards ADD COLUMN runtime_policy TEXT "
+                        "NOT NULL DEFAULT 'active' CHECK("
+                        "runtime_policy IN ('active','hibernated'))"
+                    )
+                con.execute("PRAGMA user_version=8")
+                version = 8
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1967,6 +1995,10 @@ class Store:
                 raise StaleGenerationError(
                     f"expected generation {expected_generation}, current {generation}")
             previous = str(row["work_state"] or "active")
+            previous_policy = str(row["runtime_policy"] or "active")
+            runtime_policy = (
+                "active" if state == "active" else "hibernated"
+            )
             if previous == "deleted" and state == "deleting":
                 # A retried two-phase delete may replay its begin step after
                 # the prior request already finalized. Never move the terminal
@@ -1979,13 +2011,14 @@ class Store:
                 raise InvalidTransitionError(
                     f"deleting Card {card_id} can only transition to deleted")
             should_close = (
-                state in {"parked", "archived", "deleting", "deleted"}
+                state in {"parked", "completed", "archived", "deleting", "deleted"}
                 if close_workbench is None else bool(close_workbench)
             )
-            if previous != state:
+            if previous != state or previous_policy != runtime_policy:
                 con.execute(
-                    "UPDATE cards SET work_state=?,updated_at=? WHERE id=?",
-                    (state, _now(), card_id),
+                    "UPDATE cards SET work_state=?,runtime_policy=?,updated_at=? "
+                    "WHERE id=?",
+                    (state, runtime_policy, _now(), card_id),
                 )
             if should_close:
                 current = self._workbench_row(con, profile)
@@ -1999,11 +2032,17 @@ class Store:
                 "deleting": "CardDeleting",
                 "deleted": "CardDeleted",
             }[state]
-            if previous != state:
+            payload = {
+                "previous": previous,
+                "state": state,
+                "previous_runtime_policy": previous_policy,
+                "runtime_policy": runtime_policy,
+            }
+            if previous != state or previous_policy != runtime_policy:
                 self._event(
                     con, event_type, card_id=card_id,
                     generation=generation,
-                    payload={"previous": previous, "state": state},
+                    payload=payload,
                     event_id=event_id,
                 )
             elif event_id:
@@ -2013,7 +2052,7 @@ class Store:
                 self._event(
                     con, "CardWorkStateConfirmed", card_id=card_id,
                     generation=generation,
-                    payload={"previous": previous, "state": state},
+                    payload=payload,
                     event_id=event_id,
                 )
             return dict(con.execute(
@@ -2790,6 +2829,23 @@ class Store:
                 "AND h.state IN ('reserved','active')"
             ):
                 errors.append({"code": "deleted_card_holder", **dict(row)})
+            for row in con.execute(
+                "SELECT a.card_id,a.id AS adapter_id,a.pid,a.port,a.state "
+                "FROM terminal_adapter_instances a "
+                "JOIN cards c ON c.id=a.card_id "
+                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "AND a.state IN ('reserved','active','retiring')"
+            ):
+                errors.append({"code": "hibernated_card_adapter", **dict(row)})
+            for row in con.execute(
+                "SELECT h.card_id,h.id AS holder_id,h.holder_kind,"
+                "h.holder_namespace,h.holder_name,h.state "
+                "FROM terminal_holder_instances h "
+                "JOIN cards c ON c.id=h.card_id "
+                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "AND h.state IN ('reserved','active')"
+            ):
+                errors.append({"code": "hibernated_card_holder", **dict(row)})
             wb = self._workbench_row(con, "default")
             known = {row[0] for row in con.execute("SELECT id FROM cards")}
             for cid in wb["open_card_ids"]:

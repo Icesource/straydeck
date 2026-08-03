@@ -253,6 +253,29 @@ def test_v6_holder_migration_adds_empty_ledger_without_guessing_history(tmp_path
     assert store.terminal_holders() == []
 
 
+def test_v7_runtime_policy_migration_never_hibernates_legacy_completed_card(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    launch = store.create_card(
+        idempotency_key="runtime-policy-migration",
+        launch_token="new-runtime-policy-migration",
+    )
+    store.set_work_state(launch["card_id"], "completed")
+    with store.connect() as con:
+        con.execute("ALTER TABLE cards DROP COLUMN runtime_policy")
+        con.execute("PRAGMA user_version=7")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+
+    card = store.card(launch["card_id"])
+    assert card["work_state"] == "completed"
+    # Old completed values may originate from AI-derived dashboard status.
+    # Migration must not turn those values into a destructive runtime command.
+    assert card["runtime_policy"] == "active"
+
+
 def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
     launch = store.create_card(
         agent="codex", idempotency_key="runtime-card", launch_token="new-runtime",
@@ -473,6 +496,7 @@ def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store)
         card_id, "parked", event_id="command::park",
     )
     assert parked["work_state"] == "parked"
+    assert parked["runtime_policy"] == "hibernated"
     assert store.workbench()["open_card_ids"] == []
     assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
 
@@ -489,6 +513,7 @@ def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store)
     assert confirmed["work_state"] == "parked"
     store.set_work_state(card_id, "active", close_workbench=False)
     assert store.card(card_id)["work_state"] == "active"
+    assert store.card(card_id)["runtime_policy"] == "active"
     delayed_retry = store.set_work_state(
         card_id, "parked", event_id="command::park-while-parked",
     )
@@ -1066,6 +1091,36 @@ def test_audit_rejects_current_runtime_owned_by_deleted_card(store):
     runtime = next(error for error in errors
                    if error["code"] == "deleted_card_runtime")
     assert runtime["identity_key"] == "deleted-runtime-token"
+
+
+def test_audit_rejects_live_runtime_after_card_hibernation(store):
+    created = store.create_card(
+        idempotency_key="hibernated-runtime",
+        launch_token="hibernated-runtime-token", open_tab=False,
+    )
+    store.sync_terminal_runtime({
+        "hibernated-runtime-token": {
+            "route_key": "hibernated-runtime-token",
+            "kind": "card",
+            "terminal_id": "terminal::hibernated-runtime",
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "adapter_id": "adapter::hibernated-runtime",
+            "holder": "tmux",
+            "holder_namespace": "isolated-socket",
+            "name": "stray-hibernated",
+            "agent": "codex",
+            "pid": 101,
+            "port": 8101,
+        },
+    })
+    store.set_work_state(created["card_id"], "completed")
+
+    errors = store.audit()["errors"]
+
+    assert {error["code"] for error in errors} == {
+        "hibernated_card_adapter", "hibernated_card_holder",
+    }
 
 
 def test_legacy_import_prefers_existing_session_owner_over_dashboard_shadow(tmp_path):

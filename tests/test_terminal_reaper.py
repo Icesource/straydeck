@@ -504,7 +504,9 @@ class TestCardTerminalCleanup(unittest.TestCase):
     def test_delete_stops_off_tab_holder_and_unpublished_adapter_from_ledgers(self):
         handler = object.__new__(serve.Handler)
         store = mock.Mock()
-        store.card.return_value = {"sessions": [], "attempts": []}
+        store.card.return_value = {
+            "work_state": "deleting", "sessions": [], "attempts": [],
+        }
         store.terminal_holders.return_value = [{
             "id": "holder::off-tab", "identity_key": "sid-off-tab",
             "route_key": "token-off-tab", "holder_kind": "tmux",
@@ -533,6 +535,28 @@ class TestCardTerminalCleanup(unittest.TestCase):
         store.finish_terminal_adapter.assert_called_once_with(
             "adapter::reserved", state="failed",
             reason="card deleted before adapter publication",
+        )
+
+    def test_startup_converges_only_explicit_hibernation_policy(self):
+        store = mock.Mock()
+        store.cards.return_value = [
+            {"id": "card::active", "work_state": "active",
+             "runtime_policy": "active"},
+            # A migrated legacy completion deliberately remains active.
+            {"id": "card::legacy-done", "work_state": "completed",
+             "runtime_policy": "active"},
+            {"id": "card::parked", "work_state": "parked",
+             "runtime_policy": "hibernated"},
+        ]
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(
+                 serve, "_stop_card_runtimes", return_value=(True, ["sid-one"]),
+             ) as stop:
+            result = serve._converge_hibernated_card_runtimes()
+
+        self.assertEqual(result, {"cards": 1, "stopped": 1, "failed": []})
+        stop.assert_called_once_with(
+            "card::parked", reason="startup hibernation convergence",
         )
 
 
@@ -991,14 +1015,20 @@ class TestTerminalSend(unittest.TestCase):
         }
         has_session = mock.Mock(returncode=0)
         try:
-            with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
-                 mock.patch.object(serve.subprocess, "run",
-                                   return_value=has_session) as run, \
-                 mock.patch.object(serve, "_holder_agent_input_ready",
-                                   return_value=False):
-                status, payload = handler._handle_send({
-                    "sid": "new-card", "text": "first prompt",
-                })
+            with tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(serve, "CACHE_DIR", Path(directory)):
+                serve._control_store().create_card(
+                    idempotency_key="terminal-send-starting",
+                    launch_token="new-card",
+                )
+                with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
+                     mock.patch.object(serve.subprocess, "run",
+                                       return_value=has_session) as run, \
+                     mock.patch.object(serve, "_holder_agent_input_ready",
+                                       return_value=False):
+                    status, payload = handler._handle_send({
+                        "sid": "new-card", "text": "first prompt",
+                    })
         finally:
             serve._TERMINALS = old
         self.assertEqual(status, 409)
