@@ -1,4 +1,4 @@
-"""DD-053 family-level trigger coordinator for Task Map rebuilding.
+"""DD-055 family-level trigger coordinator for Task Map rebuilding.
 
 Session summarization emits only a small signal.  This module durably coalesces
 those signals and owns the single 45-minute quiet fallback; it never collects

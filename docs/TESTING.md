@@ -186,7 +186,14 @@ node test/testbox/control-plane-card-actions-e2e.js
 ```
 
 The testbox uses its own cache, home and `/workspace/sandbox`, serves on
-`127.0.0.1:19876`, and leaves production `9876` untouched.  The E2E asserts:
+`127.0.0.1:19876`, and leaves production `9876` untouched.
+
+The real-terminal helpers read xterm's active buffer rather than
+`body.innerText`. Canvas-rendered rows are intentionally absent from DOM text;
+using DOM text would turn a renderer implementation detail into false
+Agent-completion failures.
+
+The E2E asserts:
 
 1. the Card/Attempt/tab transaction exists before a Session;
 2. a real ttyd mounts and first input waits for the real Agent prompt surface;
@@ -205,7 +212,12 @@ The testbox uses its own cache, home and `/workspace/sandbox`, serves on
    Terminal identity;
 10. a Card without a dashboard transcript can load resources and visibly
    park/unpark/archive/restore/delete through the same browser command path;
-11. every scenario ends with a clean SQLite audit.
+11. explicit park/complete/archive commits `runtime_policy=hibernated`, stops
+    only that Card's durable adapter/holder identities, and exposes read-only
+    history; Continue reactivates before the same Session may resume;
+12. migrating a legacy completed Card defaults its runtime policy to active,
+    so an AI/read-model label never becomes destructive process authority;
+13. every scenario ends with a clean SQLite audit.
 
 The testbox keeps a tiny test-only PID 1 supervisor. `docker kill --signal=HUP
 stray-testbox` restarts only `serve.py`; detached ttyd/tmux/Agent processes stay

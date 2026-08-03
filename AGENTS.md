@@ -38,6 +38,10 @@ the behavior on current `main`.
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an agent or erase its session.  A terminal is disposable and rebuildable.
+- Session ownership outranks a later legacy `card::<sid>` projection. Explicit
+  legacy import must seed its identity map from SQLite before reading derived
+  dashboard/archive rows; `duplicate_session_card` requires the leased offline
+  identity repair, never another live alias or UI-only dedupe.
 - A session has at most one live driver.  Resume only a dead session; inject or
   focus an existing live one.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
@@ -49,6 +53,18 @@ the behavior on current `main`.
   can receive input. New-card sends must wait for the real Agent descendant and
   TUI prompt surface; otherwise return a retryable starting state. An HTTP 200
   that writes the first prompt into a launch shell is silent data loss.
+- A current terminal registry row is not sufficient ownership for destructive
+  cleanup. Every ttyd spawn has a durable adapter ledger entry retained after
+  replacement, and every tmux/screen holder has a durable exact
+  `kind + namespace + name` ledger entry retained after its tab/current
+  projection closes. Only the current cache owner may stop either instance
+  after exact ledger revalidation. Process scans are diagnostic only.
+  In particular, a detached tmux with a live Agent is not an orphan and must
+  never be bulk-killed merely because no client is attached.
+- A holder name is a reusable process slot, not an instance id. Before a dead
+  holder is replaced under the same tmux/screen name, force-probe that exact
+  namespace/name again, finish the old holder ledger row, and allocate a new
+  `holder_id`. If the holder reappeared, do not finish or kill it.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
@@ -95,6 +111,17 @@ the behavior on current `main`.
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
   `dashboard.json` contains a transcript-derived row.
+- `cards.runtime_policy` is the separate durable permission for live runtime.
+  Explicit park/complete/archive/delete commands commit `hibernated` before
+  exact adapter/holder convergence; continue/unpark/restore commit `active`.
+  Legacy or AI-derived `completed` status never implies hibernation. A
+  hibernated Card opens as read-only history and cannot resume or receive
+  input until an explicit Continue command.
+- Delete is a two-boundary command: commit `deleting`, enumerate and stop every
+  durable adapter/holder already owned by that Card (including off-tab and
+  superseded instances), then commit `deleted`. A rejected
+  cleanup remains retryable `deleting`; `deleted + terminal_runtime` is an
+  audit failure, never a successful tombstone.
 - Merge newly-created Card projections before attaching parked/resource/status
   overlays.  A success response whose authoritative state/read model does not
   change is a failed lifecycle command.
@@ -225,6 +252,14 @@ full-repository gate, not a default pre-commit hook.
 - Hook-driven content pipelines must enter through `pipeline-trigger.sh`.
   Duplicate/burst events are durable markers drained by one owner; never launch
   overlapping `extract.py` processes to make the UI look fresher.
+- Hook inbox draining is a serve-owned write path, never part of `/api/live`,
+  SSE or another UI read. Unbound facts from ordinary external Agent sessions
+  stay durable but use a bounded retry cadence; they must neither be reparsed
+  every second nor starve newer facts that already resolve to a Card.
+- Hot compatibility projections query only the fields they render. In
+  particular, workbench terminal tabs resolve the current Session id/current
+  Attempt token in one Store projection; they must not rebuild each Card
+  through `public_state()` merely to render tab identities.
 - When the development loop feels slow, measure before changing behavior:
   baseline a no-op Python process, a git lookup, the hook itself, system load,
   and the relevant E2E phase timings. Distinguish host saturation from Stray's

@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
+const { terminalText } = require('./terminal-text');
 
 function loadPlaywright() {
   const candidates = [
@@ -166,7 +167,7 @@ async function main() {
       await poll(
         'token-owned holder ready',
         async () => {
-          const text = await terminal.locator('body').innerText().catch(() => '');
+          const text = await terminalText(terminal);
           assertCodexEnvironment(text);
           const response = await context.request.post(`${base}/api/send`, {
             data: {
@@ -188,7 +189,7 @@ async function main() {
       poll(
         'fallback Session binding',
         async () => {
-          const text = await terminal.locator('body').innerText().catch(() => '');
+          const text = await terminalText(terminal);
           assertCodexEnvironment(text);
           await json(
             await context.request.post(`${base}/api/terminals`, { data: {} }),
@@ -213,7 +214,7 @@ async function main() {
     await poll(
       'bootstrap response',
       async () => {
-        const text = await terminal.locator('body').innerText().catch(() => '');
+        const text = await terminalText(terminal);
         assertCodexEnvironment(text);
         return text.includes(bootstrapMarker) ? text : null;
       },
@@ -256,7 +257,7 @@ async function main() {
       poll(
         'recovered turn completion',
         async () => {
-          const text = await terminal.locator('body').innerText().catch(() => '');
+          const text = await terminalText(terminal);
           assertCodexEnvironment(text);
           const state = await json(
             await context.request.get(

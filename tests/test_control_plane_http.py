@@ -186,6 +186,38 @@ def test_resident_chat_survives_authoritative_workbench_reconciliation(
     assert store.workbench()["open_tab_refs"] == [card["card_id"]]
 
 
+def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    first = store.create_card(
+        idempotency_key="compact-first", launch_token="new-compact-first",
+        open_tab=False,
+    )
+    second = store.create_card(
+        idempotency_key="compact-second", launch_token="new-compact-second",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-compact-first", agent="codex",
+        launch_token="new-compact-first",
+    )
+    store.replace_workbench(
+        [first["card_id"], second["card_id"]],
+        second["card_id"],
+    )
+
+    def fail_public_state(_card_id):
+        raise AssertionError("terminal tab projection expanded public_state")
+
+    monkeypatch.setattr(store, "public_state", fail_public_state)
+
+    assert serve._control_terminal_tabs_doc(store) == {
+        "sids": ["sid-compact-first", "new-compact-second"],
+        "active": "new-compact-second",
+    }
+
+
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()
@@ -459,6 +491,124 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     assert dashboard["workspaces"][0]["initiatives"][0]["id"] == card_id
 
 
+def test_park_commits_hibernation_before_runtime_drain(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(
+        name="休眠卡", idempotency_key="create-hibernate-order",
+        launch_token="new-hibernate-order",
+    )
+    observed = []
+    h = _handler()
+
+    def drain(card_id):
+        card = store.card(card_id)
+        observed.append((card["work_state"], card["runtime_policy"]))
+        return True, ["new-hibernate-order"]
+
+    h._close_card_terminals = drain
+    status, payload = h._handle_park({
+        "id": created["card_id"],
+        "wake_at": "2030-02-02T01:00:00Z",
+        "event_id": "park-hibernate-order",
+    })
+
+    assert status == 200 and payload["ok"] is True
+    assert observed == [("parked", "hibernated")]
+
+
+def test_park_runtime_drain_failure_is_committed_and_retryable(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(
+        name="休眠失败卡", idempotency_key="create-hibernate-failure",
+        launch_token="new-hibernate-failure",
+    )
+    h = _handler()
+    h._close_card_terminals = lambda _card_id: (False, ["sid-stale"])
+
+    status, payload = h._handle_park({
+        "id": created["card_id"],
+        "wake_at": "2030-02-02T01:00:00Z",
+        "event_id": "park-hibernate-failure",
+    })
+
+    assert status == 409
+    assert payload["error"] == "card_runtime_convergence_failed"
+    assert payload["committed"] is True
+    assert payload["retryable"] is True
+    assert store.card(created["card_id"])["runtime_policy"] == "hibernated"
+    assert not (tmp_path / "parked.json").exists()
+
+
+def test_hibernated_card_is_history_only_until_explicit_continue(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PARKED_JSON", tmp_path / "parked.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(
+        name="历史只读卡", agent="codex", idempotency_key="create-read-only",
+        launch_token="new-read-only", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-read-only", agent="codex", launch_token="new-read-only",
+    )
+    store.set_work_state(created["card_id"], "parked")
+    monkeypatch.setattr(serve, "_TERMINALS", {})
+    h = _handler()
+
+    status, opened = h._handle_card_open({"card_id": created["card_id"]})
+    assert status == 200
+    assert opened["presentation"] == "history"
+    assert opened["read_only"] is True
+    assert opened["url"] is None
+
+    status, blocked = h._handle_terminal({"sid": "sid-read-only"})
+    assert status == 409 and blocked["error"] == "card_hibernated"
+    status, blocked = h._handle_send({
+        "sid": "sid-read-only", "text": "should not be injected",
+    })
+    assert status == 409 and blocked["error"] == "card_hibernated"
+
+    (tmp_path / "parked.json").write_text(json.dumps({
+        "version": 1,
+        "parked": [{"id": created["card_id"], "wake_at": "2030-01-01Z"}],
+    }))
+    status, continued = h._handle_continue_card({
+        "id": created["card_id"], "event_id": "continue-read-only",
+    })
+    assert status == 200 and continued["runtime_policy"] == "active"
+    assert store.card(created["card_id"])["work_state"] == "active"
+    assert json.loads((tmp_path / "parked.json").read_text())["parked"] == []
+
+
+def test_runtime_permissions_fail_closed_when_authority_is_unavailable(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+
+    class BrokenStore:
+        def resolve_card_id(self, _identity):
+            raise RuntimeError("sqlite unavailable")
+
+    monkeypatch.setattr(serve, "_control_store", lambda: BrokenStore())
+    h = _handler()
+
+    status, blocked = h._handle_send({"sid": "sid-unknown", "text": "unsafe"})
+    assert status == 503
+    assert blocked["error"] == "control_plane_unavailable"
+
+    status, blocked = h._handle_continue_card({"id": "card::unknown"})
+    assert status == 503
+    assert blocked["error"] == "control_plane_unavailable"
+
+
 def test_lifecycle_rejects_before_legacy_projection_when_sqlite_write_fails(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
@@ -532,14 +682,36 @@ def test_delete_uses_two_phase_authority_before_projecting_tombstone(
         launch_token="new-two-phase-delete",
     )
     monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "new-two-phase-delete": {
+            "card_id": created["card_id"],
+            "route_key": "new-two-phase-delete",
+        },
+    })
+    close_states = []
+    h = _handler()
 
-    status, payload = _handler()._handle_delete({
+    def close_terminal(identity, kill_holder=False, reason=None):
+        close_states.append(
+            (identity, kill_holder, reason,
+             store.card(created["card_id"])["work_state"])
+        )
+        serve._TERMINALS.pop(identity, None)
+        return True
+
+    h._close_terminal = close_terminal
+
+    status, payload = h._handle_delete({
         "id": created["card_id"],
         "event_id": "delete-two-phase",
     })
 
     assert status == 200
     assert payload["work_state"] == "deleted"
+    assert payload["closed_terminals"] == ["new-two-phase-delete"]
+    assert close_states == [(
+        "new-two-phase-delete", True, "card deletion", "deleting",
+    )]
     assert [
         event["type"] for event in store.events(created["card_id"])
         if event["type"] in {"CardDeleting", "CardDeleted"}
@@ -547,6 +719,39 @@ def test_delete_uses_two_phase_authority_before_projecting_tombstone(
     assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
         "id"
     ] == created["card_id"]
+
+
+def test_delete_stays_retryable_deleting_when_holder_stop_is_rejected(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="不能假删除", idempotency_key="create-cleanup-failure",
+        launch_token="new-cleanup-failure",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "new-cleanup-failure": {
+            "card_id": created["card_id"],
+            "route_key": "new-cleanup-failure",
+        },
+    })
+    h = _handler()
+    h._close_terminal = lambda _identity, kill_holder=False, reason=None: False
+
+    status, payload = h._handle_delete({
+        "id": created["card_id"],
+        "event_id": "delete-cleanup-failure",
+    })
+
+    assert status == 409
+    assert payload["error"] == "card_delete_cleanup_failed"
+    assert payload["retryable"] is True
+    assert payload["work_state"] == "deleting"
+    assert store.card(created["card_id"])["work_state"] == "deleting"
+    assert not (tmp_path / "deleted.json").exists()
 
 
 def test_save_endpoint_cannot_batch_overwrite_card_lifecycle(

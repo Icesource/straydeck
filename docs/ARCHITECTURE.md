@@ -106,15 +106,28 @@ The content pipeline and runtime control plane have different ownership:
   `control-plane.py import` / `import-reader` maintenance commands under the
   cache owner lease.
 - user lifecycle commands resolve a stable Card and commit
-  `cards.work_state` before touching compatibility JSON. Delete and sub-card
+  `cards.work_state` before touching compatibility JSON. `cards.runtime_policy`
+  separately records whether the Card may own a live Agent runtime: explicit
+  park/complete/archive commands hibernate it, while continue/unpark/restore
+  reactivate it. Legacy migration defaults to active even for AI-completed
+  rows; derived status is never permission to kill a process. Delete and sub-card
   teardown use `deleting → cleanup → deleted`; a failed cleanup remains
   explicitly retryable in `deleting`. `parked.json`, archive payloads,
   `deleted_ids.json`, and immediate dashboard patches are downstream
   compatibility projections, never permission to bypass the control plane.
+- ttyd adapters and Agent holders have separate durable ledgers. The current
+  runtime row is only a route projection: replacing or closing it does not
+  erase process ownership. Destructive cleanup requires the exact adapter
+  `route + port + pid` or holder `kind + namespace + name` from SQLite and the
+  current cache-owner lease; process discovery remains diagnostic evidence.
 - lifecycle requests carry an idempotent event id and may carry the expected
   Card generation. Unknown Cards, stale generations, and invalid transitions
   are rejected before projection. A post-commit projection failure is reported
   as committed/retryable instead of pretending the authority rolled back.
+- A hibernated Card remains readable but cannot resume a terminal or accept
+  injected input. Runtime convergence enumerates only its exact durable
+  adapter/holder ownership; the UI must issue an explicit Continue command
+  before opening a new terminal.
 - Agent hooks never open or migrate the control plane. They atomically append a
   version-neutral Attention envelope under `cache/hook-inbox`; the cache-owning
   serve process drains it and is the sole `attention` writer. `/api/live`, SSE,
@@ -160,7 +173,7 @@ claude-stray/
 │   ├── _lifecycle.py             # Card lifecycle transitions
 │   ├── _resources.py             # Resource (MR/PR/CR/issue) link registry
 │   ├── _reader.py                # Local/remote ResourceFact collection and safe opening
-│   ├── _task_map.py              # DD-053 TaskMap schema, Builder and live-fact projection
+│   ├── _task_map.py              # DD-055 TaskMap schema, Builder and live-fact projection
 │   ├── _task_map_pipeline.py     # Family signals, coalescing and one quiet fallback
 │   ├── task-map-ui.js            # Resource overview/controller inside the existing work surface
 │   ├── _updates.py               # Incremental card update feed
@@ -183,7 +196,7 @@ claude-stray/
 │
 ├── prompts/
 │   ├── summarize-session.md      # Layer 1 prompt (per-session digest)
-│   ├── build-task-map.md         # DD-053 family-level resource structure prompt
+│   ├── build-task-map.md         # DD-055 family-level resource structure prompt
 │   └── (classify-cross-session.md removed by DD-033 — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
@@ -280,7 +293,7 @@ Two most important paths:
 The latency-sensitive hook path is separate: Claude's `live-hook.sh` and
 Codex's `codex-hook.py` decode the payload once through `_hook_runtime.py`,
 persist live state, and derive only bounded parent/sub-card coordination in the
-same Python process. DD-053 Task Map content is human-facing and is not injected
+same Python process. DD-055 Task Map content is human-facing and is not injected
 into `UserPromptSubmit`. SessionStart/Stop record location/live state
 synchronously, then enqueue detached pipeline work through
 `pipeline-trigger.sh`; bursts are drained sequentially rather than starting

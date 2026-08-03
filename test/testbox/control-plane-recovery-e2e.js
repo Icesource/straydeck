@@ -15,6 +15,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { terminalText } = require('./terminal-text');
 const { performance } = require('node:perf_hooks');
 
 function loadPlaywright() {
@@ -118,6 +119,35 @@ function registry() {
     'print(json.dumps(out))',
   ].join('\n');
   return JSON.parse(docker(['python3', '-c', script]) || '{}');
+}
+
+function adapterLedger() {
+  const script = [
+    'import json, sqlite3',
+    'con = sqlite3.connect("/app/cache/control-plane.sqlite")',
+    'con.row_factory = sqlite3.Row',
+    'rows = con.execute("""',
+    'SELECT id,identity_key,route_key,card_id,pid,port,state,stop_reason',
+    'FROM terminal_adapter_instances ORDER BY created_at,id',
+    '""").fetchall()',
+    'print(json.dumps([dict(row) for row in rows]))',
+  ].join('\n');
+  return JSON.parse(docker(['python3', '-c', script]) || '[]');
+}
+
+function holderLedger() {
+  const script = [
+    'import json, sqlite3',
+    'con = sqlite3.connect("/app/cache/control-plane.sqlite")',
+    'con.row_factory = sqlite3.Row',
+    'rows = con.execute("""',
+    'SELECT id,identity_key,route_key,card_id,holder_kind,holder_namespace,',
+    '       holder_name,state,stop_reason',
+    'FROM terminal_holder_instances ORDER BY created_at,id',
+    '""").fetchall()',
+    'print(json.dumps([dict(row) for row in rows]))',
+  ].join('\n');
+  return JSON.parse(docker(['python3', '-c', script]) || '[]');
 }
 
 function holderSessions() {
@@ -235,7 +265,7 @@ async function mountTerminal(context, url, expectedText) {
   await poll(
     'recovered holder repaint',
     async () => {
-      const text = await page.locator('body').innerText().catch(() => '');
+      const text = await terminalText(page);
       return text.includes(expectedText) ? text : null;
     },
     20_000,
@@ -279,7 +309,7 @@ async function main() {
             ),
             'read card state',
           );
-          const text = await pages[0].locator('body').innerText().catch(() => '');
+          const text = await terminalText(pages[0]);
           return state.conversation_phase === 'bound' &&
             state.attention_phase === 'done_unread' &&
             text.includes(marker)
@@ -411,6 +441,41 @@ async function main() {
       return { before, after, entry, response };
     });
 
+    const repeated = await timed('replace a second same-name holder instance', async () => {
+      killHolder(restarted.entry.name);
+      const response = await json(
+        await context.request.post(`${base}/api/terminal`, {
+          data: { sid },
+        }),
+        'resume after repeated holder loss',
+      );
+      if (response.mode !== 'resume' || response.reattached) {
+        throw new Error(
+          `repeated holder loss did not resume: ${JSON.stringify(response)}`,
+        );
+      }
+      const entry = oneEntryFor(sid);
+      assertIdentity('repeated holder resume', original, entry);
+      if (
+        entry.name !== restarted.entry.name ||
+        entry.holder_id === restarted.entry.holder_id ||
+        entry.pid === restarted.entry.pid
+      ) {
+        throw new Error(
+          `same-name replacement reused a process instance: ${JSON.stringify(entry)}`,
+        );
+      }
+      pages.push(await mountTerminal(context, response.url, 'OpenAI Codex'));
+      await poll('exactly one repeated holder', async () => {
+        try {
+          return hasExactlyOneDriver(entry.name);
+        } catch {
+          return false;
+        }
+      });
+      return { response, entry };
+    });
+
     const chat = await timed('recover resident chat without creating a card', async () => {
       const opened = await json(
         await context.request.post(`${base}/api/chat`, {
@@ -437,7 +502,7 @@ async function main() {
         );
       }, 30_000);
       await poll('resident chat completion', async () => {
-        const text = await pages.at(-1).locator('body').innerText().catch(() => '');
+        const text = await terminalText(pages.at(-1));
         return text.includes(chatMarker) ? text : null;
       }, 90_000);
 
@@ -559,12 +624,79 @@ async function main() {
       throw new Error(`durable identity changed: ${JSON.stringify(finalState)}`);
     }
 
+    const deleted = await timed('delete card and drain durable runtime', async () => {
+      const response = await json(
+        await context.request.post(`${base}/api/delete`, {
+          data: {
+            id: created.card_id,
+            event_id: `recovery-delete-${created.card_id}`,
+          },
+        }),
+        'delete recovered card',
+      );
+      if (response.work_state !== 'deleted') {
+        throw new Error(`card delete did not commit: ${JSON.stringify(response)}`);
+      }
+      return poll('deleted card runtime cleanup', async () => {
+        const state = await json(
+          await context.request.get(
+            `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
+          ),
+          'read deleted card state',
+        );
+        const runtimes = Object.values(registry()).filter(
+          entry => entry.card_id === created.card_id,
+        );
+        const adapters = adapterLedger().filter(
+          entry => entry.card_id === created.card_id,
+        );
+        const holders = holderLedger().filter(
+          entry => entry.card_id === created.card_id,
+        );
+        const liveAdapters = adapters.filter(
+          entry => ['reserved', 'active', 'retiring'].includes(entry.state),
+        );
+        const liveHolders = holders.filter(
+          entry => ['reserved', 'active'].includes(entry.state),
+        );
+        if (
+          state.card?.work_state !== 'deleted' ||
+          runtimes.length ||
+          liveAdapters.length ||
+          liveHolders.length ||
+          holderSessions().includes(repeated.entry.name) ||
+          processIsRunning(repeated.entry.pid)
+        ) {
+          return null;
+        }
+        return { response, adapters, holders };
+      }, 20_000);
+    });
+
     const control = await json(
       await context.request.get(`${base}/api/control-plane`),
       'audit control plane',
     );
     if (!control.audit?.ok) {
       throw new Error(`control-plane audit failed: ${JSON.stringify(control.audit)}`);
+    }
+    const runtimes = Object.values(registry());
+    const adapters = adapterLedger();
+    const projected = new Set(runtimes.map(entry => entry.adapter_id));
+    const active = adapters.filter(entry => entry.state === 'active');
+    const unfinished = adapters.filter(
+      entry => entry.state === 'reserved' || entry.state === 'retiring',
+    );
+    if (
+      projected.has(null) ||
+      active.length !== projected.size ||
+      active.some(entry => !projected.has(entry.id)) ||
+      unfinished.length
+    ) {
+      throw new Error(
+        `terminal adapter ledger did not converge: ` +
+        JSON.stringify({ runtimes, adapters }),
+      );
     }
 
     console.table(timings);
@@ -577,10 +709,15 @@ async function main() {
       original_holder: original.name,
       reattached_holder: reattached.entry.name,
       resumed_holder: resumed.entry.name,
+      repeated_holder: repeated.entry.name,
+      repeated_holder_id: repeated.entry.holder_id,
       restarted_serve_at: restarted.after.runtime.started_at,
       resident_chat: chat,
       holder_sessions: holderSessions(),
       holder_panes: holderPanes(),
+      terminal_adapters: adapters,
+      deleted_card_adapters: deleted.adapters,
+      deleted_card_holders: deleted.holders,
       audit: control.audit,
       timings,
     }, null, 2));

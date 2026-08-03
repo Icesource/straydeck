@@ -181,3 +181,42 @@ def test_malformed_attention_envelope_is_quarantined(tmp_path):
     rejected = tmp_path / "hook-inbox" / "attention" / "rejected" / "broken.json"
     assert rejected.exists()
     assert json.loads(rejected.read_text())["rejection"]
+
+
+def test_deferred_unbound_fact_does_not_starve_new_bound_fact(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="Bound 卡", agent="codex", cwd="/repo",
+        idempotency_key="bound-card",
+    )
+    store.bind_session(
+        sid="sid-bound", agent="codex", source="external",
+        card_id=created["card_id"], event_id="bind-bound-card",
+    )
+    # Pick event ids whose hashed filenames put the unresolved fact first.
+    events = []
+    for index in range(100):
+        event_id = f"event-{index}"
+        events.append((_attention._event_filename(event_id), event_id))
+    events.sort()
+    unresolved_id = events[0][1]
+    bound_id = events[-1][1]
+    _attention.enqueue(
+        tmp_path, sid="sid-external", agent="codex",
+        event="UserPromptSubmit", status="running", event_id=unresolved_id,
+    )
+    _attention.enqueue(
+        tmp_path, sid="sid-bound", agent="codex",
+        event="UserPromptSubmit", status="running", event_id=bound_id,
+    )
+
+    first = _attention.drain(tmp_path, store, limit=1)
+    assert first["deferred"] == 1
+    assert first["_deferred_files"]
+
+    second = _attention.drain(
+        tmp_path, store, limit=1,
+        skip_files=set(first["_deferred_files"]),
+    )
+    assert second["applied"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"

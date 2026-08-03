@@ -1,4 +1,4 @@
-# DD-053: 任务地图——跨卡片、跨仓库的 AI 派生交付上下文
+# DD-055: 任务地图——跨卡片、跨仓库的 AI 派生交付上下文
 
 **Status**: Accepted for production implementation; trigger/schema amendment accepted 2026-08-02; automation runner and share page remain follow-up slices
 **Date**: 2026-07-31（2026-08-02 更新资源总结流程与 Schema v2）

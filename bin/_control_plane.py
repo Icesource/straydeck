@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 6
-LEGACY_IMPORT_VERSION = 2
+SCHEMA_VERSION = 9
+LEGACY_IMPORT_VERSION = 3
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
@@ -58,6 +58,13 @@ ATTENTION_PHASES = frozenset({
 SESSION_SOURCES = frozenset({"startup", "resume", "fork", "compact", "external", "import"})
 READER_MODES = frozenset({"hidden", "split", "focus"})
 TERMINAL_RUNTIME_KINDS = frozenset({"card", "chat"})
+TERMINAL_ADAPTER_STATES = frozenset({
+    "reserved", "active", "retiring", "stopped", "failed",
+})
+TERMINAL_HOLDER_KINDS = frozenset({"tmux", "screen"})
+TERMINAL_HOLDER_STATES = frozenset({
+    "reserved", "active", "stopped", "failed",
+})
 
 
 class ControlPlaneError(RuntimeError):
@@ -226,6 +233,9 @@ class Store:
                       parent_id TEXT REFERENCES cards(id),
                       worktree TEXT,
                       work_state TEXT NOT NULL DEFAULT 'active',
+                      runtime_policy TEXT NOT NULL DEFAULT 'active' CHECK(
+                        runtime_policy IN ('active','hibernated')
+                      ),
                       current_session_id TEXT,
                       current_attempt_id TEXT,
                       generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),
@@ -278,15 +288,70 @@ class Store:
                     );
                     CREATE INDEX terminal_card_idx ON terminal_instances(card_id, generation);
 
+                    CREATE TABLE terminal_adapter_instances (
+                      id TEXT PRIMARY KEY,
+                      identity_key TEXT NOT NULL,
+                      route_key TEXT NOT NULL,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+                      generation INTEGER,
+                      pid INTEGER,
+                      port INTEGER NOT NULL,
+                      state TEXT NOT NULL CHECK(
+                        state IN ('reserved','active','retiring','stopped','failed')
+                      ),
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      stopped_at TEXT,
+                      stop_reason TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX terminal_adapter_owner_idx
+                      ON terminal_adapter_instances(identity_key, state);
+                    CREATE INDEX terminal_adapter_process_idx
+                      ON terminal_adapter_instances(pid, port);
+
+                    CREATE TABLE terminal_holder_instances (
+                      id TEXT PRIMARY KEY,
+                      identity_key TEXT NOT NULL,
+                      route_key TEXT NOT NULL,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+                      generation INTEGER,
+                      session_id TEXT,
+                      holder_kind TEXT NOT NULL CHECK(holder_kind IN ('tmux','screen')),
+                      holder_namespace TEXT NOT NULL DEFAULT '',
+                      holder_name TEXT NOT NULL,
+                      state TEXT NOT NULL CHECK(
+                        state IN ('reserved','active','stopped','failed')
+                      ),
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      stopped_at TEXT,
+                      stop_reason TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX terminal_holder_owner_idx
+                      ON terminal_holder_instances(card_id, state);
+                    CREATE UNIQUE INDEX terminal_holder_live_process_idx
+                      ON terminal_holder_instances(
+                        holder_kind, holder_namespace, holder_name
+                      ) WHERE state IN ('reserved','active');
+
                     CREATE TABLE terminal_runtime (
                       identity_key TEXT PRIMARY KEY,
                       route_key TEXT NOT NULL UNIQUE,
                       kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      adapter_id TEXT REFERENCES terminal_adapter_instances(id)
+                        ON DELETE SET NULL,
+                      holder_id TEXT REFERENCES terminal_holder_instances(id)
+                        ON DELETE SET NULL,
                       terminal_id TEXT,
                       card_id TEXT REFERENCES cards(id) ON DELETE CASCADE,
                       generation INTEGER,
                       session_id TEXT,
                       holder_kind TEXT,
+                      holder_namespace TEXT,
                       holder_name TEXT,
                       agent TEXT NOT NULL DEFAULT 'claude',
                       pid INTEGER,
@@ -503,6 +568,161 @@ class Store:
                     raise ControlPlaneError(
                         f"control plane schema {version} requires explicit "
                         f"migration to {SCHEMA_VERSION}")
+                # ``terminal_runtime`` is only the current routing projection.
+                # Replacing that row used to erase the exact PID/route/port
+                # authority for the previous ttyd, leaving a process that the
+                # safety-conscious reaper could observe but could not kill.
+                # Keep every adapter instance until it reaches a terminal state.
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS terminal_adapter_instances (
+                      id TEXT PRIMARY KEY,
+                      identity_key TEXT NOT NULL,
+                      route_key TEXT NOT NULL,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+                      generation INTEGER,
+                      pid INTEGER,
+                      port INTEGER NOT NULL,
+                      state TEXT NOT NULL CHECK(
+                        state IN ('reserved','active','retiring','stopped','failed')
+                      ),
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      stopped_at TEXT,
+                      stop_reason TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS terminal_adapter_owner_idx
+                      ON terminal_adapter_instances(identity_key, state);
+                    CREATE INDEX IF NOT EXISTS terminal_adapter_process_idx
+                      ON terminal_adapter_instances(pid, port);
+                    """
+                )
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(terminal_runtime)")
+                }
+                if "adapter_id" not in columns:
+                    con.execute(
+                        "ALTER TABLE terminal_runtime ADD COLUMN adapter_id TEXT "
+                        "REFERENCES terminal_adapter_instances(id) ON DELETE SET NULL"
+                    )
+                now = _now()
+                # Seed ownership for adapters that are current at cutover. Old
+                # unregistered processes predate the ledger and remain an
+                # explicit one-time maintenance concern; never guess them here.
+                for row in con.execute(
+                    "SELECT identity_key,route_key,kind,card_id,generation,pid,port,"
+                    "spawned_at FROM terminal_runtime "
+                    "WHERE adapter_id IS NULL AND pid IS NOT NULL AND port IS NOT NULL"
+                ).fetchall():
+                    adapter_id = "adapter::migrated::" + str(uuid.uuid4())
+                    con.execute(
+                        "INSERT INTO terminal_adapter_instances"
+                        "(id,identity_key,route_key,kind,card_id,generation,pid,port,"
+                        "state,spawned_at,created_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            adapter_id, row["identity_key"], row["route_key"],
+                            row["kind"], row["card_id"], row["generation"],
+                            row["pid"], row["port"], "active",
+                            float(row["spawned_at"] or 0), now, now,
+                        ),
+                    )
+                    con.execute(
+                        "UPDATE terminal_runtime SET adapter_id=? "
+                        "WHERE identity_key=?",
+                        (adapter_id, row["identity_key"]),
+                    )
+                con.execute("PRAGMA user_version=6")
+                version = 6
+            if version < 7:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # A holder is the long-lived Agent home, not the current ttyd
+                # projection.  Keep exact holder authority after a tab closes,
+                # an adapter is replaced or an identity is re-keyed.  Do not
+                # infer historical holders during migration: the sole serve
+                # owner will register only the exact current rows it recovers.
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS terminal_holder_instances (
+                      id TEXT PRIMARY KEY,
+                      identity_key TEXT NOT NULL,
+                      route_key TEXT NOT NULL,
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+                      generation INTEGER,
+                      session_id TEXT,
+                      holder_kind TEXT NOT NULL CHECK(holder_kind IN ('tmux','screen')),
+                      holder_namespace TEXT NOT NULL DEFAULT '',
+                      holder_name TEXT NOT NULL,
+                      state TEXT NOT NULL CHECK(
+                        state IN ('reserved','active','stopped','failed')
+                      ),
+                      spawned_at REAL NOT NULL DEFAULT 0,
+                      stopped_at TEXT,
+                      stop_reason TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS terminal_holder_owner_idx
+                      ON terminal_holder_instances(card_id, state);
+                    CREATE UNIQUE INDEX IF NOT EXISTS terminal_holder_live_process_idx
+                      ON terminal_holder_instances(
+                        holder_kind, holder_namespace, holder_name
+                      ) WHERE state IN ('reserved','active');
+                    """
+                )
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(terminal_runtime)")
+                }
+                if "holder_id" not in columns:
+                    con.execute(
+                        "ALTER TABLE terminal_runtime ADD COLUMN holder_id TEXT "
+                        "REFERENCES terminal_holder_instances(id) ON DELETE SET NULL"
+                    )
+                if "holder_namespace" not in columns:
+                    con.execute(
+                        "ALTER TABLE terminal_runtime ADD COLUMN holder_namespace TEXT"
+                    )
+                con.execute("PRAGMA user_version=7")
+                version = 7
+            if version < 8:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Work state and runtime intent are deliberately separate.
+                # Older legacy imports could map an AI-derived dashboard
+                # ``status=done`` to ``completed``. Inferring hibernation from
+                # that historical value would turn presentation data into a
+                # destructive process command. Existing cards therefore
+                # migrate to active runtime policy; only an explicit lifecycle
+                # command written by this schema may request hibernation.
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(cards)")
+                }
+                if "runtime_policy" not in columns:
+                    con.execute(
+                        "ALTER TABLE cards ADD COLUMN runtime_policy TEXT "
+                        "NOT NULL DEFAULT 'active' CHECK("
+                        "runtime_policy IN ('active','hibernated'))"
+                    )
+                con.execute("PRAGMA user_version=8")
+                version = 8
+            if version < 9:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Task Map exclusion is a user-owned resource override. Keep it
+                # separate from AI structure and from Reader layout state.
                 columns = {
                     row["name"] for row in con.execute(
                         "PRAGMA table_info(resource_overrides)")
@@ -512,7 +732,8 @@ class Store:
                         "ALTER TABLE resource_overrides ADD COLUMN "
                         "map_excluded INTEGER NOT NULL DEFAULT 0"
                     )
-                con.execute("PRAGMA user_version=6")
+                con.execute("PRAGMA user_version=9")
+                version = 9
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -911,6 +1132,125 @@ class Store:
             ).fetchone()
             return self._runtime_entry(row)
 
+    def terminal_adapters(
+        self, *, states: tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return durable ttyd process instances, including superseded ones."""
+        self.initialize()
+        if states and any(state not in TERMINAL_ADAPTER_STATES for state in states):
+            raise ValueError("invalid terminal adapter state")
+        with self.connection() as con:
+            if states:
+                marks = ",".join("?" for _ in states)
+                rows = con.execute(
+                    "SELECT * FROM terminal_adapter_instances "
+                    f"WHERE state IN ({marks}) ORDER BY created_at,id",
+                    tuple(states),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM terminal_adapter_instances ORDER BY created_at,id"
+                ).fetchall()
+            return [dict(row) for row in rows]
+
+    def terminal_holders(
+        self, *, card_id: str | None = None,
+        states: tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return durable exact holder instances, including non-current ones."""
+        self.initialize()
+        if states and any(state not in TERMINAL_HOLDER_STATES for state in states):
+            raise ValueError("invalid terminal holder state")
+        clauses: list[str] = []
+        args: list[Any] = []
+        if card_id is not None:
+            clauses.append("card_id=?")
+            args.append(str(card_id))
+        if states:
+            marks = ",".join("?" for _ in states)
+            clauses.append(f"state IN ({marks})")
+            args.extend(states)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self.connection() as con:
+            rows = con.execute(
+                "SELECT * FROM terminal_holder_instances" + where
+                + " ORDER BY created_at,id",
+                tuple(args),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def retire_unclaimed_terminal_adapters(self) -> int:
+        """Move every non-terminal adapter outside the current projection to retiring."""
+        self.initialize()
+        now = _now()
+        with self.transaction() as con:
+            cur = con.execute(
+                "UPDATE terminal_adapter_instances SET state='retiring',updated_at=? "
+                "WHERE state IN ('reserved','active') AND id NOT IN ("
+                "SELECT adapter_id FROM terminal_runtime WHERE adapter_id IS NOT NULL)",
+                (now,),
+            )
+            return int(cur.rowcount)
+
+    def claim_reserved_terminal_adapter(self, adapter_id: str, *, pid: int) -> bool:
+        """Publish the uniquely observed PID for a crash-window reservation."""
+        self.initialize()
+        with self.transaction() as con:
+            row = con.execute(
+                "SELECT state,pid FROM terminal_adapter_instances WHERE id=?",
+                (str(adapter_id),),
+            ).fetchone()
+            if not row or row["state"] not in ("reserved", "retiring"):
+                return False
+            if row["pid"] is not None and int(row["pid"]) != int(pid):
+                return False
+            con.execute(
+                "UPDATE terminal_adapter_instances SET pid=?,updated_at=? WHERE id=?",
+                (int(pid), _now(), str(adapter_id)),
+            )
+            return True
+
+    def authorize_terminal_adapter_stop(
+        self, adapter_id: str, *, route_key: str, pid: int, port: int,
+    ) -> tuple[bool, str]:
+        """Authorize an exact current or superseded adapter instance stop."""
+        self.initialize()
+        with self.connection() as con:
+            row = con.execute(
+                "SELECT route_key,pid,port,state FROM terminal_adapter_instances "
+                "WHERE id=?",
+                (str(adapter_id),),
+            ).fetchone()
+            if not row:
+                return False, "adapter_missing"
+            if row["state"] not in ("reserved", "active", "retiring"):
+                return False, "adapter_terminal"
+            actual = (
+                str(row["route_key"]),
+                int(row["pid"]) if row["pid"] is not None else None,
+                int(row["port"]),
+            )
+            if actual != (str(route_key), int(pid), int(port)):
+                return False, "adapter_changed"
+            return True, "authorized"
+
+    def finish_terminal_adapter(
+        self, adapter_id: str, *, state: str, reason: str,
+    ) -> bool:
+        """Commit one adapter's terminal state after the process boundary is verified."""
+        if state not in ("stopped", "failed"):
+            raise ValueError("adapter finish state must be stopped or failed")
+        self.initialize()
+        now = _now()
+        with self.transaction() as con:
+            cur = con.execute(
+                "UPDATE terminal_adapter_instances SET state=?,stopped_at=?,"
+                "stop_reason=?,updated_at=? WHERE id=? "
+                "AND state IN ('reserved','active','retiring')",
+                (state, now, str(reason), now, str(adapter_id)),
+            )
+            return cur.rowcount == 1
+
     def authorize_terminal_stop(
         self, identity: str, *, revision: int, route_key: str,
         pid: int, port: int,
@@ -950,33 +1290,45 @@ class Store:
             return True, "authorized"
 
     def authorize_terminal_holder_stop(
-        self, identity: str, *, revision: int, route_key: str,
-        holder_kind: str, holder_name: str,
+        self, holder_id: str, *, holder_kind: str,
+        holder_namespace: str, holder_name: str,
     ) -> tuple[bool, str]:
-        """Revalidate a destructive holder command without trusting memory."""
+        """Authorize an exact holder even after its current projection vanished."""
         self.initialize()
         with self.connection() as con:
             row = con.execute(
-                "SELECT * FROM terminal_runtime "
-                "WHERE identity_key=? OR route_key=?",
-                (str(identity), str(identity)),
+                "SELECT holder_kind,holder_namespace,holder_name,state "
+                "FROM terminal_holder_instances WHERE id=?",
+                (str(holder_id),),
             ).fetchone()
             if not row:
-                return False, "runtime_missing"
+                return False, "holder_missing"
+            if row["state"] not in ("reserved", "active"):
+                return False, "holder_terminal"
             if (
-                int(row["revision"]) != int(revision)
-                or str(row["route_key"]) != str(route_key)
-                or str(row["holder_kind"] or "") != str(holder_kind)
+                str(row["holder_kind"] or "") != str(holder_kind)
+                or str(row["holder_namespace"] or "") != str(holder_namespace)
                 or str(row["holder_name"] or "") != str(holder_name)
             ):
-                return False, "runtime_changed"
-            if row["kind"] == "card":
-                card = con.execute(
-                    "SELECT generation FROM cards WHERE id=?", (row["card_id"],)
-                ).fetchone()
-                if not card or int(row["generation"]) != int(card["generation"]):
-                    return False, "generation_changed"
+                return False, "holder_changed"
             return True, "authorized"
+
+    def finish_terminal_holder(
+        self, holder_id: str, *, state: str, reason: str,
+    ) -> bool:
+        """Commit a holder terminal state after the process boundary is verified."""
+        if state not in ("stopped", "failed"):
+            raise ValueError("holder finish state must be stopped or failed")
+        self.initialize()
+        now = _now()
+        with self.transaction() as con:
+            cur = con.execute(
+                "UPDATE terminal_holder_instances SET state=?,stopped_at=?,"
+                "stop_reason=?,updated_at=? WHERE id=? "
+                "AND state IN ('reserved','active')",
+                (state, now, str(reason), now, str(holder_id)),
+            )
+            return cur.rowcount == 1
 
     def sync_terminal_runtime(
         self, entries: dict[str, dict[str, Any]],
@@ -1007,16 +1359,40 @@ class Store:
                 raise ValueError("card runtime requires card_id and generation")
             if kind == "chat" and card_id:
                 raise ValueError("chat runtime cannot own a card")
+            holder_id = str(raw.get("holder_id") or "") or None
+            holder_kind = str(
+                raw.get("holder") or raw.get("holder_kind") or ""
+            ) or None
+            holder_name = str(
+                raw.get("name") or raw.get("holder_name") or ""
+            ) or None
+            holder_namespace = str(raw.get("holder_namespace") or "")
+            if holder_kind and not holder_name:
+                raise ValueError("terminal holder requires a name")
+            if holder_name and not holder_kind:
+                raise ValueError("terminal holder requires a kind")
+            if holder_id and not holder_kind:
+                raise ValueError("terminal holder id requires an exact holder")
+            if holder_kind not in TERMINAL_HOLDER_KINDS and holder_kind is not None:
+                raise ValueError("invalid terminal holder kind")
+            # Existing callers predate the namespace field.  The production
+            # serve always supplies its configured socket; this fallback keeps
+            # direct Store users and schema-v6 recovery deterministic.
+            if holder_kind == "tmux" and not holder_namespace:
+                holder_namespace = "stray"
             normalized[identity_key] = {
                 "identity_key": identity_key,
                 "route_key": route_key,
                 "kind": kind,
+                "adapter_id": str(raw.get("adapter_id") or "") or None,
                 "terminal_id": str(raw.get("terminal_id") or "") or None,
                 "card_id": card_id,
                 "generation": generation,
                 "session_id": str(raw.get("session_id") or "") or None,
-                "holder_kind": str(raw.get("holder") or raw.get("holder_kind") or "") or None,
-                "holder_name": str(raw.get("name") or raw.get("holder_name") or "") or None,
+                "holder_id": holder_id,
+                "holder_kind": holder_kind,
+                "holder_namespace": holder_namespace,
+                "holder_name": holder_name,
                 "agent": str(raw.get("agent") or "claude"),
                 "pid": int(raw["pid"]) if raw.get("pid") is not None else None,
                 "port": int(raw["port"]) if raw.get("port") is not None else None,
@@ -1051,16 +1427,150 @@ class Store:
                             f"terminal runtime generation {item['generation']} is stale")
                 old = current.get(identity) or by_route.get(item["route_key"])
                 if old and old["identity_key"] != identity:
+                    if (
+                        old["adapter_id"]
+                        and old["adapter_id"] != item["adapter_id"]
+                    ):
+                        con.execute(
+                            "UPDATE terminal_adapter_instances "
+                            "SET state='retiring',updated_at=? "
+                            "WHERE id=? AND state IN ('reserved','active')",
+                            (now, old["adapter_id"]),
+                        )
                     con.execute(
                         "DELETE FROM terminal_runtime WHERE identity_key=?",
                         (old["identity_key"],),
                     )
+                adapter_id = item["adapter_id"]
+                if adapter_id:
+                    adapter_state = "active" if item["pid"] is not None else "reserved"
+                    adapter = con.execute(
+                        "SELECT * FROM terminal_adapter_instances WHERE id=?",
+                        (adapter_id,),
+                    ).fetchone()
+                    adapter_identity = (
+                        item["route_key"], item["kind"],
+                        item["card_id"], item["generation"], item["port"],
+                    )
+                    if item["port"] is None:
+                        raise ValueError("adapter instance requires a port")
+                    if adapter:
+                        existing_identity = (
+                            adapter["route_key"], adapter["kind"], adapter["card_id"],
+                            adapter["generation"], adapter["port"],
+                        )
+                        if existing_identity != adapter_identity:
+                            raise ConflictError("terminal adapter identity changed")
+                        if adapter["state"] in ("stopped", "failed"):
+                            raise ConflictError("terminal adapter is already finished")
+                        con.execute(
+                            "UPDATE terminal_adapter_instances SET identity_key=?,"
+                            "pid=?,state=?,spawned_at=?,updated_at=? WHERE id=?",
+                            (
+                                item["identity_key"], item["pid"], adapter_state,
+                                item["spawned_at"], now, adapter_id,
+                            ),
+                        )
+                    else:
+                        con.execute(
+                            "INSERT INTO terminal_adapter_instances"
+                            "(id,identity_key,route_key,kind,card_id,generation,pid,"
+                            "port,state,spawned_at,created_at,updated_at) "
+                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (
+                                adapter_id, item["identity_key"], item["route_key"],
+                                item["kind"], item["card_id"], item["generation"],
+                                item["pid"], item["port"], adapter_state,
+                                item["spawned_at"], now, now,
+                            ),
+                        )
+                if (
+                    old is not None and old["adapter_id"]
+                    and old["adapter_id"] != adapter_id
+                ):
+                    con.execute(
+                        "UPDATE terminal_adapter_instances "
+                        "SET state='retiring',updated_at=? "
+                        "WHERE id=? AND state IN ('reserved','active')",
+                        (now, old["adapter_id"]),
+                    )
+                holder_id = item["holder_id"]
+                if item["holder_kind"]:
+                    exact_holder = con.execute(
+                        "SELECT * FROM terminal_holder_instances "
+                        "WHERE holder_kind=? AND holder_namespace=? AND holder_name=? "
+                        "AND state IN ('reserved','active')",
+                        (
+                            item["holder_kind"], item["holder_namespace"],
+                            item["holder_name"],
+                        ),
+                    ).fetchone()
+                    if holder_id:
+                        holder = con.execute(
+                            "SELECT * FROM terminal_holder_instances WHERE id=?",
+                            (holder_id,),
+                        ).fetchone()
+                        if exact_holder and str(exact_holder["id"]) != holder_id:
+                            raise ConflictError(
+                                "terminal holder process already has another owner"
+                            )
+                    else:
+                        holder = exact_holder
+                        holder_id = str(holder["id"]) if holder else (
+                            "holder::" + str(uuid.uuid4())
+                        )
+                    holder_identity = (
+                        item["kind"], item["card_id"], item["generation"],
+                        item["holder_kind"],
+                        item["holder_namespace"], item["holder_name"],
+                    )
+                    if holder:
+                        existing_identity = (
+                            holder["kind"], holder["card_id"], holder["generation"],
+                            holder["holder_kind"],
+                            holder["holder_namespace"], holder["holder_name"],
+                        )
+                        if existing_identity != holder_identity:
+                            raise ConflictError("terminal holder identity changed")
+                        if holder["state"] in ("stopped", "failed"):
+                            raise ConflictError("terminal holder is already finished")
+                        con.execute(
+                            "UPDATE terminal_holder_instances SET identity_key=?,"
+                            "session_id=?,state=?,spawned_at=?,updated_at=? "
+                            "WHERE id=?",
+                            (
+                                item["identity_key"], item["session_id"],
+                                (
+                                    "active" if item["pid"] is not None
+                                    else holder["state"]
+                                ),
+                                item["spawned_at"], now, holder_id,
+                            ),
+                        )
+                    else:
+                        con.execute(
+                            "INSERT INTO terminal_holder_instances"
+                            "(id,identity_key,route_key,kind,card_id,generation,session_id,"
+                            "holder_kind,holder_namespace,holder_name,state,spawned_at,"
+                            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (
+                                holder_id, item["identity_key"], item["route_key"],
+                                item["kind"], item["card_id"], item["generation"],
+                                item["session_id"], item["holder_kind"],
+                                item["holder_namespace"], item["holder_name"],
+                                "reserved" if item["pid"] is None else "active",
+                                item["spawned_at"], now, now,
+                            ),
+                        )
+                    item["holder_id"] = holder_id
                 process_identity = (
-                    item["route_key"], item["holder_kind"], item["holder_name"],
+                    item["route_key"], adapter_id, holder_id,
+                    item["holder_kind"], item["holder_namespace"], item["holder_name"],
                     item["pid"], item["port"],
                 )
                 old_process_identity = (
-                    old["route_key"], old["holder_kind"], old["holder_name"],
+                    old["route_key"], old["adapter_id"], old["holder_id"],
+                    old["holder_kind"], old["holder_namespace"], old["holder_name"],
                     old["pid"], old["port"],
                 ) if old else None
                 revision = int(old["revision"]) if old else 1
@@ -1068,15 +1578,19 @@ class Store:
                     revision += 1
                 con.execute(
                     "INSERT INTO terminal_runtime"
-                    "(identity_key,route_key,kind,terminal_id,card_id,generation,"
-                    "session_id,holder_kind,holder_name,agent,pid,port,spawned_at,"
+                    "(identity_key,route_key,kind,adapter_id,holder_id,terminal_id,card_id,"
+                    "generation,session_id,holder_kind,holder_namespace,holder_name,"
+                    "agent,pid,port,spawned_at,"
                     "based,happy,new_card,input_started,interactive,adapter_status,"
-                    "revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(identity_key) DO UPDATE SET "
                     "route_key=excluded.route_key,kind=excluded.kind,"
+                    "adapter_id=excluded.adapter_id,holder_id=excluded.holder_id,"
                     "terminal_id=excluded.terminal_id,card_id=excluded.card_id,"
                     "generation=excluded.generation,session_id=excluded.session_id,"
-                    "holder_kind=excluded.holder_kind,holder_name=excluded.holder_name,"
+                    "holder_kind=excluded.holder_kind,"
+                    "holder_namespace=excluded.holder_namespace,"
+                    "holder_name=excluded.holder_name,"
                     "agent=excluded.agent,pid=excluded.pid,port=excluded.port,"
                     "spawned_at=excluded.spawned_at,based=excluded.based,"
                     "happy=excluded.happy,new_card=excluded.new_card,"
@@ -1084,9 +1598,11 @@ class Store:
                     "adapter_status=excluded.adapter_status,revision=excluded.revision,"
                     "updated_at=excluded.updated_at",
                     (
-                        identity, item["route_key"], item["kind"], item["terminal_id"],
+                        identity, item["route_key"], item["kind"], adapter_id, holder_id,
+                        item["terminal_id"],
                         item["card_id"], item["generation"], item["session_id"],
-                        item["holder_kind"], item["holder_name"], item["agent"],
+                        item["holder_kind"], item["holder_namespace"],
+                        item["holder_name"], item["agent"],
                         item["pid"], item["port"], item["spawned_at"], item["based"],
                         item["happy"], item["new_card"], item["input_started"],
                         item["interactive"], item["adapter_status"], revision, now,
@@ -1096,6 +1612,22 @@ class Store:
                     "SELECT * FROM terminal_runtime WHERE identity_key=?", (identity,)
                 ).fetchone()
                 written[identity] = self._runtime_entry(row) or {}
+            retained_adapter_ids = {
+                item["adapter_id"] for item in normalized.values()
+                if item["adapter_id"]
+            }
+            removed = [
+                row for row in current.values()
+                if row["adapter_id"] and row["adapter_id"] not in retained_adapter_ids
+            ]
+            for row in removed:
+                if row["adapter_id"]:
+                    con.execute(
+                        "UPDATE terminal_adapter_instances "
+                        "SET state='retiring',updated_at=? "
+                        "WHERE id=? AND state IN ('reserved','active')",
+                        (now, row["adapter_id"]),
+                    )
             if normalized:
                 marks = ",".join("?" for _ in normalized)
                 con.execute(
@@ -1491,6 +2023,10 @@ class Store:
                 raise StaleGenerationError(
                     f"expected generation {expected_generation}, current {generation}")
             previous = str(row["work_state"] or "active")
+            previous_policy = str(row["runtime_policy"] or "active")
+            runtime_policy = (
+                "active" if state == "active" else "hibernated"
+            )
             if previous == "deleted" and state == "deleting":
                 # A retried two-phase delete may replay its begin step after
                 # the prior request already finalized. Never move the terminal
@@ -1503,13 +2039,14 @@ class Store:
                 raise InvalidTransitionError(
                     f"deleting Card {card_id} can only transition to deleted")
             should_close = (
-                state in {"parked", "archived", "deleting", "deleted"}
+                state in {"parked", "completed", "archived", "deleting", "deleted"}
                 if close_workbench is None else bool(close_workbench)
             )
-            if previous != state:
+            if previous != state or previous_policy != runtime_policy:
                 con.execute(
-                    "UPDATE cards SET work_state=?,updated_at=? WHERE id=?",
-                    (state, _now(), card_id),
+                    "UPDATE cards SET work_state=?,runtime_policy=?,updated_at=? "
+                    "WHERE id=?",
+                    (state, runtime_policy, _now(), card_id),
                 )
             if should_close:
                 current = self._workbench_row(con, profile)
@@ -1523,11 +2060,17 @@ class Store:
                 "deleting": "CardDeleting",
                 "deleted": "CardDeleted",
             }[state]
-            if previous != state:
+            payload = {
+                "previous": previous,
+                "state": state,
+                "previous_runtime_policy": previous_policy,
+                "runtime_policy": runtime_policy,
+            }
+            if previous != state or previous_policy != runtime_policy:
                 self._event(
                     con, event_type, card_id=card_id,
                     generation=generation,
-                    payload={"previous": previous, "state": state},
+                    payload=payload,
                     event_id=event_id,
                 )
             elif event_id:
@@ -1537,7 +2080,7 @@ class Store:
                 self._event(
                     con, "CardWorkStateConfirmed", card_id=card_id,
                     generation=generation,
-                    payload={"previous": previous, "state": state},
+                    payload=payload,
                     event_id=event_id,
                 )
             return dict(con.execute(
@@ -1597,6 +2140,37 @@ class Store:
         with self.connection() as con:
             return self._workbench_row(con, profile)
 
+    def workbench_terminal_projection(self, profile: str = "default") -> dict[str, Any]:
+        """Return the workbench plus the minimal terminal route per Card.
+
+        The compatibility terminal-tabs endpoint is a hot read path.  It needs
+        only the current bound Session id, or the current launch token while a
+        conversation is still binding; loading every Card's attempts,
+        terminals, attention and events through ``public_state`` is both
+        unnecessary and noticeably expensive.
+        """
+        self.initialize()
+        with self.connection() as con:
+            workbench = self._workbench_row(con, profile)
+            card_ids = list(dict.fromkeys(
+                ref for ref in workbench["open_tab_refs"]
+                if ref not in SYSTEM_TAB_REFS
+            ))
+            identities: dict[str, str] = {}
+            if card_ids:
+                placeholders = ",".join("?" for _ in card_ids)
+                for row in con.execute(
+                    "SELECT c.id,c.current_session_id,a.token "
+                    "FROM cards c LEFT JOIN launch_attempts a "
+                    "ON a.id=c.current_attempt_id "
+                    f"WHERE c.id IN ({placeholders})",
+                    card_ids,
+                ):
+                    identity = row["current_session_id"] or row["token"]
+                    if identity:
+                        identities[row["id"]] = str(identity)
+            return {"workbench": workbench, "identities": identities}
+
     def resolve_card_id(self, identity: str) -> str | None:
         """Resolve an opaque card id, Session id, or launch token.
 
@@ -1608,6 +2182,17 @@ class Store:
             return None
         self.initialize()
         with self.connection() as con:
+            # A legacy projection may have materialized ``card::<sid>`` after
+            # the Session had already been bound to a stable Card. Session
+            # ownership is authoritative: do not let the exact-but-shadow Card
+            # row win merely because a caller passes the old mechanical id.
+            if identity.startswith(CARD_PREFIX):
+                row = con.execute(
+                    "SELECT card_id FROM sessions WHERE sid=?",
+                    (identity[len(CARD_PREFIX):],),
+                ).fetchone()
+                if row:
+                    return row["card_id"]
             if con.execute("SELECT 1 FROM cards WHERE id=?", (identity,)).fetchone():
                 return identity
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (identity,)).fetchone()
@@ -1617,6 +2202,113 @@ class Store:
                 "SELECT card_id FROM launch_attempts WHERE token=?", (identity,)
             ).fetchone()
             return row["card_id"] if row else None
+
+    @staticmethod
+    def _shadow_card_rows(con: sqlite3.Connection) -> list[sqlite3.Row]:
+        """Legacy ``card::<sid>`` rows shadowed by the Session's real owner."""
+        return con.execute(
+            "SELECT s.sid,s.card_id AS canonical_card_id,"
+            "shadow.id AS shadow_card_id,shadow.name AS shadow_name,"
+            "shadow.cwd AS shadow_cwd,shadow.parent_id AS shadow_parent_id,"
+            "shadow.worktree AS shadow_worktree,"
+            "shadow.current_session_id AS shadow_current_session_id,"
+            "shadow.current_attempt_id AS shadow_current_attempt_id,"
+            "shadow.generation AS shadow_generation,"
+            "shadow.legacy_token AS shadow_legacy_token "
+            "FROM sessions s JOIN cards shadow ON shadow.id=? || s.sid "
+            "WHERE s.card_id != shadow.id ORDER BY s.started_at,s.sid",
+            (CARD_PREFIX,),
+        ).fetchall()
+
+    def repair_shadow_cards(self) -> dict[str, Any]:
+        """Remove provably empty legacy ``card::<sid>`` identity shadows.
+
+        This is an explicit offline maintenance operation. It refuses to move
+        lifecycle/runtime/user state: a shadow with any dependent reference is
+        reported as blocked for manual reconciliation instead.
+        """
+        self.initialize()
+        repaired: list[dict[str, str]] = []
+        blocked: list[dict[str, Any]] = []
+        reference_tables = (
+            "launch_attempts", "sessions", "terminal_instances",
+            "terminal_runtime", "terminal_adapter_instances",
+            "terminal_holder_instances", "attention",
+            "resource_overrides", "events",
+        )
+        with self.transaction() as con:
+            for row in self._shadow_card_rows(con):
+                shadow = str(row["shadow_card_id"])
+                canonical = str(row["canonical_card_id"])
+                blockers: dict[str, int | list[str]] = {}
+                for table in reference_tables:
+                    count = int(con.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE card_id=?",
+                        (shadow,),
+                    ).fetchone()[0])
+                    if count:
+                        blockers[table] = count
+                children = int(con.execute(
+                    "SELECT COUNT(*) FROM cards WHERE parent_id=?", (shadow,)
+                ).fetchone()[0])
+                if children:
+                    blockers["children"] = children
+                state_fields = [
+                    field for field in (
+                        "shadow_current_session_id", "shadow_current_attempt_id",
+                        "shadow_legacy_token",
+                    ) if row[field]
+                ]
+                if int(row["shadow_generation"] or 0):
+                    state_fields.append("shadow_generation")
+                if state_fields:
+                    blockers["card_state"] = state_fields
+                profiles = []
+                for workbench in con.execute(
+                    "SELECT profile,open_card_ids,active_card_id,open_tab_refs,"
+                    "active_tab_ref,reader_json FROM workbench_state"
+                ):
+                    opened = set(_loads(workbench["open_card_ids"], []))
+                    tabs = set(_loads(workbench["open_tab_refs"], []))
+                    readers = _loads(workbench["reader_json"], {})
+                    if (shadow in opened or shadow in tabs
+                            or workbench["active_card_id"] == shadow
+                            or workbench["active_tab_ref"] == shadow
+                            or shadow in readers):
+                        profiles.append(str(workbench["profile"]))
+                if profiles:
+                    blockers["workbench_profiles"] = profiles
+                if blockers:
+                    blocked.append({
+                        "sid": str(row["sid"]),
+                        "canonical_card_id": canonical,
+                        "shadow_card_id": shadow,
+                        "blockers": blockers,
+                    })
+                    continue
+                con.execute(
+                    "UPDATE cards SET "
+                    "name=CASE WHEN name='' THEN ? ELSE name END,"
+                    "cwd=CASE WHEN cwd='' THEN ? ELSE cwd END,"
+                    "parent_id=COALESCE(parent_id,?),"
+                    "worktree=COALESCE(worktree,?),updated_at=? WHERE id=?",
+                    (
+                        row["shadow_name"] or "", row["shadow_cwd"] or "",
+                        row["shadow_parent_id"], row["shadow_worktree"], _now(),
+                        canonical,
+                    ),
+                )
+                con.execute("DELETE FROM cards WHERE id=?", (shadow,))
+                self._event(
+                    con, "ShadowCardRemoved", card_id=canonical,
+                    payload={"sid": row["sid"], "shadow_card_id": shadow},
+                )
+                repaired.append({
+                    "sid": str(row["sid"]),
+                    "canonical_card_id": canonical,
+                    "shadow_card_id": shadow,
+                })
+        return {"ok": not blocked, "repaired": repaired, "blocked": blocked}
 
     def cards(self, *, include_deleted: bool = False) -> list[dict[str, Any]]:
         """Return the small control-plane projection, not transcript content."""
@@ -1630,6 +2322,376 @@ class Store:
                 "LEFT JOIN attention n ON n.card_id=c.id " + where +
                 " ORDER BY c.updated_at DESC,c.id"
             )]
+
+    def portable_snapshot(self) -> dict[str, Any]:
+        """Export machine-independent Card state for a ``.straypack``.
+
+        Runtime ownership is intentionally absent: launch attempts, attention,
+        terminal projections, adapters and holders only describe this machine.
+        The importer creates dormant Cards and lets the target's ordinary open
+        path allocate a fresh attempt and terminal when the user needs one.
+        """
+        if not self.path.is_file():
+            return {
+                "format_version": 1,
+                "control_plane_schema": SCHEMA_VERSION,
+                "cards": [],
+                "sessions": [],
+                "workbenches": [{
+                    "profile": "default", "open_card_ids": [],
+                    "active_card_id": None, "open_tab_refs": [],
+                    "active_tab_ref": None, "reader_by_card": {},
+                    "revision": 0, "updated_at": _now(),
+                }],
+                "resource_overrides": [],
+            }
+        card_columns = (
+            "id", "name", "agent", "cwd", "parent_id", "worktree",
+            "work_state", "current_session_id", "generation", "created_at",
+            "updated_at",
+        )
+        session_columns = (
+            "sid", "card_id", "ordinal", "agent", "source",
+            "transcript_path", "started_at", "ended_at",
+        )
+        override_columns = (
+            "card_id", "resource_id", "hidden", "title", "pinned",
+            "revision", "updated_at",
+        )
+        # ``mode=ro`` is deliberate: unlike ordinary Store reads, an export
+        # must not request WAL mode, seed a default row or create a missing DB.
+        con = sqlite3.connect(
+            self.path.resolve().as_uri() + "?mode=ro",
+            uri=True, timeout=max(self.busy_timeout_ms / 1000, 0.1),
+        )
+        con.row_factory = sqlite3.Row
+        con.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+        try:
+            schema = int(con.execute("PRAGMA user_version").fetchone()[0])
+            if schema != SCHEMA_VERSION:
+                raise ControlPlaneError(
+                    f"control plane schema {schema} cannot be exported by schema {SCHEMA_VERSION}")
+            cards = [
+                {column: row[column] for column in card_columns}
+                for row in con.execute("SELECT * FROM cards ORDER BY created_at,id")
+            ]
+            sessions = [
+                {column: row[column] for column in session_columns}
+                for row in con.execute(
+                    "SELECT * FROM sessions ORDER BY card_id,ordinal,sid"
+                )
+            ]
+            workbenches = []
+            for row in con.execute("SELECT * FROM workbench_state ORDER BY profile"):
+                workbenches.append({
+                    "profile": row["profile"],
+                    "open_card_ids": _loads(row["open_card_ids"], []),
+                    "active_card_id": row["active_card_id"],
+                    "open_tab_refs": _loads(row["open_tab_refs"], []),
+                    "active_tab_ref": row["active_tab_ref"],
+                    "reader_by_card": _loads(row["reader_json"], {}),
+                    "revision": int(row["revision"]),
+                    "updated_at": row["updated_at"],
+                })
+            overrides = [
+                {column: row[column] for column in override_columns}
+                for row in con.execute(
+                    "SELECT * FROM resource_overrides ORDER BY card_id,resource_id"
+                )
+            ]
+        finally:
+            con.close()
+        return {
+            "format_version": 1,
+            "control_plane_schema": schema,
+            "cards": cards,
+            "sessions": sessions,
+            "workbenches": workbenches,
+            "resource_overrides": overrides,
+        }
+
+    def import_portable(self, snapshot: dict[str, Any], *,
+                        import_id: str | None = None,
+                        dry_run: bool = False) -> dict[str, Any]:
+        """Import a validated portable snapshot in one SQLite transaction.
+
+        Equal rows are skipped so importing the same pack is idempotent. Any
+        differing Card, Session, Workbench or resource row is rejected before
+        the transaction commits; callers can therefore present conflicts
+        without leaving a partial logical import behind.
+        """
+        if not isinstance(snapshot, dict) or int(snapshot.get("format_version") or 0) != 1:
+            raise ValueError("unsupported portable control-plane snapshot")
+        cards = snapshot.get("cards")
+        sessions = snapshot.get("sessions")
+        workbenches = snapshot.get("workbenches")
+        overrides = snapshot.get("resource_overrides")
+        if not all(isinstance(value, list) for value in (
+                cards, sessions, workbenches, overrides)):
+            raise ValueError("portable snapshot sections must be lists")
+
+        def unique(rows: list[Any], key: str, section: str) -> dict[str, dict[str, Any]]:
+            indexed: dict[str, dict[str, Any]] = {}
+            for value in rows:
+                if not isinstance(value, dict) or not str(value.get(key) or ""):
+                    raise ValueError(f"invalid {section} row")
+                identity = str(value[key])
+                if identity in indexed:
+                    raise ValueError(f"duplicate {section} identity: {identity}")
+                indexed[identity] = value
+            return indexed
+
+        card_rows = unique(cards, "id", "card")
+        session_rows = unique(sessions, "sid", "session")
+        workbench_rows = unique(workbenches, "profile", "workbench")
+        override_rows: dict[tuple[str, str], dict[str, Any]] = {}
+        for value in overrides:
+            if not isinstance(value, dict):
+                raise ValueError("invalid resource override row")
+            key = (str(value.get("card_id") or ""), str(value.get("resource_id") or ""))
+            if not all(key) or key in override_rows:
+                raise ValueError(f"invalid or duplicate resource override: {key}")
+            override_rows[key] = value
+
+        for cid, card in card_rows.items():
+            if card.get("work_state") not in WORK_STATES:
+                raise ValueError(f"invalid work_state for {cid}")
+            try:
+                if int(card.get("generation") or 0) < 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(f"invalid generation for {cid}") from None
+            parent_id = card.get("parent_id")
+            if parent_id and parent_id not in card_rows:
+                raise ValueError(f"missing parent Card {parent_id} for {cid}")
+        session_ordinals: set[tuple[str, int]] = set()
+        for sid, session in session_rows.items():
+            if session.get("card_id") not in card_rows:
+                raise ValueError(f"missing Card for Session {sid}")
+            if session.get("source") not in SESSION_SOURCES:
+                raise ValueError(f"invalid Session source for {sid}")
+            try:
+                ordinal = int(session.get("ordinal"))
+            except (TypeError, ValueError):
+                raise ValueError(f"invalid Session ordinal for {sid}") from None
+            ordinal_key = (str(session["card_id"]), ordinal)
+            if ordinal < 1 or ordinal_key in session_ordinals:
+                raise ValueError(f"invalid or duplicate Session ordinal for {sid}")
+            session_ordinals.add(ordinal_key)
+        for cid, card in card_rows.items():
+            sid = card.get("current_session_id")
+            if sid and (sid not in session_rows or session_rows[sid].get("card_id") != cid):
+                raise ValueError(f"invalid current Session {sid} for {cid}")
+        for (cid, _resource_id) in override_rows:
+            if cid not in card_rows:
+                raise ValueError(f"missing Card for resource override: {cid}")
+        for key, override in override_rows.items():
+            try:
+                if int(override.get("revision")) < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"invalid resource override revision: {key[0]} / {key[1]}") from None
+        for profile, workbench in workbench_rows.items():
+            refs = workbench.get("open_tab_refs") or []
+            if not isinstance(refs, list) or any(
+                    not isinstance(ref, str)
+                    or (ref not in SYSTEM_TAB_REFS and ref not in card_rows)
+                    for ref in refs):
+                raise ValueError(f"invalid tab reference in Workbench {profile}")
+            active_ref = workbench.get("active_tab_ref")
+            if active_ref is not None and active_ref not in refs:
+                raise ValueError(f"invalid active tab in Workbench {profile}")
+            open_cards = workbench.get("open_card_ids") or []
+            expected_cards = [ref for ref in refs if ref.startswith(CARD_PREFIX)]
+            if (not isinstance(open_cards, list) or open_cards != expected_cards
+                    or any(cid not in card_rows for cid in open_cards)):
+                raise ValueError(f"invalid open Cards in Workbench {profile}")
+            active_card = workbench.get("active_card_id")
+            expected_active = active_ref if active_ref in open_cards else None
+            if active_card != expected_active:
+                raise ValueError(f"invalid active Card in Workbench {profile}")
+            readers = workbench.get("reader_by_card") or {}
+            if not isinstance(readers, dict) or any(cid not in card_rows for cid in readers):
+                raise ValueError(f"invalid Reader Card in Workbench {profile}")
+            try:
+                if int(workbench.get("revision") or 0) < 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(f"invalid Workbench revision: {profile}") from None
+
+        self.initialize()
+        counts = {"cards": 0, "sessions": 0, "workbenches": 0,
+                  "resource_overrides": 0, "skipped": 0}
+
+        def same(existing: sqlite3.Row, expected: dict[str, Any],
+                 columns: tuple[str, ...]) -> bool:
+            return all(existing[column] == expected.get(column) for column in columns)
+
+        card_compare = (
+            "id", "name", "agent", "cwd", "parent_id", "worktree",
+            "work_state", "current_session_id", "generation", "created_at",
+            "updated_at",
+        )
+        session_compare = (
+            "sid", "card_id", "ordinal", "agent", "source",
+            "transcript_path", "started_at", "ended_at",
+        )
+        override_compare = (
+            "card_id", "resource_id", "hidden", "title", "pinned",
+            "revision", "updated_at",
+        )
+        with self.transaction() as con:
+            # Preflight every logical identity before inserting anything.
+            new_cards: list[dict[str, Any]] = []
+            for cid, card in card_rows.items():
+                existing = con.execute("SELECT * FROM cards WHERE id=?", (cid,)).fetchone()
+                if not existing:
+                    new_cards.append(card)
+                elif same(existing, card, card_compare) and existing["current_attempt_id"] is None:
+                    counts["skipped"] += 1
+                else:
+                    raise ConflictError(f"Card id conflict: {cid}")
+
+            new_sessions: list[dict[str, Any]] = []
+            for sid, session in session_rows.items():
+                existing = con.execute("SELECT * FROM sessions WHERE sid=?", (sid,)).fetchone()
+                if not existing:
+                    new_sessions.append(session)
+                elif same(existing, session, session_compare):
+                    counts["skipped"] += 1
+                else:
+                    raise ConflictError(f"Session id conflict: {sid}")
+
+            pending_workbenches: list[dict[str, Any]] = []
+            for profile, workbench in workbench_rows.items():
+                expected = {
+                    "open_card_ids": workbench.get("open_card_ids") or [],
+                    "active_card_id": workbench.get("active_card_id"),
+                    "open_tab_refs": workbench.get("open_tab_refs") or [],
+                    "active_tab_ref": workbench.get("active_tab_ref"),
+                    "reader_by_card": workbench.get("reader_by_card") or {},
+                    "revision": int(workbench.get("revision") or 0),
+                    "updated_at": str(workbench.get("updated_at") or _now()),
+                }
+                existing = con.execute(
+                    "SELECT * FROM workbench_state WHERE profile=?", (profile,)
+                ).fetchone()
+                if existing:
+                    actual = {
+                        "open_card_ids": _loads(existing["open_card_ids"], []),
+                        "active_card_id": existing["active_card_id"],
+                        "open_tab_refs": _loads(existing["open_tab_refs"], []),
+                        "active_tab_ref": existing["active_tab_ref"],
+                        "reader_by_card": _loads(existing["reader_json"], {}),
+                        "revision": int(existing["revision"]),
+                        "updated_at": existing["updated_at"],
+                    }
+                    if actual == expected:
+                        counts["skipped"] += 1
+                        continue
+                    is_empty_default = (
+                        profile == "default" and not actual["open_tab_refs"]
+                        and not actual["reader_by_card"] and actual["revision"] == 0
+                    )
+                    if not is_empty_default:
+                        raise ConflictError(f"Workbench conflict: {profile}")
+                pending_workbenches.append({"profile": profile, **expected})
+
+            new_overrides: list[dict[str, Any]] = []
+            for key, override in override_rows.items():
+                existing = con.execute(
+                    "SELECT * FROM resource_overrides WHERE card_id=? AND resource_id=?", key
+                ).fetchone()
+                if not existing:
+                    new_overrides.append(override)
+                elif same(existing, override, override_compare):
+                    counts["skipped"] += 1
+                else:
+                    raise ConflictError(
+                        f"Resource override conflict: {key[0]} / {key[1]}")
+
+            if dry_run:
+                return {
+                    "ok": True, "dry_run": True,
+                    "cards": len(new_cards), "sessions": len(new_sessions),
+                    "workbenches": len(pending_workbenches),
+                    "resource_overrides": len(new_overrides),
+                    "skipped": counts["skipped"],
+                }
+
+            # Break parent/current-session cycles while the related rows land,
+            # then restore the exact portable relationships below.
+            for card in new_cards:
+                con.execute(
+                    "INSERT INTO cards"
+                    "(id,name,agent,cwd,parent_id,worktree,work_state,current_session_id,"
+                    "current_attempt_id,generation,legacy_token,created_at,updated_at) "
+                    "VALUES(?,?,?,?,NULL,?, ?,NULL,NULL,?,NULL,?,?)",
+                    (card["id"], str(card.get("name") or ""),
+                     str(card.get("agent") or "claude"), str(card.get("cwd") or ""),
+                     card.get("worktree"), card["work_state"],
+                     max(0, int(card.get("generation") or 0)),
+                     _iso(card.get("created_at")), _iso(card.get("updated_at"))),
+                )
+                counts["cards"] += 1
+            for card in new_cards:
+                con.execute(
+                    "UPDATE cards SET parent_id=? WHERE id=?",
+                    (card.get("parent_id"), card["id"]),
+                )
+            for session in new_sessions:
+                con.execute(
+                    "INSERT INTO sessions"
+                    "(sid,card_id,ordinal,agent,source,transcript_path,started_at,ended_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (session["sid"], session["card_id"], int(session.get("ordinal") or 0),
+                     str(session.get("agent") or "claude"), session["source"],
+                     session.get("transcript_path"), _iso(session.get("started_at")),
+                     _iso(session["ended_at"]) if session.get("ended_at") else None),
+                )
+                counts["sessions"] += 1
+            for card in new_cards:
+                con.execute(
+                    "UPDATE cards SET current_session_id=? WHERE id=?",
+                    (card.get("current_session_id"), card["id"]),
+                )
+            for workbench in pending_workbenches:
+                con.execute(
+                    "INSERT INTO workbench_state"
+                    "(profile,open_card_ids,active_card_id,open_tab_refs,active_tab_ref,"
+                    "reader_json,revision,updated_at) VALUES(?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(profile) DO UPDATE SET "
+                    "open_card_ids=excluded.open_card_ids,"
+                    "active_card_id=excluded.active_card_id,"
+                    "open_tab_refs=excluded.open_tab_refs,"
+                    "active_tab_ref=excluded.active_tab_ref,"
+                    "reader_json=excluded.reader_json,revision=excluded.revision,"
+                    "updated_at=excluded.updated_at",
+                    (workbench["profile"], _json(workbench["open_card_ids"]),
+                     workbench["active_card_id"], _json(workbench["open_tab_refs"]),
+                     workbench["active_tab_ref"], _json(workbench["reader_by_card"]),
+                     workbench["revision"], workbench["updated_at"]),
+                )
+                counts["workbenches"] += 1
+            for override in new_overrides:
+                con.execute(
+                    "INSERT INTO resource_overrides"
+                    "(card_id,resource_id,hidden,title,pinned,revision,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (override["card_id"], override["resource_id"],
+                     int(bool(override.get("hidden"))), override.get("title"),
+                     int(bool(override.get("pinned"))),
+                     max(1, int(override.get("revision") or 1)),
+                     _iso(override.get("updated_at"))),
+                )
+                counts["resource_overrides"] += 1
+            self._event(
+                con, "PackImported", card_id=None,
+                payload={"import_id": import_id, **counts},
+                event_id=(f"pack-import::{import_id}" if import_id else None),
+            )
+        return {"ok": True, **counts}
 
     def events(self, card_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         self.initialize()
@@ -1682,6 +2744,9 @@ class Store:
                 "SELECT * FROM launch_attempts WHERE card_id=? ORDER BY generation", (card_id,))]
             card["terminals"] = [dict(x) for x in con.execute(
                 "SELECT * FROM terminal_instances WHERE card_id=? ORDER BY created_at", (card_id,))]
+            card["holders"] = [dict(x) for x in con.execute(
+                "SELECT * FROM terminal_holder_instances WHERE card_id=? "
+                "ORDER BY created_at,id", (card_id,))]
             card["attention"] = self._row(con.execute(
                 "SELECT * FROM attention WHERE card_id=?", (card_id,)).fetchone())
             return card
@@ -1702,7 +2767,9 @@ class Store:
         self.initialize()
         with self.connection() as con:
             tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
-                      "terminal_runtime", "attention", "resource_overrides", "events")
+                      "terminal_runtime", "terminal_adapter_instances",
+                      "terminal_holder_instances",
+                      "attention", "resource_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}
             return {"schema_version": int(con.execute("PRAGMA user_version").fetchone()[0]),
@@ -1742,6 +2809,71 @@ class Store:
                 "OR (kind='chat' AND card_id IS NOT NULL)"
             ):
                 errors.append({"code": "terminal_runtime_owner", **dict(row)})
+            for row in con.execute(
+                "SELECT r.identity_key,r.adapter_id,a.state,a.identity_key AS adapter_owner,"
+                "a.route_key AS adapter_route FROM terminal_runtime r "
+                "LEFT JOIN terminal_adapter_instances a ON a.id=r.adapter_id "
+                "WHERE r.adapter_id IS NOT NULL AND (a.id IS NULL "
+                "OR a.identity_key != r.identity_key OR a.route_key != r.route_key "
+                "OR a.state NOT IN ('reserved','active'))"
+            ):
+                errors.append({"code": "terminal_adapter_projection", **dict(row)})
+            for row in con.execute(
+                "SELECT r.identity_key,r.holder_id,r.holder_kind,r.holder_namespace,"
+                "r.holder_name,h.state,h.identity_key AS holder_owner,"
+                "h.route_key AS holder_route FROM terminal_runtime r "
+                "LEFT JOIN terminal_holder_instances h ON h.id=r.holder_id "
+                "WHERE (r.holder_kind IS NOT NULL AND r.holder_id IS NULL) "
+                "OR (r.holder_id IS NOT NULL AND (h.id IS NULL "
+                "OR h.identity_key != r.identity_key "
+                "OR h.holder_kind != r.holder_kind "
+                "OR h.holder_namespace != COALESCE(r.holder_namespace,'') "
+                "OR h.holder_name != r.holder_name "
+                "OR h.state NOT IN ('reserved','active')))"
+            ):
+                errors.append({"code": "terminal_holder_projection", **dict(row)})
+            for row in self._shadow_card_rows(con):
+                errors.append({
+                    "code": "duplicate_session_card",
+                    "sid": row["sid"],
+                    "canonical_card_id": row["canonical_card_id"],
+                    "shadow_card_id": row["shadow_card_id"],
+                })
+            for row in con.execute(
+                "SELECT r.card_id,r.identity_key,r.route_key,r.holder_name "
+                "FROM terminal_runtime r JOIN cards c ON c.id=r.card_id "
+                "WHERE c.work_state='deleted'"
+            ):
+                errors.append({
+                    "code": "deleted_card_runtime",
+                    **dict(row),
+                })
+            for row in con.execute(
+                "SELECT h.card_id,h.id AS holder_id,h.holder_kind,"
+                "h.holder_namespace,h.holder_name,h.state "
+                "FROM terminal_holder_instances h "
+                "JOIN cards c ON c.id=h.card_id "
+                "WHERE c.work_state='deleted' "
+                "AND h.state IN ('reserved','active')"
+            ):
+                errors.append({"code": "deleted_card_holder", **dict(row)})
+            for row in con.execute(
+                "SELECT a.card_id,a.id AS adapter_id,a.pid,a.port,a.state "
+                "FROM terminal_adapter_instances a "
+                "JOIN cards c ON c.id=a.card_id "
+                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "AND a.state IN ('reserved','active','retiring')"
+            ):
+                errors.append({"code": "hibernated_card_adapter", **dict(row)})
+            for row in con.execute(
+                "SELECT h.card_id,h.id AS holder_id,h.holder_kind,"
+                "h.holder_namespace,h.holder_name,h.state "
+                "FROM terminal_holder_instances h "
+                "JOIN cards c ON c.id=h.card_id "
+                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "AND h.state IN ('reserved','active')"
+            ):
+                errors.append({"code": "hibernated_card_holder", **dict(row)})
             wb = self._workbench_row(con, "default")
             known = {row[0] for row in con.execute("SELECT id FROM cards")}
             for cid in wb["open_card_ids"]:
@@ -2093,9 +3225,12 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             row["token"]: row["card_id"]
             for row in con.execute("SELECT token,card_id FROM launch_attempts")
         }
-        existing_session_sids = {
-            row["sid"] for row in con.execute("SELECT sid FROM sessions")
+        existing_session_cards = {
+            row["sid"]: row["card_id"]
+            for row in con.execute("SELECT sid,card_id FROM sessions")
         }
+        existing_session_sids = set(existing_session_cards)
+        sid_to_card.update(existing_session_cards)
         proven_sids.update(existing_session_sids)
     for cid, ent in (cards_doc.items() if isinstance(cards_doc, dict) else []):
         if not isinstance(ent, dict):
@@ -2108,11 +3243,18 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         for session in ent.get("sessions") or []:
             if isinstance(session, dict) and session.get("sid"):
                 sid = str(session["sid"])
-                sid_to_card[sid] = cid
+                sid_to_card.setdefault(sid, cid)
                 proven_sids.add(sid)
     for card in dashboard_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        existing_owners = {
+            sid_to_card[sid] for sid in sessions if sid in sid_to_card
+        }
+        if len(existing_owners) == 1:
+            # Existing SQLite/card-registry ownership predates and outranks a
+            # later transcript-derived ``card::<sid>`` projection.
+            cid = next(iter(existing_owners))
         if not cid:
             cid = _card_id_for_sid(sessions[-1]) if sessions else ""
         if not cid:
@@ -2131,6 +3273,11 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
     for card in archive_cards:
         cid = str(card.get("id") or "")
         sessions = [str(x) for x in (card.get("sessions") or []) if x]
+        existing_owners = {
+            sid_to_card[sid] for sid in sessions if sid in sid_to_card
+        }
+        if len(existing_owners) == 1:
+            cid = next(iter(existing_owners))
         if not cid:
             cid = _card_id_for_sid(sessions[-1]) if sessions else ""
         if not cid:
@@ -2156,7 +3303,8 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         # Once an unbound legacy token has been assigned a permanent card id,
         # the later arrival of its SID must enrich that card in place instead
         # of reminting it as card::<sid>.
-        cid = str(ent.get("card_id") or "") or existing_token_cards.get(str(token))
+        cid = existing_session_cards.get(sid) if sid else None
+        cid = cid or str(ent.get("card_id") or "") or existing_token_cards.get(str(token))
         cid = cid or (sid_to_card.get(sid) if sid else None)
         cid = cid or (_card_id_for_sid(sid) if sid else _legacy_pending_card_id(str(token)))
         if sid:

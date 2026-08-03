@@ -40,11 +40,12 @@ DOM 文本节点，因此复制契约可以保留。
 
 ## 3. 决策
 
-### 3.1 ttyd 默认使用 Canvas
+### 3.1 ttyd renderer 由统一入口选择
 
 - 所有终端创建路径统一通过 `_ttyd_terminal_options()`；
-- 默认 renderer 为 `canvas`；
-- 保留 `STRAY_TTYD_RENDERER=dom` 作为诊断和兼容回退；
+- 默认 renderer 为 `dom`；最初基于一次非持久化实验采用过 Canvas，后由 3.13
+  的同场景基准纠正；
+- 保留 `STRAY_TTYD_RENDERER=canvas|webgl` 作为诊断和兼容对照；
 - 不允许不同创建路径各自硬编码 renderer。
 
 复制依旧由 xterm 选区和 Stray 的 Clipboard API 桥接完成。测试必须验证“选区文本与
@@ -133,15 +134,170 @@ DOM 文本节点，因此复制契约可以保留。
 对象，约占 46 ms。缓存命中后这部分不再出现在稳态热点中，同一隔离快照的五次均值
 进一步降到约 135 ms。
 
+### 3.9 摘要修订缓存与单请求归档快照
+
+活跃会话的 Layer-1 summary 可能比 `dashboard.json` 新，此时实时 overlay 必须读取
+summary 内容，但同一文件修订不应在每个兜底快照中重复解析：
+
+- 以 summary 绝对路径、mtime_ns 和 size 标识文件修订；
+- 缓存仅保存展示所需的五个字段，文件修订变化后立即重读；
+- 文件 stat 与 dashboard mtime 闸门仍每次执行，因此新 summary 不会被旧缓存遮蔽；
+- 归档目录签名在一个 `/api/data` 响应内只计算一次，同一份 archive records/sids
+  同时供占位卡去重与当前周归档投影使用；
+- Card 规范化结束后统一执行一次 parent/stable-id repair，覆盖原卡和新占位卡，不再
+  在 merge 前后重复做 realpath 扫描。
+
+生产摘要样本中，50 份 summary 的首次解析约 19.2 ms，同一修订再次读取约
+0.03 ms。当前归档树签名单次约 0.2 ms；单请求快照消除了第二次重复遍历。收益主要
+体现在对话刚更新、Layer-2 尚未重组的高频交互窗口，而不是安静看板的稳态。
+
+### 3.10 不淘汰后台 iframe；显式重建 ttyd 显示层
+
+生产拓扑中 7 个已连接 ttyd iframe 的 6 秒 CDP 对照测量显示：
+
+| 场景 | renderer CPU | GPU CPU |
+| --- | ---: | ---: |
+| 7 个 iframe，1 个可见 | 1.52 s | 1.23 s |
+| 只保留当前 iframe | 1.83 s | 1.21 s |
+
+隐藏 iframe 不是当时的主要渲染成本，销毁它们反而会扩大标签恢复、终端尺寸、焦点和
+重连风险。因此 3.4 的决策升级为明确约束：没有新的反证前，不实现 iframe LRU 或
+后台标签淘汰。
+
+同一次诊断还确认，已经启动的 ttyd/xterm 实例不能通过修改
+`term.options.rendererType` 原地切换实际 renderer。生产中的旧 DOM adapter 必须等
+正常重建后才能采用 Canvas。为此提供一个有界的显式恢复动作：
+
+- 只停止当前 `sid` 的 ttyd adapter，不关闭工作面 tab；
+- 只在权威观测确认 holder/tmux 仍存活时允许执行；
+- 复用原 holder 身份创建新 adapter，不 resume Session、不启动第二个 Agent；
+- 浏览器只在服务端成功发布新 URL 后替换当前 iframe；
+- 用户需确认本地滚动缓冲会重新加载；失败必须进入显式可重试错误，不能停在加载中。
+
+该动作是显示层自愈与 renderer 升级，不是 Card/Session 生命周期命令。若 holder 已
+退出，必须拒绝并引导使用普通重开或“重新载入会话”。
+
+### 3.11 高频成功请求不写入默认请求日志
+
+生产 `serve.err.log` 曾增长到约 51 MB。抽取其中最近 20 MB 后，主要内容不是故障，
+而是工作面稳态请求：
+
+- `/api/data` 4,893 次；
+- `/api/live` 4,185 次；
+- `/api/terminal-tabs` 4,127 次；
+- `/api/terminals` 4,126 次；
+- `/api/reader/resources` 976 次。
+
+这些接口的成功响应属于已有刷新契约，不应持续制造磁盘 I/O。默认请求日志因此静默
+上述路由的 2xx/3xx 响应，但保留所有 4xx/5xx、用户命令和其他低频请求。临时诊断可
+通过 `STRAY_HTTP_LOG=verbose` 恢复完整请求日志。
+
+LAN 凭证可能出现在 `?k=` 等查询参数中。无论响应状态和日志模式如何，请求日志都
+必须先脱敏 `k`、`token`、`access_token` 与 `api_key`，不得把凭证写进持久日志。
+
+### 3.12 Attention 收件箱与热读模型解耦
+
+生产诊断发现，Attention 收件箱中有 748 份当日 hook envelope，其中约 705 份来自
+尚未绑定 Stray Card 的普通 Codex CLI 会话。旧实现让每个 `/api/live`/SSE 快照先
+按文件名顺序消费前 256 份；这些合法但暂时无法归属的 envelope 会保留 24 小时，因而
+同一批文件每秒被重新解析、查询 SQLite，并遮住排在后面的已绑定事件。
+
+这不是 SQLite 本身慢，而是读路径错误承担了命令所有权。决策如下：
+
+- hook 仍只负责写入版本中立、可重放的 durable envelope；
+- 唯一长驻的 serve owner 在独立后台循环中消费 inbox，UI 热读只查询 SQLite；
+- 进程内记住暂时无法归属的文件，目录修订变化时立即处理新文件，并每 5 分钟有界
+  重试 deferred 集合；
+- 一个 drain pass 跳过已知 deferred 文件并处理多个有上限的 batch，避免外部会话
+  饿死后到达的已绑定 Card 事件；
+- envelope 本身不被改写或提前删除，重启后仍能重新归属；事件 idempotency 继续由
+  SQLite `events.event_id` 保证。
+
+生产数据副本上，旧 `_attention.drain` 每次热读约 340–397 ms。首次消费 748 份
+envelope 仍需约 1.43 s，但此成本只在 owner 启动/定期重试发生；同一目录修订的后续
+drain 约 0.1 ms，`_ui_live_snapshot` 稳态由约 381–570 ms 降到约 41–44 ms。
+
+同一诊断还发现 terminal-tabs 为 12 张打开卡逐个调用 `public_state()`，仅为取得
+Session id/Attempt token，却连带加载 attempts、terminals、attention 和 events。
+Store 因此提供一次查询的最小 workbench terminal projection：生产数据副本中位数
+由 41.1 ms 降到 1.27 ms，且当前 Session 必须优先于当前 Attempt token。
+
+`74b82b2` 部署到生产 `9876` 后做了两轮只读验收：
+
+- 45 秒、每秒串行请求 live/terminal-tabs/workbench 的负载下，serve CPU 中位数
+  1.1%、P95 7.4%；`/api/live` 中位数 6.1 ms、P95 10.7 ms；
+- 随后连续 330 秒、每秒请求一次 `/api/live`，跨过 deferred retry 周期，serve CPU
+  中位数 1.9%、P95 10.2%、P99 13.2%。只有 2 个离散样本超过 20%，没有连续高占用；
+  `/api/live` 中位数 6.1 ms、P95 13.4 ms、最大 63.1 ms，0 次超过 100 ms；
+- 工作面浏览器契约 41 项全部通过，覆盖刷新退避、资源自适应、SSE、冷/热 terminal
+  恢复、零闪烁切卡和 adapter 重建。
+
+同一负载下 workbench 完整投影中位数约 44 ms、响应约 126 KB。它已经是 60 秒一次
+的恢复兜底且不在 terminal WebSocket 输入链路上；继续为这 44 ms 引入跨文件缓存与
+失效协议，会增加比收益更大的状态复杂度，因此本轮明确停止在此处。只有新的用户可感知
+证据或性能预算回归，才重新打开该边界。
+
+### 3.13 renderer 必须用同场景基准决策
+
+3.1 最初采用 Canvas 的依据来自一次没有保留脚本的 4000 行实验。后续在生产工作面
+迁移一张真实长跑终端后，桌面壳与 WebKit 进程 CPU 中位数没有下降；但迁移前后画面
+状态不完全一致，仍不足以单独推翻决策。这暴露出的真正问题是：仓库里没有能复跑、
+能保证输入完全相同的 renderer 基准。
+
+`test/perf/ttyd-renderer-benchmark.js` 因此成为 renderer 决策的证据入口：
+
+- 每次运行在临时 cache 中生成与生产一致的 patched ttyd index；
+- DOM 和 Canvas 分别启动一次性的 ttyd/PTTY，但都运行同一个确定性 fixture；
+- 固定 viewport、字体、4000 行字节流和输入轮次；
+- 每轮交错 DOM/Canvas 顺序，并丢弃预热轮，避免把冷启动或固定顺序当成收益；
+- 通过 xterm buffer 判断输出完成，不使用 Canvas 下必然为空的 DOM 文本；
+- 同时记录首个可用终端帧、term ready、首个 render、FCP、回车到响应、批量输出进入
+  buffer、批量输出到后续 paint，以及 Chromium 的 Task/Script/Layout 指标；
+- 支持 Chromium 与 Playwright WebKit。后者比 Chromium 更接近 macOS WebKit 行为，
+  但仍不能替代真实 WKWebView/macOS 验收。
+
+复跑命令：
+
+```bash
+node test/perf/ttyd-renderer-benchmark.js \
+  --browsers=chromium,webkit \
+  --iterations=5 --warmups=1 --lines=4000 --input-rounds=4 \
+  --output=/tmp/stray-ttyd-renderers.json
+```
+
+2026-07-31 在 Apple Silicon 上分别做 1 轮预热、5 轮记录后的中位数如下（单位
+ms，越低越好）：
+
+| engine / renderer | 首个可用帧 | 4000 行到 paint | 输入响应 | browser task | layout |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chromium / DOM | 148.8 | 73.7 | 24.3 | 45.3 | 7.0 |
+| Chromium / Canvas | 142.0 | 180.2 | 23.6 | 161.8 | 0.5 |
+| WebKit / DOM | 120.0 | 85.0 | 21.0 | — | — |
+| WebKit / Canvas | 120.0 | 94.0 | 34.0 | — | — |
+
+Canvas 的首屏在 WebKit 中略快且布局成本更低，但持续字节流进入 xterm 后的脚本/绘制
+成本抵消了这一点：4000 行到可见 paint 在 WebKit 中慢约 11%，在 Chromium 中慢约
+145%，输入响应没有稳定收益。这与生产单卡观察方向一致。因此默认 renderer 恢复为
+DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量重建，继续遵循 3.10
+的确认边界。
+
 ## 4. 性能预算
 
-- ttyd renderer 配置必须由一个 helper 统一拥有；
+- ttyd renderer 配置必须由一个 helper 统一拥有，默认值变更必须附同场景可复跑基准；
 - 工作面稳态完整快照频率不得高于每 60 秒一次；
 - 已完成资源的稳态轮询不得高于每 30 秒一次；
 - 普通 `/api/data` 不得重新携带归档视图才能消费的完整历史；
 - 工作面快照不得携带 UI 不读取的任务明细；
 - 已绑定的兼容收件箱不得逐卡调用 `public_state()` 或递归扫描 transcript 树；
 - append-only 账本不得在文件未变化时重复全量解析；
+- 同一 summary 文件修订不得在每次 fallback 快照中重复解析；
+- 一个 API 响应不得为同一归档修订重复遍历目录树；
+- 后台 iframe 不得在没有真实 CPU/GPU 收益证据时被定时淘汰；
+- ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
+- 高频成功轮询不得默认写入持久请求日志，任何请求日志不得包含查询串凭证；
+- `/api/live`、SSE 和其他 UI 读路径不得消费 hook inbox 或重试 deferred envelope；
+- deferred hook facts 不得阻塞同一 inbox 中较新的、可归属 Card 的事实；
+- terminal-tabs 热投影不得逐卡调用 `public_state()`；
 - SSE 回调不得触发无边界并发刷新；
 - 性能修复不得修改 DD-051 的窗口激活域或 IME responder；
 - 生产 `9876` 不是性能测试夹具，浏览器和 ttyd 验证使用隔离端口。
@@ -152,8 +308,14 @@ DOM 文本节点，因此复制契约可以保留。
 
 1. Python：renderer 默认值、环境回退与非法值降级；
 2. 浏览器：看板/工作面快照周期与 pending/ready 资源周期；
-3. 真实 ttyd：Canvas 下输出、选区和剪贴板；
-4. 组件回归：共享标签、资源阅读器和终端切换。
+3. 隔离真实 ttyd：DOM/Canvas 接收相同输出，且用 xterm buffer 验证；
+4. Python：adapter 重建要求 live holder，且只替换 ttyd；
+5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
+6. 组件回归：共享标签、资源阅读器和终端切换。
+
+真实 ttyd 验收读取 `window.term.buffer.active`，而不是
+`document.body.innerText`。Canvas renderer 不把终端行镜像成 DOM 文本，DOM 为空
+不能证明输出缺失。
 
 只有改动触及进程、凭证、生命周期或原生窗口边界时，才升级到 Docker/真实 Agent
 或 macOS 原生验收。

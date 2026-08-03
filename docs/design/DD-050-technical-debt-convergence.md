@@ -104,6 +104,13 @@ tab 与 Reader 布局共享 revisioned SQLite intent 流，资源 hide/rename/pi
 typed override。两个旧文件只保留显式离线导入，已有 SQLite 状态优先且维护命令必须取得
 cache owner lease。下一批进入 Terminal Supervisor 注册表收口。
 
+**2026-07-31 Terminal Supervisor 注册表进度**：schema v6 的 ttyd adapter 台账之后，
+schema v7 增加独立 holder 台账。`terminal_runtime` 只保留 current route 投影；holder 的
+`kind + namespace + name + Card/generation` 所有权在 tab 关闭或 current 投影消失后仍保留。
+删除命令从两个实例台账枚举全部已登记进程，不能再因实例不在内存 `_TERMINALS` 中而漏清。
+v7 迁移不从进程扫描推断历史 holder，仅由唯一 serve owner 恢复精确 current 行时登记，
+避免“为清孤儿而发明所有权”。
+
 **2026-07-28 补充**：生产暴露了 checkout、长驻 serve/desktop 与短命 Hook 的 release
 并不原子。新 Hook 曾热迁移旧服务正在使用的 SQLite，导致终端 WebSocket 被附带的控制面
 异常截断；另有 Codex SessionStart 只进入兼容 registry、未绑定 SQLite，随后被误判为

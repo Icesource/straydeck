@@ -66,3 +66,21 @@ def test_archive_cache_refreshes_when_workspace_directory_changes(
     _write_archive(archive, "card::two", "2026-07-30T08:18:15Z", "sid-two")
 
     assert serve._archived_sids() == {"sid-one", "sid-two"}
+
+
+def test_recent_archive_can_reuse_request_snapshot_without_rescanning(monkeypatch):
+    records = [{
+        "archived_at": "2026-07-30T08:18:15Z",
+        "init": {"id": "card::one", "sessions": ["sid-one"]},
+    }]
+
+    def unexpected_scan():
+        raise AssertionError("request snapshot must avoid a second tree signature")
+
+    monkeypatch.setattr(serve, "_archive_records", unexpected_scan)
+    rows = serve._recent_archive_records(
+        datetime(2026, 7, 30, 12, tzinfo=timezone.utc),
+        records=records,
+    )
+
+    assert rows == records

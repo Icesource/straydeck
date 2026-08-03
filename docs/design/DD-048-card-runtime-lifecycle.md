@@ -89,6 +89,7 @@ dashboard:          id=pending::new-028660f5, sessions=[]
   "parent_id": null,
   "worktree": null,
   "work_state": "active",
+  "runtime_policy": "active",
   "created_at": "...",
   "current_session_id": null,
   "current_attempt_id": "attempt::<uuid4>",
@@ -98,6 +99,9 @@ dashboard:          id=pending::new-028660f5, sessions=[]
 
 - `card_id` 在 `CreateCard` 事务内生成，API 返回前已经持久化。
 - 旧卡的 `card::<sid>` 字符串原样保留，但从此只当不透明 id，不再从中解析 sid。
+- 唯一例外是兼容入口收到一个形如 `card::<sid>` 的旧引用，而 `sessions.sid` 已明确属于
+  另一张稳定 Card：Session 唯一索引优先，旧引用解析到稳定 Card，不能让后来导入的机械
+  id 铸出第二张影子卡。
 - 主卡、子卡和自动发现卡使用同一个对象。子卡只多 `parent_id/worktree`，不另造生命周期。
 - 一张卡是一条连续工作线，可以由多个物理 Session 段续接；不是多个不相关任务的聚类。
 
@@ -145,6 +149,15 @@ Terminal 不等于 Session。它由两层组成：
 1. **holder**：tmux 内运行 Agent，是对话进程的家；浏览器断开不应杀它；
 2. **adapter**：ttyd/WebSocket，把浏览器连接到 holder；坏了可以原地重建。
 
+这两层也不能共用一条“当前终端”记录。实现中分别保留四种事实：
+
+- `terminal_instances`：面向 Card 的 holder/transport 生命周期观察；
+- `terminal_runtime`：当前 adapter 的路由投影，只回答“这个身份现在连到哪里”；
+- `terminal_adapter_instances`：每一次 ttyd spawn 的持久化进程台账。旧 adapter 被替换后，
+  台账仍保留到它被精确停止并进入终态。
+- `terminal_holder_instances`：每个 `holder_kind + namespace + name` 的持久化所有权台账。
+  即使 tab/current runtime 消失，Card 删除仍可按该精确身份停止 holder。
+
 ```jsonc
 {
   "id": "terminal::<uuid4>",
@@ -162,6 +175,24 @@ Terminal 不等于 Session。它由两层组成：
 pid 存活只证明进程存在，不能证明浏览器可输入。`interactive` 必须由真实 WebSocket + ttyd
 握手/首帧确认，而不是由“spawn 没报错”推断。
 
+每次 spawn 必须先写入带唯一 `adapter_id` 的 `reserved` 台账，再启动进程并回填精确
+`pid + port`，最后进入 `active`。token 绑定为真实 sid 时，当前身份可以原地 rekey，但
+`adapter_id`、路由、端口和进程所有权不能改变。替换或移除当前投影只把旧 adapter 标记为
+`retiring`；只有持有当前 cache owner lease 的服务，在台账的 `route + port + pid` 与真实
+argv 全部一致时，才允许停止它并写入 `stopped/failed` 终态。
+
+holder 没有可复用的稳定 PID，因此以 tmux socket（namespace）或 screen namespace 加
+session name 作为精确进程槽身份；它只能由唯一 `holder_id` 认领。token 绑定 sid 时只更新
+当前 identity/session，`holder_id + namespace + name + Card/generation` 不变。关闭 tab 不结束
+holder 台账；显式刷新、Card 删除或确认失败才把它提交为 `stopped/failed`。schema v7
+迁移会创建空 holder 台账并给 current runtime 增加引用，但不会从旧投影或进程扫描猜测历史
+所有权；唯一 serve owner 恢复并核对当前行时才登记精确 holder。
+
+tmux/screen session name 是可复用的进程槽，不是实例 id。同名 holder 丢失后恢复时，必须
+再次绕过缓存确认该精确 namespace/name 仍不存在，先把旧 holder 台账提交为 `failed`，再为
+新进程分配新的 `holder_id`。若二次确认时 holder 已重新出现，则拒绝覆盖，既不能把旧实例
+误结案，也不能杀掉刚出现的 Agent。
+
 反过来也同样成立：一次瞬时 TCP connect 失败不能证明仍存活的 ttyd 已死亡。后台 reaper、
 `/api/terminals` 等 read model 轮询只允许基于可重复观察的进程/holder 事实更新展示，不能
 在普通读路径里把一次短超时升级成清注册表、杀进程或让 tab 变灰的生命周期命令。只有服务
@@ -174,6 +205,11 @@ server 会分别持有 `_TERMINALS` 内存快照；其中一个的 orphan sweep 
 ttyd 当成重复残骸，并形成严格的周期性全 tab 断链。生产启动以
 `cache/.locks/serve-owner.lock` 非阻塞抢占所有权，已被占用就快速失败；并行开发/验收必须
 使用独立 `STRAY_CACHE_DIR`（Docker testbox 天然满足），不能只换 HTTP 端口。
+
+进程扫描只能用于诊断和核对，不能反向发明所有权。`tmux` 的 detached 状态只表示当前没有
+客户端 attach；它可能仍承载活跃 Agent，绝不是“孤儿”的充分证据。schema v6 升级只为
+升级时仍是 current 且已知 `pid/port` 的 adapter 建立迁移台账；更老的未登记 ttyd 必须通过
+显式离线维护按 cache、argv 和 current 投影逐个核对，普通启动/reaper 不得猜测领养或批量杀死。
 
 ---
 
@@ -190,6 +226,19 @@ active ↔ parked ↔ completed → archived
 - `completed` 是工作完成，不代表 terminal/Session 被删除。
 - `archived` 从主看板移出但可恢复。
 - `deleted` 是墓碑终态，只能由显式删除触发。
+
+`work_state` 只表达工作语义，不能从 AI/旧 read model 推导是否允许进程继续运行。Card 另有
+持久的 `runtime_policy=active|hibernated`：
+
+- 用户明确执行挂起、完成、归档或删除时，在同一权威事务中提交 `hibernated`；
+- 用户明确继续、解挂或恢复时提交 `active`；
+- `hibernated` 禁止 terminal resume 和消息注入，Card 仍可打开只读历史；
+- 迁移旧库时全部默认 `active`，即使旧卡已被 AI 标成 `completed`。只有新的用户命令才能
+  产生破坏性休眠意图，避免把派生分类误当成杀 Agent 的授权。
+
+状态提交成功后，当前 cache owner 才按 Card 的持久化 adapter/holder 台账做精确收敛。若
+进程身份在收敛边界发生变化，命令必须返回“已提交、可重试”，不能回滚用户意图，也不能
+用进程扫描猜测并停止别的会话。
 
 ### 3.2 启动阶段 `attempt.phase`（系统过程，持久）
 
@@ -390,7 +439,7 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 | sid 已绑定、holder dead | 在新 holder 中 resume current Session |
 | attempt failed、无 sid | 打开失败详情页，允许原地 RetryLaunch |
 | Session 映射 broken | 打开恢复页：重新扫描、手动关联或重启 Session |
-| completed/archived 卡 | 默认只读历史；用户点“继续”后再 resume |
+| `runtime_policy=hibernated` | 默认只读历史；用户点“继续”提交 active 后再 resume |
 
 “没有关联对话”只能作为只读历史卡的属性说明，不能作为用户创建卡的死路。
 
@@ -435,9 +484,15 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 
 ### 6.8 归档、完成、删除
 
-- 完成：改变 work_state；Session 历史和继续入口仍在。
-- 归档：从默认看板隐藏，可恢复；不自动删 worktree。
-- 删除：二次确认后依次停止 adapter/holder、写墓碑、移除工作面 tab；子卡可选择是否清理 worktree/分支。
+- 挂起/完成：先提交 `work_state + runtime_policy=hibernated`，再精确停止该 Card 的
+  adapter/holder；Session 历史和继续入口仍在。
+- 归档：同样进入 hibernated，从默认看板隐藏，可恢复；不自动删 worktree。
+- 继续/解挂/恢复：先提交 `runtime_policy=active`，之后用户打开 terminal 才按需恢复
+  current Session；不能在状态命令中偷偷启动 Agent。
+- 删除：二次确认后先提交 `deleting`，再从持久化实例台账枚举并停止该 Card 拥有的全部
+  adapter/holder（包括已关闭 tab、已被 current 投影替换的实例）；
+  只有清理成功才能提交 `deleted`、写墓碑。身份校验失败时保持可重试的 `deleting`，
+  不能返回成功或留下 `deleted + terminal_runtime`。子卡可选择是否清理 worktree/分支。
 - tab 上的 `×` 永远只是 CloseTab。删除只在明确菜单里出现并写“删除卡片”。
 
 ---
@@ -452,10 +507,13 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 
 | 表 | 关键字段 |
 |---|---|
-| `cards` | id, name, agent, cwd, parent_id, work_state, current_session_id, current_attempt_id, generation |
+| `cards` | id, name, agent, cwd, parent_id, work_state, runtime_policy, current_session_id, current_attempt_id, generation |
 | `sessions` | sid, card_id, ordinal, agent, source, transcript_path, started/ended_at |
 | `launch_attempts` | id, card_id, generation, token, phase, phase_since, error_code/detail |
 | `terminal_instances` | id, card_id, attempt_id, sid, holder/transport phase, pid, port, heartbeat |
+| `terminal_runtime` | identity_key, route_key, current adapter_id, card/generation/session, current pid/port/revision |
+| `terminal_adapter_instances` | adapter_id, identity/route, card/generation, exact pid/port, reserved/active/retiring/terminal state |
+| `terminal_holder_instances` | holder_id, identity/route, card/generation/session, holder kind/namespace/name, reserved/active/terminal state |
 | `attention` | card_id, sid, phase, reason, unread, updated_at |
 | `workbench_state` | profile, open_card_ids, active_card_id, reader_json, revision |
 | `events` | seq, card_id, attempt_id, type, payload_json, created_at |
@@ -556,6 +614,7 @@ CardArchived / CardRestored / CardDeleted
 |---|---|---|
 | SessionStart Hook 丢失 | 永久 pending/自动删卡 | attempt 保持 waiting_session；第一句仍按 token 路由；rollout 出现后按 agent/真实 cwd/launch time/未占用 sid 唯一匹配，歧义则人工关联 |
 | ttyd 退出 | 卡打不开/Session 被杀 | holder 保持；重建 adapter |
+| ttyd 被替换但旧进程仍存活 | 只覆盖 current 后失去旧 pid 所有权，或按进程扫描误杀 | 旧 adapter 台账进入 retiring；当前 owner 以台账和 argv 精确回收 |
 | holder 退出 | 灰屏无限转圈 | sid 已绑定则 resume；未绑定则 attempt failed |
 | 页面刷新/切卡 | 旧请求抢回 tab/MR | Workbench request token + card generation 双重校验 |
 | 服务重启 | 信任旧 pid/丢 tab | 探活 reconcile；先恢复 tab 壳，再恢复运行时 |
@@ -635,6 +694,16 @@ GET /api/cards/<card_id>/diagnose
   Session 和 Terminal；
 - Terminal Supervisor 已把 holder 与 adapter 分开：ttyd 退出时重挂 adapter，不 resume
   Agent；holder 退出时才 resume 同一 durable Session，并保持每张卡只有一个 driver；
+- schema v6 为每次 ttyd spawn 增加持久化 adapter 台账；current 投影替换不再丢失旧进程
+  的精确所有权，owner 可安全回收 retiring adapter，而 detached tmux 不会被当成孤儿；
+- schema v7 为 holder 增加独立持久化台账；删除不再只遍历内存 `_TERMINALS`，而会精确
+  清理该 Card 已登记的 off-tab holder 与 superseded/reserved adapter。迁移不猜测旧 holder，
+  当前精确投影仅由唯一 serve owner 在恢复时登记；
+- schema v8 增加独立 `runtime_policy`。旧卡迁移一律保持 active；只有显式挂起、完成、
+  归档和删除命令才提交 hibernated，并按持久化 Card 所有权停止 runtime。启动收敛只处理
+  已明确 hibernated 的 Card，休眠卡打开为只读历史，显式继续后才允许 terminal/input；
+- ttyd 首个真实 WebSocket 帧会把 runtime 从 `connecting` 推进到 `interactive`，避免
+  adapter 已可输入但持久化状态长期漂移；
 - 服务重启时 reconcile 失效 ttyd 和未绑定 attempt，不把旧 pid 当成可交互终端；
 - 缺失 SessionStart 时，Codex 第一条消息仍由 launch token 精确路由，随后用唯一 rollout
   证据恢复 sid；新卡输入在真实 TUI prompt 出现前返回可重试 `agent_starting`，不再静默丢首句。
@@ -665,6 +734,13 @@ control-plane-card-actions-e2e:
 五条链路最终均保持稳定 `card_id`，没有旧卡抢首句、重复 driver 或 stale tab；每次
 control-plane audit 均无错误。耗时来自真实 Codex 启动/生成而非前端挂载，加载诊断必须继续
 按 owner 阶段展示，不能合并成一句“正在恢复”。
+
+旧 JSON 导入必须先读取 SQLite 已存在的 `sid → card_id` 所有权，再处理 dashboard/archive
+投影；不得因为派生文件仍写着 `card::<sid>` 就插入第二张 Card。历史版本已产生的纯影子卡
+由离线 `control-plane.py repair-card-identities` 在 cache owner lease 下显式删除：只允许
+删除没有 attempt/session/terminal/attention/resource override/event/子卡/工作面引用的空壳；
+发现任何依赖即停止并要求人工合并。`audit` 将此类冲突报告为
+`duplicate_session_card`。
 
 用户完成 19876 验收后，生产切换先完整备份 cache，再在副本预演 importer。正式导入得到
 125 张 Card、108 个 Session、14 个 LaunchAttempt 和 5 个工作面 tab，0 冲突且 audit

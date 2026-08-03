@@ -1,4 +1,4 @@
-"""DD-053 Task Map: disposable structure over durable Card/resource facts.
+"""DD-055 Task Map: disposable structure over durable Card/resource facts.
 
 The Reader registry and status providers own facts.  This module only decides
 which already-known facts belong in the current root-card map, how they relate,

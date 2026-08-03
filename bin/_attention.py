@@ -107,23 +107,37 @@ def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
     path.unlink(missing_ok=True)
 
 
-def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256) -> dict[str, Any]:
+def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
+          skip_files: Iterable[str] | None = None) -> dict[str, Any]:
     """Apply pending envelopes through the serve-owned Store.
 
     Unbound fresh SessionStart/turn facts remain pending until identity arrives.
     Old unresolved or malformed facts move to ``rejected`` instead of spinning
     forever.  A crash after SQLite commit but before unlink is harmless because
     ``events.event_id`` is unique.
+
+    ``skip_files`` is an owner-provided, process-local retry gate.  The inbox can
+    legitimately contain facts for Agent sessions which have not become Stray
+    Cards yet.  Returning their filenames lets the long-lived serve owner defer
+    those files without either rewriting the version-neutral envelope or
+    starving newer, already-bound events behind the batch limit.
     """
     pending = Path(cache_dir) / "hook-inbox" / "attention" / "pending"
     result: dict[str, Any] = {
         "applied": 0, "deduplicated": 0, "deferred": 0,
         "rejected": 0, "changed_sids": [],
+        "_processed": 0, "_deferred_files": [],
     }
     if not pending.is_dir():
         return result
+    skipped = set(str(name) for name in (skip_files or ()))
     changed: list[str] = []
-    for path in sorted(pending.glob("*.json"))[:max(1, int(limit))]:
+    candidates = (
+        path for path in sorted(pending.glob("*.json"))
+        if path.name not in skipped
+    )
+    for path in list(candidates)[:max(1, int(limit))]:
+        result["_processed"] += 1
         envelope: dict[str, Any] = {}
         try:
             envelope = json.loads(path.read_text(encoding="utf-8"))
@@ -165,6 +179,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256) -> dict
                     result["rejected"] += 1
                 else:
                     result["deferred"] += 1
+                    result["_deferred_files"].append(path.name)
                 continue
 
             state = store.public_state(card_id) or {}
@@ -199,6 +214,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256) -> dict
                 result["rejected"] += 1
             except OSError:
                 result["deferred"] += 1
+                result["_deferred_files"].append(path.name)
         except Exception as error:
             # Historical/current-session and stale-generation conflicts are
             # terminal for this event; transient SQLite failures remain queued.
@@ -209,8 +225,10 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256) -> dict
                     result["rejected"] += 1
                 except OSError:
                     result["deferred"] += 1
+                    result["_deferred_files"].append(path.name)
             else:
                 result["deferred"] += 1
+                result["_deferred_files"].append(path.name)
     result["changed_sids"] = list(dict.fromkeys(changed))
     return result
 

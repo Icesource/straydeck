@@ -4,210 +4,263 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-store, max-age=0">
-<meta name="theme-color" content="#0f0f12">
+<meta name="theme-color" content="#101114">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="谁在等我">
 <title>谁在等我 · stray</title>
 <!--
-  DD-040 多端 /m 移动视图 v2。顶部机器切换器(Mac|Win,localStorage)。
+  DD-040 / DD-054 多端 /m 移动注意力收件箱。机器切换器(Mac|Win,localStorage)。
   完整状态(等你/在跑/待看/进行中/挂起/完成)+ 子卡嵌套(parent_session_id,
   镜像 cockpit groupSubcards:子卡 needs_you 上卷到父卡徽章)+ 轻量驾驶。
   bandFor() 是 cockpit.html 同名函数的精简镜像 —— cockpit 归带大改时这里要跟。
 -->
 <style>
   :root{
-    --bg:#0f0f12; --bg2:#16161b; --card:#191920; --card2:#1f1f28;
-    --hair:#2a2a33; --hair2:#222229;
-    --ink:#edece7; --dim:#9a9aa6; --faint:#5f5f6a;
-    --needs:#ffb454; --needs2:#ff9f43; --needsbg:rgba(255,168,64,.10);
-    --run:#56d3b6; --runbg:rgba(86,211,182,.10);
-    --doneu:#74b07f; --idle:#7d9bc4; --park:#8a7fb0; --done:#5f8f6a;
+    --bg:#101114; --bg2:#15161b; --surface:#1a1b21; --surface2:#202128;
+    --hair:#303139; --hair2:#24252b;
+    --ink:#f0efe9; --dim:#aaaab3; --faint:#72737d;
+    --needs:#ffb454; --needs-strong:#ff9f43; --needsbg:rgba(255,168,64,.105);
+    --run:#62d6bc; --runbg:rgba(98,214,188,.09);
+    --doneu:#83b98c; --idle:#89a7ce; --park:#9a8fc0; --done:#6f9c78;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;
     --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
-    font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%}
+    font-size:16px;line-height:1.6;-webkit-text-size-adjust:100%;overscroll-behavior-y:none}
+  body{min-height:100dvh}
+  button,input,textarea{font:inherit}
+  button{touch-action:manipulation}
   a{color:var(--run);text-decoration:none}
-  /* ---- header ---- */
-  header{position:sticky;top:0;z-index:5;background:rgba(15,15,18,.82);
-    backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);
-    border-bottom:1px solid var(--hair2);
-    padding:calc(8px + env(safe-area-inset-top)) 14px 8px}
-  .machines{display:flex;gap:7px;overflow-x:auto;align-items:center;scrollbar-width:none}
-  .machines::-webkit-scrollbar{display:none}
-  .chip{flex:0 0 auto;padding:7px 15px;border-radius:999px;border:1px solid var(--hair);
-    background:var(--card);color:var(--dim);font-size:14px;font-weight:600;white-space:nowrap;transition:.15s}
-  .chip.on{background:linear-gradient(180deg,#fff,#e9e9ec);color:#15151a;border-color:#fff}
-  .chip.add{color:var(--faint);font-weight:400;padding:7px 13px}
-  .statusbar{display:flex;justify-content:space-between;align-items:center;margin-top:9px;
-    font-size:12px;color:var(--faint)}
-  .statusbar .err{color:var(--needs)}
-  .reload{background:none;border:none;color:var(--faint);font-size:13px;padding:3px 4px}
+  :focus-visible{outline:2px solid var(--needs);outline-offset:2px}
+  [hidden]{display:none!important}
+
+  /* Header: one machine, one freshness signal, one attention sentence. */
+  .apphead{position:sticky;top:0;z-index:10;padding:calc(8px + env(safe-area-inset-top)) 14px 10px;
+    background:rgba(16,17,20,.9);border-bottom:1px solid var(--hair2);
+    backdrop-filter:saturate(1.25) blur(18px);-webkit-backdrop-filter:saturate(1.25) blur(18px)}
+  .topline{display:grid;grid-template-columns:auto 1fr 44px;align-items:center;gap:8px;min-height:44px}
+  .wordmark{display:flex;align-items:center;gap:8px;color:var(--dim);font:650 12px var(--mono);letter-spacing:.04em}
+  .wordmark .mark{width:8px;height:8px;border-radius:2px;background:var(--needs);box-shadow:0 0 10px rgba(255,180,84,.35)}
+  .machinebtn{justify-self:start;display:flex;align-items:center;gap:7px;min-width:0;max-width:100%;height:44px;
+    padding:0 10px;border:0;background:transparent;color:var(--ink);font-weight:650;text-align:left}
+  .machinebtn .machine-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .machinebtn .down{color:var(--faint);font-size:12px}
+  .iconbtn,.reload{width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:10px;
+    background:transparent;color:var(--dim);font:18px var(--mono)}
+  .iconbtn:active,.reload:active{background:var(--surface)}
   .reload.spin{animation:sp .7s linear infinite}
   @keyframes sp{to{transform:rotate(360deg)}}
-  /* ---- summary stat strip ---- */
-  .stats{display:flex;gap:7px;margin-top:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}
-  .stats::-webkit-scrollbar{display:none}
-  .stat{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:9px;
-    background:var(--card);border:1px solid var(--hair2);font-size:13px;font-weight:600;color:var(--dim)}
-  .stat .n{font-variant-numeric:tabular-nums;font-size:15px}
-  .stat[data-b="needs_you"]{color:var(--needs)} .stat[data-b="running"]{color:var(--run)}
-  .stat[data-b="done_unread"]{color:var(--doneu)} .stat[data-b="idle"]{color:var(--idle)}
-  .stat.zero{opacity:.4}
-  /* ---- board ---- */
-  main{padding:10px 12px calc(60px + env(safe-area-inset-bottom));max-width:680px;margin:0 auto}
-  .sech{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;letter-spacing:.03em;
-    color:var(--faint);margin:18px 4px 9px;text-transform:uppercase}
+  .statusbar{min-height:20px;margin:-2px 0 3px;padding-left:2px;color:var(--faint);font-size:11.5px}
+  .statusbar.err{color:var(--needs)}
+  .focus-summary{padding:5px 2px 10px;color:var(--dim);font-size:14px;text-wrap:balance}
+  .focus-summary strong{color:var(--ink);font-size:20px;font-weight:720;font-variant-numeric:tabular-nums}
+  .focus-summary.needs strong{color:var(--needs)}
+  .focus-summary .focus-sub{margin-left:6px;color:var(--faint);font-size:12px}
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:3px;border-radius:10px;background:var(--bg2)}
+  .stat{min-width:0;min-height:44px;border:0;border-radius:8px;background:transparent;color:var(--faint);
+    font-size:12px;font-weight:650;white-space:nowrap}
+  .stat .n{margin-right:4px;font-variant-numeric:tabular-nums;font-size:13px}
+  .stat[aria-pressed="true"]{background:var(--surface2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--hair)}
+  .stat[data-b="needs_you"][aria-pressed="true"]{color:var(--needs)}
+  .stat[data-b="running"][aria-pressed="true"]{color:var(--run)}
+  .stat[data-b="done_unread"][aria-pressed="true"]{color:var(--doneu)}
+
+  /* Board: scan first, details on demand. */
+  #board{padding:8px 12px calc(54px + env(safe-area-inset-bottom));max-width:680px;margin:0 auto}
+  .sech{display:flex;align-items:center;gap:8px;min-height:38px;margin:12px 2px 4px;color:var(--faint);
+    font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase}
   .sech .ln{flex:1;height:1px;background:var(--hair2)}
   .sech.needs{color:var(--needs)}
-  .empty{color:var(--faint);text-align:center;padding:46px 0 30px;font-size:15px}
-  .empty .big{font-size:38px;display:block;margin-bottom:10px}
-  /* ---- card ---- */
-  .card{position:relative;background:var(--card);border:1px solid var(--hair);border-radius:14px;
-    padding:13px 14px 13px 16px;margin-bottom:10px;overflow:hidden}
-  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--faint)}
-  .card.needs_you::before{background:var(--needs2)} .card.needs_you{background:var(--needsbg);border-color:rgba(255,168,64,.28)}
-  .card.running::before{background:var(--run)} .card.running{background:var(--runbg)}
-  .card.done_unread::before{background:var(--doneu)} .card.idle::before{background:var(--idle)}
-  .card.paused::before,.card.parked::before{background:var(--park)} .card.done::before{background:var(--done)}
-  .crow{display:flex;align-items:flex-start;gap:10px}
+  .empty{color:var(--faint);text-align:center;padding:64px 24px 36px;font-size:15px}
+  .empty strong{display:block;margin-bottom:5px;color:var(--dim);font-size:17px;font-weight:650}
+  .empty .empty-sub{font-size:13px}
+  .card{position:relative;margin:0 0 2px;border-bottom:1px solid var(--hair2)}
+  .card.needs_you{margin:6px 0 8px;padding:0 12px;border:1px solid rgba(255,180,84,.2);border-radius:12px;background:var(--needsbg)}
+  .card.running{background:var(--runbg)}
+  .crow{display:flex;width:100%;min-height:72px;align-items:flex-start;gap:10px;padding:14px 2px;border:0;background:transparent;color:inherit;text-align:left}
   .ctitle{flex:1;min-width:0}
   .nmline{display:flex;align-items:center;gap:7px}
-  .nm{font-weight:650;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-  .schip{flex:0 0 auto;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;letter-spacing:.02em}
-  .schip.needs_you{background:var(--needs2);color:#1a1206} .schip.running{background:var(--run);color:#06201a}
-  .schip.done_unread{background:rgba(116,176,127,.22);color:var(--doneu)}
-  .schip.idle{background:rgba(125,155,196,.18);color:var(--idle)}
-  .schip.paused,.schip.parked{background:rgba(138,127,176,.2);color:var(--park)}
-  .schip.done{background:rgba(95,143,106,.18);color:var(--done)}
-  .st{font-size:13px;color:var(--dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .meta{font-size:11.5px;color:var(--faint);margin-top:5px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  .badge{font-size:10.5px;padding:1px 7px;border-radius:5px;background:var(--hair);color:var(--dim)}
-  .badge.kids{background:rgba(255,168,64,.16);color:var(--needs)}
-  .reason{margin-top:8px;font-size:13.5px;color:var(--needs);line-height:1.42}
-  .timer{flex:0 0 auto;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums;padding-top:1px}
+  .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;font-weight:680}
+  .state-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--faint)}
+  .state-dot.needs_you{background:var(--needs-strong)} .state-dot.running{background:var(--run)}
+  .state-dot.done_unread{background:var(--doneu)} .state-dot.idle{background:var(--idle)}
+  .state-dot.paused,.state-dot.parked{background:var(--park)} .state-dot.done{background:var(--done)}
+  .schip{flex:none;padding:1px 6px;border-radius:5px;color:var(--faint);background:var(--surface2);font:700 10px var(--mono)}
+  .schip.needs_you{color:var(--needs)} .schip.running{color:var(--run)}
+  .schip.done_unread{color:var(--doneu)} .schip.idle{color:var(--idle)}
+  .schip.paused,.schip.parked{color:var(--park)} .schip.done{color:var(--done)}
+  .st{margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:13px}
+  .meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--faint);font-size:11.5px}
+  .badge{padding:1px 6px;border-radius:5px;background:var(--surface2);color:var(--dim);font-size:10.5px}
+  .badge.kids{background:rgba(255,168,64,.12);color:var(--needs)}
+  .reason{margin-top:6px;color:var(--needs);font-size:13.5px;line-height:1.55;text-wrap:pretty}
+  .timer{flex:none;padding-top:2px;color:var(--faint);font:11.5px var(--mono);font-variant-numeric:tabular-nums}
   .needs_you .timer{color:var(--needs)}
-  .pulse{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--run);animation:pl 1.8s infinite}
-  @keyframes pl{0%{box-shadow:0 0 0 0 rgba(86,211,182,.5)}70%{box-shadow:0 0 0 6px rgba(86,211,182,0)}100%{box-shadow:0 0 0 0 rgba(86,211,182,0)}}
-  /* ---- nested children ---- */
-  .kids-wrap{margin-top:10px;padding-top:4px;border-top:1px dashed var(--hair2)}
-  .kid{display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--hair2)}
-  .kid:last-child{border-bottom:none}
-  .kdot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--faint)}
-  .kdot.needs_you{background:var(--needs2)} .kdot.running{background:var(--run)}
-  .kdot.done_unread{background:var(--doneu)} .kdot.idle{background:var(--idle)}
-  .kdot.paused,.kdot.parked{background:var(--park)} .kdot.done{background:var(--done)}
-  .kname{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .kreason{font-size:11.5px;color:var(--needs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:42%;flex:0 1 auto}
-  .ktime{font-size:11px;color:var(--faint);flex:0 0 auto}
-  .kid{cursor:pointer}
-  .schip.sm{font-size:9.5px;padding:1px 5px}
-  .mb{flex:0 0 auto;font-size:9.5px;padding:1px 6px;border-radius:5px;font-weight:600;white-space:nowrap}
+  .chev{flex:none;margin-top:2px;color:var(--faint);font-size:14px;transition:transform .16s ease}
+  .card.open>.crow .chev{transform:rotate(180deg)}
+  .kids-wrap{margin:0 0 10px 18px;border-left:1px solid var(--hair)}
+  .kid{display:flex;width:100%;min-height:48px;align-items:center;gap:7px;padding:8px 4px 8px 12px;border:0;border-bottom:1px solid var(--hair2);background:transparent;color:inherit;text-align:left}
+  .kid:last-of-type{border-bottom:0}
+  .kname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+  .kreason{max-width:38%;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--needs);font-size:11.5px}
+  .ktime{flex:none;color:var(--faint);font:10.5px var(--mono)}
+  .schip.sm{font-size:9px;padding:1px 5px}
+  .mb{flex:none;padding:1px 5px;border-radius:5px;font-size:9.5px;font-weight:650;white-space:nowrap}
   .mb.merged{color:var(--done);background:rgba(116,176,127,.16)}
   .mb.ahead{color:var(--needs);background:rgba(255,168,64,.16)}
-  .mb.busy{color:var(--dim);background:var(--hair);border:1px dashed var(--hair)}
+  .mb.busy{color:var(--dim);background:var(--surface2)}
   .mb.warn{color:var(--needs);background:rgba(255,168,64,.16)}
-  .kid-detail{padding:4px 2px 10px;border-bottom:1px solid var(--hair2)}
-  /* ---- action row (park/archive/merge/close) ---- */
-  .actrow{display:flex;gap:7px;flex-wrap:wrap}
-  .btn.sm{padding:8px 12px;font-size:13px;border-radius:9px}
-  .btn.busy,.btn.warn{opacity:.85;font-weight:600}
-  .btn.warn{color:var(--needs);border-color:var(--needs-edge)}
-  .btn.danger{color:var(--needs)}
-  .parkrow{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--faint)}
-  /* ---- detail / drive ---- */
-  .detail{margin-top:12px;padding-top:12px;border-top:1px solid var(--hair2);display:none}
+  .kid-detail{padding:2px 4px 12px 12px;border-bottom:1px solid var(--hair2)}
+
+  /* Details and one-handed actions. */
+  .detail{display:none;padding:2px 2px 16px;border-top:1px solid var(--hair2)}
   .card.open>.detail{display:block}
-  .prog{font-size:13px;color:var(--dim);line-height:1.5;white-space:pre-wrap;max-height:7em;overflow:hidden}
-  .arts{margin-top:10px;display:flex;flex-direction:column;gap:6px}
-  .art{font-size:13px;display:flex;gap:7px;align-items:center}
-  .art .k{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--hair);color:var(--faint);flex:0 0 auto}
-  .acts{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+  .prog{max-height:8.2em;margin-top:12px;overflow:hidden;color:var(--dim);font-size:13.5px;line-height:1.65;white-space:pre-wrap;text-wrap:pretty}
+  .arts{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+  .art{display:flex;min-height:44px;align-items:center;gap:8px;font-size:13px}
+  .art .k{flex:none;color:var(--faint);font:9.5px var(--mono);text-transform:uppercase}
+  .art a{display:flex;min-height:44px;align-items:center}
+  .acts{display:flex;flex-direction:column;gap:9px;margin-top:13px}
+  .actrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .btn{min-height:44px;border:1px solid var(--hair);border-radius:10px;background:var(--surface2);color:var(--ink);font-size:14px;font-weight:650}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{width:100%;border-color:var(--needs);background:var(--needs);color:#17130d}
+  .btn.go{border-color:rgba(255,180,84,.55);color:var(--needs);background:rgba(255,180,84,.08)}
+  .btn.sm{min-height:44px;padding:8px 11px;font-size:13px}
+  .btn.busy,.btn.warn{opacity:.85;font-weight:600}
+  .btn.warn{color:var(--needs);border-color:rgba(255,180,84,.35)}
+  .btn.danger{color:var(--needs)}
+  .parkrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;color:var(--faint);font-size:12px}
   .sendrow{display:flex;gap:7px}
-  .sendrow input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--hair);border-radius:10px;
-    color:var(--ink);padding:11px 12px;font-size:15px;font-family:var(--sans)}
-  .sendrow input:focus{outline:none;border-color:var(--needs2)}
-  .btn{flex:0 0 auto;border:1px solid var(--hair);background:var(--card2);color:var(--ink);
-    border-radius:10px;padding:11px 15px;font-size:14px;font-weight:600}
-  .btn.go{background:var(--needs);color:#15151a;border-color:var(--needs)}
+  .sendrow input{flex:1;min-width:0;height:46px;border:1px solid var(--hair);border-radius:10px;background:var(--bg2);color:var(--ink);padding:0 12px;font-size:16px}
+  .sendrow input:focus{border-color:var(--needs);outline:none}
+  .sendrow .spawn{padding:0 14px}
   .btn:disabled{opacity:.45}
-  .toggle{display:block;width:100%;text-align:center;font-size:13px;color:var(--faint);
-    background:var(--bg2);border:1px solid var(--hair2);border-radius:10px;padding:11px;margin-bottom:10px}
+  .toggle{display:block;width:100%;min-height:46px;margin:18px 0 6px;border:0;border-top:1px solid var(--hair2);background:transparent;color:var(--faint);font-size:13px;text-align:center}
   .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);
-    background:var(--card2);border:1px solid var(--hair);color:var(--ink);padding:11px 18px;border-radius:12px;
-    font-size:14px;z-index:20;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
+    z-index:50;max-width:calc(100vw - 28px);padding:10px 16px;border:1px solid var(--hair);border-radius:10px;
+    background:var(--surface2);box-shadow:0 12px 36px rgba(0,0,0,.4);color:var(--ink);font-size:14px;text-align:center;
+    opacity:0;transition:opacity .18s;pointer-events:none}
   .toast.show{opacity:1}
-  dialog{background:var(--card2);color:var(--ink);border:1px solid var(--hair);border-radius:16px;
-    padding:20px;width:min(92vw,420px)}
-  dialog::backdrop{background:rgba(0,0,0,.6)}
-  dialog h3{margin:0 0 6px;font-size:17px} dialog .hint{font-size:12px;color:var(--faint);margin:0 0 8px}
-  dialog label{display:block;font-size:12px;color:var(--faint);margin:11px 0 4px}
-  dialog input{width:100%;background:var(--bg);border:1px solid var(--hair);border-radius:10px;
-    color:var(--ink);padding:11px;font-size:15px;font-family:var(--mono)}
-  dialog .drow{display:flex;gap:8px;margin-top:18px;justify-content:flex-end}
-  .danger{color:var(--needs);background:none;border:none;font-size:13px;margin-top:6px;padding:0}
-  .btn.chat{background:var(--card2);color:var(--ink);border-color:var(--hair);width:100%;text-align:center}
-  /* ---- chat overlay ---- */
-  #chat{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column}
+
+  /* Native dialog, styled as a bottom sheet. */
+  dialog{position:fixed;inset:auto 8px max(8px,env(safe-area-inset-bottom));width:auto;max-width:540px;max-height:min(82dvh,720px);
+    margin:0 auto;padding:0;overflow:auto;border:1px solid var(--hair);border-radius:18px;background:var(--surface);color:var(--ink);
+    box-shadow:0 24px 80px rgba(0,0,0,.58)}
+  dialog::backdrop{background:rgba(0,0,0,.62);backdrop-filter:blur(3px)}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between;min-height:58px;padding:8px 16px;border-bottom:1px solid var(--hair2)}
+  .sheet-head h2,dialog h3{margin:0;font-size:17px;font-weight:680}
+  .sheet-body{padding:13px 16px calc(16px + env(safe-area-inset-bottom))}
+  .sheet-close{width:44px;height:44px;border:0;background:transparent;color:var(--dim);font-size:22px}
+  .machines{display:flex;flex-direction:column}
+  .machine-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;border-bottom:1px solid var(--hair2)}
+  .machine-row:last-child{border-bottom:0}
+  .machine-pick{display:flex;min-height:58px;min-width:0;align-items:center;gap:10px;padding:8px 4px;border:0;background:transparent;color:var(--ink);text-align:left}
+  .machine-pick .source-dot{width:8px;height:8px;flex:none;border:1px solid var(--faint);border-radius:50%}
+  .machine-row.current .source-dot{border-color:var(--run);background:var(--run);box-shadow:0 0 8px rgba(98,214,188,.4)}
+  .machine-copy{min-width:0}.machine-copy strong,.machine-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .machine-copy strong{font-size:14px}.machine-copy small{color:var(--faint);font-size:11px}
+  .machine-edit{width:44px;height:44px;border:0;background:transparent;color:var(--faint);font-size:18px}
+  .machine-add{width:100%;margin-top:10px}
+  dialog h3{margin-bottom:4px}
+  dialog .hint{margin:0 0 12px;color:var(--faint);font-size:12px;line-height:1.55}
+  dialog label{display:block;margin:12px 0 5px;color:var(--dim);font-size:12px}
+  dialog input{width:100%;height:48px;border:1px solid var(--hair);border-radius:10px;background:var(--bg);color:var(--ink);padding:0 11px;font:16px var(--mono)}
+  dialog input:focus{border-color:var(--needs);outline:none}
+  .form-state{min-height:20px;margin-top:9px;color:var(--faint);font-size:12px}.form-state.err{color:var(--needs)}
+  dialog .drow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .danger-link{min-height:44px;margin-top:8px;padding:0;border:0;background:transparent;color:var(--needs);font-size:13px}
+  .confirm-copy{margin:7px 0 0;color:var(--dim);font-size:14px;line-height:1.65;white-space:pre-wrap;text-wrap:pretty}
+  .confirm-danger{border-color:var(--needs)!important;background:var(--needs)!important;color:#17130d!important}
+
+  /* Full-screen conversation. */
+  body.chat-open{overflow:hidden}
+  #chat{position:fixed;inset:0;z-index:30;display:none;flex-direction:column;background:var(--bg)}
   #chat.on{display:flex}
-  .chead{flex:0 0 auto;display:flex;align-items:center;gap:10px;
-    padding:calc(8px + env(safe-area-inset-top)) 12px 9px;border-bottom:1px solid var(--hair2);
-    background:rgba(15,15,18,.9);backdrop-filter:blur(12px)}
-  .cback{background:none;border:none;color:var(--run);font-size:16px;padding:4px 6px;flex:0 0 auto}
+  .chead{display:flex;flex:none;align-items:center;gap:8px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;border-bottom:1px solid var(--hair2);background:rgba(16,17,20,.94);backdrop-filter:blur(14px)}
+  .cback{min-width:64px;height:44px;border:0;background:transparent;color:var(--run);font-size:15px;text-align:left}
   .chead .ct{flex:1;min-width:0}
-  .chead .cn{font-weight:650;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chead .cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:680}
   .chead .cs{font-size:11.5px;color:var(--faint)}
-  .clog{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
-  .bub{max-width:84%;padding:9px 12px;border-radius:14px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
-  .bub.user{align-self:flex-end;background:var(--needs);color:#15151a;border-bottom-right-radius:5px}
-  .bub.assistant{align-self:flex-start;background:var(--card);border:1px solid var(--hair);border-bottom-left-radius:5px}
-  .bub .bt{display:block;font-size:10px;opacity:.55;margin-top:4px}
-  .cwake{flex:0 0 auto;display:flex;align-items:center;gap:10px;justify-content:center;
-    padding:9px;background:var(--needsbg);border-top:1px solid rgba(255,168,64,.25);font-size:13px;color:var(--needs)}
-  .cfoot{flex:0 0 auto;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--hair2)}
-  .cfoot textarea{flex:1;min-width:0;background:var(--bg2);border:1px solid var(--hair);border-radius:12px;
-    color:var(--ink);padding:11px 12px;font-size:15px;font-family:var(--sans);resize:none;max-height:120px;line-height:1.4}
-  .cfoot textarea:focus{outline:none;border-color:var(--needs2)}
+  .clog{display:flex;flex:1;flex-direction:column;gap:10px;overflow-y:auto;padding:16px 12px 24px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  .bub{max-width:88%;padding:9px 12px;border-radius:13px;font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;text-wrap:pretty}
+  .bub.user{align-self:flex-end;border-bottom-right-radius:4px;background:var(--needs);color:#17130d}
+  .bub.assistant{align-self:flex-start;border:1px solid var(--hair);border-bottom-left-radius:4px;background:var(--surface)}
+  .bub .bt{display:block;margin-top:5px;font:10px var(--mono);opacity:.55}
+  .cwake{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-top:1px solid rgba(255,168,64,.22);background:var(--needsbg);color:var(--needs);font-size:12.5px}
+  .cwake .btn{flex:none;padding:0 12px}
+  .cfoot{display:flex;flex:none;align-items:flex-end;gap:8px;padding:9px 10px calc(9px + env(safe-area-inset-bottom));border-top:1px solid var(--hair2);background:var(--bg)}
+  .cfoot textarea{flex:1;min-width:0;max-height:128px;resize:none;border:1px solid var(--hair);border-radius:12px;background:var(--bg2);color:var(--ink);padding:10px 12px;font-size:16px;line-height:1.45}
+  .cfoot textarea:focus{border-color:var(--needs);outline:none}
+  .cfoot .btn{width:58px;flex:none}
   .cempty{margin:auto;color:var(--faint);font-size:14px;text-align:center}
+  @media(max-width:350px){
+    .apphead{padding-left:10px;padding-right:10px}.wordmark span:last-child{display:none}
+    #board{padding-left:9px;padding-right:9px}.stats{gap:2px}.stat{font-size:11px}.stat .n{font-size:12px}
+    .meta .optional{display:none}.kreason{display:none}.parkrow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<header>
-  <div class="machines" id="machines"></div>
-  <div class="statusbar"><span id="status">加载中…</span><button class="reload" id="reload">↻</button></div>
-  <div class="stats" id="stats"></div>
+<header class="apphead">
+  <div class="topline">
+    <div class="wordmark"><span class="mark"></span><span>stray</span></div>
+    <button class="machinebtn" id="machineBtn" aria-haspopup="dialog"><span class="machine-name" id="machineName">选择机器</span><span class="down">⌄</span></button>
+    <button class="reload" id="reload" aria-label="刷新" title="刷新">↻</button>
+  </div>
+  <div class="statusbar" id="status" role="status">加载中…</div>
+  <div class="focus-summary" id="focusSummary"></div>
+  <div class="stats" id="stats" role="toolbar" aria-label="按状态筛选"></div>
 </header>
-<main id="board"><div class="empty">加载中…</div></main>
+<main id="board"><div class="empty"><strong>正在连接</strong><span class="empty-sub">读取这台机器的注意力状态…</span></div></main>
 <div class="toast" id="toast"></div>
 
 <div id="chat">
   <div class="chead">
     <button class="cback" id="c-back">‹ 返回</button>
     <div class="ct"><div class="cn" id="c-name"></div><div class="cs" id="c-status"></div></div>
-    <button class="reload" id="c-reload">↻</button>
+    <button class="reload" id="c-reload" aria-label="刷新对话">↻</button>
   </div>
   <div class="clog" id="c-log"></div>
-  <div class="cwake" id="c-wake" hidden><span>会话没在运行,先唤醒才能回话</span><button class="btn go" id="c-wakebtn" style="padding:6px 13px">唤醒会话</button></div>
-  <div class="cfoot"><textarea id="c-input" rows="1" placeholder="回一句…"></textarea><button class="btn go" id="c-send">发送</button></div>
+  <div class="cwake" id="c-wake" hidden><span>会话不在线，先唤醒才能回话</span><button class="btn go" id="c-wakebtn">唤醒</button></div>
+  <div class="cfoot"><textarea id="c-input" rows="1" placeholder="回一句…" enterkeyhint="send"></textarea><button class="btn primary" id="c-send">发送</button></div>
 </div>
 
-<dialog id="mdlg">
-  <h3>添加机器</h3>
-  <p class="hint">在那台机器上跑 <code>stray --serve --lan</code>,把横幅里的地址和 token 填进来。</p>
-  <label>名字</label><input id="m-name" placeholder="Win" autocapitalize="off">
-  <label>地址</label><input id="m-base" placeholder="http://desktop.local:9876" inputmode="url" autocapitalize="off">
-  <label>token</label><input id="m-token" placeholder="横幅里的 token" autocapitalize="off">
-  <button class="danger" id="m-del" hidden>删除这台机器</button>
-  <div class="drow"><button class="btn" id="m-cancel">取消</button><button class="btn go" id="m-save">保存</button></div>
+<dialog id="sdlg" aria-labelledby="source-title">
+  <div class="sheet-head"><h2 id="source-title">连接的机器</h2><button class="sheet-close" id="s-close" aria-label="关闭">×</button></div>
+  <div class="sheet-body"><div class="machines" id="machines"></div><button class="btn machine-add" id="m-add">添加一台机器</button></div>
+</dialog>
+
+<dialog id="mdlg" aria-labelledby="machine-form-title">
+  <div class="sheet-head"><h2 id="machine-form-title">添加机器</h2><button class="sheet-close" id="m-x" aria-label="关闭">×</button></div>
+  <div class="sheet-body">
+    <p class="hint">可直接粘贴 Stray 给出的完整手机地址，例如 <code>http://mac-mini.local:9876/m?k=…</code>。</p>
+    <label for="m-name">名字</label><input id="m-name" placeholder="Mac mini" autocapitalize="off">
+    <label for="m-base">访问地址</label><input id="m-base" placeholder="http://mac-mini.local:9876/m?k=…" inputmode="url" autocapitalize="off">
+    <label for="m-token">Token（地址已带 k 时可留空）</label><input id="m-token" placeholder="可选" autocapitalize="off">
+    <div class="form-state" id="m-state" role="status"></div>
+    <button class="danger-link" id="m-del" hidden>删除这台机器</button>
+    <div class="drow"><button class="btn" id="m-cancel">取消</button><button class="btn primary" id="m-save">验证并保存</button></div>
+  </div>
+</dialog>
+
+<dialog id="confirmDlg" aria-labelledby="confirmTitle">
+  <div class="sheet-body">
+    <h3 id="confirmTitle">请确认</h3><p class="confirm-copy" id="confirmText"></p>
+    <div class="drow"><button class="btn" id="confirmCancel">取消</button><button class="btn" id="confirmYes">继续</button></div>
+  </div>
 </dialog>
 
 <script>
 "use strict";
-const LS_M='stray_machines', LS_CUR='stray_machine_cur', LS_REST='stray_show_rest';
+const LS_M='stray_machines', LS_CUR='stray_machine_cur', LS_REST='stray_show_rest', LS_FILTER='stray_mobile_filter';
 let MACHINES=[], CUR=null, DATA={mindmap:{workspaces:[]}}, LIVE={}, OPEN=new Set(), editId=null;
 let showRest=localStorage.getItem(LS_REST)==='1';
+let FILTER=localStorage.getItem(LS_FILTER)||'all', REFRESH_SEQ=0, refreshController=null;
+if(!['all','needs_you','running','done_unread'].includes(FILTER)) FILTER='all';
 
 // ===== machine registry =====
 function loadMachines(){
@@ -223,67 +276,103 @@ function loadMachines(){
     saveMachines();
   }
   CUR=localStorage.getItem(LS_CUR)||CUR||(MACHINES[0]&&MACHINES[0].id)||null;
+  if(CUR&&!MACHINES.some(m=>m.id===CUR))CUR=(MACHINES[0]&&MACHINES[0].id)||null;
 }
-function saveMachines(){ localStorage.setItem(LS_M,JSON.stringify(MACHINES)); if(CUR)localStorage.setItem(LS_CUR,CUR); }
+function saveMachines(){ localStorage.setItem(LS_M,JSON.stringify(MACHINES));
+  if(CUR)localStorage.setItem(LS_CUR,CUR); else localStorage.removeItem(LS_CUR); }
 function curM(){ return MACHINES.find(m=>m.id===CUR)||MACHINES[0]||null; }
 function renderMachines(){
-  const el=document.getElementById('machines'); el.innerHTML='';
+  const el=document.getElementById('machines'), current=curM(); el.innerHTML='';
+  document.getElementById('machineName').textContent=current?current.name:'添加机器';
   for(const m of MACHINES){
-    const b=document.createElement('button');
-    b.className='chip'+(m.id===CUR?' on':''); b.textContent=m.name;
-    b.onclick=()=>{ if(m.id===CUR) openDlg(m); else { CUR=m.id; saveMachines(); renderMachines(); refresh(); } };
-    el.appendChild(b);
+    const row=document.createElement('div'); row.className='machine-row'+(m.id===CUR?' current':'');
+    const pick=document.createElement('button'); pick.className='machine-pick';
+    pick.innerHTML='<span class="source-dot"></span><span class="machine-copy"><strong></strong><small></small></span>';
+    pick.querySelector('strong').textContent=m.name;
+    try{pick.querySelector('small').textContent=new URL(m.base).host+(m.id===CUR?' · 当前':'');}catch(_){pick.querySelector('small').textContent=m.base;}
+    pick.onclick=()=>{ document.getElementById('sdlg').close();
+      if(m.id!==CUR){ CUR=m.id; saveMachines(); renderMachines(); refresh(); } };
+    const edit=document.createElement('button'); edit.className='machine-edit';edit.textContent='···';edit.setAttribute('aria-label','编辑 '+m.name);
+    edit.onclick=()=>{document.getElementById('sdlg').close();openDlg(m);};
+    row.append(pick,edit);el.appendChild(row);
   }
-  const add=document.createElement('button');
-  add.className='chip add'; add.textContent='＋'; add.onclick=()=>openDlg(null);
-  el.appendChild(add);
 }
-const dlg=document.getElementById('mdlg');
+const dlg=document.getElementById('mdlg'), sourceDlg=document.getElementById('sdlg');
 function openDlg(m){
   editId=m?m.id:null;
+  document.getElementById('machine-form-title').textContent=m?'编辑 '+m.name:'添加机器';
   document.getElementById('m-name').value=m?m.name:'';
   document.getElementById('m-base').value=m?m.base:'';
   document.getElementById('m-token').value=m?m.token:'';
+  document.getElementById('m-state').textContent='';document.getElementById('m-state').className='form-state';
   document.getElementById('m-del').hidden=!m||MACHINES.length<=1;
   dlg.showModal();
 }
 document.getElementById('m-cancel').onclick=()=>dlg.close();
-document.getElementById('m-save').onclick=()=>{
+document.getElementById('m-x').onclick=()=>dlg.close();
+document.getElementById('machineBtn').onclick=()=>sourceDlg.showModal();
+document.getElementById('s-close').onclick=()=>sourceDlg.close();
+document.getElementById('m-add').onclick=()=>{sourceDlg.close();openDlg(null);};
+function machineInput(raw,token){
+  let text=String(raw||'').trim();if(!/^https?:\/\//i.test(text))text='http://'+text;
+  const url=new URL(text);if(url.protocol!=='http:'&&url.protocol!=='https:')throw new Error('只支持 http 或 https 地址');
+  if(url.username||url.password)throw new Error('地址不能包含用户名或密码');
+  const embedded=url.searchParams.get('k')||'';return {base:url.origin,token:String(token||'').trim()||embedded};
+}
+async function pingMachine(machine){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
+  try{const q=machine.token?'?k='+encodeURIComponent(machine.token):'';
+    const response=await fetch(machine.base+'/ping'+q,{cache:'no-store',signal:controller.signal});
+    if(response.status===401)throw new Error('Token 不正确');if(!response.ok)throw new Error('HTTP '+response.status);
+    const value=await response.json();if(value.service!=='claude-stray')throw new Error('目标不是 Stray');return value;
+  }catch(error){if(error&&error.name==='AbortError')throw new Error('连接超时');throw error;}finally{clearTimeout(timer);}
+}
+document.getElementById('m-save').onclick=async()=>{
   const name=document.getElementById('m-name').value.trim();
-  let base=document.getElementById('m-base').value.trim().replace(/\/+$/,'');
-  const token=document.getElementById('m-token').value.trim();
-  if(!name||!base){ toast('名字和地址都要填'); return; }
-  if(!/^https?:\/\//.test(base)) base='http://'+base;
-  if(editId){ Object.assign(MACHINES.find(x=>x.id===editId),{name,base,token}); }
-  else{ const m={id:'m'+Date.now(),name,base,token}; MACHINES.push(m); CUR=m.id; }
-  saveMachines(); dlg.close(); renderMachines(); refresh();
+  const raw=document.getElementById('m-base').value, token=document.getElementById('m-token').value;
+  const state=document.getElementById('m-state'),save=document.getElementById('m-save');
+  if(!name||!raw.trim()){ state.textContent='名字和地址都要填';state.className='form-state err';return; }
+  try{
+    const normalized=machineInput(raw,token),candidate={id:editId||'m'+Date.now(),name,...normalized};
+    state.textContent='正在验证连接…';state.className='form-state';save.disabled=true;
+    const ping=await pingMachine(candidate);candidate.build=String(ping.runtime&&ping.runtime.source_digest||'').slice(0,8);
+    if(editId)Object.assign(MACHINES.find(x=>x.id===editId),candidate);else{MACHINES.push(candidate);CUR=candidate.id;}
+    saveMachines();dlg.close();renderMachines();toast('已连接 '+candidate.name);refresh();
+  }catch(error){state.textContent=String(error&&error.message||error);state.className='form-state err';}
+  finally{save.disabled=false;}
 };
-document.getElementById('m-del').onclick=()=>{
+document.getElementById('m-del').onclick=async()=>{
+  const machine=MACHINES.find(x=>x.id===editId);dlg.close();
+  const accepted=await confirmAction('删除 '+(machine?machine.name:'这台机器')+'？','只会删除手机里的连接信息，不会改动那台机器上的 Card。','删除',true);
+  if(!accepted){if(machine)openDlg(machine);return;}
   MACHINES=MACHINES.filter(x=>x.id!==editId);
   if(CUR===editId) CUR=MACHINES[0]&&MACHINES[0].id;
-  saveMachines(); dlg.close(); renderMachines(); refresh();
+  saveMachines();renderMachines();refresh();
 };
 
 // ===== fetch =====
-function api(path){ const m=curM(); if(!m) return Promise.reject('no machine');
+function api(path,options={},m=curM()){ if(!m) return Promise.reject('no machine');
   const sep=path.includes('?')?'&':'?';
-  return fetch(m.base+path+sep+'k='+encodeURIComponent(m.token||''),{cache:'no-store'})
-    .then(r=>{ if(r.status===401) throw 'AUTH'; if(!r.ok) throw 'HTTP '+r.status; return r.json(); });
+  return fetch(m.base+path+sep+'k='+encodeURIComponent(m.token||''),{cache:'no-store',...options})
+    .then(r=>{ if(r.status===401) throw new Error('AUTH'); if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
 }
 async function refresh(){
   const m=curM(), st=document.getElementById('status'), rl=document.getElementById('reload');
-  if(!m){ document.getElementById('board').innerHTML='<div class="empty"><span class="big">📱</span>还没有机器<br>点右上 ＋ 添加</div>';
-    document.getElementById('stats').innerHTML=''; st.textContent=''; return; }
+  if(refreshController)refreshController.abort();const controller=refreshController=new AbortController(),seq=++REFRESH_SEQ;
+  if(!m){ document.getElementById('board').innerHTML='<div class="empty"><strong>还没有机器</strong><span class="empty-sub">点顶部「添加机器」开始连接</span></div>';
+    document.getElementById('stats').innerHTML='';document.getElementById('focusSummary').textContent='';st.textContent='';return; }
   rl.classList.add('spin');
   try{
-    const [d,l]=await Promise.all([api('/api/data'),api('/api/live')]);
+    const [d,l]=await Promise.all([api('/api/data',{signal:controller.signal},m),api('/api/live',{signal:controller.signal},m)]);
+    if(seq!==REFRESH_SEQ||curM()?.id!==m.id)return;
     DATA=d; LIVE=(l&&l.live)||{};
-    st.textContent=m.name+' · 刷新于 '+nowTime(); st.className='';
+    st.textContent='已连接 · '+nowTime(); st.className='statusbar';
     render();
   }catch(e){
-    const msg=e==='AUTH'?'鉴权失败 — token 不对(点机器名重设)':'连不上 '+m.name+'(同一 wifi?)';
-    st.textContent=msg; st.className='err';
-  }finally{ rl.classList.remove('spin'); }
+    if(e&&e.name==='AbortError')return;
+    const msg=e&&e.message==='AUTH'?'鉴权失败 · 请编辑机器 Token':'连接中断 · 显示上次结果';
+    st.textContent=msg; st.className='statusbar err';
+  }finally{ if(seq===REFRESH_SEQ)rl.classList.remove('spin'); }
 }
 function nowTime(){ const d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
 
@@ -374,29 +463,29 @@ const SECTIONS=[
 function render(){
   const rows=flatten();
   const byBand={}; rows.forEach(r=>(byBand[r.band]=byBand[r.band]||[]).push(r));
-  // stat strip
+  const needs=(byBand.needs_you||[]).length,running=(byBand.running||[]).length,doneUnread=(byBand.done_unread||[]).length;
+  const focus=document.getElementById('focusSummary');
+  if(needs){focus.className='focus-summary needs';focus.innerHTML=`<strong>${needs}</strong> 件事等你<span class="focus-sub">${running?running+' 个 Agent 仍在跑':'先处理最上面一件'}</span>`;}
+  else if(running){focus.className='focus-summary';focus.innerHTML=`<strong>没有卡在等你</strong><span class="focus-sub">${running} 个 Agent 仍在跑</span>`;}
+  else if(doneUnread){focus.className='focus-summary';focus.innerHTML=`<strong>现在很安静</strong><span class="focus-sub">有 ${doneUnread} 个结果待看</span>`;}
+  else{focus.className='focus-summary';focus.innerHTML='<strong>现在很安静</strong><span class="focus-sub">没有需要立刻处理的事</span>';}
+  // Status strip is a filter, not decorative metrics.
   const stats=document.getElementById('stats'); stats.innerHTML='';
-  [['needs_you','等你'],['running','在跑'],['done_unread','待看'],['idle','进行中']].forEach(([b,lab])=>{
-    const n=(byBand[b]||[]).length;
-    const d=document.createElement('div'); d.className='stat'+(n?'':' zero'); d.dataset.b=b;
-    d.innerHTML=`<span class="n">${n}</span>${lab}`; stats.appendChild(d);
+  [['all','全部',rows.length],['needs_you','等你',needs],['running','在跑',running],['done_unread','待看',doneUnread]].forEach(([b,lab,n])=>{
+    const d=document.createElement('button');d.className='stat';d.dataset.b=b;d.setAttribute('aria-pressed',String(FILTER===b));
+    d.innerHTML=`<span class="n">${n}</span>${lab}`;d.onclick=()=>{FILTER=b;localStorage.setItem(LS_FILTER,FILTER);render();};stats.appendChild(d);
   });
   const board=document.getElementById('board'); let h='';
-  let shown=0;
-  for(const sec of SECTIONS){
-    const list=byBand[sec.band]||[]; if(!list.length) continue;
-    shown+=list.length;
-    h+=`<div class="sech ${sec.cls||''}"><span>${sec.label}</span><span class="ln"></span><span>${list.length}</span></div>`;
-    h+=list.map(cardHtml).join('');
-  }
   const rest=[...(byBand.parked||[]),...(byBand.paused||[]),...(byBand.done||[])];
-  if(!shown && !rest.length)
-    h+='<div class="empty"><span class="big">🌙</span>没有在跑的卡<br><span style="font-size:13px;color:var(--faint)">安心躺着</span></div>';
-  else if(!(byBand.needs_you||[]).length)
-    h='<div class="empty" style="padding:26px 0 6px"><span class="big">🌙</span><span style="font-size:14px">没有卡在等你</span></div>'+h;
-  if(rest.length){
-    h+=`<button class="toggle" id="toggleRest" style="margin-top:18px">${showRest?'▾ 收起':'▸'} 其他 ${rest.length} 张(挂起/暂停/完成)</button>`;
-    if(showRest) h+=rest.map(cardHtml).join('');
+  if(FILTER==='all'){
+    for(const sec of SECTIONS){const list=byBand[sec.band]||[];if(!list.length)continue;
+      h+=`<div class="sech ${sec.cls||''}"><span>${sec.label}</span><span class="ln"></span><span>${list.length}</span></div>`+list.map(cardHtml).join('');}
+    if(!rows.length)h='<div class="empty"><strong>这台机器很安静</strong><span class="empty-sub">暂时没有可显示的 Card</span></div>';
+    if(rest.length){h+=`<button class="toggle" id="toggleRest">${showRest?'收起':'展开'}其他 ${rest.length} 张（挂起 / 暂停 / 完成）</button>`;
+      if(showRest)h+=rest.map(cardHtml).join('');}
+  }else{
+    const list=byBand[FILTER]||[];
+    h=list.length?list.map(cardHtml).join(''):`<div class="empty"><strong>这里是空的</strong><span class="empty-sub">当前没有「${LABEL[FILTER]||FILTER}」状态的 Card</span></div>`;
   }
   board.innerHTML=h;
   const tr=document.getElementById('toggleRest');
@@ -412,8 +501,8 @@ function cardHtml(r){
   const prog=(i.progress||i.summary||'').toString().trim();
   const isSub=!!r.parent;
   let h=`<div class="card ${r.band} ${open?'open':''}" data-id="${esc(id)}">`;
-  h+=`<div class="crow"><div class="ctitle">`;
-  h+=`<div class="nmline"><span class="nm">${isSub?'⑃ ':''}${esc(r.name||'(无名)')}</span>`;
+  h+=`<button class="crow" aria-expanded="${open}"><span class="state-dot ${r.band}"></span><div class="ctitle">`;
+  h+=`<div class="nmline"><span class="nm">${isSub?'子卡 · ':''}${esc(r.name||'(无名)')}</span>`;
   h+=`<span class="schip ${r.band}">${LABEL[r.band]||r.band}</span></div>`;
   if(sub) h+=`<div class="st">${esc(sub)}</div>`;
   h+=`<div class="meta"><span>${esc(r.ws)}</span>`;
@@ -422,22 +511,22 @@ function cardHtml(r){
     if(k.needs_you)parts.push(k.needs_you+'等你'); if(k.running)parts.push(k.running+'在跑');
     const doneN=(k.done_unread||0)+(k.done||0); if(doneN)parts.push(doneN+'完成');
     h+=`<span class="badge kids">⑃ 子卡 ${parts.join(' · ')||r.children.length}</span>`; }
-  if((i.tasks||[]).some(t=>(t.status||(t.done?'done':'pending'))==='pending')) h+=`<span class="badge">有待办</span>`;
-  if((i.artifacts||[]).length) h+=`<span class="badge">${i.artifacts.length} 产出</span>`;
+  if((i.tasks||[]).some(t=>(t.status||(t.done?'done':'pending'))==='pending')) h+=`<span class="badge optional">有待办</span>`;
+  if((i.artifacts||[]).length) h+=`<span class="badge optional">${i.artifacts.length} 产出</span>`;
   h+=`</div>`;
   if(r.reason&&r.band==='needs_you') h+=`<div class="reason">${esc(r.reason)}</div>`;
   h+=`</div>`;
-  h+=`<span class="timer">${r.band==='running'?'<span class="pulse"></span>':humanIdle(r.since)}</span>`;
-  h+=`</div>`;
+  h+=`<span class="timer">${humanIdle(r.since)}</span><span class="chev">⌄</span>`;
+  h+=`</button>`;
   if(r.children&&r.children.length){
     h+=`<div class="kids-wrap">`+r.children
       .slice().sort((a,b)=>RANK[a.band]-RANK[b.band])
       .map(c=>{
         const copen=OPEN.has(c.id);
-        let kh=`<div class="kid${copen?' kopen':''}" data-kid="${esc(c.id)}"><span class="kdot ${c.band}"></span>`+
+        let kh=`<button class="kid${copen?' kopen':''}" data-kid="${esc(c.id)}" aria-expanded="${copen}"><span class="state-dot ${c.band}"></span>`+
           `<span class="kname">${esc(c.name)}</span>${mergeBadge(c)}<span class="schip sm ${c.band}">${LABEL[c.band]||c.band}</span>`+
           (c.band==='needs_you'&&c.reason?`<span class="kreason">${esc(c.reason)}</span>`:`<span class="ktime">${humanIdle(c.since)}</span>`)+
-          `</div>`;
+          `</button>`;
         if(copen) kh+=`<div class="kid-detail">`+detailHtml(c)+`</div>`;
         return kh;
       }).join('')+`</div>`;
@@ -487,7 +576,7 @@ function actionsHtml(r){
   const i=r.init, sid=(i.sessions||[])[0]||i.origin_session||'';
   const isSub=!!r.parent, parked=!!i.parked_until;
   let h=`<div class="acts">`;
-  if(sid) h+=`<button class="btn chat openchat" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">💬 打开对话</button>`;
+  if(sid) h+=`<button class="btn primary openchat" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">打开对话</button>`;
   h+=`<div class="actrow">`;
   h+= parked
     ? `<button class="btn sm unpark" data-id="${esc(r.id)}">解挂</button>`
@@ -499,12 +588,12 @@ function actionsHtml(r){
     h+=`<button class="btn sm archive" data-id="${esc(r.id)}">归档</button>`;
   }
   h+=`</div>`;
-  h+=`<div class="parkrow" data-park="${esc(r.id)}" hidden>挂起到:`+
+  h+=`<div class="parkrow" data-park="${esc(r.id)}" hidden>`+
      `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="1h">1小时</button>`+
      `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="tonight">今晚</button>`+
      `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="tomorrow">明早</button>`+
      `<button class="btn sm pk" data-id="${esc(r.id)}" data-when="week">下周</button></div>`;
-  if(!isSub) h+=`<div class="sendrow"><input type="text" class="task" placeholder="或:派个子卡去做…"><button class="btn spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">spawn</button></div>`;
+  if(!isSub) h+=`<div class="sendrow"><input type="text" class="task" placeholder="让子卡去做…"><button class="btn go spawn" data-parent="${esc(sid)}" data-cwd="${esc(r.cwd)}">派出</button></div>`;
   h+=`</div>`;
   return h;
 }
@@ -521,7 +610,6 @@ function wakeAt(when){
 function wireActions(root){
   // P0: tap a sub-card row → expand/collapse its detail (chat / merge / close)
   root.querySelectorAll('.kid').forEach(el=>el.onclick=(e)=>{
-    if(e.target.closest('button,a,input')) return;   // let inner controls handle their own clicks
     e.stopPropagation(); const id=el.dataset.kid;
     if(OPEN.has(id))OPEN.delete(id); else OPEN.add(id); render();
   });
@@ -546,7 +634,7 @@ function wireActions(root){
     b.disabled=true; const r=await post('/api/unpark',{id:b.dataset.id}); b.disabled=false;
     if(r.ok!==false&&!r.error){ toast('已解挂 ✓'); setTimeout(refresh,500); } else toast(r.error||'解挂失败'); });
   root.querySelectorAll('.archive').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation();
-    if(!confirm('归档这张卡?(从看板移走,可在桌面归档区找回)')) return;
+    if(!await confirmAction('归档这张卡？','它会从当前看板移走，之后仍可在桌面归档区恢复。','归档')) return;
     b.disabled=true; const r=await post('/api/archive',{id:b.dataset.id}); b.disabled=false;
     if(r.ok!==false&&!r.error){ toast('已归档 ✓'); setTimeout(refresh,500); } else toast(r.error||'归档失败'); });
   root.querySelectorAll('.merge-sub').forEach(b=>b.onclick=(e)=>{ e.stopPropagation();
@@ -560,7 +648,7 @@ async function mergeSub(sid,name,force){
   toast('正在通知子卡合并…');
   const r=await post('/api/subcard-merge',{sid,target:'',force});   // target blank = main card's branch
   if(r&&r.needs_confirm){
-    if(confirm('⚠️ '+(r.warn||'有未提交改动')+'\n仍要合并(只合已提交的部分)?')) return mergeSub(sid,name,true);
+    if(await confirmAction('仍要合并？',(r.warn||'有未提交改动')+'\n只会合并已经提交的部分。','继续合并',true)) return mergeSub(sid,name,true);
     toast('已取消'); return;
   }
   if(r&&r.ok){ toast(r.queued?'已排队,等前一个合并落地…':('已通知子卡合并 '+(r.target||'')+';解完冲突自动落地')); setTimeout(refresh,800); }
@@ -570,7 +658,7 @@ async function closeSub(sid,id,force){
   toast(force?'强制关闭子卡 + 删 worktree…':'正在关闭子卡…');
   const r=await post('/api/subcard-close',{sid,id,force});
   if(r&&r.needs_confirm){
-    if(confirm('⚠️ 该子卡还不该删:\n  '+(r.hint||'还在使用中')+'\n\n仍要强制删 worktree + 分支吗?未提交改动会永久丢失。')) return closeSub(sid,id,true);
+    if(await confirmAction('强制关闭子卡？',(r.hint||'这张子卡还在使用中')+'\n\n这会删除 worktree 和分支，未提交改动会永久丢失。','强制关闭',true)) return closeSub(sid,id,true);
     toast('已取消'); return;
   }
   if(r&&r.ok){ toast(r.removed_worktree?'✓ 已关闭 + 删 worktree':'✓ 已关闭'); setTimeout(refresh,600); }
@@ -583,41 +671,56 @@ function post(path,body){ const m=curM();
 let toastT=null;
 function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
   clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600); }
+let confirmResolver=null;
+function finishConfirm(value){const dialog=document.getElementById('confirmDlg');if(dialog.open)dialog.close();
+  const resolve=confirmResolver;confirmResolver=null;if(resolve)resolve(value);}
+function confirmAction(title,message,label,danger=false){
+  document.getElementById('confirmTitle').textContent=title;
+  document.getElementById('confirmText').textContent=message;
+  const yes=document.getElementById('confirmYes');yes.textContent=label||'继续';yes.className='btn'+(danger?' confirm-danger':' primary');
+  document.getElementById('confirmDlg').showModal();return new Promise(resolve=>{confirmResolver=resolve;});
+}
+document.getElementById('confirmCancel').onclick=()=>finishConfirm(false);
+document.getElementById('confirmYes').onclick=()=>finishConfirm(true);
+document.getElementById('confirmDlg').addEventListener('cancel',event=>{event.preventDefault();finishConfirm(false);});
 
 // ===== chat dialog (DD-040): read /api/transcript + send /api/send + wake /api/terminal =====
-let CHAT={sid:null,name:'',poll:null,lastSig:null,live:true};
+let CHAT={sid:null,name:'',poll:null,lastSig:null,history:false};
 const chatEl=document.getElementById('chat');
 function openChat(sid,name){
   if(!sid){ toast('这张卡没有会话'); return; }
+  if(!chatEl.classList.contains('on')){history.pushState({strayChat:true},'');CHAT.history=true;}
   CHAT.sid=sid; CHAT.name=name||sid.slice(0,8); CHAT.lastSig=null;
   document.getElementById('c-name').textContent=CHAT.name;
   document.getElementById('c-status').textContent='加载对话…';
   document.getElementById('c-log').innerHTML='<div class="cempty">加载中…</div>';
   document.getElementById('c-wake').hidden=true;
-  chatEl.classList.add('on');
+  chatEl.classList.add('on');document.body.classList.add('chat-open');
   loadChat(true);
   clearInterval(CHAT.poll);
   CHAT.poll=setInterval(()=>{ if(document.visibilityState==='visible') loadChat(false); },4000);
 }
-function closeChat(){ chatEl.classList.remove('on'); clearInterval(CHAT.poll); CHAT.sid=null; refresh(); }
+function hideChat(){chatEl.classList.remove('on');document.body.classList.remove('chat-open');clearInterval(CHAT.poll);CHAT.sid=null;refresh();}
+function closeChat(){if(CHAT.history){CHAT.history=false;history.back();}else hideChat();}
+window.addEventListener('popstate',()=>{if(chatEl.classList.contains('on')){CHAT.history=false;hideChat();}});
 async function loadChat(scroll){
   if(!CHAT.sid) return;
   try{
     const j=await api('/api/transcript?sid='+encodeURIComponent(CHAT.sid)+'&n=30');
     const turns=j.turns||[];
     const sig=turns.length+'|'+(turns.length?turns[turns.length-1].at:'');
-    document.getElementById('c-status').textContent=CHAT.name+' · '+turns.length+' 条';
+    document.getElementById('c-status').textContent=turns.length+' 条消息';
     if(sig!==CHAT.lastSig){
       CHAT.lastSig=sig;
       const log=document.getElementById('c-log');
+      const follow=scroll||(log.scrollHeight-log.scrollTop-log.clientHeight<96);
       log.innerHTML = turns.length
-        ? turns.map(t=>`<div class="bub ${t.role==='user'?'user':'assistant'}">${esc(t.text)}<span class="bt">${t.role==='user'?'你':'AI'} · ${humanIdle(t.at)}前</span></div>`).join('')
+        ? turns.map(t=>{const age=humanIdle(t.at);return `<div class="bub ${t.role==='user'?'user':'assistant'}">${esc(t.text)}<span class="bt">${t.role==='user'?'你':'AI'}${age?' · '+age+(age==='刚刚'?'':'前'):''}</span></div>`;}).join('')
         : '<div class="cempty">还没有对话内容</div>';
-      if(scroll) log.scrollTop=log.scrollHeight;
-      else log.scrollTop=log.scrollHeight;  // keep pinned to bottom on new msgs
+      if(follow)requestAnimationFrame(()=>{log.scrollTop=log.scrollHeight;});
     }
   }catch(e){
-    document.getElementById('c-status').textContent = e==='AUTH'?'鉴权失败':'连不上';
+    document.getElementById('c-status').textContent = e&&e.message==='AUTH'?'鉴权失败':'连不上';
   }
 }
 async function chatSend(){

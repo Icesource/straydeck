@@ -107,7 +107,7 @@ def dispatch(payload: dict, agent: str = "claude") -> list[str]:
     except Exception:
         pass
     if event == "UserPromptSubmit":
-        # DD-053: Task Map is a human-facing derived view.  The former resource
+        # DD-055: Task Map is a human-facing derived view.  The former resource
         # context re-injected up to 20 artifacts every three turns and caused
         # unbounded transcript/token growth.  Agents can query the map or the
         # Provider on demand; only parent/sub-card coordination remains here.

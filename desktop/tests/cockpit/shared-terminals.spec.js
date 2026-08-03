@@ -76,6 +76,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__TERMINAL_CALLS = [];
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
+    window.__ADAPTER_REFRESH_CALLS = [];
     if (nativeSurface) {
       window.__NATIVE_CALLS = [];
       window.__NATIVE_EVENTS = {};
@@ -123,6 +124,10 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
         const sid = JSON.parse(opts.body).sid; window.__REFRESH_CALLS.push(sid);
         return okJson({ url: 'about:blank#refreshed-' + sid, sid, reused: false });
       }
+      if (u.includes('/api/terminal-adapter-refresh')) {
+        const sid = JSON.parse(opts.body).sid; window.__ADAPTER_REFRESH_CALLS.push(sid);
+        return okJson({ url: 'about:blank#adapter-' + sid, sid, renderer: 'canvas', adapter_refreshed: true });
+      }
       if (u.includes('/api/terminal')) {
         const sid = JSON.parse(opts.body).sid;
         window.__TERMINAL_CALLS.push(sid);
@@ -154,6 +159,86 @@ test('opening a terminal records the active tab in shared localStorage (not sess
   // active must NOT live in sessionStorage (that would keep the two webviews un-shared)
   const inSession = await page.evaluate(() => sessionStorage.getItem('strayOpenTerms'));
   expect(inSession).toBeNull();
+});
+
+test('a hibernated card opens read-only history and requires Continue before terminal input', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    DATA = {
+      counts: {},
+      rows: [],
+      allRows: [{
+        id: 'card::sleeping',
+        name: '已休眠卡片',
+        session: 'sleeping-session',
+        sessions: ['sleeping-session'],
+        work_state: 'completed',
+        runtime_policy: 'hibernated',
+      }],
+    };
+    window.__CONTINUE_CALLS = [];
+    const originalFetch = window.fetch;
+    const okJson = body => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(body),
+    });
+    window.fetch = (url, opts) => {
+      const value = String(url);
+      if (value.includes('/api/transcript')) {
+        return okJson({ turns: [{ role: 'user', text: '保留的历史' }] });
+      }
+      if (value.includes('/api/continue-card')) {
+        window.__CONTINUE_CALLS.push(JSON.parse(opts.body));
+        DATA.allRows[0].work_state = 'active';
+        DATA.allRows[0].runtime_policy = 'active';
+        return okJson({ ok: true, work_state: 'active', runtime_policy: 'active' });
+      }
+      return originalFetch(url, opts);
+    };
+  });
+
+  await page.evaluate(async () => { await window.openTerminal(null, 'sleeping-session'); });
+  await expect(page.locator('#histModal')).toBeVisible();
+  await expect(page.locator('#histModal .histbody')).toContainText('保留的历史');
+  await expect(page.locator('#histModal .histfoot')).toContainText('只读历史');
+  await expect(page.locator('#histInput')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+
+  await page.getByRole('button', { name: '继续' }).click();
+  await expect.poll(() => page.evaluate(() => window.__CONTINUE_CALLS.length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('sleeping-session');
+});
+
+test('explicit hibernation outranks stale live status without folding legacy AI completion', async ({ page }) => {
+  await mount(page);
+  const bands = await page.evaluate(() => {
+    LIVE = {
+      'explicit-session': { status: 'running' },
+      'legacy-session': { status: 'running' },
+    };
+    return {
+      explicitComplete: bandFor({
+        sessions: ['explicit-session'], work_state: 'completed',
+        runtime_policy: 'hibernated', status: 'active',
+      }).band,
+      explicitPark: bandFor({
+        sessions: ['explicit-session'], work_state: 'parked',
+        runtime_policy: 'hibernated', status: 'active',
+        parked_until: '2030-01-01T00:00:00Z',
+      }).band,
+      legacyAiComplete: bandFor({
+        sessions: ['legacy-session'], work_state: 'completed',
+        runtime_policy: 'active', status: 'done',
+      }).band,
+    };
+  });
+
+  expect(bands).toEqual({
+    explicitComplete: 'done',
+    explicitPark: 'parked',
+    legacyAiComplete: 'running',
+  });
 });
 
 test('open workbench identifies only its active sid for targeted git refresh', async ({ page }) => {
@@ -750,6 +835,22 @@ test('card refresh keeps the tab but replaces its terminal from latest transcrip
   expect(await page.evaluate(() => window.__REFRESH_CALLS)).toEqual(['child-card']);
   await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /refreshed-child-card/);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toContain('child-card');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
+});
+
+test('adapter refresh preserves the tab and replaces only its ttyd view', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'child-card', url: 'about:blank#stale' }],
+    tabState: { sids: ['child-card'], active: 'child-card' },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="child-card"]'));
+  await page.evaluate(async () => {
+    window.confirmBox = async () => true;
+    await window.refreshTerminalAdapter(null);
+  });
+  expect(await page.evaluate(() => window.__ADAPTER_REFRESH_CALLS)).toEqual(['child-card']);
+  await expect(page.locator('iframe[data-sid="child-card"]')).toHaveAttribute('src', /adapter-child-card/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('strayOpenTerms')).sids)).toEqual(['child-card']);
   await expect(page.locator('.ttab.on')).toHaveAttribute('title', /child-card/);
 });
 

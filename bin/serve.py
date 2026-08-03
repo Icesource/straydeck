@@ -15,9 +15,8 @@ Listens on 127.0.0.1:9876 (falls back to 9877, 9878 if busy):
                              body: {"action": "pause"|"resume", "reason": "..."}
   POST /api/send          -> body {sid, text}      -> inject into the session's live tmux holder
 
-Only loopback (127.0.0.1) is bound. CORS allows any origin so file:// HTML
-still works as a fallback. No authentication beyond loopback binding — fine
-for a local desktop helper, do NOT expose to the network.
+The primary listener remains loopback.  Optional LAN access binds a second
+listener and requires the persisted LAN token.
 """
 
 from __future__ import annotations
@@ -34,6 +33,7 @@ import shutil
 import shlex
 import signal
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
@@ -615,17 +615,12 @@ def _control_terminal_tabs_doc(store=None) -> dict:
     store = store or _control_store()
     if store is None:
         return {"sids": [], "active": ""}
-    workbench = store.workbench()
-    identities = {}
+    projection = store.workbench_terminal_projection()
+    workbench = projection["workbench"]
+    identities = dict(projection["identities"])
     tab_refs = workbench.get("open_tab_refs") or workbench.get("open_card_ids") or []
     for tab_ref in tab_refs:
         identity = _chat_tab_identity(tab_ref)
-        if not identity:
-            state = store.public_state(tab_ref)
-            if not state:
-                continue
-            card, attempt = state["card"], state.get("attempt") or {}
-            identity = card.get("current_session_id") or attempt.get("token")
         if identity:
             identities[tab_ref] = str(identity)
     sids = [identities[tab_ref] for tab_ref in tab_refs if tab_ref in identities]
@@ -896,6 +891,10 @@ def _persist_terminal_registry() -> bool:
             for identity, row in written.items():
                 if identity in _TERMINALS:
                     _TERMINALS[identity]["runtime_revision"] = int(row["revision"])
+                    _TERMINALS[identity]["holder_id"] = row.get("holder_id")
+                    _TERMINALS[identity]["holder_namespace"] = (
+                        row.get("holder_namespace") or ""
+                    )
         return True
     except Exception as error:
         print(f"[serve] terminal registry persistence failed: {error}",
@@ -907,6 +906,11 @@ def _prepare_terminal_runtime_entry(identity: str, raw: dict) -> dict:
     """Attach durable Card identity before a runtime row may be persisted."""
     ent = dict(raw or {})
     ent.setdefault("route_key", identity)
+    if ent.get("holder") == "tmux" or ent.get("holder_kind") == "tmux":
+        if not ent.get("holder_namespace"):
+            ent["holder_namespace"] = _TMUX_SOCKET
+    elif ent.get("holder") == "screen" or ent.get("holder_kind") == "screen":
+        ent.setdefault("holder_namespace", "")
     if ent.get("kind") == "chat":
         ent["card_id"] = None
         ent["generation"] = None
@@ -951,6 +955,7 @@ def _reserve_terminal_adapter(identity: str, raw: dict, port: int) -> dict:
     previous = dict(_TERMINALS[identity]) if identity in _TERMINALS else None
     reserved = _prepare_terminal_runtime_entry(identity, {
         **(raw or {}),
+        "adapter_id": "adapter::" + str(uuid.uuid4()),
         "route_key": str((raw or {}).get("route_key") or identity),
         "pid": None,
         "port": int(port),
@@ -1003,9 +1008,28 @@ def _discard_terminal_reservation(identity: str, reserved: dict, *,
             or current.get("route_key") != reserved.get("route_key")
             or current.get("port") != reserved.get("port")):
         return
+    adapter_id = str(reserved.get("adapter_id") or "")
+    if adapter_id:
+        store = _control_store()
+        if store is not None:
+            _control_best_effort(
+                lambda: store.finish_terminal_adapter(
+                    adapter_id, state="failed", reason="spawn failed",
+                ),
+                context="terminal reservation failure",
+            )
+    if not keep_holder and reserved.get("holder_id"):
+        # Popen may have succeeded far enough for tmux/screen to detach before
+        # ttyd publication failed.  Never abandon that durable holder behind a
+        # failed adapter reservation; if exact stop cannot be proven, retain
+        # the projection so a later lifecycle command can retry safely.
+        keep_holder = not _stop_terminal_holder(
+            identity, reserved, reason="adapter spawn failed",
+        )
     if keep_holder:
         _TERMINALS[identity] = {
             **reserved,
+            "adapter_id": None,
             "pid": None,
             "port": None,
             "interactive": False,
@@ -1212,11 +1236,17 @@ def _load_terminals() -> None:
             ent = {
                 "route_key": raw["route_key"],
                 "kind": raw["kind"],
+                "adapter_id": raw.get("adapter_id"),
                 "terminal_id": raw.get("terminal_id"),
                 "card_id": raw.get("card_id"),
                 "generation": raw.get("generation"),
                 "session_id": raw.get("session_id"),
                 "holder": raw.get("holder_kind"),
+                "holder_id": raw.get("holder_id"),
+                "holder_namespace": (
+                    raw.get("holder_namespace")
+                    or (_TMUX_SOCKET if raw.get("holder_kind") == "tmux" else "")
+                ),
                 "name": raw.get("holder_name"),
                 "agent": raw.get("agent"),
                 "pid": raw.get("pid"),
@@ -1435,7 +1465,6 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
               file=sys.stderr)
         return False
     try:
-        revision = int(entry.get("runtime_revision"))
         pid = int(entry.get("pid"))
         port = int(entry.get("port"))
         route = str(entry.get("route_key") or identity)
@@ -1446,9 +1475,24 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
     store = _control_store()
     if store is None:
         return False
-    allowed, detail = store.authorize_terminal_stop(
-        identity, revision=revision, route_key=route, pid=pid, port=port,
-    )
+    adapter_id = str(entry.get("adapter_id") or "")
+    if adapter_id:
+        allowed, detail = store.authorize_terminal_adapter_stop(
+            adapter_id, route_key=route, pid=pid, port=port,
+        )
+    else:
+        # Schema-v5 compatibility while a production serve is rolling over.
+        try:
+            revision = int(entry.get("runtime_revision"))
+        except (TypeError, ValueError):
+            print(
+                f"[serve] refused legacy terminal stop without revision: {identity}",
+                file=sys.stderr,
+            )
+            return False
+        allowed, detail = store.authorize_terminal_stop(
+            identity, revision=revision, route_key=route, pid=pid, port=port,
+        )
     if not allowed:
         print(f"[serve] refused stale terminal stop ({detail}): {identity}",
               file=sys.stderr)
@@ -1458,15 +1502,23 @@ def _stop_terminal_adapter(identity: str, entry: dict, *,
     # recovery path into a false stale-identity conflict.  PID reuse remains
     # protected below: a live replacement must still match route and port.
     if not _pid_alive(pid):
-        return True
-    if not _ttyd_process_matches(entry):
+        stopped = True
+    elif not _ttyd_process_matches(entry):
         print(f"[serve] refused terminal stop after PID/route mismatch: {identity}",
               file=sys.stderr)
         return False
-    stopped = _kill_pid_verified(pid)
+    else:
+        stopped = _kill_pid_verified(pid)
     if not stopped:
         print(f"[serve] terminal stop did not terminate pid={pid}: {reason}",
               file=sys.stderr)
+        return False
+    if adapter_id:
+        store.finish_terminal_adapter(
+            adapter_id, state="stopped", reason=reason,
+        )
+        entry["last_adapter_id"] = adapter_id
+        entry["adapter_id"] = None
     return stopped
 
 
@@ -1474,23 +1526,24 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
                           reason: str = "terminal holder close") -> bool:
     """Stop the exact recorded holder after durable identity revalidation."""
     holder_kind = str(entry.get("holder") or "")
+    holder_id = str(entry.get("holder_id") or "")
+    holder_namespace = str(entry.get("holder_namespace") or "")
     holder_name = str(entry.get("name") or "")
     if not holder_kind or not holder_name:
         return True
-    if not _owns_terminal_registry():
+    if not holder_id:
+        print(f"[serve] refused holder stop without durable id: {identity}",
+              file=sys.stderr)
         return False
-    try:
-        revision = int(entry.get("runtime_revision"))
-    except (TypeError, ValueError):
+    if not _owns_terminal_registry():
         return False
     store = _control_store()
     if store is None:
         return False
     allowed, detail = store.authorize_terminal_holder_stop(
-        identity,
-        revision=revision,
-        route_key=str(entry.get("route_key") or identity),
+        holder_id,
         holder_kind=holder_kind,
+        holder_namespace=holder_namespace,
         holder_name=holder_name,
     )
     if not allowed:
@@ -1498,20 +1551,35 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
               file=sys.stderr)
         return False
     if holder_kind == "tmux":
+        if holder_namespace != _TMUX_SOCKET:
+            print(
+                f"[serve] refused foreign tmux namespace: {holder_namespace}",
+                file=sys.stderr,
+            )
+            return False
         tmux = shutil.which("tmux")
-        if not tmux or holder_name not in _tmux_sessions(force=True):
-            return True
-        result = subprocess.run(
-            [tmux, "-L", _TMUX_SOCKET, "kill-session", "-t", holder_name],
-            capture_output=True, timeout=5,
-        )
-        stopped = result.returncode == 0
+        if not tmux:
+            return False
+        if holder_name not in _tmux_sessions(force=True):
+            stopped = True
+        else:
+            result = subprocess.run(
+                [tmux, "-L", holder_namespace, "kill-session", "-t", holder_name],
+                capture_output=True, timeout=5,
+            )
+            stopped = result.returncode == 0
     elif holder_kind == "screen":
+        screen = shutil.which("screen")
+        if not screen:
+            return False
         result = subprocess.run(
-            ["screen", "-S", holder_name, "-X", "quit"],
+            [screen, "-S", holder_name, "-X", "quit"],
             capture_output=True, timeout=5,
         )
-        stopped = result.returncode == 0
+        # screen returns non-zero when the exact session is already absent.
+        stopped = result.returncode == 0 or not _holder_session_alive(
+            entry, force=True,
+        )
     else:
         print(f"[serve] refused unknown holder stop: {holder_kind}",
               file=sys.stderr)
@@ -1519,7 +1587,216 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
     if not stopped:
         print(f"[serve] holder stop failed ({reason}): {identity}",
               file=sys.stderr)
+        return False
+    if not store.finish_terminal_holder(
+            holder_id, state="stopped", reason=reason):
+        print(f"[serve] holder stop state changed: {identity}", file=sys.stderr)
+        return False
     return stopped
+
+
+def _close_terminal_runtime(identity: str, *, kill_holder: bool = False,
+                            reason: str = "terminal view close") -> bool:
+    """Close one exact runtime projection under the serve-owner lease.
+
+    Closing a view normally preserves its holder. Lifecycle hibernation and
+    deletion pass ``kill_holder=True`` because they are authoritative runtime
+    commands rather than tab presentation changes.
+    """
+    with _TERMINAL_REGISTRY_LOCK:
+        ent = _TERMINALS.get(identity)
+        if not ent:
+            return True
+        if ent.get("pid"):
+            try:
+                if not _stop_terminal_adapter(identity, ent, reason=reason):
+                    return False
+            except Exception:
+                return False
+        if kill_holder and ent.get("holder"):
+            if not _stop_terminal_holder(identity, ent, reason=reason):
+                return False
+        if kill_holder:
+            _TERMINALS.pop(identity, None)
+        else:
+            ent["last_adapter_pid"] = ent.get("pid")
+            ent["pid"] = None
+            ent["port"] = None
+            ent["interactive"] = False
+            ent["adapter_status"] = "disconnected"
+        _control_terminal_observed(
+            identity, ent, transport_phase="disconnected",
+            holder_phase="exited" if kill_holder else "alive",
+            event_id=("terminal-closed::"
+                      + str(ent.get("terminal_id") or identity)
+                      + "::" + str(time.time_ns())),
+        )
+        _persist_terminal_registry()
+        return True
+
+
+def _stop_card_runtimes(card_id: str, *,
+                        close_current=None,
+                        reason: str = "card runtime hibernation") \
+        -> tuple[bool, list[str]]:
+    """Converge every exact ttyd/holder ledger owned by one Card to stopped.
+
+    SQLite ownership is the only command authority. Process scans and cwd
+    matches remain diagnostic and are intentionally excluded from this path.
+    """
+    store = _control_store()
+    if store is None:
+        return False, []
+    try:
+        state = store.card(card_id)
+        if not state:
+            return False, []
+        owned_routes = {
+            str(row.get("sid") or "")
+            for row in state.get("sessions") or [] if row.get("sid")
+        }
+        owned_routes.update(
+            str(row.get("token") or "")
+            for row in state.get("attempts") or [] if row.get("token")
+        )
+    except Exception:
+        return False, []
+    closer = close_current or (
+        lambda identity, kill_holder=False: _close_terminal_runtime(
+            identity, kill_holder=kill_holder, reason=reason,
+        )
+    )
+    with _TERMINAL_REGISTRY_LOCK:
+        identities = [
+            str(identity)
+            for identity, ent in list(_TERMINALS.items())
+            if (
+                str((ent or {}).get("card_id") or "") == card_id
+                or str(identity) in owned_routes
+                or str((ent or {}).get("route_key") or "") in owned_routes
+            )
+        ]
+        for identity in identities:
+            if not closer(identity, kill_holder=True):
+                return False, identities
+        try:
+            holders = store.terminal_holders(
+                card_id=card_id, states=("reserved", "active"),
+            )
+            adapters = [
+                row for row in store.terminal_adapters(
+                    states=("reserved", "active", "retiring"),
+                )
+                if str(row.get("card_id") or "") == card_id
+            ]
+        except Exception:
+            return False, identities
+        for holder in holders:
+            route = str(
+                holder.get("identity_key") or holder.get("route_key") or ""
+            )
+            entry = {
+                "holder_id": holder.get("id"),
+                "holder": holder.get("holder_kind"),
+                "holder_namespace": holder.get("holder_namespace") or "",
+                "name": holder.get("holder_name"),
+                "route_key": holder.get("route_key"),
+            }
+            if not _stop_terminal_holder(route, entry, reason=reason):
+                return False, identities
+            if route and route not in identities:
+                identities.append(route)
+        for adapter in adapters:
+            adapter_id = str(adapter.get("id") or "")
+            route = str(
+                adapter.get("identity_key") or adapter.get("route_key") or ""
+            )
+            if adapter.get("pid") is None:
+                if adapter_id and not store.finish_terminal_adapter(
+                        adapter_id, state="failed",
+                        reason=("card deleted before adapter publication"
+                                if reason == "card deletion" else
+                                f"{reason}: adapter was never published")):
+                    return False, identities
+                continue
+            entry = {
+                "adapter_id": adapter_id,
+                "route_key": adapter.get("route_key"),
+                "pid": adapter.get("pid"),
+                "port": adapter.get("port"),
+            }
+            if not _stop_terminal_adapter(route, entry, reason=reason):
+                return False, identities
+            if route and route not in identities:
+                identities.append(route)
+        return True, identities
+
+
+def _converge_hibernated_card_runtimes() -> dict:
+    """Replay durable runtime intent after a serve restart.
+
+    Only schema-v8's explicit ``runtime_policy`` is command authority. Older
+    AI-derived completed states migrated with policy=active and are therefore
+    never killed by this reconciliation.
+    """
+    store = _control_store()
+    result = {"cards": 0, "stopped": 0, "failed": []}
+    if store is None:
+        return result
+    for card in store.cards(include_deleted=True):
+        if card.get("runtime_policy") != "hibernated":
+            continue
+        result["cards"] += 1
+        ok, identities = _stop_card_runtimes(
+            card["id"], reason="startup hibernation convergence",
+        )
+        if ok:
+            result["stopped"] += len(identities)
+        else:
+            result["failed"].append(card["id"])
+    return result
+
+
+def _finish_absent_terminal_holder(identity: str, entry: dict, *,
+                                   reason: str) -> bool:
+    """Finish one ledger instance only after its exact holder is still absent.
+
+    Recovery and the periodic reaper already observed a missing holder, but a
+    cached observation is not authority for a destructive command.  Probe the
+    exact namespace/name again and never kill a holder that appeared in the
+    meantime.  Once absence is proven, terminalizing the old ledger row lets a
+    same-name replacement acquire a new instance id.
+    """
+    holder_kind = str(entry.get("holder") or entry.get("holder_kind") or "")
+    holder_id = str(entry.get("holder_id") or "")
+    holder_namespace = str(entry.get("holder_namespace") or "")
+    holder_name = str(entry.get("name") or entry.get("holder_name") or "")
+    if not holder_kind or not holder_name:
+        return True
+    if not holder_id or not _owns_terminal_registry():
+        return False
+    if holder_kind == "tmux" and holder_namespace != _TMUX_SOCKET:
+        return False
+    store = _control_store()
+    if store is None:
+        return False
+    allowed, detail = store.authorize_terminal_holder_stop(
+        holder_id,
+        holder_kind=holder_kind,
+        holder_namespace=holder_namespace,
+        holder_name=holder_name,
+    )
+    if not allowed:
+        print(f"[serve] refused absent holder finish ({detail}): {identity}",
+              file=sys.stderr)
+        return False
+    if _holder_session_alive(entry, force=True):
+        print(f"[serve] holder reappeared before finish: {identity}",
+              file=sys.stderr)
+        return False
+    return store.finish_terminal_holder(
+        holder_id, state="failed", reason=reason,
+    )
 
 
 def _argv_is_agent(argv: tuple[str, ...], expected: str = "") -> bool:
@@ -1823,6 +2100,17 @@ def _reap_dead_terminals() -> int:
             if not stopped:
                 keep[sid] = ent
                 continue
+        if (ent.get("holder_id") and ent.get("holder")
+                and not _finish_absent_terminal_holder(
+                    sid, ent, reason="holder absent during terminal reap")):
+            ent["last_adapter_pid"] = ent.get("pid")
+            ent["pid"] = None
+            ent["port"] = None
+            ent["interactive"] = False
+            ent["adapter_status"] = "disconnected"
+            keep[sid] = ent
+            changed = True
+            continue
         _control_terminal_observed(
             sid, ent,
             transport_phase="failed",
@@ -2039,39 +2327,126 @@ def _ui_live_snapshot() -> dict:
 
 
 _ATTENTION_DRAIN_LOCK = threading.Lock()
+_ATTENTION_DRAIN_BATCH = 256
+_ATTENTION_DEFER_RETRY_SEC = 300.0
+_ATTENTION_FAILURE_RETRY_SEC = 5.0
+_ATTENTION_DRAIN_STATE = {
+    "pending_mtime_ns": -1,
+    "deferred_files": set(),
+    "retry_at": 0.0,
+}
 
 
-def _drain_attention_inbox() -> dict:
-    """Consume hook facts without letting a damaged spool break live reads."""
+def _attention_pending_mtime_ns() -> int:
+    try:
+        return (
+            CACHE_DIR / "hook-inbox" / "attention" / "pending"
+        ).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _empty_attention_result() -> dict:
+    return {
+        "applied": 0, "deduplicated": 0, "deferred": 0,
+        "rejected": 0, "changed_sids": [],
+    }
+
+
+def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
+    """Consume hook facts on the serve-owned write path.
+
+    Agent hooks from ordinary external CLI sessions legitimately remain
+    unresolved for up to 24 hours.  Re-reading the same hundreds of envelopes
+    from every SSE snapshot made the read path spend hundreds of milliseconds
+    in SQLite once per second.  The owner now remembers deferred filenames,
+    reacts immediately to directory changes, and retries the unresolved set on
+    a bounded five-minute cadence.  Envelopes remain untouched and durable.
+    """
     if _attention is None:
-        return {"changed_sids": []}
+        return _empty_attention_result()
     store = _control_store()
     if store is None:
-        return {"changed_sids": []}
+        return _empty_attention_result()
     try:
         with _ATTENTION_DRAIN_LOCK:
+            now = time.monotonic()
+            pending_mtime = _attention_pending_mtime_ns()
+            retry_due = now >= float(_ATTENTION_DRAIN_STATE["retry_at"] or 0)
+            if (
+                not retry_deferred
+                and not retry_due
+                and pending_mtime == _ATTENTION_DRAIN_STATE["pending_mtime_ns"]
+            ):
+                return _empty_attention_result()
+            if retry_deferred or retry_due:
+                _ATTENTION_DRAIN_STATE["deferred_files"].clear()
+                _ATTENTION_DRAIN_STATE["retry_at"] = (
+                    now + _ATTENTION_DEFER_RETRY_SEC
+                )
             # SessionStart identity may have arrived through the older
             # compatibility registry. Bind it before applying Attention.
             _bind_captured_sessions()
-            result = _attention.drain(CACHE_DIR, store)
+            total = _empty_attention_result()
+            changed = []
+            more_eligible = False
+            # Drain multiple bounded batches so a large first-run inbox cannot
+            # leave a fresh bound event permanently behind unresolved files.
+            # Eight batches cap one pass while covering the normal 24h spool.
+            for _batch in range(8):
+                result = _attention.drain(
+                    CACHE_DIR, store, limit=_ATTENTION_DRAIN_BATCH,
+                    skip_files=_ATTENTION_DRAIN_STATE["deferred_files"],
+                )
+                deferred_files = result.pop("_deferred_files", [])
+                processed = int(result.pop("_processed", 0))
+                _ATTENTION_DRAIN_STATE["deferred_files"].update(deferred_files)
+                for key in ("applied", "deduplicated", "deferred", "rejected"):
+                    total[key] += int(result.get(key) or 0)
+                changed.extend(result.get("changed_sids") or [])
+                if processed < _ATTENTION_DRAIN_BATCH:
+                    break
+            else:
+                # More eligible work may remain.  Force the next owner tick to
+                # continue instead of waiting for another filesystem mutation.
+                more_eligible = True
+            total["changed_sids"] = list(dict.fromkeys(changed))
+            _ATTENTION_DRAIN_STATE["pending_mtime_ns"] = (
+                -1 if more_eligible else _attention_pending_mtime_ns()
+            )
+            result = total
     except Exception as error:
         # Attention is a presentation projection. One unreadable envelope or
-        # transient SQLite failure must not take down /api/live or SSE.
-        return {"changed_sids": [], "error": str(error)}
+        # transient SQLite failure must not take down /api/live or SSE.  Also
+        # remember this directory generation briefly: otherwise the 500ms
+        # owner loop would hot-spin on a persistent store-level failure.
+        with _ATTENTION_DRAIN_LOCK:
+            _ATTENTION_DRAIN_STATE["pending_mtime_ns"] = (
+                _attention_pending_mtime_ns()
+            )
+            _ATTENTION_DRAIN_STATE["retry_at"] = (
+                time.monotonic() + _ATTENTION_FAILURE_RETRY_SEC
+            )
+        return {**_empty_attention_result(), "error": str(error)}
     for sid in result.get("changed_sids") or []:
         _request_codeloc_refresh(str(sid), 0.0)
     return result
 
 
+def _attention_inbox_loop(stop_event) -> None:
+    """Single serve-owned spool consumer; UI reads never drain the inbox."""
+    while not stop_event.wait(0.5):
+        _drain_attention_inbox()
+
+
 def live_snapshot(sids=None) -> dict:
     """SQLite Attention projection for the cockpit, keyed by session id.
 
-    Hook envelopes are drained first; pane/transcript checks below are a pure
-    presentation repair and never become a competing persisted writer.
+    A single background owner drains Hook envelopes into SQLite.  This read
+    path only applies pane/transcript presentation repair and never becomes a
+    competing persisted writer.
     """
     import time
-    drained = _drain_attention_inbox()
-    changed_sids = set(drained.get("changed_sids") or [])
     if _attention is None:
         return {}
     out = _attention.read_statuses(CACHE_DIR, sids)
@@ -2086,7 +2461,6 @@ def live_snapshot(sids=None) -> dict:
             age = now - observed
         except (TypeError, ValueError):
             age = 0
-        hook_signaled = sid in changed_sids
         status = rec.get("status")
         if status == "ended" and age > 3600:
             continue
@@ -2150,7 +2524,7 @@ def live_snapshot(sids=None) -> dict:
                         rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
         # Running cards are the only background hot set. At most one async git
         # refresh per sid per short TTL; cold/quiet cards keep the 120s policy.
-        if rec.get("status") == "running" and not hook_signaled:
+        if rec.get("status") == "running":
             _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
         presented[sid] = rec
     return presented
@@ -2930,18 +3304,23 @@ def _ttyd_server_args(ttyd: str, port: int) -> list[str]:
 def _ttyd_terminal_options(title: str) -> list[str]:
     """Common xterm options for every embedded ttyd launch path.
 
-    Canvas is materially cheaper than DOM for long Agent transcripts while
-    xterm's selection API keeps the existing clipboard bridge renderer
-    independent.  Keep DOM/WebGL as explicit diagnostic overrides.
+    A controlled same-PTY workload in DD-052 found DOM more responsive for long
+    Agent transcripts in both WebKit and Chromium.  Selection and clipboard
+    remain renderer-independent, so Canvas/WebGL stay available as explicit
+    diagnostic overrides without becoming separate launch paths.
     """
-    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "canvas").strip().lower()
-    if renderer not in {"canvas", "dom", "webgl"}:
-        renderer = "canvas"
+    renderer = _ttyd_renderer()
     return [
         "-t", "titleFixed=" + title,
         "-t", "rendererType=" + renderer,
         "-t", "rightClickSelectsWord=true",
     ]
+
+
+def _ttyd_renderer() -> str:
+    """Return the one configured renderer for every newly-created adapter."""
+    renderer = (os.environ.get("STRAY_TTYD_RENDERER") or "dom").strip().lower()
+    return renderer if renderer in {"canvas", "dom", "webgl"} else "dom"
 
 
 def _ttyd_patched_index():
@@ -3846,41 +4225,46 @@ def _archive_tree_signature() -> tuple:
         return (str(ARCHIVE_DIR),)
 
 
-def _archive_records() -> list:
-    """Load compatibility archive payloads once per archive-tree revision."""
+def _archive_snapshot() -> tuple[list, set]:
+    """Load one coherent archive projection per archive-tree revision."""
     signature = _archive_tree_signature()
     with _ARCHIVE_CACHE_GUARD:
-        if _ARCHIVE_CACHE["signature"] == signature:
-            return _ARCHIVE_CACHE["records"]
-        records, sids = [], set()
-        try:
-            files = sorted(ARCHIVE_DIR.glob("*/*.json"))
-        except Exception:
-            files = []
-        for path in files:
+        if _ARCHIVE_CACHE["signature"] != signature:
+            records, sids = [], set()
             try:
-                rec = json.loads(path.read_text())
+                files = sorted(ARCHIVE_DIR.glob("*/*.json"))
             except Exception:
-                continue
-            init = rec.get("initiative") if isinstance(rec, dict) else None
-            if not isinstance(init, dict) or not init.get("id"):
-                continue
-            records.append({
-                "ws_name": rec.get("from_workspace") or path.parent.name,
-                "ws_cwd": None,
-                "init": init,
-                "archived_at": rec.get("archived_at"),
-            })
-            sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
-        _ARCHIVE_CACHE.update(
-            signature=signature,
-            records=records,
-            sids=sids,
-        )
-        return records
+                files = []
+            for path in files:
+                try:
+                    rec = json.loads(path.read_text())
+                except Exception:
+                    continue
+                init = rec.get("initiative") if isinstance(rec, dict) else None
+                if not isinstance(init, dict) or not init.get("id"):
+                    continue
+                records.append({
+                    "ws_name": rec.get("from_workspace") or path.parent.name,
+                    "ws_cwd": None,
+                    "init": init,
+                    "archived_at": rec.get("archived_at"),
+                })
+                sids.update(str(sid) for sid in (init.get("sessions") or []) if sid)
+            _ARCHIVE_CACHE.update(
+                signature=signature,
+                records=records,
+                sids=sids,
+            )
+        return _ARCHIVE_CACHE["records"], set(_ARCHIVE_CACHE["sids"])
 
 
-def _recent_archive_records(now: datetime | None = None) -> list:
+def _archive_records() -> list:
+    """Compatibility wrapper for callers that need only archived rows."""
+    return _archive_snapshot()[0]
+
+
+def _recent_archive_records(now: datetime | None = None,
+                            records: list | None = None) -> list:
     """Archive rows needed by the ordinary board snapshot.
 
     The archive view already loads its own compact /api/archive-weeks model.
@@ -3896,7 +4280,7 @@ def _recent_archive_records(now: datetime | None = None) -> list:
         hour=0, minute=0, second=0, microsecond=0,
     )
     recent = []
-    for rec in _archive_records():
+    for rec in records if records is not None else _archive_records():
         init = rec.get("init") or {}
         raw = rec.get("archived_at") or init.get("last_activity_at") or ""
         try:
@@ -3963,12 +4347,10 @@ def _archived_sids() -> set:
     dashboard on purpose — its created-cards entry must NOT re-merge as a ghost
     准备中 placeholder (the delete path already guards via tombstones; this is the
     archive-path equivalent). Memoized on the archive tree's mtimes."""
-    _archive_records()
-    with _ARCHIVE_CACHE_GUARD:
-        return set(_ARCHIVE_CACHE["sids"])
+    return _archive_snapshot()[1]
 
 
-def _merge_pending_cards(mindmap: dict) -> int:
+def _merge_pending_cards(mindmap: dict, archived_sids: set | None = None) -> int:
     """DD-030: overlay instant 准备中 placeholder cards (from the unified created-cards
     registry) onto the dashboard at render time; prune only failed launches (no sid
     past TTL). Returns how many placeholders were merged in. Best-effort."""
@@ -4035,7 +4417,11 @@ def _merge_pending_cards(mindmap: dict) -> int:
                 if value
             )
     added, stale = _created.merge_into_mindmap(mindmap, doc, tombstoned_ids=tomb,
-                                               archived_sids=_archived_sids(),
+                                               archived_sids=(
+                                                   archived_sids
+                                                   if archived_sids is not None
+                                                   else _archived_sids()
+                                               ),
                                                started_sids=started,
                                                ready_for_input_ids=ready_for_input)
     if stale:
@@ -4068,7 +4454,7 @@ def _ensure_created_mindmap(mindmap):
     return mindmap
 
 
-def _canonical_card_mindmap(mindmap):
+def _canonical_card_mindmap(mindmap, archived_sids: set | None = None):
     """Return the stable Card projection shared by dashboard and reader APIs.
 
     ``dashboard.json`` is a derived compatibility view and can still contain
@@ -4082,13 +4468,45 @@ def _canonical_card_mindmap(mindmap):
     mindmap = _ensure_created_mindmap(mindmap)
     if not isinstance(mindmap, dict):
         return mindmap
-    _attach_parent_links(mindmap)
     try:
-        _merge_pending_cards(mindmap)
+        _merge_pending_cards(mindmap, archived_sids=archived_sids)
     except Exception:
         pass
+    # One pass after the merge covers both mechanically assembled cards and
+    # newly appended placeholders. Running the same realpath-heavy repair
+    # before and after the merge did not protect an additional invariant.
     _attach_parent_links(mindmap)
     return mindmap
+
+
+def _attach_control_lifecycle(mindmap) -> None:
+    """Overlay authoritative Card work/runtime state onto the derived board."""
+    if not isinstance(mindmap, dict):
+        return
+    store = _control_store()
+    if store is None:
+        return
+    aliases = {}
+    for card in store.cards(include_deleted=False):
+        for identity in (
+                card.get("id"), card.get("current_session_id"),
+                card.get("legacy_token")):
+            if identity:
+                aliases[str(identity)] = card
+    for workspace in mindmap.get("workspaces") or []:
+        for init in workspace.get("initiatives") or []:
+            card = aliases.get(str(init.get("id") or ""))
+            if card is None:
+                card = next((
+                    aliases.get(str(identity))
+                    for identity in (init.get("sessions") or [])
+                    if aliases.get(str(identity)) is not None
+                ), None)
+            if card is None:
+                continue
+            init["work_state"] = card.get("work_state") or "active"
+            init["runtime_policy"] = card.get("runtime_policy") or "active"
+            init["generation"] = card.get("generation")
 
 
 def _summary_section(body: str, *titles: str) -> str | None:
@@ -4107,6 +4525,44 @@ def _summary_section(body: str, *titles: str) -> str | None:
             buf.append(ln)
     text = "\n".join(buf).strip()
     return text or None
+
+
+_SUMMARY_OVERLAY_CACHE = {}
+_SUMMARY_OVERLAY_CACHE_GUARD = threading.Lock()
+
+
+def _parse_summary_overlay(path: Path) -> tuple:
+    """Parse the five Layer-1 fields consumed by the real-time overlay."""
+    txt = path.read_text(encoding="utf-8")
+    fm, _, body = txt.partition("\n---")
+    la = nxt = await_u = title = ""
+    for line in fm.splitlines():
+        if line.startswith("last_activity_at:"):
+            la = line.split(":", 1)[1].strip()
+        elif line.startswith("next_step:"):
+            nxt = line.split(":", 1)[1].strip()
+        elif line.startswith("awaiting_user:"):
+            await_u = line.split(":", 1)[1].strip()
+        elif line.startswith("title:"):
+            title = line.split(":", 1)[1].strip().strip('"').strip("'")
+    current = _summary_section(
+        body, "当前状态", "Current state", "Current Status",
+    )
+    return la, current, nxt, await_u, title
+
+
+def _summary_overlay_fields(path: Path, stat_result) -> tuple:
+    """Cache parsed summary fields by the exact file revision."""
+    key = str(path)
+    signature = (stat_result.st_mtime_ns, stat_result.st_size)
+    with _SUMMARY_OVERLAY_CACHE_GUARD:
+        cached = _SUMMARY_OVERLAY_CACHE.get(key)
+        if cached and cached[0] == signature:
+            return cached[1]
+    parsed = _parse_summary_overlay(path)
+    with _SUMMARY_OVERLAY_CACHE_GUARD:
+        _SUMMARY_OVERLAY_CACHE[key] = (signature, parsed)
+    return parsed
 
 
 def _attach_milestones(mindmap: dict) -> int:
@@ -4178,23 +4634,9 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                 if st.st_mtime <= dash_mtime:
                     continue  # classify already current for this session
                 try:
-                    txt = sp.read_text(encoding="utf-8")
+                    la, cur, nxt, await_u, title = _summary_overlay_fields(sp, st)
                 except Exception:
                     continue
-                fm, _, body = txt.partition("\n---")
-                # fm is everything before the closing '---'; pull the scalars.
-                la = nxt = await_u = title = ""
-                for fl in fm.splitlines():
-                    if fl.startswith("last_activity_at:"):
-                        la = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("next_step:"):
-                        nxt = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("awaiting_user:"):
-                        await_u = fl.split(":", 1)[1].strip()
-                    elif fl.startswith("title:"):
-                        title = fl.split(":", 1)[1].strip().strip('"').strip("'")
-                cur = _summary_section(body, "当前状态", "Current state",
-                                       "Current Status")
                 if best is None or st.st_mtime > best[0]:
                     best = (st.st_mtime, la, cur, nxt, await_u, title)
             if best and best[2]:
@@ -4578,11 +5020,53 @@ def _derived_scheduler_loop(stop_event) -> None:
             _run_derived("weekly_report.py", ["--week", "0"])
 
 
+_QUIET_SUCCESS_ROUTES = frozenset({
+    "/api/data",
+    "/api/live",
+    "/api/reader/resources",
+    "/api/terminal-tabs",
+    "/api/terminals",
+})
+_HTTP_LOG_VERBOSE = os.environ.get("STRAY_HTTP_LOG", "").strip().lower() in {
+    "1", "true", "yes", "all", "verbose",
+}
+_HTTP_LOG_SECRET_RE = re.compile(
+    r"([?&](?:k|token|access_token|api_key)=)[^&#\s\"]*",
+    re.IGNORECASE,
+)
+
+
+def _redact_http_log(message: str) -> str:
+    """Remove query-string credentials before a request reaches stderr."""
+    return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
+
+
 class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     server_version = "ccw-helper/2"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write(f"[serve] {self.address_string()} {fmt % args}\n")
+        status = None
+        try:
+            if len(args) >= 2:
+                status = int(args[1])
+        except (TypeError, ValueError):
+            pass
+        try:
+            path = urlparse(self.path).path
+        except Exception:
+            path = ""
+        # These successful routes are steady-state polling/SSE plumbing. Logging
+        # every call adds continuous disk I/O and previously grew serve.err.log
+        # by tens of MiB. Commands, unusual routes and every error remain visible.
+        if (not _HTTP_LOG_VERBOSE and status is not None and status < 400
+                and path in _QUIET_SUCCESS_ROUTES):
+            return
+        message = _redact_http_log(fmt % args)
+        try:
+            client = str(self.client_address[0])
+        except Exception:
+            client = self.address_string()
+        sys.stderr.write(f"[serve] {client} {message}\n")
 
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -5003,18 +5487,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         state = store.public_state(card_id)
         card, attempt = state["card"], state.get("attempt") or {}
         identity = card.get("current_session_id") or attempt.get("token") or ""
+        read_only = card.get("runtime_policy") == "hibernated"
         # Codex starts under a launch token and learns its SID from the hook.
         # Rekey the live adapter before resolving the URL; otherwise the first
         # card-first reopen after SessionBound sees a healthy ttyd only under
         # its old token and incorrectly reports no terminal.
         _rekey_captured_terminals()
         terminal_key = identity if identity in _TERMINALS else str(attempt.get("token") or "")
-        terminal = _TERMINALS.get(terminal_key) if terminal_key else None
+        terminal = (
+            _TERMINALS.get(terminal_key)
+            if terminal_key and not read_only else None
+        )
         _sync_terminal_tabs_from_control(store)
         return self._reply(200, {
             "ok": True, "card_id": card_id, "identity": identity,
             "url": self._term_url(terminal_key) if terminal else None,
             "state": state, "workbench": wb,
+            "presentation": "history" if read_only else "terminal",
+            "read_only": read_only,
+            "can_continue": read_only and card.get("work_state") != "archived",
         })
 
     def _handle_card_close(self, body: dict):
@@ -5176,6 +5667,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     def _handle_data(self):
         active_sid = ""
         view = ""
+        archive_records = None
+        archive_sids = None
         try:
             _rekey_captured_terminals()
         except Exception:
@@ -5194,7 +5687,17 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data = {}
         try: data["mindmap"] = json.load(open(DASHBOARD_JSON))
         except Exception: data["mindmap"] = None
-        data["mindmap"] = _canonical_card_mindmap(data["mindmap"])
+        try:
+            archive_records, archive_sids = _archive_snapshot()
+        except Exception:
+            pass
+        data["mindmap"] = _canonical_card_mindmap(
+            data["mindmap"], archived_sids=archive_sids,
+        )
+        try:
+            _attach_control_lifecycle(data.get("mindmap"))
+        except Exception:
+            pass
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -5262,7 +5765,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # The ordinary board only renders current-week explicit archives.
         # Older history has its own compact /api/archive-weeks endpoint; do not
         # resend every historical task/artifact on each fallback snapshot.
-        data["archived"] = _recent_archive_records()
+        data["archived"] = _recent_archive_records(records=archive_records)
         if view == "workbench":
             _compact_workbench_tasks(data)
         sys.path.insert(0, str(REPO_ROOT / "bin"))
@@ -5689,6 +6192,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
                         def mark_interactive():
                             ent["interactive"] = True
+                            ent["adapter_status"] = "interactive"
                             _persist_terminal_registry()
                             _control_terminal_observed(
                                 key, ent, transport_phase="interactive",
@@ -5802,6 +6306,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/subcard-land": "_handle_subcard_land",
         "/api/archive": "_handle_archive",
         "/api/unarchive": "_handle_unarchive",
+        "/api/complete-card": "_handle_complete_card",
+        "/api/continue-card": "_handle_continue_card",
         "/api/term-theme": "_handle_term_theme",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
@@ -5812,6 +6318,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/terminal-close": "_handle_terminal_close",
+        "/api/terminal-adapter-refresh": "_handle_terminal_adapter_refresh",
         "/api/terminal-refresh": "_handle_terminal_refresh",
         "/api/browser-cookies": "_handle_browser_cookies",
         "/api/prewarm": "_handle_prewarm",
@@ -6010,6 +6517,26 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         text = body.get("text") or ""
         if not sid or not text.strip():
             return self._reply(400, {"error": "sid and text required"})
+        store = _control_store()
+        if store is not None:
+            try:
+                card_id = store.resolve_card_id(sid)
+                card = store.card(card_id) if card_id else None
+            except Exception as error:
+                if _control_authoritative() or _control_required():
+                    return self._reply(503, {
+                        "error": "control_plane_unavailable",
+                        "detail": str(error),
+                    })
+                card = None
+            if card and card.get("runtime_policy") == "hibernated":
+                return self._reply(409, {
+                    "error": "card_hibernated",
+                    "hint": "该卡片已休眠；先点击“继续”再发送消息。",
+                    "can_continue": True,
+                    "card_id": card["id"],
+                    "work_state": card.get("work_state"),
+                })
         tmux = shutil.which("tmux")
         if not tmux:
             return self._reply(503, {"error": "tmux not found"})
@@ -6060,7 +6587,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                      "hint": "AI 没给出建议,稍后再试"})
         return self._reply(200, {"suggestions": sugg})
 
-    def _close_terminal(self, sid: str, kill_holder: bool = False) -> bool:
+    def _close_terminal(self, sid: str, kill_holder: bool = False,
+                        reason: str | None = None) -> bool:
         """Close the ttyd — i.e. the VIEW — for a session, without writing an HTTP
         response (reusable from teardown paths mid-request).
 
@@ -6074,40 +6602,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
         kill_holder=True is for the one path that genuinely wants the session gone —
         restarting it under a different launcher (happy)."""
-        ent = _TERMINALS.get(sid)
-        if not ent:
-            return True
-        if ent.get("pid"):
-            try:
-                if not _stop_terminal_adapter(
-                        sid, ent, reason="terminal view close"):
-                    return False
-            except Exception:
-                return False
-        hn = ent.get("holder")
-        if kill_holder and hn:
-            # Spawned cards name the holder after their TOKEN and are re-keyed to the
-            # sid on capture — the entry's "name" is authoritative; the sid-derived
-            # guess is only a fallback for legacy entries.
-            if not _stop_terminal_holder(
-                    sid, ent, reason="explicit terminal refresh"):
-                return False
-        if kill_holder:
-            _TERMINALS.pop(sid, None)
-        else:
-            ent["last_adapter_pid"] = ent.get("pid")
-            ent["pid"] = None
-            ent["port"] = None
-            ent["interactive"] = False
-            ent["adapter_status"] = "disconnected"
-        _control_terminal_observed(
-            sid, ent, transport_phase="disconnected",
-            holder_phase="exited" if kill_holder else "alive",
-            event_id="terminal-closed::" + str(ent.get("terminal_id") or sid)
-            + "::" + str(time.time_ns()),
+        return _close_terminal_runtime(
+            sid, kill_holder=kill_holder,
+            reason=(reason or ("explicit terminal refresh" if kill_holder
+                               else "terminal view close")),
         )
-        _persist_terminal_registry()
-        return True
 
     def _handle_terminal_close(self, body: dict):
         """Kill the ttyd spawned for a session (called when the cockpit closes
@@ -6124,6 +6623,66 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     "retryable": True,
                 })
         return self._reply(200, {"ok": True, "stale": bool(sid and not accepted)})
+
+    def _handle_terminal_adapter_refresh(self, body: dict):
+        """Rebuild only the ttyd view while preserving the live Agent holder.
+
+        This is the bounded self-heal/renderer-upgrade path. It deliberately
+        does not close the workbench tab, kill tmux, resume a Session or change
+        Card/Attention state. The browser reloads the returned route after the
+        new adapter is published.
+        """
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(
+                503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
+        sid = (body.get("sid") or "").strip()
+        if not sid:
+            return self._reply(400, {"error": "sid required"})
+        _rekey_captured_terminals()
+        with _term_lock(sid):
+            ent = _TERMINALS.get(sid)
+            observation = _observe_terminal_chain(
+                ent or {}, force_holder_probe=True, force_adapter_probe=False)
+            if not ent or not observation.holder_alive:
+                return self._reply(409, {
+                    "error": "live terminal holder required",
+                    "hint": "Agent holder 已退出；请使用普通重开或“重新载入会话”。",
+                    "retryable": True,
+                })
+            if ent.get("pid"):
+                try:
+                    stopped = _stop_terminal_adapter(
+                        sid, ent, reason="explicit adapter refresh")
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "终端身份已变化，已拒绝替换过期 adapter，请重试。",
+                        "retryable": True,
+                    })
+            try:
+                refreshed = _spawn_holder_adapter(ttyd, sid, ent)
+            except Exception as error:
+                return self._reply(500, {
+                    "error": str(error),
+                    "hint": "ttyd adapter 重建失败；Agent holder 仍保持运行。",
+                    "retryable": True,
+                })
+            _TERMINALS[sid] = refreshed
+            _persist_terminal_registry()
+            _control_terminal_observed(
+                sid, refreshed, transport_phase="connecting",
+                holder_phase="alive")
+            time.sleep(0.4)
+            return self._reply(200, {
+                "ok": True,
+                "url": self._term_url(sid),
+                "sid": sid,
+                "renderer": _ttyd_renderer(),
+                "adapter_refreshed": True,
+            })
 
     def _handle_terminal_refresh(self, body: dict):
         """Discard Stray's current ttyd + Agent holder and resume the same card
@@ -6266,12 +6825,34 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         (`claude --resume` or `codex resume`) and return its URL. Needs ttyd;
         ttyd absent → 503 with hint
         (the webterminal IS the access path — zellij fallback retired 2026-06-11)."""
-        ttyd = shutil.which("ttyd")
-        if not ttyd:
-            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         sid = (body.get("sid") or "").strip()
         if not sid:
             return self._reply(400, {"error": "sid required"})
+        store = _control_store()
+        if store is not None:
+            try:
+                card_id = store.resolve_card_id(sid)
+                card = store.card(card_id) if card_id else None
+            except Exception as error:
+                if _control_authoritative() or _control_required():
+                    return self._reply(503, {
+                        "error": "control_plane_unavailable",
+                        "detail": str(error),
+                    })
+                card = None
+            if card and card.get("runtime_policy") == "hibernated":
+                return self._reply(409, {
+                    "error": "card_hibernated",
+                    "hint": "该卡片已休眠；先点击“继续”再启动终端。",
+                    "retryable": False,
+                    "can_continue": True,
+                    "card_id": card["id"],
+                    "work_state": card.get("work_state"),
+                    "runtime_policy": "hibernated",
+                })
+        ttyd = shutil.which("ttyd")
+        if not ttyd:
+            return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         # SessionStart may have captured a Codex sid since the last cockpit
         # poll. Complete token -> sid handoff before deciding to resume, or a
         # direct click can miss the still-live token terminal and start a
@@ -6366,6 +6947,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         "hint": "终端身份已变化，已拒绝恢复过期进程，请重试。",
                         "retryable": True,
                     })
+            if (ex.get("holder_id") and ex.get("holder")
+                    and not observation.holder_alive
+                    and not _finish_absent_terminal_holder(
+                        sid, ex, reason="holder absent before terminal resume")):
+                ex["last_adapter_pid"] = ex.get("pid")
+                ex["pid"] = None
+                ex["port"] = None
+                ex["interactive"] = False
+                ex["adapter_status"] = "disconnected"
+                _persist_terminal_registry()
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "终端持有者状态刚刚变化，已拒绝覆盖，请重试。",
+                    "retryable": True,
+                })
             _TERMINALS.pop(sid, None)
             _persist_terminal_registry()
 
@@ -6558,6 +7154,20 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         "hint": "闲聊终端身份已变化，已拒绝恢复过期进程，请重试。",
                         "retryable": True,
                     })
+            if (ex.get("holder_id") and ex.get("holder")
+                    and not _finish_absent_terminal_holder(
+                        term_key, ex, reason="holder absent before chat resume")):
+                ex["last_adapter_pid"] = ex.get("pid")
+                ex["pid"] = None
+                ex["port"] = None
+                ex["interactive"] = False
+                ex["adapter_status"] = "disconnected"
+                _persist_terminal_registry()
+                return self._reply(409, {
+                    "error": "terminal changed",
+                    "hint": "闲聊终端持有者状态刚刚变化，已拒绝覆盖，请重试。",
+                    "retryable": True,
+                })
             _TERMINALS.pop(term_key, None)
             _persist_terminal_registry()
 
@@ -6975,6 +7585,37 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 pass
         return []
 
+    def _close_card_terminals(self, card_id: str) -> tuple[bool, list[str]]:
+        """Stop every durable runtime process owned by one hibernating Card.
+
+        A Card can be addressed by its stable id while the in-memory terminal
+        is still keyed by a launch token or Session id.  Match only identities
+        already owned by the Card in SQLite; cwd/tmux process scans are not
+        ownership evidence. The already-committed work state determines the
+        audit reason; delete keeps its stricter tombstone wording while
+        park/complete/archive are reversible runtime hibernation.
+        """
+        reason = "card runtime hibernation"
+        store = _control_store()
+        if store is not None:
+            try:
+                card = store.card(card_id) or {}
+                state = str(card.get("work_state") or "")
+                reason = (
+                    "card deletion" if state in {"deleting", "deleted"}
+                    else f"card {state} hibernation" if state
+                    else reason
+                )
+            except Exception:
+                pass
+        return _stop_card_runtimes(
+            card_id,
+            close_current=lambda identity, kill_holder=False: self._close_terminal(
+                identity, kill_holder=kill_holder, reason=reason,
+            ),
+            reason=reason,
+        )
+
     def _control_work_state(self, identity: str, state: str, *,
                             close_workbench: bool | None = None,
                             expected_generation: int | None = None,
@@ -7072,6 +7713,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "work_state": state,
         })
 
+    def _reply_runtime_convergence_error(self, card: dict | None,
+                                         state: str,
+                                         identities: list[str]):
+        """The desired state committed but one exact runtime did not stop."""
+        return self._reply(409, {
+            "error": "card_runtime_convergence_failed",
+            "detail": "卡片已标记为休眠，但至少一个终端进程身份发生变化；请重试。",
+            "committed": bool(card),
+            "retryable": True,
+            "card_id": (card or {}).get("id"),
+            "work_state": state,
+            "runtime_policy": (card or {}).get("runtime_policy"),
+            "runtime_identities": identities,
+        })
+
     def _project_deleted_tombstone(self, iid: str, sessions: list[str],
                                    now: str) -> None:
         """Project an already-committed delete into the legacy assembler guard."""
@@ -7117,8 +7773,19 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 event_id=(base_event_id + "::deleting") if base_event_id else None,
                 **lifecycle_args,
             )
+            card_id = (control_card or {}).get("id") or iid
+            cleaned, terminal_identities = self._close_card_terminals(card_id)
+            if not cleaned:
+                return self._reply(409, {
+                    "error": "card_delete_cleanup_failed",
+                    "hint": "卡片已进入删除中，但终端身份发生变化；请重试删除。",
+                    "committed": True,
+                    "retryable": True,
+                    "card_id": card_id,
+                    "work_state": "deleting",
+                })
             control_card = self._control_work_state(
-                iid, "deleted",
+                card_id, "deleted",
                 event_id=(base_event_id + "::deleted") if base_event_id else None,
                 **lifecycle_args,
             )
@@ -7172,6 +7839,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "ok": True,
                 "card_id": (control_card or {}).get("id") or iid,
                 "work_state": "deleted",
+                "closed_terminals": terminal_identities,
             })
         except Exception as e:
             return self._reply_projection_error(e, control_card, "deleted")
@@ -7215,6 +7883,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             )
         except _LifecycleCommandError as error:
             return self._reply_lifecycle_error(error)
+        if control_card:
+            stopped, identities = self._close_card_terminals(control_card["id"])
+            if not stopped:
+                return self._reply_runtime_convergence_error(
+                    control_card, "parked", identities,
+                )
         try:
             with _cache_lock("overrides"):
                 doc = _load_parked()
@@ -7333,6 +8007,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 )
             except _LifecycleCommandError as error:
                 return self._reply_lifecycle_error(error)
+            if control_card:
+                stopped, identities = self._close_card_terminals(control_card["id"])
+                if not stopped:
+                    return self._reply_runtime_convergence_error(
+                        control_card, "archived", identities,
+                    )
             try:
                 with _cache_lock("overrides"):
                     ws_dir = ARCHIVE_DIR / safe_dir_name(ws_name)
@@ -7360,6 +8040,84 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 )
         except Exception as e:
             return self._reply(500, {"error": str(e)})
+
+    def _handle_complete_card(self, body: dict):
+        """Explicit user completion: persist desired hibernation, then drain."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        try:
+            control_card = self._control_work_state(
+                iid, "completed", **self._lifecycle_args(body, "complete"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        if control_card:
+            stopped, identities = self._close_card_terminals(control_card["id"])
+            if not stopped:
+                return self._reply_runtime_convergence_error(
+                    control_card, "completed", identities,
+                )
+        return self._reply(200, {
+            "ok": True,
+            "card_id": (control_card or {}).get("id") or iid,
+            "work_state": "completed",
+            "runtime_policy": "hibernated",
+        })
+
+    def _handle_continue_card(self, body: dict):
+        """Explicitly reactivate a parked/completed Card before terminal open."""
+        iid = (body.get("id") or "").strip()
+        if not iid:
+            return self._reply(400, {"error": "id required"})
+        store = _control_store()
+        try:
+            resolved = store.resolve_card_id(iid) if store is not None else None
+            card = store.card(resolved) if (store is not None and resolved) else None
+        except Exception as error:
+            if _control_authoritative() or _control_required():
+                return self._reply(503, {
+                    "error": "control_plane_unavailable",
+                    "detail": str(error),
+                })
+            resolved = None
+            card = None
+        if card and card.get("work_state") == "archived":
+            return self._reply(409, {
+                "error": "restore_required",
+                "hint": "归档卡片需先恢复到看板。",
+                "card_id": card["id"],
+            })
+        try:
+            control_card = self._control_work_state(
+                iid, "active", close_workbench=False,
+                **self._lifecycle_args(body, "continue"),
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        # Parked JSON is a compatibility projection. Clear it after the
+        # authoritative active policy commits so assembler refresh cannot put
+        # the card back into the parked band.
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            with _cache_lock("overrides"):
+                doc = _load_parked()
+                doc["parked"] = [
+                    entry for entry in (doc.get("parked") or [])
+                    if not isinstance(entry, dict) or entry.get("id") != iid
+                ]
+                doc["version"] = 1
+                doc["updated_at"] = now
+                _atomic_write_json(PARKED_JSON, doc)
+        except Exception as error:
+            return self._reply_projection_error(error, control_card, "active")
+        return self._reply(200, {
+            "ok": True,
+            "card_id": (control_card or {}).get("id") or iid,
+            "work_state": "active",
+            "runtime_policy": "active",
+        })
 
     def _handle_term_theme(self, body: dict):
         """切终端主题 → 设成全局默认(持久化)。body {"key": "dracula", "theme": {palette}}。
@@ -8144,6 +8902,70 @@ def _diagnose_duplicate_ttyds() -> list[dict]:
     return conflicts
 
 
+def _reap_retired_terminal_adapters() -> int:
+    """Stop superseded ttyd instances using durable per-process authority.
+
+    A process scan alone is never destructive authority: another isolated
+    Stray instance may legitimately own the observed ttyd.  The v6 adapter
+    ledger records this cache owner's exact route/port/PID before the current
+    projection can replace it. Only those retiring rows are eligible here.
+    """
+    if not _owns_terminal_registry():
+        return 0
+    store = _control_store()
+    if store is None:
+        return 0
+    store.retire_unclaimed_terminal_adapters()
+    rows = _process_rows()
+    reaped = 0
+    for adapter in store.terminal_adapters(states=("retiring",)):
+        adapter_id = str(adapter["id"])
+        pid = adapter.get("pid")
+        if pid is None:
+            # Crash after durable route/port reservation but before PID publish.
+            # Adopt only a unique exact process, otherwise retain evidence for
+            # doctor rather than guessing.
+            pid = _registered_ttyd_pid(adapter, rows)
+            if pid is None:
+                matches = [
+                    observed_pid for observed_pid, (_ppid, argv) in rows.items()
+                    if _ttyd_process_identity(argv)
+                    == (str(adapter["route_key"]), int(adapter["port"]))
+                ]
+                if matches:
+                    continue
+                store.finish_terminal_adapter(
+                    adapter_id, state="stopped",
+                    reason="retired reservation has no process",
+                )
+                reaped += 1
+                continue
+            if not store.claim_reserved_terminal_adapter(adapter_id, pid=int(pid)):
+                continue
+            adapter["pid"] = int(pid)
+        entry = {
+            "adapter_id": adapter_id,
+            "route_key": adapter["route_key"],
+            "pid": int(pid),
+            "port": int(adapter["port"]),
+        }
+        if not _pid_alive(pid):
+            store.finish_terminal_adapter(
+                adapter_id, state="stopped",
+                reason="retired adapter already exited",
+            )
+            reaped += 1
+            continue
+        if not _ttyd_process_matches(entry, rows):
+            continue
+        if _stop_terminal_adapter(
+            str(adapter["identity_key"]), entry,
+            reason="superseded terminal adapter",
+        ):
+            reaped += 1
+    return reaped
+
+
 def _terminal_reaper_loop(stop_event) -> None:
     """Periodically reap leaked/blank webterminals (see _reap_dead_terminals).
     A ttyd whose tmux holder died serves a black screen and leaks a port; a full
@@ -8152,9 +8974,12 @@ def _terminal_reaper_loop(stop_event) -> None:
     while not stop_event.wait(90.0):
         try:
             _diagnose_duplicate_ttyds()
-            n = _reap_dead_terminals()
-            if n:
-                print(f"[serve] terminal-reaper: reaped {n} dead/blank webterminal(s)",
+            retired = _reap_retired_terminal_adapters()
+            dead = _reap_dead_terminals()
+            if retired or dead:
+                print(
+                    "[serve] terminal-reaper: "
+                    f"reaped {retired} superseded and {dead} dead/blank webterminal(s)",
                       file=sys.stderr)
         except Exception:
             pass
@@ -8363,11 +9188,23 @@ def serve(open_browser: bool = True, lan: bool = False):
         # Recover embedded terminals only after the serve-owned schema
         # migration. Ordinary startup reads SQLite, never terminals.json.
         _load_terminals()
+        retired_adapters = _reap_retired_terminal_adapters()
+        if retired_adapters:
+            print(
+                "[serve] terminal ownership: reaped "
+                f"{retired_adapters} superseded adapter(s)"
+            )
         reconciled = _control_reconcile_startup()
         if any(reconciled.values()):
             print("[serve] control plane: reconciled runtime "
                   + json.dumps(reconciled, ensure_ascii=False, sort_keys=True))
-        attention = _drain_attention_inbox()
+        hibernated = _converge_hibernated_card_runtimes()
+        if hibernated["cards"] or hibernated["failed"]:
+            print(
+                "[serve] control plane: converged hibernated runtime "
+                + json.dumps(hibernated, ensure_ascii=False, sort_keys=True)
+            )
+        attention = _drain_attention_inbox(retry_deferred=True)
         if any(attention.get(key) for key in ("applied", "rejected", "deferred")):
             print("[serve] attention inbox: "
                   + json.dumps(attention, ensure_ascii=False, sort_keys=True))
@@ -8475,6 +9312,12 @@ def serve(open_browser: bool = True, lan: bool = False):
         # scheduler dies with it. Daemon thread so it can't keep the
         # process alive past httpd.shutdown().
         stop_scheduler = threading.Event()
+        threading.Thread(
+            target=_attention_inbox_loop,
+            args=(stop_scheduler,),
+            daemon=True,
+            name="ccw-attention-inbox",
+        ).start()
         if not _NO_BG:
             sched_thread = threading.Thread(
                 target=_derived_scheduler_loop,
@@ -8486,7 +9329,7 @@ def serve(open_browser: bool = True, lan: bool = False):
             print("[serve] derived scheduler: tips every 2h, weekly Fri noon",
                   file=sys.stderr)
 
-            # DD-053: current-map Provider facts refresh independently of AI.
+            # DD-055: current-map Provider facts refresh independently of AI.
             if (_status_refresh is not None and _TASK_MAP is not None
                     and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,
