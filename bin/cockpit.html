@@ -901,6 +901,11 @@
   .tl-txt{text-align:center;font-size:12.5px;line-height:1.6;color:var(--ink-dim)}
   .tl-txt b{color:#d8d8de;font-weight:500}
   .tl-sub{display:block;color:#8a8a93;font-size:11px;margin-top:3px}
+  .tl-action{min-width:112px;height:34px;padding:0 16px;border:1px solid color-mix(in srgb,var(--run) 55%,transparent);border-radius:8px;background:var(--run-bg);color:var(--run);font:600 12px var(--sans);cursor:pointer}
+  .tl-action:hover{border-color:var(--run);background:color-mix(in srgb,var(--run) 16%,transparent)}
+  .term-loading.is-error .tl-spin{display:flex;align-items:center;justify-content:center;border-color:rgba(224,175,104,.36);animation:none;color:var(--needs);font:700 16px/1 var(--sans)}
+  .term-loading.is-error .tl-spin::after{content:'!'}
+  .term-loading.is-error .tl-msg{color:#ececf1}
   @keyframes tlspin{to{transform:rotate(360deg)}}
   /* 所有终端 iframe 绝对定位【重叠】,始终保有完整尺寸;非激活的只用 visibility 藏起来。
      绝不能用 display:none —— 那会把 iframe 的布局尺寸塌成 0,xterm 于是把自己报成 2x1,
@@ -2708,7 +2713,7 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="tsp"></span><span class="reader-count"></span><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden aria-live="polite"><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div><button class="tl-action" hidden onclick="retryTermFromLoading()">重试终端</button></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       // Side rails are real parts of the work surface. Keep all blank/header
       // clicks inside them so neither the DOM backdrop nor native shell can
@@ -2836,8 +2841,8 @@
         const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
         const j=await r.json().catch(()=>({}));
         if(r.ok && j.url){ addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid){setActiveTerm(sid);toast(t('tt_reconnected','终端已重连'));}else renderTermTabs(m.dataset.sid); }
-        else if(WORKBENCH.isCurrent(openToken)){ toast((j&&j.hint)||t('tt_reconnect_fail','终端无法重连')); }
-      }catch(_){}
+        else if(WORKBENCH.isCurrent(openToken)){showTermError(sid,'终端暂时无法连接',(j&&j.hint)||j.error||'卡片与会话仍已保留，可以重试终端连接');}
+      }catch(err){if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端连接请求失败',(err&&err.message)||'无法连接本地 Stray 服务，请稍后重试');}
       return;
     }
     termFirstOpenHint();   // one-time new-user note: don't drive one session in two places
@@ -2848,10 +2853,8 @@
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ setTermLoadingStage(sid,t('tt_connecting','终端已启动 · 正在建立连接…'),t('tt_connecting_sub','阶段 2/3 · ttyd / WebSocket'));addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);return; }
       m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
-      hideTermLoading(sid);
-      if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }
-      if(WORKBENCH.isCurrent(openToken))toast(j.hint||j.error||t('tt_open_fail','打开终端失败'));
-    }catch(_){ m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);hideTermLoading(sid);if(WORKBENCH.isCurrent(openToken))toast(t('tt_open_fail','打开终端失败')); }
+      if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端未能启动',String(j.error||'').indexOf('ttyd')>=0?t('tt_no_ttyd','未装 ttyd:brew install ttyd'):(j.hint||j.error||t('tt_open_fail','打开终端失败')));
+    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端连接请求失败',(err&&err.message)||t('tt_open_fail','打开终端失败'));}
     finally{_openingTerminals.delete(sid);}
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
@@ -2882,14 +2885,19 @@
   let _termLoadingTicker=0;const _termLoadingStates=new Map();
   function paintTermLoading(sid){const m=document.getElementById('termModal'),o=m&&m.querySelector('.term-loading');if(!o)return;
     const key=String(sid||''),state=_termLoadingStates.get(key);clearInterval(_termLoadingTicker);_termLoadingTicker=0;
-    if(!state){o.hidden=true;return;}
-    o.dataset.sid=key;o.querySelector('.tl-msg').textContent=state.msg;const tick=()=>{const sec=Math.max(0,(performance.now()-state.started)/1000);o.querySelector('.tl-sub').textContent=state.sub+' · '+sec.toFixed(1)+'s';};
-    tick();o.hidden=false;_termLoadingTicker=setInterval(tick,200);
+    if(!state){o.hidden=true;o.classList.remove('is-error');return;}
+    o.dataset.sid=key;o.classList.toggle('is-error',!!state.error);o.querySelector('.tl-msg').textContent=state.msg;const action=o.querySelector('.tl-action');if(action)action.hidden=!state.error;
+    const tick=()=>{const sec=Math.max(0,(performance.now()-state.started)/1000);o.querySelector('.tl-sub').textContent=state.error?state.sub:(state.sub+' · '+sec.toFixed(1)+'s');};
+    tick();o.hidden=false;if(!state.error)_termLoadingTicker=setInterval(tick,200);
   }
   function showTermLoading(msg,sub,sid){const m=document.getElementById('termModal');if(!m)return;const key=String(sid||'');let state=_termLoadingStates.get(key);
-    if(!state){state={started:performance.now(),msg:'',sub:''};_termLoadingStates.set(key,state);}state.msg=msg||t('tt_starting','正在启动终端…');state.sub=sub||'';
+    if(!state){state={started:performance.now(),msg:'',sub:''};_termLoadingStates.set(key,state);}state.started=state.error?performance.now():state.started;state.error=false;state.msg=msg||t('tt_starting','正在启动终端…');state.sub=sub||'';
     if(sid)WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid,phase:'loading'});if(String(m.dataset.sid||'')===key||(!m.dataset.sid&&!sid))paintTermLoading(key);
   }
+  function showTermError(sid,msg,sub){const m=document.getElementById('termModal');if(!m)return;const key=String(sid||m.dataset.sid||'');_termLoadingStates.set(key,{started:performance.now(),msg:msg||'终端连接失败',sub:sub||'卡片与会话仍已保留，可以重试终端连接',error:true});
+    if(key)WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:key,phase:'error'});if(String(m.dataset.sid||'')===key)paintTermLoading(key);renderTermIdentity(key);
+  }
+  function retryTermFromLoading(){const m=document.getElementById('termModal'),o=m&&m.querySelector('.term-loading'),sid=String((o&&o.dataset.sid)||(m&&m.dataset.sid)||'');if(!sid)return;void openTerminal(null,sid,true);}
   function setTermLoadingStage(sid,msg,sub){const key=String(sid||'');if(_termLoadingStates.has(key))showTermLoading(msg,sub,sid);}
   function hideTermLoading(sid){const m=document.getElementById('termModal'),o=m&&m.querySelector('.term-loading');if(!o)return;const key=String(sid!=null?sid:(o.dataset.sid||m.dataset.sid||''));_termLoadingStates.delete(key);if(String(o.dataset.sid||'')===key)paintTermLoading(m.dataset.sid||'');}
   // ── 终端配色主题(纯前端·实时) ────────────────────────────────────────────
@@ -3002,13 +3010,12 @@
           text=text.trim();
         }catch(_){}
         // A proxy 404 is an HTML/JSON document too; its body text must never be
-        // mistaken for the first terminal frame. Remove the broken iframe and
-        // either reopen a real session or discard a dead ephemeral new-* tab.
+        // mistaken for the first terminal frame. A broken transport is a state
+        // inside this tab, never user intent to close the tab. Keep navigation
+        // stable and expose an explicit, retryable error in the current card.
         if(text&&(/terminal not found|terminal not running/.test(text))){
-          const brokenSid=f.dataset.sid;f.remove();hideTermLoading(brokenSid);
-          WORKBENCH.dispatch({type:'TAB_CLOSE',sid:brokenSid});persistTermIntent('close',brokenSid);renderTermTabs();
-          if(String(brokenSid).indexOf('new-')!==0)setTimeout(()=>void openTerminal(null,brokenSid,true),0);
-          else toast('新会话终端未能启动，已移除失效标签；请重新新建任务。',6000);
+          const brokenSid=f.dataset.sid;f.remove();renderTermTabs(brokenSid);
+          showTermError(brokenSid,String(brokenSid).indexOf('new-')===0?'新会话终端未能启动':'终端连接已失效','卡片与会话仍已保留。请重试终端；若仍失败，可使用“↻ 视图”仅重建 ttyd 显示层。');
           return;
         }
         if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
@@ -3135,11 +3142,16 @@
     m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[];
     for(const t of list){const sid=t&&t.sid;if(!sid||_closingTerms.has(sid)||!t.url)continue;const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(!f||f.dataset.pending){if(document.body.classList.contains('surface-mode')&&sid!==(preferred||_foregroundTerminalPending||m.dataset.sid)){queueBackgroundTerminal(m,t);continue;}addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
-    const frames=[...m.querySelectorAll('.termstack iframe')];
-    if(!frames.length){const tabs=m.querySelector('.termtabs');if(tabs)tabs.innerHTML='';return opened;}
+    const frames=[...m.querySelectorAll('.termstack iframe')],durable=new Set(WORKBENCH.tabs().sids||[]);
+    if(!frames.length){renderTermTabs(preferredActive||m.dataset.sid||WORKBENCH.tabs().active||'');return opened;}
     const hasPreferred=preferred&&frames.some(f=>f.dataset.sid===preferred);
     const hadActive=frames.some(f=>f.dataset.sid===m.dataset.sid);
-    const cur=hasPreferred?preferred:(hadActive?m.dataset.sid:frames[0].dataset.sid);
+    // Adapter presence is transport state, not navigation authority. Preserve a
+    // durable active tab even while its iframe is reconnecting or failed; only
+    // an explicit user close may select a neighbouring tab.
+    const durablePreferred=preferredActive&&durable.has(preferredActive)?preferredActive:'';
+    const durableCurrent=m.dataset.sid&&durable.has(m.dataset.sid)?m.dataset.sid:'';
+    const cur=durablePreferred||durableCurrent||(hasPreferred?preferred:(hadActive?m.dataset.sid:frames[0].dataset.sid));
     if(m.dataset.sid!==cur)setActiveTerm(cur);else if(changed)renderTermTabs(cur);
     return opened;
   }

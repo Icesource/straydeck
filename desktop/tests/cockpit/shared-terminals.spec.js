@@ -416,6 +416,52 @@ test('an optimistic pending iframe without a real owner cannot block terminal re
   await expect(page.locator('iframe[data-sid="stale-pending"]')).not.toHaveAttribute('data-pending', '1');
 });
 
+test('terminal failure stays in the requested tab, explains the error, and retries explicitly', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'neighbour', url: 'about:blank#neighbour' }],
+    tabState: { sids: ['neighbour'], active: 'neighbour' },
+  });
+  await page.evaluate(async () => {
+    const baseFetch = window.fetch;
+    window.fetch = (url, opts) => {
+      const body = JSON.parse((opts && opts.body) || '{}');
+      if (String(url).endsWith('/api/terminal') && body.sid === 'broken-card') {
+        return Promise.resolve({
+          ok: false,
+          status: 404,
+          json: () => Promise.resolve({ error: 'terminal not found', hint: '现有 holder 暂时没有 ttyd adapter' }),
+        });
+      }
+      return baseFetch(url, opts);
+    };
+    await window.openTerminal(null, 'broken-card');
+    window.fetch = baseFetch;
+  });
+
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /broken-card/);
+  await expect(page.locator('.term-loading')).toHaveClass(/is-error/);
+  await expect(page.locator('.term-loading .tl-msg')).toContainText('终端未能启动');
+  await expect(page.locator('.term-loading .tl-sub')).toContainText('holder');
+  await expect(page.locator('.term-loading .tl-action')).toBeVisible();
+  const failedTabs = await page.evaluate(() => WORKBENCH.tabs());
+  expect(failedTabs.sids).toContain('broken-card');
+  expect(failedTabs.active).toBe('broken-card');
+
+  // Live-terminal reconciliation may remove an iframe, but it must never turn
+  // transport failure into navigation to the nearest healthy tab.
+  await page.evaluate(async () => {
+    window.__SERVER_TERMS = [{ sid: 'neighbour', url: 'about:blank#neighbour' }];
+    window.__TAB_STATE = { sids: ['neighbour', 'broken-card'], active: 'broken-card' };
+    await window.syncOpenTerminals();
+  });
+  expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('broken-card');
+  await expect(page.locator('.ttab.on')).toHaveAttribute('title', /broken-card/);
+
+  await page.locator('.term-loading .tl-action').click();
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS.filter(s => s === 'broken-card').length)).toBeGreaterThan(0);
+  await expect(page.locator('iframe[data-sid="broken-card"]')).toHaveCount(1);
+});
+
 test('desktop board terminal click routes to the one native worksurface, never an inline Opt 3 modal', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {
