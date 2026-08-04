@@ -20,7 +20,8 @@ test('V3-light rails remain outside the terminal on a laptop viewport', async ({
     modal.style.display = 'flex';
     for (const el of modal.querySelectorAll('.termside,.termres')) el.hidden = false;
   });
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => document.querySelector('.termbox').getAnimations()
+    .every(animation => animation.playState === 'finished'));
 
   const geometry = await page.evaluate(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
