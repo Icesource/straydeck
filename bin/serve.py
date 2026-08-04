@@ -929,8 +929,24 @@ def _persist_terminal_registry() -> bool:
                     )
         return True
     except Exception as error:
-        print(f"[serve] terminal registry persistence failed: {error}",
-              file=sys.stderr)
+        invalid_adapters = [
+            {
+                "identity": identity,
+                "adapter_status": entry.get("adapter_status"),
+                "has_pid": entry.get("pid") is not None,
+                "has_port": entry.get("port") is not None,
+                "holder": entry.get("name"),
+            }
+            for identity, entry in _TERMINALS.items()
+            if isinstance(entry, dict)
+            and entry.get("adapter_id")
+            and entry.get("port") is None
+        ]
+        print(
+            "[serve] terminal registry persistence failed: "
+            f"{error}; invalid_adapters={invalid_adapters}",
+            file=sys.stderr,
+        )
         return False
 
 
@@ -6934,7 +6950,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             try:
                 _TERMINALS[sid] = _spawn_holder_adapter(ttyd, sid, ex)
             except Exception as error:
-                return self._reply(500, {"error": str(error), "recovery": "reattach"})
+                return self._reply(500, {
+                    "error": str(error),
+                    "error_code": "terminal_reattach_failed",
+                    "hint": (
+                        "终端显示层暂时无法重新挂接；卡片、会话和正在运行的 "
+                        "Agent 均已保留。请点击“重试终端”。"
+                    ),
+                    "recovery": "reattach",
+                    "retryable": True,
+                })
             _persist_terminal_registry()
             _control_terminal_observed(
                 sid, _TERMINALS[sid], transport_phase="connecting",
@@ -7381,7 +7406,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         "failed", error_code="terminal_reservation_failed",
                         error_detail=str(error)),
                     context="terminal reservation failure")
-            return self._reply(500, {"error": str(error), **control_payload})
+            return self._reply(500, {
+                "error": str(error),
+                "error_code": "terminal_reservation_failed",
+                "hint": (
+                    "终端路由暂时无法保存；卡片已保留并标记为启动失败，"
+                    "没有消息被误发到其他卡片。请稍后重新新建。"
+                ),
+                "retryable": True,
+                **control_payload,
+            })
         try:
             proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     env=child_env, start_new_session=True)
