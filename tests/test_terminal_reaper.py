@@ -275,6 +275,38 @@ class TestTerminalStopAuthority(unittest.TestCase):
         self.assertEqual(persisted[1]["sid"]["pid"], 42)
         self.assertEqual(published["adapter_status"], "connecting")
 
+    def test_persist_converges_legacy_holder_only_adapter_projection(self):
+        old = serve._TERMINALS
+        stale = {
+            "adapter_id": "adapter::stale",
+            "pid": None,
+            "port": None,
+            "adapter_status": "disconnected",
+            "holder": "tmux",
+            "name": "stray-stale",
+        }
+        healthy = {
+            "adapter_id": "adapter::healthy",
+            "pid": 42,
+            "port": 9010,
+            "adapter_status": "interactive",
+        }
+        serve._TERMINALS = {"stale": stale, "healthy": healthy}
+        store = mock.Mock()
+        store.sync_terminal_runtime.return_value = {}
+        try:
+            with mock.patch.object(serve, "_owns_terminal_registry",
+                                   return_value=True), \
+                 mock.patch.object(serve, "_control_store", return_value=store):
+                self.assertTrue(serve._persist_terminal_registry())
+        finally:
+            serve._TERMINALS = old
+
+        self.assertIsNone(stale["adapter_id"])
+        self.assertEqual(stale["last_adapter_id"], "adapter::stale")
+        self.assertEqual(healthy["adapter_id"], "adapter::healthy")
+        store.sync_terminal_runtime.assert_called_once()
+
     def test_stop_without_owner_lease_never_reaches_process_kill(self):
         with mock.patch.object(serve, "_owns_terminal_registry",
                                return_value=False), \
@@ -841,6 +873,7 @@ class TestTerminalRecovery(unittest.TestCase):
     def test_reaper_retains_holder_identity_when_only_ttyd_dies(self):
         old = serve._TERMINALS
         entry = {
+            "adapter_id": "adapter::dead",
             "pid": 7, "port": 456, "holder": "tmux", "name": "stray-token",
             "based": True, "spawned_at": 1, "terminal_id": "terminal::one",
         }
@@ -858,6 +891,8 @@ class TestTerminalRecovery(unittest.TestCase):
         assert retained["name"] == "stray-token"
         assert retained["pid"] is None
         assert retained["port"] is None
+        assert retained["adapter_id"] is None
+        assert retained["last_adapter_id"] == "adapter::dead"
         assert retained["adapter_status"] == "disconnected"
         observed.assert_called_once()
 

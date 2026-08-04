@@ -878,6 +878,28 @@ def _owns_terminal_registry() -> bool:
     )
 
 
+def _detach_terminal_adapter(entry: dict) -> dict:
+    """Converge one runtime projection to holder-only/disconnected.
+
+    The durable adapter ledger keeps the historical adapter identity.  The
+    current runtime projection must not retain that identity after its port and
+    process are gone: ``adapter_id`` without ``port`` is not a partial adapter,
+    it is an invalid state that can poison the registry's atomic SQLite sync.
+    """
+    adapter_id = entry.get("adapter_id")
+    pid = entry.get("pid")
+    if adapter_id:
+        entry["last_adapter_id"] = adapter_id
+    if pid:
+        entry["last_adapter_pid"] = pid
+    entry["adapter_id"] = None
+    entry["pid"] = None
+    entry["port"] = None
+    entry["interactive"] = False
+    entry["adapter_status"] = "disconnected"
+    return entry
+
+
 def _persist_terminal_registry() -> bool:
     """Persist the sole cache owner's derived runtime registry in SQLite."""
     if not _owns_terminal_registry():
@@ -887,6 +909,16 @@ def _persist_terminal_registry() -> bool:
         return False
     try:
         with _TERMINAL_REGISTRY_LOCK:
+            # Compatibility convergence for projections produced before the
+            # adapter/holder split was made strict.  Only the unambiguous
+            # holder-only state is repaired here; an active or connecting
+            # adapter with incomplete identity must still fail loudly.
+            for entry in _TERMINALS.values():
+                if (entry.get("adapter_id")
+                        and not entry.get("pid")
+                        and entry.get("port") is None
+                        and entry.get("adapter_status") == "disconnected"):
+                    _detach_terminal_adapter(entry)
             written = store.sync_terminal_runtime(_TERMINALS)
             for identity, row in written.items():
                 if identity in _TERMINALS:
@@ -1027,14 +1059,7 @@ def _discard_terminal_reservation(identity: str, reserved: dict, *,
             identity, reserved, reason="adapter spawn failed",
         )
     if keep_holder:
-        _TERMINALS[identity] = {
-            **reserved,
-            "adapter_id": None,
-            "pid": None,
-            "port": None,
-            "interactive": False,
-            "adapter_status": "disconnected",
-        }
+        _TERMINALS[identity] = _detach_terminal_adapter(dict(reserved))
     else:
         _TERMINALS.pop(identity, None)
     _persist_terminal_registry()
@@ -1268,11 +1293,7 @@ def _load_terminals() -> None:
             if not observation.retains_registry:
                 continue
             if observation.status == _terminal_supervisor.HOLDER_ONLY:
-                ent["last_adapter_pid"] = ent.get("pid")
-                ent["pid"] = None
-                ent["port"] = None
-                ent["interactive"] = False
-                ent["adapter_status"] = "disconnected"
+                _detach_terminal_adapter(ent)
             recovered[identity] = ent
         _TERMINALS = recovered
         _persist_terminal_registry()
@@ -1619,11 +1640,7 @@ def _close_terminal_runtime(identity: str, *, kill_holder: bool = False,
         if kill_holder:
             _TERMINALS.pop(identity, None)
         else:
-            ent["last_adapter_pid"] = ent.get("pid")
-            ent["pid"] = None
-            ent["port"] = None
-            ent["interactive"] = False
-            ent["adapter_status"] = "disconnected"
+            _detach_terminal_adapter(ent)
         _control_terminal_observed(
             identity, ent, transport_phase="disconnected",
             holder_phase="exited" if kill_holder else "alive",
@@ -2072,11 +2089,7 @@ def _reap_dead_terminals() -> int:
                     if not stopped:
                         keep[sid] = ent
                         continue
-                ent["last_adapter_pid"] = last_pid
-                ent["pid"] = None
-                ent["port"] = None
-                ent["interactive"] = False
-                ent["adapter_status"] = "disconnected"
+                _detach_terminal_adapter(ent)
                 _control_terminal_observed(
                     sid, ent, transport_phase="disconnected", holder_phase="alive",
                     event_id="terminal-adapter-lost::"
@@ -2103,11 +2116,7 @@ def _reap_dead_terminals() -> int:
         if (ent.get("holder_id") and ent.get("holder")
                 and not _finish_absent_terminal_holder(
                     sid, ent, reason="holder absent during terminal reap")):
-            ent["last_adapter_pid"] = ent.get("pid")
-            ent["pid"] = None
-            ent["port"] = None
-            ent["interactive"] = False
-            ent["adapter_status"] = "disconnected"
+            _detach_terminal_adapter(ent)
             keep[sid] = ent
             changed = True
             continue
@@ -6951,11 +6960,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     and not observation.holder_alive
                     and not _finish_absent_terminal_holder(
                         sid, ex, reason="holder absent before terminal resume")):
-                ex["last_adapter_pid"] = ex.get("pid")
-                ex["pid"] = None
-                ex["port"] = None
-                ex["interactive"] = False
-                ex["adapter_status"] = "disconnected"
+                _detach_terminal_adapter(ex)
                 _persist_terminal_registry()
                 return self._reply(409, {
                     "error": "terminal changed",
@@ -7157,11 +7162,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             if (ex.get("holder_id") and ex.get("holder")
                     and not _finish_absent_terminal_holder(
                         term_key, ex, reason="holder absent before chat resume")):
-                ex["last_adapter_pid"] = ex.get("pid")
-                ex["pid"] = None
-                ex["port"] = None
-                ex["interactive"] = False
-                ex["adapter_status"] = "disconnected"
+                _detach_terminal_adapter(ex)
                 _persist_terminal_registry()
                 return self._reply(409, {
                     "error": "terminal changed",
