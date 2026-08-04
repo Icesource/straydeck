@@ -58,6 +58,11 @@ CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))
 SESSIONS_DIR = CACHE_DIR / "sessions"
 STATE_FILE = CACHE_DIR / "state.json"
 
+# Bump when the derived Codex SessionSummary gains a field that must be
+# backfilled even if an old rollout has not changed since the previous scan.
+# Version 2 adds image_generation_end.saved_path → sent_files.
+_CODEX_SUMMARY_VERSION = 2
+
 
 @dataclass
 class SessionSummary:
@@ -375,7 +380,9 @@ def process_codex_file(path: Path, state: dict[str, dict[str, Any]]) -> bool:
     except OSError:
         return False
     prev = state.get(key, {})
-    if stat.st_mtime == prev.get("mtime", 0) and stat.st_size == prev.get("size", 0):
+    if (stat.st_mtime == prev.get("mtime", 0)
+            and stat.st_size == prev.get("size", 0)
+            and prev.get("summary_version") == _CODEX_SUMMARY_VERSION):
         return False
     try:
         fields = _codex_extract.summarize_rollout(path)
@@ -386,7 +393,12 @@ def process_codex_file(path: Path, state: dict[str, dict[str, Any]]) -> bool:
     valid = {f.name for f in SessionSummary.__dataclass_fields__.values()}
     summary = SessionSummary(**{k: v for k, v in fields.items() if k in valid})
     save_session(summary)
-    state[key] = {"mtime": stat.st_mtime, "size": stat.st_size, "offset": stat.st_size}
+    state[key] = {
+        "mtime": stat.st_mtime,
+        "size": stat.st_size,
+        "offset": stat.st_size,
+        "summary_version": _CODEX_SUMMARY_VERSION,
+    }
     return True
 
 

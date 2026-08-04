@@ -19,7 +19,9 @@ So:
     NOT function_call; the text is in `input`, not `arguments`). Path grammar is
     codex's own: `*** Add File: ` / `*** Update File: ` / `*** Delete File: ` /
     `*** Move to: ` (apply-patch/src/parser.rs:37-45).
-  * task_events / sent_files / recap have no codex analog → empty.
+  * task_events / recap still have no codex analog → empty.
+  * successful image generation emits ``event_msg.image_generation_end`` with
+    a durable ``saved_path``; that is Codex's structured ``sent_files`` source.
 
 Pure: takes a path, returns a plain dict of SessionSummary fields. extract.py
 wraps it into a SessionSummary (avoids a circular import).
@@ -49,6 +51,8 @@ _EDITED_FILES_LIMIT = 200
 _MENTIONED_FILES_LIMIT = 100
 _RECENT_PROMPTS = 5
 _ASSISTANT_SUMMARY_MAX = 1500
+_SENT_FILES_LIMIT = 30
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"}
 
 # Local resources are resolved and permission-checked later by ``_reader``.
 # Here we only retain path-shaped strings that the human or agent explicitly
@@ -103,6 +107,31 @@ def _remember_edited(edited: list[str], path: str) -> None:
     edited.append(path)
 
 
+def _sent_file_from_image_event(payload: dict, timestamp: str | None) -> dict | None:
+    """Map a successful Codex image-generation event to ``sent_files``.
+
+    ``saved_path`` is emitted by Codex itself, so it is a stronger signal than
+    scraping an assistant message for path-shaped text.  The file may later be
+    removed by Codex or macOS; ``/api/sent-files`` already filters missing files
+    at read time, matching the existing Claude ``SendUserFile`` contract.
+    """
+    if payload.get("status") != "completed":
+        return None
+    saved_path = payload.get("saved_path")
+    if not isinstance(saved_path, str) or not saved_path.strip():
+        return None
+    saved_path = saved_path.strip()
+    if Path(saved_path).suffix.lower() not in _IMAGE_SUFFIXES:
+        return None
+    caption = " ".join(str(payload.get("revised_prompt") or "").split())[:280]
+    return {
+        "paths": [saved_path],
+        "caption": caption,
+        "status": "normal",
+        "at": timestamp,
+    }
+
+
 def mentioned_files_from_text(text: str) -> list[str]:
     """File paths explicitly named in user/assistant prose, in stable order."""
     out: list[str] = []
@@ -154,6 +183,7 @@ def summarize_rollout(path) -> dict:
     agent_msgs: list[str] = []
     tools: list[str] = []
     edited: list[str] = []
+    sent_files: list[dict] = []
 
     for line in path.open(errors="ignore"):
         line = line.strip()
@@ -183,6 +213,13 @@ def summarize_rollout(path) -> dict:
                 m = (p.get("message") or "").strip()
                 if m:
                     agent_msgs.append(m)
+            elif pt == "image_generation_end":
+                sent = _sent_file_from_image_event(p, ts)
+                if sent:
+                    path_key = sent["paths"][0]
+                    sent_files = [e for e in sent_files
+                                  if (e.get("paths") or [None])[0] != path_key]
+                    sent_files.append(sent)
         elif t == "response_item":
             pt = p.get("type")
             if pt in ("function_call", "custom_tool_call"):
@@ -219,10 +256,10 @@ def summarize_rollout(path) -> dict:
         "edited_files": edited[-_EDITED_FILES_LIMIT:],
         "mentioned_files": mentioned_files_from_text(
             "\n".join(user_prompts + agent_msgs))[-_MENTIONED_FILES_LIMIT:],
-        # codex has no analog for these claude-specific signals:
+        # Codex still has no analog for these Claude-specific signals:
         "recap": None,
         "task_events": [],
-        "sent_files": [],
+        "sent_files": sent_files[-_SENT_FILES_LIMIT:],
         # Only real assistant messages, never raw tool/source output. Scanning
         # the whole rollout would collect example URLs from files inspected by
         # `rg`/`sed` and pollute the card with fake resources.

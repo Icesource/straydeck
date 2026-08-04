@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import _codex_extract as cx  # noqa: E402
+import extract as extract_mod  # noqa: E402
 
 
 def _write_rollout(tmp_path, lines):
@@ -88,7 +89,7 @@ def test_summarize_rollout_core_fields(tmp_path):
     assert s["tools_used"] == ["shell_command", "apply_patch"]
     assert s["edited_files"] == ["f.py"]
     assert s["mentioned_files"] == []
-    # codex has no analog for these
+    # These remain empty without their corresponding structured events.
     assert s["task_events"] == [] and s["sent_files"] == [] and s["recap"] is None
     assert s["is_automation"] is False
 
@@ -113,6 +114,60 @@ def test_summarize_rollout_keeps_existing_files_named_in_final_answer(tmp_path):
     assert cx.summarize_rollout(f)["mentioned_files"] == [
         "docs/guide.md", "/work/prototypes/demo.html",
     ]
+
+
+def test_summarize_rollout_collects_completed_generated_image(tmp_path):
+    image_path = "/Users/test/.codex/generated_images/SID-1/exec-image.png"
+    f = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "SID-1"}},
+        {"type": "event_msg", "timestamp": "2026-08-04T09:32:18Z",
+         "payload": {"type": "image_generation_end", "status": "completed",
+                     "saved_path": image_path,
+                     "revised_prompt": "wide pixel art\nwith a campfire",
+                     "result": "base64-is-not-a-path"}},
+    ])
+    assert cx.summarize_rollout(f)["sent_files"] == [{
+        "paths": [image_path],
+        "caption": "wide pixel art with a campfire",
+        "status": "normal",
+        "at": "2026-08-04T09:32:18Z",
+    }]
+
+
+def test_summarize_rollout_does_not_guess_sent_files_from_text_or_failed_events(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "event_msg", "payload": {"type": "agent_message",
+         "message": "An ordinary mentioned file: /work/reference.png"}},
+        {"type": "event_msg", "payload": {"type": "image_generation_end",
+         "status": "failed", "saved_path": "/work/failed.png"}},
+        {"type": "event_msg", "payload": {"type": "image_generation_end",
+         "status": "completed", "saved_path": "/work/not-an-image.txt"}},
+    ])
+    summary = cx.summarize_rollout(f)
+    assert summary["mentioned_files"] == ["/work/reference.png"]
+    assert summary["sent_files"] == []
+
+
+def test_process_codex_file_rebuilds_unchanged_legacy_summary_once(tmp_path, monkeypatch):
+    image_path = tmp_path / "generated.png"
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    rollout = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "SID-BACKFILL"}},
+        {"type": "event_msg", "payload": {"type": "image_generation_end",
+         "status": "completed", "saved_path": str(image_path)}},
+    ])
+    stat = rollout.stat()
+    state = {str(rollout): {
+        "mtime": stat.st_mtime, "size": stat.st_size, "offset": stat.st_size,
+    }}
+    sessions = tmp_path / "sessions"
+    monkeypatch.setattr(extract_mod, "SESSIONS_DIR", sessions)
+
+    assert extract_mod.process_codex_file(rollout, state) is True
+    saved = json.loads((sessions / "SID-BACKFILL.json").read_text())
+    assert saved["sent_files"][0]["paths"] == [str(image_path)]
+    assert state[str(rollout)]["summary_version"] == extract_mod._CODEX_SUMMARY_VERSION
+    assert extract_mod.process_codex_file(rollout, state) is False
 
 def test_edited_files_keep_recent_materials_on_long_lived_card(tmp_path, monkeypatch):
     monkeypatch.setattr(cx, "_EDITED_FILES_LIMIT", 3)

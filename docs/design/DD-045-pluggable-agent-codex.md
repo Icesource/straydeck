@@ -13,6 +13,11 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
 > 遗留产物(codex `0.91.0`,29 个会话);所有「官方语义」结论取自 developers.openai.com
 > 与 openai/codex issues,均标注来源与置信度。
 
+> **2026-08-04 更新**：新 Codex rollout 已提供结构化
+> `event_msg.image_generation_end.saved_path`。Stray 将成功事件映射到
+> `sent_files`，因此生成图片可复用 DD-040 的终端下沿预览条；`TaskCreate` 和
+> `recap` 仍无对应信号。
+
 ---
 
 ## 交付状态(2026-07-13,一晚自主实现)
@@ -383,7 +388,7 @@ DeepRouter 中转 `503 No available channel` 失败,但**会话生命周期全�
 | ③ | **`--disallowedTools`** | **无 flag** | 🟡 用 `-s read-only` 近似,不等价 |
 | ② | `~/.claude/projects/*/<sid>.jsonl` | `sessions/YYYY/MM/DD/rollout-<ts>-<sid>.jsonl` | 🟡 但 **hook 给 `transcript_path`,不必扫目录** |
 | ② | `tool_use.input.file_path` → `edited_files` | `apply_patch` 的 patch 文本 | 🟢 **[源码]** 4 个前缀正则即可,见 §2.7 |
-| ② | `TaskCreate` / `SendUserFile` | 无对应工具 | 🟡 卡片属性退化为空 |
+| ② | `TaskCreate` / `SendUserFile` | `TaskCreate` 无对应；生成图片有 `image_generation_end.saved_path` | 🟡 任务事件退化为空；生成图片可进入 `sent_files` |
 | ② | `isSidechain` / `isMeta` 排除 | 无(扁平日志) | ✅ 更简单 |
 | ④ | `session_id` / `hook_event_name` / `cwd` | **同名同义** | ✅ **零成本** |
 | ④ | `Notification(permission_prompt)` | `PermissionRequest` | ✅ |
@@ -494,7 +499,7 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 |---|---|---|---|
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
 | **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-046 移除) | ① ~~sid 不可预铸~~ → **DD-046 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
-| **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)、`sent_files`(SendUserFile)是 CC 独有工具 → codex 下这些卡片属性**退化为空**<br>④ ~~版本探测~~ **不做**(用户决定:先支持 0.143,仅基本防御性解析) |
+| **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)仍为 CC 独有；新 Codex 的 `image_generation_end.saved_path` 已可映射为 `sent_files`<br>④ ~~版本探测~~ **不做**(用户决定:先支持 0.143,仅基本防御性解析) |
 | **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [源码] 四带有对应(含 `PermissionRequest`);**`ended` 无事件但几乎无害**(§2.5 实测:Claude 的 SessionEnd 本就不可靠,已有超时兜底);需版本下限 ≥0.143<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
 **摄取层的好消息**(降低 Phase 2 估算):`extract.py` 不依赖父链;而 codex 的
