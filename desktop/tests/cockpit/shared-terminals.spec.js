@@ -68,12 +68,33 @@ test('only the visible terminal may report a slow first frame', async ({ page })
   expect(state).toEqual({ visible: true, background: false });
 });
 
+test('cold views use authoritative attention until their live snapshot arrives', async ({ page }) => {
+  await mount(page);
+  const bands = await page.evaluate(() => {
+    LIVE = {};
+    const init = {
+      sessions: ['shared-session'], status: 'done',
+      attention_phase: 'running', attention_reason: 'Agent 正在执行',
+      attention_since: '2026-08-04T09:00:00+00:00',
+    };
+    const cold = bandFor(init);
+    LIVE = { 'shared-session': {
+      status: 'done_unread', status_since: '2026-08-04T09:01:00+00:00',
+    } };
+    const live = bandFor(init);
+    return { cold, live };
+  });
+  expect(bands.cold).toMatchObject({ band: 'running' });
+  expect(bands.live).toMatchObject({ band: 'done_unread' });
+});
+
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
 async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
   await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
+    window.__CHAT_CALLS = 0;
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
     window.__ADAPTER_REFRESH_CALLS = [];
@@ -95,7 +116,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       const u = String(url);
       if (u.includes('/api/data')) { window.__DATA_URLS.push(u); return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } }); }
       if (u.includes('/api/live')) return okJson({ live: {} });
-      if (u.includes('/api/chat')) return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true });
+      if (u.includes('/api/chat')) { window.__CHAT_CALLS++; return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true }); }
       if (u.includes('/api/new-session')) {
         const response = newSessionResponse || { url: 'about:blank#new-card', token: 'new-card' };
         const route = response.sid || response.token;
@@ -515,6 +536,25 @@ test('desktop chat and new-session terminals use the same native worksurface hos
     {cmd:'open_work_surface',args:{sid:'new-card',view:'existing',name:'新会话',band:'running'}},
   ]);
   await expect(page.locator('#termModal')).toHaveCount(0);
+});
+
+test('a persisted typed chat tab resumes through chat instead of Card terminal', async ({ page }) => {
+  await mount(page, {
+    tabState: {
+      sids: ['chat-resident'], active: 'chat-resident',
+      tabs: [{ sid: 'chat-resident', kind: 'chat', agent: 'codex' }],
+    },
+  });
+  const learned = await page.evaluate(async () => {
+    localStorage.removeItem('strayChatSid');
+    CHAT_SID = null;
+    await serverTerminalTabs();
+    await openTerminal(null, 'chat-resident');
+    return CHAT_SID;
+  });
+  expect(learned).toBe('chat-resident');
+  expect(await page.evaluate(() => window.__CHAT_CALLS)).toBe(1);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
 });
 
 test('a fresh Claude card routes its first prompt to the pre-minted sid, never the previous card', async ({ page }) => {

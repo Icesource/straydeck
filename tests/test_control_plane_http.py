@@ -165,6 +165,9 @@ def test_resident_chat_survives_authoritative_workbench_reconciliation(
     assert accepted is True
     assert chat_doc == {
         "sids": ["sid-resident-chat"], "active": "sid-resident-chat",
+        "tabs": [{
+            "sid": "sid-resident-chat", "kind": "chat", "agent": "codex",
+        }],
     }
     assert store.workbench()["open_tab_refs"] == ["chat::codex"]
 
@@ -215,7 +218,43 @@ def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
     assert serve._control_terminal_tabs_doc(store) == {
         "sids": ["sid-compact-first", "new-compact-second"],
         "active": "new-compact-second",
+        "tabs": [
+            {"sid": "sid-compact-first", "kind": "card"},
+            {"sid": "new-compact-second", "kind": "card"},
+        ],
     }
+
+
+def test_card_mindmap_projects_authoritative_attention_for_every_view(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="共享状态卡", agent="codex", idempotency_key="shared-status",
+        launch_token="new-shared-status", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-shared-status", agent="codex",
+        launch_token="new-shared-status",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-shared-status",
+        phase="running", reason="Agent 正在执行",
+        observed_at="2026-08-04T09:00:00+00:00",
+    )
+    mindmap = {"workspaces": [{"initiatives": [{
+        "id": created["card_id"],
+        "sessions": ["sid-shared-status"],
+        "status": "done",
+    }]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    init = mindmap["workspaces"][0]["initiatives"][0]
+    assert init["attention_phase"] == "running"
+    assert init["attention_reason"] == "Agent 正在执行"
+    assert init["attention_since"] == "2026-08-04T09:00:00+00:00"
+    assert init["current_session_id"] == "sid-shared-status"
 
 
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):

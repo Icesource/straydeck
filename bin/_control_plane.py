@@ -2317,7 +2317,8 @@ class Store:
         with self.connection() as con:
             return [dict(row) for row in con.execute(
                 "SELECT c.*,a.phase AS attempt_phase,a.phase_since,a.error_code,a.error_detail,"
-                "n.phase AS attention_phase,n.reason AS attention_reason,n.unread "
+                "n.phase AS attention_phase,n.reason AS attention_reason,"
+                "n.unread,n.phase_since AS attention_since "
                 "FROM cards c LEFT JOIN launch_attempts a ON a.id=c.current_attempt_id "
                 "LEFT JOIN attention n ON n.card_id=c.id " + where +
                 " ORDER BY c.updated_at DESC,c.id"

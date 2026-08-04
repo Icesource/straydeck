@@ -1344,13 +1344,26 @@
       if(['archived','deleting','deleted'].includes(init.work_state))
         return {band:'archived'};
     }
-    const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;
+    const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null,hasLive=false;
     for(const s of sids){ const r=LIVE[s]; if(!r)continue;
+      hasLive=true;
       if(r.status==='needs_you'){need=true; reason=r.reason; since=r.status_since||since;}
       else if(r.status==='running'){run=true; since=r.status_since||since;}
       else if(r.status==='done_unread'){dun=true; if(!since)since=r.status_since;}
       else if(r.status==='idle'){ // a still-open session, only "live" if recent
         const u=Date.parse(r.status_since||''); if(!isNaN(u)&&(Date.now()-u)<24*3600000){idle=true; if(!since)since=r.status_since;} } }
+    // Every WebView receives the same SQLite attention projection in /api/data.
+    // SSE is fresher telemetry and therefore wins whenever a matching live row
+    // exists; before its initial snapshot (or during reconnect), fall back to
+    // the authoritative projection instead of the stale transcript classifier.
+    if(!hasLive){
+      const phase=String(init.attention_phase||'').toLowerCase();
+      reason=init.attention_reason||null; since=init.attention_since||null;
+      run=phase==='running';
+      need=phase==='needs_user'||phase==='needs_you';
+      dun=phase==='done_unread';
+      idle=phase==='idle';
+    }
     // Live telemetry WINS over a stale classify status. A session that is
     // running / waiting-on-you / freshly-finished / still-open(idle) is NOT
     // "done & filed away" — so it must not collapse into 已完成 just because
@@ -1578,9 +1591,15 @@
       const activeSid=document.getElementById('termModal')?.dataset.sid||'';
       const dataUrl=ORIGIN+'/api/data?view=workbench'+
         (activeSid?'&active_sid='+encodeURIComponent(activeSid):'');
-      const liveRequest=_es?Promise.resolve({live:LIVE}):fetch(ORIGIN+'/api/live').then(r=>r.json()).catch(()=>({live:{}}));
+      const liveVersion=_liveSnapshotVersion;
+      const liveRequest=_liveSnapshotReady?Promise.resolve(null):
+        fetch(ORIGIN+'/api/live').then(async r=>r.ok?{ok:true,...await r.json()}:{ok:false}).catch(()=>({ok:false}));
       const [d,l]=await Promise.all([fetch(dataUrl).then(r=>r.json()),liveRequest]);
-      MINDMAP=(d&&d.mindmap)||{workspaces:[]}; LIVE=(l&&l.live)||{};
+      MINDMAP=(d&&d.mindmap)||{workspaces:[]};
+      // Do not let a slower fallback fetch overwrite a newer SSE snapshot.
+      if(l&&l.ok&&(!_liveSnapshotReady||_liveSnapshotVersion===liveVersion)){
+        LIVE=l.live||{};_liveSnapshotReady=true;_liveSnapshotVersion++;
+      }
       if(d&&d.agents) AGENTS=d.agents;   // DD-045: 刷新可用 agent + 默认
       MJOBS=(d&&d.merge_jobs)||[];
       ARCHIVED=(d&&d.archived)||[];
@@ -1597,11 +1616,11 @@
     _loadDataFlight=flight;
     try{return await flight;}finally{if(_loadDataFlight===flight)_loadDataFlight=null;}
   }
-  let _es=null,_gitReloadTimer=0;
+  let _es=null,_liveSnapshotReady=false,_liveSnapshotVersion=0,_gitReloadTimer=0;
   function startLive(){
     try{ if(_es)_es.close(); }catch(_){}
     try{ const es=new EventSource(withK(ORIGIN+'/api/events')); _es=es;  // DD-040: token for remote
-      es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{}; buildRows(); refreshUI(); }catch(_){}};
+      es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{};_liveSnapshotReady=true;_liveSnapshotVersion++;buildRows();refreshUI(); }catch(_){}};
       if(es.addEventListener) es.addEventListener('terminals',()=>syncOpenTerminals());
       if(es.addEventListener) es.addEventListener('git-status',()=>{
         clearTimeout(_gitReloadTimer);_gitReloadTimer=setTimeout(loadData,80);
@@ -1609,7 +1628,7 @@
       if(es.addEventListener) es.addEventListener('dashboard',()=>{
         clearTimeout(_gitReloadTimer);_gitReloadTimer=setTimeout(loadData,80);
       });
-      es.onerror=()=>{ try{es.close()}catch(_){}; _es=null; setTimeout(startLive,3000); };
+      es.onerror=()=>{ try{es.close()}catch(_){};_es=null;_liveSnapshotReady=false;setTimeout(startLive,3000); };
     }catch(_){ setTimeout(startLive,3000); }
   }
   // When the cockpit tab regains focus (you came back from the terminal/ghostty),
@@ -2799,6 +2818,9 @@
   const _openingTerminals=new Set();
   async function openTerminal(e,sid,force){ if(e&&e.stopPropagation)e.stopPropagation();
     if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
+    // A restored resident chat is a typed system tab, not a Card terminal.
+    // Its history must resume through /api/chat even after a cold WebView load.
+    if(CHAT_SID&&sid===CHAT_SID)return openChat(e);
     const lifecycleRow=findRowForSid(sid)||{};
     if(lifecycleRow.runtime_policy==='hibernated'){
       viewHistory(e,sid,true);return;
@@ -3090,9 +3112,19 @@
     return fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:payload},2500).catch(()=>null);
   }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
+  function learnResidentChat(doc){
+    const items=(doc&&Array.isArray(doc.tabs)?doc.tabs:doc&&Array.isArray(doc.terminals)?doc.terminals:[])
+      .filter(item=>item&&item.kind==='chat'&&item.sid);
+    if(!items.length)return;
+    const active=doc&&doc.active;
+    const preferred=newSessionAgent();
+    const chosen=items.find(item=>item.sid===active)||items.find(item=>item.agent===preferred)||items[0];
+    CHAT_SID=chosen.sid;
+    try{localStorage.setItem('strayChatSid',CHAT_SID)}catch(_){}
+  }
   async function serverTerminals(){ try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    if(!r.ok)return null; const j=await r.json().catch(()=>null); return j&&Array.isArray(j.terminals)?j.terminals:null; }catch(_){return null;} }
-  async function serverTerminalTabs(){try{const r=await fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},2500);return r.ok?await r.json():{sids:[],active:''};}catch(_){return{sids:[],active:''};}}
+    if(!r.ok)return null;const j=await r.json().catch(()=>null);learnResidentChat(j);return j&&Array.isArray(j.terminals)?j.terminals:null;}catch(_){return null;} }
+  async function serverTerminalTabs(){try{const r=await fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},2500);if(!r.ok)return{sids:[],active:'',tabs:[]};const j=await r.json();learnResidentChat(j);return j;}catch(_){return{sids:[],active:'',tabs:[]};}}
   async function restoreOpenTerminals(focusSid,onLive){
     const token=WORKBENCH.begin('terminal-restore');
     const livePromise=serverTerminals(),statePromise=serverTerminalTabs();
@@ -3917,7 +3949,7 @@
       const dots=((r&&r.children)||[]).slice(0,8).map(c=>
         `<i class="ttd tt-status ${esc(c.band||'idle')}" onclick="event.stopPropagation();openTerminal(event,'${esc(c.session||'')}')" title="${esc((c.name||'')+' · '+(c.band==='needs_you'?'等你':c.band==='running'?'进行中':c.band==='done_unread'?'待查看':c.band||''))}"></i>`).join('');
       // focus the root terminal if it's open, else resume/open it
-      const click=`openTerminal(event,'${esc(rs)}')`;
+      const click=rs===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(rs)}')`;
       const ttl=rs===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||rs)+' · 一级卡片';
       return `<span class="ttab${on?' on':''}${rootOpen?'':' closed'}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${dots}<b onclick="endTermFamily(event,'${esc(rs)}')" title="关闭这张卡片(及其已开的子卡终端)">×</b></span>`;
     }).join('');

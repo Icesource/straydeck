@@ -611,10 +611,15 @@ def _chat_tab_ref_for_identity(identity: str) -> str:
 
 
 def _control_terminal_tabs_doc(store=None) -> dict:
-    """Compatibility projection: typed SQLite tabs -> legacy sid/token tabs."""
+    """Compatibility projection preserving typed SQLite tab identities.
+
+    ``sids``/``active`` remain for older clients.  ``tabs`` prevents a cold
+    WebView from mistaking the resident chat for a Card merely because both
+    happen to have a session-shaped identity.
+    """
     store = store or _control_store()
     if store is None:
-        return {"sids": [], "active": ""}
+        return {"sids": [], "active": "", "tabs": []}
     projection = store.workbench_terminal_projection()
     workbench = projection["workbench"]
     identities = dict(projection["identities"])
@@ -623,10 +628,22 @@ def _control_terminal_tabs_doc(store=None) -> dict:
         identity = _chat_tab_identity(tab_ref)
         if identity:
             identities[tab_ref] = str(identity)
-    sids = [identities[tab_ref] for tab_ref in tab_refs if tab_ref in identities]
-    return {"sids": sids,
-            "active": identities.get(
-                workbench.get("active_tab_ref") or workbench.get("active_card_id"), "")}
+    tabs = []
+    for tab_ref in tab_refs:
+        identity = identities.get(tab_ref)
+        if not identity:
+            continue
+        item = {"sid": identity, "kind": "card"}
+        if str(tab_ref).startswith("chat::"):
+            item["kind"] = "chat"
+            item["agent"] = str(tab_ref).split("::", 1)[1]
+        tabs.append(item)
+    return {
+        "sids": [tab["sid"] for tab in tabs],
+        "active": identities.get(
+            workbench.get("active_tab_ref") or workbench.get("active_card_id"), ""),
+        "tabs": tabs,
+    }
 
 
 def _sync_terminal_tabs_from_control(store=None) -> dict:
@@ -4532,6 +4549,11 @@ def _attach_control_lifecycle(mindmap) -> None:
             init["work_state"] = card.get("work_state") or "active"
             init["runtime_policy"] = card.get("runtime_policy") or "active"
             init["generation"] = card.get("generation")
+            init["current_session_id"] = card.get("current_session_id")
+            init["attention_phase"] = card.get("attention_phase") or "unknown"
+            init["attention_reason"] = card.get("attention_reason")
+            init["attention_since"] = card.get("attention_since")
+            init["attention_unread"] = bool(card.get("unread"))
 
 
 def _summary_section(body: str, *titles: str) -> str | None:
@@ -6782,7 +6804,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             if _terminal_visible(
                     ent, holder=holder, pid_alive=_pid_alive,
                     holder_alive=_holder_session_alive):
-                out.append({"sid": sid, "url": self._term_url(sid)})
+                out.append({
+                    "sid": sid,
+                    "url": self._term_url(sid),
+                    "kind": ent.get("kind") or "card",
+                    "agent": ent.get("agent"),
+                })
         return self._reply(200, {"terminals": out})
 
     def _handle_prewarm(self, body: dict):
