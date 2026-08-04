@@ -724,6 +724,34 @@ def project(snapshot: dict, root: dict, cards: list[dict],
         row for row in resources
         if row["placement"] == "unresolved" and not row.get("map_excluded")
     ]
+    current_ids = {row["id"] for row in current}
+    projected_relations = [
+        {
+            "from": str(edge["from"]),
+            "to": str(edge["to"]),
+            "type": str(edge["type"]),
+            "reason": str(edge.get("reason") or ""),
+            "confidence": str(edge.get("confidence") or "medium"),
+        }
+        for edge in relations
+        if str(edge.get("from") or "") in current_ids
+        and str(edge.get("to") or "") in current_ids
+    ]
+    for row in current:
+        row["relations_out"] = [
+            {
+                "resource_id": edge["to"], "type": edge["type"],
+                "reason": edge["reason"], "confidence": edge["confidence"],
+            }
+            for edge in projected_relations if edge["from"] == row["id"]
+        ]
+        row["relations_in"] = [
+            {
+                "resource_id": edge["from"], "type": edge["type"],
+                "reason": edge["reason"], "confidence": edge["confidence"],
+            }
+            for edge in projected_relations if edge["to"] == row["id"]
+        ]
     current.sort(key=lambda row: (
         ["MR", "PR", "ISSUE", "CR", "DEPLOY", "DOC", "REPORT", "CHANGE", "LINK"]
         .index(row["map_type"])
@@ -783,6 +811,7 @@ def project(snapshot: dict, root: dict, cards: list[dict],
         ("实现", {"MR", "PR", "CHANGE"}, "代码实现与评审"),
         ("验证", {"REPORT"}, "验证证据与结果"),
         ("文档", {"DOC"}, "设计与交付说明"),
+        ("发布", {"CR", "DEPLOY"}, "变更与发布交付"),
     ]
     stages = []
     for name, labels, description in stage_defs:
@@ -840,6 +869,7 @@ def project(snapshot: dict, root: dict, cards: list[dict],
         "candidate_revision": snapshot.get("candidate_revision"),
         "workstreams": [],
         "resources": current,
+        "relations": projected_relations,
         "removed_resources": removed,
         "history_resources": history,
         "research_resources": research,

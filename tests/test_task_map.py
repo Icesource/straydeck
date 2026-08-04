@@ -87,7 +87,16 @@ def worker_answer(prompt):
             "reason": "实现与评审引用的设计文档。",
             "owner_card_ids": ["card-root"], "replaces": [], "confidence": "high",
         }],
-        "relations": [],
+        "relations": [{
+            "from": "doc-url", "to": "issue", "type": "documents",
+            "reason": "设计文档解释需求的兼容边界。", "confidence": "high",
+        }, {
+            "from": "mr-mock", "to": "issue", "type": "implements",
+            "reason": "MR 落实需求定义的参数透传。", "confidence": "high",
+        }, {
+            "from": "mr-mock", "to": "doc-url", "type": "depends_on",
+            "reason": "MR 评审依赖设计边界先稳定。", "confidence": "medium",
+        }],
         "merge_plan": {
             "levels": [{"order": 1, "resource_ids": ["mr-mock"]}],
             "reason": "先完成 Mock 验证。",
@@ -125,6 +134,26 @@ def test_family_map_is_non_blocking_persisted_and_joins_live_facts(tmp_path):
         "comments": "unknown", "blocking_ci": "failed",
         "review_evidence": "unknown", "ready": False,
     }
+    assert ready["relations"] == [{
+        "from": "doc-url", "to": "issue", "type": "documents",
+        "reason": "设计文档解释需求的兼容边界。", "confidence": "high",
+    }, {
+        "from": "mr-mock", "to": "issue", "type": "implements",
+        "reason": "MR 落实需求定义的参数透传。", "confidence": "high",
+    }, {
+        "from": "mr-mock", "to": "doc-url", "type": "depends_on",
+        "reason": "MR 评审依赖设计边界先稳定。", "confidence": "medium",
+    }]
+    assert [edge["type"] for edge in mr["relations_out"]] == [
+        "implements", "depends_on",
+    ]
+    issue = next(row for row in ready["resources"] if row["id"] == "issue")
+    assert [edge["type"] for edge in issue["relations_in"]] == [
+        "documents", "implements",
+    ]
+    assert next(stage for stage in ready["stages"] if stage["name"] == "发布")[
+        "status"
+    ] == "暂无资源"
     assert ready["attention_resource_ids"] == ["mr-mock"]
     assert task_map.current_provider_identities(
         tmp_path, active_root_ids={"card-root"}

@@ -45,6 +45,25 @@
     validation: '验证证据', release: '发布交付',
     research_evidence: '研究证据', incidental: '参考',
   })[role] || '任务资源';
+  const PHASES = [
+    { key: 'requirement', label: '需求', hint: '目标与验收边界' },
+    { key: 'documentation', label: '设计 / 文档', hint: '方案、约束与说明' },
+    { key: 'implementation', label: '实现', hint: '代码与配置交付' },
+    { key: 'validation', label: '验证', hint: '评审、测试与证据' },
+    { key: 'release', label: '发布', hint: '变更与部署交付' },
+  ];
+  const relationLabel = type => ({
+    depends_on: '依赖', blocks: '阻塞', implements: '实现',
+    validates: '验证', documents: '说明',
+  })[type] || '关联';
+  const phaseFor = row => {
+    if (PHASES.some(phase => phase.key === row.phase)) return row.phase;
+    if (row.role === 'requirement' || row.map_type === 'ISSUE') return 'requirement';
+    if (row.role === 'design_basis' || row.map_type === 'DOC') return 'documentation';
+    if (row.role === 'validation' || row.map_type === 'REPORT') return 'validation';
+    if (row.role === 'release' || ['CR', 'DEPLOY'].includes(row.map_type)) return 'release';
+    return 'implementation';
+  };
   const statusText = row => {
     if (row.status) return row.status;
     if (row.status_bucket === 'done') return '已完成';
@@ -124,7 +143,7 @@
       .tm-rule-note{margin:-11px 0 18px;padding:11px 14px;border:1px solid rgba(220,164,85,.18);border-top:0;color:var(--ink-dim);font-size:10.5px;line-height:1.65}
       .tm-section-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 9px}
       .tm-section-head h2{font-size:11.5px;margin:0;color:#dedee3}.tm-section-head span{font-size:8.8px;color:var(--ink-faint)}
-      .tm-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:20px}
+      .tm-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:20px}
       .tm-stage{position:relative;text-align:left;border:0;border-right:1px solid rgba(255,255,255,.08);background:transparent;padding:12px 14px;cursor:pointer;color:var(--ink)}
       .tm-stage:last-child{border-right:0}.tm-stage:hover{background:rgba(255,255,255,.035)}
       .tm-stage em{display:block;font:8.5px var(--mono);font-style:normal;color:var(--ink-faint);margin-bottom:5px}
@@ -170,7 +189,7 @@
       .tm-level-items{display:grid}.tm-merge-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.065);cursor:pointer}
       .tm-merge-row:last-child{border-bottom:0}.tm-merge-row:hover{background:rgba(255,255,255,.03)}
       .tm-merge-row b{font-size:11.5px}.tm-merge-row small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9.5px}
-      .tm-gates{display:flex;gap:4px;align-items:center;margin-top:5px;overflow:hidden}.tm-gate{border:1px solid rgba(255,255,255,.11);padding:2px 4px;font:7px var(--mono);color:var(--ink-faint);white-space:nowrap}.tm-gate.bad{border-color:rgba(223,115,120,.42);color:#df7378}.tm-gate.ok{border-color:rgba(91,203,177,.36);color:var(--done)}
+      .tm-gates{display:flex;gap:5px;align-items:center;margin-top:6px;overflow:hidden}.tm-gate{--gate-type:#9ea1ad;display:inline-flex;align-items:center;gap:4px;border:1px solid color-mix(in srgb,var(--gate-type) 38%,transparent);padding:3px 5px;font:7px var(--mono);color:var(--gate-type);white-space:nowrap;background:color-mix(in srgb,var(--gate-type) 7%,transparent)}.tm-gate::before{content:'';width:5px;height:5px;border-radius:50%;background:#8f929d}.tm-gate.gate-comments{--gate-type:#b59ada}.tm-gate.gate-ci{--gate-type:#dfa45f}.tm-gate.gate-review{--gate-type:#75acd0}.tm-gate.bad::before{background:#e66e74}.tm-gate.ok::before{background:var(--done)}.tm-gate.pending::before{background:#d8a44f}
       .tm-repos{display:grid;gap:8px}.tm-repo{display:grid;grid-template-columns:170px minmax(0,1fr);border:1px solid rgba(255,255,255,.085)}
       .tm-repo-name{padding:12px;border-right:1px solid rgba(255,255,255,.085)}.tm-repo-name b{font-size:11px}.tm-repo-name small{display:block;margin-top:4px;color:var(--ink-faint);font-size:9px}
       .tm-materials{display:grid;gap:7px}
@@ -210,11 +229,16 @@
       .tm-wing-group{border-bottom:1px solid rgba(255,255,255,.065);--tm-wing-type:var(--ink-dim)}.tm-wing-group summary{list-style:none;display:grid;grid-template-columns:48px minmax(0,1fr) auto;padding:8px 6px;cursor:pointer;font-size:9.5px;background:color-mix(in srgb,var(--tm-wing-type) 5%,transparent)}.tm-wing-group summary::-webkit-details-marker{display:none}.tm-wing-group summary b{color:var(--tm-wing-type)}.tm-wing-group summary span{color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-group summary i{font-style:normal;color:var(--ink-faint)}
       .tm-wing-group.mr,.tm-wing-group.pr{--tm-wing-type:#78afd2}.tm-wing-group.issue{--tm-wing-type:#d2a552}.tm-wing-group.doc{--tm-wing-type:#a793cf}.tm-wing-group.report{--tm-wing-type:#72b6a7}.tm-wing-group.cr,.tm-wing-group.deploy{--tm-wing-type:#c38e66}
       .tm-wing-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--ink-dim);padding:7px 3px;text-align:left;cursor:pointer}.tm-wing-row:hover,.tm-wing-row.on{background:rgba(255,255,255,.035);color:var(--ink)}.tm-wing-row b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-row small{display:block;margin-top:2px;color:var(--ink-faint);font-size:8.5px}.tm-wing-row span{font-size:8.5px;white-space:nowrap}
+      .tm-flow{display:grid;gap:0;border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08)}
+      .tm-flow-stage{position:relative;display:grid;grid-template-columns:116px minmax(0,1fr);gap:14px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.07)}.tm-flow-stage:last-child{border-bottom:0}.tm-flow-stage:not(:last-child)::after{content:'↓';position:absolute;left:51px;bottom:-9px;z-index:1;width:18px;text-align:center;color:#6c93ac;background:#111217;font:11px/18px var(--mono)}
+      .tm-flow-label{padding:7px 8px}.tm-flow-label em{display:block;font:700 9px/1 var(--mono);font-style:normal;letter-spacing:.1em;color:#8eb4ca}.tm-flow-label b{display:block;margin-top:6px;font-size:13px}.tm-flow-label small{display:block;margin-top:4px;color:var(--ink-faint);font-size:10.5px;line-height:1.45}
+      .tm-flow-nodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:7px}.tm-flow-node{--node-type:#8fa1aa;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-height:58px;padding:9px 10px;border:1px solid color-mix(in srgb,var(--node-type) 24%,rgba(255,255,255,.06));background:color-mix(in srgb,var(--node-type) 5%,#15161b);color:var(--ink);text-align:left;cursor:pointer}.tm-flow-node:hover,.tm-flow-node.on{border-color:color-mix(in srgb,var(--node-type) 58%,transparent);background:color-mix(in srgb,var(--node-type) 10%,#15161b)}.tm-flow-node.mr,.tm-flow-node.pr{--node-type:#78afd2}.tm-flow-node.issue{--node-type:#d2a552}.tm-flow-node.doc{--node-type:#a793cf}.tm-flow-node.report{--node-type:#72b6a7}.tm-flow-node.cr,.tm-flow-node.deploy{--node-type:#c38e66}.tm-flow-node b{display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-flow-node small{display:block;margin-top:3px;color:var(--ink-faint);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-flow-state{align-self:start;color:var(--ink-faint);font:10px var(--mono);white-space:nowrap}.tm-flow-state.bad{color:#df7378}.tm-flow-state.ok{color:var(--done)}.tm-flow-state.warn{color:#d4a45d}.tm-flow-rel{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.055)}.tm-flow-rel span{max-width:100%;padding:2px 5px;border-left:2px solid #668ca4;background:rgba(102,140,164,.08);color:var(--ink-dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-flow-unconfirmed{grid-column:1/-1;color:var(--ink-faint);font-size:10.5px}
+      .tm-compact-flow{display:grid;gap:0}.tm-compact-head{display:flex;align-items:center;justify-content:space-between;padding:9px 6px 6px;color:#a9abb5;font:10.5px var(--mono);letter-spacing:.05em}.tm-compact-head button{border:0;background:transparent;color:#8fc1df;font:10.5px var(--sans);cursor:pointer}.tm-compact-stage{position:relative;padding:0 0 10px 14px}.tm-compact-stage:not(:last-child)::before{content:'';position:absolute;left:4px;top:19px;bottom:-2px;border-left:1px solid rgba(120,175,210,.28)}.tm-compact-stage h4{position:relative;margin:0;padding:6px 0;color:#c1c2ca;font:700 10.5px var(--mono);letter-spacing:.08em}.tm-compact-stage h4::before{content:'';position:absolute;left:-13px;top:10px;width:6px;height:6px;border-radius:50%;background:#6e9ab5;box-shadow:0 0 0 3px #17191e}.tm-compact-nodes{display:grid;gap:3px}.tm-compact-node{--node-type:#8fa1aa;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;width:100%;box-sizing:border-box;padding:7px 6px;border:0;border-left:2px solid color-mix(in srgb,var(--node-type) 52%,transparent);background:color-mix(in srgb,var(--node-type) 5%,transparent);color:#d2d3d9;text-align:left;cursor:pointer}.tm-compact-node:hover{background:color-mix(in srgb,var(--node-type) 10%,transparent);color:#f0f0f3}.tm-compact-node.mr,.tm-compact-node.pr{--node-type:#78afd2}.tm-compact-node.issue{--node-type:#d2a552}.tm-compact-node.doc{--node-type:#a793cf}.tm-compact-node.report{--node-type:#72b6a7}.tm-compact-node.cr,.tm-compact-node.deploy{--node-type:#c38e66}.tm-compact-node b{font-size:12px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-compact-node em{font:10px var(--mono);font-style:normal}.tm-compact-node em.bad{color:#ed7c81}.tm-compact-node em.ok{color:var(--done)}.tm-compact-node em.warn{color:#dfad5c}.tm-compact-node em.muted{color:#a5a7b1}.tm-compact-node small{grid-column:1/-1;color:#a5a7b1;font-size:10.5px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .tm-wing-removed{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 5px;border-top:1px solid rgba(255,255,255,.05);color:var(--ink-dim)}.tm-wing-removed b{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-wing-removed button{border:0;background:transparent;color:#78afd2;font:9px var(--sans);cursor:pointer}
       .tm-inspect-actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(255,255,255,.07)}.tm-inspect-actions button{height:31px;border:1px solid rgba(255,255,255,.11);border-radius:6px;background:rgba(255,255,255,.025);color:var(--ink-dim);font:10px var(--sans);cursor:pointer}.tm-inspect-actions button.primary{border-color:rgba(91,203,177,.45);color:var(--run)}.tm-inspect-actions button.quiet{color:var(--ink-faint)}.tm-inspect-actions button:disabled{opacity:.35;cursor:default}
       /* The resource map is a reading surface: keep its smallest useful copy
          above the denser terminal chrome instead of inheriting prototype scale. */
-      body.surface-mode .termmask.task-map-surface{--ink-dim:#b3b3bc;--ink-faint:#858792}
+      body.surface-mode .termmask.task-map-surface{--ink-dim:#c5c6ce;--ink-faint:#a2a4ae}
       .tm-scope,.tm-mode{font-size:11.5px}
       .tm-kicker{font-size:10px}.tm-hero h1{font-size:30px}.tm-hero p{font-size:13px}.tm-score b{font-size:24px}.tm-score span{font-size:11px}.tm-state{font-size:11px}
       .tm-next-label{font-size:11px}.tm-next-item b{font-size:13.5px}.tm-next-item span{font-size:11px}.tm-rule{font-size:10.5px}
@@ -235,7 +259,7 @@
       body.surface-mode .task-map-surface .termhead .btn,body.surface-mode .task-map-surface .termhead .ttnew{font-size:11.5px}
       .tm-inspector-head h2{font-size:17px}.tm-inspector-head p{font-size:11.5px}.tm-inspect-role{font-size:10.5px}.tm-inspect h3{font-size:18px}.tm-inspect-id{font-size:10px}.tm-inspect-status{font-size:12px}
       .tm-inspect-block h4{font-size:10.5px}.tm-inspect-block p{font-size:12px}.tm-chip{font-size:10.5px}.tm-wing h3{font-size:10.5px}.tm-wing-diag{font-size:10px}.tm-wing-group summary{font-size:11.5px}.tm-wing-row b{font-size:12px}.tm-wing-row small,.tm-wing-row span{font-size:10px}.tm-inspect-actions button{font-size:11.5px}
-      @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-overview-mr-row{grid-template-columns:30px minmax(0,1fr) 72px}.tm-overview-purpose{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}}
+      @media(max-width:1180px){.tm-scroll{padding:18px 16px 40px}.tm-group summary{grid-template-columns:38px 120px minmax(0,1fr) auto}.tm-resource{grid-template-columns:minmax(180px,1fr) auto}.tm-resource-reason{display:none}.tm-overview-mr-row{grid-template-columns:30px minmax(0,1fr) 72px}.tm-overview-purpose{display:none}.tm-next{grid-template-columns:70px minmax(0,1fr) auto}.tm-next-item:nth-of-type(3){display:none}.tm-repos{display:block}.tm-repo{grid-template-columns:130px 1fr}.tm-flow-stage{grid-template-columns:95px minmax(0,1fr)}.tm-flow-stage:not(:last-child)::after{left:40px}.tm-flow-nodes{grid-template-columns:1fr}}
     `;
     document.head.appendChild(style);
   }
@@ -264,6 +288,98 @@
     const owner = (row.owners || []).find(item => !item.is_root) || (row.owners || [])[0];
     const bits = [row.display_id, row.repo, owner && owner.name].filter(Boolean);
     return bits.join(' · ');
+  }
+
+  function relationEdges(data, rows) {
+    const ids = new Set((rows || []).map(row => row.id));
+    const explicit = (data && data.relations || []).filter(edge => (
+      ids.has(edge.from) && ids.has(edge.to)
+    ));
+    if (explicit.length) return explicit;
+    // Older persisted projections only exposed depends_on per resource. Keep
+    // them readable without fabricating any of the richer relation types.
+    return (rows || []).flatMap(row => (row.depends_on || [])
+      .filter(id => ids.has(id))
+      .map(id => ({ from: row.id, to: id, type: 'depends_on', reason: '' })));
+  }
+
+  function relationBits(data, row, rows, limit = 2) {
+    const index = new Map((rows || []).map(item => [item.id, item]));
+    const bits = [];
+    for (const edge of relationEdges(data, rows)) {
+      if (edge.from === row.id) {
+        const target = index.get(edge.to);
+        if (target) bits.push(`${relationLabel(edge.type)} ${target.display_title}`);
+      } else if (edge.to === row.id) {
+        const source = index.get(edge.from);
+        if (!source) continue;
+        const text = ({
+          depends_on: `被 ${source.display_title} 依赖`,
+          blocks: `受 ${source.display_title} 阻塞`,
+          implements: `由 ${source.display_title} 实现`,
+          validates: `由 ${source.display_title} 验证`,
+          documents: `由 ${source.display_title} 说明`,
+        })[edge.type] || `关联自 ${source.display_title}`;
+        bits.push(text);
+      }
+    }
+    const shown = bits.slice(0, limit);
+    if (bits.length > limit) shown.push(`另有 ${bits.length - limit} 条关系`);
+    return shown;
+  }
+
+  function phaseSections(data, rows) {
+    const sections = PHASES.map(phase => ({
+      ...phase, rows: (rows || []).filter(row => phaseFor(row) === phase.key),
+    })).filter(section => section.rows.length);
+    const known = new Set(sections.flatMap(section => section.rows.map(row => row.id)));
+    const other = (rows || []).filter(row => !known.has(row.id));
+    if (other.length) sections.push({ key: 'other', label: '其他', hint: '尚未归入交付阶段', rows: other });
+    return sections;
+  }
+
+  function flowNode(data, row, rows, compact = false, rootId = '', ownerId = '') {
+    const relations = relationBits(data, row, rows, compact ? 1 : 2);
+    const action = compact
+      ? `onclick="openTaskMapRailResource(event,'${esc(rootId)}','${esc(ownerId)}','${esc(row.id)}')"`
+      : `data-tm-resource="${esc(row.id)}"`;
+    if (compact) {
+      return `<button class="tm-compact-node ${typeClass(row.map_type)}" ${action}>`
+        + `<b>${esc(row.display_title)}</b><em class="${statusTone(row)}">${esc(statusText(row))}</em>`
+        + `<small>${esc(relations[0] || `顺序未确认 · ${roleLabel(row.role)}`)}</small></button>`;
+    }
+    return `<button class="tm-flow-node ${typeClass(row.map_type)}${row.id === S.selectedId ? ' on' : ''}" ${action}>`
+      + `<span><b>${esc(row.display_title)}</b><small>${esc(resourceMeta(row) || roleLabel(row.role))}</small></span>`
+      + `<span class="tm-flow-state ${statusTone(row)}">${esc(statusText(row))}</span>`
+      + (relations.length
+        ? `<span class="tm-flow-rel">${relations.map(text => `<span>${esc(text)}</span>`).join('')}</span>`
+        : '<span class="tm-flow-unconfirmed">无已确认关系 · 同阶段不代表先后</span>')
+      + '</button>';
+  }
+
+  function flowHtml(data, rows) {
+    const sections = phaseSections(data, rows);
+    return `<div class="tm-flow">${sections.map((section, index) => (
+      `<section class="tm-flow-stage"><div class="tm-flow-label"><em>0${index + 1}</em>`
+      + `<b>${esc(section.label)}</b><small>${esc(section.hint)}</small></div>`
+      + `<div class="tm-flow-nodes">${section.rows.map(row => flowNode(data, row, rows)).join('')}</div></section>`
+    )).join('')}</div>`;
+  }
+
+  function compactRailHtml(data, ownerId = '') {
+    if (!data) return '';
+    const all = data.resources || [];
+    const rows = ownerId
+      ? all.filter(row => (row.owners || []).some(owner => owner.id === ownerId))
+      : all;
+    if (!rows.length) return '';
+    const rootId = data.root_card && data.root_card.id || '';
+    const relationCount = relationEdges(data, rows).length;
+    return `<div class="tm-compact-flow"><div class="tm-compact-head"><span>任务脉络 · ${relationCount ? `${relationCount} 条已确认关系` : '顺序未确认'}</span>`
+      + `<button onclick="openTaskMap(event,'${esc(rootId)}')">查看全图 ↗</button></div>`
+      + phaseSections(data, rows).map(section => `<section class="tm-compact-stage"><h4>${esc(section.label)} · ${section.rows.length}</h4>`
+        + `<div class="tm-compact-nodes">${section.rows.map(row => flowNode(data, row, rows, true, rootId, ownerId)).join('')}</div></section>`).join('')
+      + '</div>';
   }
 
   function groupStats(group, rows) {
@@ -423,7 +539,10 @@
     return `<div class="tm-gates">`
       + ['comments', 'blocking_ci', 'review_evidence'].map(key => {
         const value = gate[key] || 'unknown';
-        return `<span class="tm-gate ${value === 'failed' ? 'bad' : value === 'present' || value === 'closed' || value === 'passed' ? 'ok' : ''}">${esc(gateLabel(key, value))}</span>`;
+        const kind = { comments: 'comments', blocking_ci: 'ci', review_evidence: 'review' }[key];
+        const tone = value === 'failed' ? 'bad'
+          : ['present', 'closed', 'passed', 'waived'].includes(value) ? 'ok' : 'pending';
+        return `<span class="tm-gate gate-${kind} ${tone}">${esc(gateLabel(key, value))}</span>`;
       }).join('') + `</div>`;
   }
 
@@ -459,6 +578,13 @@
       + `<div class="tm-repos">${[...byRepo].map(([repo, repoRows]) => `<section class="tm-repo"><div class="tm-repo-name"><b>${esc(repo)}</b><small>${repoRows.length} 项</small></div><div>${repoRows.map(mergeRow).join('')}</div></section>`).join('')}</div>`;
   }
 
+  function relationshipView(rows) {
+    const count = relationEdges(S.data, rows).length;
+    return ownerNote() + `<header class="tm-subhead"><div><div class="tm-kicker">当前主卡 · 任务脉络</div><h1>资源关系与交付顺序</h1>`
+      + `<p>${count ? `只展示 ${count} 条有依据的关系；箭头表示交付阶段，不把同层对象强行排成先后。` : '当前没有可靠关系证据；资源仍按阶段归组，但不会虚构依赖和线性顺序。'}</p></div></header>`
+      + flowHtml(S.data, rows);
+  }
+
   function materialsView(rows) {
     const groups = (S.data.groups || []).filter(group => !['MR', 'PR', 'CHANGE'].includes(group.type)
       && rows.some(row => row.map_type === group.type));
@@ -474,9 +600,12 @@
     if (S.error && !S.data) return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-scope">资源总览</span></div><div class="tm-scroll"><div class="tm-error">${esc(S.error)}</div><button class="tm-copy" data-tm-retry>重试</button></div></div>`;
     if (!S.data) return '';
     const rows = currentRows();
-    const body = S.mode === 'mr' ? mrView(rows) : S.mode === 'materials' ? materialsView(rows) : overview(rows);
+    const body = S.mode === 'flow' ? relationshipView(rows)
+      : S.mode === 'mr' ? mrView(rows)
+        : S.mode === 'materials' ? materialsView(rows) : overview(rows);
     return `<div class="tm-shell"><div class="tm-topbar"><span class="tm-scope"><b>资源总览</b> · ${esc(S.data.root_card && S.data.root_card.name || '')}</span>`
       + `<nav class="tm-modes"><button class="tm-mode${S.mode === 'overview' ? ' on' : ''}" data-tm-mode="overview">概览</button>`
+      + `<button class="tm-mode${S.mode === 'flow' ? ' on' : ''}" data-tm-mode="flow">关系</button>`
       + `<button class="tm-mode${S.mode === 'mr' ? ' on' : ''}" data-tm-mode="mr">MR / 合并</button>`
       + `<button class="tm-mode${S.mode === 'materials' ? ' on' : ''}" data-tm-mode="materials">资料</button></nav></div>`
       + `<div class="tm-scroll">${S.error ? `<div class="tm-error">地图更新失败，继续展示上一份有效结构：${esc(S.error)}</div>` : ''}${body}</div></div>`;
@@ -495,12 +624,7 @@
 
   function relationText(row) {
     if (!row) return '';
-    const upstream = (row.depends_on || []).map(byId).filter(Boolean).map(item => item.display_title);
-    const downstream = (S.data.resources || []).filter(item => (item.depends_on || []).includes(row.id)).map(item => item.display_title);
-    const bits = [];
-    if (upstream.length) bits.push(`依赖：${upstream.join('、')}`);
-    if (downstream.length) bits.push(`影响：${downstream.join('、')}`);
-    return bits.join('；');
+    return relationBits(S.data, row, currentRows(), 6).join('；');
   }
 
   function inspectorHtml() {
@@ -832,7 +956,7 @@
 
   window.StrayTaskMap = {
     configure, open, deactivate, isActive: rootId => S.active && (!rootId || S.rootId === rootId),
-    selectOwner, selectResource, renderInspector, navHtml, sideFootHtml,
+    selectOwner, selectResource, renderInspector, navHtml, sideFootHtml, compactRailHtml,
     state: () => ({ ...S }), load,
   };
 })();

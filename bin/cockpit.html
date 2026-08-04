@@ -3263,6 +3263,8 @@
     // system browser, then silently changed behaviour a few seconds later.
     if(document.body.classList.contains('surface-mode')&&row&&row.id){
       res.hidden=false;
+      const taskCached=TASK_RAIL_CACHE[row.id],taskHtml=taskCached&&taskRailProjectionHtml(row.id,taskCached.map,la);
+      if(taskHtml){READER_HTML[row.id]=taskHtml;READER_SIG[row.id]=taskRailSignature(row.id,taskCached.map,la);}
       if(res.dataset.readerCard!==row.id||!res.querySelector('.reader-rail-scroll')){
         res.dataset.readerCard=row.id;res.dataset.readerSig=READER_SIG[row.id]||'';
         res.innerHTML=READER_HTML[row.id]||readerRailHead()+`<div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
@@ -3277,6 +3279,7 @@
     if(row&&row.id) loadReaderResources(row,res,la);
   }
   const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_REVISIONS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();
+  const TASK_RAIL_CACHE={},TASK_RAIL_LOADS={};
   const READER_POLL_PENDING_MS=4000,READER_POLL_READY_MS=30000;
   let READER_POLL=null,READER_POLL_AT=0;
   function readerPollDelay(card){
@@ -3297,7 +3300,7 @@
     },wait);
   }
   function readerKindLabel(k){return ({markdown:'MD',html:'HTML',text:'TXT',image:'IMG',pdf:'PDF',diff:'Δ',commits:'●',url:'↗'})[k]||'FILE'}
-  function readerRailHead(){return `<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源</div><div class="rail-sub">按对象类型分组 · 点击在中央展开</div></div>`}
+  function readerRailHead(subtitle){return `<div class="reader-rail-head"><div class="ws-kicker">当前卡片</div><div class="rail-title">外部资源</div><div class="rail-sub">${esc(subtitle||'按对象类型分组 · 点击在中央展开')}</div></div>`}
   function readerResRow(r,domain){const remote=r.type==='url',ty=remote?(r.resource_type||'other'):(r.kind||r.type);
     const sm=resStLabel(resStatus(r),ty),aiPending=r.enrichment_state==='pending'||r.enrichment_state==='updating';
     const st=remote?(sm[0]?`<span class="stbadge st-${sm[1]}">${esc(sm[0])}</span>`:''):((r.type==='diff'||r.type==='commits')&&r.status?`<span class="rc-st ${r.type==='diff'?'b-open':'b-done'}">${esc(r.status)}</span>`:(aiPending?'<span class="rc-st rc-ai">理解中</span>':`<span class="rc-st">${esc(readerKindLabel(r.kind))}</span>`));
@@ -3336,6 +3339,36 @@
     delete READER_LOADS[card];delete res.dataset.readerSig;
     loadReaderResources(row,res,codeLocList(row),false);
   }
+  function taskRailProjectionHtml(card,map,locs){
+    if(!window.StrayTaskMap||!StrayTaskMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
+    const root=map.root_card&&map.root_card.id||'',owner=root===card?'':card,body=StrayTaskMap.compactRailHtml(map,owner);
+    if(!body)return '';
+    return readerRailHead('AI 按交付关系整理 · 点击打开资料或全图')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
+      `<div class="reader-rail-foot">只整理已有资源事实；没有证据的节点不会强行生成依赖。</div>`;
+  }
+  function taskRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.display_title,x.phase,x.role,x.status,x.status_bucket]),relations:map.relations||[],locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
+  function paintReaderRail(card,res,h,sig){
+    if(!res||res.dataset.readerCard!==card)return;
+    if(res.dataset.readerSig===sig&&res.querySelector('.reader-rail-scroll'))return;
+    const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,materials=res.querySelector('.reader-materials'),materialsOpen=!!(materials&&materials.open),search=materials&&materials.querySelector('.reader-material-search'),query=search&&search.value||'';
+    res.innerHTML=h;res.dataset.readerSig=sig;
+    const next=res.querySelector('.reader-rail-scroll'),nextMaterials=res.querySelector('.reader-materials'),nextSearch=nextMaterials&&nextMaterials.querySelector('.reader-material-search');
+    if(next)next.scrollTop=top;if(nextMaterials&&materialsOpen)nextMaterials.open=true;if(nextSearch&&query){nextSearch.value=query;filterReaderMaterials(nextSearch);}
+  }
+  function loadTaskRailProjection(row,res,locs){
+    const card=row&&row.id;if(!card||TASK_RAIL_LOADS[card])return TASK_RAIL_LOADS[card];
+    const cached=TASK_RAIL_CACHE[card];if(cached&&Date.now()-cached.at<25000)return null;
+    const flight=(async()=>{try{
+      const response=await fetchDeadline(ORIGIN+'/api/task-map?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);
+      if(!response.ok)return;const map=await response.json();if(!(map.resources||[]).length)return;
+      TASK_RAIL_CACHE[card]={at:Date.now(),map};
+      const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
+      if(!modal||!active||active.id!==card||window.StrayTaskMap&&StrayTaskMap.isActive())return;
+      const h=taskRailProjectionHtml(card,map,locs),sig=taskRailSignature(card,map,locs);
+      if(h){READER_HTML[card]=h;READER_SIG[card]=sig;paintReaderRail(card,res,h,sig);requestAnimationFrame(alignSurfaceResourceRail);}
+    }catch(_){/* Mechanical Reader is the bounded fallback. */}})();
+    TASK_RAIL_LOADS[card]=flight;return flight.finally(()=>{if(TASK_RAIL_LOADS[card]===flight)delete TASK_RAIL_LOADS[card];});
+  }
   const READER_RESOURCE_TIMEOUT_MS=60000;
   function loadReaderResources(row,res,locs,quiet){
     const card=row.id;if(READER_LOADS[card])return READER_LOADS[card];const flight=(async()=>{try{const q=await fetchDeadline(ORIGIN+'/api/reader/resources?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);if(!q.ok){readerLoadError(card,res,q.status===404?'卡片资料尚未建立':'资料读取失败 · HTTP '+q.status);return;}const d=await q.json();
@@ -3349,8 +3382,10 @@
       let rows=rail.externalGroups.map(group=>readerTypeGroup(group.type,group.items)).join('');
       rows+=readerMaterialsHtml(rail.localMaterials,rail.localSearchEnabled);
       if(rail.codeChanges.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${rail.codeChanges.length}</span></div>`+rail.codeChanges.map(item=>readerResRow(item,'change')).join('');
-      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">状态只影响组内先后，不改变资源所属分组。</div>`;const h=readerRailHead()+`<div class="reader-rail-scroll">${rows}</div>`+foot;
-      const sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
+      rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">状态只影响组内先后，不改变资源所属分组。</div>`;let h=readerRailHead()+`<div class="reader-rail-scroll">${rows}</div>`+foot;
+      let sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
+      const taskCached=TASK_RAIL_CACHE[card],taskHtml=taskCached&&taskRailProjectionHtml(card,taskCached.map,locs);
+      if(taskHtml){h=taskHtml;sig=taskRailSignature(card,taskCached.map,locs);}
       READER_HTML[card]=h;READER_SIG[card]=sig;
       // Task Map and Reader share facts, not presentation ownership. A Reader
       // request started just before the user opens Task Map may finish later;
@@ -3359,10 +3394,11 @@
       if(window.StrayTaskMap&&StrayTaskMap.isActive()){
         armReaderPoll(readerPollDelay(card));return;
       }
-      if(res.dataset.readerSig!==sig||!res.querySelector('.reader-rail-scroll')){const scroll=res.querySelector('.reader-rail-scroll'),top=scroll&&scroll.scrollTop||0,materials=res.querySelector('.reader-materials'),materialsOpen=!!(materials&&materials.open),search=materials&&materials.querySelector('.reader-material-search'),query=search&&search.value||'';res.innerHTML=h;res.dataset.readerSig=sig;const next=res.querySelector('.reader-rail-scroll'),nextMaterials=res.querySelector('.reader-materials'),nextSearch=nextMaterials&&nextMaterials.querySelector('.reader-material-search');if(next)next.scrollTop=top;if(nextMaterials&&materialsOpen)nextMaterials.open=true;if(nextSearch&&query){nextSearch.value=query;filterReaderMaterials(nextSearch);}}
+      paintReaderRail(card,res,h,sig);
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
+      loadTaskRailProjection(row,res,locs);
       armReaderPoll(readerPollDelay(card));
     }catch(error){readerLoadError(card,res,'资料读取超时，请重试');armReaderPoll(READER_POLL_READY_MS);}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
@@ -3613,6 +3649,14 @@
     StrayTaskMap.open(rootId);
     const m=document.getElementById('termModal');
     if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
+  }
+  function openTaskMapRailResource(e,rootId,ownerId,rid){
+    if(e&&e.stopPropagation)e.stopPropagation();
+    const current=currentReaderCard(),item=READER_ITEMS[rid];
+    if(item&&item.card_id===current){openReaderResource(rid);return;}
+    openTaskMap(e,rootId);
+    if(ownerId)StrayTaskMap.selectOwner(null,ownerId);
+    StrayTaskMap.selectResource(rid);
   }
   if(window.StrayTaskMap)StrayTaskMap.configure({
     origin:()=>ORIGIN,

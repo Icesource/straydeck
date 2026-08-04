@@ -28,6 +28,7 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
       display_title: 'hsfops-mini · Mini Mock 参数透传', repo: 'hsfops-mini',
       url: 'https://code.example/hsfops-mini/merge_requests/193',
       status: 'CI failed', status_bucket: 'bad', role: 'implementation',
+      phase: 'implementation',
       reason: '子卡的实际 MR，会阻塞跨版本 E2E。', evidence_strength: 'hard',
       disposition: 'current_delivery', workstream_id: 'mock', order_hint: 1,
       depends_on: [], owners: [{ id: 'card-child', name: 'HSF Ops Mini Mock', is_root: false, session_id: 'sid-child' }],
@@ -38,12 +39,14 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
       display_title: '序列化参数语义与兼容边界',
       url: 'https://work.example/issue/18396', status: 'open', status_bucket: 'pending',
       role: 'requirement', reason: '定义参数语义和验收边界。',
+      phase: 'requirement',
       evidence_strength: 'medium', disposition: 'current_delivery', workstream_id: 'mock',
       depends_on: [], owners: [{ id: 'card-root', name: 'HSF 研发推进', is_root: true, session_id: 'sid-root' }],
     }, {
       id: 'doc', card_id: 'card-root', type: 'file', kind: 'markdown',
       map_type: 'DOC', map_kind: 'doc', display_title: 'Mixed-SAR 双向兼容设计',
       status: '会话相关', status_bucket: 'unknown', role: 'design_basis',
+      phase: 'documentation',
       reason: '实现和评审共同引用的设计依据。', evidence_strength: 'medium',
       disposition: 'current_delivery', workstream_id: 'mock', depends_on: [],
       owners: [{ id: 'card-root', name: 'HSF 研发推进', is_root: true, session_id: 'sid-root' }],
@@ -57,6 +60,16 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
       title: 'Mixed-SAR 双向兼容', summary: '跨多个仓库完成运行时和 Mini Mock 适配。',
       focus: '先修复 Mini Mock 卡点 CI。', generated_at: '2026-07-31T10:00:00Z',
       resources,
+      relations: [{
+        from: 'doc', to: 'issue', type: 'documents',
+        reason: '设计文档说明需求边界。', confidence: 'high',
+      }, {
+        from: 'mr-mock', to: 'issue', type: 'implements',
+        reason: 'MR 落实需求定义。', confidence: 'high',
+      }, {
+        from: 'mr-mock', to: 'doc', type: 'depends_on',
+        reason: '实现评审依赖设计边界。', confidence: 'medium',
+      }],
       groups: [
         { type: 'MR', count: 1, summary: '跨仓库代码交付', stats: { bad: 1 }, resource_ids: ['mr-mock'] },
         { type: 'ISSUE', count: 1, summary: '需求和验收边界', stats: { pending: 1 }, resource_ids: ['issue'] },
@@ -68,6 +81,7 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
         { name: '实现', resource_types: ['MR'], count: 1, status: '1 项需要处理', tone: 'bad' },
         { name: '验证', resource_types: ['REPORT'], count: 0, status: '暂无资源', tone: 'muted' },
         { name: '文档', resource_types: ['DOC'], count: 1, status: '1 项推进中', tone: 'pending' },
+        { name: '发布', resource_types: ['CR', 'DEPLOY'], count: 0, status: '暂无资源', tone: 'muted' },
       ],
       merge_plan: { levels: [{ label: '1', resource_ids: ['mr-mock'], confirmed: false }], independent_resource_ids: [], completed_resource_ids: [], basis: 'ai-proposed' },
       research_groups: [], diagnostics: { candidate_count: 12, current_count: 3, process_count: 0, research_count: 0, excluded_count: 9 },
@@ -141,13 +155,17 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.tm-inspector')).toContainText('由谁推进');
   await expect(page.locator('.tm-inspector')).toContainText('其他资源');
   await expect(page.locator('.tm-inspector')).not.toContainText('强证据');
-  await expect(page.locator('.tm-inspector')).not.toContainText('依赖关系');
+  await expect(page.locator('.tm-inspector')).toContainText('依赖关系');
+  await expect(page.locator('.tm-inspector')).toContainText('实现 序列化参数语义与兼容边界');
   await expect(page.locator('[data-tm-enter-card]')).toHaveText('进入负责子卡');
   await expect(page.locator('[data-tm-enter-card]')).toBeEnabled();
 
   await expect(page.locator('.tm-group.mr')).toHaveAttribute('open', '');
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('MR !193');
   await expect(page.locator('.tm-group.mr .tm-overview-mr-row')).toContainText('卡点 CI 失败');
+  await expect(page.locator('.tm-group.mr .tm-gate.gate-comments.pending')).toContainText('评论 待检查');
+  await expect(page.locator('.tm-group.mr .tm-gate.gate-ci.bad')).toContainText('卡点 CI 失败');
+  await expect(page.locator('.tm-group.mr .tm-gate.gate-review.ok')).toContainText('评审 已有意见');
   await expect(page.locator('.tm-group.mr [data-tm-copy]')).toBeVisible();
   await expect(page.locator('.tm-wing-group.mr')).toBeVisible();
   await expect(page.locator('.termside .tm-side-foot')).toContainText('点击子卡');
@@ -175,6 +193,16 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   if (process.env.STRAY_CAPTURE) {
     await page.screenshot({ path: '/tmp/stray-task-map-real-cockpit.png' });
   }
+  await page.locator('[data-tm-mode="flow"]').click();
+  await expect(page.locator('.tm-flow-stage')).toHaveCount(3);
+  await expect(page.locator('.tm-flow-stage').nth(0)).toContainText('需求');
+  await expect(page.locator('.tm-flow-stage').nth(1)).toContainText('设计 / 文档');
+  await expect(page.locator('.tm-flow-stage').nth(2)).toContainText('实现');
+  await expect(page.locator('.tm-flow-node.mr')).toContainText('实现 序列化参数语义与兼容边界');
+  await expect(page.locator('.tm-flow-node.doc')).toContainText('说明 序列化参数语义与兼容边界');
+  if (process.env.STRAY_CAPTURE) {
+    await page.screenshot({ path: '/tmp/stray-task-map-flow.png' });
+  }
   await page.locator('[data-tm-mode="mr"]').click();
   await expect(page.locator('.tm-merge-level')).toContainText('Mini Mock 参数透传');
   await page.locator('[data-tm-copy]').click();
@@ -191,6 +219,12 @@ test('Task Map is a real workbench mode with distinct navigation, typed groups a
   await expect(page.locator('.task-map-pane')).toBeHidden();
   await expect(page.locator('.termstack')).toBeVisible();
   await expect(page.locator('iframe[data-sid="sid-root"]')).toHaveCount(1);
+  await expect(page.locator('.termres .tm-compact-flow')).toBeVisible();
+  await expect(page.locator('.termres .tm-compact-stage')).toHaveCount(3);
+  await expect(page.locator('.termres .tm-compact-node.mr')).toContainText('实现 序列化参数语义与兼容边界');
+  if (process.env.STRAY_CAPTURE) {
+    await page.screenshot({ path: '/tmp/stray-task-map-compact-rail.png' });
+  }
   await expect.poll(shellGeometry).toEqual(terminalGeometry);
   expect(pageErrors).toEqual([]);
 });

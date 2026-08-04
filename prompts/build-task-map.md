@@ -25,6 +25,11 @@
 `confidence` 只能是 `low / medium / high`。
 关系 `type` 只能是 `depends_on / blocks / implements / validates / documents`。
 
+关系方向必须稳定：`A depends_on B` 表示 A 等待 B；`A blocks B` 表示 A 阻塞 B；
+`A implements B` 表示交付物 A 实现需求/设计 B；`A validates B` 表示证据 A 验证 B；
+`A documents B` 表示文档 A 说明 B。只有输入上下文中存在明确依据时才输出关系；同处一个阶段、
+标题相似或通常的研发流程都不是关系证据。关系理由要写出可供用户判断的具体依据。
+
 连续性规则：
 
 - 默认 `epoch_decision.action=continue`，并复用上一版 `epoch.id`。
@@ -33,6 +38,8 @@
 - `replaces` 只有存在明确 replacement/分支/交付声明证据时才填写。
 
 MR 合并计划：依赖相同的 MR 可以并行，放在同一个 `order`。没有可靠证据就返回空 levels，不强行线性排序。
+`merge_plan` 只负责 MR 合并顺序；跨 Issue、设计、实现、验证、发布的任务脉络统一放在
+`relations` 与各资源的 `phase` 中，供资源总览和卡片右翼共同渲染。
 
 只输出严格 JSON，不要 Markdown 围栏、解释或额外文字：
 
