@@ -1,10 +1,11 @@
 # DD-057: 交付依赖地图——MR 合并骨架与资源附件
 
-**Status**: Accepted for prototype validation
+**Status**: Accepted and implemented on `worktree-resource-visual-redesign`
 **Date**: 2026-08-05
 **Depends on**: DD-048 Card/Session 生命周期、DD-049 资源事实与 Reader、DD-056 Summary Agent 组织边界
 **Supersedes**: DD-056 的单层资源列表投影；不恢复 DD-055 的阶段、Map Epoch、角色墙或独立 merge plan
 **Prototype**: `desktop/design/resource-dependency-workbench.html`
+**Implementation**: `bin/_delivery_map.py`, `bin/task-map-ui.js`, `/api/delivery-map*`
 
 ## 1. 问题
 
@@ -42,7 +43,7 @@ core !193 ───────┬─ desktop !197 ─────────�
 
 核心规则：
 
-1. 只有 MR/PR 可以进入合并依赖 DAG；其他资源不能成为伪阶段或伪步骤；
+1. 只有 MR/PR 可以进入合并依赖关系；其他资源不能成为伪阶段或伪步骤。实现内部按“有方向且不能绕回原点”的关系计算，产品界面不暴露 DAG 等图论术语；
 2. MR 之间只保存带证据、已确认的直接依赖，拓扑层级由 UI 机械推导，不存第二份合并计划；
 3. Issue、Doc、Diff、CI、Report、Deploy、Link 通过 `scope` 附着到整项交付或一组 MR；
 4. 同一个资源 identity 在一份 Snapshot 中只出现一次，多个 MR 只保存引用；
@@ -217,6 +218,11 @@ Provider 维护的可变定位集合：
 4. 多个活跃 occurrence 且没有正式版本：要求用户选择，不猜主版本；
 5. MR 已合并：默认打开 canonical URL；若目标路径暂时不可用，退到 merge SHA 的 immutable URL；
 6. MR 关闭未合入：打开最后 head SHA 的 immutable URL，并明确标注“未合入版本”。
+
+若 Provider 暂时只能给出 MR 地址而没有文件级锚点，系统可把它保存为
+`precision=mr` 的评审 occurrence：仍然提供可共享的远程审计入口，但打开时明确提示“已打开对应 MR”，
+不能伪装成精确文件链接。合并后 canonical/immutable 仍不可得时，MR 审计地址是最后回退；本地 Reader
+只承担内容预览，不取代可共享地址。
 
 复制链接沿用同一语义：评审期复制 review URL，已合入复制 canonical URL；菜单额外提供“复制固定版本”
 以取得 immutable URL。评审 URL 在合并后仍是审计入口，不需要被改写或追踪成 canonical URL。

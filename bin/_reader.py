@@ -338,6 +338,25 @@ class Registry:
         allowed_git_common_dirs = {
             common for repo in repos if (common := _git_common_dir(repo)) is not None
         }
+        document_coordinates: dict[str, tuple[str, str]] = {}
+
+        def coordinates(resource_root: Path, path: Path) -> tuple[str, str]:
+            """Opaque repository identity + stable path, never an absolute path."""
+            key = str(resource_root)
+            cached_coordinates = document_coordinates.get(key)
+            if cached_coordinates is None:
+                common = _git_common_dir(resource_root)
+                repository_id = (
+                    hashlib.sha256(str(common).encode()).hexdigest()[:20]
+                    if common is not None else ""
+                )
+                cached_coordinates = (repository_id, "")
+                document_coordinates[key] = cached_coordinates
+            try:
+                logical_path = str(path.relative_to(resource_root))
+            except ValueError:
+                logical_path = ""
+            return cached_coordinates[0], logical_path
 
         def add_file(path: Path, source: str, status: str = "", *,
                      provenance: str = "opened_or_mentioned"):
@@ -370,10 +389,12 @@ class Registry:
             seen.add(identity)
             st = p.stat()
             raw_title = p.name
+            repository_id, logical_path = coordinates(resource_root, p)
             items.append(self._put(card_id, identity, {
                 "type": "file", "kind": _kind(p),
                 "raw_title": raw_title, "title": _document_title(p, _kind(p)),
                 "subtitle": subtitle, "locator": subtitle, "path": str(p),
+                "repository_id": repository_id, "logical_path": logical_path,
                 "source": source, "status": status, "mtime": st.st_mtime,
                 "provenance": [provenance],
                 "root": str(resource_root),
@@ -473,6 +494,7 @@ class Registry:
                 "status_source": art.get("status_source") or "",
                 "status_fetched_at": art.get("status_fetched_at") or "",
                 "status_error": art.get("status_error") or "",
+                "gates": art.get("gates") or {},
                 "last_mentioned_at": art.get("last_mentioned_at") or "",
             }))
         # The client gets relative subtitles and opaque ids, never the absolute

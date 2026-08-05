@@ -3385,12 +3385,12 @@
   }
   function taskRailProjectionHtml(card,map,locs){
     if(!window.StrayTaskMap||!StrayTaskMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
-    const root=map.root_card&&map.root_card.id||'',owner=root===card?'':card,body=StrayTaskMap.compactRailHtml(map,owner);
+    const root=map.root_card_id||'',owner=root===card?'':card,body=StrayTaskMap.compactRailHtml(map,owner);
     if(!body)return '';
-    return readerRailHead('AI 按交付关系整理 · 点击打开资料或全图')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
-      `<div class="reader-rail-foot">只整理已有资源事实；没有证据的节点不会强行生成依赖。</div>`;
+    return readerRailHead('按 MR 合并关系整理 · 点击打开资料或全图')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
+      `<div class="reader-rail-foot">只有已确认的关系才会改变合并顺序。</div>`;
   }
-  function taskRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.display_title,x.phase,x.role,x.status,x.status_bucket]),relations:map.relations||[],locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
+  function taskRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
   function paintReaderRail(card,res,h,sig){
     if(!res||res.dataset.readerCard!==card)return;
     if(res.dataset.readerSig===sig&&res.querySelector('.reader-rail-scroll'))return;
@@ -3403,7 +3403,7 @@
     const card=row&&row.id;if(!card||TASK_RAIL_LOADS[card])return TASK_RAIL_LOADS[card];
     const cached=TASK_RAIL_CACHE[card];if(cached&&Date.now()-cached.at<25000)return null;
     const flight=(async()=>{try{
-      const response=await fetchDeadline(ORIGIN+'/api/task-map?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);
+      const response=await fetchDeadline(ORIGIN+'/api/delivery-map?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);
       if(!response.ok)return;const map=await response.json();if(!(map.resources||[]).length)return;
       TASK_RAIL_CACHE[card]={at:Date.now(),map};
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
@@ -3688,7 +3688,7 @@
   }
   function openTaskMap(e,rootId){
     if(e&&e.stopPropagation)e.stopPropagation();
-    if(!window.StrayTaskMap||!rootId){toast('资源总览不可用');return;}
+    if(!window.StrayTaskMap||!rootId){toast('资源依赖不可用');return;}
     hideNativeResource();
     StrayTaskMap.open(rootId);
     const m=document.getElementById('termModal');
@@ -3706,7 +3706,15 @@
     origin:()=>ORIGIN,
     notify:(message)=>toast(message,2600),
     enterCard:(owner)=>{if(owner&&owner.session_id)openTerminal(null,owner.session_id);},
-    openResource:()=>false,
+    openResource:(resource)=>{
+      const target=resource&&resource.target||{},url=target.url||resource&&resource.url;
+      const localIds=[target.resource_id,resource&&resource.reader_resource_id,resource&&resource.id,...(resource&&resource.alias_ids||[])].filter(Boolean);
+      const localId=localIds.find(id=>READER_ITEMS[id]),local=localId&&READER_ITEMS[localId];
+      if(target.kind==='reader'&&local){StrayTaskMap.deactivate();openReaderResource(local.id);return true;}
+      if(url){openExternalUrl(url);return true;}
+      if(local){StrayTaskMap.deactivate();openReaderResource(local.id);return true;}
+      return false;
+    },
     onStateChange:()=>{
       const m=document.getElementById('termModal');
       if(m&&m.dataset.sid)renderTermSide(m.dataset.sid);
@@ -3801,7 +3809,7 @@
   function renderTermIdentity(sid){
     const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
     if(window.StrayTaskMap&&StrayTaskMap.isActive()){
-      bar.innerHTML='<span>resource map · <b>资源总览</b></span><span class="term-agent">AI derived · Provider facts</span>';
+      bar.innerHTML='<span>delivery map · <b>交付依赖</b></span><span class="term-agent">confirmed order · provider facts</span>';
       return;
     }
     const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');

@@ -467,6 +467,22 @@ except Exception as _resource_enrichment_error:
     _RESOURCE_ENRICHER = None
 
 try:
+    import _delivery_map
+    _DELIVERY_MAP = _delivery_map.DeliveryMapService(
+        CACHE_DIR,
+        enabled=(not _NO_BG and os.environ.get(
+            "STRAY_DELIVERY_MAP_AI",
+            os.environ.get("STRAY_TASK_MAP_AI", "1"),
+        ) != "0"),
+        # Delivery structure is a disposable Summary projection.  Provider
+        # facts and user dependency overrides remain separate authorities.
+        worker_factory=lambda _card: _background_worker(),
+    )
+except Exception as _delivery_map_error:
+    print(f"[serve] delivery map unavailable: {_delivery_map_error}", file=sys.stderr)
+    _DELIVERY_MAP = None
+
+try:
     import _task_map
     import _task_map_pipeline
     _TASK_MAP = _task_map.TaskMapService(
@@ -4059,7 +4075,7 @@ def _attach_dimmed(mindmap: dict) -> int:
 
 
 def _resource_poll_loop() -> None:
-    """Refresh only non-terminal Provider facts in active Task Map projections."""
+    """Refresh only non-terminal Provider facts in active delivery projections."""
     if _status_refresh is None:
         return
     while True:
@@ -4076,7 +4092,7 @@ def _resource_poll_loop() -> None:
                 if not card.get("parent_id")
                 and str(card.get("work_state") or "active") == "active"
             }
-            identities = _task_map.current_provider_identities(
+            identities = _delivery_map.current_provider_identities(
                 CACHE_DIR, active_root_ids=active_roots)
             evs = _resource_status_sweep(
                 mm, budget=_RES_POLL_BUDGET,
@@ -6068,6 +6084,208 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "map_excluded": action == "exclude_from_current",
             "revision": changed.get("revision"),
         })
+
+    def _handle_delivery_map(self):
+        if _DELIVERY_MAP is None or _READER is None:
+            return self._reply(503, {"error": "delivery map unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        requested = (q.get("card") or q.get("id") or [""])[0]
+        try:
+            store, root_state, root, cards, resources_by_card = (
+                _collect_task_map_family(requested))
+            root_id = str(root_state["id"])
+            resource_overrides = store.resource_overrides(root_id)
+            dependency_overrides = store.resource_dependency_overrides(root_id)
+            if (q.get("refresh") or [""])[0] in {"1", "true", "yes"}:
+                if _TASK_MAP_COORDINATOR is not None:
+                    _TASK_MAP_COORDINATOR.force(root_id)
+                scheduled = _DELIVERY_MAP.refresh(
+                    root, cards, resources_by_card,
+                    resource_overrides=resource_overrides,
+                    dependency_overrides=dependency_overrides,
+                )
+                if _TASK_MAP_COORDINATOR is not None and scheduled is not False:
+                    _TASK_MAP_COORDINATOR.mark_dispatched(root_id)
+            result = _DELIVERY_MAP.assemble(
+                root, cards, resources_by_card,
+                resource_overrides=resource_overrides,
+                dependency_overrides=dependency_overrides,
+            )
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except RuntimeError as error:
+            return self._reply(503, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {
+                "error": "delivery map assembly failed", "detail": str(error)[:300],
+            })
+        return self._reply(200, result)
+
+    def _handle_delivery_open_target(self):
+        if _DELIVERY_MAP is None or _READER is None:
+            return self._reply(503, {"error": "delivery map unavailable"})
+        q = parse_qs(urlparse(self.path).query)
+        requested = (q.get("card") or q.get("card_id") or [""])[0]
+        resource_id = (q.get("resource") or q.get("resource_id") or [""])[0]
+        mr_context = (q.get("mr") or q.get("mr_context") or [""])[0]
+        if not requested or not resource_id:
+            return self._reply(400, {"error": "card and resource are required"})
+        try:
+            store, root_state, root, cards, resources_by_card = (
+                _collect_task_map_family(requested))
+            root_id = str(root_state["id"])
+            projection = _DELIVERY_MAP.assemble(
+                root, cards, resources_by_card,
+                resource_overrides=store.resource_overrides(root_id),
+                dependency_overrides=store.resource_dependency_overrides(root_id),
+            )
+            resource = next((
+                row for row in projection.get("resources") or []
+                if row.get("id") == resource_id
+                or resource_id in (row.get("alias_ids") or [])
+            ), None)
+            if not resource:
+                return self._reply(404, {"error": "resource not found"})
+            target = _delivery_map.resolve_open_target(
+                resource, mr_context=mr_context)
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {
+                "error": "open target resolution failed", "detail": str(error)[:300],
+            })
+        status = 409 if target.get("state") == "choose" else (
+            503 if target.get("state") == "error" else 200)
+        return self._reply(status, {
+            "root_card_id": root_id, "resource_id": resource["id"], **target,
+        })
+
+    def _handle_delivery_dependency(self, body: dict):
+        if _DELIVERY_MAP is None or _READER is None:
+            return self._reply(503, {"error": "delivery map unavailable"})
+        requested = str(body.get("card") or body.get("card_id") or "").strip()
+        dependent = str(body.get("dependent") or "").strip()
+        prerequisite = str(body.get("prerequisite") or "").strip()
+        decision = str(body.get("decision") or "").strip()
+        if (not requested or not dependent or not prerequisite
+                or decision not in _control_plane.DEPENDENCY_OVERRIDE_DECISIONS):
+            return self._reply(400, {
+                "error": "card, dependent, prerequisite and a valid decision are required",
+            })
+        try:
+            store, root_state, root, cards, resources_by_card = (
+                _collect_task_map_family(requested))
+            root_id = str(root_state["id"])
+            resource_overrides = store.resource_overrides(root_id)
+            current_rows = store.resource_dependency_overrides(root_id)
+            current = next((
+                row for row in current_rows
+                if row["dependent_resource_id"] == dependent
+                and row["prerequisite_resource_id"] == prerequisite
+            ), None)
+            projection = _DELIVERY_MAP.assemble(
+                root, cards, resources_by_card,
+                resource_overrides=resource_overrides,
+                dependency_overrides=current_rows,
+            )
+            same_delivery = any(
+                {dependent, prerequisite} <= {mr["id"] for mr in delivery["mrs"]}
+                for delivery in projection.get("deliveries") or []
+            )
+            if not same_delivery:
+                return self._reply(404, {
+                    "error": "dependency endpoints are not MRs in one delivery",
+                })
+            hypothetical = [
+                row for row in current_rows
+                if not (
+                    row["dependent_resource_id"] == dependent
+                    and row["prerequisite_resource_id"] == prerequisite
+                )
+            ] + [{
+                "dependent_resource_id": dependent,
+                "prerequisite_resource_id": prerequisite,
+                "decision": decision,
+                "reason": body.get("reason"),
+            }]
+            # Validate the complete confirmed subgraph before committing the
+            # user command.  A rejected cycle never reaches authoritative state.
+            _DELIVERY_MAP.assemble(
+                root, cards, resources_by_card,
+                resource_overrides=resource_overrides,
+                dependency_overrides=hypothetical,
+            )
+            changed = store.set_resource_dependency_override(
+                root_id, dependent, prerequisite,
+                decision=decision, reason=body.get("reason"),
+                expected_revision=body.get(
+                    "expected_revision", int((current or {}).get("revision") or 0)),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {"error": "stale_revision", "detail": str(error)})
+        except ValueError as error:
+            code = "dependency_cycle" if "dependency cycle" in str(error) else "invalid_dependency"
+            return self._reply(409, {"error": code, "detail": str(error)})
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except RuntimeError as error:
+            return self._reply(503, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {
+                "error": "dependency override failed", "detail": str(error)[:300],
+            })
+        return self._reply(200, {"ok": True, **changed})
+
+    def _handle_delivery_resource(self, body: dict):
+        if _DELIVERY_MAP is None or _READER is None:
+            return self._reply(503, {"error": "delivery map unavailable"})
+        requested = str(body.get("card") or body.get("card_id") or "").strip()
+        resource_id = str(body.get("resource_id") or "").strip()
+        action = str(body.get("action") or "").strip()
+        if not requested or not resource_id or action not in {
+                "remove", "restore", "keep", "unkeep"}:
+            return self._reply(400, {
+                "error": "card, resource_id and a valid resource action are required",
+            })
+        try:
+            store, root_state, root, cards, resources_by_card = (
+                _collect_task_map_family(requested))
+            root_id = str(root_state["id"])
+            overrides = store.resource_overrides(root_id)
+            projection = _DELIVERY_MAP.assemble(
+                root, cards, resources_by_card,
+                resource_overrides=overrides,
+                dependency_overrides=store.resource_dependency_overrides(root_id),
+            )
+            known_ids = {row["id"] for row in projection.get("resources") or []}
+            known_ids.update(overrides)
+            if resource_id not in known_ids:
+                return self._reply(404, {"error": "resource not found in delivery map"})
+            current = overrides.get(resource_id) or {}
+            changed = store.set_resource_override(
+                root_id, resource_id,
+                map_excluded=(action == "remove") if action in {
+                    "remove", "restore"} else None,
+                pinned=(action == "keep") if action in {"keep", "unkeep"} else None,
+                expected_revision=body.get(
+                    "expected_revision", current.get("revision", 0)),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            return self._reply(409, {"error": "stale_revision", "detail": str(error)})
+        except KeyError as error:
+            return self._reply(404, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {
+                "error": "delivery resource override failed", "detail": str(error)[:300],
+            })
+        return self._reply(200, {
+            "ok": True, "root_card_id": root_id, "resource_id": resource_id,
+            "removed": bool(changed.get("map_excluded")),
+            "pinned": bool(changed.get("pinned")),
+            "revision": changed.get("revision"),
+        })
     def _handle_reader_content(self):
         if _READER is None:
             return self._reply(503, {"error": "reader unavailable"})
@@ -6136,6 +6354,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
         "/api/task-map": "_handle_task_map",
+        "/api/delivery-map": "_handle_delivery_map",
+        "/api/delivery-map/open-target": "_handle_delivery_open_target",
     }
 
     def _proxy_term(self):
@@ -6381,6 +6601,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
         "/api/task-map/override": "_handle_task_map_override",
+        "/api/delivery-map/dependency": "_handle_delivery_dependency",
+        "/api/delivery-map/resource": "_handle_delivery_resource",
         "/api/upload-image": "_handle_upload_image",
         "/api/control-plane/import": "_handle_control_plane_import",
         "/api/cards/open": "_handle_card_open",
@@ -8565,7 +8787,7 @@ def _collect_task_map_family(requested: str):
 
 def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
     """Observe cheap summary signals; collect facts only when one family is due."""
-    if (_TASK_MAP is None or not _TASK_MAP.enabled
+    if (_DELIVERY_MAP is None or not _DELIVERY_MAP.enabled
             or _TASK_MAP_COORDINATOR is None):
         return
     while not stop_event.wait(15):
@@ -8607,9 +8829,12 @@ def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
                 current_store, root_state, root, cards, resources = (
                     _collect_task_map_family(root_id))
                 overrides = current_store.resource_overrides(str(root_state["id"]))
-                scheduled = _TASK_MAP.refresh(
-                    root, cards, resources, signal=decision["signal"],
-                    overrides=overrides)
+                scheduled = _DELIVERY_MAP.refresh(
+                    root, cards, resources,
+                    resource_overrides=overrides,
+                    dependency_overrides=current_store.resource_dependency_overrides(
+                        root_id),
+                )
                 # A pending/backed-off Builder keeps the coalesced signal.  A
                 # scheduled run or an empty candidate set consumes it once.
                 if scheduled is not False:
@@ -9392,20 +9617,20 @@ def serve(open_browser: bool = True, lan: bool = False):
                   file=sys.stderr)
 
             # DD-055: current-map Provider facts refresh independently of AI.
-            if (_status_refresh is not None and _TASK_MAP is not None
+            if (_status_refresh is not None and _DELIVERY_MAP is not None
                     and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,
                                  name="ccw-resource-poll").start()
                 print("[serve] resource poll: current map every 3 min (idle pause 2h)",
                       file=sys.stderr)
 
-            if (_TASK_MAP is not None and _TASK_MAP.enabled
+            if (_DELIVERY_MAP is not None and _DELIVERY_MAP.enabled
                     and _TASK_MAP_COORDINATOR is not None):
                 threading.Thread(
                     target=_task_map_pipeline_loop, args=(stop_scheduler,),
                     daemon=True, name="ccw-task-map-pipeline",
                 ).start()
-                print("[serve] task map: session signal + one 45 min quiet fallback",
+                print("[serve] delivery map: session signal + one 45 min quiet fallback",
                       file=sys.stderr)
 
             # Background update-checker. Updates cache/update_state.json

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 LEGACY_IMPORT_VERSION = 3
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -64,6 +64,9 @@ TERMINAL_ADAPTER_STATES = frozenset({
 TERMINAL_HOLDER_KINDS = frozenset({"tmux", "screen"})
 TERMINAL_HOLDER_STATES = frozenset({
     "reserved", "active", "stopped", "failed",
+})
+DEPENDENCY_OVERRIDE_DECISIONS = frozenset({
+    "confirmed", "rejected", "cleared",
 })
 
 
@@ -421,6 +424,22 @@ class Store:
                       updated_at TEXT NOT NULL,
                       PRIMARY KEY(card_id, resource_id)
                     );
+
+                    CREATE TABLE resource_dependency_overrides (
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      dependent_resource_id TEXT NOT NULL,
+                      prerequisite_resource_id TEXT NOT NULL,
+                      decision TEXT NOT NULL CHECK(
+                        decision IN ('confirmed','rejected','cleared')
+                      ),
+                      reason TEXT,
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      updated_at TEXT NOT NULL,
+                      PRIMARY KEY(
+                        card_id, dependent_resource_id, prerequisite_resource_id
+                      ),
+                      CHECK(dependent_resource_id != prerequisite_resource_id)
+                    );
                     """
                 )
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -734,6 +753,35 @@ class Store:
                     )
                 con.execute("PRAGMA user_version=9")
                 version = 9
+            if version < 10:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # DD-057: an MR dependency is a relationship, not a property of
+                # either resource.  Keep user confirmation/rejection in a
+                # revisioned edge table; Summary snapshots remain disposable.
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS resource_dependency_overrides (
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      dependent_resource_id TEXT NOT NULL,
+                      prerequisite_resource_id TEXT NOT NULL,
+                      decision TEXT NOT NULL CHECK(
+                        decision IN ('confirmed','rejected','cleared')
+                      ),
+                      reason TEXT,
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      updated_at TEXT NOT NULL,
+                      PRIMARY KEY(
+                        card_id, dependent_resource_id, prerequisite_resource_id
+                      ),
+                      CHECK(dependent_resource_id != prerequisite_resource_id)
+                    )
+                    """
+                )
+                con.execute("PRAGMA user_version=10")
+                version = 10
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1961,6 +2009,86 @@ class Store:
                 **values, "revision": revision + 1, "updated_at": now,
             }
 
+    def resource_dependency_overrides(self, card_id: str) -> list[dict[str, Any]]:
+        """Return user-owned MR dependency choices for one root Card."""
+        self.initialize()
+        with self.connection() as con:
+            return [dict(row) for row in con.execute(
+                "SELECT card_id,dependent_resource_id,prerequisite_resource_id,"
+                "decision,reason,revision,updated_at "
+                "FROM resource_dependency_overrides WHERE card_id=? "
+                "ORDER BY dependent_resource_id,prerequisite_resource_id",
+                (card_id,),
+            )]
+
+    def set_resource_dependency_override(
+            self, card_id: str, dependent_resource_id: str,
+            prerequisite_resource_id: str, *, decision: str,
+            reason: str | None = None, expected_revision: int | None = None,
+            event_id: str | None = None) -> dict[str, Any]:
+        """Confirm/reject one direct MR dependency with stale-write defense."""
+        dependent_resource_id = str(dependent_resource_id or "").strip()
+        prerequisite_resource_id = str(prerequisite_resource_id or "").strip()
+        decision = str(decision or "").strip()
+        if not dependent_resource_id or not prerequisite_resource_id:
+            raise ValueError("dependent and prerequisite resource ids are required")
+        if dependent_resource_id == prerequisite_resource_id:
+            raise ValueError("a resource cannot depend on itself")
+        if decision not in DEPENDENCY_OVERRIDE_DECISIONS:
+            raise ValueError("invalid dependency decision")
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                row = con.execute(
+                    "SELECT * FROM resource_dependency_overrides "
+                    "WHERE card_id=? AND dependent_resource_id=? "
+                    "AND prerequisite_resource_id=?",
+                    (card_id, dependent_resource_id, prerequisite_resource_id),
+                ).fetchone()
+                return dict(row) if row else {}
+            if not con.execute(
+                    "SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+                raise KeyError(card_id)
+            row = con.execute(
+                "SELECT * FROM resource_dependency_overrides "
+                "WHERE card_id=? AND dependent_resource_id=? "
+                "AND prerequisite_resource_id=?",
+                (card_id, dependent_resource_id, prerequisite_resource_id),
+            ).fetchone()
+            revision = int(row["revision"]) if row else 0
+            if expected_revision is not None and int(expected_revision) != revision:
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {revision}")
+            now = _now()
+            con.execute(
+                "INSERT INTO resource_dependency_overrides"
+                "(card_id,dependent_resource_id,prerequisite_resource_id,"
+                "decision,reason,revision,updated_at) VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(card_id,dependent_resource_id,prerequisite_resource_id) "
+                "DO UPDATE SET decision=excluded.decision,reason=excluded.reason,"
+                "revision=excluded.revision,updated_at=excluded.updated_at",
+                (
+                    card_id, dependent_resource_id, prerequisite_resource_id,
+                    decision, str(reason or "")[:240] or None, revision + 1, now,
+                ),
+            )
+            self._event(
+                con, "ResourceDependencyOverrideChanged", card_id=card_id,
+                payload={
+                    "dependent_resource_id": dependent_resource_id,
+                    "prerequisite_resource_id": prerequisite_resource_id,
+                    "decision": decision, "revision": revision + 1,
+                },
+                event_id=event_id,
+            )
+            return {
+                "card_id": card_id,
+                "dependent_resource_id": dependent_resource_id,
+                "prerequisite_resource_id": prerequisite_resource_id,
+                "decision": decision, "reason": str(reason or "")[:240] or None,
+                "revision": revision + 1, "updated_at": now,
+            }
+
     def apply_system_tab(self, action: str, tab_ref: str, *,
                          profile: str = "default",
                          expected_revision: int | None = None,
@@ -2234,7 +2362,7 @@ class Store:
             "launch_attempts", "sessions", "terminal_instances",
             "terminal_runtime", "terminal_adapter_instances",
             "terminal_holder_instances", "attention",
-            "resource_overrides", "events",
+            "resource_overrides", "resource_dependency_overrides", "events",
         )
         with self.transaction() as con:
             for row in self._shadow_card_rows(con):
@@ -2345,6 +2473,7 @@ class Store:
                     "revision": 0, "updated_at": _now(),
                 }],
                 "resource_overrides": [],
+                "resource_dependency_overrides": [],
             }
         card_columns = (
             "id", "name", "agent", "cwd", "parent_id", "worktree",
@@ -2358,6 +2487,10 @@ class Store:
         override_columns = (
             "card_id", "resource_id", "hidden", "title", "pinned",
             "revision", "updated_at",
+        )
+        dependency_override_columns = (
+            "card_id", "dependent_resource_id", "prerequisite_resource_id",
+            "decision", "reason", "revision", "updated_at",
         )
         # ``mode=ro`` is deliberate: unlike ordinary Store reads, an export
         # must not request WAL mode, seed a default row or create a missing DB.
@@ -2400,6 +2533,13 @@ class Store:
                     "SELECT * FROM resource_overrides ORDER BY card_id,resource_id"
                 )
             ]
+            dependency_overrides = [
+                {column: row[column] for column in dependency_override_columns}
+                for row in con.execute(
+                    "SELECT * FROM resource_dependency_overrides "
+                    "ORDER BY card_id,dependent_resource_id,prerequisite_resource_id"
+                )
+            ]
         finally:
             con.close()
         return {
@@ -2409,6 +2549,7 @@ class Store:
             "sessions": sessions,
             "workbenches": workbenches,
             "resource_overrides": overrides,
+            "resource_dependency_overrides": dependency_overrides,
         }
 
     def import_portable(self, snapshot: dict[str, Any], *,
@@ -2427,8 +2568,9 @@ class Store:
         sessions = snapshot.get("sessions")
         workbenches = snapshot.get("workbenches")
         overrides = snapshot.get("resource_overrides")
+        dependency_overrides = snapshot.get("resource_dependency_overrides") or []
         if not all(isinstance(value, list) for value in (
-                cards, sessions, workbenches, overrides)):
+                cards, sessions, workbenches, overrides, dependency_overrides)):
             raise ValueError("portable snapshot sections must be lists")
 
         def unique(rows: list[Any], key: str, section: str) -> dict[str, dict[str, Any]]:
@@ -2453,6 +2595,20 @@ class Store:
             if not all(key) or key in override_rows:
                 raise ValueError(f"invalid or duplicate resource override: {key}")
             override_rows[key] = value
+        dependency_override_rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for value in dependency_overrides:
+            if not isinstance(value, dict):
+                raise ValueError("invalid resource dependency override row")
+            key = (
+                str(value.get("card_id") or ""),
+                str(value.get("dependent_resource_id") or ""),
+                str(value.get("prerequisite_resource_id") or ""),
+            )
+            if (not all(key) or key[1] == key[2]
+                    or key in dependency_override_rows):
+                raise ValueError(
+                    f"invalid or duplicate resource dependency override: {key}")
+            dependency_override_rows[key] = value
 
         for cid, card in card_rows.items():
             if card.get("work_state") not in WORK_STATES:
@@ -2493,6 +2649,20 @@ class Store:
             except (TypeError, ValueError):
                 raise ValueError(
                     f"invalid resource override revision: {key[0]} / {key[1]}") from None
+        for key, override in dependency_override_rows.items():
+            if key[0] not in card_rows:
+                raise ValueError(
+                    f"missing Card for resource dependency override: {key[0]}")
+            if override.get("decision") not in DEPENDENCY_OVERRIDE_DECISIONS:
+                raise ValueError(
+                    f"invalid resource dependency decision: {key[0]} / {key[1]} / {key[2]}")
+            try:
+                if int(override.get("revision")) < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"invalid resource dependency override revision: "
+                    f"{key[0]} / {key[1]} / {key[2]}") from None
         for profile, workbench in workbench_rows.items():
             refs = workbench.get("open_tab_refs") or []
             if not isinstance(refs, list) or any(
@@ -2523,7 +2693,8 @@ class Store:
 
         self.initialize()
         counts = {"cards": 0, "sessions": 0, "workbenches": 0,
-                  "resource_overrides": 0, "skipped": 0}
+                  "resource_overrides": 0,
+                  "resource_dependency_overrides": 0, "skipped": 0}
 
         def same(existing: sqlite3.Row, expected: dict[str, Any],
                  columns: tuple[str, ...]) -> bool:
@@ -2541,6 +2712,10 @@ class Store:
         override_compare = (
             "card_id", "resource_id", "hidden", "title", "pinned",
             "revision", "updated_at",
+        )
+        dependency_override_compare = (
+            "card_id", "dependent_resource_id", "prerequisite_resource_id",
+            "decision", "reason", "revision", "updated_at",
         )
         with self.transaction() as con:
             # Preflight every logical identity before inserting anything.
@@ -2612,12 +2787,29 @@ class Store:
                     raise ConflictError(
                         f"Resource override conflict: {key[0]} / {key[1]}")
 
+            new_dependency_overrides: list[dict[str, Any]] = []
+            for key, override in dependency_override_rows.items():
+                existing = con.execute(
+                    "SELECT * FROM resource_dependency_overrides "
+                    "WHERE card_id=? AND dependent_resource_id=? "
+                    "AND prerequisite_resource_id=?", key,
+                ).fetchone()
+                if not existing:
+                    new_dependency_overrides.append(override)
+                elif same(existing, override, dependency_override_compare):
+                    counts["skipped"] += 1
+                else:
+                    raise ConflictError(
+                        "Resource dependency override conflict: "
+                        f"{key[0]} / {key[1]} / {key[2]}")
+
             if dry_run:
                 return {
                     "ok": True, "dry_run": True,
                     "cards": len(new_cards), "sessions": len(new_sessions),
                     "workbenches": len(pending_workbenches),
                     "resource_overrides": len(new_overrides),
+                    "resource_dependency_overrides": len(new_dependency_overrides),
                     "skipped": counts["skipped"],
                 }
 
@@ -2687,6 +2879,20 @@ class Store:
                      _iso(override.get("updated_at"))),
                 )
                 counts["resource_overrides"] += 1
+            for override in new_dependency_overrides:
+                con.execute(
+                    "INSERT INTO resource_dependency_overrides"
+                    "(card_id,dependent_resource_id,prerequisite_resource_id,"
+                    "decision,reason,revision,updated_at) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        override["card_id"], override["dependent_resource_id"],
+                        override["prerequisite_resource_id"], override["decision"],
+                        override.get("reason"),
+                        max(1, int(override.get("revision") or 1)),
+                        _iso(override.get("updated_at")),
+                    ),
+                )
+                counts["resource_dependency_overrides"] += 1
             self._event(
                 con, "PackImported", card_id=None,
                 payload={"import_id": import_id, **counts},
@@ -2770,7 +2976,8 @@ class Store:
             tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
                       "terminal_runtime", "terminal_adapter_instances",
                       "terminal_holder_instances",
-                      "attention", "resource_overrides", "events")
+                      "attention", "resource_overrides",
+                      "resource_dependency_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}
             return {"schema_version": int(con.execute("PRAGMA user_version").fetchone()[0]),

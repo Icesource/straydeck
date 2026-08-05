@@ -28,7 +28,11 @@ WORKITEM_JSON = json.dumps({"id": "83100001", "title": "预发域名绑定",
     "fields": [{"identifier": "workitemType", "value": "任务"},
                {"identifier": "status", "value": "待处理"}]})
 GH_PR_JSON = json.dumps({"state": "OPEN", "title": "fix x",
-    "url": "https://github.com/o/r/pull/42"})
+    "url": "https://github.com/o/r/pull/42", "reviewDecision": "APPROVED",
+    "statusCheckRollup": [
+        {"status": "COMPLETED", "conclusion": "SUCCESS"},
+        {"status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]})
 
 
 def _art(identity, type_, status="pending", ctx=None, **kw):
@@ -81,8 +85,12 @@ def test_aone_plan_codereview_needs_repo():
     p = S.AoneProvider()
     a = _art("codereview:27800001", "mr", ctx={"repo": "group/repo"})
     assert p.match(a)
-    assert p.plan(a) == ["a1", "repo", "mr", "view", "27800001",
-                         "--repo", "group/repo", "-f", "json"]
+    assert p.plan(a) == [
+        ["a1", "repo", "mr", "view", "27800001", "--ci",
+         "--repo", "group/repo", "-f", "json"],
+        ["a1", "repo", "mr", "status", "27800001",
+         "--repo", "group/repo", "-f", "json"],
+    ]
     # no repo ctx → can't build the MR view → None (degrade, don't guess)
     assert p.plan(_art("codereview:27800001", "mr")) is None
 
@@ -118,10 +126,64 @@ def test_github_provider():
     a = _art("gh-pr:42", "pr", ctx={"repo": "o/r"})
     assert p.match(a)
     assert p.plan(a) == ["gh", "pr", "view", "42", "--repo", "o/r",
-                         "--json", "state,url,title"]
+                         "--json", "state,url,title,statusCheckRollup,reviewDecision"]
     r = p.parse(a, GH_PR_JSON)
     assert r["status"] == "pending" and r["url"].endswith("/pull/42")
+    assert r["gates"] == {
+        "ci": {"state": "passed", "summary": "2 / 2 通过"},
+        "review": {"state": "approved"},
+        "comments": {"state": "unknown"},
+    }
     assert p.plan(_art("gh-pr:42", "pr")) is None        # needs repo
+
+
+def test_aone_status_projects_only_explicit_gate_fields():
+    provider = S.AoneProvider()
+    status_json = json.dumps({
+        "ci": {"status": "RUNNING", "summary": "2 / 3 通过"},
+        "approval": {"status": "APPROVED", "summary": "已批准"},
+        "comments": {
+            "status": "UNRESOLVED", "resolvedCount": 4, "totalCount": 5,
+        },
+    })
+    result = provider.parse(
+        _art("codereview:27800001", "mr"), [MR_JSON, status_json])
+    assert result["gates"] == {
+        "ci": {"state": "running", "summary": "2 / 3 通过"},
+        "review": {"state": "approved", "summary": "已批准"},
+        "comments": {
+            "state": "open", "resolved": 4, "total": 5,
+            "summary": "4 / 5 已处理",
+        },
+    }
+
+
+def test_gate_list_does_not_treat_substring_as_explicit_identity():
+    assert S._named_gate({
+        "checks": [{"name": "mergeDecision", "status": "SUCCESS"}],
+    }, "ci", ("ci", "ciStatus")) == {"state": "unknown"}
+
+
+def test_aone_gate_followup_failure_keeps_view_status():
+    artifact = _art(
+        "codereview:27800001", "mr", ctx={"repo": "group/repo"})
+
+    def run(argv):
+        if "view" in argv:
+            return MR_JSON
+        raise RuntimeError("older a1 has no status command")
+
+    sidecar = {}
+    events = S.run_sweep(
+        [artifact], [S.AoneProvider()], run, NOW, sidecar, budget=4)
+
+    assert len(events) == 1 and events[0]["status"] == "merged"
+    assert sidecar["codereview:27800001"]["status"] == "merged"
+    assert sidecar["codereview:27800001"]["gates"] == {
+        "ci": {"state": "unknown"},
+        "review": {"state": "unknown"},
+        "comments": {"state": "unknown"},
+    }
 
 
 # --- effective_status precedence: a1 CLI is the single source of truth ------
@@ -217,8 +279,10 @@ def test_effective_status_live_wins():
 def test_run_sweep_records_and_emits_transition():
     arts = [_art("codereview:1", "mr", ctx={"repo": "g/r"}, title="MR one")]
     sidecar = {"codereview:1": {"status": "pending", "fetched_at": "2026-06-01T00:00:00Z"}}
-    events = S.run_sweep(arts, S.default_providers(),
-                         run=lambda argv: MR_JSON, now_iso=NOW, sidecar=sidecar)
+    events = S.run_sweep(
+        arts, S.default_providers(),
+        run=lambda argv: MR_JSON if "view" in argv else json.dumps({}),
+        now_iso=NOW, sidecar=sidecar)
     assert sidecar["codereview:1"]["status"] == "merged"
     assert sidecar["codereview:1"]["provider"] == "aone"
     assert len(events) == 1 and events[0]["prev"] == "pending" and events[0]["status"] == "merged"
@@ -330,8 +394,10 @@ def test_sweep_emits_event_on_first_fetch_when_session_was_stale():
     # says merged → that's a real transition the user should see.
     arts = [_art("codereview:9", "mr", status="pending", ctx={"repo": "g/r"})]
     sidecar = {}
-    events = S.run_sweep(arts, S.default_providers(),
-                         run=lambda a: MR_JSON, now_iso=NOW, sidecar=sidecar)
+    events = S.run_sweep(
+        arts, S.default_providers(),
+        run=lambda argv: MR_JSON if "view" in argv else json.dumps({}),
+        now_iso=NOW, sidecar=sidecar)
     assert len(events) == 1 and events[0]["prev"] == "pending" and events[0]["status"] == "merged"
 
 
