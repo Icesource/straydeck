@@ -36,6 +36,7 @@ for when to write one.
 | [DD-053](DD-053-portable-export-and-remote-source.md) | Portable `.straypack` export/import and remote data-source selection | **Implemented (format v1)** |
 | [DD-054](DD-054-mobile-attention-inbox.md) | Mobile `/m` one-handed attention inbox | **Implemented** |
 | [DD-055](DD-055-task-map.md) | AI-derived task map for cross-card, cross-repository delivery context | **Accepted for production implementation** |
+| [DD-056](DD-056-context-snapshot.md) | Summary-Agent ContextSnapshot for the current resource context | **Proposed for prototype acceptance** |
 
 ## Template
 
