@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Stray · 关联资源卷宗原型</title>
+<!--
+  CONFIRMED DIRECTION
+  - ResourceFact / Provider own existence, type, target and live status.
+  - Summary Agent owns which resources form a dossier and which references are shared.
+  - MR is a common local anchor, not a mandatory global root. Issue, Doc or Deploy may anchor a dossier.
+  - CI / review / comments are owned live facts of an MR, not peer resource rows.
+  - A shared document exists once and is cited by many dossiers; the UI never clones its identity.
+  - The right rail is the compact projection. The central workspace expands the same dossier.
+  - This prototype changes no production code and uses representative data only.
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#101014;--panel:#15151a;--panel-raised:#1a1a20;--panel-soft:#18181e;--row:#17171d;--row-hover:#1d1e25;
+  --hair:#2a2a32;--hair-soft:#232329;--ink:#eae8e2;--ink-dim:#9a9aa6;--ink-faint:#656570;
+  --run:#56d3b6;--needs:#ffb454;--bad:#df7777;--done:#74b07f;--mr:#6fb4e8;--issue:#d5a35e;
+  --doc:#b59bd7;--report:#72b6a5;--deploy:#d88e68;--diff:#ca8aaa;--link:#9ba3b2;
+  --family:214px;--rail:316px;--gap:9px;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}button:focus-visible{outline:2px solid color-mix(in srgb,var(--run) 72%,white);outline-offset:2px}
+[hidden]{display:none!important}
+.app{height:100%;padding:12px 16px 16px;background:#101014}
+.labbar{height:40px;max-width:1900px;margin:0 auto 8px;display:flex;align-items:center;gap:13px;color:var(--ink-dim);font-size:11px}
+.labbar strong{color:var(--ink);font:700 10px var(--mono);letter-spacing:.13em}.labbar>span{margin-right:auto;color:var(--ink-faint)}
+.segments{display:flex;align-items:center;gap:7px}.segment{display:flex;padding:3px;border:1px solid var(--hair);border-radius:7px;background:#141419}
+.segment button,.lab-action{height:28px;border:0;border-radius:4px;background:transparent;padding:0 10px;color:var(--ink-dim);font-size:10.5px;cursor:pointer;white-space:nowrap}
+.segment button.on{background:#282930;color:var(--ink)}.lab-action{border:1px solid var(--hair)}.lab-action:hover{border-color:#444650;color:var(--ink)}
+.shell{height:calc(100% - 48px);max-width:1900px;margin:auto;display:grid;grid-template-columns:var(--family) minmax(650px,1fr) var(--rail);gap:var(--gap)}
+.pane{min-width:0;min-height:0;border:1px solid var(--hair);border-radius:12px;background:var(--panel);overflow:hidden;box-shadow:0 22px 60px rgba(0,0,0,.22)}
+.eyebrow{font:700 9px var(--mono);letter-spacing:.12em;color:var(--ink-faint)}
+.type{--type:var(--link);display:inline-flex;align-items:center;justify-content:center;min-width:35px;height:20px;padding:0 6px;border:1px solid color-mix(in srgb,var(--type) 42%,transparent);background:color-mix(in srgb,var(--type) 8%,transparent);color:var(--type);font:700 8.5px var(--mono);letter-spacing:.035em}
+.type.mr{--type:var(--mr)}.type.issue{--type:var(--issue)}.type.doc{--type:var(--doc)}.type.report{--type:var(--report)}.type.deploy{--type:var(--deploy)}.type.diff{--type:var(--diff)}.type.link{--type:var(--link)}
+.state{color:var(--ink-dim);font:9px var(--mono);white-space:nowrap}.state.warn{color:var(--needs)}.state.bad{color:var(--bad)}.state.ok{color:var(--done)}.state.live{color:var(--run)}
+
+/* Card family: current Stray work-surface language, kept deliberately quiet. */
+.family{display:flex;flex-direction:column}.family-head{padding:17px 15px 14px;border-bottom:1px solid var(--hair-soft)}
+.family-head h1{margin:8px 0 5px;font:650 17px var(--mono);letter-spacing:-.02em}.family-head p{margin:0;color:var(--ink-dim);font-size:10.5px;line-height:1.55}
+.agent-live{margin-top:12px;color:var(--run);font-size:10.5px}.agent-live::before{content:"";display:inline-block;width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--run);box-shadow:0 0 7px rgba(86,211,182,.45)}
+.family-nav{padding:9px 8px;overflow:auto}.family-cap{display:flex;align-items:center;gap:7px;padding:8px 7px 5px;color:var(--ink-faint);font:9px var(--mono)}.family-cap::after{content:"";height:1px;flex:1;background:var(--hair-soft)}
+.family-row{width:100%;border:0;background:transparent;display:grid;grid-template-columns:7px minmax(0,1fr) auto;gap:8px;padding:9px 8px;text-align:left;cursor:pointer;color:var(--ink-dim)}
+.family-row:hover{background:var(--row-hover)}.family-row.on{background:#202128;color:var(--ink);box-shadow:inset 2px 0 var(--run)}
+.family-row i{width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--done)}.family-row.warn i{background:var(--needs)}
+.family-row b{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.family-row small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.family-row em{font:8.5px var(--mono);font-style:normal;color:var(--ink-faint)}
+.family-foot{margin-top:auto;padding:12px 15px;border-top:1px solid var(--hair-soft);color:var(--ink-faint);font-size:9.5px;line-height:1.55}
+
+/* Central work surface. */
+.main{display:flex;flex-direction:column;background:#121217}.tabs{height:45px;display:flex;align-items:end;padding:0 9px;border-bottom:1px solid var(--hair);background:#17171d;flex:none}
+.tab{height:36px;min-width:148px;max-width:220px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;background:transparent;color:var(--ink-dim);padding:0 12px;text-align:left;font-size:10.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab.on{height:38px;background:#202127;border-color:#3c3d46;color:var(--ink);box-shadow:inset 0 2px var(--run)}
+.surfacebar{height:42px;display:flex;align-items:center;gap:9px;padding:0 13px;border-bottom:1px solid var(--hair);background:#17171d;flex:none;color:var(--ink-dim);font-size:10.5px}
+.surfacebar b{color:var(--ink)}.surface-actions{margin-left:auto;display:flex;gap:3px}.surface-actions button{height:27px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--ink-faint);padding:0 9px;cursor:pointer;font-size:10px}.surface-actions button.on{border-color:var(--hair);background:#25262d;color:var(--ink)}
+.terminal,.workspace{flex:1;min-height:0}.terminal{display:none;flex-direction:column;background:#0f1014}.main.terminal-mode .terminal{display:flex}.main.terminal-mode .workspace{display:none}
+.term-copy{padding:18px 20px;white-space:pre-wrap;font:11.5px/1.75 var(--mono);color:#b9bdc5}.term-copy .prompt{color:var(--run)}.term-copy .muted{color:#747984}.term-copy .good{color:#76bea9}.term-copy .warn{color:#d5a15e}.terminal-foot{margin-top:auto;padding:11px 17px;border-top:1px solid var(--hair-soft);color:var(--ink-faint);font:10px var(--mono)}
+.workspace{display:flex;flex-direction:column;background:#111116}.workspace-scroll{flex:1;min-height:0;overflow:auto;padding:23px 25px 36px;scrollbar-width:thin;scrollbar-color:#3c3d45 transparent}
+.workspace-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:end;padding-bottom:17px;border-bottom:1px solid var(--hair)}
+.workspace-titleline{display:flex;align-items:center;gap:9px}.workspace-head h2{margin:0;font-size:23px;letter-spacing:-.025em}.workspace-head p{margin:8px 0 0;max-width:720px;color:var(--ink-dim);font-size:11px;line-height:1.65}
+.workspace-meta{text-align:right}.workspace-meta b{display:block;font:600 14px var(--mono)}.workspace-meta span{display:block;margin-top:5px;color:var(--ink-faint);font-size:9.5px}
+.workspace-tools{display:flex;align-items:center;gap:6px;margin:12px 0 16px}.workspace-tools button{height:30px;border:1px solid var(--hair);border-radius:5px;background:#17171d;color:var(--ink-dim);padding:0 10px;cursor:pointer;font-size:10px}.workspace-tools button:hover{border-color:#444650;color:var(--ink)}.workspace-tools .primary{border-color:rgba(86,211,182,.36);color:var(--run)}
+.delta{display:none;margin:0 0 13px;padding:9px 11px;border-top:1px solid #56462f;border-bottom:1px solid #56462f;background:#1d1a16;color:#d8b479;font-size:10px}.delta.show{display:flex;align-items:center;gap:8px}.delta b{color:#ead0a6}.delta button{margin-left:auto;border:0;background:transparent;color:#d8b479;cursor:pointer;font-size:10px}
+.dossier-layout{display:grid;grid-template-columns:minmax(0,1fr) 232px;gap:16px;align-items:start}
+.relation-sheet{border-top:1px solid var(--hair)}.relation-intro{display:flex;align-items:flex-start;gap:13px;padding:15px 0 14px;border-bottom:1px solid var(--hair)}
+.anchor-mark{width:42px;height:42px;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--anchor,var(--mr)) 45%,transparent);background:color-mix(in srgb,var(--anchor,var(--mr)) 8%,transparent);color:var(--anchor,var(--mr));font:700 9px var(--mono)}
+.anchor-copy{min-width:0;flex:1}.anchor-copy b{display:block;font-size:13px}.anchor-copy span{display:block;margin-top:5px;color:var(--ink-faint);font:9.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.relation-list{border-bottom:1px solid var(--hair)}.relation-row{min-height:52px;display:grid;grid-template-columns:62px 42px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 3px;border-bottom:1px solid var(--hair-soft)}.relation-row:last-child{border-bottom:0}
+.relation-verb{color:var(--ink-faint);font:9px var(--mono)}.relation-copy{min-width:0}.relation-copy b{display:block;font-size:11.5px;font-weight:570;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.relation-copy small{display:block;margin-top:4px;color:var(--ink-faint);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.relation-open{width:24px;height:24px;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;opacity:.4}.relation-row:hover{background:#15161b}.relation-row:hover .relation-open{opacity:1}
+.fact-panel{border-top:1px solid var(--hair)}.fact-panel h3,.backlinks h3{margin:0;padding:10px 0 8px;color:var(--ink-faint);font:700 8.5px var(--mono);letter-spacing:.1em;border-bottom:1px solid var(--hair-soft)}
+.fact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:10px 0;border-bottom:1px solid var(--hair-soft)}.fact-row span{color:var(--ink-dim);font-size:10px}.fact-row b{font:600 9.5px var(--mono)}.fact-row b.bad{color:var(--bad)}.fact-row b.warn{color:var(--needs)}.fact-row b.ok{color:var(--done)}
+.backlinks{margin-top:15px}.backlink{width:100%;border:0;border-bottom:1px solid var(--hair-soft);background:transparent;padding:9px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:left;cursor:pointer}.backlink:hover{background:#16171c}.backlink b{font-size:10.5px}.backlink small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9px}.backlink em{font:8.5px var(--mono);font-style:normal;color:var(--ink-dim)}
+.workspace-empty{padding:70px 20px;text-align:center;color:var(--ink-dim)}.workspace-empty b{display:block;color:var(--ink);font-size:14px}.workspace-empty p{margin:8px auto 0;max-width:440px;font-size:10.5px;line-height:1.6}
+.candidate-drawer{display:none;margin-top:15px;border-top:1px dashed #444650;border-bottom:1px dashed #444650;background:#121318}.candidate-drawer.show{display:block}.candidate-head{display:flex;align-items:center;padding:11px 12px;border-bottom:1px solid var(--hair-soft)}.candidate-head b{font-size:11px}.candidate-head span{margin-left:auto;color:var(--ink-faint);font-size:9px}.candidate-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:10px;padding:9px 12px;border-bottom:1px solid var(--hair-soft);font-size:10px}.candidate-row:last-child{border-bottom:0}.candidate-row b{color:var(--ink-faint);font:700 8.5px var(--mono)}.candidate-row span{color:var(--ink-dim)}.candidate-row em{font-style:normal;color:var(--ink-faint)}
+
+/* Right rail: shared references once, then delivery dossiers. */
+.rail{display:flex;flex-direction:column}.rail-head{padding:15px 14px 13px;border-bottom:1px solid var(--hair-soft);background:#17171d}.rail-headline{display:flex;align-items:center;gap:8px}.rail-headline span{margin-left:auto;font:9px var(--mono);color:var(--done)}.rail-headline span.refreshing{color:var(--needs)}.rail-head h2{margin:7px 0 5px;font-size:15.5px}.rail-head p{margin:0;color:var(--ink-dim);font-size:10.5px;line-height:1.5}
+.rail-scroll{flex:1;min-height:0;overflow:auto;padding:8px 8px 12px;scrollbar-width:thin;scrollbar-color:#3c3d45 transparent}.rail-section{margin-bottom:8px}.section-cap{display:flex;align-items:center;gap:7px;padding:6px 5px 5px;color:var(--ink-faint);font:8.5px var(--mono);letter-spacing:.08em}.section-cap::after{content:"";height:1px;flex:1;background:var(--hair-soft)}.section-cap b{color:var(--ink-dim)}
+.shared-row{position:relative;width:100%;min-height:42px;border:0;border-bottom:1px solid var(--hair-soft);background:transparent;display:grid;grid-template-columns:40px minmax(0,1fr) auto 18px;gap:7px;align-items:center;padding:6px 4px;text-align:left;cursor:pointer}.shared-row:hover{background:var(--row-hover)}
+.shared-copy{min-width:0}.shared-copy b{display:block;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.shared-copy small{display:block;margin-top:3px;color:var(--ink-faint);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.shared-count{color:var(--doc);font:8.5px var(--mono);white-space:nowrap}
+.dossier{border-top:1px solid var(--hair);background:#15151a}.dossier:last-child{border-bottom:1px solid var(--hair)}.dossier.new{box-shadow:inset 2px 0 var(--run)}
+.dossier-head{display:grid;grid-template-columns:34px minmax(0,1fr) auto 23px;gap:7px;align-items:start;padding:10px 4px 9px}.dossier-head:hover{background:var(--row-hover)}
+.anchor-open{border:0;background:transparent;text-align:left;cursor:pointer;min-width:0;padding:0}.anchor-open b{display:block;font-size:11.5px;font-weight:610;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.anchor-open small{display:block;margin-top:4px;color:var(--ink-faint);font-size:9.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dossier-state{padding-top:2px;text-align:right}.dossier-state .new-label{display:block;margin-top:4px;color:var(--run);font:7.5px var(--mono);letter-spacing:.08em}.disclose{width:23px;height:27px;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;font-size:13px;transition:transform .14s}.dossier.open .disclose{transform:rotate(90deg)}
+.dossier-body{display:none;padding:0 7px 8px 38px}.dossier.open .dossier-body{display:block}.relation-note{padding:0 0 8px;color:var(--ink-dim);font-size:9.5px;line-height:1.45}.relation-note b{color:var(--ink);font-weight:580}.relation-note .sep{color:#444650;margin:0 4px}
+.owned-facts{border-top:1px solid var(--hair-soft)}.owned-row{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) auto 18px;gap:6px;align-items:center;min-height:35px;border-bottom:1px solid var(--hair-soft);padding:4px 0}.owned-row:last-child{border-bottom:0}.owned-verb{color:var(--ink-faint);font:8px var(--mono)}.owned-copy{min-width:0;border:0;background:transparent;text-align:left;padding:0;cursor:pointer}.owned-copy b{display:block;font-size:9.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.owned-copy small{display:none}.rail-resource-more{width:18px;height:24px;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;opacity:.18}.shared-row:hover .rail-resource-more,.owned-row:hover .rail-resource-more,.rail-resource-more:focus-visible{opacity:1}
+.dossier-foot{display:flex;align-items:center;padding-top:7px}.dossier-foot button{height:25px;border:0;background:transparent;color:var(--run);padding:0;cursor:pointer;font-size:9.5px}.dossier-foot span{margin-left:auto;color:var(--ink-faint);font:8.5px var(--mono)}
+.rail-menu{display:none;position:fixed;z-index:40;width:132px;border:1px solid #444650;background:#25262d;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:4px}.rail-menu.show{display:block}.rail-menu button{width:100%;height:29px;border:0;background:transparent;color:var(--ink-dim);text-align:left;padding:0 8px;cursor:pointer;font-size:10px}.rail-menu button:hover{background:#30313a;color:var(--ink)}
+.rail-empty{padding:36px 16px;text-align:center}.rail-empty b{display:block;font-size:12px}.rail-empty p{margin:7px 0 12px;color:var(--ink-dim);font-size:10px;line-height:1.55}.rail-empty button{height:29px;border:1px solid rgba(86,211,182,.36);border-radius:5px;background:rgba(86,211,182,.06);color:var(--run);padding:0 10px;cursor:pointer;font-size:10px}
+.rail-foot{padding:9px 11px;border-top:1px solid var(--hair-soft);display:flex;align-items:center;gap:6px;background:#16161b}.rail-foot button{height:28px;border:1px solid var(--hair);border-radius:5px;background:transparent;color:var(--ink-dim);padding:0 8px;cursor:pointer;font-size:9.5px}.rail-foot button:first-child{margin-right:auto;color:var(--ink)}.rail-foot button:hover{border-color:#444650;color:var(--ink)}
+.toast{position:fixed;z-index:80;left:50%;bottom:24px;transform:translate(-50%,10px);opacity:0;pointer-events:none;border:1px solid #444650;border-radius:6px;background:#292a31;padding:9px 13px;color:var(--ink);font-size:10.5px;box-shadow:0 12px 34px rgba(0,0,0,.45);transition:.16s}.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:1450px){
+  :root{--family:188px;--rail:302px;--gap:7px}.app{padding:9px 10px 12px}.labbar{height:38px;margin-bottom:6px}.shell{height:calc(100% - 44px)}
+  .family-head{padding:14px 12px}.family-head h1{font-size:15px}.family-foot{padding:10px 12px}.workspace-scroll{padding:19px 20px 30px}.dossier-layout{grid-template-columns:minmax(0,1fr) 205px;gap:13px}
+  .workspace-head h2{font-size:20px}.relation-row{grid-template-columns:56px 40px minmax(0,1fr) auto}.anchor-open b{font-size:11px}.dossier-head{grid-template-columns:32px minmax(0,1fr) auto 21px}
+}
+@media(max-width:1160px){.shell{grid-template-columns:minmax(650px,1fr) var(--rail)}.family{display:none}.labbar>span{display:none}}
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="labbar">
+    <strong>STRAY · RESOURCE DOSSIER</strong><span>共享资源只出现一次；交付对象收拢其归属事实</span>
+    <div class="segments">
+      <div class="segment" id="scenario-buttons">
+        <button class="on" data-scenario="few">少资源</button><button data-scenario="long">单线长跑</button><button data-scenario="multi">多任务</button><button data-scenario="delta">动态进入</button>
+      </div>
+      <div class="segment" id="surface-buttons"><button data-surface="terminal">终端</button><button class="on" data-surface="workspace">资源卷宗</button></div>
+      <button class="lab-action" id="provider-update">模拟状态更新</button>
+    </div>
+  </header>
+
+  <section class="shell">
+    <aside class="pane family">
+      <header class="family-head"><div class="eyebrow">当前卡片家族</div><h1>stray 长期主卡</h1><p>执行上下文保持独立；资源通过真实关系形成卷宗。</p><div class="agent-live">2 个 Agent 正在推进</div></header>
+      <nav class="family-nav"><div class="family-cap">主卡</div><button class="family-row on"><i></i><span><b>stray 长期主卡</b><small>资源与工作面演进</small></span><em>当前</em></button><div class="family-cap">执行上下文</div><button class="family-row warn"><i></i><span><b>资源模型收敛</b><small>卷宗结构与原型</small></span><em>运行中</em></button><button class="family-row"><i></i><span><b>窗口稳定性</b><small>Opt-1 / IME / 全屏</small></span><em>观察中</em></button><button class="family-row"><i></i><span><b>生命周期与性能</b><small>终端所有权与连接</small></span><em>待查看</em></button></nav>
+      <footer class="family-foot">卡片回答“谁在执行”；资源卷宗回答“哪些事实共同构成一个交付对象”。</footer>
+    </aside>
+
+    <section class="pane main" id="main">
+      <header class="tabs"><button class="tab">MR 与工作项梳理</button><button class="tab on">stray 长期主卡</button><button class="tab">读书学习</button></header>
+      <div class="surfacebar"><span><b id="surface-label">资源卷宗</b> · stray 长期主卡</span><div class="surface-actions"><button data-inline-surface="terminal">终端</button><button class="on" data-inline-surface="workspace">资源卷宗</button></div></div>
+      <section class="terminal"><div class="term-copy"><span class="prompt">bby@stray</span> <span class="muted">~/Code/claude-stray</span> $ git status --short
+
+ M docs/design/DD-056-context-snapshot.md
+?? desktop/design/resource-dossier-workbench.html
+
+<span class="good">codex</span> 当前原型不再把资源逐项铺开，也不绘制自由节点图。
+MR、Issue、文档、验证与部署通过直接关系形成可展开卷宗。
+
+<span class="warn">当前</span> 资源工作台模型收敛与窗口稳定性并行推进。
+共享设计文档只保留一个身份，并显示它支撑的交付对象。
+
+<span class="muted">右侧点击资源执行默认打开；展开卷宗可查看归属事实。</span></div><footer class="terminal-foot">gpt-5.6-sol · ~/Code/claude-stray</footer></section>
+      <section class="workspace"><div class="workspace-scroll">
+        <header class="workspace-head"><div><div class="workspace-titleline"><span class="type mr" id="workspace-type">MR</span><h2 id="workspace-title">资源工作台模型收敛</h2></div><p id="workspace-summary"></p></div><div class="workspace-meta"><b id="workspace-state">CI 失败</b><span id="workspace-id">MR !193 · hsfops-mini</span></div></header>
+        <div class="workspace-tools"><button class="primary" id="open-original">默认打开</button><button id="preview-current">预览</button><button id="keep-current">保留在右翼</button><button id="candidate-toggle">全部候选</button><button id="reorganize">重新整理</button></div>
+        <div class="delta" id="delta"><b>本次整理</b><span id="delta-copy"></span><button id="delta-dismiss">知道了</button></div>
+        <div id="workspace-content"></div>
+        <aside class="candidate-drawer" id="candidate-drawer"><header class="candidate-head"><b>全部候选 · 机械事实库存</b><span>不参与卷宗排序</span></header><div class="candidate-row"><b>LINK</b><span>调研时列举的外部实现案例（10）</span><em>偶然提及</em></div><div class="candidate-row"><b>FILE</b><span>旧节点图实验稿</span><em>已被替代</em></div><div class="candidate-row"><b>MR</b><span>早期窗口层级尝试</span><em>不再影响当前交付</em></div></aside>
+      </div></section>
+    </section>
+
+    <aside class="pane rail">
+      <header class="rail-head"><div class="rail-headline"><div class="eyebrow">当前卡片</div><span id="snapshot-state">已整理</span></div><h2>关联资源</h2><p id="rail-summary"></p></header>
+      <div class="rail-scroll" id="rail-scroll"></div>
+      <div class="rail-empty" id="rail-empty" hidden><b>尚未形成资源卷宗</b><p>机械候选仍然完整；整理完成前不会拼出一份无关系的库存。</p><button id="empty-organize">立即整理</button></div>
+      <footer class="rail-foot"><button id="open-workspace">在中央展开</button><button id="rail-organize">重新整理</button></footer>
+    </aside>
+  </section>
+</main>
+
+<div class="rail-menu" id="rail-menu"><button data-menu-action="preview">预览</button><button data-menu-action="keep">保留在右翼</button><button data-menu-action="remove">移出右翼</button></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const resource=(id,type,title,status,tone='',meta='')=>({id,type,title,status,tone,meta});
+const R={
+  issueNoise:resource('issue-noise','issue','#184 · 会话资源过量采集','已确认','ok','Issue'),
+  issueReader:resource('issue-reader','issue','#191 · 右翼缺少任务关系','处理中','warn','Issue'),
+  issueReconnect:resource('issue-reconnect','issue','#203 · 工作面周期重连','待定位','bad','Issue'),
+  dd056:resource('doc-dd056','doc','DD-056 · 资源上下文设计','当前依据','ok','ContextSnapshot'),
+  dd051:resource('doc-dd051','doc','DD-051 · 双进程窗口所有权','当前依据','ok','Design Decision'),
+  dd052:resource('doc-dd052','doc','DD-052 · 工作面性能预算','当前依据','ok','Design Decision'),
+  visualSpec:resource('doc-visual','doc','关联资源视觉验收说明','草拟中','warn','prototype notes'),
+  mrCore:resource('mr-core','mr','资源工作台模型收敛','CI 失败','bad','MR !193 · claude-stray'),
+  mrRail:resource('mr-rail','mr','右翼关系卷宗投影','待评审','warn','MR !197 · claude-stray'),
+  mrCompat:resource('mr-compat','mr','旧资源读取兼容','可合并','ok','MR !199 · claude-stray'),
+  mrWindow:resource('mr-window','mr','双进程窗口修复','已合并','ok','MR !172 · desktop'),
+  mrPerf:resource('mr-perf','mr','Workbench 轮询收敛','CI 通过','','MR !181 · claude-stray'),
+  mrNew:resource('mr-new','mr','共享依据反向引用','刚进入','live','MR !205 · claude-stray'),
+  diffCore:resource('diff-core','diff','资源模型工作区变更','未提交','warn','7 files · +412'),
+  diffRail:resource('diff-rail','diff','右翼渲染工作区变更','未提交','warn','3 files · +206'),
+  diffCompat:resource('diff-compat','diff','兼容读取改动','已提交','ok','commit 8be21d'),
+  reportLong:resource('report-long','report','长跑卡片资源回归','8 / 12','warn','浏览器验收'),
+  reportVisual:resource('report-visual','report','1280 / 1720 视觉验证','待执行','warn','Playwright'),
+  reportLifecycle:resource('report-lifecycle','report','生命周期 E2E','12 / 12','ok','isolated testbox'),
+  reportWindow:resource('report-window','report','Opt-1 与输入法观察','7 天稳定','ok','native acceptance'),
+  reportPerf:resource('report-perf','report','终端重连观测','仍有 1 次','warn','7 day observation'),
+  deploy19876:resource('deploy-19876','deploy','19876 隔离验收环境','待部署','warn','isolated service'),
+  deployProd:resource('deploy-prod','deploy','生产读取路径切换','未开始','','port 9876'),
+  linkRepo:resource('link-repo','link','公开仓库与发布说明','可访问','ok','github.com'),
+  oldGraph:resource('old-graph','doc','旧节点图实验稿','已替代','','prototype archive')
+};
+
+const dossier=(key,anchor,summary,owned,relations=[],opts={})=>({key,anchor,summary,owned,relations,...opts});
+const scenarios={
+  few:{
+    summary:'一个交付锚点收拢需求、设计依据、CI 与验收，不产生额外导航。',revision:52,candidates:8,shared:[],
+    dossiers:[dossier('core',R.mrCore,'实现已完成，当前由 CI 与视觉验收决定是否进入隔离环境。',[
+      {verb:'实现',resource:R.issueNoise},{verb:'依据',resource:R.dd056},{verb:'验证',resource:R.reportLong}
+    ],['实现 Issue #184','依据 DD-056'],{facts:[['CI','2 / 3 通过','bad'],['评审','1 条待处理','warn'],['评论','已闭环','ok']]})]
+  },
+  long:{
+    summary:'17 个资源收敛为 3 份交付卷宗；共享依据只出现一次。',revision:67,candidates:43,
+    shared:[{resource:R.dd056,usedBy:['core','rail','compat'],note:'支撑 3 个 MR'},{resource:R.issueNoise,usedBy:['core','rail'],note:'由 2 个 MR 实现'}],
+    dossiers:[
+      dossier('core',R.mrCore,'核心模型与读取路径；当前 CI 失败阻塞隔离验收。',[{verb:'工作区',resource:R.diffCore},{verb:'验证',resource:R.reportLong},{verb:'交付',resource:R.deploy19876},{verb:'说明',resource:R.visualSpec}],['实现 Issue #184','依据 DD-056','解锁 19876'],{facts:[['CI','2 / 3 通过','bad'],['评审','1 条待处理','warn'],['评论','已闭环','ok']]}),
+      dossier('rail',R.mrRail,'将关系卷宗压缩为 302px 入口，并保持默认打开行为。',[{verb:'工作区',resource:R.diffRail},{verb:'验证',resource:R.reportVisual},{verb:'约束',resource:R.issueReader}],['实现 Issue #184 / #191','依据 DD-056'],{facts:[['CI','3 / 3 通过','ok'],['评审','等待设计确认','warn'],['评论','无未闭环项','ok']]}),
+      dossier('compat',R.mrCompat,'保留 DD-049 Reader 与 Provider 能力，替换旧 Projection。',[{verb:'工作区',resource:R.diffCompat},{verb:'验证',resource:R.reportLifecycle},{verb:'交付',resource:R.deployProd},{verb:'入口',resource:R.linkRepo},{verb:'约束',resource:R.dd052}],['依据 DD-056','被生产切换依赖'],{facts:[['CI','4 / 4 通过','ok'],['评审','已有明确意见','ok'],['评论','已闭环','ok']]})
+    ]
+  },
+  multi:{
+    summary:'资源、窗口与性能并行推进；关系决定归属，不制造串行“下一步”。',revision:74,candidates:51,
+    shared:[{resource:R.dd056,usedBy:['core','rail'],note:'支撑 2 个资源 MR'}],
+    dossiers:[
+      dossier('core',R.mrCore,'资源模型实现与验收并行推进。',[{verb:'工作区',resource:R.diffCore},{verb:'验证',resource:R.reportLong},{verb:'交付',resource:R.deploy19876}],['实现 Issue #184','依据 DD-056'],{facts:[['CI','2 / 3 通过','bad'],['评审','待处理','warn']]}),
+      dossier('rail',R.mrRail,'右翼关系投影独立评审，不等待窗口工作。',[{verb:'验证',resource:R.reportVisual},{verb:'约束',resource:R.issueReader}],['依据 DD-056'],{facts:[['CI','3 / 3 通过','ok'],['评审','待设计确认','warn']]}),
+      dossier('window',R.mrWindow,'已合并修复继续由原生观察验证。',[{verb:'依据',resource:R.dd051},{verb:'验证',resource:R.reportWindow}],['实现 DD-051'],{facts:[['CI','已通过','ok'],['观察','7 天稳定','ok']]}),
+      dossier('perf',R.issueReconnect,'尚未形成 MR，以 Issue 作为当前调查锚点。',[{verb:'依据',resource:R.dd052},{verb:'证据',resource:R.reportPerf},{verb:'候选实现',resource:R.mrPerf}],['由 MR !181 调查'],{facts:[['复现','1 / 7 天','warn'],['归因','未确认','bad']]})
+    ]
+  },
+  delta:{
+    summary:'状态先在原位更新；结构整理完成后，新 MR 才附着到共享依据。',revision:80,candidates:38,
+    shared:[{resource:R.dd056,usedBy:['core'],note:'当前支撑 1 个 MR'}],
+    dossiers:[
+      dossier('core',R.mrCore,'核心实现仍在原位置；Provider 更新不会改变卷宗顺序。',[{verb:'验证',resource:R.reportLong},{verb:'交付',resource:R.deploy19876},{verb:'过程',resource:R.oldGraph}],['依据 DD-056'],{facts:[['CI','2 / 3 通过','bad'],['评审','1 条待处理','warn']]})
+    ]
+  }
+};
+
+const state={scenario:'few',surface:'workspace',selectedKind:'dossier',selectedKey:'core',snapshot:'ready',providerFlip:false,deltaApplied:false,openDossiers:new Set(['core']),removed:new Set(),kept:new Set(),menuResource:null};
+const typeNames={mr:'MR',issue:'ISSUE',doc:'DOC',report:'REPORT',deploy:'DEPLOY',diff:'DIFF',link:'LINK'};
+const relationVerbs={mr:'交付',issue:'实现',doc:'依据',report:'验证',deploy:'交付',diff:'工作区',link:'入口'};
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function cloneScenario(){const s=structuredClone(scenarios[state.scenario]);if(state.scenario==='delta'&&state.deltaApplied){s.revision=81;s.summary='新 MR 已附着到 DD-056；旧节点图作为最近移出项保留恢复入口。';s.shared[0].usedBy=['core','new'];s.shared[0].note='支撑 2 个 MR';s.dossiers[0].facts[0]=['CI','3 / 3 通过','ok'];s.dossiers[0].anchor.status='CI 通过';s.dossiers[0].anchor.tone='ok';s.dossiers[0].owned=s.dossiers[0].owned.filter(f=>f.resource?.id!==R.oldGraph.id);s.dossiers.push(dossier('new',R.mrNew,'补齐共享文档的反向引用，不复制文档身份。',[{verb:'验证',resource:R.reportVisual}],['依据 DD-056','被资源卷宗 UI 使用'],{new:true,facts:[['CI','排队中','warn'],['评审','尚未开始','']] }))}if(state.providerFlip){const core=s.dossiers.find(d=>d.key==='core');if(core){core.anchor.status=core.anchor.tone==='bad'?'CI 通过':'CI 失败';core.anchor.tone=core.anchor.tone==='bad'?'ok':'bad';if(core.facts?.[0])core.facts[0]=['CI',core.anchor.tone==='ok'?'3 / 3 通过':'2 / 3 通过',core.anchor.tone]}}s.shared=s.shared.filter(x=>!state.removed.has(x.resource.id));s.dossiers=s.dossiers.filter(d=>!state.removed.has(d.anchor.id)).map(d=>({...d,owned:d.owned.filter(x=>!state.removed.has(x.resource.id))}));return s}
+function currentScenario(){return cloneScenario()}
+function findDossier(key){return currentScenario().dossiers.find(d=>d.key===key)}
+function allResources(s=currentScenario()){const map=new Map();s.shared.forEach(x=>map.set(x.resource.id,x.resource));s.dossiers.forEach(d=>{map.set(d.anchor.id,d.anchor);d.owned.forEach(f=>map.set(f.resource.id,f.resource))});return [...map.values()]}
+function findResource(id){return allResources().find(r=>r.id===id)||Object.values(R).find(r=>r.id===id)}
+function typeChip(r){return `<span class="type ${esc(r.type)}">${typeNames[r.type]||esc(r.type).toUpperCase()}</span>`}
+function liveResource(r){return {...r}}
+function directRelations(d){return d.relations.map(x=>`<span>${esc(x)}</span>`).join('<span class="sep">·</span>')}
+function sharedRow(item){const r=liveResource(item.resource);return `<div class="shared-row" data-resource-row="${esc(r.id)}"><span>${typeChip(r)}</span><button class="anchor-open" data-open-resource="${esc(r.id)}"><b>${esc(r.title)}</b><small>${esc(r.meta)}</small></button><span class="shared-count">${esc(item.note)}</span><button class="rail-resource-more" data-more="${esc(r.id)}" aria-label="更多操作">•••</button></div>`}
+function ownedRow(f){const r=liveResource(f.resource);return `<div class="owned-row" data-resource-row="${esc(r.id)}"><span class="owned-verb">${esc(f.verb||relationVerbs[r.type]||'关联')}</span><button class="owned-copy" data-open-resource="${esc(r.id)}"><b>${esc(r.title)}</b><small>${esc(r.meta)}</small></button><span class="state ${esc(r.tone||'')}">${esc(r.status)}</span><button class="rail-resource-more" data-more="${esc(r.id)}" aria-label="更多操作">•••</button></div>`}
+function dossierHtml(d){const a=liveResource(d.anchor),open=state.openDossiers.has(d.key);return `<section class="dossier ${open?'open':''} ${d.new?'new':''}" data-dossier="${esc(d.key)}"><div class="dossier-head"><span>${typeChip(a)}</span><button class="anchor-open" data-open-resource="${esc(a.id)}"><b>${esc(a.title)}</b><small>${esc(a.meta)}</small></button><span class="dossier-state"><span class="state ${esc(a.tone||'')}">${esc(a.status)}</span>${d.new?'<span class="new-label">NEW</span>':''}</span><button class="disclose" data-disclose="${esc(d.key)}" aria-label="展开卷宗" aria-expanded="${open}">›</button></div><div class="dossier-body"><div class="relation-note">${directRelations(d)}</div><div class="owned-facts">${d.owned.map(ownedRow).join('')}</div><div class="dossier-foot"><button data-focus-dossier="${esc(d.key)}">在中央查看卷宗</button><span>${d.owned.length} 个归属资源</span></div></div></section>`}
+function renderRail(){const s=currentScenario(),host=$('#rail-scroll'),empty=$('#rail-empty');$('#rail-summary').textContent=s.summary;const ss=$('#snapshot-state');ss.textContent=state.snapshot==='refreshing'?'整理中 · 旧版可用':state.snapshot==='error'?'整理失败 · 可重试':'已整理';ss.className=state.snapshot==='refreshing'?'refreshing':'';if(!s.shared.length&&!s.dossiers.length){host.innerHTML='';empty.hidden=false;return}empty.hidden=true;host.innerHTML=`${s.shared.length?`<section class="rail-section"><div class="section-cap"><b>共同依据</b><span>一次出现，多处引用</span></div>${s.shared.map(sharedRow).join('')}</section>`:''}<section class="rail-section"><div class="section-cap"><b>交付卷宗</b><span>${s.dossiers.length} 份</span></div>${s.dossiers.map(dossierHtml).join('')}</section>`;bindRail()}
+function bindRail(){$$('[data-disclose]').forEach(b=>b.onclick=e=>{e.stopPropagation();const key=b.dataset.disclose;state.openDossiers.has(key)?state.openDossiers.delete(key):state.openDossiers.add(key);renderRail()});$$('[data-open-resource]').forEach(b=>b.onclick=e=>{e.stopPropagation();openDefault(findResource(b.dataset.openResource))});$$('[data-more]').forEach(b=>b.onclick=e=>{e.stopPropagation();openMenu(b,b.dataset.more)});$$('[data-focus-dossier]').forEach(b=>b.onclick=()=>focusDossier(b.dataset.focusDossier,true))}
+function renderWorkspace(){const s=currentScenario();$('#candidate-toggle').textContent=`全部候选 · ${s.candidates}`;if(state.selectedKind==='shared'){const item=s.shared.find(x=>x.resource.id===state.selectedKey);if(item){renderSharedWorkspace(item,s);return}state.selectedKind='dossier';state.selectedKey=s.dossiers[0]?.key||''}const d=s.dossiers.find(x=>x.key===state.selectedKey)||s.dossiers[0];if(!d){$('#workspace-content').innerHTML='<div class="workspace-empty"><b>当前没有需要展示的资源卷宗</b><p>机械候选仍可从“全部候选”恢复；这里不会退化成无关系清单。</p></div>';$('#workspace-title').textContent='资源卷宗为空';$('#workspace-summary').textContent=s.summary;$('#workspace-state').textContent='EMPTY';$('#workspace-id').textContent=`Snapshot #${s.revision}`;return}state.selectedKey=d.key;const a=liveResource(d.anchor);setWorkspaceHead(a,d.summary,s.revision);$('#workspace-content').innerHTML=`<div class="dossier-layout"><section><div class="eyebrow">关系卷宗 · 直接关系</div><div class="relation-sheet"><div class="relation-intro"><div class="anchor-mark" style="--anchor:${typeColor(a.type)}">${typeNames[a.type]||a.type.toUpperCase()}</div><div class="anchor-copy"><b>${esc(a.title)}</b><span>${esc(a.meta)}</span></div><span class="state ${esc(a.tone||'')}">${esc(a.status)}</span></div><div class="relation-list">${d.owned.map(x=>workspaceRelation(x)).join('')}</div></div></section><aside><section class="fact-panel"><h3>归属事实 · 原位更新</h3>${(d.facts||[]).map(x=>`<div class="fact-row"><span>${esc(x[0])}</span><b class="${esc(x[2]||'')}">${esc(x[1])}</b></div>`).join('')}</section><section class="backlinks"><h3>直接关系</h3>${d.relations.map(x=>`<button class="backlink"><span><b>${esc(x)}</b><small>来自 Summary Agent 的有证据关系</small></span><em>已确认</em></button>`).join('')}</section></aside></div>`;bindWorkspaceRelations()}
+function renderSharedWorkspace(item,s){const r=liveResource(item.resource);setWorkspaceHead(r,`${item.note}。资源实体只保存一次，下方展示它的反向引用。`,s.revision);const linked=s.dossiers.filter(d=>item.usedBy.includes(d.key));$('#workspace-content').innerHTML=`<div class="dossier-layout"><section><div class="eyebrow">共享资源 · 反向引用</div><div class="relation-sheet"><div class="relation-intro"><div class="anchor-mark" style="--anchor:${typeColor(r.type)}">${typeNames[r.type]||r.type.toUpperCase()}</div><div class="anchor-copy"><b>${esc(r.title)}</b><span>${esc(r.meta)}</span></div><span class="state ${esc(r.tone||'')}">${esc(r.status)}</span></div><div class="relation-list">${linked.map(d=>workspaceRelation({verb:'支撑',resource:d.anchor},d.key)).join('')}</div></div></section><aside><section class="fact-panel"><h3>资源事实</h3><div class="fact-row"><span>身份</span><b>${esc(r.meta)}</b></div><div class="fact-row"><span>存在性</span><b class="ok">存在</b></div><div class="fact-row"><span>引用数</span><b>${linked.length} 个卷宗</b></div></section><section class="backlinks"><h3>设计原则</h3><div class="fact-row"><span>同一资源不复制，只维护反向引用。</span></div></section></aside></div>`;bindWorkspaceRelations()}
+function workspaceRelation(f,key=''){const r=liveResource(f.resource);return `<div class="relation-row"><span class="relation-verb">${esc(f.verb||'关联')}</span>${typeChip(r)}<span class="relation-copy"><b>${esc(r.title)}</b><small>${esc(r.meta)}${r.status?' · '+esc(r.status):''}</small></span><button class="relation-open" ${key?`data-jump-dossier="${esc(key)}"`:`data-preview-resource="${esc(r.id)}"`} aria-label="查看">↗</button></div>`}
+function bindWorkspaceRelations(){$$('[data-preview-resource]').forEach(b=>b.onclick=()=>preview(findResource(b.dataset.previewResource)));$$('[data-jump-dossier]').forEach(b=>b.onclick=()=>focusDossier(b.dataset.jumpDossier,true))}
+function setWorkspaceHead(r,summary,revision){const chip=$('#workspace-type');chip.textContent=typeNames[r.type]||r.type.toUpperCase();chip.className=`type ${r.type}`;$('#workspace-title').textContent=r.title;$('#workspace-summary').textContent=summary;$('#workspace-state').textContent=r.status;$('#workspace-state').className=`${r.tone||''}`;$('#workspace-id').textContent=`${r.meta} · Snapshot #${revision}`}
+function typeColor(type){return({mr:'var(--mr)',issue:'var(--issue)',doc:'var(--doc)',report:'var(--report)',deploy:'var(--deploy)',diff:'var(--diff)',link:'var(--link)'})[type]||'var(--link)'}
+function render(){renderRail();renderWorkspace();const terminal=state.surface==='terminal';$('#main').classList.toggle('terminal-mode',terminal);$('#surface-label').textContent=terminal?'webterminal':'资源卷宗';$$('[data-surface],[data-inline-surface]').forEach(b=>b.classList.toggle('on',(b.dataset.surface||b.dataset.inlineSurface)===state.surface));$$('[data-scenario]').forEach(b=>b.classList.toggle('on',b.dataset.scenario===state.scenario))}
+function setSurface(surface){state.surface=surface;render()}
+function focusDossier(key,openWorkspace=false){state.selectedKind='dossier';state.selectedKey=key;state.openDossiers.add(key);if(openWorkspace)state.surface='workspace';render();toast('已在中央展开同一份资源卷宗')}
+function focusShared(id){state.selectedKind='shared';state.selectedKey=id;state.surface='workspace';render();toast('已显示共享资源的反向引用')}
+function selectedResource(){const s=currentScenario();if(state.selectedKind==='shared')return s.shared.find(x=>x.resource.id===state.selectedKey)?.resource;return s.dossiers.find(x=>x.key===state.selectedKey)?.anchor}
+function openDefault(r){if(!r)return;const target={mr:'默认浏览器',issue:'默认浏览器',deploy:'默认浏览器',link:'默认浏览器',doc:'默认应用',report:'默认应用',diff:'Stray Diff Reader'}[r.type]||'默认应用';toast(`${target}打开：${r.title}`)}
+function preview(r){if(!r)return;toast(`在中央 Reader 预览：${r.title}`)}
+function openMenu(button,id){state.menuResource=id;const menu=$('#rail-menu'),rect=button.getBoundingClientRect();menu.style.left=`${Math.min(innerWidth-140,rect.right-132)}px`;menu.style.top=`${Math.min(innerHeight-104,rect.bottom+3)}px`;menu.classList.add('show')}
+function closeMenu(){$('#rail-menu').classList.remove('show')}
+function runMenuAction(action){const r=findResource(state.menuResource);if(!r)return;if(action==='preview')preview(r);if(action==='keep'){state.kept.add(r.id);toast(`已保留在右翼：${r.title}`)}if(action==='remove'){state.removed.add(r.id);toast(`已移出右翼：${r.title}`);render()}closeMenu()}
+function reorganize(){if(state.snapshot==='refreshing')return;state.snapshot='refreshing';render();toast('旧卷宗保持可用，正在整理关系');setTimeout(()=>{if(state.scenario==='delta'){state.deltaApplied=true;state.openDossiers.add('new');$('#delta-copy').textContent='新增 MR“共享依据反向引用”；移出旧节点图实验稿。';$('#delta').classList.add('show')}state.snapshot='ready';render();toast('关系卷宗已原子替换')},900)}
+function switchScenario(name){state.scenario=name;state.snapshot='ready';state.providerFlip=false;state.deltaApplied=false;state.removed.clear();state.kept.clear();state.openDossiers=new Set([scenarios[name].dossiers[0]?.key].filter(Boolean));state.selectedKind='dossier';state.selectedKey=scenarios[name].dossiers[0]?.key||'';$('#delta').classList.remove('show');$('#candidate-drawer').classList.remove('show');render();toast(`已切换场景：${$(`[data-scenario="${name}"]`).textContent}`)}
+
+$$('[data-scenario]').forEach(b=>b.onclick=()=>switchScenario(b.dataset.scenario));$$('[data-surface]').forEach(b=>b.onclick=()=>setSurface(b.dataset.surface));$$('[data-inline-surface]').forEach(b=>b.onclick=()=>setSurface(b.dataset.inlineSurface));
+$('#provider-update').onclick=()=>{state.providerFlip=!state.providerFlip;render();toast(state.providerFlip?'Provider 原位更新：核心 MR 的 CI 状态改变，位置未变':'Provider 状态已恢复，卷宗位置未变')};
+$('#open-workspace').onclick=()=>setSurface('workspace');$('#rail-organize').onclick=reorganize;$('#reorganize').onclick=reorganize;$('#empty-organize').onclick=reorganize;$('#candidate-toggle').onclick=()=>$('#candidate-drawer').classList.toggle('show');$('#delta-dismiss').onclick=()=>$('#delta').classList.remove('show');
+$('#open-original').onclick=()=>openDefault(selectedResource());$('#preview-current').onclick=()=>preview(selectedResource());$('#keep-current').onclick=()=>{const r=selectedResource();if(r){state.kept.add(r.id);toast(`已保留在右翼：${r.title}`)}};
+$('#rail-menu').addEventListener('click',e=>{const b=e.target.closest('[data-menu-action]');if(b)runMenuAction(b.dataset.menuAction)});document.addEventListener('click',e=>{if(!e.target.closest('#rail-menu,[data-more]'))closeMenu()});
+$('#rail-scroll').addEventListener('click',e=>{const shared=e.target.closest('.shared-row');if(shared&&!e.target.closest('[data-open-resource],[data-more]'))focusShared(shared.dataset.resourceRow)});
+$$('.tab').forEach(t=>t.onclick=()=>{$$('.tab').forEach(x=>x.classList.remove('on'));t.classList.add('on');toast('会话标签切换不改变资源卷宗的事实身份')});
+function toast(message){const node=$('#toast');node.textContent=message;node.classList.add('show');clearTimeout(node._timer);node._timer=setTimeout(()=>node.classList.remove('show'),1600)}
+render();
+</script>
+</body>
+</html>
