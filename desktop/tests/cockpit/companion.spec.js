@@ -64,8 +64,18 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await mount(page);
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
+    window.__NATIVE_EPOCH = 0;
+    window.__NATIVE_BOUNDS = null;
     window.__TAURI__ = { core: { invoke(command, args) {
-      window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
+      window.__TAURI_INVOKES.push({ command, args });
+      if (command === 'open_resource_viewer') {
+        window.__NATIVE_EPOCH = args.requestId;
+        window.__NATIVE_BOUNDS = { x: args.x, y: args.y, width: args.width, height: args.height };
+      }
+      if (command === 'position_resource_viewer' && args.requestId === window.__NATIVE_EPOCH) {
+        window.__NATIVE_BOUNDS = { x: args.x, y: args.y, width: args.width, height: args.height };
+      }
+      return Promise.resolve();
     } } };
   });
   await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
@@ -79,14 +89,18 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerframe')).toHaveCount(0);
   await expect(page.locator('.readerpane')).toBeVisible();
   await expect(page.locator('.readertab')).toContainText('登录态 MR');
+  const splitBounds = await page.evaluate(() => window.__NATIVE_BOUNDS);
   await page.locator('.readeractions button', { hasText: '聚焦' }).click();
-  // A split-view position call already exists before focus.  Wait for the
-  // later double-rAF layout update, not merely for "some position call".
-  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
-    .filter(x => x.command === 'position_resource_viewer').at(-1)?.args?.width || 0))
-    .toBeGreaterThan(args.width * 1.5);
-  const focused = await page.evaluate(() => window.__TAURI_INVOKES.filter(x => x.command === 'position_resource_viewer').at(-1).args);
-  expect(focused.width).toBeGreaterThan(args.width * 1.5);
+  // Mirror the native epoch guard instead of trusting that a position command
+  // was merely emitted. A stale request id is accepted by the JS mock call but
+  // ignored by the real Tauri child WebView, leaving it stuck at split width.
+  await expect.poll(() => page.evaluate(() => window.__NATIVE_BOUNDS?.width || 0))
+    .toBeGreaterThan(splitBounds.width * 1.5);
+  const focused = await page.evaluate(() => window.__NATIVE_BOUNDS);
+  expect(focused.x).toBeLessThan(splitBounds.x);
+  await page.locator('.readeractions button', { hasText: '聚焦' }).click();
+  await expect.poll(() => page.evaluate(() => window.__NATIVE_BOUNDS?.width || 0))
+    .toBeLessThan(focused.width * .8);
   await page.evaluate(() => { addTerm('other-card', 'about:blank', true); setActiveTerm('other-card'); });
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);
   await expect(page.locator('.readerpane')).toBeHidden();
