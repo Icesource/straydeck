@@ -632,7 +632,7 @@ pub fn run() {
                 });
                 platform::install_island_collapse(handle.clone());
                 platform::install_island_hover(handle.clone());
-                platform::install_ws_peek_monitor(handle.clone());
+                platform::install_ws_deactivation_monitor(handle.clone());
 
                 let (mw, mh, mx, my) = active_monitor_bounds(&handle);
                 let scrim = WebviewWindowBuilder::new(
@@ -850,6 +850,20 @@ fn work_surface_restore_pid(
         .filter(|pid| *pid > 0 && *pid != own_pid)
 }
 
+fn work_surface_restore_pid_for_hide(
+    restore_displaced_origin: bool,
+    origin_pid: Option<i32>,
+    presentation: WorkSurfacePresentation,
+    frontmost_pid: i32,
+    own_pid: i32,
+) -> Option<i32> {
+    if restore_displaced_origin {
+        work_surface_restore_pid(origin_pid, presentation, frontmost_pid, own_pid)
+    } else {
+        None
+    }
+}
+
 fn begin_work_surface_show(
     app: &tauri::AppHandle,
     presentation: WorkSurfacePresentation,
@@ -869,13 +883,21 @@ fn begin_work_surface_show(
     generation
 }
 
-fn begin_work_surface_hide(app: &tauri::AppHandle) -> Option<(u64, Option<i32>)> {
+fn begin_work_surface_hide(
+    app: &tauri::AppHandle,
+    restore_displaced_origin: bool,
+) -> Option<(u64, Option<i32>)> {
     let controller = app.try_state::<WorkSurfaceController>()?;
     let mut state = controller.0.lock().ok()?;
     let frontmost_pid = platform::frontmost_application_pid().unwrap_or(0);
     let own_pid = std::process::id() as i32;
-    let restore_pid =
-        work_surface_restore_pid(state.origin_pid, state.presentation, frontmost_pid, own_pid);
+    let restore_pid = work_surface_restore_pid_for_hide(
+        restore_displaced_origin,
+        state.origin_pid,
+        state.presentation,
+        frontmost_pid,
+        own_pid,
+    );
     let transition = state.begin_hide(restore_pid)?;
     eprintln!(
         "[shell] work surface generation={} visible->hiding origin_pid={:?} \
@@ -1159,8 +1181,8 @@ fn open_work_surface_local(
     hide_dock(app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
-    // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正点击 Stray 之外由
-    // install_ws_peek_monitor 的全局 mouse-down 处理；切焦/通知抖动不应关闭工作面。
+    // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正切换到另一个应用由
+    // NSApplicationDidResignActive 处理；窗口内部焦点/通知抖动不应关闭工作面。
     let wapp = app.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
@@ -1195,7 +1217,19 @@ fn peek_work_surface(app: tauri::AppHandle) {
 /// or reset its visibility.  The scrim is hidden synchronously as well instead
 /// of waiting for the visibility poll.
 pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
-    let Some((generation, return_to_pid)) = begin_work_surface_hide(app) else {
+    hide_work_surface_with_restore(app, true);
+}
+
+/// The user already selected another application, so hiding must never restore
+/// the application that Opt-1 displaced when it was originally summoned.
+pub(crate) fn hide_work_surface_after_deactivation(app: &tauri::AppHandle) {
+    hide_work_surface_with_restore(app, false);
+}
+
+fn hide_work_surface_with_restore(app: &tauri::AppHandle, restore_displaced_origin: bool) {
+    let Some((generation, return_to_pid)) =
+        begin_work_surface_hide(app, restore_displaced_origin)
+    else {
         return;
     };
     let handle = app.clone();
@@ -1877,8 +1911,8 @@ fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
 mod policy_tests {
     use super::{
         dashboard_work_surface_presentation, work_surface_needs_input_retry,
-        work_surface_origin_pid, work_surface_restore_pid, WorkSurfaceInputMode,
-        WorkSurfaceLifecycle, WorkSurfacePhase, WorkSurfacePresentation,
+        work_surface_origin_pid, work_surface_restore_pid, work_surface_restore_pid_for_hide,
+        WorkSurfaceInputMode, WorkSurfaceLifecycle, WorkSurfacePhase, WorkSurfacePresentation,
     };
 
     fn activating_presentation(regular: bool) -> WorkSurfacePresentation {
@@ -2038,6 +2072,11 @@ mod policy_tests {
         assert_eq!(
             work_surface_restore_pid(None, activating, own_pid, own_pid),
             None
+        );
+        assert_eq!(
+            work_surface_restore_pid_for_hide(false, Some(4242), activating, own_pid, own_pid),
+            None,
+            "application deactivation must not steal focus back from Cmd-Tab"
         );
     }
 

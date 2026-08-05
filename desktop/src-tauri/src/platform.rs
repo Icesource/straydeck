@@ -949,75 +949,63 @@ pub fn set_island_movable(win: &tauri::WebviewWindow, movable: bool) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_island_movable(_win: &tauri::WebviewWindow, _movable: bool) {}
 
-/// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
-/// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片
-/// 暗块)。工作面虽借壳 NSPanel，但当前仅靠 hide/show，不再运行时 resize。
-/// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
-/// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
+/// Dismiss the work surface when Cmd-Tab (or another explicit application
+/// switch) deactivates the overlay host.  This is a stronger boundary than the
+/// old global mouse monitor: WebKit child-process events and non-activating
+/// panel clicks can look global, while NSApplicationDidResignActive is emitted
+/// only after focus actually moved to another application.
 #[cfg(target_os = "macos")]
-pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
+pub fn install_ws_deactivation_monitor(app: tauri::AppHandle) {
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
-    // 全局监听只对【发给别的 app 的鼠标按下】触发(点工作面自己的面板 = 本 app 事件,
-    // 不会触发)。所以它一响 = 你点到了工作面之外(别的 app / 桌面 / 穿透到后面的 IDE)
-    // = 失焦 → 直接收起。不再判断「在不在窗内」—— 那个判断会把「点穿透到后面那一下」
-    // (鼠标坐标确实落在工作面透明窗内)误判成「点在窗内」而不收。
-    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+    let Ok(raw_name) = std::ffi::CString::new("NSApplicationDidResignActiveNotification") else {
+        return;
+    };
+    let center: *mut Object = unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+    let name: *mut Object = unsafe {
+        msg_send![class!(NSString), stringWithUTF8String: raw_name.as_ptr()]
+    };
+    if center.is_null() || name.is_null() {
+        return;
+    }
+    let handler = ConcreteBlock::new(move |_notification: *mut Object| {
         use tauri::Emitter;
-        // WKWebView/ttyd and native child-webviews may be delivered by another
-        // WebKit process, so their mouse-down can also appear in a global event
-        // monitor.  The old unconditional branch consequently dismissed Opt-1
-        // when the user clicked *inside* the terminal.  Internal interaction
-        // keeps Stray active; a real click into another app deactivates it.
-        let active = unsafe {
-            let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-            let value: objc::runtime::BOOL = msg_send![nsapp, isActive];
-            value != objc::runtime::NO
-        };
-        if should_dismiss_global_click(crate::work_surface_is_visible(&app), active) {
-            crate::hide_work_surface(&app);
+        if should_dismiss_app_deactivation(crate::work_surface_is_visible(&app)) {
+            eprintln!("[shell] work surface hide requested by application deactivation");
+            crate::hide_work_surface_after_deactivation(&app);
             let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
             crate::show_dock(&app);
         }
     });
     let handler = handler.copy();
     unsafe {
-        let _m: *mut Object = msg_send![
-            class!(NSEvent),
-            addGlobalMonitorForEventsMatchingMask: MASK
-            handler: &*handler
+        let _observer: *mut Object = msg_send![
+            center,
+            addObserverForName: name
+            object: std::ptr::null_mut::<Object>()
+            queue: std::ptr::null_mut::<Object>()
+            usingBlock: &*handler
         ];
     }
     std::mem::forget(handler);
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn install_ws_peek_monitor(_app: tauri::AppHandle) {}
+pub fn install_ws_deactivation_monitor(_app: tauri::AppHandle) {}
 
-fn should_dismiss_global_click(work_surface_visible: bool, stray_app_active: bool) -> bool {
-    // The work surface and its two translucent rails are non-activating
-    // panels. AppKit can therefore report a rail click while NSApp is still
-    // inactive, which made this global heuristic dismiss valid interaction.
-    // Backdrop/scrim and explicit close already own dismissal deterministically.
-    let _ = (work_surface_visible, stray_app_active);
-    false
+fn should_dismiss_app_deactivation(work_surface_visible: bool) -> bool {
+    work_surface_visible
 }
 
 #[cfg(test)]
 mod work_surface_event_tests {
-    use super::should_dismiss_global_click;
+    use super::should_dismiss_app_deactivation;
 
     #[test]
-    fn internal_webview_click_never_dismisses_the_active_work_surface() {
-        assert!(!should_dismiss_global_click(true, true));
-    }
-
-    #[test]
-    fn global_activity_heuristics_never_override_explicit_backdrop_dismissal() {
-        assert!(!should_dismiss_global_click(true, false));
-        assert!(!should_dismiss_global_click(false, false));
+    fn application_deactivation_dismisses_only_a_visible_work_surface() {
+        assert!(should_dismiss_app_deactivation(true));
+        assert!(!should_dismiss_app_deactivation(false));
     }
 }
 

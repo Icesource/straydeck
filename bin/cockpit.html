@@ -468,7 +468,11 @@
      semantic rail or make the native work surface jump while switching. */
   body.surface-mode .termmask{
     --ws-cluster-w:min(1840px,100vw);
-    --ws-side-w:218px;
+    /* Family titles carry more meaning than resource-type labels.  The old
+       fixed 218px rail truncated both the stable title and live subtitle even
+       on a 15-inch display; grow it with the viewport while preserving a
+       bounded center terminal. */
+    --ws-side-w:clamp(264px,18vw,320px);
     --ws-resource-w:302px;
     --ws-rail-gap:8px;
     --ws-work-h:87vh;
@@ -681,6 +685,10 @@
   .ts-reload{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font:14px/1 var(--sans);opacity:.28;transition:opacity .12s,color .12s,background .12s,transform .18s}
   .tside-item:hover .ts-reload,.tside-h:hover .ts-reload{opacity:.78}
   .ts-reload:hover{opacity:1!important;color:var(--run);background:var(--run-bg);transform:rotate(35deg)}
+  .ts-rename{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;
+    color:var(--ink-faint);font:12px/1 var(--sans);opacity:.28;transition:opacity .12s,color .12s,background .12s}
+  .tside-item:hover .ts-rename,.tside-h:hover .ts-rename{opacity:.78}
+  .ts-rename:hover{opacity:1!important;color:var(--run);background:var(--run-bg)}
   .ts-reload.busy{opacity:1;color:var(--run);animation:spin .8s linear infinite;pointer-events:none}
   /* 密集侧栏:合并/落地按钮平时收起(不占名字宽度),hover 行时才浮现 */
   .tside-item .ts-merge{flex:none;font-size:10.5px;border-radius:5px;border:1px solid var(--hair);color:var(--ink-dim);
@@ -1550,7 +1558,7 @@
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
+    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
   // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
   function updateChatBadge(){
@@ -2043,13 +2051,13 @@
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
-  function refreshTitleDialog(e,id,curName,aiSuggest){ if(e)e.stopPropagation();
+  function renameCardDialog(e,id,curName,aiSuggest,direct){ if(e)e.stopPropagation();
     if(!id){toast(t('to_no_id','没有卡片 id'));return;}
     if(document.getElementById('rtDlg'))return;
-    const suggest=(aiSuggest||'').trim()||curName||'';
+    const suggest=(direct?curName:(aiSuggest||'').trim())||curName||'';
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='rtDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>${t('btn_retitle','↻ 刷新主标题')}</h3>`+
-      `<div class="nssub">${LANG==='en'?'<b>The main title</b> is this card’s fixed name — auto-set and frozen at the start. If it’s wrong, change it here. The field is pre-filled with <b>the AI’s current suggestion</b>; keep or edit it. The <b>subtitle</b> still tracks the current focus automatically.':'<b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。'}</div>`+
+    dlg.innerHTML=`<div class="nsbox"><h3>${direct?(LANG==='en'?'Rename card':'重命名卡片'):t('btn_retitle','↻ 刷新主标题')}</h3>`+
+      `<div class="nssub">${direct?(LANG==='en'?'Change this card’s fixed title. Its live subtitle will continue to follow the current focus.':'修改这张卡的固定主标题。实时副标题仍会继续跟随当前焦点。'):(LANG==='en'?'<b>The main title</b> is this card’s fixed name — auto-set and frozen at the start. If it’s wrong, change it here. The field is pre-filled with <b>the AI’s current suggestion</b>; keep or edit it. The <b>subtitle</b> still tracks the current focus automatically.':'<b>主标题</b> = 这张卡的固定名字,最初对话时已自动定好并冻结。如果不对,这里换一个 —— 下面预填的是 <b>AI 现在的建议</b>,直接用或改都行。<b>副标题</b>仍会随当前焦点自动更新。')}</div>`+
       `<label>${LANG==='en'?'Main title':'主标题'}</label><input type="text" id="rtName" spellcheck="false" value="${esc(suggest)}">`+
       `<div style="margin-top:7px;font-size:11px;color:var(--ink-faint)">${LANG==='en'?'Blank = restore AI auto-naming':'留空 = 恢复 AI 自动命名'}</div>`+
       `<div class="nsacts"><span style="flex:1"></span><button class="btn" id="rtCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="rtGo">${LANG==='en'?'Use this name ▸':'用这个名字 ▸'}</button></div></div>`;
@@ -2061,11 +2069,23 @@
     const go=async()=>{ const v=inp.value.trim(); close(); toast(t('to_working','处理中…'));
       try{ const r=await fetch(ORIGIN+'/api/set-anchor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,anchor:v})});
         const j=await r.json().catch(()=>({}));
-        if(r.ok&&j.ok){ toast(v?(LANG==='en'?`✓ Title changed to “${v}”`:'✓ 主标题已改为「'+v+'」'):(LANG==='en'?'✓ Restored AI auto-naming':'✓ 已恢复 AI 自动命名')); loadData(); } else toast(j.error||t('to_action_fail','操作失败')); }
+        if(r.ok&&j.ok){
+          toast(v?(LANG==='en'?`✓ Title changed to “${v}”`:'✓ 主标题已改为「'+v+'」'):(LANG==='en'?'✓ Restored AI auto-naming':'✓ 已恢复 AI 自动命名'));
+          // A direct rail rename already has an authoritative command result.
+          // Reflect it without rebuilding terminal ownership; blanking an
+          // anchor still reloads because only the server knows the AI fallback.
+          if(direct&&v){
+            const renamed=(DATA.allRows||DATA.rows||[]).find(row=>row.id===id);
+            if(renamed)renamed.name=(typeof j.anchor==='string'&&j.anchor)||v;
+            const modal=document.getElementById('termModal');
+            if(modal&&modal.dataset.sid)renderTermSide(modal.dataset.sid);
+          }else loadData();
+        } else toast(j.error||t('to_action_fail','操作失败')); }
       catch(_){ toast(t('to_action_fail','操作失败')); } };
     dlg.querySelector('#rtGo').addEventListener('click',go);
     inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter')go(); if(ev.key==='Escape')close(); });
   }
+  function refreshTitleDialog(e,id,curName,aiSuggest){return renameCardDialog(e,id,curName,aiSuggest,false);}
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
   // Row click → terminal; the ⌄ button expands a detail panel (full progress /
   // next-step / resources) so a sub-card isn't a second-class one-liner.
@@ -3656,10 +3676,11 @@
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
       const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
+      const rename=r.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(r.id)}','${esc((r.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'';
       const taskOwnerOn=taskMapActive&&isSub&&taskMapOwner===r.id;
       const click=taskMapActive&&isSub?`StrayTaskMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
       return `<button class="tside-item${isSub?' sub':''}${on&&!taskMapActive?' on':''}${taskOwnerOn?' tm-owner-on':''}${subt?' two':''}" onclick="${click}" title="${tip}">`+
-        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+reload+close+`</button>`; };
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+rename+reload+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -3675,7 +3696,9 @@
     const rootSub=(fam.root.subtitle||'').trim();
     const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
     let html=`<div class="tside-context"><div class="ws-kicker">${taskMapActive?'当前主卡':'当前卡片家族'}</div><button class="tside-h${rootOn&&!taskMapActive?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
-      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span><span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
+      (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span>`+
+      (fam.root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(fam.root.id)}','${esc((fam.root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
+      `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
     if(window.StrayTaskMap&&fam.root.id)html+=StrayTaskMap.navHtml(fam.root.id);
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
@@ -4429,7 +4452,7 @@
       // blank padding and section headers. This listener runs in capture phase,
       // before the rails' own stopPropagation handlers, so the containers
       // themselves must be part of the safe hit region.
-      if(t && t.closest && t.closest('.termbox,.termside,.termres,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。

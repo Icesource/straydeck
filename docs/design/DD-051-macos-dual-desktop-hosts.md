@@ -166,7 +166,10 @@ board is never hidden as part of Opt-1.
 
 The overlay host sets `Accessory` once during setup. Its work surface always
 uses the known-good activating NSPanel path. It never checks board focus or
-fullscreen state and never changes application activation policy.
+fullscreen state and never changes application activation policy. Interaction
+inside that surface, including the generated-image lightbox, does not dismiss
+it. An actual application deactivation (`Cmd-Tab` or selecting another app)
+does dismiss the visible surface through the explicit lifecycle owner.
 
 `make_*` and `configure_*` remain configuration-only. Explicit lifecycle
 operations remain the only code allowed to show/order/focus native windows.
@@ -208,8 +211,9 @@ Real macOS, on the exact candidate binary:
    the board.
 4. Type Chinese, digits and shifted number-row symbols on first summon and
    after at least five hide/reopen cycles.
-5. Hide by Opt-1, backdrop and close button; none may switch to the board or a
-   stale origin application.
+5. Hide by Opt-1, backdrop, close button and Cmd-Tab; none may switch to the
+   board or a stale origin application. Opening and clicking a generated-image
+   preview must keep the work surface visible.
 6. Press Opt-3: the existing fullscreen board is selected without losing its
    fullscreen state.
 7. Open a card terminal from the board: exactly one overlay tab appears and

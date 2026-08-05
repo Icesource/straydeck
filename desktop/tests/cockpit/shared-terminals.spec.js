@@ -781,6 +781,25 @@ test('clicking either complete workbench rail and webterminal content never dism
   await expect(page.locator('#termModal')).toBeVisible();
 });
 
+test('clicking the generated-image preview closes only the lightbox, not Opt 1', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+    hash: '#surface=card-A',
+    nativeSurface: true,
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'card-A', null, { timeout: 6000 });
+  await page.evaluate(() => {
+    const lightbox=document.querySelector('.shotbox');
+    lightbox.innerHTML='<img alt="generated preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">';
+    lightbox.hidden=false;
+  });
+  await page.locator('.shotbox img').click();
+  await expect(page.locator('.shotbox')).toBeHidden();
+  expect(await page.evaluate(() => window.__NATIVE_CALLS.filter(x => x.cmd === 'peek_work_surface'))).toEqual([]);
+  await expect(page.locator('#termModal')).toBeVisible();
+});
+
 test('reopening a reused Opt 1 surface restores the xterm input target', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],

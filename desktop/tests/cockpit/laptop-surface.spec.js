@@ -46,7 +46,7 @@ test('V3-light rails remain outside the terminal on a laptop viewport', async ({
 
   expect(geometry.leftPosition).toBe('fixed');
   expect(geometry.rightPosition).toBe('fixed');
-  expect(geometry.leftWidth).toBe(218);
+  expect(geometry.leftWidth).toBe(272);
   expect(geometry.rightWidth).toBe(302);
   expect(geometry.centerWidth).toBeGreaterThan(900);
   expect(geometry.leftGap).toBe(8);
