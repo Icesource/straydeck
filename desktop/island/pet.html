@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stray 桌宠</title>
+<style>
+  :root{
+    --ink:#22232b;--muted:#666;--needs:#92400e;--run:#4338ca;--rest:#065f46;--curiosity:#9d174d;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;
+    font-family:var(--sans);-webkit-user-select:none;user-select:none}
+  .pet{position:absolute;inset:6px 6px 8px;display:flex;align-items:flex-end;gap:6px}
+  .cat{width:72px;height:60px;flex:none;border:0;padding:0;background-color:transparent;
+    background-image:url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAbAAAAA8CAYAAAAHS+89AAADKUlEQVR4nO3dwY3bMBAFUG/gQ4rwPS2ok7SwJW0L6cQt5K4icgiQnM2DBIISxU+/d9tdwJZGwx1wBrQ/bpNZluXf1t+fz+dHv6uh9nld/XzS8qd3/NLiw1iOzp9vzVcEABdQwACIpIABEOk+e4/759/P118st6aZwV58Ro9X7+ebnk9H589s8ROfV9ZX3/yxAwMgkgIGQCQFDIBIH7XnSEY7t9M6oyqV99N6v6PFq7yesgf96/51m+l+r86f1vcbLX5p8bn6nNzV62sZbD0enT92YABEUsAAiKSAATDHObA0tT3VH59/Xn7+/fW96fX2XN1z3lP25Efvoaflz9Ez1d7S43N1fK2v5dT8sQMDIJICBkAkBQyA95iBXd1TblX2VGfXe4Yxu3fLn1rvFp/R19czbH3W5o8dGACRFDAAIilgAES6n/3Zf7VqP9vraGmfLTbaDKM1n2bPH/GZa72kzQiXydaXHRgAkRQwACIpYABE2u1Hn93TvFrv77uarQe9R/6IT0u+maHKn9sGOzAAIilgAERSwACIVN2fnm2m0XqOa7Z4lI4+5zZbvMTn3PjMli8l+dMWHzswACIpYABEUsAAiNQ830jvUetB941PSf6IzzvlS8n62mYGBsCUtBABiKSAARDpfnszZ/ec977viWyzff/b0awveuaPHRgAkRQwACIpYABEersZGNvMeMSjxrqullQF6+vYeNiBARBJAQMgkgIGwHvOwFrPPZU99HVdN3uij8dj8/Ufj8fm+5XXpyd9rfL57z2/0t7zK/Nl7/VHy4fyelrzf+/+9tbv3syrvL699Ty7tBnhWvn/uDZfjs4HOzAAIilgAERSwACIdJ+tBzzaZxG2Xk/tjGdP2ozw6vcfXe3MsFU5w6jNv7T11TrTH21GuJ48k+rNDgyASAoYAJEUMAAiHd7/7H0u4OxzMa1az9W0ziBaz3GcHa/e57TSz4X1vv7W/D17xtK6/ltnakfPqI+O19L5/3Hv97MDAyCSAgZAJAUMgEjdvw+s97mD0WYYo52rGe3cHFnnekY/R3R1fl+9vmdnBwZAJAUMgEgKGAC3RP8B6zNbvkbG5QoAAAAASUVORK5CYII=");
+    background-repeat:no-repeat;background-position:0 0;background-size:432px 60px;
+    image-rendering:pixelated;image-rendering:crisp-edges;cursor:pointer;
+    animation:walk .9s steps(6) infinite;transform-origin:bottom center}
+  .cat:hover{transform:scale(1.08)}
+  .cat.hop{animation:hop .55s cubic-bezier(.34,1.56,.64,1),walk .9s steps(6) infinite .55s}
+  @keyframes walk{from{background-position:0 0}to{background-position:-432px 0}}
+  @keyframes hop{0%{transform:translateY(0)}40%{transform:translateY(-10px) scale(1.05)}70%{transform:translateY(0) scale(1,.95)}100%{transform:none}}
+  .chat{position:absolute;left:10px;bottom:66px;z-index:3;padding:3px 9px;border:1px solid rgba(255,255,255,.18);
+    border-radius:6px;background:rgba(27,27,33,.9);color:#d7d5d0;font:11px/1.4 var(--sans);cursor:pointer;
+    box-shadow:0 2px 8px rgba(0,0,0,.25)}
+  .chat:hover{color:#fff;border-color:rgba(255,255,255,.34)}
+  .chat:disabled{opacity:.55;cursor:default}
+  .balloon{position:relative;width:340px;min-height:66px;max-height:136px;padding:11px 14px 10px;
+    border-radius:16px 16px 16px 4px;background:#fef9e0;color:var(--ink);cursor:pointer;
+    box-shadow:0 8px 28px rgba(0,0,0,.32),0 1px 3px rgba(0,0,0,.2)}
+  .balloon::before{content:"";position:absolute;bottom:0;left:-8px;border-style:solid;
+    border-width:0 0 12px 12px;border-color:transparent transparent #fef9e0 transparent}
+  .lead{display:block;margin-bottom:2px;color:var(--muted);font-size:12px;font-weight:600}
+  .text{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:4;
+    font-size:13px;line-height:1.5;word-break:break-word}
+  .source{position:absolute;right:9px;top:7px;border:0;background:transparent;color:#777;
+    opacity:.65;font-size:13px;cursor:pointer}.source:hover{opacity:1}.source[hidden]{display:none}
+  .pet[data-kind="work"] .balloon{background:#eef2ff}.pet[data-kind="work"] .balloon::before{border-bottom-color:#eef2ff}.pet[data-kind="work"] .lead{color:var(--run)}
+  .pet[data-kind="wisdom"] .balloon{background:#fef9e0}.pet[data-kind="wisdom"] .balloon::before{border-bottom-color:#fef9e0}.pet[data-kind="wisdom"] .lead{color:var(--needs)}
+  .pet[data-kind="rest"] .balloon{background:#e6f9ee}.pet[data-kind="rest"] .balloon::before{border-bottom-color:#e6f9ee}.pet[data-kind="rest"] .lead{color:var(--rest)}
+  .pet[data-kind="curiosity"] .balloon{background:#fdeef5}.pet[data-kind="curiosity"] .balloon::before{border-bottom-color:#fdeef5}.pet[data-kind="curiosity"] .lead{color:var(--curiosity)}
+</style>
+</head>
+<body>
+  <main class="pet" id="pet" data-kind="wisdom">
+    <button class="cat" id="cat" aria-label="打开 stray 看板" title="打开 stray 看板"></button>
+    <button class="chat" id="chat" title="打开常驻闲聊会话">闲聊</button>
+    <section class="balloon" id="balloon" title="点一下听下一句">
+      <span class="lead" id="lead">嗯…</span>
+      <span class="text" id="text">我在这儿，正在找一句话…</span>
+      <button class="source" id="source" hidden title="查看来源">↗</button>
+    </section>
+  </main>
+<script>
+  const TAURI=window.__TAURI__;
+  const invoke=(command,args={})=>TAURI&&TAURI.core?TAURI.core.invoke(command,args):Promise.reject(new Error('native bridge unavailable'));
+  const LEADS={work:'嘿，顺手说一句：',wisdom:'嗯…',rest:'歇会儿？',curiosity:'你知道吗：'};
+  const pet=document.getElementById('pet'),cat=document.getElementById('cat');
+  const lead=document.getElementById('lead'),text=document.getElementById('text'),source=document.getElementById('source');
+  let origin='',pool=[],index=0,timer=0,sourceUrl='';
+
+  function shuffle(previousKind){
+    for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
+    if(previousKind&&pool.length>1&&pool[0].kind===previousKind){
+      const next=pool.findIndex(item=>item.kind!==previousKind);if(next>0)[pool[0],pool[next]]=[pool[next],pool[0]];
+    }
+  }
+  function renderAt(next){
+    if(!pool.length)return;
+    if(next>=pool.length)shuffle(pool[index]&&pool[index].kind);
+    index=((next%pool.length)+pool.length)%pool.length;
+    const tip=pool[index],kind=tip.kind||'wisdom';pet.dataset.kind=kind;
+    lead.textContent=LEADS[kind]||'';text.textContent=tip.text||'我还在这儿。';
+    sourceUrl=/^https?:\/\//i.test(tip.source_url||'')?tip.source_url:'';source.hidden=!sourceUrl;
+    cat.classList.remove('hop');void cat.offsetWidth;cat.classList.add('hop');
+  }
+  function schedule(){clearInterval(timer);if(pool.length>1)timer=setInterval(()=>renderAt(index+1),25000);}
+  function nextTip(event){event&&event.stopPropagation();if(pool.length){renderAt(index+1);schedule();}}
+
+  async function loadTips(){
+    try{
+      const response=await fetch(origin+'/api/derived');if(!response.ok)throw new Error('derived unavailable');
+      const body=await response.json();let tips=[];
+      if(body.tips&&Array.isArray(body.tips.tips))tips=body.tips.tips.filter(item=>item&&item.text);
+      else if(body.tips&&body.tips.tip)tips=[{kind:body.tips.pattern?'work':'wisdom',text:body.tips.tip}];
+      if(!tips.length)tips=[{kind:'wisdom',text:'我在这儿。忙完这一小步，再看下一张卡。'}];
+      pool=tips.slice();shuffle();index=0;renderAt(0);schedule();
+    }catch(_){pool=[{kind:'rest',text:'我还在这儿，等服务恢复再接着聊。'}];index=0;renderAt(0);}
+  }
+  async function openChat(event){
+    event.stopPropagation();const button=document.getElementById('chat');button.disabled=true;button.textContent='打开中…';
+    try{
+      const response=await fetch(origin+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      const body=await response.json();const sid=body.sid||body.token;if(!response.ok||!body.url||!sid)throw new Error(body.error||'chat unavailable');
+      await invoke('open_work_surface',{sid,view:'existing',name:'闲聊',band:'idle'});
+    }catch(_){pool=[{kind:'rest',text:'闲聊暂时没打开，过一会儿再试试。'}];index=0;renderAt(0);}
+    finally{button.disabled=false;button.textContent='闲聊';}
+  }
+  cat.addEventListener('click',event=>{event.stopPropagation();invoke('open_dashboard',{});});
+  document.getElementById('balloon').addEventListener('click',nextTip);
+  document.getElementById('chat').addEventListener('click',openChat);
+  source.addEventListener('click',event=>{event.stopPropagation();if(sourceUrl)invoke('open_external',{url:sourceUrl});});
+
+  (async()=>{try{origin=await invoke('get_base_url');}catch(_){}await loadTips();setInterval(loadTips,10*60*1000);})();
+</script>
+</body>
+</html>

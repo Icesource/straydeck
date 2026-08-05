@@ -158,10 +158,13 @@ struct BaseUrl(String);
 pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
+pub const PET_LABEL: &str = "pet";
 pub const RESOURCE_LABEL: &str = "resource-inline";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
+const PET_W: f64 = 430.0;
+const PET_H: f64 = 150.0;
 
 /// 全局热键(常驻):⌃⌥G 切 L3 完整任务结构;⌃⌥T 召唤置顶等你卡工作面。
 /// 不用 ⌃⌥Space —— 那常被中文输入法/系统的「切换输入源」占用,按了没反应。
@@ -590,8 +593,9 @@ pub fn run() {
             }
 
             if capabilities.owns_overlay {
-                // DD-051 overlay host: island, scrim and work surface live in
-                // one immutable Accessory process. No board window exists here.
+                // DD-051 overlay host: island, global pet, scrim and work
+                // surface live in one immutable Accessory process. No board
+                // window exists here.
                 let island = WebviewWindowBuilder::new(
                     app,
                     ISLAND_LABEL,
@@ -633,6 +637,28 @@ pub fn run() {
                 platform::install_island_collapse(handle.clone());
                 platform::install_island_hover(handle.clone());
                 platform::install_ws_deactivation_monitor(handle.clone());
+
+                // DD-044 global companion: one transparent, non-activating
+                // panel on every Space. It loads only /api/derived instead of
+                // another full cockpit snapshot.
+                let pet = WebviewWindowBuilder::new(
+                    app,
+                    PET_LABEL,
+                    WebviewUrl::App("pet.html".into()),
+                )
+                .title("stray 桌宠")
+                .inner_size(PET_W, PET_H)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .resizable(false)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()?;
+                platform::make_panel(&pet);
+                position_pet_bottom_left(&pet);
+                platform::show_over_fullscreen(&pet);
 
                 let (mw, mh, mx, my) = active_monitor_bounds(&handle);
                 let scrim = WebviewWindowBuilder::new(
@@ -721,6 +747,20 @@ fn center_island_top(win: &tauri::WebviewWindow, w_logical: f64) {
         let mon_y = mon.position().y as f64 / scale;
         let x = mon_x + (mon_w - w_logical) / 2.0;
         let _ = win.set_position(LogicalPosition { x, y: mon_y + 1.0 });
+    }
+}
+
+/// Keep the companion above ordinary/fullscreen apps without tying it to the
+/// Board window. Coordinates are logical points and include monitor origin so
+/// the placement remains correct when the primary display is not at (0, 0).
+fn position_pet_bottom_left(win: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let scale = mon.scale_factor();
+        let x = mon.position().x as f64 / scale + 18.0;
+        let y = mon.position().y as f64 / scale + mon.size().height as f64 / scale
+            - PET_H
+            - 24.0;
+        let _ = win.set_position(LogicalPosition { x, y });
     }
 }
 

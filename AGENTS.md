@@ -134,7 +134,7 @@ the behavior on current `main`.
 
 - DD-051 splits one binary into two immutable activation domains. The `board`
   process is always Regular and owns only Opt-3; the `overlay` process is always
-  Accessory and owns island/scrim/reader/Opt-1/Opt-2/tray/feed. Do not restore
+  Accessory and owns island/pet/scrim/reader/Opt-1/Opt-2/tray/feed. Do not restore
   process-wide Regular/Accessory switching to coordinate these windows.
 - Desktop hosts are views over one `serve.py` and one SQLite control plane.
   Overlay may own the managed serve child; Board must use `Host::connect()` and

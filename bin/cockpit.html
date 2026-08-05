@@ -1006,10 +1006,7 @@
   .tips-bubble.cycling .tt-balloon{animation:tipPop .35s cubic-bezier(.34,1.56,.64,1)}
   @keyframes tipPop{0%{opacity:.4;transform:scale(.94)}100%{opacity:1;transform:scale(1)}}
   @media (max-width:900px){.tips-bubble{width:230px;left:14px}}
-  /* 审视 H4: 默认只留猫(释放左下 300px 内容区);hover 展开气泡,双击切常驻 */
-  .tips-bubble.tmini{width:auto}
-  .tips-bubble.tmini .tt-balloon{display:none}
-  .tips-bubble.tmini:hover .tt-balloon{display:block;position:absolute;left:78px;bottom:0;width:300px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  /* 气泡默认常显：桌宠说话是环境信息，不应要求用户先猜到 hover。 */
   /* DD-040 phone-access toggle + URL popover */
   .lanwrap{position:relative}
   .iconbtn.on{color:var(--run)}
@@ -1113,9 +1110,9 @@
   <div class="disc" id="disc"></div>
   <div class="toast" id="toast"></div>
 
-  <!-- 桌宠 + tips 气泡 (DD-006,从 classic 迁移)。loadDerived() 填充,
-       至少有一条 tip 才显示。点击换下一句,拖动可移动。 -->
-  <div class="tips-bubble" id="tips-ticker" hidden title="点一下听下一句 · 拖动可移动 · 双击展开/收起气泡">
+  <!-- 浏览器版桌宠 fallback。Mac 桌面壳由 Overlay 的独立全局 pet 窗口承载，
+       这里会主动停用，避免看板和全局窗口各出现一只。 -->
+  <div class="tips-bubble" id="tips-ticker" hidden title="点一下听下一句 · 拖动可移动">
     <div class="tt-pet" id="tt-kind" aria-hidden="true"></div>
     <button class="tt-chat" id="tt-chat" title="闲聊 · 一条不出卡的常驻会话(上下文一直保留)" aria-label="chat">闲聊</button>
     <div class="tt-balloon">
@@ -4087,11 +4084,6 @@
     document.querySelectorAll('#viewtog button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
     renderCurrent();}
   document.querySelectorAll('#viewtog button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.v)));
-  (function(){const tb=document.getElementById('tips-ticker');if(!tb)return;
-    let pref='m';try{pref=localStorage.getItem('cockpit-tips')||'m'}catch(e){}
-    if(pref==='m')tb.classList.add('tmini');
-    tb.addEventListener('dblclick',()=>{const m=tb.classList.toggle('tmini');try{localStorage.setItem('cockpit-tips',m?'m':'f')}catch(e){}});
-  })();
   // 默认视图 = 「按注意力」(2026-06-17)。历史上默认是「按项目」并被持久化进
   // localStorage,旧值会盖过新默认 → 一次性迁移:清掉残留的旧 'project' 默认(回落
   // attention)。打了迁移标记后,用户之后再【主动】选「按项目」仍会被尊重、不再清。
@@ -4562,6 +4554,9 @@
   (function(){
     const $bubble=document.getElementById('tips-ticker');
     if(!$bubble) return;
+    // DD-044/DD-051: the Overlay process owns one native, all-Space pet panel.
+    // Keeping this board copy alive would duplicate both the pet and its poller.
+    if(window.__TAURI__){$bubble.hidden=true;return;}
     const $lead=document.getElementById('tt-lead');
     const $text=document.getElementById('tt-text');
     const $source=document.getElementById('tt-source');

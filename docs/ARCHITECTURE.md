@@ -655,7 +655,7 @@ process roles launched from the same desktop binary:
 
 ```text
 Overlay (Accessory)                         Board (Regular)
-island / scrim / Opt-1 / reader             Opt-3 main window
+island / pet / scrim / Opt-1 / reader       Opt-3 main window
 tray / feed / optional serve child   <───>  connect-only Host
              command-only local bus
                        │

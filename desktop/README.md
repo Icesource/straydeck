@@ -2,7 +2,7 @@
 
 Mac 桌面端使用同一份 **Tauri 2** 二进制启动两个角色不同的宿主进程：
 
-- `overlay`：唯一拥有灵动岛、Opt-1 工作面、scrim、reader、托盘与 Agent feed；
+- `overlay`：唯一拥有灵动岛、全局桌宠、Opt-1 工作面、scrim、reader、托盘与 Agent feed；
 - `board`：唯一拥有 Opt-3 大看板和 Dock/原生全屏身份；
 - `combined`：仅用于紧急回退的旧单进程模式，不是生产默认。
 
@@ -166,4 +166,4 @@ WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 ## 切片边界（DD-044 切片1）
 
 - 登录自启 / launchd 托管 `.app`：**只实现机制，不真装到本机登录项/launchd**。
-- Svelte 重写、桌宠、通知、全局热键、原生 PTY、签名公证：后续切片。
+- Svelte 重写、通知、原生 PTY、签名公证：后续切片。
