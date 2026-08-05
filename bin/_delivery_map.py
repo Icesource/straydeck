@@ -18,11 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-# Candidate collection is the one useful mechanical seam in the retired Task
-# Map model.  No phase, epoch, generic relation or merge-plan state is imported.
-from _task_map import build_candidates as _build_candidates
-from _task_map import _candidate_revision as _legacy_candidate_revision
-from _task_map import _project_title, _repo_name
+from _resource_candidates import (
+    build_candidates,
+    candidate_revision,
+    project_title,
+    repo_name,
+)
 
 
 SCHEMA_VERSION = 1
@@ -67,82 +68,6 @@ def _json_object(raw: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError("worker result must be a JSON object")
     return value
-
-
-def build_candidates(root: dict, cards: list[dict],
-                     resources_by_card: dict[str, list[dict]]) -> list[dict]:
-    """Return facts, coalescing the same repository document across Cards."""
-    candidates = _build_candidates(root, cards, resources_by_card)
-    grouped: dict[str, dict] = {}
-    order: list[str] = []
-    strength = {"weak": 0, "medium": 1, "hard": 2}
-    for candidate in candidates:
-        fact = candidate.get("fact") or {}
-        repository_id = str(fact.get("repository_id") or "")
-        logical_path = str(fact.get("logical_path") or "")
-        if (_map_type(candidate) in {"DOC", "REPORT"}
-                and repository_id and logical_path):
-            key = f"material:{repository_id}:{logical_path}"
-        else:
-            key = "resource:" + str(candidate.get("resource_id") or "")
-        current = grouped.get(key)
-        if current is None:
-            current = dict(candidate)
-            if key.startswith("material:"):
-                raw_id = str(current.get("resource_id") or "")
-                current["resource_id"] = (
-                    _map_type(current).lower() + "::"
-                    + hashlib.sha256(key.encode()).hexdigest()[:20]
-                )
-                current["alias_ids"] = list(dict.fromkeys(
-                    [raw_id] + (current.get("alias_ids") or [])
-                ))
-            grouped[key] = current
-            order.append(key)
-            continue
-        current["alias_ids"] = list(dict.fromkeys(
-            (current.get("alias_ids") or [])
-            + [str(candidate.get("resource_id") or "")]
-            + (candidate.get("alias_ids") or [])
-        ))
-        current["evidence_card_ids"] = list(dict.fromkeys(
-            (current.get("evidence_card_ids") or [])
-            + (candidate.get("evidence_card_ids") or [])
-        ))
-        current["provenance"] = list(dict.fromkeys(
-            (current.get("provenance") or []) + (candidate.get("provenance") or [])
-        ))
-        owners = {
-            str(row.get("id") or ""): row
-            for row in (current.get("owner_cards") or [])
-            if row.get("id")
-        }
-        owners.update({
-            str(row.get("id") or ""): row
-            for row in (candidate.get("owner_cards") or [])
-            if row.get("id")
-        })
-        current["owner_cards"] = list(owners.values())
-        if strength.get(candidate.get("evidence_strength"), 0) > strength.get(
-                current.get("evidence_strength"), 0):
-            current["evidence_strength"] = candidate.get("evidence_strength")
-        current["hard_inclusion"] = bool(
-            current.get("hard_inclusion") or candidate.get("hard_inclusion"))
-        current["structural_fingerprint"] = hashlib.sha256(
-            "\0".join(sorted({
-                str(current.get("structural_fingerprint") or ""),
-                str(candidate.get("structural_fingerprint") or ""),
-            })).encode()
-        ).hexdigest()[:24]
-        if (candidate.get("fact", {}).get("enrichment_state") == "ready"
-                and current.get("fact", {}).get("enrichment_state") != "ready"):
-            current["fact"] = candidate["fact"]
-    return [grouped[key] for key in order]
-
-
-def candidate_revision(root: dict, cards: list[dict], candidates: list[dict]) -> str:
-    """Structural revision deliberately excludes Provider status/gate changes."""
-    return _legacy_candidate_revision(root, cards, candidates)
 
 
 def _map_type(candidate: dict) -> str:
@@ -433,9 +358,9 @@ def _resource_row(candidate: dict) -> dict:
         "alias_ids": list(candidate.get("alias_ids") or []),
         "owner_card_ids": list(candidate.get("evidence_card_ids") or []),
         "type": _map_type(candidate),
-        "title": _project_title(candidate),
+        "title": project_title(candidate),
         "status": str(fact.get("status") or ""),
-        "repo": _repo_name(fact),
+        "repo": repo_name(fact),
         "ref": str(fact.get("ref_id") or ""),
         "url": str(fact.get("url") or ""),
         "locator": str(fact.get("locator") or fact.get("subtitle") or ""),
@@ -897,7 +822,7 @@ class DeliveryMapService:
                 "title": row["fact"].get("title") or row["fact"].get("raw_title"),
                 "summary": row["fact"].get("summary") or "",
                 "locator": row["fact"].get("locator") or row["fact"].get("subtitle"),
-                "repo": _repo_name(row["fact"]),
+                "repo": repo_name(row["fact"]),
                 "ref_id": row["fact"].get("ref_id") or "",
                 "evidence_strength": row["evidence_strength"],
                 "hard_inclusion": row["hard_inclusion"],

@@ -37,7 +37,7 @@ user_turns: <copy verbatim>
 updated_at: <copy from context.now>
 title: HSF Tracer 链路追踪修复          # see Rule 15. ≤ 24 chars semantic card name; STABLE across reruns
 status_guess: active | paused | done | abandoned
-resource_map_signal: none | refresh | new_epoch  # see Rule 16. machine enum.
+resource_map_signal: none | refresh  # see Rule 16. machine enum.
 resource_map_reason: 新建了实际 MR，并明确了与上游 MR 的依赖  # required unless signal=none; ≤ 100 chars.
 next_step: 跑 daily 验证 tri 路由到 12222   # see Rule 14. one concrete next action, ≤ 80 chars. omit if none.
 awaiting_user: 确认是否接受仅兼容 3 个 _ALL ACL   # see Rule 14. ONLY when blocked on the human. omit otherwise.
@@ -461,10 +461,8 @@ weight that risks drift.)
     - `refresh`: this turn created, replaced, removed, or materially re-scoped
       a durable MR/PR, Issue, CR/Deploy, design document, validation report, or
       a dependency/merge-order relationship.
-    - `new_epoch`: the session clearly pivoted to a different primary task or
-      feature whose resources should not remain mixed with the prior stage.
     - `none`: no structural resource-map change. Ordinary code edits, another
       discussion turn, and Provider-only status changes are `none`.
-    Emit `resource_map_reason` only for `refresh` or `new_epoch`; state the
+    Emit `resource_map_reason` only for `refresh`; state the
     concrete change in ≤100 characters. Never emit a signal merely because a
     URL appeared in research or tool output.

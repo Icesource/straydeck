@@ -71,7 +71,7 @@ PARKED_JSON = CACHE_DIR / "parked.json"   # DD-038: user-pressed 挂起 state (i
 ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
-TASK_MAP_UI_FILE = REPO_ROOT / "bin" / "task-map-ui.js"
+DELIVERY_MAP_UI_FILE = REPO_ROOT / "bin" / "delivery-map-ui.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
@@ -470,10 +470,8 @@ try:
     import _delivery_map
     _DELIVERY_MAP = _delivery_map.DeliveryMapService(
         CACHE_DIR,
-        enabled=(not _NO_BG and os.environ.get(
-            "STRAY_DELIVERY_MAP_AI",
-            os.environ.get("STRAY_TASK_MAP_AI", "1"),
-        ) != "0"),
+        enabled=(not _NO_BG
+                 and os.environ.get("STRAY_DELIVERY_MAP_AI", "1") != "0"),
         # Delivery structure is a disposable Summary projection.  Provider
         # facts and user dependency overrides remain separate authorities.
         worker_factory=lambda _card: _background_worker(),
@@ -483,20 +481,14 @@ except Exception as _delivery_map_error:
     _DELIVERY_MAP = None
 
 try:
-    import _task_map
-    import _task_map_pipeline
-    _TASK_MAP = _task_map.TaskMapService(
-        CACHE_DIR,
-        enabled=(not _NO_BG and os.environ.get("STRAY_TASK_MAP_AI", "1") != "0"),
-        # Like resource presentation, Task Map is disposable background
-        # understanding and follows the configured worker Agent.
-        worker_factory=lambda _card: _background_worker(),
+    import _delivery_map_pipeline
+    _DELIVERY_MAP_COORDINATOR = _delivery_map_pipeline.Coordinator(CACHE_DIR)
+except Exception as _delivery_map_pipeline_error:
+    print(
+        f"[serve] delivery map pipeline unavailable: {_delivery_map_pipeline_error}",
+        file=sys.stderr,
     )
-    _TASK_MAP_COORDINATOR = _task_map_pipeline.Coordinator(CACHE_DIR)
-except Exception as _task_map_error:
-    print(f"[serve] task map unavailable: {_task_map_error}", file=sys.stderr)
-    _TASK_MAP = None
-    _TASK_MAP_COORDINATOR = None
+    _DELIVERY_MAP_COORDINATOR = None
 
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
@@ -5972,7 +5964,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data["workbench_revision"] = workbench["revision"]
         return self._reply(200, data)
     def _collect_reader_resources(self, card: dict):
-        """One family-safe Reader fact collection path for Reader and Task Map."""
+        """Collect one Card's Reader facts without transferring authority."""
         sids = card.get("sessions") or ([card.get("origin_session")] if card.get("origin_session") else [])
         root = ""
         metas = []
@@ -6011,80 +6003,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 if item.get("id") not in hidden
             ]
         return data
-    def _handle_task_map(self):
-        if _TASK_MAP is None or _READER is None:
-            return self._reply(503, {"error": "task map unavailable"})
-        q = parse_qs(urlparse(self.path).query)
-        requested = (q.get("card") or q.get("id") or [""])[0]
-        try:
-            family = _collect_task_map_family(requested)
-            store, root_state, root, cards, resources_by_card = family
-            overrides = store.resource_overrides(str(root_state["id"]))
-            if (q.get("refresh") or [""])[0] in {"1", "true", "yes"}:
-                if _TASK_MAP_COORDINATOR is not None:
-                    _TASK_MAP_COORDINATOR.force(str(root_state["id"]))
-                scheduled = _TASK_MAP.refresh(
-                    root, cards, resources_by_card,
-                    signal="refresh", overrides=overrides)
-                if _TASK_MAP_COORDINATOR is not None and scheduled is not False:
-                    _TASK_MAP_COORDINATOR.mark_dispatched(str(root_state["id"]))
-            result = _TASK_MAP.assemble(
-                root, cards, resources_by_card, overrides=overrides)
-        except KeyError as error:
-            return self._reply(404, {"error": str(error)})
-        except RuntimeError as error:
-            return self._reply(503, {"error": str(error)})
-        except Exception as error:
-            return self._reply(500, {"error": "task map assembly failed",
-                                     "detail": str(error)[:300]})
-        return self._reply(200, result)
-    def _handle_task_map_override(self, body: dict):
-        if _TASK_MAP is None or _READER is None:
-            return self._reply(503, {"error": "task map unavailable"})
-        requested = str(body.get("card") or body.get("card_id") or "").strip()
-        resource_id = str(body.get("resource_id") or body.get("rid") or "").strip()
-        action = str(body.get("action") or "").strip()
-        if not requested or not resource_id or action not in {
-                "exclude_from_current", "restore_to_current"}:
-            return self._reply(400, {
-                "error": "card, resource_id and a valid task-map action are required"
-            })
-        try:
-            store, root_state, root, cards, resources_by_card = _collect_task_map_family(
-                requested)
-            root_id = str(root_state["id"])
-            overrides = store.resource_overrides(root_id)
-            projection = _TASK_MAP.assemble(
-                root, cards, resources_by_card, overrides=overrides)
-            known_ids = {
-                str(row.get("id")) for row in (
-                    (projection.get("resources") or [])
-                    + (projection.get("removed_resources") or []))
-            }
-            if resource_id not in known_ids:
-                return self._reply(404, {"error": "resource not found in task map"})
-            current = overrides.get(resource_id) or {}
-            changed = store.set_resource_override(
-                root_id, resource_id,
-                map_excluded=action == "exclude_from_current",
-                expected_revision=body.get("expected_revision", current.get("revision", 0)),
-                event_id=body.get("event_id"),
-            )
-        except _control_plane.StaleRevisionError as error:
-            return self._reply(409, {"error": "stale_revision", "detail": str(error)})
-        except KeyError as error:
-            return self._reply(404, {"error": str(error)})
-        except RuntimeError as error:
-            return self._reply(503, {"error": str(error)})
-        except Exception as error:
-            return self._reply(500, {"error": "task map override failed",
-                                     "detail": str(error)[:300]})
-        return self._reply(200, {
-            "ok": True, "root_card_id": root_id, "resource_id": resource_id,
-            "map_excluded": action == "exclude_from_current",
-            "revision": changed.get("revision"),
-        })
-
     def _handle_delivery_map(self):
         if _DELIVERY_MAP is None or _READER is None:
             return self._reply(503, {"error": "delivery map unavailable"})
@@ -6092,20 +6010,21 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         requested = (q.get("card") or q.get("id") or [""])[0]
         try:
             store, root_state, root, cards, resources_by_card = (
-                _collect_task_map_family(requested))
+                _collect_delivery_map_family(requested))
             root_id = str(root_state["id"])
             resource_overrides = store.resource_overrides(root_id)
             dependency_overrides = store.resource_dependency_overrides(root_id)
             if (q.get("refresh") or [""])[0] in {"1", "true", "yes"}:
-                if _TASK_MAP_COORDINATOR is not None:
-                    _TASK_MAP_COORDINATOR.force(root_id)
+                if _DELIVERY_MAP_COORDINATOR is not None:
+                    _DELIVERY_MAP_COORDINATOR.force(root_id)
                 scheduled = _DELIVERY_MAP.refresh(
                     root, cards, resources_by_card,
                     resource_overrides=resource_overrides,
                     dependency_overrides=dependency_overrides,
                 )
-                if _TASK_MAP_COORDINATOR is not None and scheduled is not False:
-                    _TASK_MAP_COORDINATOR.mark_dispatched(root_id)
+                if (_DELIVERY_MAP_COORDINATOR is not None
+                        and scheduled is not False):
+                    _DELIVERY_MAP_COORDINATOR.mark_dispatched(root_id)
             result = _DELIVERY_MAP.assemble(
                 root, cards, resources_by_card,
                 resource_overrides=resource_overrides,
@@ -6132,7 +6051,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(400, {"error": "card and resource are required"})
         try:
             store, root_state, root, cards, resources_by_card = (
-                _collect_task_map_family(requested))
+                _collect_delivery_map_family(requested))
             root_id = str(root_state["id"])
             projection = _DELIVERY_MAP.assemble(
                 root, cards, resources_by_card,
@@ -6174,7 +6093,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             })
         try:
             store, root_state, root, cards, resources_by_card = (
-                _collect_task_map_family(requested))
+                _collect_delivery_map_family(requested))
             root_id = str(root_state["id"])
             resource_overrides = store.resource_overrides(root_id)
             current_rows = store.resource_dependency_overrides(root_id)
@@ -6250,7 +6169,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             })
         try:
             store, root_state, root, cards, resources_by_card = (
-                _collect_task_map_family(requested))
+                _collect_delivery_map_family(requested))
             root_id = str(root_state["id"])
             overrides = store.resource_overrides(root_id)
             projection = _DELIVERY_MAP.assemble(
@@ -6353,7 +6272,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/resources": "_handle_reader_resources",
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
-        "/api/task-map": "_handle_task_map",
         "/api/delivery-map": "_handle_delivery_map",
         "/api/delivery-map/open-target": "_handle_delivery_open_target",
     }
@@ -6538,8 +6456,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path == "/workbench-state.js":
             return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
-        if path == "/task-map-ui.js":
-            return self._serve_file(TASK_MAP_UI_FILE, "application/javascript")
+        if path == "/delivery-map-ui.js":
+            return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/mindmap-tree.html":
@@ -6600,7 +6518,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/happy-register": "_handle_happy_register",
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
-        "/api/task-map/override": "_handle_task_map_override",
         "/api/delivery-map/dependency": "_handle_delivery_dependency",
         "/api/delivery-map/resource": "_handle_delivery_resource",
         "/api/upload-image": "_handle_upload_image",
@@ -8744,7 +8661,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"ok": False, "error": str(e)})
 
 
-def _collect_task_map_family(requested: str):
+def _collect_delivery_map_family(requested: str):
     """Thin serve adapter: resolve a Card family, then collect Reader facts."""
     store = _control_store()
     if store is None:
@@ -8753,7 +8670,7 @@ def _collect_task_map_family(requested: str):
     if not card_id:
         raise KeyError("card not found")
     states = store.cards()
-    resolved = _task_map_pipeline.family_for_card(states, card_id)
+    resolved = _delivery_map_pipeline.family_for_card(states, card_id)
     if not resolved:
         raise KeyError("card not found")
     root_state, family_states = resolved
@@ -8785,10 +8702,10 @@ def _collect_task_map_family(requested: str):
     return store, root_state, root, cards, resources_by_card
 
 
-def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
+def _delivery_map_pipeline_loop(stop_event: threading.Event) -> None:
     """Observe cheap summary signals; collect facts only when one family is due."""
     if (_DELIVERY_MAP is None or not _DELIVERY_MAP.enabled
-            or _TASK_MAP_COORDINATOR is None):
+            or _DELIVERY_MAP_COORDINATOR is None):
         return
     while not stop_event.wait(15):
         try:
@@ -8809,25 +8726,26 @@ def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
             for state in states:
                 if str(state.get("work_state") or "active") != "active":
                     continue
-                resolved = _task_map_pipeline.family_for_card(states, str(state.get("id") or ""))
+                resolved = _delivery_map_pipeline.family_for_card(
+                    states, str(state.get("id") or ""))
                 if not resolved:
                     continue
                 root_state, family_states = resolved
                 if str(root_state.get("work_state") or "active") != "active":
                     continue
                 active_roots[str(root_state["id"])] = family_states
-            _TASK_MAP_COORDINATOR.forget_inactive(set(active_roots))
+            _DELIVERY_MAP_COORDINATOR.forget_inactive(set(active_roots))
             for root_id, family_states in active_roots.items():
                 observed = []
                 for state in family_states:
                     card_id = str(state.get("id") or "")
                     observed.append({**state, **(derived.get(card_id) or {}), "id": card_id})
-                _TASK_MAP_COORDINATOR.observe(root_id, observed)
-                decision = _TASK_MAP_COORDINATOR.due(root_id)
+                _DELIVERY_MAP_COORDINATOR.observe(root_id, observed)
+                decision = _DELIVERY_MAP_COORDINATOR.due(root_id)
                 if not decision:
                     continue
                 current_store, root_state, root, cards, resources = (
-                    _collect_task_map_family(root_id))
+                    _collect_delivery_map_family(root_id))
                 overrides = current_store.resource_overrides(str(root_state["id"]))
                 scheduled = _DELIVERY_MAP.refresh(
                     root, cards, resources,
@@ -8838,9 +8756,9 @@ def _task_map_pipeline_loop(stop_event: threading.Event) -> None:
                 # A pending/backed-off Builder keeps the coalesced signal.  A
                 # scheduled run or an empty candidate set consumes it once.
                 if scheduled is not False:
-                    _TASK_MAP_COORDINATOR.mark_dispatched(root_id)
+                    _DELIVERY_MAP_COORDINATOR.mark_dispatched(root_id)
         except Exception as error:
-            print(f"[task-map-pipeline] {str(error)[:240]}", file=sys.stderr)
+            print(f"[delivery-map-pipeline] {str(error)[:240]}", file=sys.stderr)
 
 
 def _dashboard_empty() -> bool:
@@ -9616,7 +9534,7 @@ def serve(open_browser: bool = True, lan: bool = False):
             print("[serve] derived scheduler: tips every 2h, weekly Fri noon",
                   file=sys.stderr)
 
-            # DD-055: current-map Provider facts refresh independently of AI.
+            # DD-057: current-map Provider facts refresh independently of AI.
             if (_status_refresh is not None and _DELIVERY_MAP is not None
                     and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,
@@ -9625,10 +9543,10 @@ def serve(open_browser: bool = True, lan: bool = False):
                       file=sys.stderr)
 
             if (_DELIVERY_MAP is not None and _DELIVERY_MAP.enabled
-                    and _TASK_MAP_COORDINATOR is not None):
+                    and _DELIVERY_MAP_COORDINATOR is not None):
                 threading.Thread(
-                    target=_task_map_pipeline_loop, args=(stop_scheduler,),
-                    daemon=True, name="ccw-task-map-pipeline",
+                    target=_delivery_map_pipeline_loop, args=(stop_scheduler,),
+                    daemon=True, name="ccw-delivery-map-pipeline",
                 ).start()
                 print("[serve] delivery map: session signal + one 45 min quiet fallback",
                       file=sys.stderr)

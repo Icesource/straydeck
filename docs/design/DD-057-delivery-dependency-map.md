@@ -5,7 +5,8 @@
 **Depends on**: DD-048 Card/Session 生命周期、DD-049 资源事实与 Reader、DD-056 Summary Agent 组织边界
 **Supersedes**: DD-056 的单层资源列表投影；不恢复 DD-055 的阶段、Map Epoch、角色墙或独立 merge plan
 **Prototype**: `desktop/design/resource-dependency-workbench.html`
-**Implementation**: `bin/_delivery_map.py`, `bin/task-map-ui.js`, `/api/delivery-map*`
+**Implementation**: `bin/_resource_candidates.py`, `bin/_delivery_map.py`,
+`bin/_delivery_map_pipeline.py`, `bin/delivery-map-ui.js`, `/api/delivery-map*`
 
 ## 1. 问题
 
@@ -273,7 +274,20 @@ MR/Delivery。UI 统一调用 `resolveOpenTarget(resource_id, mr_context?)`，�
 - 依赖环或端点缺失：整份结构更新被拒绝，保留旧图并在诊断抽屉列出错误；
 - 文档多活跃 occurrence 无 canonical：显示选择器，不能把数组第一项当默认版本。
 
-## 9. 验收
+## 9. 实现切换
+
+DD-057 采用一次性内部切换，不同时维护两份模型：
+
+- 删除 DD-055 的 `_task_map.py`、`build-task-map.md` 与 `/api/task-map*`；
+- 机械候选逻辑进入 `_resource_candidates.py`，不得携带阶段、Epoch、依赖或布局判断；
+- 家族触发、服务端命名和浏览器全局对象统一为 Delivery Map；不保留旧环境变量或静态脚本别名；
+- `test_task_map.py` / `test_task_map_http.py` 的模型与接口契约由
+  `test_delivery_map.py` / `test_delivery_map_http.py` 替代；可复用的候选边界由
+  `test_resource_candidates.py` 独立覆盖；浏览器契约迁移为 `delivery-map.spec.js`。
+
+历史 DD 和失败原型继续保留作设计证据，但不进入运行时。
+
+## 10. 验收
 
 同一组件必须覆盖：
 
@@ -286,7 +300,7 @@ MR/Delivery。UI 统一调用 `resolveOpenTarget(resource_id, mr_context?)`，�
 7. 1280 与 1720 宽度下，用户可在五秒内回答当前交付、并行面、合并依赖、关键 MR/Issue/Doc 和状态；
 8. 全局页面无横向溢出，右翼无需依赖 hover 才能辨认类型与卡点。
 
-## 10. 被拒绝的方向
+## 11. 被拒绝的方向
 
 - **所有资源进入通用图**：关系表达完整，但视觉噪音和错误暗示不可控；
 - **固定需求→设计→实现→验证→发布阶段墙**：把常见流程伪装成每项交付的事实结构；

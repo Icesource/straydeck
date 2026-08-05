@@ -740,7 +740,7 @@ class Store:
                     raise ControlPlaneError(
                         f"control plane schema {version} requires explicit "
                         f"migration to {SCHEMA_VERSION}")
-                # Task Map exclusion is a user-owned resource override. Keep it
+                # Delivery Map exclusion is a user-owned resource override. Keep it
                 # separate from AI structure and from Reader layout state.
                 columns = {
                     row["name"] for row in con.execute(

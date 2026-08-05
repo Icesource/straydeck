@@ -1,4 +1,4 @@
-"""DD-055 family-level trigger coordinator for Task Map rebuilding.
+"""DD-057 family-level trigger coordinator for Delivery Map rebuilding.
 
 Session summarization emits only a small signal.  This module durably coalesces
 those signals and owns the single 45-minute quiet fallback; it never collects
@@ -16,7 +16,6 @@ from pathlib import Path
 
 STATE_VERSION = 1
 QUIET_FALLBACK_SECONDS = 45 * 60
-SIGNAL_PRIORITY = {"none": 0, "refresh": 1, "new_epoch": 2}
 
 
 def _stamp(card: dict) -> str:
@@ -63,7 +62,7 @@ def family_for_card(states: list[dict], card_id: str) -> tuple[dict, list[dict]]
 class Coordinator:
     def __init__(self, cache_dir: str | Path, *, clock=time.time,
                  quiet_seconds: float = QUIET_FALLBACK_SECONDS):
-        self.path = Path(cache_dir) / "task-map-pipeline.json"
+        self.path = Path(cache_dir) / "delivery-map-pipeline.json"
         self.clock = clock
         self.quiet_seconds = quiet_seconds
         self._lock = threading.Lock()
@@ -105,9 +104,9 @@ class Coordinator:
                     family["dirty_since"] = now
                 family["last_activity_at"] = now
                 signal = str(card.get("resource_map_signal") or "none")
-                if signal not in SIGNAL_PRIORITY:
+                if signal not in {"none", "refresh"}:
                     signal = "none"
-                if SIGNAL_PRIORITY[signal] >= SIGNAL_PRIORITY.get(family.get("signal"), 0):
+                if signal == "refresh":
                     family["signal"] = signal
                     family["reason"] = str(card.get("resource_map_reason") or "")[:100]
             if changed:
@@ -127,7 +126,7 @@ class Coordinator:
                 return None
             return {
                 "root_card_id": root_id,
-                "signal": signal if signal in {"refresh", "new_epoch"} else "refresh",
+                "signal": "refresh",
                 "reason": family.get("reason") or (
                     f"任务家族静默 {int(self.quiet_seconds // 60)} 分钟后兜底整理"
                 ),

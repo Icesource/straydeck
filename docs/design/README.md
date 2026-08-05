@@ -35,9 +35,9 @@ for when to write one.
 | [DD-052](DD-052-workbench-performance.md) | Workbench terminal performance budgets and refresh strategy | **Accepted** |
 | [DD-053](DD-053-portable-export-and-remote-source.md) | Portable `.straypack` export/import and remote data-source selection | **Implemented (format v1)** |
 | [DD-054](DD-054-mobile-attention-inbox.md) | Mobile `/m` one-handed attention inbox | **Implemented** |
-| [DD-055](DD-055-task-map.md) | AI-derived task map for cross-card, cross-repository delivery context | **Accepted for production implementation** |
+| [DD-055](DD-055-task-map.md) | AI-derived task map for cross-card, cross-repository delivery context | Superseded by DD-057 |
 | [DD-056](DD-056-context-snapshot.md) | Summary-Agent ContextSnapshot for the current resource context | **Proposed for prototype acceptance** |
-| [DD-057](DD-057-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Accepted for prototype validation** |
+| [DD-057](DD-057-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Implemented on feature worktree** |
 
 ## Template
 

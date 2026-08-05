@@ -42,7 +42,7 @@ def test_delivery_map_joins_resource_and_dependency_overrides(monkeypatch):
 
     monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
     monkeypatch.setattr(serve, "_READER", object())
-    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
         Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
         {"root": []},
     ))
@@ -87,7 +87,7 @@ def test_dependency_confirmation_validates_map_before_committing(monkeypatch):
     maps = Maps()
     monkeypatch.setattr(serve, "_DELIVERY_MAP", maps)
     monkeypatch.setattr(serve, "_READER", object())
-    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
         Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
         {"root": []},
     ))
@@ -132,7 +132,7 @@ def test_dependency_cycle_is_rejected_before_control_plane_write(monkeypatch):
 
     monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
     monkeypatch.setattr(serve, "_READER", object())
-    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
         Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
         {"root": []},
     ))
@@ -171,7 +171,7 @@ def test_document_open_target_keeps_identity_and_requires_choice(monkeypatch):
 
     monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
     monkeypatch.setattr(serve, "_READER", object())
-    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
         Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
         {"root": []},
     ))
@@ -214,7 +214,7 @@ def test_resource_keep_uses_existing_revision(monkeypatch):
 
     monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
     monkeypatch.setattr(serve, "_READER", object())
-    monkeypatch.setattr(serve, "_collect_task_map_family", lambda _requested: (
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
         Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
         {"root": []},
     ))

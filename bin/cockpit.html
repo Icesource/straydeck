@@ -464,7 +464,7 @@
      终端本就纯黑不透明、毛玻璃根本透不过去,去掉这层纯属消除副作用,视觉几乎无变化。
      两翼面板(.termside/.termres)仍保留毛玻璃(它们半透、不含 iframe,不受影响)。 */
   /* The three-pane work surface has one geometry owner.  Central modes such as
-     WebTerminal and Task Map may replace content, but must not resize either
+     WebTerminal and Delivery Map may replace content, but must not resize either
      semantic rail or make the native work surface jump while switching. */
   body.surface-mode .termmask{
     --ws-cluster-w:min(1840px,100vw);
@@ -1033,7 +1033,7 @@
 </style>
 </head>
 <script src="workbench-state.js"></script>
-<script src="task-map-ui.js"></script>
+<script src="delivery-map-ui.js"></script>
 <body>
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
@@ -3296,8 +3296,8 @@
   function renderTermRes(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const res=m.querySelector('.termres'); if(!res)return;
-    if(window.StrayTaskMap&&StrayTaskMap.isActive()){
-      res.hidden=false;StrayTaskMap.renderInspector();
+    if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive()){
+      res.hidden=false;StrayDeliveryMap.renderInspector();
       requestAnimationFrame(alignSurfaceResourceRail);return;
     }
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
@@ -3307,8 +3307,8 @@
     // system browser, then silently changed behaviour a few seconds later.
     if(document.body.classList.contains('surface-mode')&&row&&row.id){
       res.hidden=false;
-      const taskCached=TASK_RAIL_CACHE[row.id],taskHtml=taskCached&&taskRailProjectionHtml(row.id,taskCached.map,la);
-      if(taskHtml){READER_HTML[row.id]=taskHtml;READER_SIG[row.id]=taskRailSignature(row.id,taskCached.map,la);}
+      const deliveryCached=DELIVERY_RAIL_CACHE[row.id],deliveryHtml=deliveryCached&&deliveryRailProjectionHtml(row.id,deliveryCached.map,la);
+      if(deliveryHtml){READER_HTML[row.id]=deliveryHtml;READER_SIG[row.id]=deliveryRailSignature(row.id,deliveryCached.map,la);}
       if(res.dataset.readerCard!==row.id||!res.querySelector('.reader-rail-scroll')){
         res.dataset.readerCard=row.id;res.dataset.readerSig=READER_SIG[row.id]||'';
         res.innerHTML=READER_HTML[row.id]||readerRailHead()+`<div class="reader-rail-loading">正在整理资料与代码变更…</div>`;
@@ -3323,7 +3323,7 @@
     if(row&&row.id) loadReaderResources(row,res,la);
   }
   const READER_CARDS={},READER_ITEMS={},READER_HTML={},READER_SIG={},READER_LOADS={},READER_REVISIONS={},READER_CONTENT=new Map(),READER_CONTENT_LOADS=new Map(),READER_FRAMES=new Map(),READER_SOURCE=new Set();
-  const TASK_RAIL_CACHE={},TASK_RAIL_LOADS={};
+  const DELIVERY_RAIL_CACHE={},DELIVERY_RAIL_LOADS={};
   const READER_POLL_PENDING_MS=4000,READER_POLL_READY_MS=30000;
   let READER_POLL=null,READER_POLL_AT=0;
   function readerPollDelay(card){
@@ -3373,7 +3373,7 @@
   function readerLoadError(card,res,message){
     const h=readerRailHead()+`<div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
     READER_HTML[card]=h;
-    if(window.StrayTaskMap&&StrayTaskMap.isActive())return;
+    if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())return;
     res.innerHTML=h;res.hidden=false;
   }
   function retryReaderResources(card){
@@ -3383,14 +3383,14 @@
     delete READER_LOADS[card];delete res.dataset.readerSig;
     loadReaderResources(row,res,codeLocList(row),false);
   }
-  function taskRailProjectionHtml(card,map,locs){
-    if(!window.StrayTaskMap||!StrayTaskMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
-    const root=map.root_card_id||'',owner=root===card?'':card,body=StrayTaskMap.compactRailHtml(map,owner);
+  function deliveryRailProjectionHtml(card,map,locs){
+    if(!window.StrayDeliveryMap||!StrayDeliveryMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
+    const root=map.root_card_id||'',owner=root===card?'':card,body=StrayDeliveryMap.compactRailHtml(map,owner);
     if(!body)return '';
     return readerRailHead('按 MR 合并关系整理 · 点击打开资料或全图')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
       `<div class="reader-rail-foot">只有已确认的关系才会改变合并顺序。</div>`;
   }
-  function taskRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
+  function deliveryRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
   function paintReaderRail(card,res,h,sig){
     if(!res||res.dataset.readerCard!==card)return;
     if(res.dataset.readerSig===sig&&res.querySelector('.reader-rail-scroll'))return;
@@ -3399,19 +3399,19 @@
     const next=res.querySelector('.reader-rail-scroll'),nextMaterials=res.querySelector('.reader-materials'),nextSearch=nextMaterials&&nextMaterials.querySelector('.reader-material-search');
     if(next)next.scrollTop=top;if(nextMaterials&&materialsOpen)nextMaterials.open=true;if(nextSearch&&query){nextSearch.value=query;filterReaderMaterials(nextSearch);}
   }
-  function loadTaskRailProjection(row,res,locs){
-    const card=row&&row.id;if(!card||TASK_RAIL_LOADS[card])return TASK_RAIL_LOADS[card];
-    const cached=TASK_RAIL_CACHE[card];if(cached&&Date.now()-cached.at<25000)return null;
+  function loadDeliveryRailProjection(row,res,locs){
+    const card=row&&row.id;if(!card||DELIVERY_RAIL_LOADS[card])return DELIVERY_RAIL_LOADS[card];
+    const cached=DELIVERY_RAIL_CACHE[card];if(cached&&Date.now()-cached.at<25000)return null;
     const flight=(async()=>{try{
       const response=await fetchDeadline(ORIGIN+'/api/delivery-map?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);
       if(!response.ok)return;const map=await response.json();if(!(map.resources||[]).length)return;
-      TASK_RAIL_CACHE[card]={at:Date.now(),map};
+      DELIVERY_RAIL_CACHE[card]={at:Date.now(),map};
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
-      if(!modal||!active||active.id!==card||window.StrayTaskMap&&StrayTaskMap.isActive())return;
-      const h=taskRailProjectionHtml(card,map,locs),sig=taskRailSignature(card,map,locs);
+      if(!modal||!active||active.id!==card||window.StrayDeliveryMap&&StrayDeliveryMap.isActive())return;
+      const h=deliveryRailProjectionHtml(card,map,locs),sig=deliveryRailSignature(card,map,locs);
       if(h){READER_HTML[card]=h;READER_SIG[card]=sig;paintReaderRail(card,res,h,sig);requestAnimationFrame(alignSurfaceResourceRail);}
     }catch(_){/* Mechanical Reader is the bounded fallback. */}})();
-    TASK_RAIL_LOADS[card]=flight;return flight.finally(()=>{if(TASK_RAIL_LOADS[card]===flight)delete TASK_RAIL_LOADS[card];});
+    DELIVERY_RAIL_LOADS[card]=flight;return flight.finally(()=>{if(DELIVERY_RAIL_LOADS[card]===flight)delete DELIVERY_RAIL_LOADS[card];});
   }
   const READER_RESOURCE_TIMEOUT_MS=60000;
   function loadReaderResources(row,res,locs,quiet){
@@ -3428,21 +3428,21 @@
       if(rail.codeChanges.length)rows+=`<div class="tr-h tr-h2">代码变更 <span class="tr-n">· ${rail.codeChanges.length}</span></div>`+rail.codeChanges.map(item=>readerResRow(item,'change')).join('');
       rows+=locResHtml(locs||[]);const foot=`<div class="reader-rail-foot">状态只影响组内先后，不改变资源所属分组。</div>`;let h=readerRailHead()+`<div class="reader-rail-scroll">${rows}</div>`+foot;
       let sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
-      const taskCached=TASK_RAIL_CACHE[card],taskHtml=taskCached&&taskRailProjectionHtml(card,taskCached.map,locs);
-      if(taskHtml){h=taskHtml;sig=taskRailSignature(card,taskCached.map,locs);}
+      const deliveryCached=DELIVERY_RAIL_CACHE[card],deliveryHtml=deliveryCached&&deliveryRailProjectionHtml(card,deliveryCached.map,locs);
+      if(deliveryHtml){h=deliveryHtml;sig=deliveryRailSignature(card,deliveryCached.map,locs);}
       READER_HTML[card]=h;READER_SIG[card]=sig;
-      // Task Map and Reader share facts, not presentation ownership. A Reader
-      // request started just before the user opens Task Map may finish later;
+      // Delivery Map and Reader share facts, not presentation ownership. A Reader
+      // request started just before the user opens Delivery Map may finish later;
       // cache its snapshot, but never let that stale completion replace the
-      // Task Map inspector in the right wing.
-      if(window.StrayTaskMap&&StrayTaskMap.isActive()){
+      // Delivery Map inspector in the right wing.
+      if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive()){
         armReaderPoll(readerPollDelay(card));return;
       }
       paintReaderRail(card,res,h,sig);
       res.dataset.readerCard=card;
       res.hidden=false;requestAnimationFrame(alignSurfaceResourceRail);
       if(!old.loaded){READER_CARDS[card].loaded=true;restoreReader(card,d.state||{});}else if(!quiet){refreshActiveReader(card,d.resources||[],previous);}
-      loadTaskRailProjection(row,res,locs);
+      loadDeliveryRailProjection(row,res,locs);
       armReaderPoll(readerPollDelay(card));
     }catch(error){readerLoadError(card,res,'资料读取超时，请重试');armReaderPoll(READER_POLL_READY_MS);}})();READER_LOADS[card]=flight;return flight.finally(()=>{if(READER_LOADS[card]===flight)delete READER_LOADS[card];});}
   function currentReaderCard(){const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'',row=m&&findRowForSid(sid);return row&&row.id||''}
@@ -3452,7 +3452,7 @@
     if(!box)return;
     const br=box.getBoundingClientRect();
     // Rails are part of the work-surface shell, not the active center mode.
-    // Keep their bounding boxes stable across WebTerminal <-> Task Map.
+    // Keep their bounding boxes stable across WebTerminal <-> Delivery Map.
     if(side&&!side.hidden&&side.style.display!=='none'){
       side.style.height=Math.round(br.height)+'px';
       side.style.maxHeight=Math.round(br.height)+'px';
@@ -3633,8 +3633,8 @@
     if(!fam){ side.innerHTML=''; side.style.display='none'; return; }
     side.style.display='flex';
     const open=new Set([...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid));
-    const taskMapActive=!!(window.StrayTaskMap&&StrayTaskMap.isActive(fam.root.id));
-    const taskMapOwner=taskMapActive?(StrayTaskMap.state().ownerId||''):'';
+    const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(fam.root.id));
+    const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
     const item=(r,isSub)=>{ const s=r.session||(r.sessions||[])[0]||r.origin_session||'';
       const on=s===sid;
       const close=isSub?`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
@@ -3656,9 +3656,9 @@
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
       const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
-      const taskOwnerOn=taskMapActive&&isSub&&taskMapOwner===r.id;
-      const click=taskMapActive&&isSub?`StrayTaskMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
-      return `<button class="tside-item${isSub?' sub':''}${on&&!taskMapActive?' on':''}${taskOwnerOn?' tm-owner-on':''}${subt?' two':''}" onclick="${click}" title="${tip}">`+
+      const deliveryOwnerOn=deliveryMapActive&&isSub&&deliveryMapOwner===r.id;
+      const click=deliveryMapActive&&isSub?`StrayDeliveryMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
+      return `<button class="tside-item${isSub?' sub':''}${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" onclick="${click}" title="${tip}">`+
         statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+reload+close+`</button>`; };
     const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
@@ -3674,35 +3674,35 @@
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
     const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
-    let html=`<div class="tside-context"><div class="ws-kicker">${taskMapActive?'当前主卡':'当前卡片家族'}</div><button class="tside-h${rootOn&&!taskMapActive?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+    let html=`<div class="tside-context"><div class="ws-kicker">${deliveryMapActive?'当前主卡':'当前卡片家族'}</div><button class="tside-h${rootOn&&!deliveryMapActive?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span><span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
-    if(window.StrayTaskMap&&fam.root.id)html+=StrayTaskMap.navHtml(fam.root.id);
+    if(window.StrayDeliveryMap&&fam.root.id)html+=StrayDeliveryMap.navHtml(fam.root.id);
     html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
     if(!nSub) html+=`<div class="tside-empty">${t('ts_no_subs','还没有子卡')}</div>`;
     html+=`<button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
-    if(taskMapActive&&StrayTaskMap.sideFootHtml)html+=StrayTaskMap.sideFootHtml();
+    if(deliveryMapActive&&StrayDeliveryMap.sideFootHtml)html+=StrayDeliveryMap.sideFootHtml();
     side.innerHTML=html;
   }
-  function openTaskMap(e,rootId){
+  function openDeliveryMap(e,rootId){
     if(e&&e.stopPropagation)e.stopPropagation();
-    if(!window.StrayTaskMap||!rootId){toast('资源依赖不可用');return;}
+    if(!window.StrayDeliveryMap||!rootId){toast('资源依赖不可用');return;}
     hideNativeResource();
-    StrayTaskMap.open(rootId);
+    StrayDeliveryMap.open(rootId);
     const m=document.getElementById('termModal');
     if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
   }
-  function openTaskMapRailResource(e,rootId,ownerId,rid){
+  function openDeliveryMapRailResource(e,rootId,ownerId,rid){
     if(e&&e.stopPropagation)e.stopPropagation();
     const current=currentReaderCard(),item=READER_ITEMS[rid];
     if(item&&item.card_id===current){openReaderResource(rid);return;}
-    openTaskMap(e,rootId);
-    if(ownerId)StrayTaskMap.selectOwner(null,ownerId);
-    StrayTaskMap.selectResource(rid);
+    openDeliveryMap(e,rootId);
+    if(ownerId)StrayDeliveryMap.selectOwner(null,ownerId);
+    StrayDeliveryMap.selectResource(rid);
   }
-  if(window.StrayTaskMap)StrayTaskMap.configure({
+  if(window.StrayDeliveryMap)StrayDeliveryMap.configure({
     origin:()=>ORIGIN,
     notify:(message)=>toast(message,2600),
     enterCard:(owner)=>{if(owner&&owner.session_id)openTerminal(null,owner.session_id);},
@@ -3710,9 +3710,9 @@
       const target=resource&&resource.target||{},url=target.url||resource&&resource.url;
       const localIds=[target.resource_id,resource&&resource.reader_resource_id,resource&&resource.id,...(resource&&resource.alias_ids||[])].filter(Boolean);
       const localId=localIds.find(id=>READER_ITEMS[id]),local=localId&&READER_ITEMS[localId];
-      if(target.kind==='reader'&&local){StrayTaskMap.deactivate();openReaderResource(local.id);return true;}
+      if(target.kind==='reader'&&local){StrayDeliveryMap.deactivate();openReaderResource(local.id);return true;}
       if(url){openExternalUrl(url);return true;}
-      if(local){StrayTaskMap.deactivate();openReaderResource(local.id);return true;}
+      if(local){StrayDeliveryMap.deactivate();openReaderResource(local.id);return true;}
       return false;
     },
     onStateChange:()=>{
@@ -3735,7 +3735,7 @@
   function renderTermTimeline(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const tl=m.querySelector('.termtl'); if(!tl)return;
-    if(window.StrayTaskMap&&StrayTaskMap.isActive()){tl.hidden=true;tl.innerHTML='';return;}
+    if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive()){tl.hidden=true;tl.innerHTML='';return;}
     const r=findRowForSid(sid);
     const nodes=termTLNodes(r);
     if(!nodes.length){ tl.hidden=true; tl.innerHTML=''; tl.dataset.sig=''; return; }
@@ -3808,7 +3808,7 @@
     return row.parent_session_id||row.session||(row.sessions||[])[0]||sid; }
   function renderTermIdentity(sid){
     const m=document.getElementById('termModal'),bar=m&&m.querySelector('.termidentity');if(!bar)return;
-    if(window.StrayTaskMap&&StrayTaskMap.isActive()){
+    if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive()){
       bar.innerHTML='<span>delivery map · <b>交付依赖</b></span><span class="term-agent">confirmed order · provider facts</span>';
       return;
     }
@@ -3820,7 +3820,7 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
-    if(window.StrayTaskMap&&StrayTaskMap.isActive())StrayTaskMap.deactivate();
+    if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
     // A native child WebView sits above the DOM, so it must be hidden before a
     // card switch. Otherwise the previous card's MR visually follows the user

@@ -53,8 +53,10 @@
     const style = document.createElement('style');
     style.id = 'delivery-map-style';
     style.textContent = `
-      .task-map-pane{--dm-bg:#111116;--dm-panel:#15151a;--dm-raised:#1b1b21;--dm-row:#17171d;--dm-hover:#1d1e24;--dm-hair:#2a2a32;--dm-hair2:#232329;--dm-ink:#ebe9e3;--dm-dim:#9b9ba6;--dm-faint:#676873;--dm-run:#55d2b5;--dm-warn:#e5ab58;--dm-bad:#df7777;--dm-ok:#72b080;--dm-mr:#6fb4e8;--dm-issue:#d5a35e;--dm-doc:#b49bd6;--dm-diff:#c98aa9;--dm-ci:#7ca6d8;--dm-report:#72b6a5;--dm-deploy:#d98d68;--dm-link:#9ba3b2;display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--dm-bg);color:var(--dm-ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
-      .task-map-pane[hidden]{display:none}.termbody.task-map-open .termstack,.termbody.task-map-open>.termshots{display:none!important}.termbody.task-map-open .termwork>.readerpane{display:none!important}.termbody.task-map-open .termwork{min-width:0}.termbox.task-map-active .termidentity{display:none}
+      .delivery-map-pane{--dm-bg:#111116;--dm-panel:#15151a;--dm-raised:#1b1b21;--dm-row:#17171d;--dm-hover:#1d1e24;--dm-hair:#2a2a32;--dm-hair2:#232329;--dm-ink:#ebe9e3;--dm-dim:#9b9ba6;--dm-faint:#676873;--dm-run:#55d2b5;--dm-warn:#e5ab58;--dm-bad:#df7777;--dm-ok:#72b080;--dm-mr:#6fb4e8;--dm-issue:#d5a35e;--dm-doc:#b49bd6;--dm-diff:#c98aa9;--dm-ci:#7ca6d8;--dm-report:#72b6a5;--dm-deploy:#d98d68;--dm-link:#9ba3b2;display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--dm-bg);color:var(--dm-ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
+      .delivery-map-pane[hidden]{display:none}.termbody.delivery-map-open .termstack,.termbody.delivery-map-open>.termshots{display:none!important}.termbody.delivery-map-open .termwork>.readerpane{display:none!important}.termbody.delivery-map-open .termwork{min-width:0}.termbox.delivery-map-active .termidentity{display:none}
+      .delivery-nav{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:9px;align-items:center;width:100%;box-sizing:border-box;margin:0 0 9px;padding:10px 8px;border:0;border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer}.delivery-nav:hover,.delivery-nav.on{background:#171b20;box-shadow:inset 2px 0 #5d829d}.delivery-nav-icon{width:25px;height:25px;display:grid;place-items:center;border:1px solid rgba(120,175,210,.42);color:#78afd2}.delivery-nav-icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7}.delivery-nav-copy{min-width:0}.delivery-nav-copy b{display:block;font-size:10.5px;font-weight:600}.delivery-nav-copy small{display:block;margin-top:3px;font-size:8.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.delivery-nav-count{font:8px var(--mono);color:var(--ink-faint)}.delivery-side-foot{margin-top:auto;padding:11px 13px;border-top:1px solid rgba(255,255,255,.07);color:var(--ink-faint);font-size:9px;line-height:1.55;background:rgba(20,20,25,.24)}.tside-item.delivery-owner-on{background:rgba(91,203,177,.08)!important;border-left-color:var(--run)!important}
+      body.surface-mode .delivery-map-surface .termside .tside-context{padding:16px 14px 13px}body.surface-mode .delivery-map-surface .termside .ws-kicker{font-size:8.5px}body.surface-mode .delivery-map-surface .termside .tside-h-n{font-size:15px;line-height:1.35;font-weight:700}body.surface-mode .delivery-map-surface .termside .tside-h-sub{margin-top:4px;font:400 9.5px/1.55 var(--sans)}body.surface-mode .delivery-map-surface .termside .ws-side-status{margin-top:10px;font-size:9.5px}body.surface-mode .delivery-map-surface .termside .tside-children{display:flex;flex:1;flex-direction:column;padding:10px 8px 8px}body.surface-mode .delivery-map-surface .termside .tside-sub-h{margin:11px 7px 6px;font-size:8px;font-weight:400;letter-spacing:.08em}body.surface-mode .delivery-map-surface .termside .tside-item{min-height:0;padding:9px 8px;margin:1px 0;font-size:10.5px}
       .dm-shell{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}.dm-topbar{height:42px;display:flex;align-items:center;gap:9px;padding:0 14px;border-bottom:1px solid var(--dm-hair);background:#17171d;flex:none}.dm-topbar b{font-size:11px}.dm-topbar span{color:var(--dm-faint);font-size:9.5px}.dm-topbar button{margin-left:auto;height:27px;border:1px solid var(--dm-hair);border-radius:5px;background:transparent;color:var(--dm-dim);padding:0 9px;cursor:pointer;font-size:10px}.dm-topbar button:hover{border-color:#454650;color:var(--dm-ink)}
       .dm-scroll{flex:1;min-height:0;overflow:auto;padding:20px 22px 34px;scrollbar-width:thin;scrollbar-color:#3b3c45 transparent}.dm-empty{padding:28px;border:1px dashed var(--dm-hair);color:var(--dm-faint);text-align:center;font-size:11.5px}.dm-error{margin-bottom:12px;padding:9px 11px;border:1px solid rgba(223,119,119,.28);color:#df8c8c;font-size:10.5px}.dm-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:end;padding-bottom:15px;border-bottom:1px solid var(--dm-hair)}.dm-head h1{margin:0;font-size:22px;letter-spacing:-.025em}.dm-head p{max-width:760px;margin:7px 0 0;color:var(--dm-dim);font-size:11px;line-height:1.6}.dm-head-meta{text-align:right}.dm-head-meta b{display:block;font:600 13px ui-monospace,"SF Mono",monospace}.dm-head-meta span{display:block;margin-top:5px;color:var(--dm-faint);font-size:9px}.dm-state{display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:var(--dm-faint);font-size:9px}.dm-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dm-ok)}.dm-state.updating::before,.dm-state.building::before{background:var(--dm-warn);animation:dm-pulse 1.5s infinite}@keyframes dm-pulse{50%{opacity:.35}}
       .dm-section-label{display:flex;align-items:center;gap:8px;margin:16px 0 8px;color:var(--dm-faint);font:9px ui-monospace,"SF Mono",monospace;letter-spacing:.07em}.dm-section-label::after{content:"";height:1px;flex:1;background:var(--dm-hair2)}.dm-section-label b{color:var(--dm-dim)}.dm-shared-list{display:flex;flex-wrap:wrap;gap:7px}.dm-shared{min-width:185px;max-width:310px;height:43px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;border:1px solid var(--dm-hair2);background:var(--dm-panel);padding:0 9px}.dm-shared:hover{border-color:#41434c}.dm-shared button{min-width:0;border:0;background:transparent;padding:0;text-align:left;cursor:pointer}.dm-shared b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}.dm-shared small{color:var(--dm-faint);font-size:8.5px;white-space:nowrap}
@@ -69,6 +71,7 @@
       .dm-rail-focus{border-top:1px solid var(--dm-hair2);background:#17171d}.dm-rail-focus-head{height:33px;display:flex;align-items:center;padding:0 10px;color:var(--dm-faint);font:9px ui-monospace,"SF Mono",monospace}.dm-rail-focus-head b{color:var(--dm-dim)}.dm-rail-focus-head span{margin-left:auto}.dm-rail-mr{position:relative;border-top:1px solid var(--dm-hair2)}.dm-rail-mr:hover,.dm-rail-mr:focus-within{z-index:8}.dm-rail-row{min-height:44px;display:grid;grid-template-columns:32px minmax(0,1fr) 56px auto;gap:7px;align-items:center;padding:0 9px}.dm-rail-row.on{box-shadow:inset 2px 0 var(--dm-run);background:#1d1e24}.dm-rail-open{min-width:0;border:0;background:transparent;padding:0;text-align:left;cursor:pointer}.dm-rail-open b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}.dm-signals{height:27px;display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid transparent;border-radius:5px;background:transparent;cursor:pointer}.dm-signals:hover,.dm-signals[aria-expanded=true]{border-color:#3d3f49;background:#24252c}.dm-signal{width:10px;height:10px;border:1.5px solid #696b75;border-radius:50%}.dm-signal.bad{border-color:var(--dm-bad);background:rgba(223,119,119,.3)}.dm-signal.warn{border-color:var(--dm-warn);background:rgba(229,171,88,.26)}.dm-signal.ok{border-color:var(--dm-ok);background:rgba(114,176,128,.26)}.dm-peek{display:none;position:absolute;left:7px;right:7px;top:40px;z-index:12;padding:9px 10px;border:1px solid #41434d;border-radius:7px;background:#22232a;box-shadow:0 10px 26px rgba(0,0,0,.35)}.dm-rail-mr:hover .dm-peek,.dm-rail-mr:focus-within .dm-peek,.dm-rail-mr.pinned .dm-peek{display:block}.dm-rail-mr.pinned .dm-peek{position:static;margin:0 7px 7px}.dm-peek-gates{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.dm-peek-gates small{display:block;color:var(--dm-faint);font-size:8px}.dm-peek-gates b{display:block;margin-top:3px;color:var(--dm-dim);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dm-peek p{margin:7px 0 0;color:var(--dm-dim);font-size:9px;line-height:1.45}.dm-rail-key{margin:12px 3px}.dm-rail-key h3{margin:0 0 7px;color:var(--dm-faint);font:9px ui-monospace,"SF Mono",monospace}.dm-key-list{display:flex;flex-wrap:wrap;gap:6px}.dm-key{max-width:100%;height:32px;display:flex;align-items:center;gap:6px;border:1px solid var(--dm-hair);border-radius:6px;background:#17171d;padding:0 7px;color:var(--dm-dim);cursor:pointer}.dm-key b{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}.dm-rail-unplaced{margin:8px 3px;padding:8px;border:1px dashed #46413a;background:#181612;color:var(--dm-dim);font-size:9px;line-height:1.45}.dm-rail-unplaced b{color:var(--dm-warn)}.dm-rail-foot{height:43px;display:flex;align-items:center;padding:0 10px;border-top:1px solid var(--dm-hair2);background:#17171d}.dm-rail-foot button{height:27px;border:1px solid var(--dm-hair);background:transparent;color:var(--dm-dim);padding:0 8px;cursor:pointer;font-size:9.5px}.dm-rail-foot button:last-child{margin-left:auto}
       .dm-resource-menu{position:fixed;z-index:10020;min-width:130px;padding:4px;border:1px solid #41434d;border-radius:7px;background:#24252b;box-shadow:0 15px 34px rgba(0,0,0,.42)}.dm-resource-menu button{width:100%;height:30px;border:0;background:transparent;color:var(--dm-dim);text-align:left;padding:0 8px;cursor:pointer;font-size:10px}.dm-resource-menu button:hover{background:#30313a;color:var(--dm-ink)}.dm-choice-backdrop{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:rgba(8,8,11,.64)}.dm-choice{width:min(440px,calc(100% - 40px));border:1px solid #41434d;border-radius:10px;background:#202127;padding:16px;box-shadow:0 22px 60px rgba(0,0,0,.48)}.dm-choice h3{margin:0;font-size:15px}.dm-choice p{margin:6px 0 12px;color:var(--dm-dim);font-size:10.5px}.dm-choice button{width:100%;min-height:36px;margin-top:5px;border:1px solid var(--dm-hair);background:#18191e;color:var(--dm-dim);text-align:left;padding:7px 9px;cursor:pointer;font-size:10px}.dm-choice .close{text-align:center}
       .dm-compact{display:flex;flex-direction:column;gap:9px}.dm-compact .dm-rail-index{margin:0}.dm-compact-head{display:flex;align-items:center;color:var(--dm-faint);font-size:9px}.dm-compact-head button{margin-left:auto;border:0;background:transparent;color:var(--dm-run);cursor:pointer;font-size:9px}
+      @media(min-width:1450px){.delivery-nav-copy b{font-size:13px}.delivery-nav-copy small{font-size:11px}.delivery-nav-count,.delivery-side-foot{font-size:10.5px}}
       @media(max-width:1380px){.dm-scroll{padding:17px 16px 28px}.dm-waves{gap:18px}.dm-inspector{grid-template-columns:minmax(150px,1.2fr) minmax(145px,.9fr) minmax(185px,1.1fr) auto}.dm-inspect-block{padding:10px}.dm-head h1{font-size:20px}}
     `;
     document.head.appendChild(style);
@@ -78,10 +81,10 @@
     injectStyle();
     const modal = document.getElementById('termModal');
     if (!modal) return null;
-    let pane = q(modal, '.task-map-pane');
+    let pane = q(modal, '.delivery-map-pane');
     if (!pane) {
       pane = document.createElement('section');
-      pane.className = 'task-map-pane';
+      pane.className = 'delivery-map-pane';
       pane.hidden = true;
       q(modal, '.termwork')?.appendChild(pane);
     }
@@ -218,7 +221,7 @@
       const mrs = wave.map(id => lookup.get(id)).filter(Boolean);
       const health = mrs.map(mr => `<i class="${esc(mr.tone || '')}"></i>`).join('');
       const action = compact
-        ? `onclick="StrayTaskMap.open('${esc(S.rootId || S.data?.root_card_id || '')}');StrayTaskMap.selectWave('${esc(delivery.id)}',${index})"`
+        ? `onclick="StrayDeliveryMap.open('${esc(S.rootId || S.data?.root_card_id || '')}');StrayDeliveryMap.selectWave('${esc(delivery.id)}',${index})"`
         : `data-dm-delivery="${esc(delivery.id)}" data-dm-wave="${index}"`;
       return `<button class="dm-wave-btn${index === active ? ' on' : ''}" ${action}><span>${mark[index] || index + 1}</span><b>${wave.length > 1 ? `${wave.length} 并行` : esc(mrs[0]?.repo || '—')}</b><span class="dm-health">${health}</span></button>`;
     }).join('<i class="dm-arrow">→</i>')}</div>`;
@@ -226,7 +229,7 @@
 
   function railMr(mr, compact = false) {
     const pinned = S.pinnedMr === mr.id;
-    const openAction = compact ? `onclick="StrayTaskMap.openMr('${esc(mr.id)}')"` : `data-dm-open-mr="${esc(mr.id)}"`;
+    const openAction = compact ? `onclick="StrayDeliveryMap.openMr('${esc(mr.id)}')"` : `data-dm-open-mr="${esc(mr.id)}"`;
     return `<div class="dm-rail-mr${pinned ? ' pinned' : ''}" data-dm-rail-mr="${esc(mr.id)}"><div class="dm-rail-row${S.selectedMr === mr.id ? ' on' : ''}" data-dm-select-mr="${esc(mr.id)}">${typeChip('MR', true)}<button class="dm-rail-open" ${openAction}><b>${esc(mr.repo)} · ${esc(mr.title)}</b></button>${gateSignals(mr)}<span class="dm-status ${esc(mr.tone || '')}">${esc(statusText(mr))}</span></div><div class="dm-peek"><div class="dm-peek-gates">${gateFacts(mr).map(fact => `<span><small>${esc(fact.name)}</small><b>${esc(gateSummary(fact))}</b></span>`).join('')}</div><p>${esc(relationText(mr))} · ${(mr.resource_ids || []).length} 个归属资源</p></div></div>`;
   }
 
@@ -245,7 +248,7 @@
     if (!rows.length) return '';
     return `<section class="dm-rail-key"><h3>关键依据</h3><div class="dm-key-list">${rows.map(row => {
       const action = compact
-        ? `onclick="openTaskMapRailResource(event,'${esc(S.data?.root_card_id || '')}','','${esc(row.id)}')"`
+        ? `onclick="openDeliveryMapRailResource(event,'${esc(S.data?.root_card_id || '')}','','${esc(row.id)}')"`
         : `data-dm-open-resource="${esc(row.id)}"`;
       return `<button class="dm-key" ${action}>${typeChip(row.type, true)}<b>${esc(row.title)}</b></button>`;
     }).join('')}</div></section>`;
@@ -263,7 +266,7 @@
     const previousData = S.data, previousRoot = S.rootId, previousOwner = S.ownerId;
     S.data = data; S.rootId = data.root_card_id || S.rootId; S.ownerId = ownerId || '';
     ensureSelection();
-    const html = `<div class="dm-compact"><div class="dm-compact-head"><span>交付依赖 · ${(data.deliveries || []).length} 项</span><button onclick="openTaskMap(event,'${esc(data.root_card_id || '')}')">查看全图 ↗</button></div>${(data.deliveries || []).map(delivery => railDelivery(delivery, true)).join('')}${keyResourcesHtml(true)}</div>`;
+    const html = `<div class="dm-compact"><div class="dm-compact-head"><span>交付依赖 · ${(data.deliveries || []).length} 项</span><button onclick="openDeliveryMap(event,'${esc(data.root_card_id || '')}')">查看全图 ↗</button></div>${(data.deliveries || []).map(delivery => railDelivery(delivery, true)).join('')}${keyResourcesHtml(true)}</div>`;
     S.data = previousData; S.rootId = previousRoot; S.ownerId = previousOwner;
     return html;
   }
@@ -477,8 +480,8 @@
       S.data = null; S.selectedMr = ''; S.selectedResource = '';
       S.pinnedMr = ''; S.railWave = {}; S.choice = null;
     }
-    q(modal, '.termbody')?.classList.add('task-map-open');
-    modal.classList.add('task-map-surface'); q(modal, '.termbox')?.classList.add('task-map-active');
+    q(modal, '.termbody')?.classList.add('delivery-map-open');
+    modal.classList.add('delivery-map-surface'); q(modal, '.termbox')?.classList.add('delivery-map-active');
     pane.hidden = false; const reader = q(modal, '.readerpane'); if (reader) reader.hidden = true;
     q(modal, '.termtl')?.setAttribute('hidden', '');
     render(); load(false); callbacks.onStateChange({ ...S });
@@ -487,9 +490,9 @@
   function deactivate() {
     if (!S.active) return;
     S.active = false; S.ownerId = ''; clearTimeout(S.poll);
-    const modal = document.getElementById('termModal'), pane = modal && q(modal, '.task-map-pane');
-    if (pane) pane.hidden = true; q(modal, '.termbody')?.classList.remove('task-map-open');
-    modal?.classList.remove('task-map-surface'); q(modal, '.termbox')?.classList.remove('task-map-active');
+    const modal = document.getElementById('termModal'), pane = modal && q(modal, '.delivery-map-pane');
+    if (pane) pane.hidden = true; q(modal, '.termbody')?.classList.remove('delivery-map-open');
+    modal?.classList.remove('delivery-map-surface'); q(modal, '.termbox')?.classList.remove('delivery-map-active');
     callbacks.onStateChange({ ...S });
   }
 
@@ -503,13 +506,13 @@
   function navHtml(rootId) {
     const active = S.active && S.rootId === rootId;
     const count = active ? allMrs().length : 0;
-    return `<button class="tm-nav${active ? ' on' : ''}" onclick="StrayTaskMap.open('${esc(rootId)}')" title="查看 MR 合并关系与共享资源"><span class="tm-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 11l3-3M14 8l3 3"/></svg></span><span class="tm-nav-copy"><b>资源依赖</b><small>MR 合并顺序与共享附件</small></span><span class="tm-nav-count">${count ? `${count} MR` : '↗'}</span></button>`;
+    return `<button class="delivery-nav${active ? ' on' : ''}" onclick="StrayDeliveryMap.open('${esc(rootId)}')" title="查看 MR 合并关系与共享资源"><span class="delivery-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 11l3-3M14 8l3 3"/></svg></span><span class="delivery-nav-copy"><b>资源依赖</b><small>MR 合并顺序与共享附件</small></span><span class="delivery-nav-count">${count ? `${count} MR` : '↗'}</span></button>`;
   }
-  function sideFootHtml() { return '<div class="tm-side-foot">资源按交付关系组织；子卡仍只负责执行上下文。</div>'; }
+  function sideFootHtml() { return '<div class="delivery-side-foot">资源按交付关系组织；子卡仍只负责执行上下文。</div>'; }
   function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; injectStyle(); }
 
   window.addEventListener('resize', () => requestAnimationFrame(drawConnectors));
-  window.StrayTaskMap = {
+  window.StrayDeliveryMap = {
     configure, open, deactivate,
     isActive: rootId => S.active && (!rootId || S.rootId === rootId),
     selectOwner, selectResource, selectWave, openMr,

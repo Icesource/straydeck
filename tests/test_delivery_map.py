@@ -273,3 +273,49 @@ def test_service_keeps_last_good_structure_while_provider_state_changes(tmp_path
     assert [mr["id"] for mr in refreshed["deliveries"][0]["mrs"]] == order
     assert refreshed["deliveries"][0]["mrs"][1]["gates"]["ci"]["state"] == "passed"
     service.close()
+
+
+def test_failed_builder_keeps_truthful_fallback_and_backs_off(tmp_path):
+    root, cards, resources = family()
+    calls = []
+
+    def runner(_root, _prompt):
+        calls.append("called")
+        return "provider unavailable", 1
+
+    service = delivery_map.DeliveryMapService(tmp_path, runner=runner)
+    assert service.refresh(root, cards, resources) is True
+    assert service.wait_for_idle()
+
+    fallback = service.assemble(root, cards, resources)
+    assert fallback["map_state"] == "deterministic"
+    assert fallback["map_error"] == "provider unavailable"
+    assert fallback["unplaced_mrs"]
+    assert service.refresh(root, cards, resources) is False
+    assert calls == ["called"]
+    service.close()
+
+
+def test_empty_family_refresh_is_a_consumed_noop(tmp_path):
+    root = {"id": "root", "name": "empty", "generation": 1}
+    service = delivery_map.DeliveryMapService(
+        tmp_path, runner=lambda _root, _prompt: ("{}", 0))
+
+    assert service.refresh(root, [root], {"root": []}) is None
+    service.close()
+
+
+def test_background_refresh_indexes_only_open_provider_mrs(tmp_path):
+    root, cards, resources = family()
+    service = delivery_map.DeliveryMapService(
+        tmp_path, runner=lambda _root, prompt: (answer(prompt), 0))
+
+    assert service.refresh(root, cards, resources) is True
+    assert service.wait_for_idle()
+    assert delivery_map.current_provider_identities(
+        tmp_path, active_root_ids={"card-root"}) == {
+            "gl-mr:desktop:197", "gl-mr:docs:42",
+        }
+    assert delivery_map.current_provider_identities(
+        tmp_path, active_root_ids={"other"}) == set()
+    service.close()

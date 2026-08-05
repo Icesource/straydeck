@@ -4,7 +4,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
-from _task_map_pipeline import Coordinator, family_for_card
+from _delivery_map_pipeline import Coordinator, family_for_card
 
 
 def card(stamp, signal="none", reason=""):
@@ -14,15 +14,15 @@ def card(stamp, signal="none", reason=""):
     }
 
 
-def test_signals_coalesce_and_new_epoch_wins(tmp_path):
+def test_refresh_signals_coalesce_and_keep_latest_reason(tmp_path):
     coordinator = Coordinator(tmp_path, clock=lambda: 100)
     coordinator.observe("root", [card("one", "refresh", "new MR")])
-    coordinator.observe("root", [card("two", "new_epoch", "new feature")])
+    coordinator.observe("root", [card("two", "refresh", "dependency changed")])
 
     due = coordinator.due("root")
 
-    assert due["signal"] == "new_epoch"
-    assert due["reason"] == "new feature"
+    assert due["signal"] == "refresh"
+    assert due["reason"] == "dependency changed"
     coordinator.mark_dispatched("root")
     assert coordinator.due("root") is None
 
