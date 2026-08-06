@@ -153,7 +153,8 @@ if [ "$OS" = "Darwin" ]; then
   REMOVED_PLIST=0
   for PLIST in \
       "$HOME_DIR/Library/LaunchAgents/com.claude-code-worktree.plist" \
-      "$HOME_DIR/Library/LaunchAgents/com.claude-stray.plist"; do
+      "$HOME_DIR/Library/LaunchAgents/com.claude-stray.plist" \
+      "$HOME_DIR/Library/LaunchAgents/com.claude-stray.serve.plist"; do
     if [ -f "$PLIST" ]; then
       launchctl unload "$PLIST" 2>/dev/null || true
       rm "$PLIST"
@@ -162,6 +163,11 @@ if [ "$OS" = "Darwin" ]; then
     fi
   done
   [ "$REMOVED_PLIST" -eq 0 ] && echo "[6/6] no obsolete launchd plists found"
+  DESKTOP_APP="$HOME_DIR/Applications/Straydeck.app"
+  if [ -d "$DESKTOP_APP" ]; then
+    rm -rf "$DESKTOP_APP"
+    echo "[6/6] removed desktop app: $DESKTOP_APP"
+  fi
 else
   echo "[6/6] (skipped — not macOS)"
 fi

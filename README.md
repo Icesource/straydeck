@@ -23,15 +23,15 @@ Straydeck puts them all on one board, sorted by who's waiting — every session 
 git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
-Then run `stray serve` and open `http://127.0.0.1:9876/`. Straydeck has no separate account or cloud service; your chosen Agent CLI must already be signed in. Transcripts and runtime state stay local, apart from AI requests for summaries/derived text and explicit provider lookups you trigger.
+The installer builds, installs and opens `~/Applications/Straydeck.app`. From then on, open Straydeck from Applications or run `stray desktop`; the app owns its one local service. Straydeck has no separate account or cloud service, and your chosen Agent CLI must already be signed in. Transcripts and runtime state stay local, apart from AI requests for summaries/derived text and explicit provider lookups you trigger.
 
-The installer is plain shell — no Agent runs during installation. It keeps the checkout in `~/.claude-stray/`, adds the `stray` CLI, Claude Code's `/stray` command, and the hooks that keep the board fresh. It installs the latest released `stable` branch by default; opt into the development trunk with `INSTALL_REF=main bash ~/.claude-stray/install.sh`. Read the script first if you like: [`install.sh`](install.sh).
+The installer is plain shell — no Agent runs during installation. It keeps the checkout in `~/.claude-stray/`, follows `main`, adds the app, `stray` CLI, Claude Code's `/stray` command, and the hooks that keep the board fresh. Read the script first if you like: [`install.sh`](install.sh).
 
-> **Requirements:** **macOS**, Git, Python 3.9+, and at least one supported CLI — **[Claude Code](https://claude.com/code)** or **[OpenAI Codex](https://github.com/openai/codex)** — installed and logged in. **`tmux` and `ttyd`** drive the in-card terminal and sub-cards; if they're missing, the installer detects it and offers to install them for you.
+> **Requirements:** **macOS**, Git, Python 3.9+, Rust, Node.js 20+, and at least one supported CLI — **[Claude Code](https://claude.com/code)** or **[OpenAI Codex](https://github.com/openai/codex)** — installed and logged in. Rust/Node are currently needed for the one-time local app build because a signed binary release is not published yet. **`tmux` and `ttyd`** drive the in-card terminal and sub-cards; if they're missing, the installer detects it and offers to install them for you.
 
-On the first run, keep the `stray serve` terminal open while the browser shows first-sync progress. Straydeck scans eligible sessions from the last 10 days; a few sessions usually take 30–120 seconds. If your shell cannot find `stray` yet, open a new terminal or run `~/.claude-stray/bin/stray serve` once.
+On first launch, the desktop shows sync progress while Straydeck scans eligible sessions from the last 10 days; a few sessions usually take 30–120 seconds. Do not also start `stray serve`: the desktop Overlay is the service owner and its Board child is connect-only.
 
-See [Getting started](docs/GETTING_STARTED.md) for the verified first-use flow, Codex-only behavior, optional launchd service, native desktop preview, health checks and uninstall steps.
+See [Getting started](docs/GETTING_STARTED.md) for the verified first-use flow, Codex-only behavior, desktop ownership, health checks and uninstall steps.
 
 ## What makes it different
 
@@ -67,13 +67,13 @@ The first launch summarizes eligible sessions from your **last 10 days** into ca
 <details>
 <summary><b>Everyday use</b></summary>
 
-Day to day there's just one command:
+Day to day, open the app from Applications or run:
 
 ```bash
-stray serve
+stray desktop
 ```
 
-That opens the board and keeps it fresh in the background as you finish sessions — that's all you need. Inside Claude Code, `/stray` also renders the board right in chat.
+That opens the global pet, island and native work surfaces while the desktop owns the local service. Inside Claude Code, `/stray` also renders the board right in chat.
 
 The rest are occasional extras:
 
@@ -92,7 +92,7 @@ stray --help               # all flags
 <details>
 <summary><b>Use it from your phone or another computer</b></summary>
 
-`stray serve --lan` makes the board reachable from any device on the same wifi — your phone, an iPad, or another computer. Phones get a touch-friendly view at `/m`; open the printed `http://<your-mac>:9876/...` URL on a laptop for the full board.
+For temporary LAN mode, quit the desktop app first, then run `stray serve --lan`; this keeps one owner for the cache. The board becomes reachable from devices on the same wifi — your phone, an iPad, or another computer. Phones get a touch-friendly view at `/m`; open the printed `http://<your-mac>:9876/...` URL on a laptop for the full board.
 
 From there you can see who's waiting on you, reply to a session, or start a sub-card — without going back to your Mac. It's token-gated and same-LAN only; it never tunnels out to the internet. Details in [docs/MULTI-DEVICE.md](docs/MULTI-DEVICE.md).
 </details>
@@ -143,9 +143,9 @@ The normal top-level installer is preferred because it selects the release chann
 
 More in [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-**Native desktop preview.** The one-line installer currently installs the browser cockpit, not a signed `.app`. The global pet/island/work-surface shell can be run from source on a Mac with Rust; see [Getting started](docs/GETTING_STARTED.md#6-optional-native-desktop-preview) and [desktop/README.md](desktop/README.md).
+**Desktop app.** Rebuild and replace the locally built app after an update with `stray desktop install`. Native architecture and isolated acceptance details are in [Getting started](docs/GETTING_STARTED.md) and [desktop/README.md](desktop/README.md).
 
-**Uninstall.** If you installed the optional supervisor, first run `stray restart --uninstall`. Then `bash bin/uninstall.sh` removes the command, skill, and hook entries (it backs up your settings first). Your repo, cache, and transcripts stay. Add `--purge` to remove those too (it asks first).
+**Uninstall.** Quit Straydeck from the menu bar, then run `bash bin/uninstall.sh`; it removes the app, command, skill, and hook entries (and backs up your settings first). Your repo, cache, and transcripts stay. Add `--purge` to remove those too (it asks first).
 </details>
 
 ## License

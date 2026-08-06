@@ -13,6 +13,20 @@ HTTP 服务，绝不能启动或关闭第二个服务。两者只通过有界本
 [`DD-051`](../docs/design/DD-051-macos-dual-desktop-hosts.md)，交互模型见
 [`DD-044`](../docs/design/DD-044-desktop-interaction.md)。
 
+## 正式安装与启动
+
+仓库根目录的一键安装器会从当前 `main` 本地构建并安装
+`~/Applications/Straydeck.app`，随后直接启动它。日常从“应用程序”打开，或运行：
+
+```bash
+stray desktop
+```
+
+桌面 Overlay 默认托管唯一的 `serve.py`；Board 永远是 connect-only。更新源码后用
+`stray desktop install` 重建并替换 App。`stray serve` 是浏览器/LAN 兼容与排障入口，
+不是 Mac 日常启动路径。公开仓库尚未发布签名二进制，因此首次安装当前需要 Rust 与
+Node.js 20+ 完成本机构建。
+
 ## 切片2 · 注意力优先三层模型(当前形态)
 
 | 层 | 是什么 | 怎么用 |
@@ -169,5 +183,5 @@ WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 
 ## 切片边界（DD-044 切片1）
 
-- 登录自启 / launchd 托管 `.app`：**只实现机制，不真装到本机登录项/launchd**。
+- 登录自启仍未安装；App 本体由一键安装器装到 `~/Applications`，用户直接打开。
 - Svelte 重写、通知、原生 PTY、签名公证：后续切片。

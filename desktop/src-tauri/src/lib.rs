@@ -222,36 +222,50 @@ fn spawn_board_peer(base_url: &str, namespace: &str) -> std::io::Result<Child> {
         }
     }
     let executable = std::env::current_exe()?;
+    // AppKit/LaunchServices will not reliably start the same executable path a
+    // second time from inside an already-running .app. The installer places an
+    // exact-byte sibling copy in Contents/MacOS for the Board role. Source/dev
+    // binaries keep using themselves, where direct dual-process launch works.
+    let board_executable = executable
+        .parent()
+        .map(|parent| parent.join("stray-desktop-board"))
+        .filter(|candidate| candidate.is_file())
+        .unwrap_or_else(|| executable.clone());
     eprintln!(
         "[shell] spawning board peer binary={} serve={} namespace={}",
-        executable.display(),
+        board_executable.display(),
         base_url,
         namespace
     );
-    let mut child = Command::new(executable)
+    let child = Command::new(board_executable)
         .env("STRAY_DESKTOP_ROLE", "board")
         .env("STRAY_DESKTOP_INSTANCE", namespace)
         .env("STRAY_DESKTOP_MANAGE_SERVE", "0")
         .env("STRAY_DESKTOP_PARENT_PID", std::process::id().to_string())
         .env_remove("STRAY_DESKTOP_ALLOW_MULTIPLE")
         .spawn()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while !socket.exists() {
-        if let Some(status) = child.try_wait()? {
-            return Err(std::io::Error::other(format!(
-                "board peer exited before IPC became ready: {status}"
-            )));
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "board peer IPC was not ready within 3s",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Do not block AppKit's setup hook waiting for the second AppKit process:
+    // a bundled app can serialize didFinishLaunching across the two roles,
+    // making the child wait for the Overlay setup that is itself waiting here.
+    // Readiness is still bounded and observable, but checked off the setup
+    // thread; the installer waits for this socket before reporting success.
+    let ready_socket = socket.clone();
+    let ready_namespace = namespace.to_string();
+    let _ = std::thread::Builder::new()
+        .name("stray-board-readiness".into())
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !ready_socket.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if ready_socket.exists() {
+                eprintln!("[shell] board peer ready namespace={ready_namespace}");
+            } else {
+                eprintln!(
+                    "[shell] board peer IPC not ready within 20s namespace={ready_namespace}"
+                );
+            }
+        });
     Ok(child)
 }
 
@@ -309,7 +323,17 @@ fn spawn_desktop_command_receiver(
                             );
                         }
                         (DesktopRole::Board, HostCommand::Quit) => {
+                            if let Some(bus) = handle.try_state::<DesktopBusState>() {
+                                let _ = std::fs::remove_file(desktop_bus::socket_path(
+                                    DesktopRole::Board,
+                                    bus.0.namespace(),
+                                ));
+                            }
                             handle.exit(0);
+                        }
+                        (DesktopRole::Overlay, HostCommand::Quit)
+                        | (DesktopRole::Combined, HostCommand::Quit) => {
+                            quit_desktop(&handle);
                         }
                         (_, command) => {
                             eprintln!(
@@ -374,10 +398,19 @@ pub(crate) fn request_dashboard(app: &tauri::AppHandle, sid: Option<String>) {
 }
 
 pub(crate) fn quit_desktop(app: &tauri::AppHandle) {
+    let namespace = app
+        .try_state::<DesktopBusState>()
+        .map(|state| state.0.namespace().to_string());
     if current_desktop_role(app) == DesktopRole::Overlay {
         if let Err(err) = send_desktop_intent(app, DesktopRole::Board, HostCommand::Quit) {
             eprintln!("[shell] board quit intent failed: {err}");
         }
+    }
+    if let Some(namespace) = namespace {
+        let _ = std::fs::remove_file(desktop_bus::socket_path(
+            current_desktop_role(app),
+            &namespace,
+        ));
     }
     app.exit(0);
 }
@@ -533,15 +566,18 @@ pub fn run() {
             if !host.wait_healthy(Duration::from_secs(20)) {
                 eprintln!("[shell] serve at {base_url} not healthy in 20s — UI may show errors.");
             }
-            app.manage(HostState(Mutex::new(host)));
-            app.manage(BaseUrl(base_url.clone()));
-            app.manage(DesktopRoleState(role));
-            app.manage(DesktopBusState(desktop_bus));
+            // Start the peer before transferring Host into Tauri state. If
+            // peer setup fails, the still-local Host drops and reaps its serve
+            // child instead of leaking it through Tauri's setup panic path.
             let peer = if role == DesktopRole::Overlay {
                 Some(spawn_board_peer(&base_url, &instance_namespace)?)
             } else {
                 None
             };
+            app.manage(HostState(Mutex::new(host)));
+            app.manage(BaseUrl(base_url.clone()));
+            app.manage(DesktopRoleState(role));
+            app.manage(DesktopBusState(desktop_bus));
             app.manage(DesktopPeerState(Mutex::new(peer)));
             spawn_overlay_parent_watchdog(handle.clone());
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));

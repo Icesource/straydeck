@@ -22,15 +22,15 @@ Straydeck 把它们放进同一块看板，按"谁在等你"排序——每条�
 git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 ```
 
-然后运行 `stray serve`，打开 `http://127.0.0.1:9876/`。Straydeck 自己没有账号或云服务，但你选择的 Agent CLI 必须已经登录。除了 AI 总结/派生文案请求和你主动触发的 Provider 查询，transcript 与运行状态都留在本机。
+安装器会构建、安装并打开 `~/Applications/Straydeck.app`。以后直接从“应用程序”打开 Straydeck，或运行 `stray desktop`；桌面端会托管唯一的本机服务。Straydeck 自己没有账号或云服务，但你选择的 Agent CLI 必须已经登录。除了 AI 总结/派生文案请求和你主动触发的 Provider 查询，transcript 与运行状态都留在本机。
 
-安装脚本是纯 shell，安装期间不会运行 Agent。它把源码保存在 `~/.claude-stray/`，装上 `stray` CLI、Claude Code 的 `/stray` 命令，以及让看板保持新鲜的 hooks。默认安装最新发布的 `stable`；想显式体验开发主干可运行 `INSTALL_REF=main bash ~/.claude-stray/install.sh`。想先读一眼：[`install.sh`](../install.sh)。
+安装脚本是纯 shell，安装期间不会运行 Agent。它把源码保存在 `~/.claude-stray/`，默认跟随 `main`，装上桌面 App、`stray` CLI、Claude Code 的 `/stray` 命令，以及让看板保持新鲜的 hooks。想先读一眼：[`install.sh`](../install.sh)。
 
-> **依赖：** **macOS**、Git、Python 3.9+，以及至少一个已经安装并登录的 Agent CLI：**[Claude Code](https://claude.com/code)** 或 **[OpenAI Codex](https://github.com/openai/codex)**。**`tmux` 和 `ttyd`** 驱动卡片内嵌终端和子卡——没装的话，安装脚本会检测并询问是否安装。
+> **依赖：** **macOS**、Git、Python 3.9+、Rust、Node.js 20+，以及至少一个已经安装并登录的 Agent CLI：**[Claude Code](https://claude.com/code)** 或 **[OpenAI Codex](https://github.com/openai/codex)**。公开仓库还没有签名二进制 Release，所以 Rust/Node 当前用于一次本机构建。**`tmux` 和 `ttyd`** 驱动卡片内嵌终端和子卡——没装的话，安装脚本会检测并询问是否安装。
 
-第一次运行时，请保留 `stray serve` 所在终端，看板会显示首次同步进度。它扫描近 10 天符合条件的会话，少量会话通常需要 30–120 秒。如果当前 shell 还找不到 `stray`，新开一个终端，或先运行一次 `~/.claude-stray/bin/stray serve`。
+桌面端首次启动会显示同步进度并扫描近 10 天符合条件的会话，少量会话通常需要 30–120 秒。不要再同时运行 `stray serve`：桌面 Overlay 是服务 owner，Board 只连接它。
 
-完整、已核对的新用户流程（Codex-only、常驻服务、原生桌面预览、健康检查与卸载）见[新用户上手](GETTING_STARTED.zh-CN.md)。
+完整、已核对的新用户流程（Codex-only、桌面所有权、健康检查与卸载）见[新用户上手](GETTING_STARTED.zh-CN.md)。
 
 ## 它有什么不一样
 
@@ -66,13 +66,13 @@ Claude Code 与 Codex 会话会先由各自 adapter 归一化，再经过一条�
 <details>
 <summary><b>日常用法</b></summary>
 
-日常其实只有一条命令：
+日常直接从“应用程序”打开，或运行：
 
 ```bash
-stray serve
+stray desktop
 ```
 
-它打开看板，并在后台随着你结束会话自动保持新鲜——这就够了。在 Claude Code 里输入 `/stray` 也能把看板直接渲染进对话。
+它会打开全局桌宠、灵动岛和原生工作面，并托管本机服务。在 Claude Code 里输入 `/stray` 也能把看板直接渲染进对话。
 
 剩下的都是偶尔才用的：
 
@@ -91,7 +91,7 @@ stray --help               # 全部参数
 <details>
 <summary><b>用手机或另一台电脑访问</b></summary>
 
-`stray serve --lan` 会让看板在同一 wifi 下的任意设备上都能访问——你的手机、iPad、或另一台电脑。手机会得到一个适配触屏的视图（在 `/m`）；电脑上直接打开命令行打印出的 `http://<你的mac>:9876/...` 地址就是完整看板。
+临时使用局域网模式时，先退出桌面端，再运行 `stray serve --lan`，避免两个 owner 共用同一 cache。之后同一 wifi 下的手机、iPad 或另一台电脑都能访问；手机会得到适配触屏的 `/m` 视图，电脑打开命令行打印的 `http://<你的mac>:9876/...` 地址就是完整看板。
 
 在上面你可以看谁在等你、回一句、或起一张子卡——不用再回到 Mac 跟前。它有 token 校验，且只在同一局域网内（绝不向公网穿透）。详见 [MULTI-DEVICE.md](MULTI-DEVICE.md)。
 </details>
@@ -139,9 +139,9 @@ bash bin/install-skill.sh    # 可选:让 Claude Code 能直接回答"我这周�
 
 更多见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 
-**原生桌面预览。** 一键安装器目前安装浏览器驾驶舱，不安装签名 `.app`。全局桌宠、灵动岛和工作面可以在有 Rust 的 Mac 上从源码运行，见[新用户上手](GETTING_STARTED.zh-CN.md#6-可选原生桌面预览)和 [desktop/README.md](../desktop/README.md)。
+**桌面端。** 更新源码后运行 `stray desktop install`，即可重建并替换本机构建的 App。架构与隔离验收见[新用户上手](GETTING_STARTED.zh-CN.md)和 [desktop/README.md](../desktop/README.md)。
 
-**卸载。** 如果安装过常驻托管，先运行 `stray restart --uninstall`。然后 `bash bin/uninstall.sh` 会移除命令、skill 和 hook 条目（会先备份 settings）。仓库、缓存和 transcript 默认保留；`--purge` 才会另行确认删除。
+**卸载。** 先从菜单栏退出 Straydeck，再运行 `bash bin/uninstall.sh`。它会移除 App、命令、skill 和 hook 条目（会先备份 settings）。仓库、缓存和 transcript 默认保留；`--purge` 才会另行确认删除。
 </details>
 
 ## 许可

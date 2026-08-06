@@ -10,9 +10,10 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
-- **新用户流程按真实运行边界重写**：明确默认安装 `stable`、首次同步、前台与
-  launchd 常驻模式、Codex/Claude 差异、原生桌面预览、健康检查和安全卸载步骤；
-  同时修正 classify 成本、Agent 登录与数据出机范围等过时说明。
+- **新用户流程改为桌面优先**：安装器默认跟随 `main`，本地构建并安装
+  `Straydeck.app`，由 Overlay 托管唯一服务、Board 只连接；`stray serve` 降为
+  浏览器/LAN 兼容与排障入口。文档同步覆盖首次同步、Codex/Claude 差异、健康检查和
+  安全卸载步骤，并修正 classify 成本、Agent 登录与数据出机范围等过时说明。
 
 ### Fixed
 

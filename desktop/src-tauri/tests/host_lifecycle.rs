@@ -65,7 +65,10 @@ fn spawns_serve_then_kills_it_on_shutdown() {
 
     // SAFETY: single-threaded test; we set isolation env then start the host.
     std::env::set_var("STRAY_DESKTOP_MANAGE_SERVE", "1");
-    std::env::set_var("STRAY_SERVE_PY", &serve_py);
+    // Finder does not inherit shell configuration. Production resolves the
+    // checkout pointer recorded in the app bundle; STRAY_REPO_ROOT exercises
+    // the same no-STRAY_SERVE_PY fallback without needing a GUI bundle here.
+    std::env::remove_var("STRAY_SERVE_PY");
     std::env::set_var("STRAY_PYTHON", "python3");
     std::env::set_var("STRAY_PORTS", port.to_string());
     std::env::set_var("STRAY_REPO_ROOT", &root);

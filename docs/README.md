@@ -10,7 +10,7 @@ Chinese mirrors are [README.zh-CN.md](README.zh-CN.md) and
 
 | Doc | What it's for |
 |---|---|
-| [GETTING_STARTED.md](GETTING_STARTED.md) | Verified install, first-run, always-on service, desktop preview and uninstall flow |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | Verified desktop install, first run, service ownership, browser compatibility and uninstall flow |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system actually works: pipeline stages, cache file shapes, concurrency, invariants |
 | [TESTING.md](TESTING.md) | Canonical test gate, layer boundaries, quality and removal policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Commit/PR conventions, doc conventions, when to write a design doc |
