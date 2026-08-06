@@ -153,6 +153,9 @@ the behavior on current `main`.
   like WebKit bugs.
 - Diagnose WindowServer/window ordering and `work_surface_focus_diagnostics`
   before changing DOM focus, `NSTextInputClient`, window levels or activation.
+- Every local desktop WebView that invokes native commands must be named in an
+  explicit Tauri capability. A working DOM event is not proof that its IPC was
+  authorized; native interaction acceptance must cross the command boundary.
 - Browser Playwright tests cannot prove native full-screen/IME behavior.  Use a
   real macOS desktop acceptance pass for those contracts.
 - `stray restart` restarts serve; it does not prove a rebuilt desktop binary is

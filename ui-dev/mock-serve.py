@@ -66,6 +66,13 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        # The native island/pet pages are served from Tauri's asset protocol
+        # and call this isolated HTTP backend exactly like they call serve.py.
+        # Mirror production's CORS contract so native acceptance reaches the
+        # action handler instead of dying during WebKit's preflight.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -86,6 +93,13 @@ class H(BaseHTTPRequestHandler):
 
     def _origin(self):
         return f"http://{self.headers.get('Host') or '127.0.0.1'}"
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
 
     # ── GET ──────────────────────────────────────────────────────────────
     def do_GET(self):

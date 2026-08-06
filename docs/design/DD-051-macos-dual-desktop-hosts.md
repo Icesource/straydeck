@@ -180,6 +180,9 @@ its WKWebView must accept the first mouse event and its parent must retain the
 interactive `NSPanel` subclass whose `canBecomeKeyWindow` returns true. Reclassing
 it to plain `NSPanel` silently drops every WebKit pointer event. Cat/balloon/chat
 clicks and the explicit native-delta drag path must remain usable while another app is active.
+The `pet` window label must also be present in the local Tauri capability that
+grants `get_base_url`, work-surface/dashboard opens and both drag commands; DOM
+events without that IPC capability are visible but every interaction is inert.
 Board and work-surface cockpit documents must not run a second pet or poller.
 
 `make_*` and `configure_*` remain configuration-only. Explicit lifecycle

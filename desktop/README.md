@@ -121,6 +121,10 @@ STRAY_HK_DASH='Ctrl+Alt+Shift+Digit3' \
 desktop/src-tauri/target/debug/stray-desktop
 ```
 
+桌宠输入需要额外跨过 AppKit、WKWebView 与 Tauri capability。调试构建可在隔离
+`run-mock` 壳中设置 `STRAY_DESKTOP_PET_INPUT_PROBE=1`；探针会拒绝 `prod`
+namespace，并分别输出原生 `click`、窗口 `drag` 和“闲聊”工作面链路的 PASS/FAIL。
+
 **为什么 popover 能纯沙箱测**:它只通过 `window.__TAURI__.core.invoke` +
 `event.listen` 跟原生层说话;mock 掉这俩,整个渲染+交互就能在浏览器里闭环,
 无需真屏、不碰鼠标(见 `tests/popover/popover.spec.js`)。

@@ -139,6 +139,218 @@ pub fn make_interactive_panel(win: &tauri::WebviewWindow) {
     make_panel(win);
 }
 
+#[cfg(all(target_os = "macos", debug_assertions))]
+unsafe fn post_test_mouse_event(window_number: i64, event_type: u64, point: NSPoint) {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    let event: *mut Object = msg_send![
+        class!(NSEvent),
+        mouseEventWithType: event_type
+        location: point
+        modifierFlags: 0_u64
+        timestamp: 0.0_f64
+        windowNumber: window_number
+        context: std::ptr::null_mut::<Object>()
+        eventNumber: 0_i64
+        clickCount: 1_i64
+        pressure: 1.0_f64
+    ];
+    if event.is_null() {
+        return;
+    }
+    let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+    let _: () = msg_send![app, postEvent: event atStart: objc::runtime::NO];
+}
+
+/// Debug-only native acceptance probe for the global pet.
+///
+/// Unlike Playwright, this travels through AppKit -> NSPanel -> WKWebView before
+/// the page sees a click or pointer move. It deliberately refuses the production
+/// namespace and runs only when an isolated test shell opts in. The click marks
+/// the page URL from a capture listener; the drag must move the actual NSWindow.
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub fn install_pet_input_probe(app: tauri::AppHandle, win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use tauri::Manager;
+
+    if std::env::var("STRAY_DESKTOP_PET_INPUT_PROBE").as_deref() != Ok("1") {
+        return;
+    }
+    if std::env::var("STRAY_DESKTOP_INSTANCE").as_deref() == Ok("prod") {
+        eprintln!("[pet-input-probe] REFUSED production namespace");
+        return;
+    }
+
+    let label = win.label().to_string();
+    std::thread::spawn(move || {
+        let delay_ms = std::env::var("STRAY_DESKTOP_PET_INPUT_PROBE_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(1400);
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        let inject_app = app.clone();
+        let inject_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = inject_app.get_webview_window(&inject_label) else { return };
+            let _ = pet.eval(
+                "window.addEventListener('click',()=>{location.hash='native-click-observed'},\
+                 {capture:true,once:true})",
+            );
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let frontmost_before = frontmost_application_pid();
+        let click_app = app.clone();
+        let click_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = click_app.get_webview_window(&click_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let point = NSPoint { x: 40.0, y: 35.0 };
+                post_test_mouse_event(number, 1, point);
+                post_test_mouse_event(number, 2, point);
+            }
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let click_observed = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string))
+            .as_deref()
+            == Some("native-click-observed");
+        let frontmost_after_click = frontmost_application_pid();
+        let click_kept_frontmost = frontmost_before.is_some()
+            && frontmost_before == frontmost_after_click;
+        eprintln!(
+            "[pet-input-probe] click={} frontmost_before={frontmost_before:?} frontmost_after={frontmost_after_click:?}",
+            if click_observed && click_kept_frontmost {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+
+        let trace_app = app.clone();
+        let trace_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = trace_app.get_webview_window(&trace_label) else { return };
+            let _ = pet.eval(
+                "window.__petProbeStart=null;\
+                 window.addEventListener('pointerdown',e=>{window.__petProbeStart=[e.clientX,e.screenX];\
+                   location.hash='native-drag-down'},{capture:true,once:true});\
+                 window.addEventListener('pointermove',e=>{if(window.__petProbeStart){\
+                   location.hash='native-drag-move-'+Math.round(e.clientX-window.__petProbeStart[0])+\
+                     '-'+Math.round(e.screenX-window.__petProbeStart[1])}},{capture:true,once:true})",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let before = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.outer_position().ok());
+        let drag_app = app.clone();
+        let drag_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = drag_app.get_webview_window(&drag_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let start = NSPoint { x: 200.0, y: 35.0 };
+                let end = NSPoint { x: 245.0, y: 55.0 };
+                post_test_mouse_event(number, 1, start);
+                post_test_mouse_event(number, 6, end);
+                post_test_mouse_event(number, 2, end);
+            }
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let after = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.outer_position().ok());
+        let drag_trace = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string));
+        let frontmost_after_drag = frontmost_application_pid();
+        let drag_observed = matches!((before, after), (Some(a), Some(b)) if a != b)
+            && frontmost_before == frontmost_after_drag;
+        eprintln!(
+            "[pet-input-probe] drag={} before={before:?} after={after:?} frontmost_after={frontmost_after_drag:?} trace={drag_trace:?}",
+            if drag_observed { "PASS" } else { "FAIL" }
+        );
+
+        let chat_trace_app = app.clone();
+        let chat_trace_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = chat_trace_app.get_webview_window(&chat_trace_label) else { return };
+            let _ = pet.eval(
+                "window.__petChatTrace=[];\
+                 window.addEventListener('click',e=>{window.__petChatTrace.push(\
+                   'target:'+(e.target.id||e.target.tagName)+':'+Math.round(e.clientX)+\
+                   ':'+Math.round(e.clientY))},{capture:true});\
+                 const __petProbeFetch=window.fetch.bind(window);\
+                 window.fetch=(...args)=>{window.__petChatTrace.push('fetch:'+args[0]);\
+                   return __petProbeFetch(...args)};\
+                 if(window.__TAURI__&&window.__TAURI__.core){\
+                   const __petProbeInvoke=window.__TAURI__.core.invoke.bind(window.__TAURI__.core);\
+                   window.__TAURI__.core.invoke=(command,args)=>__petProbeInvoke(command,args).catch(error=>{\
+                     window.__petChatTrace.push('invoke-fail:'+command);throw error})}",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let chat_app = app.clone();
+        let chat_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = chat_app.get_webview_window(&chat_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let point = NSPoint { x: 35.0, y: 85.0 };
+                post_test_mouse_event(number, 1, point);
+                post_test_mouse_event(number, 2, point);
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let report_app = app.clone();
+        let report_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = report_app.get_webview_window(&report_label) else { return };
+            let _ = pet.eval(
+                "location.hash='native-chat-trace-'+\
+                 encodeURIComponent(JSON.stringify(window.__petChatTrace||[]))",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let chat_trace = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string));
+        eprintln!(
+            "[pet-input-probe] chat={} trace={chat_trace:?}",
+            if crate::work_surface_is_visible(&app) {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+    });
+}
+
+#[cfg(not(all(target_os = "macos", debug_assertions)))]
+pub fn install_pet_input_probe(_app: tauri::AppHandle, _win: &tauri::WebviewWindow) {}
+
 /// Lock this window's NSAppearance to Dark (NSAppearanceNameDarkAqua) so any
 /// vibrancy material renders as DARK frosted glass regardless of the system's
 /// light/dark setting. Without this, materials like HudWindow FOLLOW the system

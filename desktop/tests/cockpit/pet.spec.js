@@ -1,8 +1,26 @@
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
 const path = require('path');
 
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 const PET = 'file://' + path.resolve(__dirname, '../../island/pet.html');
+
+test('global pet owns the native commands used by every interaction', () => {
+  const capability = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../../src-tauri/capabilities/default.json'),
+    'utf8',
+  ));
+  expect(capability.windows).toContain('pet');
+  for (const permission of [
+    'allow-get-base-url',
+    'allow-open-work-surface',
+    'allow-open-dashboard',
+    'allow-drag-begin',
+    'allow-drag-to',
+  ]) {
+    expect(capability.permissions).toContain(permission);
+  }
+});
 
 test('browser fallback keeps the pet speech visible without hover', async ({ page }) => {
   await page.addInitScript(() => {

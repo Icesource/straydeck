@@ -663,6 +663,7 @@ pub fn run() {
                 platform::make_interactive_panel(&pet);
                 position_pet_bottom_left(&pet);
                 platform::show_over_fullscreen(&pet);
+                platform::install_pet_input_probe(handle.clone(), &pet);
 
                 let (mw, mh, mx, my) = active_monitor_bounds(&handle);
                 let scrim = WebviewWindowBuilder::new(
