@@ -53,11 +53,11 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
           { resource_id: 'doc::57', scope: { kind: 'mrs', mr_ids: ['mr::193', 'mr::158', 'mr::197'] } },
         ],
         mrs: [
-          mr('mr::193', 'core', 'Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::57'], [], 'card-root', true),
-          mr('mr::158', 'provider', '跨仓 Provider 适配', 'CI 失败', 'bad', gates('failed', 'pending', 'open'), ['diff::provider'], ['mr::193'], 'card-child'),
-          mr('mr::197', 'desktop', '依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::57', 'report::visual'], ['mr::193']),
-          mr('mr::42', 'docs', '设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::57'], ['mr::193']),
-          mr('mr::88', 'e2e', '跨仓端到端验收', '等待上游', 'warn', gates('running', 'pending', 'open'), ['report::visual'], ['mr::158', 'mr::197', 'mr::42']),
+          mr('mr::193', 'core', 'core · Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::57'], [], 'card-root', true),
+          mr('mr::158', 'provider', 'provider · 跨仓 Provider 适配', 'CI 失败', 'bad', gates('failed', 'pending', 'open'), ['diff::provider'], ['mr::193'], 'card-child'),
+          mr('mr::197', 'desktop', 'desktop · 依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::57', 'report::visual'], ['mr::193']),
+          mr('mr::42', 'docs', 'docs · 设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::57'], ['mr::193']),
+          mr('mr::88', 'e2e', 'e2e · 跨仓端到端验收', '等待上游', 'warn', gates('running', 'pending', 'open'), ['report::visual'], ['mr::158', 'mr::197', 'mr::42']),
         ],
         edges: [
           { prerequisite: 'mr::193', dependent: 'mr::158', state: 'confirmed' },
@@ -121,13 +121,13 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
   await expect(page.locator('.dm-node, .dm-wave-btn, .dm-inspector')).toHaveCount(0);
   await expect(page.locator('.termres .dm-rail-mr')).toHaveCount(5);
 
-  const providerRail = page.locator('.termres .dm-rail-mr', { hasText: 'provider !158' });
+  const providerRail = page.locator('.termres .dm-rail-mr', { hasText: '跨仓 Provider 适配' });
   await providerRail.locator('.dm-rail-toggle').click();
   await expect(providerRail).toHaveClass(/expanded/);
   await expect(providerRail.locator('.dm-rail-details')).toContainText('2 / 3 通过');
   await expect(providerRail.locator('.dm-rail-details')).toContainText('4 / 5 已处理');
   await expect(providerRail.locator('.dm-rail-details')).toContainText('Provider 读取路径');
-  const desktopRail = page.locator('.termres .dm-rail-mr', { hasText: 'desktop !197' });
+  const desktopRail = page.locator('.termres .dm-rail-mr', { hasText: '依赖地图投影' });
   await desktopRail.locator('.dm-rail-toggle').click();
   await expect(desktopRail).toHaveClass(/expanded/);
   await expect(providerRail).not.toHaveClass(/expanded/);
@@ -143,8 +143,11 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
 
   await page.locator('.termside .tside-item', { hasText: 'Provider 适配' }).click();
   await expect(page.locator('.tside-item.delivery-owner-on')).toContainText('Provider 适配');
-  await expect(page.locator('.dm-order-mr.selected')).toContainText('!158');
   await expect(page.locator('.dm-order-mr.selected')).toContainText('跨仓 Provider 适配');
+  await expect(page.locator('.delivery-map-pane')).not.toContainText('!158');
+  await expect(page.locator('.termres')).not.toContainText('!158');
+  await expect(page.locator('.delivery-map-pane')).not.toContainText('provider ·');
+  await expect(page.locator('.termres')).not.toContainText('provider ·');
 
   const layoutAt = width => page.evaluate(nextWidth => {
     document.documentElement.style.width = `${nextWidth}px`;
