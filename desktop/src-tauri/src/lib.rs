@@ -660,7 +660,7 @@ pub fn run() {
                 .accept_first_mouse(true)
                 .visible(false)
                 .build()?;
-                platform::make_panel(&pet);
+                platform::make_interactive_panel(&pet);
                 position_pet_bottom_left(&pet);
                 platform::show_over_fullscreen(&pet);
 

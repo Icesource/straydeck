@@ -176,8 +176,10 @@ The global pet is a separate transparent non-activating panel owned by Overlay.
 It joins all Spaces, remains visible when another application is active and
 loads only the bounded `/api/derived` tips projection. Its speech balloon is
 visible without hover. Because the panel deliberately does not activate Stray,
-its WKWebView must accept the first mouse event; cat/balloon/chat clicks and the
-explicit native-delta drag path must remain usable while another app is active.
+its WKWebView must accept the first mouse event and its parent must retain the
+interactive `NSPanel` subclass whose `canBecomeKeyWindow` returns true. Reclassing
+it to plain `NSPanel` silently drops every WebKit pointer event. Cat/balloon/chat
+clicks and the explicit native-delta drag path must remain usable while another app is active.
 Board and work-surface cockpit documents must not run a second pet or poller.
 
 `make_*` and `configure_*` remain configuration-only. Explicit lifecycle

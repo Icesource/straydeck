@@ -23,26 +23,31 @@ const NS_NONACTIVATING_PANEL: u64 = 1 << 7;
 /// NSPanel itself refuses key status for some borderless configurations. Tao's
 /// original `TaoWindow` subclass overrides `canBecomeKeyWindow`, but changing the
 /// live object's class to plain NSPanel discards that override. Keep a tiny panel
-/// subclass for the work surface so IME commit events reach its WKWebView.
+/// subclass for every interactive panel so pointer events reach the pet and IME
+/// commit events reach the work surface without activating the Overlay app.
 #[cfg(target_os = "macos")]
-fn work_surface_panel_class() -> &'static objc::runtime::Class {
+extern "C" fn interactive_panel_can_become_key(
+    _this: &objc::runtime::Object,
+    _cmd: objc::runtime::Sel,
+) -> objc::runtime::BOOL {
+    objc::runtime::YES
+}
+
+#[cfg(target_os = "macos")]
+fn interactive_panel_class() -> &'static objc::runtime::Class {
     use objc::declare::ClassDecl;
-    use objc::runtime::{Class, Object, Sel, BOOL, YES};
+    use objc::runtime::{Class, Object, Sel, BOOL};
     use objc::{class, sel, sel_impl};
 
-    extern "C" fn can_become_key(_this: &Object, _cmd: Sel) -> BOOL {
-        YES
-    }
-
-    if let Some(cls) = Class::get("StrayWorkSurfacePanel") {
+    if let Some(cls) = Class::get("StrayInteractivePanel") {
         return cls;
     }
-    let mut decl = ClassDecl::new("StrayWorkSurfacePanel", class!(NSPanel))
-        .expect("register StrayWorkSurfacePanel once");
+    let mut decl = ClassDecl::new("StrayInteractivePanel", class!(NSPanel))
+        .expect("register StrayInteractivePanel once");
     unsafe {
         decl.add_method(
             sel!(canBecomeKeyWindow),
-            can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
+            interactive_panel_can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
         );
     }
     decl.register()
@@ -89,6 +94,49 @@ pub fn make_panel(win: &tauri::WebviewWindow) {
         // cursor moves BETWEEN rows (default is NO → :hover sticks on the first row).
         let _: () = msg_send![ns, setAcceptsMouseMovedEvents: YES];
     }
+}
+
+/// Make an all-Space panel interactive without activating the Overlay process.
+///
+/// `acceptsFirstMouse:` belongs to Wry's WKWebView and is necessary but not
+/// sufficient: `make_panel` reclasses Tao's key-capable NSWindow subclass to a
+/// plain borderless NSPanel, whose `canBecomeKeyWindow` is false. AppKit then
+/// stops the click at the parent window before WebKit can emit pointer events.
+/// Use the explicit key-capable subclass for controls such as the global pet.
+#[cfg(target_os = "macos")]
+pub fn make_interactive_panel(win: &tauri::WebviewWindow) {
+    use objc::runtime::{Class, Object, BOOL, NO};
+    use objc::{msg_send, sel, sel_impl};
+
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
+
+    make_panel(win);
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _ = object_setClass(ns, interactive_panel_class() as *const Class);
+        let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
+        let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
+        let ignores_mouse: BOOL = msg_send![ns, ignoresMouseEvents];
+        let key_only: BOOL = msg_send![ns, becomesKeyOnlyIfNeeded];
+        eprintln!(
+            "[shell] interactive panel label={} canBecomeKey={} ignoresMouseEvents={} becomesKeyOnlyIfNeeded={}",
+            win.label(),
+            can_key != NO,
+            ignores_mouse != NO,
+            key_only != NO,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn make_interactive_panel(win: &tauri::WebviewWindow) {
+    make_panel(win);
 }
 
 /// Lock this window's NSAppearance to Dark (NSAppearanceNameDarkAqua) so any
@@ -576,7 +624,7 @@ pub fn make_float(win: &tauri::WebviewWindow, nonactivating: bool) {
         // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars
         // (the same layout-compatible technique used by make_panel). The exact
         // activating/non-activating mode is a per-summon lifecycle decision.
-        let _ = object_setClass(ns, work_surface_panel_class() as *const Class);
+        let _ = object_setClass(ns, interactive_panel_class() as *const Class);
         let mask: u64 = msg_send![ns, styleMask];
         let next_mask = if nonactivating {
             mask | NS_NONACTIVATING_PANEL
@@ -1006,6 +1054,23 @@ mod work_surface_event_tests {
     fn application_deactivation_dismisses_only_a_visible_work_surface() {
         assert!(should_dismiss_app_deactivation(true));
         assert!(!should_dismiss_app_deactivation(false));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod interactive_panel_tests {
+    use super::{interactive_panel_can_become_key, interactive_panel_class};
+    use objc::{sel, sel_impl};
+
+    #[test]
+    fn interactive_panel_keeps_the_key_capability_override() {
+        let method = interactive_panel_class()
+            .instance_method(sel!(canBecomeKeyWindow))
+            .expect("interactive panel must override canBecomeKeyWindow");
+        assert_eq!(
+            method.implementation() as usize,
+            interactive_panel_can_become_key as *const () as usize,
+        );
     }
 }
 
