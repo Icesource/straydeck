@@ -87,9 +87,13 @@ echo
 CACHE_DIR="$REPO_ROOT/cache"
 CONFIG_FILE="$CACHE_DIR/config.json"
 mkdir -p "$CACHE_DIR"
-python3 - "$CONFIG_FILE" "$LANG_CHOICE" <<'PY'
+DEFAULT_AGENT="claude"
+if ! command -v claude >/dev/null 2>&1 && command -v codex >/dev/null 2>&1; then
+  DEFAULT_AGENT="codex"
+fi
+python3 - "$CONFIG_FILE" "$LANG_CHOICE" "$DEFAULT_AGENT" <<'PY'
 import json, os, sys
-path, lang = sys.argv[1], sys.argv[2]
+path, lang, default_agent = sys.argv[1], sys.argv[2], sys.argv[3]
 data = {}
 if os.path.exists(path):
     try:
@@ -98,9 +102,10 @@ if os.path.exists(path):
         data = {}
 data["lang"] = lang
 data.setdefault("version", 1)
+data.setdefault("default_agent", default_agent)
 json.dump(data, open(path, "w"), indent=2, ensure_ascii=False)
 PY
-echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE)"
+echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE; new-install agent=$DEFAULT_AGENT)"
 
 
 # --- 1. Slash commands -------------------------------------------------------
@@ -334,17 +339,21 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo
   echo "  $STRAY_CMD --serve"
   echo
-  echo "首次会自动扫描你的 Claude Code 历史会话生成卡片（~30-120 秒），"
+  echo "首次会自动扫描你的 Claude Code / Codex 历史会话生成卡片（~30-120 秒），"
   echo "之后每次会话结束都会自动更新。"
-  echo "也可以用 /stray 在 Claude Code 里查看（老名字 /mindmap 仍兼容）。"
+  if command -v claude >/dev/null 2>&1; then
+    echo "也可以用 /stray 在 Claude Code 里查看。"
+  fi
   echo "切换语言：bash bin/install.sh --lang en"
 else
   echo "Done! Now in your terminal run:"
   echo
   echo "  $STRAY_CMD --serve"
   echo
-  echo "First launch auto-scans your Claude Code history into cards (~30-120s);"
+  echo "First launch auto-scans your Claude Code / Codex history into cards (~30-120s);"
   echo "every session afterwards updates the dashboard automatically."
-  echo "Or use /stray inside Claude Code (legacy /mindmap still works)."
+  if command -v claude >/dev/null 2>&1; then
+    echo "Or use /stray inside Claude Code."
+  fi
   echo "Switch language:  bash bin/install.sh --lang zh-CN"
 fi

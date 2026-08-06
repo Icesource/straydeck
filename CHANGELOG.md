@@ -8,6 +8,18 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **新用户流程按真实运行边界重写**：明确默认安装 `stable`、首次同步、前台与
+  launchd 常驻模式、Codex/Claude 差异、原生桌面预览、健康检查和安全卸载步骤；
+  同时修正 classify 成本、Agent 登录与数据出机范围等过时说明。
+
+### Fixed
+
+- **Codex-only 首次安装不再错误选择 Claude 后台 worker**：安装器会按本机可用
+  CLI 为新配置选择默认 Agent；仅有 Codex 时直接写入 `default_agent=codex`，
+  已有用户的显式选择保持不变。
+
 ## [v0.11.0] — 2026-07-21
 
 ### Added

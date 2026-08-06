@@ -6,8 +6,8 @@
 #   git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 #
 # What it does:
-#   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
-#   2. Clone the repo to ~/Code/claude-stray (or update if it exists)
+#   1. Pre-flight checks  (git, python3 >= 3.9, supported Agent CLI)
+#   2. Clone the repo to ~/.claude-stray (or update if it exists)
 #   3. Run bin/install.sh  (slash commands, CLI wrapper, hooks)
 #   4. Run bin/install-skill.sh  (~/.claude/skills/stray/, unless --no-skill)
 #   5. Print next-step hints
@@ -55,13 +55,17 @@ fi
 dim "  python3 $PY_VER ✓"
 dim "  git $(git --version | awk '{print $3}') ✓"
 
-if ! command -v claude >/dev/null; then
-  yellow "  ⚠  'claude' CLI not on PATH. The dashboard will install but the"
-  yellow "      Stop/SessionStart hooks need it to actually classify sessions."
-  yellow "      Install Claude Code from https://claude.com/code first if you"
-  yellow "      haven't already."
+agent_clis=()
+command -v claude >/dev/null 2>&1 && agent_clis+=("claude")
+command -v codex  >/dev/null 2>&1 && agent_clis+=("codex")
+if [ ${#agent_clis[@]} -eq 0 ]; then
+  yellow "  ⚠  No supported Agent CLI found on PATH. Straydeck will install,"
+  yellow "      but background analysis cannot run until Claude Code or Codex"
+  yellow "      is installed and signed in."
+  yellow "      Claude Code: https://claude.com/code"
+  yellow "      Codex:       https://github.com/openai/codex"
 else
-  dim "  claude CLI ✓"
+  dim "  Agent CLI: ${agent_clis[*]} ✓"
 fi
 
 case "$LANG_CHOICE" in
@@ -167,10 +171,12 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo "      $STRAY_CMD --serve"
   echo
   echo "  浏览器会自动打开 http://127.0.0.1:9876/。第一次启动会自动"
-  echo "  扫描你的 Claude Code 历史会话生成卡片（约 30–120 秒）；"
+  echo "  扫描你的 Claude Code / Codex 历史会话生成卡片（约 30–120 秒）；"
   echo "  之后每次会话结束都会在后台自动更新。"
   echo
-  echo "  老版本 mindmap 命名兼容仍可用（mindmap、/mindmap）。v0.7 后移除。"
+  if command -v claude >/dev/null 2>&1; then
+    echo "  Claude Code 里也可以使用 /stray。"
+  fi
 else
   echo "Next steps:"
   echo
@@ -178,10 +184,12 @@ else
   echo "      $STRAY_CMD --serve"
   echo
   echo "  The browser opens http://127.0.0.1:9876/. First launch auto-scans"
-  echo "  your Claude Code session history into cards (~30–120s); every"
+  echo "  your Claude Code / Codex session history into cards (~30–120s); every"
   echo "  session afterwards updates the dashboard in the background."
   echo
-  echo "  Legacy 'mindmap' command names still work; removed in v0.7."
+  if command -v claude >/dev/null 2>&1; then
+    echo "  Inside Claude Code, you can also use /stray."
+  fi
 fi
 echo
 dim "  Uninstall any time:  bash $INSTALL_DIR/bin/uninstall.sh"
