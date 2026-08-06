@@ -654,6 +654,10 @@ pub fn run() {
                 .always_on_top(true)
                 .resizable(false)
                 .skip_taskbar(true)
+                // The pet is a non-activating NSPanel. Without this, AppKit
+                // consumes every click as an activation click and WKWebView
+                // never sees cat/balloon/chat pointer events.
+                .accept_first_mouse(true)
                 .visible(false)
                 .build()?;
                 platform::make_panel(&pet);
