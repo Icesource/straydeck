@@ -3387,8 +3387,8 @@
     if(!window.StrayDeliveryMap||!StrayDeliveryMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
     const root=map.root_card_id||'',owner=root===card?'':card,body=StrayDeliveryMap.compactRailHtml(map,owner);
     if(!body)return '';
-    return readerRailHead('按 MR 合并关系整理 · 点击打开资料或全图')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
-      `<div class="reader-rail-foot">只有已确认的关系才会改变合并顺序。</div>`;
+    return readerRailHead('按 MR 合并顺序整理 · 点击资源直接打开')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
+      `<div class="reader-rail-foot">展开一个 MR，查看它的门槛与直接附件。</div>`;
   }
   function deliveryRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
   function paintReaderRail(card,res,h,sig){
@@ -3434,7 +3434,7 @@
       // Delivery Map and Reader share facts, not presentation ownership. A Reader
       // request started just before the user opens Delivery Map may finish later;
       // cache its snapshot, but never let that stale completion replace the
-      // Delivery Map inspector in the right wing.
+      // Delivery resource projection in the right wing.
       if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive()){
         armReaderPoll(readerPollDelay(card));return;
       }
@@ -3688,7 +3688,7 @@
   }
   function openDeliveryMap(e,rootId){
     if(e&&e.stopPropagation)e.stopPropagation();
-    if(!window.StrayDeliveryMap||!rootId){toast('资源依赖不可用');return;}
+    if(!window.StrayDeliveryMap||!rootId){toast('交付资源不可用');return;}
     hideNativeResource();
     StrayDeliveryMap.open(rootId);
     const m=document.getElementById('termModal');

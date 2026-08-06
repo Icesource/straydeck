@@ -6,7 +6,7 @@ const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html')
 test.use({ viewport: { width: 1720, height: 950 } });
 
 
-test('Delivery Map keeps one dependency model across center and progressive rail', async ({ page }) => {
+test('Delivery Map renders readable merge order with progressive MR attachments', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(String(error)));
   await page.addInitScript(() => {
@@ -106,43 +106,52 @@ test('Delivery Map keeps one dependency model across center and progressive rail
 
   expect(await page.evaluate(() => typeof window.StrayTaskMap)).toBe('undefined');
   const nav = page.locator('.delivery-nav');
-  await expect(nav).toContainText('资源依赖');
+  await expect(nav).toContainText('交付资源');
   await nav.click();
 
   await expect(page.locator('.delivery-map-pane')).toBeVisible();
   await expect(page.locator('.termstack')).toBeHidden();
-  await expect(page.locator('.dm-head h1')).toHaveText('交付依赖');
+  await expect(page.locator('.dm-head h1')).toHaveText('交付顺序');
   await expect(page.locator('.dm-delivery')).toHaveCount(1);
-  await expect(page.locator('.dm-wave')).toHaveCount(3);
-  await expect(page.locator('.dm-wave').nth(1).locator('.dm-node')).toHaveCount(3);
-  await expect(page.locator('.dm-shared')).toHaveCount(2);
-  await expect(page.locator('.dm-connectors path')).toHaveCount(6);
+  await expect(page.locator('.dm-order-step')).toHaveCount(3);
+  await expect(page.locator('.dm-order-step').nth(1).locator('.dm-order-mr')).toHaveCount(3);
+  await expect(page.locator('.dm-order-step').nth(1)).toContainText('现在可并行');
+  await expect(page.locator('.dm-shared-resource')).toHaveCount(2);
+  await expect(page.locator('.dm-connectors')).toHaveCount(0);
+  await expect(page.locator('.dm-node, .dm-wave-btn, .dm-inspector')).toHaveCount(0);
+  await expect(page.locator('.termres .dm-rail-mr')).toHaveCount(5);
 
-  await page.locator('.dm-wave-btn').nth(1).click();
-  await expect(page.locator('.dm-rail-focus .dm-rail-mr')).toHaveCount(3);
-  await expect(page.locator('.dm-rail-focus')).toContainText('同层可并行');
-  await page.locator('.dm-signals').first().click();
-  await expect(page.locator('.dm-rail-mr.pinned .dm-peek')).toContainText('2 / 3 通过');
-  await expect(page.locator('.dm-rail-mr.pinned .dm-peek')).toContainText('4 / 5 已处理');
+  const providerRail = page.locator('.termres .dm-rail-mr', { hasText: 'provider !158' });
+  await providerRail.locator('.dm-rail-toggle').click();
+  await expect(providerRail).toHaveClass(/expanded/);
+  await expect(providerRail.locator('.dm-rail-details')).toContainText('2 / 3 通过');
+  await expect(providerRail.locator('.dm-rail-details')).toContainText('4 / 5 已处理');
+  await expect(providerRail.locator('.dm-rail-details')).toContainText('Provider 读取路径');
+  const desktopRail = page.locator('.termres .dm-rail-mr', { hasText: 'desktop !197' });
+  await desktopRail.locator('.dm-rail-toggle').click();
+  await expect(desktopRail).toHaveClass(/expanded/);
+  await expect(providerRail).not.toHaveClass(/expanded/);
+  await providerRail.locator('.dm-rail-toggle').click();
 
   await page.locator('[data-dm-resource-menu="diff::provider"]').click();
   await expect(page.locator('.dm-resource-menu')).toContainText('打开 / 预览');
   await expect(page.locator('.dm-resource-menu')).toContainText('保留在右翼');
-  await expect(page.locator('.dm-resource-menu')).toContainText('移出当前地图');
+  await expect(page.locator('.dm-resource-menu')).toContainText('移出当前交付');
   await page.keyboard.press('Escape');
   await page.locator('[data-dm-open-resource="doc::57"]').first().click();
   await expect.poll(() => page.evaluate(() => window.__OPENED)).toContain('https://code.test/docs/DD-057');
 
   await page.locator('.termside .tside-item', { hasText: 'Provider 适配' }).click();
   await expect(page.locator('.tside-item.delivery-owner-on')).toContainText('Provider 适配');
-  await expect(page.locator('.dm-inspector')).toContainText('provider !158');
+  await expect(page.locator('.dm-order-mr.selected')).toContainText('!158');
+  await expect(page.locator('.dm-order-mr.selected')).toContainText('跨仓 Provider 适配');
 
   const layoutAt = width => page.evaluate(nextWidth => {
     document.documentElement.style.width = `${nextWidth}px`;
     const rail = document.querySelector('.termres').getBoundingClientRect();
     const pane = document.querySelector('.delivery-map-pane');
-    const node = document.querySelector('.dm-node-copy span');
-    const railTitle = document.querySelector('.dm-rail-open b');
+    const node = document.querySelector('.dm-order-title');
+    const railTitle = document.querySelector('.dm-rail-main b');
     return {
       viewport: innerWidth, rail: Math.round(rail.width),
       overflow: Math.max(0, pane.scrollWidth - pane.clientWidth),
@@ -156,8 +165,8 @@ test('Delivery Map keeps one dependency model across center and progressive rail
     expect(layout.rail).toBeGreaterThanOrEqual(295);
     expect(layout.rail).toBeLessThanOrEqual(306);
     expect(layout.overflow).toBeLessThanOrEqual(1);
-    expect(layout.nodeFont).toBeGreaterThanOrEqual(12);
-    expect(layout.railFont).toBeGreaterThanOrEqual(11);
+    expect(layout.nodeFont).toBeGreaterThanOrEqual(14);
+    expect(layout.railFont).toBeGreaterThanOrEqual(12);
   }
 
   await page.locator('.termside .tside-h').click();
