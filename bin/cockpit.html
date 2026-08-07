@@ -882,10 +882,12 @@
   .termshots::-webkit-scrollbar{display:none}
   .termshots[hidden]{display:none}
   .termshots .ts-lbl{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--ink-faint);white-space:nowrap}
-  .termshots .ts-shot{flex:none;position:relative;height:52px;padding:0;border-radius:6px;overflow:hidden;
-    border:1px solid var(--hair);background:var(--bg-row);cursor:zoom-in;transition:border-color .12s,transform .12s}
+  .termshots .ts-shot{flex:none;position:relative;width:92px;height:52px;padding:0;border-radius:6px;overflow:hidden;
+    border:1px solid var(--hair);background:linear-gradient(110deg,var(--bg-row) 25%,var(--bg-elev) 42%,var(--bg-row) 58%);
+    background-size:220% 100%;cursor:zoom-in;transition:border-color .12s,transform .12s}
   .termshots .ts-shot:hover{border-color:var(--run);transform:translateY(-2px)}
-  .termshots .ts-shot img{height:100%;width:auto;max-width:184px;display:block;object-fit:cover}
+  .termshots .ts-shot img{height:100%;width:100%;display:block;object-fit:cover;opacity:0;transition:opacity .14s}
+  .termshots .ts-shot.ready img{opacity:1}
   .termshots .ts-shot .ts-cap{position:absolute;left:0;right:0;bottom:0;font-size:8px;line-height:1.25;padding:2px 4px;
     color:#f0f0f0;background:linear-gradient(transparent,rgba(0,0,0,.8));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .12s}
   .termshots .ts-shot:hover .ts-cap{opacity:1}
@@ -3592,13 +3594,14 @@
   armReaderPoll(READER_POLL_PENDING_MS);
   window.addEventListener('resize',()=>requestAnimationFrame(positionNativeResource));
   // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
-  // 贴成终端下沿的 filmstrip。数据走 /api/sent-files,图走白名单 /api/artifact。
+  // 贴成终端下沿的 filmstrip。首帧只请求修订缓存的派生缩略图；点开才读原图。
   const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
-  const artifactUrl=p=>ORIGIN+'/api/artifact?p='+encodeURIComponent(p);
-  function openShot(p,cap){const m=document.getElementById('termModal');if(!m)return;
+  const artifactUrl=(p,sid,revision,thumbnail)=>{const q=new URLSearchParams({p});if(sid)q.set('sid',sid);if(revision)q.set('v',revision);if(thumbnail)q.set('thumb','1');return ORIGIN+'/api/artifact?'+q.toString();};
+  function openShot(p,cap,sid,revision){const m=document.getElementById('termModal');if(!m)return;
     const sb=m.querySelector('.shotbox');if(!sb)return;
-    sb.innerHTML=`<img src="${esc(artifactUrl(p))}">`+(cap?`<div class="sb-cap">${esc(cap)}</div>`:'');
+    sb.innerHTML=`<img src="${esc(artifactUrl(p,sid,revision,false))}">`+(cap?`<div class="sb-cap">${esc(cap)}</div>`:'');
     sb.hidden=false;}
+  function shotReady(img){img.closest('.ts-shot')?.classList.add('ready');}
   // 原图没了(/tmp 被清等)→ 缩略图跟着删,空了就收起整条 strip。无留存,不堆积。
   function shotGone(img){const b=img.closest('.ts-shot'),s=b&&b.parentNode;if(b)b.remove();
     if(s&&!s.querySelector('.ts-shot'))s.hidden=true;}
@@ -3609,22 +3612,20 @@
       if(m.dataset.sid!==sid)return;                 // raced to another tab → drop
       const shots=[];
       for(const e of ((d&&d.sent_files)||[]))
-        for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||''});
+        for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||'',revision:(e.revisions||{})[p]||''});
       if(!shots.length){strip.hidden=true;strip.innerHTML='';return;}
       strip.hidden=false;
       strip.innerHTML=`<span class="ts-lbl">${t('shots_label','📷 本会话产出')} · ${shots.length}</span>`+shots.map(s=>
-        `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" title="${esc(s.cap)}" `+
-        `onclick="openShot(this.dataset.p,this.dataset.cap)"><img loading="lazy" onerror="shotGone(this)" src="${esc(artifactUrl(s.p))}">`+
+        `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" data-sid="${esc(sid)}" data-revision="${esc(s.revision)}" title="${esc(s.cap)}" `+
+        `onclick="openShot(this.dataset.p,this.dataset.cap,this.dataset.sid,this.dataset.revision)"><img loading="lazy" decoding="async" fetchpriority="low" onload="shotReady(this)" onerror="shotGone(this)" src="${esc(artifactUrl(s.p,sid,s.revision,true))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
       // 打开/切换会话(forceEnd)→ 一定滚到最右(最新);刷新 tick → 只在图片集变化时
-      // 滚(保住手动滚的位置)。缩略图懒加载,宽度要等图 load 才定,所以多滚几遍:
-      // rAF + 延时 + 每张图 onload 后再贴右(仅在本次该贴右时)。
+      // 滚(保住手动滚的位置)。缩略位宽度固定，首帧即可准确定位到最新图片。
       const sig=sid+'|'+shots.map(s=>s.p).join(',');
       if(forceEnd || strip.dataset.sig!==sig){
         strip.dataset.sig=sig;
         const toEnd=()=>{ if(m.dataset.sid===sid) strip.scrollLeft=strip.scrollWidth; };
-        requestAnimationFrame(toEnd); setTimeout(toEnd,120); setTimeout(toEnd,400);
-        strip.querySelectorAll('img').forEach(im=>im.addEventListener('load',toEnd,{once:true}));
+        requestAnimationFrame(toEnd);
       }
     }).catch(()=>{strip.hidden=true;});
   }

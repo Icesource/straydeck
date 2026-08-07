@@ -128,6 +128,7 @@ except Exception as _runtime_identity_error:
 import _terminal_supervisor
 import _serve_owner
 import _session_recovery
+import _artifact_images
 
 
 def _control_store():
@@ -5152,7 +5153,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def _serve_file(self, path: Path, content_type: str | None = None):
+    def _serve_file(
+        self, path: Path, content_type: str | None = None,
+        cache_control: str = "no-store",
+    ):
         self._maybe_regen_html(path)
         if not path.exists() or not path.is_file():
             self._reply(404, {"error": "not found", "path": str(path)})
@@ -5163,8 +5167,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self._cors()
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") or "json" in ctype else ""))
         self.send_header("Content-Length", str(len(data)))
-        # Discourage browser caching so a re-render is immediately visible on reload.
-        self.send_header("Cache-Control", "no-store")
+        # Most mutable UI files remain no-store. Revisioned derived artifacts
+        # opt into immutable browser caching at their dedicated handler.
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(data)
 
@@ -5672,7 +5677,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             paths = [p for p in (e.get("paths") or [])
                      if isinstance(p, str) and os.path.exists(p)]
             if paths:
-                live.append({**e, "paths": paths})
+                revisions = {
+                    p: revision for p in paths
+                    if (revision := _artifact_images.file_revision(p)) is not None
+                }
+                live.append({**e, "paths": paths, "revisions": revisions})
         return self._reply(200, {"sent_files": live})
 
     def _artifact_allowlist(self) -> set:
@@ -5687,13 +5696,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             return allow
         for jf in files:
-            try:
-                for entry in (json.loads(jf.read_text()).get("sent_files") or []):
-                    for p in (entry.get("paths") or []):
-                        if isinstance(p, str) and p.strip():
-                            allow.add(os.path.realpath(p))
-            except Exception:
-                continue
+            allow.update(_artifact_images.session_artifact_paths(jf))
         return allow
 
     def _handle_artifact(self):
@@ -5702,14 +5705,37 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from urllib.parse import parse_qs as _pqs
         qs = _pqs(urlparse(self.path).query)
         p = (qs.get("p") or [""])[0]
+        sid = (qs.get("sid") or [""])[0]
         if not p:
             return self._reply(400, {"error": "missing p"})
         real = os.path.realpath(p)
-        if real not in self._artifact_allowlist():
+        if sid and ("/" in sid or ".." in sid):
+            return self._reply(400, {"error": "bad sid"})
+        allowed = (
+            _artifact_images.session_artifact_paths(
+                CACHE_DIR / "sessions" / f"{sid}.json"
+            ) if sid else self._artifact_allowlist()
+        )
+        if real not in allowed:
             return self._reply(403, {"error": "not an allowlisted artifact"})
         if not os.path.isfile(real):
             return self._reply(404, {"error": "artifact gone", "path": p})
-        return self._serve_file(Path(real))
+        source = Path(real)
+        revision = _artifact_images.file_revision(source)
+        requested_revision = (qs.get("v") or [""])[0]
+        cache_control = (
+            "private, max-age=31536000, immutable"
+            if revision and requested_revision == revision else "no-store"
+        )
+        if (qs.get("thumb") or [""])[0] == "1":
+            thumbnail = _artifact_images.cached_thumbnail(
+                source, Path(CACHE_DIR) / "artifact-thumbnails",
+            )
+            if thumbnail is not None:
+                return self._serve_file(
+                    thumbnail, "image/jpeg", cache_control=cache_control,
+                )
+        return self._serve_file(source, cache_control=cache_control)
 
     def _handle_data(self):
         active_sid = ""

@@ -800,6 +800,59 @@ test('clicking the generated-image preview closes only the lightbox, not Opt 1',
   await expect(page.locator('#termModal')).toBeVisible();
 });
 
+test('generated-image filmstrip uses stable cached thumbnails and loads originals on demand', async ({ page }) => {
+  let releaseImages;
+  const imageGate = new Promise(resolve => { releaseImages = resolve; });
+  await page.route('**/*', async route => {
+    if (!route.request().url().includes('/api/artifact?')) return route.continue();
+    await imageGate;
+    return route.fulfill({
+      status: 200,
+      contentType: 'image/gif',
+      body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+    });
+  });
+  await mount(page, {
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    activeSeed: 'card-A',
+  });
+  await page.evaluate(() => {
+    const baseFetch = window.fetch;
+    window.fetch = (url, options) => String(url).includes('/api/sent-files?')
+      ? Promise.resolve({ ok: true, json: () => Promise.resolve({ sent_files: [{
+          caption: 'generated',
+          paths: ['/tmp/one.png', '/tmp/two.png'],
+          revisions: { '/tmp/one.png': 'rev-one', '/tmp/two.png': 'rev-two' },
+        }] }) })
+      : baseFetch(url, options);
+    const modal = getTermModal();
+    modal.dataset.sid = 'card-A';
+    renderTermShots('card-A', true);
+  });
+
+  const shots = page.locator('.termshots .ts-shot');
+  await expect(shots).toHaveCount(2);
+  const pending = await shots.evaluateAll(nodes => nodes.map(node => ({
+    width: node.getBoundingClientRect().width,
+    ready: node.classList.contains('ready'),
+    src: node.querySelector('img').getAttribute('src'),
+  })));
+  expect(pending.map(item => item.width)).toEqual([92, 92]);
+  expect(pending.every(item => !item.ready)).toBe(true);
+  expect(pending[0].src).toContain('sid=card-A');
+  expect(pending[0].src).toContain('v=rev-one');
+  expect(pending[0].src).toContain('thumb=1');
+
+  releaseImages();
+  await expect(shots.filter({ has: page.locator('img') })).toHaveCount(2);
+  await expect.poll(() => shots.evaluateAll(nodes => nodes.filter(node => node.classList.contains('ready')).length)).toBe(2);
+  await shots.first().click();
+  const original = await page.locator('.shotbox img').getAttribute('src');
+  expect(original).toContain('sid=card-A');
+  expect(original).toContain('v=rev-one');
+  expect(original).not.toContain('thumb=1');
+});
+
 test('reopening a reused Opt 1 surface restores the xterm input target', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
