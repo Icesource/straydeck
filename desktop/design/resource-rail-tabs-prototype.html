@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Stray · 类型 Tab 资源右翼原型</title>
+<!--
+  Prototype assumptions
+  - This artifact validates only the ~300px resource rail. It does not change production.
+  - Resource type is the only top-level navigation: MR / 文档 / Issue / 工作项.
+  - Every MR remains visible at once; there is no collapse, drill-in, or horizontal nesting.
+  - Summary Agent supplies one stable display order; the UI does not invent relation categories.
+  - Dependencies sit below dependents; shared dependencies appear once in that same flat order.
+  - A fixed-width git-style rail projects exact edges without indentation or category labels.
+  - Hover highlights exact direct relations without changing layout or position.
+  - Shared Issue/Doc/work items never enter the MR dependency tree.
+  - Provider facts own CI/review/comment state; this prototype only projects them.
+  - MR repository identity comes from ResourceFact.res_ctx.repo; the UI never infers it from title/path.
+  - The visible repository basename stays compact; hover reveals the complete provider coordinate.
+  - MR hover preview combines Summary purpose/confirmed relations with Provider attention state; no MR id is exposed.
+-->
+<style>
+:root{
+  --bg:#111216;--surface:#1b1c21;--surface-2:#202126;--hover:#27282e;
+  --hair:rgba(255,255,255,.085);--hair-soft:rgba(255,255,255,.055);
+  --ink:#e9e8e4;--dim:#b5b4ba;--faint:#777880;
+  --run:#5bd0b5;--run-bg:rgba(91,208,181,.09);--needs:#e6a650;
+  --bad:#ef7777;--done:#78ad91;--mr:#79aed2;--issue:#d7a45c;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{width:100%;height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px}
+button{font:inherit;color:inherit}
+.stage{position:relative;width:100%;height:100%;padding:18px}
+.workbench{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 318px;gap:12px}
+.backdrop{position:relative;min-width:0;overflow:hidden;border:1px solid var(--hair-soft);border-radius:15px;background:#141519}
+.backdrop::after{content:"";position:absolute;inset:0;background:rgba(11,12,15,.46);backdrop-filter:blur(2px);pointer-events:none}
+.fake-top{height:50px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--hair-soft);background:#1a1b20}
+.fake-tab{width:184px;height:34px;border:1px solid var(--hair);border-radius:7px 7px 0 0;background:#202126}
+.fake-action{width:44px;height:27px;border:1px solid var(--hair);border-radius:6px;margin-left:auto}
+.fake-body{height:calc(100% - 50px);display:grid;grid-template-columns:minmax(320px,.72fr) minmax(420px,1.28fr)}
+.fake-terminal{padding:56px 46px;background:#0e0f12;color:#61636b;font:12px/2 var(--mono);white-space:pre-line}
+.fake-reader{padding:58px 72px;background:#efede7;color:#393833;border-left:1px solid #36373e}
+.fake-reader small{font:10px var(--mono);color:#8b877f}.fake-reader h1{font-size:28px;margin:12px 0 16px}.fake-reader p{max-width:620px;font-size:14px;line-height:1.9;color:#625f58}.fake-line{height:1px;background:#d3cfc6;margin:24px 0}
+.prototype-note{position:absolute;z-index:3;left:42px;bottom:38px;width:370px;padding:16px 17px;border:1px solid var(--hair);border-radius:10px;background:rgba(29,30,36,.94);box-shadow:0 16px 42px rgba(0,0,0,.35)}
+.prototype-note .overline{font:9px var(--mono);letter-spacing:.12em;color:var(--run)}
+.prototype-note h1{margin:6px 0 5px;font-size:15px}.prototype-note p{margin:0;color:var(--dim);font-size:11px;line-height:1.6}
+
+.resource-rail{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--hair);border-radius:16px;background:rgba(29,30,36,.96);box-shadow:0 24px 70px rgba(0,0,0,.42);backdrop-filter:blur(18px) saturate(120%)}
+.rail-head{flex:none;padding:17px 16px 13px;border-bottom:1px solid var(--hair-soft);background:rgba(34,35,41,.7)}
+.kicker{font:9px var(--mono);letter-spacing:.1em;color:var(--faint)}
+.rail-head h2{margin:7px 0 3px;font-size:16px;font-weight:650;letter-spacing:-.01em}
+.rail-head p{margin:0;color:var(--faint);font-size:11px;line-height:1.5}
+.type-tabs{height:43px;flex:none;display:grid;grid-template-columns:repeat(4,1fr);padding:0 8px;border-bottom:1px solid var(--hair-soft);background:rgba(26,27,32,.48)}
+.type-tab{position:relative;border:0;background:transparent;color:var(--faint);cursor:pointer;font-size:10.5px;white-space:nowrap}
+.type-tab:hover{color:var(--dim)}
+.type-tab.on{color:var(--ink)}
+.type-tab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:1px;background:var(--run)}
+.type-tab .count{margin-left:3px;color:var(--faint);font:9px var(--mono)}
+.rail-scroll{flex:1;min-height:0;overflow:auto;padding:10px 9px 18px;scrollbar-width:thin;scrollbar-color:transparent transparent}
+.rail-scroll:hover{scrollbar-color:#474850 transparent}
+.tab-panel{min-height:100%}
+.panel-summary{height:31px;display:flex;align-items:center;gap:6px;padding:0 7px;margin-bottom:5px;color:var(--faint);font-size:9.5px}
+.panel-summary strong{font-weight:550;color:var(--dim)}
+.panel-summary span:last-child{margin-left:auto}
+
+.delivery-order{position:relative;display:flex;flex-direction:column;gap:1px}
+.delivery-order .mr-row{height:55px;min-height:55px;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title toggle" "meta meta";padding-left:35px}
+.delivery-order .overall{display:none}
+.dependency-graph{position:absolute;z-index:2;left:4px;top:0;width:26px;height:335px;overflow:visible;pointer-events:none}
+.dependency-graph .edge{fill:none;stroke:rgba(121,174,210,.47);stroke-width:1.15;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:opacity .12s,stroke .12s,stroke-width .12s}
+.dependency-graph .node{stroke-width:1.15;vector-effect:non-scaling-stroke;transition:opacity .12s,stroke-width .12s}
+.dependency-graph .node.warn{fill:var(--needs);stroke:var(--needs)}
+.dependency-graph .node.bad{fill:var(--bad);stroke:var(--bad)}
+.dependency-graph .node.ok{fill:var(--done);stroke:var(--done)}
+.dependency-graph .node.done{fill:var(--surface);stroke:var(--faint)}
+.dependency-graph.tracing .edge:not(.active),.dependency-graph.tracing .node:not(.active){opacity:.08}
+.dependency-graph .edge.active{opacity:1;stroke:#8fc3e5;stroke-width:1.75}
+.dependency-graph .node.active{opacity:1;stroke-width:2}
+.mr-row{width:100%;min-height:55px;display:grid;grid-template-columns:7px minmax(0,1fr) auto;grid-template-areas:"mark title toggle" "mark meta meta";gap:3px 9px;align-content:center;border:0;border-radius:7px;background:transparent;padding:8px 7px;text-align:left;cursor:pointer}
+.mr-row:hover,.mr-row.selected{background:var(--hover)}
+.mr-row.selected{box-shadow:inset 2px 0 var(--mr)}
+.mr-row{transition:opacity .12s ease,background .12s ease}
+.delivery-order.tracing .mr-row:not(.relation-source):not(.relation-linked){opacity:.27}
+.mr-row.relation-source{background:var(--hover)}
+.mr-row.relation-linked{background:rgba(121,174,210,.075)}
+.mr-row.relation-linked .overall{box-shadow:0 0 0 3px rgba(121,174,210,.12)}
+.mr-row.merged{opacity:.5}
+.mr-row.merged .mr-title{color:var(--dim)}
+.mr-row.merged .signal{color:var(--faint)}
+.mr-row.merged:hover,.mr-row.merged.selected,.mr-row.merged.relation-source,.mr-row.merged.relation-linked{opacity:.82}
+.overall{grid-area:mark;width:7px;height:7px;align-self:start;margin-top:5px;border:1px solid var(--faint);border-radius:50%;background:transparent}
+.overall.ok{border-color:var(--done);background:var(--done)}.overall.warn{border-color:var(--needs);background:var(--needs)}.overall.bad{border-color:var(--bad);background:var(--bad)}.overall.done{border-color:var(--faint)}
+.mr-title{grid-area:title;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.mr-state{grid-area:toggle;align-self:center;justify-self:end;color:var(--faint);font-size:9px;white-space:nowrap}
+.mr-state.review{color:var(--needs)}.mr-state.failed{color:var(--bad)}.mr-state.approved{color:var(--done)}.mr-state.merged-state{color:var(--faint)}
+.mr-meta{grid-area:meta;min-width:0;display:flex;align-items:center;gap:7px;color:var(--faint);font:9px var(--mono)}
+.repo{min-width:0;flex:1 1 auto;display:inline-flex;align-items:center;gap:5px;color:#9899a1;cursor:help}
+.repo svg{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.repo-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signals{display:flex;flex:none;align-items:center;gap:2px;margin-left:auto}
+.signal{height:21px;min-width:23px;display:inline-flex;align-items:center;justify-content:center;gap:2px;border:0;border-radius:5px;background:transparent;padding:0 4px;color:var(--faint);cursor:help;font:8.5px var(--mono)}
+.signal:hover{background:rgba(255,255,255,.07)}
+.signal svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.signal.ok{color:var(--done)}.signal.warn{color:var(--needs)}.signal.bad{color:var(--bad)}.signal.idle{color:var(--faint)}
+
+.flat-list{display:flex;flex-direction:column;gap:2px}
+.flat-row{width:100%;min-height:50px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title state" "meta state";gap:3px 8px;align-content:center;border:0;border-radius:7px;background:transparent;padding:8px 8px;text-align:left;cursor:pointer}
+.flat-row:hover,.flat-row.selected{background:var(--hover)}
+.flat-row.selected{box-shadow:inset 2px 0 var(--run)}
+.flat-title{grid-area:title;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:550}
+.flat-meta{grid-area:meta;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint);font:9.5px var(--mono)}
+.flat-state{grid-area:state;align-self:center;color:var(--dim);font-size:9.5px;white-space:nowrap}.flat-state.ok{color:var(--done)}.flat-state.warn{color:var(--needs)}.flat-state.bad{color:var(--bad)}
+.section-rule{height:25px;display:flex;align-items:center;gap:7px;margin-top:7px;padding:0 7px;color:var(--faint);font:9px var(--mono)}
+.section-rule::after{content:"";height:1px;flex:1;background:var(--hair-soft)}
+.empty{padding:42px 15px;color:var(--faint);text-align:center;font-size:11px;line-height:1.7}
+.rail-foot{height:42px;flex:none;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--hair-soft);background:rgba(25,26,31,.58);color:var(--faint);font-size:9.5px}
+.rail-foot span{color:var(--run);margin-left:auto}
+
+.tooltip{position:fixed;z-index:20;width:228px;padding:10px 11px;border:1px solid #484951;border-radius:8px;background:#222329;box-shadow:0 14px 38px rgba(0,0,0,.5);pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity .12s,transform .12s}
+.tooltip.show{opacity:1;transform:translateY(0)}
+.tooltip strong{display:block;margin-bottom:4px;font-size:10.5px;font-weight:600}.tooltip p{margin:0;color:var(--dim);font-size:10px;line-height:1.55;text-wrap:pretty}
+.mr-preview{position:fixed;z-index:19;width:282px;padding:13px 14px 12px;border:1px solid #474850;border-radius:9px;background:rgba(32,33,39,.98);box-shadow:0 18px 48px rgba(0,0,0,.48);pointer-events:none;opacity:0;transform:translateX(5px);transition:opacity .12s ease,transform .12s ease}
+.mr-preview::after{content:"";position:absolute;right:-5px;top:24px;width:8px;height:8px;border-top:1px solid #474850;border-right:1px solid #474850;background:#202127;transform:rotate(45deg)}
+.mr-preview.show{opacity:1;transform:translateX(0)}
+.mr-preview-head{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:var(--faint);font:9px var(--mono)}
+.mr-preview-repo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-preview-state{margin-left:auto;white-space:nowrap}.mr-preview-state.warn{color:var(--needs)}.mr-preview-state.bad{color:var(--bad)}.mr-preview-state.ok{color:var(--done)}
+.mr-preview-title{display:block;font-size:12px;font-weight:620;line-height:1.45;text-wrap:pretty}
+.mr-preview-purpose{margin:7px 0 9px;color:var(--dim);font-size:10px;line-height:1.55;text-wrap:pretty}
+.mr-preview-facts{margin:0;border-top:1px solid var(--hair-soft)}
+.mr-preview-fact{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;padding-top:7px;margin-top:7px}
+.mr-preview-fact[hidden]{display:none}.mr-preview-fact dt{color:var(--faint);font-size:9px}.mr-preview-fact dd{min-width:0;margin:0;color:var(--dim);font-size:9.5px;line-height:1.45;text-wrap:pretty}.mr-preview-fact.attention dd{color:var(--ink)}
+.toast{position:fixed;z-index:30;left:50%;bottom:30px;transform:translate(-50%,10px);opacity:0;padding:8px 12px;border:1px solid #45464e;border-radius:8px;background:#292a31;color:var(--ink);box-shadow:0 12px 32px rgba(0,0,0,.45);font-size:11px;pointer-events:none;transition:.16s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1280px){.stage{padding:12px}.workbench{grid-template-columns:minmax(0,1fr) 306px;gap:9px}.prototype-note{left:28px;bottom:28px}.fake-reader{padding-left:40px;padding-right:40px}}
+</style>
+</head>
+<body>
+<main class="stage">
+  <section class="workbench">
+    <section class="backdrop" aria-hidden="true">
+      <div class="fake-top"><div class="fake-tab"></div><div class="fake-action"></div></div>
+      <div class="fake-body">
+        <div class="fake-terminal">webterminal · stray 长期主卡
+
+codex · connected
+
+正在收敛资源右翼的信息结构……
+
+目标：资源分类稳定，MR 关系始终可见。</div>
+        <article class="fake-reader">
+          <small>DESIGN REVIEW · RESOURCE RAIL</small>
+          <h1>资源右翼：类型优先</h1>
+          <div class="fake-line"></div>
+          <p>资源的类型决定它在哪里；MR 的依赖只在 MR Tab 内表达。状态更新不会让资源跳到另一个区域。</p>
+        </article>
+      </div>
+      <aside class="prototype-note">
+        <div class="overline">INTERACTION PROTOTYPE</div>
+        <h1>只评审这一个问题：右翼是否足够简单</h1>
+        <p>所有 MR 同时可见；悬浮一项标出直接关系；悬浮 CI、评审、评论图标查看 Provider 详情。</p>
+      </aside>
+    </section>
+
+    <aside class="resource-rail" aria-label="外部资源原型">
+      <header class="rail-head">
+        <div class="kicker">当前卡片</div>
+        <h2>外部资源</h2>
+        <p>按资源类型查看 · 点击按默认方式打开</p>
+      </header>
+      <nav class="type-tabs" aria-label="资源类型">
+        <button class="type-tab on" data-tab="mr">MR <span class="count">6</span></button>
+        <button class="type-tab" data-tab="doc">文档 <span class="count">4</span></button>
+        <button class="type-tab" data-tab="issue">Issue <span class="count">2</span></button>
+        <button class="type-tab" data-tab="work">工作项 <span class="count">3</span></button>
+      </nav>
+      <div class="rail-scroll" id="rail-scroll">
+        <section class="tab-panel" data-panel="mr">
+          <div class="delivery-order">
+            <svg class="dependency-graph" viewBox="0 0 26 335" preserveAspectRatio="none" aria-hidden="true">
+              <path class="edge" data-from="release" data-to="e2e" d="M13 28V84"/>
+              <path class="edge" data-from="e2e" data-to="provider" d="M13 84V112H5V140"/>
+              <path class="edge" data-from="e2e" data-to="desktop" d="M13 84V196"/>
+              <path class="edge" data-from="e2e" data-to="docs" d="M13 84V112H21V252"/>
+              <path class="edge" data-from="provider" data-to="snapshot" d="M5 140V280H13V308"/>
+              <path class="edge" data-from="desktop" data-to="snapshot" d="M13 196V308"/>
+              <path class="edge" data-from="docs" data-to="snapshot" d="M21 252V280H13V308"/>
+              <circle class="node warn" data-node="release" cx="13" cy="28" r="3"/>
+              <circle class="node warn" data-node="e2e" cx="13" cy="84" r="3"/>
+              <circle class="node bad" data-node="provider" cx="5" cy="140" r="3"/>
+              <circle class="node warn" data-node="desktop" cx="13" cy="196" r="3"/>
+              <circle class="node ok" data-node="docs" cx="21" cy="252" r="3"/>
+              <circle class="node done" data-node="snapshot" cx="13" cy="308" r="3"/>
+            </svg>
+            <div class="mr-row" data-resource-id="release" data-related="e2e" data-open="读取路径生产切换" data-preview-purpose="切换生产读取路径，完成新资源模型的最终接入。" data-preview-depends="跨仓端到端验收" data-preview-attention="等待验收 MR 通过" role="button" tabindex="0">
+                <i class="overall warn"></i><span class="mr-title">读取路径生产切换</span><span class="mr-state">等待</span>
+                <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/claude-stray"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">claude-stray</span></span><span class="signals">
+                  <span class="signal idle" data-tip-title="CI" data-tip-detail="尚未开始；等待上游验收通过">CI</span>
+                  <span class="signal idle" data-tip-title="评审" data-tip-detail="尚未进入评审"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg></span>
+                  <span class="signal idle" data-tip-title="评论" data-tip-detail="暂无评论"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg></span>
+                </span></span>
+            </div>
+            <div class="mr-row" data-resource-id="e2e" data-related="release provider desktop docs" data-open="跨仓端到端验收" data-preview-purpose="验证多个仓库的资源关系和默认打开路径。" data-preview-depends="Provider 适配、依赖地图投影、设计决策" data-preview-impact="读取路径生产切换" data-preview-attention="1 位评审、1 条阻塞评论待处理" role="button" tabindex="0">
+                  <i class="overall warn"></i><span class="mr-title">跨仓端到端验收</span><span class="mr-state review">待评审</span>
+                  <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/stray-e2e"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">stray-e2e</span></span><span class="signals">
+                    <span class="signal warn" data-tip-title="CI" data-tip-detail="2 / 3 运行中；视觉验收尚未完成">CI</span>
+                    <span class="signal warn" data-tip-title="评审" data-tip-detail="1 位评审待处理"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg><b>1</b></span>
+                    <span class="signal warn" data-tip-title="评论" data-tip-detail="4 / 5 已处理；剩余 1 条阻塞评论"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg><b>1</b></span>
+                  </span></span>
+            </div>
+            <div class="mr-row" data-resource-id="provider" data-related="e2e snapshot" data-open="跨仓 Provider 适配" data-preview-purpose="让跨仓资源进入统一的 Provider 事实层。" data-preview-depends="Snapshot 核心模型" data-preview-impact="跨仓端到端验收" data-preview-attention="provider compatibility CI 失败" role="button" tabindex="0">
+                  <i class="overall bad"></i><span class="mr-title">跨仓 Provider 适配</span><span class="mr-state failed">CI 失败</span>
+                  <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/resource-provider"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">resource-provider</span></span><span class="signals">
+                    <span class="signal bad" data-tip-title="CI 失败" data-tip-detail="2 / 3 通过；provider compatibility 失败">CI</span>
+                    <span class="signal warn" data-tip-title="评审" data-tip-detail="1 位评审待处理"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg><b>1</b></span>
+                    <span class="signal warn" data-tip-title="评论" data-tip-detail="4 / 5 已处理"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg><b>1</b></span>
+                  </span></span>
+            </div>
+            <div class="mr-row" data-resource-id="desktop" data-related="e2e snapshot" data-open="依赖地图投影" data-preview-purpose="把确认后的 MR 依赖投影到桌面右翼。" data-preview-depends="Snapshot 核心模型" data-preview-impact="跨仓端到端验收" data-preview-attention="CI 已通过，等待 1 位评审" role="button" tabindex="0">
+                  <i class="overall warn"></i><span class="mr-title">依赖地图投影</span><span class="mr-state review">待评审</span>
+                  <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/claude-stray"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">claude-stray</span></span><span class="signals">
+                    <span class="signal ok" data-tip-title="CI 已通过" data-tip-detail="3 / 3 检查通过">CI</span>
+                    <span class="signal warn" data-tip-title="评审" data-tip-detail="1 位评审待处理"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg><b>1</b></span>
+                    <span class="signal ok" data-tip-title="评论已闭环" data-tip-detail="5 / 5 评论已处理"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg></span>
+                  </span></span>
+            </div>
+            <div class="mr-row" data-resource-id="docs" data-related="e2e snapshot" data-open="设计决策与链接模型" data-preview-purpose="固化资源身份、依赖和远程文档打开规则。" data-preview-depends="Snapshot 核心模型" data-preview-impact="跨仓端到端验收" data-preview-attention="已批准，可合并" role="button" tabindex="0">
+                  <i class="overall ok"></i><span class="mr-title">设计决策与链接模型</span><span class="mr-state approved">已批准</span>
+                  <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/stray-docs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">stray-docs</span></span><span class="signals">
+                    <span class="signal ok" data-tip-title="CI 已通过" data-tip-detail="文档检查与链接检查全部通过">CI</span>
+                    <span class="signal ok" data-tip-title="评审已批准" data-tip-detail="2 / 2 评审已批准"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg></span>
+                    <span class="signal ok" data-tip-title="评论已闭环" data-tip-detail="3 / 3 评论已处理"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg></span>
+                  </span></span>
+            </div>
+            <div class="mr-row merged" data-resource-id="snapshot" data-related="provider desktop docs" data-open="Snapshot 核心模型" data-preview-purpose="提供资源事实和关系投影依赖的核心数据结构。" data-preview-impact="Provider 适配、依赖地图投影、设计决策" data-preview-attention="已合入目标分支" role="button" tabindex="0">
+                  <i class="overall done"></i><span class="mr-title">Snapshot 核心模型</span><span class="mr-state merged-state">已合并</span>
+                  <span class="mr-meta"><span class="repo" data-tip-title="仓库" data-tip-detail="完整路径 · stray/resource-core"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg><span class="repo-name">resource-core</span></span><span class="signals">
+                    <span class="signal ok" data-tip-title="CI 已通过" data-tip-detail="3 / 3 检查通过">CI</span>
+                    <span class="signal ok" data-tip-title="评审已批准" data-tip-detail="2 / 2 评审已批准"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg></span>
+                    <span class="signal ok" data-tip-title="评论已闭环" data-tip-detail="全部评论已处理"><svg viewBox="0 0 16 16"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg></span>
+                  </span></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="doc" hidden>
+          <div class="panel-summary"><strong>文档</strong><span>共用资料不进入 MR 树</span></div>
+          <div class="section-rule">共用文档</div>
+          <div class="flat-list">
+            <button class="flat-row" data-open="资源上下文设计"><span class="flat-title">资源上下文设计</span><span class="flat-meta">支撑 4 个 MR · 目标分支版本</span><span class="flat-state ok">已合入</span></button>
+            <button class="flat-row" data-open="交付顺序与资源附件"><span class="flat-title">交付顺序与资源附件</span><span class="flat-meta">支撑 6 个 MR · 评审版本</span><span class="flat-state warn">评审中</span></button>
+          </div>
+          <div class="section-rule">特定任务文档</div>
+          <div class="flat-list">
+            <button class="flat-row" data-open="跨仓 Snapshot 接口约束"><span class="flat-title">跨仓 Snapshot 接口约束</span><span class="flat-meta">关联 · Provider 适配</span><span class="flat-state warn">未合入</span></button>
+            <button class="flat-row" data-open="视觉验收说明"><span class="flat-title">视觉验收说明</span><span class="flat-meta">关联 · 依赖地图投影</span><span class="flat-state">草稿</span></button>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="issue" hidden>
+          <div class="panel-summary"><strong>Issue</strong><span>需求与问题独立存在</span></div>
+          <div class="flat-list">
+            <button class="flat-row" data-open="资源工作台验收边界"><span class="flat-title">资源工作台验收边界</span><span class="flat-meta">被 6 个 MR 实现</span><span class="flat-state warn">处理中</span></button>
+            <button class="flat-row" data-open="文档远程定位稳定性"><span class="flat-title">文档远程定位稳定性</span><span class="flat-meta">被 2 个 MR 实现</span><span class="flat-state ok">已闭环</span></button>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="work" hidden>
+          <div class="panel-summary"><strong>工作项</strong><span>验证、部署与工作区变化</span></div>
+          <div class="flat-list">
+            <button class="flat-row" data-open="资源右翼视觉验收"><span class="flat-title">资源右翼视觉验收</span><span class="flat-meta">1280 / 1720 · 截图与交互</span><span class="flat-state warn">进行中</span></button>
+            <button class="flat-row" data-open="隔离环境发布"><span class="flat-title">隔离环境发布</span><span class="flat-meta">19876 · 可回滚</span><span class="flat-state ok">已部署</span></button>
+            <button class="flat-row" data-open="Provider 工作区变更"><span class="flat-title">Provider 工作区变更</span><span class="flat-meta">7 files · +412 / -58</span><span class="flat-state">未提交</span></button>
+          </div>
+        </section>
+      </div>
+      <footer class="rail-foot">悬浮 MR 看详情<span>悬浮图标看状态</span></footer>
+    </aside>
+  </section>
+</main>
+<div class="tooltip" id="tooltip" role="tooltip"><strong></strong><p></p></div>
+<aside class="mr-preview" id="mr-preview" role="tooltip" aria-hidden="true">
+  <div class="mr-preview-head"><span class="mr-preview-repo"></span><span class="mr-preview-state"></span></div>
+  <strong class="mr-preview-title"></strong>
+  <p class="mr-preview-purpose"></p>
+  <dl class="mr-preview-facts">
+    <div class="mr-preview-fact" data-preview-field="depends"><dt>依赖</dt><dd></dd></div>
+    <div class="mr-preview-fact" data-preview-field="impact"><dt>被依赖</dt><dd></dd></div>
+    <div class="mr-preview-fact attention" data-preview-field="attention"><dt>当前</dt><dd></dd></div>
+  </dl>
+</aside>
+<div class="toast" id="toast"></div>
+<script>
+const tabs=[...document.querySelectorAll('.type-tab')];
+const panels=[...document.querySelectorAll('.tab-panel')];
+const scroll=document.getElementById('rail-scroll');
+tabs.forEach(tab=>tab.addEventListener('click',()=>{
+  hideMrPreview();
+  tabs.forEach(item=>item.classList.toggle('on',item===tab));
+  panels.forEach(panel=>panel.hidden=panel.dataset.panel!==tab.dataset.tab);
+  scroll.scrollTop=0;
+}));
+
+const deliveryOrder=document.querySelector('.delivery-order');
+const relationRows=[...document.querySelectorAll('[data-resource-id]')];
+const dependencyGraph=document.querySelector('.dependency-graph');
+const graphEdges=[...dependencyGraph.querySelectorAll('.edge')];
+const graphNodes=[...dependencyGraph.querySelectorAll('.node')];
+const mrPreview=document.getElementById('mr-preview');
+let mrPreviewTimer=0;let mrPreviewTarget=null;
+function hideMrPreview(){
+  clearTimeout(mrPreviewTimer);mrPreviewTimer=0;mrPreviewTarget=null;
+  mrPreview.classList.remove('show');mrPreview.setAttribute('aria-hidden','true');
+}
+function showMrPreview(row){
+  clearTimeout(mrPreviewTimer);mrPreviewTimer=0;mrPreviewTarget=row;
+  const state=row.querySelector('.mr-state');
+  mrPreview.querySelector('.mr-preview-repo').textContent=row.querySelector('.repo-name')?.textContent||'代码仓库';
+  mrPreview.querySelector('.mr-preview-title').textContent=row.querySelector('.mr-title')?.textContent||'未命名变更';
+  mrPreview.querySelector('.mr-preview-purpose').textContent=row.dataset.previewPurpose||'';
+  const statePreview=mrPreview.querySelector('.mr-preview-state');
+  statePreview.className='mr-preview-state';statePreview.textContent=state?.textContent||'';
+  if(state?.classList.contains('failed'))statePreview.classList.add('bad');
+  else if(state?.classList.contains('review'))statePreview.classList.add('warn');
+  else if(state?.classList.contains('approved'))statePreview.classList.add('ok');
+  ['depends','impact','attention'].forEach(key=>{
+    const field=mrPreview.querySelector(`[data-preview-field="${key}"]`);
+    const value=row.dataset[`preview${key[0].toUpperCase()}${key.slice(1)}`]||'';
+    field.hidden=!value;field.querySelector('dd').textContent=value;
+  });
+  const rect=row.getBoundingClientRect();
+  const left=Math.max(12,rect.left-mrPreview.offsetWidth-12);
+  const top=Math.min(window.innerHeight-mrPreview.offsetHeight-12,Math.max(12,rect.top-8));
+  mrPreview.style.left=`${left}px`;mrPreview.style.top=`${top}px`;
+  mrPreview.setAttribute('aria-hidden','false');mrPreview.classList.add('show');
+}
+function scheduleMrPreview(row,delay=240){
+  if(mrPreviewTarget===row&&(mrPreviewTimer||mrPreview.classList.contains('show')))return;
+  hideMrPreview();mrPreviewTarget=row;
+  mrPreviewTimer=setTimeout(()=>showMrPreview(row),delay);
+}
+function clearRelations(){
+  deliveryOrder.classList.remove('tracing');
+  relationRows.forEach(item=>item.classList.remove('relation-source','relation-linked'));
+  dependencyGraph.classList.remove('tracing');
+  [...graphEdges,...graphNodes].forEach(item=>item.classList.remove('active'));
+}
+function showRelations(row){
+  clearRelations();deliveryOrder.classList.add('tracing');row.classList.add('relation-source');
+  dependencyGraph.classList.add('tracing');
+  const source=row.dataset.resourceId;
+  const related=(row.dataset.related||'').split(/\s+/).filter(Boolean);
+  relationRows.forEach(item=>item.classList.toggle('relation-linked',related.includes(item.dataset.resourceId)));
+  graphEdges.forEach(edge=>edge.classList.toggle('active',edge.dataset.from===source||edge.dataset.to===source));
+  graphNodes.forEach(node=>node.classList.toggle('active',node.dataset.node===source||related.includes(node.dataset.node)));
+}
+relationRows.forEach(row=>{
+  row.addEventListener('mouseenter',()=>{showRelations(row);scheduleMrPreview(row)});
+  row.addEventListener('mousemove',event=>{
+    if(event.target.closest('.signals,.repo'))hideMrPreview();
+    else scheduleMrPreview(row);
+  });
+  row.addEventListener('mouseleave',()=>{clearRelations();hideMrPreview()});
+  row.addEventListener('focus',()=>{showRelations(row);showMrPreview(row)});
+  row.addEventListener('blur',()=>{clearRelations();hideMrPreview()});
+});
+
+const tooltip=document.getElementById('tooltip');
+document.querySelectorAll('[data-tip-title]').forEach(signal=>{
+  signal.addEventListener('mouseenter',()=>{
+    hideMrPreview();
+    tooltip.querySelector('strong').textContent=signal.dataset.tipTitle;
+    tooltip.querySelector('p').textContent=signal.dataset.tipDetail;
+    const rect=signal.getBoundingClientRect();
+    const width=228;
+    let left=Math.min(window.innerWidth-width-12,Math.max(12,rect.right-width));
+    let top=rect.bottom+7;
+    tooltip.classList.add('show');
+    if(top+tooltip.offsetHeight>window.innerHeight-12)top=rect.top-tooltip.offsetHeight-7;
+    tooltip.style.left=`${left}px`;tooltip.style.top=`${top}px`;
+  });
+  signal.addEventListener('mouseleave',()=>tooltip.classList.remove('show'));
+  if(signal.classList.contains('signal'))signal.addEventListener('click',event=>event.stopPropagation());
+});
+
+const toast=document.getElementById('toast');let toastTimer=0;
+document.querySelectorAll('[data-open]').forEach(row=>row.addEventListener('click',()=>{
+  hideMrPreview();
+  document.querySelectorAll('[data-open]').forEach(item=>item.classList.remove('selected'));
+  row.classList.add('selected');
+  toast.textContent=`默认打开：${row.dataset.open}`;
+  toast.classList.add('show');clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toast.classList.remove('show'),1400);
+}));
+window.addEventListener('resize',hideMrPreview);
+scroll.addEventListener('scroll',hideMrPreview,{passive:true});
+document.querySelectorAll('[data-open][role="button"]').forEach(row=>row.addEventListener('keydown',event=>{
+  if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click()}
+}));
+</script>
+</body>
+</html>

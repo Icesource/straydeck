@@ -163,6 +163,25 @@ def test_v3_reader_migration_adds_typed_resource_overrides(tmp_path):
         }
 
 
+def test_v9_delivery_map_migration_adds_dependency_overrides(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    store.initialize()
+    with store.connect() as con:
+        con.execute("DROP TABLE resource_dependency_overrides")
+        con.execute("PRAGMA user_version=9")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+    with store.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='resource_dependency_overrides'"
+        ).fetchone()[0] == 1
+
+
 def test_v4_terminal_migration_adds_separate_runtime_registry(tmp_path):
     path = tmp_path / "control-plane.sqlite"
     store = Store(path)
@@ -921,6 +940,40 @@ def test_resource_overrides_are_card_scoped_revisioned_user_choices(store):
         store.set_resource_override(
             a["card_id"], "resource-one", hidden=False,
             expected_revision=0, event_id="stale-show-resource",
+        )
+
+
+def test_dependency_overrides_are_root_scoped_revisioned_user_choices(store):
+    a = store.create_card(idempotency_key="dependency-a", open_tab=False)
+    b = store.create_card(idempotency_key="dependency-b", open_tab=False)
+
+    confirmed = store.set_resource_dependency_override(
+        a["card_id"], "mr-desktop", "mr-core", decision="confirmed",
+        reason="desktop 读取 core 的 Snapshot", expected_revision=0,
+        event_id="confirm-dependency",
+    )
+    assert confirmed["revision"] == 1
+    assert store.resource_dependency_overrides(a["card_id"])[0]["decision"] == "confirmed"
+    assert store.resource_dependency_overrides(b["card_id"]) == []
+    assert store.set_resource_dependency_override(
+        a["card_id"], "mr-desktop", "mr-core", decision="confirmed",
+        expected_revision=0, event_id="confirm-dependency",
+    )["revision"] == 1
+
+    cleared = store.set_resource_dependency_override(
+        a["card_id"], "mr-desktop", "mr-core", decision="cleared",
+        expected_revision=1, event_id="clear-dependency",
+    )
+    assert cleared["revision"] == 2
+    assert cleared["decision"] == "cleared"
+    with pytest.raises(StaleRevisionError):
+        store.set_resource_dependency_override(
+            a["card_id"], "mr-desktop", "mr-core", decision="rejected",
+            expected_revision=1, event_id="stale-reject-dependency",
+        )
+    with pytest.raises(ValueError, match="cannot depend on itself"):
+        store.set_resource_dependency_override(
+            a["card_id"], "mr-core", "mr-core", decision="confirmed",
         )
 
 

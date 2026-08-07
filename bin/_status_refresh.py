@@ -127,6 +127,7 @@ class AoneProvider:
     publish/deploy-order status is deferred (no clean single-id query)."""
     name = "aone"
     cli = "a1"
+    optional_followups = True
     # `publish` (发布单, identity publish:<app>:<flow>) is also queryable: its
     # deploy-order id is the artifact ref_id, app from the identity — verified
     # 2026-06-24 `a1 app deploy-order get <ref_id> --app <app>` → SUCCESS. Without
@@ -146,7 +147,15 @@ class AoneProvider:
             repo = ctx.get("repo")
             if not repo:
                 return None                       # need group/repo for the MR view
-            return ["a1", "repo", "mr", "view", cid, "--repo", repo, "-f", "json"]
+            # `mr status` is the platform-owned merge-readiness summary for CI,
+            # unresolved comments and approval.  Keep `view` beside it because
+            # status is not the authority for title/url/lifecycle state.
+            return [
+                ["a1", "repo", "mr", "view", cid, "--ci",
+                 "--repo", repo, "-f", "json"],
+                ["a1", "repo", "mr", "status", cid,
+                 "--repo", repo, "-f", "json"],
+            ]
         if cls == "change":
             return ["a1", "app", "cr", "get", cid, "--format", "json"]
         if cls == "workitem":
@@ -170,13 +179,26 @@ class AoneProvider:
 
     def parse(self, artifact: dict, stdout: str) -> dict:
         cls = _identity_class(artifact)
-        data = json.loads(stdout)
+        outputs = stdout if isinstance(stdout, list) else [stdout]
+        data = json.loads(outputs[0])
         if cls == "codereview":
             mr = data.get("mergeRequest") if isinstance(data.get("mergeRequest"), dict) else data
             raw = mr.get("state") or ""
-            return _result(_norm_mr(raw), raw,
-                           url=mr.get("detailUrl") or mr.get("webUrl"),
-                           title=mr.get("title"))
+            status_data = {}
+            if len(outputs) > 1:
+                try:
+                    parsed_status = json.loads(outputs[1])
+                    status_data = parsed_status if isinstance(parsed_status, dict) else {}
+                except (TypeError, json.JSONDecodeError):
+                    # `view` remains the lifecycle authority when an older a1
+                    # cannot return the optional merge-gate summary.
+                    status_data = {}
+            gates = _aone_mr_gates(status_data or data)
+            return _result(
+                _norm_mr(raw), raw,
+                url=mr.get("detailUrl") or mr.get("webUrl"),
+                title=mr.get("title"), gates=gates,
+            )
         if cls == "change":
             raw = data.get("status") or ""
             label = data.get("statusLabel") or ""
@@ -220,28 +242,174 @@ class GithubProvider:
         if not cid or not repo:
             return None
         kind = "pr" if cls == "gh-pr" else "issue"
+        fields = "state,url,title"
+        if cls == "gh-pr":
+            fields += ",statusCheckRollup,reviewDecision"
         return ["gh", kind, "view", cid, "--repo", repo,
-                "--json", "state,url,title"]
+                "--json", fields]
 
     def parse(self, artifact: dict, stdout: str) -> dict:
         cls = _identity_class(artifact)
         data = json.loads(stdout)
         raw = data.get("state") or ""
         norm = _norm_gh_pr(raw) if cls == "gh-pr" else _norm_gh_issue(raw)
-        return _result(norm, raw, url=data.get("url"), title=data.get("title"))
+        gates = _github_pr_gates(data) if cls == "gh-pr" else None
+        return _result(
+            norm, raw, url=data.get("url"), title=data.get("title"), gates=gates)
 
 
 def default_providers() -> list:
     return [AoneProvider(), GithubProvider()]
 
 
-def _result(status: str, raw: str, url: str = None, title: str = None) -> dict:
+def _result(status: str, raw: str, url: str = None, title: str = None,
+            gates: dict | None = None) -> dict:
     out = {"status": status, "raw": raw}
     if url:
         out["url"] = url
     if title:
         out["title"] = title
+    if gates:
+        out["gates"] = gates
     return out
+
+
+def _gate_state(raw, kind: str) -> str:
+    value = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if kind == "ci":
+        if value in {"success", "succeeded", "passed", "pass", "completed", "green"}:
+            return "passed"
+        if value in {"failed", "failure", "error", "errored", "red", "blocked"}:
+            return "failed"
+        if value in {"running", "pending", "queued", "created", "in_progress", "waiting"}:
+            return "running"
+        if value in {"skipped", "waived", "ignored", "not_required"}:
+            return "waived"
+    elif kind == "review":
+        if value in {"approved", "passed", "pass", "accepted", "satisfied"}:
+            return "approved"
+        if value in {"changes_requested", "rejected", "failed", "blocked"}:
+            return "changes_requested"
+        if value in {"pending", "waiting", "required", "review_required"}:
+            return "pending"
+        if value in {"waived", "not_required"}:
+            return "waived"
+    elif kind == "comments":
+        if value in {"resolved", "closed", "passed", "pass", "satisfied"}:
+            return "closed"
+        if value in {"unresolved", "open", "failed", "blocked", "pending"}:
+            return "open"
+        if value in {"waived", "not_required"}:
+            return "waived"
+    return "unknown"
+
+
+def _named_gate(data: dict, kind: str, aliases: tuple[str, ...]) -> dict:
+    """Read only a Provider field explicitly named for this gate."""
+    normalized_aliases = {
+        re.sub(r"[^a-z0-9]", "", alias.lower()) for alias in aliases
+    }
+    raw = None
+    for key in aliases:
+        value = data.get(key)
+        if value not in (None, ""):
+            raw = value
+            break
+    if raw is None:
+        for row in data.get("checks") or data.get("gates") or []:
+            if not isinstance(row, dict):
+                continue
+            name = re.sub(
+                r"[^a-z0-9]", "",
+                str(row.get("name") or row.get("type") or "").lower(),
+            )
+            # A short alias such as `ci` must not accidentally match an
+            # unrelated check named `mergeDecision`.  Gate projection accepts
+            # an explicit Provider name only; unknown is safer than inference.
+            if name not in normalized_aliases:
+                continue
+            raw = row
+            break
+    if raw is None:
+        return {"state": "unknown"}
+    if not isinstance(raw, dict):
+        return {"state": _gate_state(raw, kind)}
+    state_raw = next((
+        raw.get(key) for key in ("state", "status", "result", "conclusion")
+        if raw.get(key) not in (None, "")
+    ), None)
+    resolved = next((raw.get(key) for key in (
+        "resolved", "resolvedCount", "resolved_count", "handled", "handledCount",
+    ) if raw.get(key) is not None), None)
+    total = next((raw.get(key) for key in (
+        "total", "totalCount", "total_count", "count",
+    ) if raw.get(key) is not None), None)
+    unresolved = next((raw.get(key) for key in (
+        "unresolved", "unresolvedCount", "unresolved_count", "openCount",
+    ) if raw.get(key) is not None), None)
+    state = _gate_state(state_raw, kind)
+    try:
+        unresolved_number = int(unresolved) if unresolved is not None else None
+    except (TypeError, ValueError):
+        unresolved_number = None
+    if kind == "comments" and unresolved_number is not None:
+        state = "open" if unresolved_number > 0 else "closed"
+    out = {"state": state}
+    for target, value in (("resolved", resolved), ("total", total)):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number >= 0:
+            out[target] = number
+    summary = next((
+        raw.get(key) for key in ("summary", "message", "label", "display")
+        if raw.get(key) not in (None, "")
+    ), None)
+    if summary:
+        out["summary"] = re.sub(r"\s+", " ", str(summary)).strip()[:80]
+    elif "resolved" in out and "total" in out:
+        out["summary"] = f"{out['resolved']} / {out['total']} 已处理"
+    return out
+
+
+def _aone_mr_gates(data: dict) -> dict:
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "ci": _named_gate(data, "ci", (
+            "ci", "ciStatus", "pipeline", "pipelineStatus", "buildStatus")),
+        "review": _named_gate(data, "review", (
+            "approval", "approvalStatus", "review", "reviewStatus")),
+        "comments": _named_gate(data, "comments", (
+            "comments", "commentStatus", "commentResolution")),
+    }
+
+
+def _github_pr_gates(data: dict) -> dict:
+    checks = data.get("statusCheckRollup") or []
+    states = []
+    for row in checks:
+        if not isinstance(row, dict):
+            continue
+        conclusion = row.get("conclusion")
+        status = row.get("status")
+        states.append(_gate_state(conclusion or status, "ci"))
+    if not states:
+        ci = {"state": "unknown"}
+    elif "failed" in states:
+        ci = {"state": "failed"}
+    elif "running" in states or "unknown" in states:
+        ci = {"state": "running"}
+    elif all(state in {"passed", "waived"} for state in states):
+        ci = {"state": "passed", "summary": f"{len(states)} / {len(states)} 通过"}
+    else:
+        ci = {"state": "unknown"}
+    return {
+        "ci": ci,
+        "review": {"state": _gate_state(data.get("reviewDecision"), "review")},
+        "comments": {"state": "unknown"},
+    }
 
 
 def _workitem_status_field(data: dict) -> str:
@@ -374,7 +542,19 @@ def run_sweep(artifacts: list, providers: list, run, now_iso: str,
                 or (art.get("status") or "").strip().lower() or None)
         done += 1
         try:
-            out = prov.parse(art, run(argv))
+            if argv and isinstance(argv[0], (list, tuple)):
+                outputs = []
+                for index, command in enumerate(argv):
+                    try:
+                        outputs.append(run(command))
+                    except Exception:
+                        if index == 0 or not getattr(
+                                prov, "optional_followups", False):
+                            raise
+                        outputs.append("{}")
+            else:
+                outputs = run(argv)
+            out = prov.parse(art, outputs)
         except Exception as e:                      # noqa: BLE001 — record, don't crash sweep
             ent = dict(sidecar.get(ident) or {})
             ent["error"] = _classify_error(e)
@@ -389,6 +569,8 @@ def run_sweep(artifacts: list, providers: list, run, now_iso: str,
             ent["url"] = out["url"]
         if out.get("title"):
             ent["title"] = out["title"]
+        if out.get("gates"):
+            ent["gates"] = out["gates"]
         if prev:
             ent["prev_status"] = prev
         sidecar[ident] = ent
@@ -514,5 +696,7 @@ def apply_status(mindmap: dict, sidecar: dict) -> int:
                     if ent.get("title") and (not (a.get("title") or "").strip()
                                                or _resources.is_placeholder_title(a)):
                         a["title"] = ent["title"]
+                    if isinstance(ent.get("gates"), dict):
+                        a["gates"] = ent["gates"]
                     n += 1
     return n

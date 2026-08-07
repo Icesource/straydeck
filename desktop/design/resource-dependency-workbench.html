@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Stray · 交付依赖地图原型</title>
+<!--
+  DD-058 PROTOTYPE
+  - Only MR/PR resources enter the confirmed merge DAG.
+  - Other resources attach to a delivery or a subset of MRs and retain one identity.
+  - Topological waves are mechanically derived; there is no stored merge plan.
+  - Provider updates never reorder nodes. Structural revisions replace atomically.
+  - Document identity is stable while review / immutable / canonical locators change.
+  - This is a standalone design prototype. It does not change production behavior.
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#101014;--panel:#15151a;--panel2:#18181e;--raised:#1b1b21;--row:#17171d;--hover:#1d1e24;
+  --hair:#2a2a32;--hair2:#232329;--ink:#ebe9e3;--dim:#9b9ba6;--faint:#62636d;
+  --run:#55d2b5;--warn:#e5ab58;--bad:#df7777;--ok:#72b080;
+  --mr:#6fb4e8;--issue:#d5a35e;--doc:#b49bd6;--diff:#c98aa9;--ci:#7ca6d8;--report:#72b6a5;--deploy:#d98d68;--link:#9ba3b2;
+  --family:200px;--rail:304px;--gap:9px;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}button:focus-visible{outline:2px solid color-mix(in srgb,var(--run) 72%,white);outline-offset:2px}[hidden]{display:none!important}
+.app{height:100%;padding:11px 15px 15px;background:radial-gradient(circle at 55% -20%,#191a21 0,transparent 36%),var(--bg)}
+.labbar{height:38px;max-width:1900px;margin:0 auto 8px;display:flex;align-items:center;gap:11px;color:var(--dim);font-size:10px;white-space:nowrap}
+.brand{font:700 9px var(--mono);letter-spacing:.15em;color:var(--ink)}.labnote{margin-right:auto;color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+.segment{display:flex;gap:2px;padding:3px;border:1px solid var(--hair);border-radius:7px;background:#141419}.segment button,.lab-action{height:26px;border:0;border-radius:4px;background:transparent;padding:0 9px;color:var(--dim);cursor:pointer;font-size:9.5px;white-space:nowrap}
+.segment button.on{background:#282930;color:var(--ink)}.lab-action{border:1px solid var(--hair)}.lab-action:hover{border-color:#454650;color:var(--ink)}
+.shell{height:calc(100% - 46px);max-width:1900px;margin:auto;display:grid;grid-template-columns:var(--family) minmax(610px,1fr) var(--rail);gap:var(--gap)}
+.pane{min-width:0;min-height:0;border:1px solid var(--hair);border-radius:11px;background:var(--panel);overflow:hidden;box-shadow:0 22px 58px rgba(0,0,0,.22)}
+.eyebrow{font:700 8px var(--mono);letter-spacing:.13em;color:var(--faint)}
+.type{--type:var(--link);display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:19px;padding:0 5px;border:1px solid color-mix(in srgb,var(--type) 42%,transparent);background:color-mix(in srgb,var(--type) 8%,transparent);color:var(--type);font:700 8px var(--mono);letter-spacing:.035em}
+.type.mr{--type:var(--mr)}.type.issue{--type:var(--issue)}.type.doc{--type:var(--doc)}.type.diff{--type:var(--diff)}.type.ci{--type:var(--ci)}.type.report{--type:var(--report)}.type.deploy{--type:var(--deploy)}.type.link{--type:var(--link)}
+.type.mini{min-width:27px;height:15px;padding:0 3px;font-size:6.8px}.state{font:8.5px var(--mono);color:var(--dim);white-space:nowrap}.state.bad{color:var(--bad)}.state.warn{color:var(--warn)}.state.ok{color:var(--ok)}.state.live{color:var(--run)}
+
+/* Quiet card-family rail, consistent with the current Stray work surface. */
+.family{display:flex;flex-direction:column}.family-head{padding:16px 14px 13px;border-bottom:1px solid var(--hair2)}.family-head h1{margin:8px 0 5px;font:650 16px var(--mono);letter-spacing:-.025em}.family-head p{margin:0;color:var(--dim);font-size:10px;line-height:1.55}.agent-live{margin-top:11px;color:var(--run);font-size:10px}.agent-live::before{content:"";display:inline-block;width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--run);box-shadow:0 0 7px rgba(85,210,181,.4)}
+.family-nav{padding:8px 7px;overflow:auto}.family-cap{display:flex;align-items:center;gap:7px;padding:8px 7px 5px;color:var(--faint);font:8px var(--mono)}.family-cap::after{content:"";height:1px;flex:1;background:var(--hair2)}
+.family-row{width:100%;border:0;background:transparent;display:grid;grid-template-columns:7px minmax(0,1fr) auto;gap:8px;padding:9px 8px;text-align:left;cursor:pointer;color:var(--dim)}.family-row:hover{background:var(--hover)}.family-row.on{background:#202128;color:var(--ink);box-shadow:inset 2px 0 var(--run)}
+.family-row i{width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--ok)}.family-row.warn i{background:var(--warn)}.family-row b{display:block;font-size:10.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.family-row small{display:block;margin-top:3px;color:var(--faint);font-size:8.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.family-row em{font:7.8px var(--mono);font-style:normal;color:var(--faint)}
+.family-foot{margin-top:auto;padding:11px 14px;border-top:1px solid var(--hair2);color:var(--faint);font-size:9px;line-height:1.55}
+
+/* Main work surface. */
+.main{display:flex;flex-direction:column;background:#111116}.tabs{height:43px;display:flex;align-items:end;padding:0 8px;border-bottom:1px solid var(--hair);background:#17171d;flex:none}.tab{height:34px;min-width:142px;max-width:210px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;background:transparent;color:var(--dim);padding:0 11px;text-align:left;font-size:10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tab.on{height:36px;background:#202127;border-color:#3c3d46;color:var(--ink);box-shadow:inset 0 2px var(--run)}
+.surfacebar{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--hair);background:#17171d;flex:none;color:var(--dim);font-size:9.5px}.surfacebar b{color:var(--ink)}.surface-actions{margin-left:auto;display:flex;gap:3px}.surface-actions button{height:26px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--faint);padding:0 8px;cursor:pointer;font-size:9px}.surface-actions button.on{border-color:var(--hair);background:#25262d;color:var(--ink)}
+.workspace,.terminal{flex:1;min-height:0}.terminal{display:none;flex-direction:column;background:#0e0f13}.main.terminal-mode .terminal{display:flex}.main.terminal-mode .workspace{display:none}.term-copy{padding:18px 20px;white-space:pre-wrap;font:11px/1.75 var(--mono);color:#b7bbc3}.term-copy .prompt{color:var(--run)}.term-copy .muted{color:#747984}.term-copy .good{color:var(--ok)}.term-copy .warn{color:var(--warn)}.terminal-foot{margin-top:auto;padding:10px 15px;border-top:1px solid var(--hair2);color:var(--faint);font:9px var(--mono)}
+.workspace{display:flex;flex-direction:column}.workspace-scroll{flex:1;min-height:0;overflow:auto;padding:20px 22px 32px;scrollbar-width:thin;scrollbar-color:#3b3c45 transparent}.workspace-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:end;padding-bottom:14px;border-bottom:1px solid var(--hair)}.titleline{display:flex;align-items:center;gap:9px}.workspace-head h2{margin:0;font-size:21px;letter-spacing:-.025em}.workspace-head p{margin:7px 0 0;max-width:740px;color:var(--dim);font-size:10px;line-height:1.6}.head-meta{text-align:right}.head-meta b{display:block;font:600 12px var(--mono)}.head-meta span{display:block;margin-top:4px;color:var(--faint);font-size:8.7px}.workspace-tools{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:11px 0 13px}.workspace-tools button{height:28px;border:1px solid var(--hair);border-radius:5px;background:#17171d;color:var(--dim);padding:0 9px;cursor:pointer;font-size:9px}.workspace-tools button:hover{border-color:#444650;color:var(--ink)}.workspace-tools .primary{border-color:rgba(85,210,181,.35);color:var(--run)}
+.delta{display:none;align-items:center;gap:8px;margin:0 0 12px;padding:8px 10px;border-top:1px solid #5a472f;border-bottom:1px solid #5a472f;background:#1c1915;color:#d8b47d;font-size:9px}.delta.show{display:flex}.delta b{color:#ead2aa}.delta button{margin-left:auto;border:0;background:transparent;color:#d8b47d;cursor:pointer}
+
+/* Shared resources stay unique and above all delivery spines. */
+.shared-band{margin-bottom:17px}.section-label{display:flex;align-items:center;gap:8px;margin-bottom:7px;color:var(--faint);font:8px var(--mono);letter-spacing:.08em}.section-label::after{content:"";height:1px;flex:1;background:var(--hair2)}.section-label b{color:var(--dim)}.shared-list{display:flex;flex-wrap:wrap;gap:6px}.shared-item{min-width:190px;max-width:310px;display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:7px;align-items:center;border:1px solid var(--hair2);background:#15151a;padding:7px 8px}.shared-item:hover{border-color:#3a3b45;background:#17181d}.shared-open{min-width:0;border:0;background:transparent;padding:0;text-align:left;cursor:pointer}.shared-open b{display:block;font-size:9.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.shared-open small{display:block;margin-top:3px;color:var(--faint);font-size:8.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.shared-count{text-align:right;color:var(--doc);font:7.8px var(--mono);white-space:nowrap}
+
+/* The map is a restrained merge spine, not a free-form graph editor. */
+.deliveries{display:flex;flex-direction:column;gap:23px}.delivery{border-top:1px solid #393a43;padding-top:10px}.delivery-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:15px;align-items:start;margin-bottom:9px}.delivery-head h3{margin:0;font-size:13px}.delivery-head p{margin:4px 0 0;color:var(--dim);font-size:9px;line-height:1.5}.delivery-summary{text-align:right}.delivery-summary b{display:block;color:var(--run);font:600 9px var(--mono)}.delivery-summary span{display:block;margin-top:4px;color:var(--faint);font:8px var(--mono)}
+.map-wrap{overflow-y:hidden;overflow-x:hidden;border-top:1px solid var(--hair2);border-bottom:1px solid var(--hair2);background:#121217}.dep-map{position:relative;min-width:calc(var(--waves) * 145px);padding:11px 9px 13px}.connectors{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:visible}.connectors path{fill:none;stroke:#39434a;stroke-width:1.15;vector-effect:non-scaling-stroke}.connectors circle{fill:#53616a}.waves{position:relative;z-index:1;display:grid;grid-template-columns:repeat(var(--waves),minmax(135px,1fr));gap:20px}.wave{min-width:0;display:flex;flex-direction:column;gap:8px}.wave-cap{display:flex;align-items:center;gap:6px;height:17px;color:var(--faint);font:7.5px var(--mono);letter-spacing:.08em}.wave-cap b{color:var(--dim);font-size:8.5px}.wave-cap::after{content:"";height:1px;flex:1;background:#282932}
+.mr-node{position:relative;min-width:0;min-height:87px;border:1px solid #30313a;background:#17171c;padding:8px;cursor:pointer;transition:border-color .12s,background .12s}.mr-node:hover{border-color:#454752;background:#1a1b21}.mr-node.selected{border-color:color-mix(in srgb,var(--run) 55%,#30313a);box-shadow:inset 2px 0 var(--run)}.mr-node.merged{min-height:73px;background:#15161a}.mr-node.awaiting{border-style:dashed}.mr-top{display:flex;align-items:center;gap:6px}.repo{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--mr);font:700 7.6px var(--mono);letter-spacing:.04em;text-transform:uppercase}.mr-top .state{margin-left:auto}.mr-node h4{margin:7px 0 3px;font-size:10.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mr-ref{color:var(--faint);font:7.7px var(--mono)}.gate-line{display:flex;gap:7px;margin-top:7px;padding-top:6px;border-top:1px solid var(--hair2);overflow:hidden}.gate{display:flex;align-items:center;gap:4px;color:var(--faint);font:7px var(--mono);white-space:nowrap}.gate i{width:4px;height:4px;border-radius:50%;background:#747782}.gate.bad i{background:var(--bad)}.gate.warn i{background:var(--warn)}.gate.ok i{background:var(--ok)}.node-resources{display:flex;align-items:center;gap:3px;margin-top:7px;min-height:15px}.resource-dot{--type:var(--link);display:inline-flex;align-items:center;justify-content:center;width:23px;height:14px;border:1px solid color-mix(in srgb,var(--type) 38%,transparent);color:var(--type);font:700 6px var(--mono);background:color-mix(in srgb,var(--type) 6%,transparent)}.resource-dot.issue{--type:var(--issue)}.resource-dot.doc{--type:var(--doc)}.resource-dot.diff{--type:var(--diff)}.resource-dot.ci{--type:var(--ci)}.resource-dot.report{--type:var(--report)}.resource-dot.deploy{--type:var(--deploy)}.resource-dot.link{--type:var(--link)}.resource-more{color:var(--faint);font:7px var(--mono)}
+.unplaced{display:flex;align-items:center;gap:8px;margin-top:8px;padding:7px 9px;border:1px dashed #45403a;background:#171512;color:var(--dim);font-size:8.8px}.unplaced b{font-size:9px}.unplaced span:nth-last-child(2){margin-left:auto;color:var(--warn);font:8px var(--mono)}.unplaced button{border:0;background:transparent;color:var(--run);cursor:pointer;font-size:8.5px}
+
+/* One inspector unfolds the selected MR; resources do not become peer map nodes. */
+.inspector{display:grid;grid-template-columns:minmax(150px,1.3fr) minmax(140px,1fr) minmax(180px,1.25fr) auto;gap:0;margin-top:9px;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);background:#15151a}.inspect-block{min-width:0;padding:9px 11px;border-right:1px solid var(--hair2)}.inspect-block:last-child{border-right:0}.inspect-block label{display:block;margin-bottom:5px;color:var(--faint);font:7.5px var(--mono);letter-spacing:.07em}.inspect-block b{display:block;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.inspect-block p{margin:4px 0 0;color:var(--dim);font-size:8.5px;line-height:1.45}.inspect-gates{display:flex;flex-wrap:wrap;gap:5px}.inspect-gates span{font:8px var(--mono)}.inspect-res{display:flex;flex-wrap:wrap;gap:4px}.inspect-res button{display:flex;align-items:center;gap:5px;max-width:135px;height:23px;border:1px solid var(--hair2);background:#17171d;padding:0 6px;color:var(--dim);cursor:pointer;font-size:7.8px}.inspect-res button:hover{border-color:#42434d;color:var(--ink)}.inspect-res button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.inspect-actions{display:flex;align-items:center;gap:4px;padding:9px}.inspect-actions button{height:27px;border:1px solid var(--hair);background:#19191f;color:var(--dim);padding:0 8px;cursor:pointer;font-size:8.5px;white-space:nowrap}.inspect-actions button.primary{border-color:rgba(111,180,232,.35);color:var(--mr)}
+
+.drawer{display:none;margin-top:14px;border-top:1px solid #41424b;border-bottom:1px solid #41424b;background:#131318}.drawer.show{display:block}.drawer-head{display:flex;align-items:start;gap:16px;padding:10px 11px;border-bottom:1px solid var(--hair2)}.drawer-head b{font-size:10px;white-space:nowrap}.drawer-head p{margin:0;color:var(--dim);font-size:8.8px;line-height:1.5}.grammar-row{display:grid;grid-template-columns:45px 112px minmax(0,1fr) 122px;gap:8px;align-items:center;padding:7px 11px;border-bottom:1px solid var(--hair2);font-size:8.3px}.grammar-row:last-child{border-bottom:0}.grammar-row.head{color:var(--faint);font:7px var(--mono);background:#16171c}.grammar-row span{color:var(--dim)}.grammar-row em{font-style:normal;color:var(--faint);line-height:1.45}
+
+/* Compact right projection of the exact same topology. */
+.rail{display:flex;flex-direction:column}.rail-head{padding:14px 13px 12px;border-bottom:1px solid var(--hair2);background:#17171d}.rail-headline{display:flex;align-items:center;gap:7px}.rail-headline span{margin-left:auto;color:var(--ok);font:8px var(--mono)}.rail-headline span.refreshing{color:var(--warn)}.rail-head h2{margin:7px 0 5px;font-size:15px}.rail-head p{margin:0;color:var(--dim);font-size:9.5px;line-height:1.5}.rail-scroll{flex:1;min-height:0;overflow:auto;padding:7px 7px 12px;scrollbar-width:thin;scrollbar-color:#3b3c45 transparent}.rail-section{margin-bottom:9px}.rail-cap{display:flex;align-items:center;gap:7px;padding:6px 5px 5px;color:var(--faint);font:7.5px var(--mono);letter-spacing:.08em}.rail-cap::after{content:"";height:1px;flex:1;background:var(--hair2)}.rail-cap b{color:var(--dim)}
+.rail-index{margin-bottom:10px;border:1px solid #34353e;border-radius:8px;background:#15151a;overflow:visible}.rail-index-head{display:flex;align-items:baseline;gap:8px;padding:11px 10px 9px}.rail-index-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}.rail-index-head span{margin-left:auto;color:var(--faint);font:8px var(--mono);white-space:nowrap}
+.rail-formula{display:flex;align-items:center;gap:4px;padding:0 8px 10px;overflow:hidden}.rail-formula-wave{position:relative;min-width:0;height:34px;display:flex;align-items:flex-start;gap:4px;border:1px solid #30313a;border-radius:5px;background:#18191e;padding:6px 5px 0;color:var(--dim);cursor:pointer}.rail-formula-wave:hover{border-color:#484a55;color:var(--ink)}.rail-formula-wave.on{border-color:color-mix(in srgb,var(--run) 52%,#30313a);background:#1b2021;color:var(--ink)}.rail-formula-wave>span:first-child{color:var(--faint);font:9px var(--mono)}.rail-formula-wave b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;font-weight:550}.rail-formula-arrow{color:#555863;font:9px var(--mono);flex:none}.wave-health{position:absolute;right:5px;bottom:4px;display:flex;align-items:center;gap:2px}.wave-health i{width:4px;height:4px;border-radius:50%;background:#656771}.wave-health i.bad{background:var(--bad)}.wave-health i.warn{background:var(--warn)}.wave-health i.ok{background:var(--ok)}.wave-health i.live{background:var(--run)}
+.rail-focus{border-top:1px solid var(--hair2);background:#17171d}.rail-focus-head{display:flex;align-items:center;gap:7px;height:33px;padding:0 10px;color:var(--faint);font:8.5px var(--mono)}.rail-focus-head b{color:var(--dim);font-weight:600}.rail-focus-head span{margin-left:auto}.rail-mr-shell{position:relative;border-top:1px solid var(--hair2);background:#17171d}.rail-mr-shell:hover,.rail-mr-shell:focus-within{z-index:8}.rail-focus-row{display:grid;grid-template-columns:34px minmax(0,1fr) 54px auto;gap:7px;align-items:center;min-height:43px;padding:0 9px;cursor:pointer}.rail-focus-row:hover,.rail-focus-row.selected{background:#1d1e24}.rail-focus-row.selected{box-shadow:inset 2px 0 var(--run)}.rail-focus-row .type{min-width:31px;height:18px;font-size:8px}.rail-focus-copy{min-width:0;border:0;background:transparent;padding:0;text-align:left;cursor:pointer}.rail-focus-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600}.rail-focus-row>.state{font-size:9.5px}
+.gate-signals{width:54px;height:25px;display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid transparent;border-radius:5px;background:transparent;padding:0;cursor:pointer}.gate-signals:hover,.gate-signals:focus-visible,.gate-signals[aria-expanded="true"]{border-color:#3d3f49;background:#24252c}.gate-signal{display:inline-flex;width:11px;height:12px;align-items:center;justify-content:center;color:#656771}.gate-signal.bad{color:var(--bad)}.gate-signal.warn{color:var(--warn)}.gate-signal.ok{color:var(--ok)}.gate-signal.live{color:var(--run)}.gate-icon{position:relative;display:block;width:9px;height:9px}.gate-icon.ci{border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%}.gate-icon.ci::after{content:"";position:absolute;right:-1px;top:-2px;width:3px;height:3px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;transform:rotate(18deg)}.gate-icon.review{border:1px solid currentColor;border-radius:2px}.gate-icon.review::after{content:"";position:absolute;left:2px;top:1px;width:3px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(42deg)}.gate-icon.comments{height:7px;margin-top:-1px;border:1px solid currentColor;border-radius:2px}.gate-icon.comments::after{content:"";position:absolute;left:1px;bottom:-3px;width:3px;height:3px;border-left:1px solid currentColor;transform:skewY(-35deg)}
+.rail-peek{display:none;position:absolute;z-index:12;left:8px;right:7px;top:39px;padding:10px;border:1px solid #474954;border-radius:7px;background:#25262d;box-shadow:0 13px 30px rgba(0,0,0,.48);pointer-events:none}.rail-mr-shell:not(.pinned):hover .rail-peek,.rail-mr-shell:not(.pinned):focus-within .rail-peek{display:block}.rail-mr-shell.pinned .rail-peek{display:block;position:relative;left:auto;right:auto;top:auto;margin:0 8px 8px 40px;box-shadow:none;pointer-events:auto}.rail-peek-gates{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,.9fr) minmax(0,1.3fr);gap:7px}.rail-peek-gate{min-width:0;display:grid;grid-template-columns:13px minmax(0,1fr);gap:5px;align-items:center}.rail-peek-gate small,.rail-peek-gate b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rail-peek-gate small{color:var(--faint);font:9px var(--mono)}.rail-peek-gate b{margin-top:2px;color:var(--dim);font-size:10.5px;font-weight:550}.rail-peek p{margin:9px 0 0;padding-top:8px;border-top:1px solid #393a43;color:var(--dim);font-size:10px;line-height:1.4}
+.rail-key{margin:3px 2px 12px}.rail-key-head{display:flex;align-items:center;gap:7px;padding:7px 3px;color:var(--faint);font:8.5px var(--mono)}.rail-key-head::after{content:"";height:1px;flex:1;background:var(--hair2)}.rail-key-list{display:flex;flex-wrap:wrap;gap:6px}.rail-key-chip{max-width:100%;height:32px;display:flex;align-items:center;gap:6px;border:1px solid var(--hair);border-radius:6px;background:#17171d;padding:0 7px;color:var(--dim);cursor:pointer}.rail-key-chip:hover{border-color:#454650;color:var(--ink)}.rail-key-chip b{max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:550}
+.more{width:17px;height:22px;border:0;background:transparent;color:var(--faint);cursor:pointer;opacity:.35}.more:focus-visible{opacity:1}
+.rail-unplaced{margin:6px 3px;padding:7px;border:1px dashed #46413a;background:#181612}.rail-unplaced b{font-size:9px}.rail-unplaced p{margin:4px 0 0;color:var(--dim);font-size:7.8px;line-height:1.4}.rail-foot{height:40px;display:flex;align-items:center;padding:0 10px;border-top:1px solid var(--hair2);background:#17171d}.rail-foot button{height:26px;border:1px solid var(--hair);background:transparent;color:var(--dim);padding:0 8px;cursor:pointer;font-size:8.5px}.rail-foot button:last-child{margin-left:auto}
+.menu{display:none;position:fixed;z-index:50;width:145px;border:1px solid #464752;background:#25262d;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:4px}.menu.show{display:block}.menu button{width:100%;height:28px;border:0;background:transparent;color:var(--dim);text-align:left;padding:0 8px;cursor:pointer;font-size:9px}.menu button:hover{background:#30313a;color:var(--ink)}.toast{position:fixed;z-index:80;left:50%;bottom:24px;transform:translate(-50%,10px);max-width:640px;padding:9px 12px;border:1px solid #444650;border-radius:6px;background:#292a31;color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.45);font-size:9.5px;opacity:0;pointer-events:none;transition:.16s}.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* READABILITY PASS
+   Default view answers only identity, dependency and live state. Gates and typed
+   attachments move into the selected inspector instead of competing on every MR. */
+:root{--faint:#787985;--family:204px;--rail:320px}
+.labbar{font-size:11px}.brand{font-size:10px}.segment button,.lab-action{height:29px;font-size:10.5px;padding:0 10px}
+.eyebrow{font-size:9.5px}.type{min-width:38px;height:22px;font-size:9px}.type.mini{min-width:31px;height:18px;font-size:8px}.state{font-size:10px}
+.family-head p,.agent-live{font-size:11px}.family-cap{font-size:9.5px}.family-row{padding-top:11px;padding-bottom:11px}.family-row b{font-size:12px}.family-row small{font-size:10px}.family-row em{font-size:9px}.family-foot{font-size:10px}
+.tab{font-size:11px}.surfacebar{font-size:10.5px}.surface-actions button{font-size:10px}.terminal-foot{font-size:10px}
+.workspace-head p{font-size:11.5px}.head-meta span{font-size:10px}.workspace-tools button{height:31px;font-size:10.5px}.delta{font-size:10.5px}
+.section-label{font-size:9.5px;margin-bottom:9px}.shared-list{gap:8px}.shared-item{flex:1 1 210px;min-width:210px;max-width:360px;height:46px;grid-template-columns:36px minmax(0,1fr) auto;gap:9px;padding:0 10px;border-radius:6px}.shared-open b{font-size:12px}.shared-count{font-size:9.5px}
+.delivery-head h3{font-size:15px}.delivery-head p{font-size:10.5px}.delivery-summary b{font-size:10.5px}.delivery-summary span{font-size:9.5px}.dep-map{padding-top:15px;padding-bottom:17px}.waves{gap:28px}.wave{gap:8px}.wave-cap{height:21px;font-size:9px}.wave-cap b{font-size:10px}
+.mr-node{min-height:0;height:46px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;white-space:nowrap}.mr-node.merged{min-height:0;height:46px;opacity:.78}.node-status-dot{width:9px;height:9px;flex:none;border:2px solid #747782;border-radius:50%}.node-status-dot.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 35%,transparent)}.node-status-dot.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 28%,transparent)}.node-status-dot.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 25%,transparent)}.node-status-dot.live{border-color:var(--run);background:color-mix(in srgb,var(--run) 25%,transparent)}.node-name{min-width:0;display:flex;align-items:baseline;gap:5px;overflow:hidden}.node-name b{flex:none;color:var(--mr);font:700 9.5px var(--mono);letter-spacing:.03em;text-transform:uppercase}.node-name span{overflow:hidden;text-overflow:ellipsis;font-size:12.5px}.node-count{margin-left:auto;color:var(--faint);font:10.5px var(--mono)}.mr-node>.state{font-size:10.5px}
+.unplaced{font-size:10.5px;padding:9px 11px}.unplaced b{font-size:10.5px}.unplaced span:nth-last-child(2),.unplaced button{font-size:9.5px}
+.inspector{grid-template-columns:minmax(170px,1.35fr) minmax(150px,.9fr) minmax(210px,1.35fr) auto;margin-top:11px}.inspect-block{padding:12px 13px}.inspect-block label{font-size:9px;margin-bottom:7px}.inspect-block b{font-size:11.5px}.inspect-block p{font-size:10px;line-height:1.5}.inspect-gates{gap:7px}.inspect-gates span{font-size:9.5px}.inspect-res{gap:6px}.inspect-res button{max-width:180px;height:30px;padding:0 8px;font-size:9.5px}.inspect-actions{padding:12px 10px}.inspect-actions button{height:31px;font-size:10px}
+.drawer-head b{font-size:11.5px}.drawer-head p{font-size:10px}.grammar-row{font-size:9.5px;padding-top:9px;padding-bottom:9px}.grammar-row.head{font-size:8.5px}
+.rail-headline span{font-size:9.5px}.rail-head h2{font-size:17px}.rail-head p{font-size:11px}.rail-unplaced b{font-size:10.5px}.rail-unplaced p{font-size:9px}.rail-foot button,.menu button{font-size:10px}.toast{font-size:10.5px}
+
+@media(max-width:1380px){:root{--family:190px;--rail:310px}.app{padding-left:11px;padding-right:11px}.workspace-scroll{padding:18px 17px 28px}.waves{gap:18px}.dep-map{padding-left:7px;padding-right:7px}.inspector{grid-template-columns:minmax(150px,1.2fr) minmax(135px,.9fr) minmax(180px,1.1fr) auto}.inspect-block{padding:10px}.labbar{gap:7px}.segment button,.lab-action{padding:0 7px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="labbar">
+    <strong class="brand">STRAY · DELIVERY SPINE</strong>
+    <span class="labnote">只有 MR 进入合并骨架；资源只作为有作用域的附件</span>
+    <div class="segment" aria-label="原型场景">
+      <button data-scenario="few">少资源</button><button data-scenario="long" class="on">单线长跑</button><button data-scenario="multi">多任务</button><button data-scenario="delta">动态进入</button>
+    </div>
+    <div class="segment" aria-label="工作面">
+      <button data-surface="terminal">终端</button><button data-surface="map" class="on">依赖地图</button>
+    </div>
+    <button class="lab-action" id="provider-update">模拟状态更新</button>
+    <button class="lab-action" id="doc-lifecycle">模拟文档合入</button>
+  </header>
+
+  <div class="shell">
+    <aside class="pane family">
+      <div class="family-head"><span class="eyebrow">当前卡片家族</span><h1>stray 长期主卡</h1><p>执行上下文保持独立；依赖地图回答交付关系。</p><div class="agent-live">2 个 Agent 正在推进</div></div>
+      <nav class="family-nav">
+        <div class="family-cap">主卡</div>
+        <button class="family-row on"><i></i><span><b>stray 长期主卡</b><small>资源依赖地图</small></span><em>当前</em></button>
+        <div class="family-cap">并行上下文</div>
+        <button class="family-row warn"><i></i><span><b>资源模型收敛</b><small>core / provider</small></span><em>运行中</em></button>
+        <button class="family-row"><i></i><span><b>窗口稳定性</b><small>desktop / native</small></span><em>观察中</em></button>
+        <button class="family-row"><i></i><span><b>验证与性能</b><small>e2e / reports</small></span><em>待复核</em></button>
+      </nav>
+      <div class="family-foot">资源关系回答“如何交付”；卡片家族继续回答“由谁执行”。</div>
+    </aside>
+
+    <main class="pane main" id="main">
+      <div class="tabs"><button class="tab">MR 与工作项梳理</button><button class="tab on">stray 长期主卡</button><button class="tab">读书学习</button></div>
+      <div class="surfacebar"><span id="surface-label">资源依赖地图</span><b id="surface-context">跨仓库交付</b><div class="surface-actions"><button data-inline-surface="terminal">终端</button><button data-inline-surface="map" class="on">依赖地图</button></div></div>
+      <section class="terminal"><div class="term-copy"><span class="muted"># card::stray-long-running</span>
+<span class="prompt">❯</span> 依赖地图现在只接受已确认的 MR→MR 关系
+<span class="good">✓</span> 文档保持一个 identity，评审 / 固定 / 正式地址由 resolver 选择
+<span class="warn">!</span> 新 MR !205 已发现，等待下一版 Snapshot 归位
+
+<span class="prompt">❯</span> _</div><div class="terminal-foot">webterminal · 资源地图切换不会改变 Session 或 tab 顺序</div></section>
+      <section class="workspace">
+        <div class="workspace-scroll" id="workspace-scroll">
+          <header class="workspace-head"><div><div class="titleline"><span class="type mr">MR</span><h2 id="workspace-title">跨仓库资源工作台</h2></div><p id="workspace-summary"></p></div><div class="head-meta"><b id="workspace-state"></b><span id="workspace-revision"></span></div></header>
+          <div class="workspace-tools"><button class="primary" id="organize">重新整理关系</button><button id="grammar-toggle">资源规则</button><button id="copy-review">复制评审清单</button></div>
+          <div class="delta" id="delta"><b>结构已更新</b><span id="delta-copy"></span><button id="delta-dismiss">收起</button></div>
+          <div id="shared-host"></div>
+          <div class="deliveries" id="deliveries"></div>
+          <div class="drawer" id="grammar-drawer"></div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="pane rail">
+      <div class="rail-head"><div class="rail-headline"><span class="eyebrow">当前卡片</span><span id="snapshot-state">已整理</span></div><h2>交付依赖</h2><p id="rail-summary"></p></div>
+      <div class="rail-scroll" id="rail-scroll"></div>
+      <div class="rail-foot"><button id="open-map">在中央展开完整地图</button><button id="rail-organize">重新整理</button></div>
+    </aside>
+  </div>
+</div>
+
+<div class="menu" id="menu">
+  <button data-menu-action="preview">在中央预览</button><button data-menu-action="keep">保留在右翼</button><button data-menu-action="remove">移出右翼</button><button data-menu-action="fixed">复制固定版本</button>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const resource=(id,type,title,status,tone='',meta='',extra={})=>({id,type,title,status,tone,meta,...extra});
+const mr=(id,repo,ref,title,status,tone,gates,resources=[],extra={})=>({id,repo,ref,title,status,tone,gates,resources,...extra});
+const edge=(dependent,prerequisite,reason,state='confirmed')=>({dependent,prerequisite,reason,state});
+
+const RES={
+  issue184:resource('issue-184','issue','#184 · 资源工作台验收边界','已确认','ok','Issue · claude-stray'),
+  issue191:resource('issue-191','issue','#191 · 右翼缺少稳定记忆点','处理中','warn','Issue · desktop'),
+  doc057:resource('doc-057','doc','DD-058 · 交付依赖地图','评审中','warn','docs/design/DD-058…',{document:{canonical:{url:'https://code.example/claude-stray/blob/main/docs/design/DD-058-delivery-dependency-map.md',state:'missing'},occurrences:[{mrId:'mr-docs-42',state:'open',reviewUrl:'https://code.example/claude-stray/merge_requests/42/diffs#dd-058',immutableUrl:'https://code.example/claude-stray/blob/81b7f0d/docs/design/DD-058-delivery-dependency-map.md'}]}}),
+  docApi:resource('doc-api','doc','跨仓库 Snapshot 接口约束','当前版本','ok','docs/api/resource-snapshot.md',{document:{canonical:{url:'https://code.example/core/blob/main/docs/resource-snapshot.md',state:'available'},occurrences:[]}}),
+  docWindow:resource('doc-window','doc','DD-051 · 双进程窗口所有权','已合入','ok','docs/design/DD-051…',{document:{canonical:{url:'https://code.example/desktop/blob/main/docs/DD-051.md',state:'available'},occurrences:[]}}),
+  diffCore:resource('diff-core','diff','核心模型工作区变更','未提交','warn','7 files · +412'),
+  diffProvider:resource('diff-provider','diff','Provider 读取路径','未提交','warn','4 files · +188'),
+  diffDesktop:resource('diff-desktop','diff','右翼投影样式','已提交','ok','commit 18b81d'),
+  diffDocs:resource('diff-docs','diff','设计文档更新','已提交','ok','commit 81b7f0d'),
+  ciCore:resource('ci-core','ci','schema contract pipeline','4 / 4','ok','Pipeline #903'),
+  ciProvider:resource('ci-provider','ci','provider compatibility','2 / 3','bad','Pipeline #917'),
+  ciDesktop:resource('ci-desktop','ci','desktop browser gate','3 / 3','ok','Pipeline #921'),
+  ciE2E:resource('ci-e2e','ci','isolated full path','排队中','warn','Pipeline #935'),
+  reportVisual:resource('report-visual','report','1280 / 1720 视觉验收','待复核','warn','Playwright screenshots'),
+  reportContract:resource('report-contract','report','Snapshot 契约测试','18 / 18','ok','structured report'),
+  reportNative:resource('report-native','report','原生输入法观察','7 天稳定','ok','native acceptance'),
+  deploy19876:resource('deploy-19876','deploy','19876 隔离验收环境','待部署','warn','isolated service'),
+  deployProd:resource('deploy-prod','deploy','生产读取路径切换','未开始','','port 9876'),
+  linkReview:resource('link-review','link','评审人交付清单','可共享','ok','review.example/report'),
+  linkTrace:resource('link-trace','link','性能 Trace 索引','可访问','ok','trace archive'),
+  fewDoc:resource('few-doc','doc','资源入口交互说明','评审中','warn','docs/resource-entry.md',{document:{canonical:{url:'https://code.example/ui/blob/main/docs/resource-entry.md',state:'missing'},occurrences:[{mrId:'mr-ui-14',state:'open',reviewUrl:'https://code.example/ui/merge_requests/14/diffs#resource-entry',immutableUrl:'https://code.example/ui/blob/a6de1/docs/resource-entry.md'}]}}),
+  fewDiff:resource('few-diff','diff','右翼图标调整','未提交','warn','2 files · +34'),
+  pluginDiff:resource('plugin-diff','diff','插件 locator 适配','刚进入','live','3 files · +96')
+};
+
+const LONG_MRS=[
+  mr('mr-core-193','core','!193','Snapshot 核心模型','已合并','ok',{ci:'ok',review:'ok',comments:'ok'},['diff-core','ci-core','report-contract'],{merged:true}),
+  mr('mr-provider-58','provider','!58','跨仓 Provider 适配','CI 失败','bad',{ci:'bad',review:'ok',comments:'ok'},['diff-provider','ci-provider','doc-api'],{providerGates:{comments:{value:'6/6 已处理',tone:'ok'}}}),
+  mr('mr-desktop-197','desktop','!197','依赖地图投影','待评审','warn',{ci:'ok',review:'warn',comments:'warn'},['diff-desktop','ci-desktop','report-visual'],{providerGates:{comments:{value:'4/5 已处理',tone:'warn'}}}),
+  mr('mr-docs-42','docs','!42','设计决策与链接模型','可合并','ok',{ci:'ok',review:'ok',comments:'ok'},['diff-docs','doc-057','link-review']),
+  mr('mr-e2e-88','e2e','!88','跨仓端到端验收','等待上游','warn',{ci:'warn',review:'warn',comments:'ok'},['ci-e2e','report-visual','deploy-19876']),
+  mr('mr-release-12','release','!12','读取路径生产切换','等待上游','',{ci:'idle',review:'idle',comments:'ok'},['deploy-prod','link-review'])
+];
+const LONG_EDGES=[
+  edge('mr-provider-58','mr-core-193','Provider 读取核心 Snapshot'),edge('mr-desktop-197','mr-core-193','桌面投影读取核心 Snapshot'),edge('mr-docs-42','mr-core-193','正式文档绑定稳定 schema'),
+  edge('mr-e2e-88','mr-provider-58','E2E 需要 Provider 返回真实定位'),edge('mr-e2e-88','mr-desktop-197','E2E 需要最终桌面投影'),edge('mr-release-12','mr-e2e-88','生产切换等待隔离验收'),edge('mr-release-12','mr-docs-42','生产切换需要正式文档')
+];
+
+const SCENARIOS={
+  few:{title:'右翼资源入口',summary:'一个 MR 和两份附件；不显示多余任务线或项目管理导航。',revision:6,candidates:4,deliveries:[{id:'delivery-few',title:'资源入口辨识',summary:'图标与打开规则一次收敛。',coverage:'confirmed',mrs:[mr('mr-ui-14','desktop','!14','资源入口辨识','待评审','warn',{ci:'ok',review:'warn',comments:'ok'},['few-diff','few-doc'])],edges:[],shared:['few-doc']}],unplaced:[]},
+  long:{title:'跨仓库资源工作台',summary:'六个 MR 跨越五个仓库；核心模型已合入，Provider、桌面与文档并行推进。',revision:27,candidates:24,deliveries:[{id:'delivery-resource',title:'资源工作台',summary:'同一交付中同时存在合并顺序和并行工作面。',coverage:'confirmed',mrs:LONG_MRS,edges:LONG_EDGES,shared:['issue-184','doc-057','doc-api']}],unplaced:[]},
+  multi:{title:'两项并行交付',summary:'资源工作台与窗口稳定性各自拥有小型 MR 骨架，共享依据只出现一次。',revision:31,candidates:29,deliveries:[
+    {id:'delivery-resource',title:'资源工作台',summary:'模型与桌面投影并行。',coverage:'confirmed',mrs:LONG_MRS.slice(0,5),edges:LONG_EDGES.filter(e=>e.dependent!=='mr-release-12'),shared:['issue-184','doc-057']},
+    {id:'delivery-window',title:'窗口稳定性',summary:'原生宿主先合入，观察与性能修复并行。',coverage:'confirmed',mrs:[mr('mr-host-72','desktop','!72','双宿主所有权修复','已合并','ok',{ci:'ok',review:'ok',comments:'ok'},['doc-window'],{merged:true}),mr('mr-ime-75','desktop','!75','输入法焦点诊断','观察中','warn',{ci:'ok',review:'ok',comments:'ok'},['report-native']),mr('mr-perf-181','runtime','!181','终端重连降噪','CI 通过','ok',{ci:'ok',review:'warn',comments:'ok'},['link-trace'])],edges:[edge('mr-ime-75','mr-host-72','诊断建立在双宿主所有权上'),edge('mr-perf-181','mr-host-72','重连观察需要稳定窗口宿主')],shared:['doc-window','issue-191']}
+  ],unplaced:[]},
+  delta:{title:'动态结构更新',summary:'已发现插件 MR，但在新 Snapshot 成功前不会猜测它的合并位置。',revision:41,candidates:25,deliveries:[{id:'delivery-resource',title:'资源工作台',summary:'旧骨架保持可用；新 MR 先停在待归位。',coverage:'confirmed',mrs:LONG_MRS,edges:LONG_EDGES,shared:['issue-184','doc-057']}],unplaced:[mr('mr-plugin-205','plugin','!205','远程文档定位适配','待归位','live',{ci:'warn',review:'idle',comments:'ok'},['plugin-diff','doc-057'])]}
+};
+
+const RESOURCE_MAP=new Map(Object.values(RES).map(r=>[r.id,r]));
+const state={scenario:'long',surface:'map',selectedMr:'mr-provider-58',railWave:{},railPeekMr:null,providerFlip:false,docMerged:false,deltaApplied:false,snapshot:'ready',menuResource:null,menuMrContext:null,removed:new Set(),kept:new Set()};
+const typeLabels={mr:'MR',issue:'ISSUE',doc:'DOC',diff:'DIFF',ci:'CI',report:'REPORT',deploy:'DEPLOY',link:'LINK'};
+const gateLabels={ci:'CI',review:'评审',comments:'评论'};
+const grammar=[
+  ['mr','合并骨架','代码平台 Provider + Summary 准入','原 MR / PR'],['issue','共同需求','工作项反链或显式任务输入','原工作项平台'],['doc','设计与说明','实际编辑/打开或 Provider 反链','review / canonical resolver'],['diff','工作区变化','每仓库或 worktree 聚合','Stray Diff Reader'],
+  ['ci','独立流水线','需要单独查看的 pipeline run','原流水线平台'],['report','验证证据','测试、视觉、性能产物','Reader 或远程报告'],['deploy','交付实例','CR、环境、部署或发布单','原发布平台'],['link','强外部参考','明确保留的远程地址','系统浏览器']
+];
+
+function scenario(){
+  const s=structuredClone(SCENARIOS[state.scenario]);
+  if(state.scenario==='delta'&&state.deltaApplied){
+    const d=s.deliveries[0],newMr=s.unplaced[0];d.mrs.splice(4,0,newMr);d.edges.push(edge('mr-plugin-205','mr-core-193','定位适配读取核心文档模型'),edge('mr-e2e-88','mr-plugin-205','E2E 覆盖插件远程定位'));d.shared.push('doc-api');s.unplaced=[];s.revision=42;s.summary='插件 MR 已原子归入第二并行层；其他 MR 的拓扑位置保持不变。';
+  }
+  if(state.providerFlip){
+    for(const d of s.deliveries){const m=d.mrs.find(x=>x.id==='mr-provider-58');if(m){m.status='CI 通过';m.tone='ok';m.gates.ci='ok';const ci=RESOURCE_MAP.get('ci-provider');if(ci){/* rendered through liveResource */}}}
+  }
+  return s;
+}
+function allMrs(s=scenario()){return s.deliveries.flatMap(d=>d.mrs).concat(s.unplaced||[])}
+function findMr(id,s=scenario()){return allMrs(s).find(m=>m.id===id)}
+function liveResource(id){
+  const r=structuredClone(RESOURCE_MAP.get(id));if(!r)return null;
+  if(id==='ci-provider'&&state.providerFlip){r.status='3 / 3';r.tone='ok'}
+  if(r.document&&state.docMerged){r.status='已合入';r.tone='ok';r.document.canonical.state='available';r.document.occurrences.forEach(o=>o.state='merged')}
+  return r;
+}
+function topology(delivery){
+  const ids=delivery.mrs.map(m=>m.id),order=new Map(ids.map((id,i)=>[id,i])),indegree=new Map(ids.map(id=>[id,0])),out=new Map(ids.map(id=>[id,[]]));
+  delivery.edges.filter(e=>e.state==='confirmed').forEach(e=>{if(indegree.has(e.dependent)&&indegree.has(e.prerequisite)){indegree.set(e.dependent,indegree.get(e.dependent)+1);out.get(e.prerequisite).push(e.dependent)}});
+  const levels=[];let ready=ids.filter(id=>indegree.get(id)===0);let seen=0;
+  while(ready.length){ready.sort((a,b)=>order.get(a)-order.get(b));levels.push([...ready]);const next=[];for(const id of ready){seen++;for(const dep of out.get(id)){indegree.set(dep,indegree.get(dep)-1);if(indegree.get(dep)===0)next.push(dep)}}ready=next}
+  return {levels,cycle:seen!==ids.length};
+}
+function typeChip(type,mini=false){return `<span class="type ${esc(type)} ${mini?'mini':''}">${esc(typeLabels[type]||type.toUpperCase())}</span>`}
+function status(m){return `<span class="state ${esc(m.tone||'')}">${esc(m.status)}</span>`}
+function sharedIds(s){const seen=new Set(),out=[];for(const d of s.deliveries)for(const id of d.shared||[])if(!seen.has(id)&&!state.removed.has(id)){seen.add(id);out.push(id)}return out}
+function useCount(s,id){return s.deliveries.reduce((n,d)=>n+d.mrs.filter(m=>m.resources.includes(id)||(d.shared||[]).includes(id)).length,0)}
+
+function renderShared(s){
+  const ids=sharedIds(s),host=$('#shared-host');if(!ids.length){host.innerHTML='';return}
+  host.innerHTML=`<section class="shared-band"><div class="section-label"><b>共同依据</b><span>身份只保留一次 · 从这里打开正式/当前版本</span></div><div class="shared-list">${ids.map(id=>{const r=liveResource(id);return `<article class="shared-item" data-resource="${esc(id)}" title="${esc(r.meta)}"><span>${typeChip(r.type,true)}</span><button class="shared-open" data-open-resource="${esc(id)}"><b>${esc(r.title)}</b></button><span class="shared-count">支撑 ${useCount(s,id)} MR</span></article>`}).join('')}</div></section>`;
+  bindResourceButtons(host);
+}
+function mrNode(m){
+  return `<article class="mr-node ${state.selectedMr===m.id?'selected':''} ${m.merged?'merged':''}" data-mr="${esc(m.id)}" tabindex="0" title="${esc(`${m.repo} ${m.ref} · ${m.title} · ${m.status}`)}"><span class="node-status-dot ${esc(m.tone||'')}"></span><span class="node-name"><b>${esc(m.repo)}</b><span>· ${esc(m.title)}</span></span>${status(m)}</article>`
+}
+function selectedInspector(delivery,s){
+  const m=delivery.mrs.find(x=>x.id===state.selectedMr);if(!m)return '';
+  const prereq=delivery.edges.filter(e=>e.state==='confirmed'&&e.dependent===m.id).map(e=>delivery.mrs.find(x=>x.id===e.prerequisite)).filter(Boolean);
+  const waiting=prereq.filter(x=>!x.merged);
+  const resources=m.resources.filter(id=>!state.removed.has(id)).map(liveResource).filter(Boolean);
+  const gateText=Object.entries(m.gates).map(([k,v])=>`<span class="state ${esc(v)}">${esc(gateLabels[k])} · ${v==='ok'?'满足':v==='bad'?'失败':v==='warn'?'待处理':'未开始'}</span>`).join('');
+  const relation=m.merged?'已合入但保留在原层，维持交付记忆。':waiting.length?`等待 ${waiting.map(x=>x.repo+' '+x.ref).join(' / ')}；自身 gate 独立更新。`:prereq.length?'确认上游均已合入；只看自身 gate。':'无确认上游；可独立推进自身 gate。';
+  return `<div class="inspector" data-inspector="${esc(m.id)}"><div class="inspect-block"><label>当前选择</label><b>${esc(m.repo)} ${esc(m.ref)} · ${esc(m.title)}</b><p>${relation}</p></div><div class="inspect-block"><label>自身门槛</label><div class="inspect-gates">${gateText}</div></div><div class="inspect-block"><label>归属资源 · ${resources.length}</label><div class="inspect-res">${resources.map(r=>`<button data-open-resource="${esc(r.id)}" data-mr-context="${esc(m.id)}">${typeChip(r.type,true)}<span>${esc(r.title)}</span></button>`).join('')}</div></div><div class="inspect-actions"><button class="primary" data-open-mr="${esc(m.id)}">打开 MR</button><button data-more-resource="${esc(m.resources[0]||'')}" data-mr-context="${esc(m.id)}">•••</button></div></div>`;
+}
+function deliveryHtml(delivery,s,index){
+  const t=topology(delivery);if(t.cycle)return `<section class="delivery"><div class="delivery-head"><div><h3>${esc(delivery.title)}</h3><p>检测到依赖环，新结构已拒绝；应继续展示 last-good。</p></div><span class="state bad">结构错误</span></div></section>`;
+  const mergeable=delivery.mrs.filter(m=>!m.merged&&Object.values(m.gates).every(v=>v==='ok')&&delivery.edges.filter(e=>e.dependent===m.id&&e.state==='confirmed').every(e=>delivery.mrs.find(x=>x.id===e.prerequisite)?.merged));
+  const simple=s.deliveries.length===1&&delivery.mrs.length<=2;
+  return `<section class="delivery ${simple?'simple':''}" data-delivery="${esc(delivery.id)}">${simple?'':`<header class="delivery-head"><div><h3>${s.deliveries.length>1?`${index+1}. `:''}${esc(delivery.title)}</h3><p>${esc(delivery.summary)}</p></div><div class="delivery-summary"><b>${mergeable.length?`${mergeable.length} 个可立即合并`:'当前没有可立即合并项'}</b><span>${delivery.coverage==='confirmed'?'同层可并行':'同层顺序尚未确认'} · ${delivery.mrs.length} MR</span></div></header>`}<div class="map-wrap"><div class="dep-map" style="--waves:${t.levels.length}" data-map="${esc(delivery.id)}"><svg class="connectors" aria-hidden="true"></svg><div class="waves">${t.levels.map((ids,i)=>`<div class="wave" data-wave="${i+1}"><div class="wave-cap"><b>${String(i+1).padStart(2,'0')}</b>${ids.length>1?`<span>${delivery.coverage==='confirmed'?'并行':'未定序'}</span>`:''}</div>${ids.map(id=>mrNode(delivery.mrs.find(m=>m.id===id))).join('')}</div>`).join('')}</div></div></div>${s.unplaced?.length&&index===0?`<div class="unplaced"><span class="type mr mini">MR</span><b>${esc(s.unplaced[0].repo)} ${esc(s.unplaced[0].ref)} · ${esc(s.unplaced[0].title)}</b><span>待归位</span><button data-reorganize>整理关系</button></div>`:''}${selectedInspector(delivery,s)}</section>`;
+}
+function renderWorkspace(s){
+  $('#workspace-title').textContent=s.title;$('#workspace-summary').textContent=s.summary;$('#workspace-state').textContent=`${s.deliveries.length} 项交付 · ${s.deliveries.reduce((n,d)=>n+d.mrs.length,0)} MR`;$('#workspace-revision').textContent=`Snapshot r${s.revision} · ${s.candidates} 个候选`;
+  renderShared(s);$('#deliveries').innerHTML=s.deliveries.map((d,i)=>deliveryHtml(d,s,i)).join('');bindMap();requestAnimationFrame(drawConnectors);
+}
+const waveMarks=['①','②','③','④','⑤','⑥','⑦','⑧'];
+function railWaveIndex(d,t){
+  const saved=state.railWave[d.id];if(Number.isInteger(saved)&&saved>=0&&saved<t.levels.length)return saved;
+  const selected=t.levels.findIndex(ids=>ids.includes(state.selectedMr));
+  const firstActive=t.levels.findIndex(ids=>ids.some(id=>!d.mrs.find(m=>m.id===id)?.merged));
+  const next=selected>=0?selected:firstActive>=0?firstActive:0;state.railWave[d.id]=next;return next;
+}
+function gateTone(value){return ['bad','warn','ok','live'].includes(value)?value:''}
+function gateFacts(m){
+  const resources=m.resources.map(liveResource).filter(Boolean),ci=resources.find(r=>r.type==='ci');
+  const labels={ok:'已满足',bad:'失败',warn:'待处理',idle:'未开始'},review={ok:'已通过',bad:'需修改',warn:'待处理',idle:'未开始'},comments={ok:'已闭环',bad:'未解决',warn:'待处理',idle:'无事实'};
+  const reviewFact=m.providerGates?.review,commentFact=m.providerGates?.comments;
+  return [
+    {key:'ci',label:'CI',value:ci?.status?.replace(/\s+/g,'')||labels[m.gates.ci]||'未知',tone:gateTone(ci?.tone||m.gates.ci)},
+    {key:'review',label:'评审',value:reviewFact?.value||review[m.gates.review]||'未知',tone:gateTone(reviewFact?.tone||m.gates.review)},
+    {key:'comments',label:'评论',value:commentFact?.value||comments[m.gates.comments]||'未知',tone:gateTone(commentFact?.tone||m.gates.comments)}
+  ];
+}
+function gateGlyph(f){return `<span class="gate-signal ${esc(f.tone)}" aria-hidden="true"><i class="gate-icon ${esc(f.key)}"></i></span>`}
+function railRelation(m,d){
+  const upstream=d.edges.filter(e=>e.state==='confirmed'&&e.dependent===m.id).map(e=>d.mrs.find(x=>x.id===e.prerequisite)).filter(Boolean),waiting=upstream.filter(x=>!x.merged);
+  const relation=m.merged?'已合入，位置保留':waiting.length?`等待 ${waiting.map(x=>`${x.repo} ${x.ref}`).join(' / ')}`:upstream.length?`上游 ${upstream.map(x=>`${x.repo} ${x.ref}`).join(' / ')} 已满足`:'无确认上游';
+  return `${relation} · ${m.resources.length} 个归属资源`;
+}
+function railMr(m,d){
+  const facts=gateFacts(m),pinned=state.railPeekMr===m.id,summary=facts.map(f=>`${f.label} ${f.value}`).join('；');
+  return `<div class="rail-mr-shell ${pinned?'pinned':''}" data-rail-mr="${esc(m.id)}"><div class="rail-focus-row ${state.selectedMr===m.id?'selected':''}" data-select-mr="${esc(m.id)}"><span class="type mr mini">MR</span><button class="rail-focus-copy" data-open-mr="${esc(m.id)}" title="打开 ${esc(m.repo)} ${esc(m.ref)} · ${esc(m.title)}"><b>${esc(m.repo)} · ${esc(m.title)}</b></button><button class="gate-signals" data-toggle-peek="${esc(m.id)}" aria-expanded="${pinned}" title="${esc(summary)}">${facts.map(gateGlyph).join('')}</button>${status(m)}</div><div class="rail-peek" data-rail-peek="${esc(m.id)}"><div class="rail-peek-gates">${facts.map(f=>`<span class="rail-peek-gate">${gateGlyph(f)}<span><small>${esc(f.label)}</small><b>${esc(f.value)}</b></span></span>`).join('')}</div><p>${esc(railRelation(m,d))}</p></div></div>`;
+}
+function railDelivery(d){
+  const t=topology(d),lookup=new Map(d.mrs.map(m=>[m.id,m])),active=railWaveIndex(d,t),ids=t.levels[active]||[];
+  const formula=t.levels.map((wave,i)=>{const mrs=wave.map(id=>lookup.get(id)),health=mrs.map(m=>`<i class="${esc(gateTone(m.tone))}"></i>`).join(''),bad=mrs.filter(m=>m.tone==='bad').length,warn=mrs.filter(m=>m.tone==='warn').length,done=mrs.filter(m=>m.merged).length,summary=[done&&`${done} 已合入`,bad&&`${bad} 阻塞`,warn&&`${warn} 待处理`].filter(Boolean).join(' · ')||'状态正常';return `<button class="rail-formula-wave ${i===active?'on':''}" data-rail-delivery="${esc(d.id)}" data-rail-wave="${i}" title="第 ${i+1} 合并层 · ${esc(summary)}"><span>${waveMarks[i]||i+1}</span><b>${wave.length>1?`${wave.length} 并行`:esc(lookup.get(wave[0])?.repo||'—')}</b><span class="wave-health" aria-hidden="true">${health}</span></button>`}).join('<i class="rail-formula-arrow">→</i>');
+  return `<section class="rail-index" data-rail-index="${esc(d.id)}"><header class="rail-index-head"><b>${esc(d.title)}</b><span>${d.mrs.length} MR</span></header><div class="rail-formula">${formula}</div><div class="rail-focus"><div class="rail-focus-head"><b>当前展开 · ${waveMarks[active]||active+1}</b><span>${ids.length>1?'同层可并行':'一个合并层'}</span></div>${ids.map(id=>railMr(lookup.get(id),d)).join('')}</div></section>`;
+}
+function renderRail(s){
+  const mrCount=s.deliveries.reduce((n,d)=>n+d.mrs.length,0),keys=sharedIds(s).map(liveResource).filter(r=>r&&(r.type==='issue'||r.type==='doc'));
+  $('#rail-summary').textContent=`${s.deliveries.length} 项交付 · ${mrCount} MR；一次只展开一个合并层。`;const ss=$('#snapshot-state');ss.textContent=state.snapshot==='refreshing'?'整理中 · 旧图可用':state.snapshot==='error'?'整理失败 · 可重试':'已整理';ss.className=state.snapshot==='refreshing'?'refreshing':'';
+  $('#rail-scroll').innerHTML=`${s.deliveries.map(railDelivery).join('')}${keys.length?`<section class="rail-key"><div class="rail-key-head">关键依据</div><div class="rail-key-list">${keys.map(r=>`<button class="rail-key-chip" data-open-resource="${esc(r.id)}">${typeChip(r.type,true)}<b>${esc(r.title)}</b></button>`).join('')}</div></section>`:''}${s.unplaced?.length?`<div class="rail-unplaced"><b>待归位 · ${s.unplaced.length}</b><p>${s.unplaced.map(m=>`${m.repo} ${m.ref} · ${m.title}`).join('；')}。不按编号或仓库猜位置。</p></div>`:''}`;bindRail();
+}
+function renderGrammar(){const host=$('#grammar-drawer');host.innerHTML=`<div class="drawer-head"><b>固定资源语法</b><p>只有 MR/PR 进入合并 DAG；其他七类资源附着到交付或 MR。ResourceFact / Provider 负责存在、状态和打开目标，Summary Agent 只负责准入与作用域。</p></div><div class="grammar-row head"><span>类型</span><span>角色</span><span>如何获取</span><span>默认打开</span></div>${grammar.map(x=>`<div class="grammar-row"><span>${typeChip(x[0],true)}</span><span>${esc(x[1])}</span><em>${esc(x[2])}</em><span>${esc(x[3])}</span></div>`).join('')}`}
+function render(){
+  const s=scenario();if(!findMr(state.selectedMr,s))state.selectedMr=s.deliveries[0]?.mrs[0]?.id||'';renderWorkspace(s);renderRail(s);renderGrammar();const terminal=state.surface==='terminal';$('#main').classList.toggle('terminal-mode',terminal);$('#surface-label').textContent=terminal?'webterminal':'资源依赖地图';$$('[data-surface],[data-inline-surface]').forEach(b=>b.classList.toggle('on',(b.dataset.surface||b.dataset.inlineSurface)===state.surface));$$('[data-scenario]').forEach(b=>b.classList.toggle('on',b.dataset.scenario===state.scenario));
+}
+
+function bindMap(){
+  $$('.mr-node').forEach(n=>{n.onclick=()=>selectMr(n.dataset.mr);n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectMr(n.dataset.mr)}}});
+  bindResourceButtons($('#deliveries'));$$('[data-open-mr]').forEach(b=>b.onclick=()=>openMr(b.dataset.openMr));$$('[data-more-resource]').forEach(b=>b.onclick=e=>{e.stopPropagation();openMenu(b,b.dataset.moreResource,b.dataset.mrContext)});$$('[data-reorganize]').forEach(b=>b.onclick=reorganize);
+}
+function bindRail(){
+  $$('#rail-scroll [data-select-mr]').forEach(n=>n.onclick=e=>{if(!e.target.closest('button'))selectMr(n.dataset.selectMr)});bindResourceButtons($('#rail-scroll'));
+  $$('#rail-scroll [data-open-mr]').forEach(b=>b.onclick=e=>{e.stopPropagation();openMr(b.dataset.openMr)});
+  $$('#rail-scroll [data-toggle-peek]').forEach(b=>b.onclick=e=>{e.stopPropagation();state.railPeekMr=state.railPeekMr===b.dataset.togglePeek?null:b.dataset.togglePeek;render();toast(state.railPeekMr?'已固定 MR 门槛摘要':'已收起 MR 门槛摘要')});
+  $$('#rail-scroll [data-rail-wave]').forEach(b=>b.onclick=()=>{const d=scenario().deliveries.find(x=>x.id===b.dataset.railDelivery),i=Number(b.dataset.railWave);if(!d||!Number.isInteger(i))return;state.railWave[d.id]=i;state.railPeekMr=null;state.selectedMr=topology(d).levels[i]?.[0]||state.selectedMr;render();toast(`已展开 ${d.title} 的第 ${i+1} 合并层`)})
+}
+function bindResourceButtons(root){root.querySelectorAll('[data-open-resource]').forEach(b=>b.onclick=e=>{e.stopPropagation();openResource(b.dataset.openResource,b.dataset.mrContext||null)})}
+function selectMr(id){if(state.selectedMr!==id)state.railPeekMr=null;state.selectedMr=id;const s=scenario(),d=s.deliveries.find(x=>x.mrs.some(m=>m.id===id));if(d){const i=topology(d).levels.findIndex(ids=>ids.includes(id));if(i>=0)state.railWave[d.id]=i}render();toast(`已选中 ${findMr(id)?.repo||''} ${findMr(id)?.ref||''}；右翼和中央来自同一拓扑`)}
+function openMr(id){const m=findMr(id);if(m)toast(`默认打开原代码平台：${m.repo} MR ${m.ref} · ${m.title}`)}
+function resolveOpenTarget(id,mrContext=null){
+  const r=liveResource(id);if(!r)return {kind:'error',label:'资源不存在'};
+  if(r.document){const doc=r.document;if(mrContext){const o=doc.occurrences.find(x=>x.mrId===mrContext);if(o)return {kind:'review',label:'MR 评审地址',url:o.reviewUrl}}
+    if(doc.canonical.state==='available')return {kind:'canonical',label:'目标分支正式地址',url:doc.canonical.url};const active=doc.occurrences.filter(o=>o.state==='open');if(active.length===1)return {kind:'review',label:'当前 MR 评审地址',url:active[0].reviewUrl};if(active.length>1)return {kind:'choose',label:'存在多个评审版本，需要选择'};const last=doc.occurrences.at(-1);if(last)return {kind:'immutable',label:'未合入固定版本',url:last.immutableUrl};return {kind:'error',label:'没有可用远程定位'};
+  }
+  const labels={mr:'原代码平台',issue:'原工作项平台',diff:'Stray Diff Reader',ci:'原流水线平台',report:'中央 Reader / 报告平台',deploy:'原部署平台',link:'系统默认浏览器'};return {kind:r.type,label:labels[r.type]||'默认应用'};
+}
+function openResource(id,mrContext=null){const r=liveResource(id),target=resolveOpenTarget(id,mrContext);if(!r)return;toast(`${typeLabels[r.type]} · ${r.title} → ${target.label}`)}
+function fixedTarget(id){const r=liveResource(id),o=r?.document?.occurrences?.at(-1);return o?.immutableUrl||null}
+function openMenu(button,id,mrContext=null){state.menuResource=id;state.menuMrContext=mrContext;const menu=$('#menu'),rect=button.getBoundingClientRect();menu.style.left=`${Math.min(innerWidth-153,rect.right-145)}px`;menu.style.top=`${Math.min(innerHeight-126,rect.bottom+3)}px`;menu.classList.add('show');menu.querySelector('[data-menu-action="fixed"]').hidden=!fixedTarget(id)}
+function closeMenu(){$('#menu').classList.remove('show')}
+function menuAction(action){const r=liveResource(state.menuResource);if(!r)return;if(action==='preview'){state.surface='map';render();toast(`已在中央定位：${r.title}`)}if(action==='keep'){state.kept.add(r.id);toast(`已保留在右翼：${r.title}`)}if(action==='remove'){state.removed.add(r.id);render();toast(`已移出当前 Snapshot 投影：${r.title}`)}if(action==='fixed'){toast(`已复制固定版本：${fixedTarget(r.id)}`)}closeMenu()}
+function reorganize(){if(state.snapshot==='refreshing')return;state.snapshot='refreshing';render();toast('旧依赖图保持可用，正在校验并生成新结构');setTimeout(()=>{if(state.scenario==='delta'){state.deltaApplied=true;$('#delta-copy').textContent='新增 plugin !205 到第二并行层；原有 MR 层级未改变。';$('#delta').classList.add('show')}state.snapshot='ready';render();toast(state.scenario==='delta'?'新 Snapshot 已原子替换，plugin !205 已归位':'关系已重新校验，结构没有变化')},850)}
+function switchScenario(name){state.scenario=name;state.railWave={};state.railPeekMr=null;state.providerFlip=false;state.deltaApplied=false;state.snapshot='ready';state.removed.clear();const s=SCENARIOS[name];state.selectedMr=s.deliveries[0]?.mrs.find(m=>!m.merged)?.id||s.deliveries[0]?.mrs[0]?.id||'';$('#delta').classList.remove('show');$('#grammar-drawer').classList.remove('show');render();$('#workspace-scroll').scrollTop=0;$('#rail-scroll').scrollTop=0;toast(`已切换场景：${$(`[data-scenario="${name}"]`).textContent}`)}
+function drawConnectors(){
+  $$('.dep-map').forEach(map=>{const svg=map.querySelector('.connectors'),delivery=scenario().deliveries.find(d=>d.id===map.dataset.map);if(!svg||!delivery)return;const base=map.getBoundingClientRect();svg.setAttribute('width',map.scrollWidth);svg.setAttribute('height',map.scrollHeight);svg.setAttribute('viewBox',`0 0 ${map.scrollWidth} ${map.scrollHeight}`);svg.innerHTML=delivery.edges.filter(e=>e.state==='confirmed').map(e=>{const a=map.querySelector(`[data-mr="${e.prerequisite}"]`),b=map.querySelector(`[data-mr="${e.dependent}"]`);if(!a||!b)return '';const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect(),x1=ar.right-base.left,y1=ar.top-base.top+ar.height/2,x2=br.left-base.left,y2=br.top-base.top+br.height/2,m=x1+(x2-x1)/2;return `<path d="M ${x1} ${y1} C ${m} ${y1}, ${m} ${y2}, ${x2} ${y2}"/>`}).join('')})
+}
+let toastTimer;function toast(message){const t=$('#toast');t.textContent=message;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2100)}
+
+$$('[data-scenario]').forEach(b=>b.onclick=()=>switchScenario(b.dataset.scenario));$$('[data-surface]').forEach(b=>b.onclick=()=>{state.surface=b.dataset.surface;render()});$$('[data-inline-surface]').forEach(b=>b.onclick=()=>{state.surface=b.dataset.inlineSurface;render()});
+$('#provider-update').onclick=()=>{const before=allMrs().map(m=>m.id).join('|');state.providerFlip=!state.providerFlip;render();const after=allMrs().map(m=>m.id).join('|');toast(`${state.providerFlip?'Provider：CI 已通过':'Provider：CI 恢复失败'}；MR 位置${before===after?'未改变':'发生异常'}`)};
+$('#doc-lifecycle').onclick=()=>{state.docMerged=!state.docMerged;render();toast(state.docMerged?'文档已合入：默认目标切换为目标分支正式地址，identity 与位置不变':'文档回到评审中：默认目标切回 MR 评审地址')};
+$('#organize').onclick=reorganize;$('#rail-organize').onclick=reorganize;$('#open-map').onclick=()=>{state.surface='map';render()};$('#grammar-toggle').onclick=()=>$('#grammar-drawer').classList.toggle('show');$('#copy-review').onclick=()=>toast('已复制：仓库 / MR / 合并层 / 自身门槛 / 完整远程链接');$('#delta-dismiss').onclick=()=>$('#delta').classList.remove('show');
+$('#menu').onclick=e=>{const b=e.target.closest('[data-menu-action]');if(b)menuAction(b.dataset.menuAction)};document.addEventListener('click',e=>{if(!e.target.closest('#menu,[data-more-resource]'))closeMenu()});window.addEventListener('resize',()=>requestAnimationFrame(drawConnectors));
+window.__resourceDependencyPrototype={scenario,topology,resolveOpenTarget,getMrOrder:()=>allMrs().map(m=>m.id),state};
+render();
+</script>
+</body>
+</html>

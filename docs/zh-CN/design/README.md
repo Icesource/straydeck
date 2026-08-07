@@ -37,6 +37,7 @@
 | [DD-055](../../design/DD-055-task-map.md) | 跨卡片、跨仓库交付上下文的 AI Task Map | **Accepted，生产实现中** |
 | [DD-056](../../design/DD-056-context-snapshot.md) | Summary Agent 的当前资源 ContextSnapshot | **Proposed** |
 | [DD-057](../../design/DD-057-day-zero-onboarding.md) | Day-zero 安装、近期会话同步与第一张卡引导 | **已实施** |
+| [DD-058](../../design/DD-058-delivery-dependency-map.md) | 以 MR 合并主线组织交付依赖与资源附件 | **功能分支已实现** |
 
 ## 模板
 

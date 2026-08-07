@@ -101,7 +101,7 @@ The content pipeline and runtime control plane have different ownership:
 - Workbench tab order and per-Card Reader layout now share the revisioned
   `workbench_state` command stream. Browser clients send one causal intent at a
   time; they never replace the SQLite state with a DOM/localStorage snapshot.
-  Resource rename/pin/hide choices and Task Map exclusion intent are separate
+  Resource rename/pin/hide choices and Delivery Map exclusion intent are separate
   typed `resource_overrides`; AI structure never overwrites those commands.
 - `terminal-tabs.json` and `reader_state.json` are no longer runtime
   projections or fallbacks. They may be read only by the explicit offline
@@ -175,9 +175,10 @@ claude-stray/
 │   ├── _lifecycle.py             # Card lifecycle transitions
 │   ├── _resources.py             # Resource (MR/PR/CR/issue) link registry
 │   ├── _reader.py                # Local/remote ResourceFact collection and safe opening
-│   ├── _task_map.py              # DD-055 TaskMap schema, Builder and live-fact projection
-│   ├── _task_map_pipeline.py     # Family signals, coalescing and one quiet fallback
-│   ├── task-map-ui.js            # Resource overview/controller inside the existing work surface
+│   ├── _resource_candidates.py   # Mechanical ResourceFact dedupe/evidence candidates
+│   ├── _delivery_map.py          # DD-058 delivery structure, validation and live projection
+│   ├── _delivery_map_pipeline.py # Family signals, coalescing and one quiet fallback
+│   ├── delivery-map-ui.js        # One dependency model projected into center and right rail
 │   ├── _updates.py               # Incremental card update feed
 │   ├── _cost_alarm.py            # Cost/rate alarm: snapshot(), warn/halt levels (DD-004 base)
 │   ├── _cost_log.py              # Shared cost-logger helper (appends to cost_log.jsonl)
@@ -198,7 +199,7 @@ claude-stray/
 │
 ├── prompts/
 │   ├── summarize-session.md      # Layer 1 prompt (per-session digest)
-│   ├── build-task-map.md         # DD-055 family-level resource structure prompt
+│   ├── build-delivery-map.md     # DD-058 family-level delivery structure prompt
 │   └── (classify-cross-session.md removed by DD-033 — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
@@ -296,13 +297,15 @@ Two most important paths:
 The latency-sensitive hook path is separate: Claude's `live-hook.sh` and
 Codex's `codex-hook.py` decode the payload once through `_hook_runtime.py`,
 persist live state, and derive only bounded parent/sub-card coordination in the
-same Python process. DD-055 Task Map content is human-facing and is not injected
+same Python process. DD-058 Delivery Map content is human-facing and is not injected
 into `UserPromptSubmit`. SessionStart/Stop record location/live state
 synchronously, then enqueue detached pipeline work through
 `pipeline-trigger.sh`; bursts are drained sequentially rather than starting
 overlapping extractors. Per-session summaries may emit a small
-`resource_map_signal`; `_task_map_pipeline.py` coalesces those signals by stable
-root Card and dispatches the separate family-level Builder asynchronously.
+`resource_map_signal`; `_delivery_map_pipeline.py` coalesces those signals by
+stable root Card and dispatches the separate family-level Builder asynchronously.
+`_resource_candidates.py` supplies only deduplicated ResourceFact candidates;
+it does not know deliveries, dependencies, merge waves or UI placement.
 
 ---
 

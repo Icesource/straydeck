@@ -333,7 +333,7 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     if (fm.get("awaiting_user") or "").strip():
         init["awaiting_user"] = fm["awaiting_user"].strip()
     signal = (fm.get("resource_map_signal") or "none").strip().lower()
-    if signal not in {"none", "refresh", "new_epoch"}:
+    if signal not in {"none", "refresh"}:
         signal = "none"
     init["resource_map_signal"] = signal
     init["resource_map_signal_at"] = (

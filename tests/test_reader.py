@@ -176,6 +176,8 @@ def test_explicit_committed_document_in_linked_worktree_is_a_card_resource(tmp_p
     assert [r["title"] for r in files] == ["Card lifecycle"]
     assert files[0]["raw_title"] == "DD-048.md"
     assert files[0]["subtitle"] == "workspace-design · docs/design/DD-048.md"
+    assert len(files[0]["repository_id"]) == 20
+    assert files[0]["logical_path"] == "docs/design/DD-048.md"
     content = reg.content(files[0]["id"], "card::linked")
     assert content and content["text"] == "# Card lifecycle\n"
 

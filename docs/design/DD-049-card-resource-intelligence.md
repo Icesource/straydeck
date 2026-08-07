@@ -239,17 +239,18 @@ Codex 必须遵守同一 JSON 契约。
 对应 diff。提交时间线只在卡片位于非 main/master 分支且确实领先基线时出现；它用于理解
 子卡/worktree 的阶段性成果，不提供无边界的仓库 `git log` 浏览器。
 
-### 9.1 与 DD-055 Task Map 的展示分工
+### 9.1 与 DD-058 Delivery Map 的展示分工
 
 DD-049 的类型分组是机械事实层的即时首帧和失败降级，不再是长跑卡片的最终信息架构。存在一份
-有效 DD-055 Task Map Projection 时，普通卡片右翼与中央资源总览都按同一份 `phase + relations`
-展示任务脉络；类型、状态、URL、文件内容和隐藏覆盖仍由 DD-049 Reader/Provider 负责。
+有效 DD-058 Delivery Map Projection 时，普通卡片右翼与中央资源工作区都投影同一份
+`Delivery + MR dependency + attachment scope`；类型、状态、URL、文件内容和隐藏覆盖仍由
+DD-049 Reader/Provider 负责。
 
-- Task Map 只能重排和解释已采集资源，不能创造资源、状态、所有权或依赖；
-- 没有关系证据时按阶段并列，并明确显示“顺序未确认”；
-- Task Map 尚未生成、读取失败或当前卡没有准入资源时，立即退回本节的稳定类型分组；
-- 点击当前卡自己的节点继续复用 Reader；跨子卡节点先进入同一 Task Map 的详情，再由原资源能力打开；
-- 卡片切换后，旧卡的异步 Task Map 结果不得覆盖新卡右翼。
+- Delivery Map 只能组织和解释已采集资源，不能创造资源、状态、所有权或依赖确认；
+- 只有已确认的 MR 依赖参与合并层计算；没有证据的 MR 并列或进入“待归位”；
+- Delivery Map 尚未生成、读取失败或当前卡没有准入资源时，立即退回本节的稳定类型分组；
+- 点击 MR/附件仍由 Reader/Provider 的打开 resolver 决定，不复制 URL 判断；
+- 卡片切换后，旧卡的异步 Delivery Map 结果不得覆盖新卡右翼。
 
 LAN 下的本地 HTML/图片/PDF preview 必须在自身 URL 携带当前 `k` token，不能只依赖页面首次加载
 种下的 cookie；这既覆盖浏览器清理/限制 cookie 的情况，也避免 iframe 单独导航时退回 401。
