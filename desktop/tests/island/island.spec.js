@@ -50,7 +50,9 @@ async function mount(page, { data = DATA, live = LIVE } = {}) {
     window.__ISLAND_MOCK = { data, live };
   }, { data, live });
   await page.goto(ISLAND);
-  await page.waitForSelector('.L3 .leaf, .mind .leaf', { timeout: 8000 }).catch(() => {});
+  // L1 is the always-rendered contract. Waiting for an L3 leaf made an
+  // all-idle fixture burn the full timeout because quiet bands are collapsed.
+  await page.waitForFunction(() => document.querySelector('#spectrum')?.children.length > 0);
 }
 
 test('L3 主卡-子卡:顶层只列主卡(7),子卡嵌套为 .sub;父卡上卷 needs + ⑃1', async ({ page }) => {
@@ -107,6 +109,28 @@ test('L1 两排光谱:上排只有7张主卡,下排用2个小点显示子卡状�
   expect(mainTitles.join('\n')).not.toContain('DD-044 桌面壳');
   // 注意力一等公民:按分带分组,不按目录 → 3 个分带组(needs/running/idle)
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
+});
+
+test('L1 主卡条有可读基线,并随子卡数自动伸长包住所有状态点', async ({ page }) => {
+  const children = Array.from({ length: 8 }, (_, i) => ({
+    id: `child-${i}`, name: `子卡${i + 1}`, parent_id: 'root', sessions: [`child-sid-${i}`],
+    attention_phase: ['running', 'done_unread', 'idle'][i % 3],
+  }));
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'width', initiatives: [
+    { id: 'root', name: '多子卡主卡', sessions: ['root-sid'], attention_phase: 'idle' },
+    ...children,
+  ] }] } }, live: {} });
+
+  const geometry = await page.locator('#spectrum .radar-card').evaluate(card => {
+    const seg = card.querySelector('.seg').getBoundingClientRect();
+    const dots = [...card.querySelectorAll('.subdot')].map(dot => dot.getBoundingClientRect());
+    return { segWidth: seg.width, segLeft: seg.left, segRight: seg.right,
+      firstDotLeft: dots[0].left, lastDotRight: dots[dots.length - 1].right };
+  });
+  expect(await page.locator('#spectrum .subdot').count()).toBe(8);
+  expect(geometry.segWidth).toBeGreaterThanOrEqual(24);
+  expect(geometry.segLeft).toBeLessThanOrEqual(geometry.firstDotLeft);
+  expect(geometry.segRight).toBeGreaterThanOrEqual(geometry.lastDotRight);
 });
 
 test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避免旧暂停卡变闲置', async ({ page }) => {
