@@ -99,11 +99,11 @@ if _srv_up; then
     0) echo "  ✓ serve   : 已是当前源码              ($(_h "$WORKTREE_ROOT/bin/serve.py" | cut -c1-10))" ;;
     *) echo "  · serve   : 复用 9876（无法取得启动时刻）" ;;
   esac
-  echo "  cache = $MAIN_CACHE；退出桌面端不会停止外部 serve。"
+  echo "  cache = ${MAIN_CACHE}；退出桌面端不会停止外部 serve。"
 else
   export STRAY_DESKTOP_MANAGE_SERVE=1
   echo "→ 9876 尚未启动：本次由桌面 Overlay 托管当前源码的 serve"
-  echo "  cache = $MAIN_CACHE；退出桌面端时一起收回该子进程。"
+  echo "  cache = ${MAIN_CACHE}；退出桌面端时一起收回该子进程。"
 fi
 echo "  ✓ cockpit : serve 每请求从磁盘读(no-store)  ($(_h "$WORKTREE_ROOT/bin/cockpit.html" | cut -c1-10))"
 echo "  → 本次启动：Rust 已确保最新；cockpit 打开即最新"
