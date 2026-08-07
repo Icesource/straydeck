@@ -1295,10 +1295,12 @@ def test_workbench_terminal_projection_uses_current_session_or_attempt_token(sto
         bound["card_id"]: {
             "card_id": bound["card_id"], "name": "", "agent": "claude",
             "parent_card_id": "", "parent_identity": "",
+            "origin_identity": "bound-session",
         },
         pending["card_id"]: {
             "card_id": pending["card_id"], "name": "", "agent": "claude",
             "parent_card_id": "", "parent_identity": "",
+            "origin_identity": "",
         },
     }
 

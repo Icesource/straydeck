@@ -231,11 +231,12 @@ def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
                 "sid": "sid-compact-first", "kind": "card",
                 "card_id": first["card_id"], "name": "", "agent": "claude",
                 "parent_card_id": "", "parent_sid": "",
+                "origin_sid": "sid-compact-first",
             },
             {
                 "sid": "new-compact-second", "kind": "card",
                 "card_id": second["card_id"], "name": "", "agent": "claude",
-                "parent_card_id": "", "parent_sid": "",
+                "parent_card_id": "", "parent_sid": "", "origin_sid": "",
             },
         ],
     }

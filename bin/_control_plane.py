@@ -2334,7 +2334,9 @@ class Store:
                 for row in con.execute(
                     "SELECT c.id,c.name,c.agent,c.parent_id,c.current_session_id,"
                     "a.token,p.current_session_id AS parent_session_id,"
-                    "pa.token AS parent_token "
+                    "pa.token AS parent_token,"
+                    "(SELECT s.sid FROM sessions s WHERE s.card_id=c.id "
+                    " ORDER BY s.ordinal,s.sid LIMIT 1) AS origin_session_id "
                     "FROM cards c LEFT JOIN launch_attempts a "
                     "ON a.id=c.current_attempt_id "
                     "LEFT JOIN cards p ON p.id=c.parent_id "
@@ -2352,6 +2354,14 @@ class Store:
                             "parent_card_id": str(row["parent_id"] or ""),
                             "parent_identity": str(
                                 row["parent_session_id"] or row["parent_token"] or ""
+                            ),
+                            # Dashboard summaries keep the physical transcript
+                            # identity while a resumed Codex runtime can report
+                            # a newer process-scoped SessionStart id.  Project
+                            # both so the work surface can join the stable Card
+                            # back to its derived dashboard row.
+                            "origin_identity": str(
+                                row["origin_session_id"] or ""
                             ),
                         }
             return {

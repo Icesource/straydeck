@@ -720,6 +720,7 @@ def _control_terminal_tabs_doc(store=None) -> dict:
                 "agent": str(meta.get("agent") or ""),
                 "parent_card_id": str(meta.get("parent_card_id") or ""),
                 "parent_sid": str(meta.get("parent_identity") or ""),
+                "origin_sid": str(meta.get("origin_identity") or ""),
             })
         tabs.append(item)
     return {
@@ -3084,6 +3085,92 @@ def _rekey_bound_card_terminals(store=None) -> list[tuple[str, str]]:
         for old_identity, current_sid in rekeyed:
             _replace_terminal_tab_identity(old_identity, current_sid)
     return rekeyed
+
+
+def _adopt_live_card_terminal(identity: str, store=None) \
+        -> tuple[dict | None, dict | None]:
+    """Resolve one Session alias to the Card's sole live terminal driver.
+
+    A Codex resume can emit a new SessionStart identity while continuing the
+    original on-disk rollout.  Dashboard rows, workbench tabs and hooks may
+    therefore ask for different Session aliases of the same stable Card.  The
+    holder is the actual driver: reuse it and move only the compatibility
+    projection.  If two distinct holders are alive, fail closed instead of
+    silently attaching to one or spawning a third divergent driver.
+    """
+    store = store or _control_store()
+    if store is None:
+        return _TERMINALS.get(identity), None
+    try:
+        card_id = store.resolve_card_id(identity)
+    except Exception:
+        return _TERMINALS.get(identity), None
+    if not card_id:
+        return _TERMINALS.get(identity), None
+
+    def driver_key(entry: dict) -> tuple:
+        holder_id = str((entry or {}).get("holder_id") or "")
+        if holder_id:
+            return ("holder", holder_id)
+        holder = str((entry or {}).get("holder") or "")
+        name = str((entry or {}).get("name") or "")
+        namespace = str((entry or {}).get("holder_namespace") or "")
+        if holder and name:
+            return ("holder-name", holder, namespace, name)
+        return ("adapter", str((entry or {}).get("adapter_id") or ""),
+                int((entry or {}).get("pid") or 0))
+
+    def live(entry: dict) -> bool:
+        if (entry or {}).get("holder"):
+            return _holder_session_alive(entry, force=True)
+        return _pid_alive((entry or {}).get("pid"))
+
+    candidates = [
+        (key, entry) for key, entry in list(_TERMINALS.items())
+        if str((entry or {}).get("card_id") or "") == card_id and live(entry)
+    ]
+    drivers: dict[tuple, list[tuple[str, dict]]] = {}
+    for key, entry in candidates:
+        drivers.setdefault(driver_key(entry), []).append((key, entry))
+    if len(drivers) > 1:
+        return None, {
+            "error": "duplicate_live_card_holders",
+            "hint": "同一卡片存在多个仍存活的 Agent holder；已拒绝随机切换或再启动一份。",
+            "retryable": False,
+            "card_id": card_id,
+            "holders": [
+                {"sid": key, "name": str(entry.get("name") or "")}
+                for group in drivers.values() for key, entry in group
+            ],
+        }
+    if not drivers:
+        return _TERMINALS.get(identity), None
+
+    aliases = next(iter(drivers.values()))
+    winner_key, winner = max(
+        aliases,
+        key=lambda item: (
+            int(item[1].get("pid") is not None
+                and item[1].get("port") is not None),
+            int(bool(item[1].get("adapter_id"))),
+            float(item[1].get("spawned_at") or 0),
+        ),
+    )
+    changed = winner_key != identity or len(aliases) > 1
+    if changed:
+        for alias, _entry in aliases:
+            _TERMINALS.pop(alias, None)
+        winner["session_id"] = identity
+        _TERMINALS[identity] = winner
+        if not _persist_terminal_registry():
+            print(
+                f"[serve] deferred Card terminal adoption: {winner_key}->{identity}",
+                file=sys.stderr,
+            )
+        for alias, _entry in aliases:
+            if alias != identity:
+                _replace_terminal_tab_identity(alias, identity)
+    return winner, None
 
 
 def _bind_captured_sessions() -> list[tuple[str, str]]:
@@ -7425,6 +7512,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         if not sid:
             return self._reply(400, {"error": "sid required"})
         store = _control_store()
+        card_id = ""
         if store is not None:
             try:
                 card_id = store.resolve_card_id(sid)
@@ -7454,13 +7542,22 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # direct click can miss the still-live token terminal and start a
         # second driver for the same rollout.
         _rekey_captured_terminals()
-        # 同一 sid 串行 → 预热与点击不会各自 spawn(见 _term_lock)。后到的那个直接走 reused。
-        with _term_lock(sid):
-            return self._open_terminal(sid, body, ttyd)
+        # A Card may be addressed by its original transcript SID, a resumed
+        # process SID, or the launch token. Serialize those aliases together
+        # and open the current identity. SID-only locking allowed two aliases
+        # to concurrently resume the same Card into divergent holders.
+        if card_id and card:
+            sid = str(card.get("current_session_id") or sid)
+        lock_identity = card_id or sid
+        with _term_lock(lock_identity):
+            _rekey_bound_card_terminals(store)
+            return self._open_terminal(sid, {**body, "sid": sid}, ttyd)
 
     def _open_terminal(self, sid: str, body: dict, ttyd: str):
         """真正的开终端,已在 _term_lock(sid) 保护下:复用 → probe → 拆陈旧 → spawn。"""
-        ex = _TERMINALS.get(sid)
+        ex, conflict = _adopt_live_card_terminal(sid)
+        if conflict:
+            return self._reply(409, conflict)
         # Compatibility recovery: older reapers dropped the ttyd entry even
         # though the original token-named holder remained alive. Recover its
         # name from the create registry before making any resume decision.

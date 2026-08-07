@@ -3215,7 +3215,8 @@
       if(!item||item.kind!=='card'||!item.sid||!item.card_id)continue;
       TERMINAL_CARD_META.set(item.sid,{
         card_id:item.card_id,name:item.name||'',agent:item.agent||'',
-        parent_card_id:item.parent_card_id||'',parent_session_id:item.parent_sid||''
+        parent_card_id:item.parent_card_id||'',parent_session_id:item.parent_sid||'',
+        origin_session_id:item.origin_sid||''
       });
     }
   }
@@ -3425,7 +3426,9 @@
     const direct=rows.find(r=>r.session===sid||(r.sessions||[]).includes(sid));
     if(direct)return direct;
     const meta=TERMINAL_CARD_META.get(sid);if(!meta)return undefined;
-    const card=rows.find(r=>r.id===meta.card_id);
+    const origin=meta.origin_session_id||'';
+    const card=rows.find(r=>r.id===meta.card_id)
+      ||(origin&&rows.find(r=>r.session===origin||(r.sessions||[]).includes(origin)));
     if(card)return {...card,session:sid,sessions:[...new Set([...(card.sessions||[]),sid])],parent_session_id:meta.parent_session_id||card.parent_session_id||''};
     return {id:meta.card_id,name:meta.name||sid.slice(0,8),agent:meta.agent||'agent',session:sid,sessions:[sid],parent_session_id:meta.parent_session_id||'',children:[],band:'idle'};
   }
@@ -3822,6 +3825,11 @@
       const meta=TERMINAL_CARD_META.get(rootSid);
       if(meta&&meta.card_id) root=top.find(r=>r.id===meta.card_id);
     }
+    // A stable Card can be newer than the derived dashboard's mechanical
+    // card::<origin-sid> row. findRowForSid joins through origin_session_id and
+    // also synthesizes a root for a brand-new Card, so the family rail remains
+    // visible even when there are zero children.
+    if(!root) root=findRowForSid(rootSid);
     if(!root) return null;
     return {root, kids:root.children||[]};
   }
