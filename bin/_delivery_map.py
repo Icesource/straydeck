@@ -22,6 +22,7 @@ from _resource_candidates import (
     build_candidates,
     candidate_revision,
     project_title,
+    repo_coordinate,
     repo_name,
 )
 
@@ -361,6 +362,8 @@ def _resource_row(candidate: dict) -> dict:
         "title": project_title(candidate),
         "status": str(fact.get("status") or ""),
         "repo": repo_name(fact),
+        "repo_full": repo_coordinate(fact),
+        "summary": str(fact.get("summary") or ""),
         "ref": str(fact.get("ref_id") or ""),
         "url": str(fact.get("url") or ""),
         "locator": str(fact.get("locator") or fact.get("subtitle") or ""),

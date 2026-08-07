@@ -20,7 +20,7 @@ def family():
             "id": "mr-core", "card_id": "card-root", "type": "url",
             "resource_type": "mr", "ref_id": "193",
             "title": "Snapshot 核心模型", "subtitle": "core · !193",
-            "repo_name": "core", "url": "https://code.test/core/-/merge_requests/193",
+            "repo_name": "stray/core", "url": "https://code.test/core/-/merge_requests/193",
             "status": "merged", "provider_identity": "gl-mr:core:193",
             "provenance": ["provider_relation"],
             "gates": {
@@ -205,6 +205,21 @@ def test_same_repository_document_has_one_stable_identity_across_cards():
     assert projected["open_target"] == {
         "state": "ready", "kind": "reader", "resource_id": "reader-root",
     }
+
+
+def test_resource_projection_keeps_readable_and_full_repository_names():
+    root, cards, resources = family()
+    resources["card-root"][0]["summary"] = "稳定资源事实模型。"
+    candidate = next(
+        row for row in delivery_map.build_candidates(root, cards, resources)
+        if row["resource_id"] == "mr-core"
+    )
+
+    projected = delivery_map._resource_row(candidate)
+
+    assert projected["repo"] == "core"
+    assert projected["repo_full"] == "stray/core"
+    assert projected["summary"] == "稳定资源事实模型。"
 
 
 def test_gate_projection_only_uses_typed_provider_facts():

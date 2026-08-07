@@ -1,9 +1,9 @@
 /* DD-057 Delivery Map projection.
  *
- * The data model remains a delivery graph, but the product deliberately does
- * not draw one.  The center renders merge order as quiet batches; the right
- * rail compresses those batches into completed/current/waiting navigation and
- * reveals gates/attachments one item at a time.
+ * The center keeps the quiet merge-order view.  The right rail is a separate,
+ * compact projection: resources are switched by type and confirmed MR
+ * dependencies are drawn in a fixed-width git-style trace.  It never indents
+ * rows or turns the rail into a general graph editor.
  */
 (() => {
   'use strict';
@@ -21,6 +21,7 @@
     request: 0,
     poll: 0,
     choice: null,
+    railTabs: Object.create(null),
   };
   let callbacks = {
     origin: () => location.origin === 'null' ? 'http://127.0.0.1:9876' : location.origin,
@@ -68,13 +69,17 @@
       .termres .dm-rail-shell{height:100%;min-height:0;display:flex;flex-direction:column;background:transparent;color:var(--ink);font-family:var(--sans)}
       .dm-rail-head{padding:15px 14px 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.30)}.dm-rail-kicker{display:flex;align-items:center;color:var(--ink-faint);font:9px var(--mono);letter-spacing:.12em;text-transform:uppercase}.dm-rail-kicker span{margin-left:auto;color:var(--done)}.dm-rail-head h2{margin:6px 0 3px;font-size:14px;font-weight:650}.dm-rail-head p{margin:0;color:rgba(224,225,232,.58);font-size:11.5px;line-height:1.45}
       .dm-rail-scroll{flex:1;min-height:0;overflow:auto;padding:10px 9px 16px;scrollbar-width:thin;scrollbar-color:transparent transparent}.dm-rail-scroll:hover{scrollbar-color:rgba(190,190,200,.20) transparent}
-      .dm-rail-group{margin-bottom:16px}.dm-rail-group-head{display:flex;align-items:center;gap:8px;padding:2px 6px 9px;color:var(--ink-faint);font-size:10px}.dm-rail-group-head::after{content:"";height:1px;flex:1;background:rgba(255,255,255,.055)}.dm-rail-group-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-size:10.5px;font-weight:500}.dm-rail-group-head span{order:3;white-space:nowrap}
-      .dm-rail-wave{margin:0 0 13px}.dm-rail-wave-head{height:23px;display:flex;align-items:center;gap:7px;padding:0 7px;color:var(--ink-faint);font-size:9.5px}.dm-rail-wave-head::after{content:"";height:1px;flex:1;background:rgba(255,255,255,.05)}.dm-rail-wave-head b{font-weight:550;color:var(--ink-dim)}.dm-rail-wave-head span{order:3;white-space:nowrap}.dm-rail-wave-head.current b{color:var(--run)}.dm-rail-wave-head.current::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--run);box-shadow:0 0 7px color-mix(in srgb,var(--run) 48%,transparent)}
-      .dm-rail-list{display:flex;flex-direction:column}.dm-rail-mr{overflow:hidden;border-radius:6px;transition:background .12s}.dm-rail-mr:hover{background:var(--bg-row-hover)}.dm-rail-mr.selected{background:var(--run-bg)}.dm-rail-mr.done{opacity:.62}.dm-rail-row{min-height:48px;display:grid;grid-template-columns:minmax(0,1fr) 27px;align-items:center}.dm-rail-main{min-width:0;display:grid;grid-template-columns:6px minmax(0,1fr);gap:9px;align-items:center;border:0;background:transparent;padding:7px 3px 7px 8px;color:var(--ink);text-align:left;cursor:pointer}.dm-rail-marker{box-sizing:border-box;width:6px;height:6px;border:1px solid var(--ink-faint);border-radius:50%;background:transparent}.dm-rail-mr.bad .dm-rail-marker{border-color:var(--dm-bad);background:var(--dm-bad)}.dm-rail-mr.warn .dm-rail-marker{border-color:var(--needs);background:var(--needs)}.dm-rail-mr.ok:not(.done) .dm-rail-marker{border-color:var(--done);background:var(--done)}.dm-rail-main>span{min-width:0}.dm-rail-main b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}.dm-rail-meta{min-width:0;display:flex!important;gap:5px;align-items:center;margin-top:3px;overflow:hidden;white-space:nowrap;font:9.5px var(--sans)!important;color:var(--ink-faint)}.dm-rail-repo{flex:none;font-family:var(--mono);color:var(--ink-faint)}.dm-rail-repo::after{content:"·";margin-left:5px;color:rgba(224,225,232,.22)}.dm-rail-state{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink-dim)}.dm-rail-state.bad{color:var(--dm-bad)}.dm-rail-state.warn{color:var(--needs)}.dm-rail-state.ok{color:var(--done)}.dm-rail-toggle{width:27px;height:40px;display:grid;place-items:center;border:0;background:transparent;padding:0;color:var(--ink-faint);cursor:pointer}.dm-rail-toggle:hover{color:var(--ink)}.dm-rail-toggle .dm-chevron{font-size:13px}
-      .dm-rail-details{margin:0 7px 8px 13px;padding:2px 7px 8px 14px;border-left:1px solid var(--hair);background:transparent}.dm-rail-gates{display:flex;flex-direction:column;gap:5px;margin-bottom:8px}.dm-rail-gates span{min-width:0;display:grid;grid-template-columns:42px minmax(0,1fr);gap:6px;align-items:baseline}.dm-rail-gates small{color:var(--ink-faint);font-size:9px}.dm-rail-gates b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-size:10px;font-weight:500}.dm-rail-relation{margin:0 0 8px;padding-top:7px;border-top:1px solid var(--hair-soft);color:var(--ink-dim);font-size:10px;line-height:1.5}.dm-rail-attachments{display:flex;flex-direction:column;gap:2px}.dm-rail-attachment{width:100%;height:30px;display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:6px;align-items:center;border:0;border-radius:5px;background:transparent;padding:0 5px;color:var(--ink-dim);text-align:left;cursor:pointer}.dm-rail-attachment:hover{background:var(--bg-row-hover);color:var(--ink)}.dm-rail-attachment b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500}.dm-rail-attachment small{color:var(--ink-faint);font-size:8.5px}
-      .dm-rail-key{margin-top:4px;padding-top:7px;border-top:1px solid var(--hair-soft)}.dm-rail-key h3{display:flex;align-items:center;gap:8px;margin:0;padding:5px 7px 7px;color:var(--ink-faint);font-size:9.5px;font-weight:500}.dm-rail-key h3::after{content:"";height:1px;flex:1;background:rgba(255,255,255,.05)}.dm-key-list{display:flex;flex-direction:column;gap:1px}.dm-key{width:100%;min-height:38px;display:grid;grid-template-columns:31px minmax(0,1fr) auto;gap:7px;align-items:center;border:0;border-radius:6px;background:transparent;padding:0 7px;color:var(--ink-dim);text-align:left;cursor:pointer}.dm-key:hover{background:var(--bg-row-hover)}.dm-key:hover b{color:var(--ink)}.dm-key b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:500}.dm-key small{color:var(--ink-faint);font-size:9px;white-space:nowrap}.dm-rail-more{width:100%;height:32px;border:0;border-radius:6px;background:transparent;color:var(--run);cursor:pointer;text-align:left;padding:0 7px;font-size:10px}.dm-rail-unplaced{margin-top:9px;padding:8px;border:1px dashed color-mix(in srgb,var(--needs) 35%,var(--hair));border-radius:6px;background:var(--needs-bg);color:var(--ink-dim);font-size:10px;line-height:1.45}.dm-rail-unplaced b{color:var(--needs)}
-      .dm-rail-foot{height:42px;display:flex;align-items:center;padding:0 12px;border-top:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.30)}.dm-rail-foot button{height:28px;border:0;background:transparent;color:var(--run);padding:0;cursor:pointer;font-size:10.5px;text-align:left}.dm-rail-foot button:hover{color:var(--ink)}
-      .dm-compact{display:flex;flex-direction:column}.dm-compact-head{height:35px;display:flex;align-items:center;margin:0 6px 9px;border-bottom:1px solid var(--hair-soft);color:var(--dm-faint);font-size:10px}.dm-compact-head b{color:var(--dm-dim);font-weight:550}.dm-compact-head span{margin-left:5px}.dm-compact-head button{margin-left:auto;border:0;background:transparent;color:var(--dm-run);cursor:pointer;font-size:10px}.dm-compact .dm-rail-group{margin-bottom:8px}
+      .dm-rail-shell>.dm-resource-tabs,.dm-compact>.dm-resource-tabs{height:43px;flex:none;display:grid;grid-template-columns:repeat(4,1fr);padding:0 8px;border-bottom:1px solid var(--hair-soft);background:rgba(26,27,32,.48)}.dm-resource-tab{position:relative;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;font-size:10.5px;white-space:nowrap}.dm-resource-tab:hover{color:var(--ink-dim)}.dm-resource-tab.on{color:var(--ink)}.dm-resource-tab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:1px;background:var(--run)}.dm-resource-tab .count{margin-left:3px;color:var(--ink-faint);font:9px var(--mono)}
+      .dm-compact{height:auto;min-height:0;flex:1;display:flex;flex-direction:column}.dm-compact>.dm-rail-scroll{padding:10px 9px 18px}.dm-resource-panel{min-height:100%}.dm-resource-panel[hidden]{display:none}.dm-panel-summary{height:31px;display:flex;align-items:center;gap:6px;padding:0 7px;margin-bottom:5px;color:var(--ink-faint);font-size:9.5px}.dm-panel-summary strong{font-weight:550;color:var(--ink-dim)}.dm-panel-summary span:last-child{margin-left:auto}
+      .dm-rail-delivery+.dm-rail-delivery{margin-top:12px;padding-top:9px;border-top:1px solid var(--hair-soft)}.dm-rail-delivery-head{height:25px;display:flex;align-items:center;gap:7px;padding:0 7px;color:var(--ink-faint);font:9px var(--mono)}.dm-rail-delivery-head::after{content:"";height:1px;flex:1;background:var(--hair-soft)}.dm-rail-delivery-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-weight:550}.dm-rail-delivery-head span{order:3;white-space:nowrap}
+      .dm-dependency-order{position:relative;display:flex;flex-direction:column;gap:1px}.dm-dependency-graph{position:absolute;z-index:2;left:4px;top:0;width:26px;overflow:visible;pointer-events:none}.dm-dependency-graph .edge{fill:none;stroke:rgba(121,174,210,.5);stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:opacity .12s,stroke .12s,stroke-width .12s}.dm-dependency-graph .node{stroke-width:1.15;vector-effect:non-scaling-stroke;transition:opacity .12s,stroke-width .12s}.dm-dependency-graph .node.warn{fill:var(--needs);stroke:var(--needs)}.dm-dependency-graph .node.bad{fill:var(--dm-bad);stroke:var(--dm-bad)}.dm-dependency-graph .node.ok{fill:var(--done);stroke:var(--done)}.dm-dependency-graph .node.done{fill:var(--bg-elev);stroke:var(--ink-faint)}.dm-dependency-order.tracing .dm-dependency-graph .edge:not(.active),.dm-dependency-order.tracing .dm-dependency-graph .node:not(.active){opacity:.08}.dm-dependency-graph .edge.active{opacity:1;stroke:#8fc3e5;stroke-width:1.8}.dm-dependency-graph .node.active{opacity:1;stroke-width:2}
+      .dm-dependency-order .dm-rail-mr{height:55px;min-height:55px;overflow:visible;border-radius:7px;background:transparent;opacity:1;transition:opacity .12s ease,background .12s ease}.dm-dependency-order .dm-rail-mr:hover,.dm-dependency-order .dm-rail-mr.selected{background:var(--bg-row-hover)}.dm-dependency-order .dm-rail-mr.selected{box-shadow:inset 2px 0 var(--mr)}.dm-dependency-order.tracing .dm-rail-mr:not(.relation-source):not(.relation-linked){opacity:.27}.dm-dependency-order .dm-rail-mr.relation-source{background:var(--bg-row-hover)}.dm-dependency-order .dm-rail-mr.relation-linked{background:rgba(121,174,210,.075)}.dm-dependency-order .dm-rail-mr.done{opacity:.5}.dm-dependency-order .dm-rail-mr.done .dm-rail-title{color:var(--ink-dim)}.dm-dependency-order .dm-rail-mr.done .dm-signal{color:var(--ink-faint)}.dm-dependency-order .dm-rail-mr.done:hover,.dm-dependency-order .dm-rail-mr.done.selected,.dm-dependency-order .dm-rail-mr.done.relation-source,.dm-dependency-order .dm-rail-mr.done.relation-linked{opacity:.82}
+      .dm-dependency-order .dm-rail-main{box-sizing:border-box;width:100%;height:55px;min-height:55px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title status" "meta meta";gap:3px 8px;align-content:center;border:0;border-radius:7px;background:transparent;padding:8px 7px 8px 35px;color:var(--ink);text-align:left;cursor:pointer}.dm-dependency-order .dm-rail-title{grid-area:title;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}.dm-mr-status{grid-area:status;align-self:center;justify-self:end;color:var(--ink-faint);font-size:9px;white-space:nowrap}.dm-mr-status.warn{color:var(--needs)}.dm-mr-status.bad{color:var(--dm-bad)}.dm-mr-status.ok{color:var(--done)}.dm-mr-status.done{color:var(--ink-faint)}
+      .dm-dependency-order .dm-rail-meta{grid-area:meta;min-width:0;display:flex!important;align-items:center;gap:7px;margin:0;overflow:visible;color:var(--ink-faint);font:9px var(--mono)!important}.dm-dependency-order .dm-rail-repo{min-width:0;flex:1 1 auto;display:inline-flex;align-items:center;gap:5px;color:#9899a1;cursor:help;font-family:var(--mono)}.dm-dependency-order .dm-rail-repo::after{content:none}.dm-rail-repo svg{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}.dm-repo-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dm-signal-set{display:flex;flex:none;align-items:center;gap:2px;margin-left:auto}.dm-signal{height:21px;min-width:23px;display:inline-flex;align-items:center;justify-content:center;gap:2px;border:0;border-radius:5px;background:transparent;padding:0 4px;color:var(--ink-faint);cursor:help;font:8.5px var(--mono)}.dm-signal:hover{background:rgba(255,255,255,.07)}.dm-signal svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.dm-signal.ok{color:var(--done)}.dm-signal.warn{color:var(--needs)}.dm-signal.bad{color:var(--dm-bad)}.dm-signal.idle{color:var(--ink-faint)}
+      .dm-flat-list{display:flex;flex-direction:column;gap:2px}.dm-flat-row{box-sizing:border-box;width:100%;min-height:50px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title state" "meta state";gap:3px 8px;align-content:center;border:0;border-radius:7px;background:transparent;padding:8px;color:var(--ink);text-align:left;cursor:pointer}.dm-flat-row:hover{background:var(--bg-row-hover)}.dm-flat-title{grid-area:title;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:550}.dm-flat-meta{grid-area:meta;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-faint);font:9.5px var(--mono)}.dm-flat-state{grid-area:state;align-self:center;color:var(--ink-dim);font-size:9.5px;white-space:nowrap}.dm-flat-state.ok{color:var(--done)}.dm-flat-state.warn{color:var(--needs)}.dm-flat-state.bad{color:var(--dm-bad)}.dm-panel-empty{padding:42px 15px;color:var(--ink-faint);text-align:center;font-size:11px;line-height:1.7}
+      .dm-hover-tip{position:fixed;z-index:100001;width:228px;box-sizing:border-box;padding:10px 11px;border:1px solid #484951;border-radius:8px;background:#222329;color:var(--ink);box-shadow:0 14px 38px rgba(0,0,0,.5);pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity .12s,transform .12s}.dm-hover-tip.show{opacity:1;transform:translateY(0)}.dm-hover-tip strong{display:block;margin-bottom:4px;font-size:10.5px;font-weight:600}.dm-hover-tip p{margin:0;color:var(--ink-dim);font-size:10px;line-height:1.55;text-wrap:pretty}
+      .dm-mr-preview{position:fixed;z-index:100000;width:282px;box-sizing:border-box;padding:13px 14px 12px;border:1px solid #474850;border-radius:9px;background:rgba(32,33,39,.98);color:var(--ink);box-shadow:0 18px 48px rgba(0,0,0,.48);pointer-events:none;opacity:0;transform:translateX(5px);transition:opacity .12s ease,transform .12s ease}.dm-mr-preview::after{content:"";position:absolute;right:-5px;top:24px;width:8px;height:8px;border-top:1px solid #474850;border-right:1px solid #474850;background:#202127;transform:rotate(45deg)}.dm-mr-preview.show{opacity:1;transform:translateX(0)}.dm-mr-preview-head{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:var(--ink-faint);font:9px var(--mono)}.dm-mr-preview-repo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dm-mr-preview-state{margin-left:auto;white-space:nowrap}.dm-mr-preview-state.warn{color:var(--needs)}.dm-mr-preview-state.bad{color:var(--dm-bad)}.dm-mr-preview-state.ok{color:var(--done)}.dm-mr-preview-title{display:block;font-size:12px;font-weight:620;line-height:1.45;text-wrap:pretty}.dm-mr-preview-purpose{margin:7px 0 9px;color:var(--ink-dim);font-size:10px;line-height:1.55;text-wrap:pretty}.dm-mr-preview-purpose:empty{display:none}.dm-mr-preview-facts{margin:0;border-top:1px solid var(--hair-soft)}.dm-mr-preview-fact{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;padding-top:7px;margin-top:7px}.dm-mr-preview-fact[hidden]{display:none}.dm-mr-preview-fact dt{color:var(--ink-faint);font-size:9px}.dm-mr-preview-fact dd{min-width:0;margin:0;color:var(--ink-dim);font-size:9.5px;line-height:1.45;text-wrap:pretty}.dm-mr-preview-fact.attention dd{color:var(--ink)}
+      .dm-rail-foot{height:42px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid rgba(255,255,255,.06);background:rgba(20,20,25,.30);color:var(--ink-faint);font-size:9.5px}.dm-rail-foot span{margin-left:auto;color:var(--run)}.dm-rail-foot button{height:28px;border:0;background:transparent;color:var(--run);padding:0;cursor:pointer;font-size:10px}
       .dm-resource-menu{position:fixed;z-index:99999;min-width:150px;padding:4px;border:1px solid #42434d;border-radius:6px;background:#22232a;box-shadow:0 12px 30px rgba(0,0,0,.4)}.dm-resource-menu button{display:block;width:100%;height:31px;border:0;background:transparent;color:#c7c5cd;text-align:left;padding:0 8px;cursor:pointer;font-size:10.5px}.dm-resource-menu button:hover{background:#2b2c34;color:#fff}.dm-choice-backdrop{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:rgba(9,9,12,.7)}.dm-choice{width:min(380px,calc(100% - 40px));padding:18px;border:1px solid #41434d;border-radius:8px;background:#1d1e24;box-shadow:0 20px 50px rgba(0,0,0,.45)}.dm-choice h3{margin:0;font-size:15px}.dm-choice p{margin:7px 0 13px;color:var(--dm-dim);font-size:11.5px;line-height:1.55}.dm-choice button{width:100%;min-height:34px;margin-top:5px;border:1px solid var(--dm-hair);background:#18191e;color:var(--dm-ink);cursor:pointer}.dm-choice button.close{color:var(--dm-faint)}
       @media(max-width:1460px){.dm-scroll{padding:22px 20px 42px}.dm-step-list{grid-template-columns:repeat(2,minmax(0,1fr))}.dm-step-list.size-1{grid-template-columns:minmax(0,500px)}.dm-mr-details{grid-template-columns:minmax(165px,.8fr) minmax(200px,1.1fr) auto}.dm-head h1{font-size:19px}}
       @media(max-width:1180px){.dm-step-list,.dm-step-list.size-2{grid-template-columns:1fr}.dm-step-list.size-1{grid-template-columns:1fr}}
@@ -102,7 +107,6 @@
   const placedMrs = () => deliveries().flatMap(delivery => orderedMrs(delivery));
   const allMrs = () => placedMrs().concat(S.data?.unplaced_mrs || []);
   const mrById = id => allMrs().find(row => row.id === id);
-  const deliveryForMr = id => deliveries().find(row => (row.mrs || []).some(mr => mr.id === id));
   const statusText = mr => stateLabel[String(mr?.status || '').toLowerCase()] || mr?.status || (mr?.merged ? '已合并' : '状态未知');
   const typeChip = (type, mini = false) => `<span class="dm-type ${esc(type)}${mini ? ' mini' : ''}">${esc(typeLabel[type] || type || 'LINK')}</span>`;
   const displayTitle = mr => {
@@ -208,18 +212,9 @@
     }).join('')}</div>`;
   }
 
-  function resourceButtons(mr, rail = false, compact = false) {
+  function resourceButtons(mr) {
     const owned = (mr.resource_ids || []).map(resourceById).filter(Boolean);
-    if (!owned.length) return rail ? '' : '<span class="dm-status">暂无附件</span>';
-    if (rail) {
-      const visible = owned.slice(0, 4);
-      return `<div class="dm-rail-attachments">${visible.map(row => {
-        const action = compact
-          ? `onclick="openDeliveryMapRailResource(event,'${esc(S.data?.root_card_id || '')}','','${esc(row.id)}')"`
-          : `data-dm-open-resource="${esc(row.id)}" data-mr-context="${esc(mr.id)}"`;
-        return `<button class="dm-rail-attachment" ${action}>${typeChip(row.type, true)}<b>${esc(row.title)}</b><small>打开</small></button>`;
-      }).join('')}${owned.length > 4 ? `<small>其余 ${owned.length - 4} 项在中央展开</small>` : ''}</div>`;
-    }
+    if (!owned.length) return '<span class="dm-status">暂无附件</span>';
     return owned.map(row => `<span class="dm-res-shell"><button class="dm-res-open" data-dm-open-resource="${esc(row.id)}" data-mr-context="${esc(mr.id)}">${typeChip(row.type, true)}<span>${esc(row.title)}</span></button><button class="dm-res-more" data-dm-resource-menu="${esc(row.id)}" data-mr-context="${esc(mr.id)}" aria-label="资源操作">•••</button></span>`).join('');
   }
 
@@ -280,19 +275,6 @@
     return `<div class="dm-shell"><div class="dm-topbar"><b>交付资源</b><span>任务关系与直接附件</span><button data-dm-refresh>重新整理</button></div><div class="dm-scroll">${S.error ? `<div class="dm-error">整理失败，继续展示上一份有效结果：${esc(S.error)}</div>` : ''}<header class="dm-head"><div><h1>交付顺序</h1><p>${esc(S.data.summary || '当前卡片的代码评审关系与共用资料。')}</p><span class="dm-state ${esc(S.data.map_state || '')}">${['building', 'updating'].includes(S.data.map_state) ? '更新中 · 当前位置保持不变' : S.data.map_state === 'deterministic' ? '顺序尚未确认' : '已整理'}</span></div><div class="dm-head-meta"><b>${stats.actionable} 可推进 · ${stats.waiting} 等待</b><span>${stats.total} 项代码评审 · ${deliveries().length} 项交付</span></div></header>${sharedBand()}<div class="dm-deliveries">${deliveries().map(deliveryHtml).join('') || '<div class="dm-empty">已发现资源，但尚未形成可靠的交付关系。</div>'}</div>${unplacedHtml()}</div>${choiceHtml()}</div>`;
   }
 
-  function railMr(mr, compact = false) {
-    const expanded = S.expandedMr === mr.id;
-    const root = S.rootId || S.data?.root_card_id || '';
-    const openAction = compact ? `onclick="StrayDeliveryMap.openMr('${esc(mr.id)}')"` : `data-dm-open-mr="${esc(mr.id)}"`;
-    const expandAction = compact
-      ? `onclick="event.stopPropagation();StrayDeliveryMap.openAtMr('${esc(root)}','${esc(mr.id)}')"`
-      : `data-dm-toggle-mr="${esc(mr.id)}"`;
-    const state = railState(mr);
-    const rowTone = mr.merged ? 'done' : state.tone;
-    const gateTip = gateFacts(mr).map(fact => `${fact.name} ${gateSummary(fact)}`).join('；');
-    return `<article class="dm-rail-mr ${esc(rowTone)}${expanded ? ' expanded selected' : ''}" data-dm-rail-mr="${esc(mr.id)}"><div class="dm-rail-row"><button class="dm-rail-main" ${openAction}><i class="dm-rail-marker" aria-hidden="true"></i><span><b>${esc(displayTitle(mr))}</b><small class="dm-rail-meta"><span class="dm-rail-repo">${esc(mr.repo || '代码变更')}</span><span class="dm-rail-state ${esc(state.tone)}">${esc(state.text)}</span></small></span></button><button class="dm-rail-toggle" ${expandAction} aria-expanded="${expanded}" title="${esc(gateTip)}"><span class="dm-chevron">⌄</span></button></div>${expanded ? `<div class="dm-rail-details"><div class="dm-rail-gates">${gateFacts(mr).map(fact => `<span><small>${esc(fact.name)}</small><b>${esc(gateSummary(fact))}</b></span>`).join('')}</div><p class="dm-rail-relation">${esc(relationText(mr))}</p>${resourceButtons(mr, true, compact)}</div>` : ''}</article>`;
-  }
-
   function railState(mr) {
     if (mr.merged) return { text: '已合入', tone: 'done' };
     const waiting = (mr.waiting_for || []).filter(id => !mrById(id)?.merged);
@@ -309,66 +291,319 @@
     return { text: statusText(mr), tone: mr.tone || 'ok' };
   }
 
-  function railWaves(delivery, compact = false) {
-    const rows = delivery.mrs || [];
-    const waves = (delivery.waves || []).length ? delivery.waves : [rows.map(mr => mr.id)];
-    const currentIndex = waves.findIndex(ids => ids.some(id => !mrById(id)?.merged));
-    const groups = currentIndex < 0
-      ? [{ tone: 'done', title: '已完成', ids: waves.flat() }]
-      : [
-        { tone: 'done', title: '已完成', ids: waves.slice(0, currentIndex).flat() },
-        { tone: 'current', title: waves[currentIndex].filter(id => !mrById(id)?.merged).length > 1 && delivery.coverage === 'confirmed' ? '现在可并行' : '现在推进', ids: waves[currentIndex] },
-        { tone: 'waiting', title: '等待依赖', ids: waves.slice(currentIndex + 1).flat() },
-      ];
-    return groups.map(group => {
-      const mrs = group.ids.map(mrById).filter(Boolean);
-      if (!mrs.length) return '';
-      return `<section class="dm-rail-wave ${group.tone}"><header class="dm-rail-wave-head ${group.tone}"><b>${group.title}</b><span>${mrs.length} 项</span></header><div class="dm-rail-list">${mrs.map(mr => railMr(mr, compact)).join('')}</div></section>`;
+  function conciseRailState(mr) {
+    if (mr.merged) return { text: '已合并', tone: 'done' };
+    const facts = gateFacts(mr);
+    const blocked = facts.find(fact => gateTone(fact.state) === 'bad');
+    if (blocked) return { text: blocked.key === 'ci' ? 'CI 失败' : '需修改', tone: 'bad' };
+    const review = facts.find(fact => fact.key === 'review');
+    if (review?.state === 'pending') return { text: '待评审', tone: 'warn' };
+    if ((mr.waiting_for || []).some(id => !mrById(id)?.merged)) return { text: '等待', tone: 'warn' };
+    if (review?.state === 'approved') return { text: '已批准', tone: 'ok' };
+    return { text: statusText(mr), tone: mr.tone === 'bad' ? 'bad' : mr.tone === 'ok' ? 'ok' : 'warn' };
+  }
+
+  function remainingCount(fact) {
+    if (!fact || ['approved', 'closed', 'passed', 'waived', 'unknown'].includes(fact.state)) return '';
+    const summary = gateSummary(fact);
+    const ratio = summary.match(/(\d+)\s*\/\s*(\d+)/);
+    if (ratio && fact.key !== 'ci') return String(Math.max(0, Number(ratio[2]) - Number(ratio[1])) || '');
+    const single = summary.match(/(\d+)\s*(?:位|条|项)/);
+    return single ? single[1] : '';
+  }
+
+  const repoIcon = () => '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9H4.7A1.7 1.7 0 0 1 3 10.8V2.5Z"/><path d="M5.3 2.5v10M4.7 10.1h7.8"/></svg>';
+  const reviewIcon = () => '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>';
+  const commentIcon = () => '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.2h10v7H7l-3.5 2.5.8-2.5H3Z"/></svg>';
+
+  function gateSignal(fact) {
+    const count = remainingCount(fact);
+    const icon = fact.key === 'ci' ? 'CI' : fact.key === 'review' ? reviewIcon() : commentIcon();
+    const tone = gateTone(fact.state) || 'idle';
+    return `<span class="dm-signal ${tone}" data-dm-tip-title="${esc(fact.name)}" data-dm-tip-detail="${esc(gateSummary(fact))}" onclick="event.stopPropagation();event.preventDefault()">${icon}${count ? `<b>${esc(count)}</b>` : ''}</span>`;
+  }
+
+  function confirmedEdges(delivery) {
+    return (delivery?.edges || []).filter(edge => edge.state === 'confirmed');
+  }
+
+  function railOrderedMrs(delivery) {
+    const byId = new Map((delivery?.mrs || []).map(mr => [mr.id, mr]));
+    const rows = [], seen = new Set();
+    for (const ids of (delivery?.waves || []).slice().reverse()) {
+      ids.forEach(id => {
+        const row = byId.get(id);
+        if (row && !seen.has(id)) { rows.push(row); seen.add(id); }
+      });
+    }
+    (delivery?.mrs || []).forEach(row => { if (!seen.has(row.id)) rows.push(row); });
+    return rows;
+  }
+
+  function railGraph(delivery, rows) {
+    const rowById = new Map(rows.map((row, index) => [row.id, { row, index }]));
+    const lanes = new Map();
+    for (const ids of delivery?.waves || []) {
+      const visible = ids.filter(id => rowById.has(id));
+      visible.forEach((id, index) => lanes.set(id, visible.length === 1 ? 13 : 5 + (16 * index / (visible.length - 1))));
+    }
+    rows.forEach(row => { if (!lanes.has(row.id)) lanes.set(row.id, 13); });
+    const point = id => ({ x: lanes.get(id) || 13, y: (rowById.get(id)?.index || 0) * 56 + 27.5 });
+    const edges = confirmedEdges(delivery).filter(edge => rowById.has(edge.dependent) && rowById.has(edge.prerequisite));
+    const paths = edges.map(edge => {
+      const from = point(edge.dependent), to = point(edge.prerequisite);
+      const middle = from.y + Math.max(12, Math.min(28, (to.y - from.y) / 2));
+      const d = from.x === to.x
+        ? `M${from.x} ${from.y}V${to.y}`
+        : `M${from.x} ${from.y}V${middle}H${to.x}V${to.y}`;
+      return `<path class="edge" data-dependent="${esc(edge.dependent)}" data-prerequisite="${esc(edge.prerequisite)}" d="${d}"/>`;
     }).join('');
+    const nodes = rows.map(row => {
+      const state = conciseRailState(row), pointValue = point(row.id);
+      return `<circle class="node ${row.merged ? 'done' : esc(state.tone)}" data-node="${esc(row.id)}" cx="${pointValue.x}" cy="${pointValue.y}" r="3"/>`;
+    }).join('');
+    const height = Math.max(1, rows.length * 56 - 1);
+    return `<svg class="dm-dependency-graph" viewBox="0 0 26 ${height}" style="height:${height}px" preserveAspectRatio="none" aria-hidden="true">${paths}${nodes}</svg>`;
+  }
+
+  function relatedMrs(delivery, id) {
+    const ids = new Set();
+    confirmedEdges(delivery).forEach(edge => {
+      if (edge.dependent === id) ids.add(edge.prerequisite);
+      if (edge.prerequisite === id) ids.add(edge.dependent);
+    });
+    return [...ids];
+  }
+
+  function relatedNames(delivery, id, direction) {
+    const ids = confirmedEdges(delivery).filter(edge => direction === 'depends'
+      ? edge.dependent === id : edge.prerequisite === id).map(edge => direction === 'depends' ? edge.prerequisite : edge.dependent);
+    return ids.map(mrById).filter(Boolean).map(displayTitle).join('、');
+  }
+
+  function attentionText(mr) {
+    if (mr.merged) return '已合入目标分支';
+    const facts = gateFacts(mr).filter(fact => ['bad', 'warn'].includes(gateTone(fact.state)));
+    if (facts.length) return facts.slice(0, 2).map(fact => `${fact.name} · ${gateSummary(fact)}`).join('；');
+    return railState(mr).text;
+  }
+
+  function railMr(delivery, mr, compact = false) {
+    const root = S.rootId || S.data?.root_card_id || '';
+    const state = conciseRailState(mr), rowTone = mr.merged ? 'done' : state.tone;
+    const repo = mr.repo || '代码仓库', repoFull = mr.repo_full || repo;
+    const action = compact
+      ? `onclick="StrayDeliveryMap.openRailMr(event,'${esc(root)}','${esc(mr.id)}')"`
+      : `data-dm-open-mr="${esc(mr.id)}"`;
+    const depends = relatedNames(delivery, mr.id, 'depends');
+    const impact = relatedNames(delivery, mr.id, 'impact');
+    const selected = !compact && S.selectedMr === mr.id ? ' selected' : '';
+    return `<article class="dm-rail-mr ${esc(rowTone)}${selected}" data-dm-rail-mr="${esc(mr.id)}" data-dm-related="${esc(relatedMrs(delivery, mr.id).join(' '))}" data-dm-preview-title="${esc(displayTitle(mr))}" data-dm-preview-repo="${esc(repo)}" data-dm-preview-state="${esc(state.text)}" data-dm-preview-tone="${esc(state.tone)}" data-dm-preview-purpose="${esc(mr.summary || '')}" data-dm-preview-depends="${esc(depends)}" data-dm-preview-impact="${esc(impact)}" data-dm-preview-attention="${esc(attentionText(mr))}"><button class="dm-rail-main" ${action}><b class="dm-rail-title">${esc(displayTitle(mr))}</b><span class="dm-mr-status ${esc(state.tone)}">${esc(state.text)}</span><span class="dm-rail-meta"><span class="dm-rail-repo" data-dm-tip-title="仓库" data-dm-tip-detail="${esc(repoFull)}" onclick="event.stopPropagation();event.preventDefault()">${repoIcon()}<span class="dm-repo-name">${esc(repo)}</span></span><span class="dm-signal-set">${gateFacts(mr).map(gateSignal).join('')}</span></span></button></article>`;
   }
 
   function railDelivery(delivery, compact = false) {
-    const rows = orderedMrs(delivery);
-    const showHeader = deliveries().length > 1;
-    return `<section class="dm-rail-group">${showHeader ? `<header class="dm-rail-group-head"><b>${esc(delivery.title)}</b><span>${rows.length} 项</span></header>` : ''}${railWaves(delivery, compact)}</section>`;
+    const rows = railOrderedMrs(delivery), showHeader = deliveries().length > 1;
+    return `<section class="dm-rail-delivery">${showHeader ? `<header class="dm-rail-delivery-head"><b>${esc(delivery.title)}</b><span>${rows.length} 项</span></header>` : ''}<div class="dm-dependency-order">${railGraph(delivery, rows)}${rows.map(mr => railMr(delivery, mr, compact)).join('')}</div></section>`;
   }
 
-  function keyResourcesHtml(compact = false) {
-    const rows = sharedResources();
-    if (!rows.length) return '';
-    const visible = rows.slice(0, 4);
-    const moreAction = compact
-      ? `onclick="event.stopPropagation();StrayDeliveryMap.open('${esc(S.data?.root_card_id || '')}');StrayDeliveryMap.showShared()"`
-      : 'data-dm-show-shared';
-    return `<section class="dm-rail-key"><h3>共用资料</h3><div class="dm-key-list">${visible.map(row => {
-      const action = compact
-        ? `onclick="openDeliveryMapRailResource(event,'${esc(S.data?.root_card_id || '')}','','${esc(row.id)}')"`
-        : `data-dm-open-resource="${esc(row.id)}"`;
-      return `<button class="dm-key" ${action}>${typeChip(row.type, true)}<b>${esc(row.title)}</b><small>${useCount(row.id)} 项</small></button>`;
-    }).join('')}${rows.length > 4 ? `<button class="dm-rail-more" ${moreAction}>其余 ${rows.length - 4} 项在中央查看</button>` : ''}</div></section>`;
+  function resourceRows(type) {
+    if (type === 'MR') return allMrs();
+    if (type === 'DOC' || type === 'ISSUE') return resources().filter(row => row.type === type);
+    return resources().filter(row => !['MR', 'DOC', 'ISSUE'].includes(row.type));
+  }
+
+  function resourceMeta(row) {
+    const count = useCount(row.id);
+    if (count) return `关联 ${count} 个 MR`;
+    return row.locator || row.repo || typeLabel[row.type] || '资源';
+  }
+
+  function flatResourceRow(row, compact) {
+    const root = S.rootId || S.data?.root_card_id || '';
+    const action = compact
+      ? `onclick="StrayDeliveryMap.openRailResource(event,'${esc(root)}','${esc(row.id)}')"`
+      : `data-dm-open-resource="${esc(row.id)}"`;
+    const state = row.status || (row.pinned ? '已保留' : '');
+    const tone = /fail|失败/i.test(state) ? 'bad' : /merged|closed|passed|已合|闭环|通过/i.test(state) ? 'ok' : state ? 'warn' : '';
+    return `<button class="dm-flat-row" ${action}><b class="dm-flat-title">${esc(row.title || '未命名资源')}</b><small class="dm-flat-meta">${esc(resourceMeta(row))}</small>${state ? `<span class="dm-flat-state ${tone}">${esc(state)}</span>` : ''}</button>`;
+  }
+
+  const railTabSpecs = [
+    { id: 'MR', label: 'MR' }, { id: 'DOC', label: '文档' },
+    { id: 'ISSUE', label: 'Issue' }, { id: 'WORK', label: '工作项' },
+  ];
+
+  function railTabsHtml(compact = false) {
+    const root = S.rootId || S.data?.root_card_id || '';
+    const active = railTabSpecs.some(tab => tab.id === S.railTabs[root]) ? S.railTabs[root] : 'MR';
+    const tabs = railTabSpecs.map(tab => `<button class="dm-resource-tab${tab.id === active ? ' on' : ''}" data-dm-tab="${tab.id}" onclick="StrayDeliveryMap.switchRailTab(event,'${tab.id}')">${tab.label} <span class="count">${resourceRows(tab.id).length}</span></button>`).join('');
+    const panels = railTabSpecs.map(tab => {
+      let body;
+      if (tab.id === 'MR') {
+        body = `${deliveries().map(delivery => railDelivery(delivery, compact)).join('')}${(S.data?.unplaced_mrs || []).length ? `<div class="dm-panel-summary"><strong>关系待确认</strong><span>${S.data.unplaced_mrs.length} 项</span></div><div class="dm-dependency-order">${S.data.unplaced_mrs.map(mr => railMr({ edges: [] }, mr, compact)).join('')}</div>` : ''}`;
+      } else {
+        const rows = resourceRows(tab.id);
+        body = rows.length ? `<div class="dm-flat-list">${rows.map(row => flatResourceRow(row, compact)).join('')}</div>` : '<div class="dm-panel-empty">当前没有这类资源</div>';
+      }
+      return `<section class="dm-resource-panel" data-dm-panel="${tab.id}"${tab.id === active ? '' : ' hidden'}>${body || '<div class="dm-panel-empty">当前没有代码评审</div>'}</section>`;
+    }).join('');
+    return `<nav class="dm-resource-tabs" aria-label="资源类型">${tabs}</nav><div class="dm-rail-scroll reader-rail-scroll">${panels}</div>`;
   }
 
   function railHtml() {
-    if (!S.data) return '<div class="dm-rail-shell"><div class="dm-rail-head"><h2>交付资源</h2><p>正在读取资源…</p></div></div>';
-    const stats = deliveryStats(), unplaced = S.data.unplaced_mrs || [];
-    return `<div class="dm-rail-shell"><div class="dm-rail-head"><div class="dm-rail-kicker">当前卡片<span>${['building', 'updating'].includes(S.data.map_state) ? '更新中' : '已整理'}</span></div><h2>交付资源</h2><p>${stats.actionable} 个可推进 · ${stats.waiting} 个等待；展开一项查看详情。</p></div><div class="dm-rail-scroll">${deliveries().map(delivery => railDelivery(delivery)).join('')}${keyResourcesHtml()}${unplaced.length ? `<div class="dm-rail-unplaced"><b>待确认顺序 · ${unplaced.length}</b><br>${esc(unplaced.map(displayTitle).join('；'))}</div>` : ''}</div><div class="dm-rail-foot"><button data-dm-open-delivery>展开交付顺序</button></div></div>`;
+    if (!S.data) return '<div class="dm-rail-shell"><div class="dm-rail-head"><h2>外部资源</h2><p>正在读取资源…</p></div></div>';
+    return `<div class="dm-rail-shell" data-dm-rail-root="${esc(S.rootId)}"><div class="dm-rail-head"><div class="dm-rail-kicker">当前卡片<span>${['building', 'updating'].includes(S.data.map_state) ? '更新中' : '已整理'}</span></div><h2>外部资源</h2><p>按资源类型查看 · 点击按默认方式打开</p></div>${railTabsHtml()}<div class="dm-rail-foot"><button data-dm-open-delivery>查看交付顺序</button><span>悬浮图标看状态</span></div></div>`;
   }
 
   function compactRailHtml(data, ownerId = '') {
-    if (!data || !(data.deliveries || []).length) return '';
+    if (!data || !(data.resources || []).length) return '';
     const previous = { data: S.data, rootId: S.rootId, ownerId: S.ownerId, selectedMr: S.selectedMr, expandedMr: S.expandedMr };
     S.data = data; S.rootId = data.root_card_id || S.rootId; S.ownerId = ownerId || '';
     ensureSelection();
-    const stats = deliveryStats();
-    const html = `<div class="dm-compact"><div class="dm-compact-head"><b>交付脉络</b><span>${stats.actionable} 并行 · ${stats.waiting} 等待</span><button onclick="openDeliveryMap(event,'${esc(data.root_card_id || '')}')">全图 ↗</button></div>${(data.deliveries || []).map(delivery => railDelivery(delivery, true)).join('')}${keyResourcesHtml(true)}</div>`;
+    const html = `<div class="dm-compact" data-dm-rail-root="${esc(data.root_card_id || '')}">${railTabsHtml(true)}<div class="dm-rail-foot">悬浮 MR 看详情<span>悬浮图标看状态</span></div></div>`;
     Object.assign(S, previous);
     return html;
+  }
+
+  function switchRailTab(event, tabId) {
+    event?.stopPropagation?.();
+    const shell = event?.currentTarget?.closest?.('[data-dm-rail-root]');
+    if (!shell || !railTabSpecs.some(tab => tab.id === tabId)) return;
+    const root = shell.dataset.dmRailRoot || '';
+    S.railTabs[root] = tabId;
+    qa(shell, '[data-dm-tab]').forEach(tab => tab.classList.toggle('on', tab.dataset.dmTab === tabId));
+    qa(shell, '[data-dm-panel]').forEach(panel => { panel.hidden = panel.dataset.dmPanel !== tabId; });
+    const scroll = q(shell, '.dm-rail-scroll');
+    if (scroll) scroll.scrollTop = 0;
+    clearRailRelations(); hideRailOverlays();
+  }
+
+  let railEventsInstalled = false;
+  let previewTimer = 0;
+  let previewTarget = null;
+
+  function ensureRailOverlays() {
+    let tip = q(document, '.dm-hover-tip');
+    if (!tip) {
+      tip = document.createElement('div'); tip.className = 'dm-hover-tip'; tip.setAttribute('role', 'tooltip');
+      tip.innerHTML = '<strong></strong><p></p>'; document.body.appendChild(tip);
+    }
+    let preview = q(document, '.dm-mr-preview');
+    if (!preview) {
+      preview = document.createElement('aside'); preview.className = 'dm-mr-preview'; preview.setAttribute('role', 'tooltip'); preview.setAttribute('aria-hidden', 'true');
+      preview.innerHTML = '<div class="dm-mr-preview-head"><span class="dm-mr-preview-repo"></span><span class="dm-mr-preview-state"></span></div><strong class="dm-mr-preview-title"></strong><p class="dm-mr-preview-purpose"></p><dl class="dm-mr-preview-facts"><div class="dm-mr-preview-fact" data-preview-field="depends"><dt>依赖</dt><dd></dd></div><div class="dm-mr-preview-fact" data-preview-field="impact"><dt>被依赖</dt><dd></dd></div><div class="dm-mr-preview-fact attention" data-preview-field="attention"><dt>当前</dt><dd></dd></div></dl>';
+      document.body.appendChild(preview);
+    }
+    return { tip, preview };
+  }
+
+  function hideRailOverlays() {
+    clearTimeout(previewTimer); previewTimer = 0; previewTarget = null;
+    const { tip, preview } = ensureRailOverlays();
+    tip.classList.remove('show'); preview.classList.remove('show'); preview.setAttribute('aria-hidden', 'true');
+  }
+
+  function hideMrPreviewOnly() {
+    clearTimeout(previewTimer); previewTimer = 0; previewTarget = null;
+    const preview = q(document, '.dm-mr-preview');
+    preview?.classList.remove('show'); preview?.setAttribute('aria-hidden', 'true');
+  }
+
+  function showRailTip(target) {
+    const { tip } = ensureRailOverlays();
+    tip.querySelector('strong').textContent = target.dataset.dmTipTitle || '';
+    tip.querySelector('p').textContent = target.dataset.dmTipDetail || '';
+    const rect = target.getBoundingClientRect(), width = 228;
+    let left = Math.min(innerWidth - width - 12, Math.max(12, rect.right - width));
+    let top = rect.bottom + 7;
+    tip.style.left = `${left}px`; tip.style.top = `${top}px`; tip.classList.add('show');
+    if (top + tip.offsetHeight > innerHeight - 12) {
+      top = rect.top - tip.offsetHeight - 7; tip.style.top = `${Math.max(12, top)}px`;
+    }
+  }
+
+  function showMrPreview(row) {
+    clearTimeout(previewTimer); previewTimer = 0; previewTarget = row;
+    const { preview } = ensureRailOverlays(), state = q(preview, '.dm-mr-preview-state');
+    q(preview, '.dm-mr-preview-repo').textContent = row.dataset.dmPreviewRepo || '代码仓库';
+    q(preview, '.dm-mr-preview-title').textContent = row.dataset.dmPreviewTitle || '未命名变更';
+    q(preview, '.dm-mr-preview-purpose').textContent = row.dataset.dmPreviewPurpose || '';
+    state.className = `dm-mr-preview-state ${row.dataset.dmPreviewTone || ''}`;
+    state.textContent = row.dataset.dmPreviewState || '';
+    ['depends', 'impact', 'attention'].forEach(key => {
+      const field = q(preview, `[data-preview-field="${key}"]`);
+      const suffix = key[0].toUpperCase() + key.slice(1), value = row.dataset[`dmPreview${suffix}`] || '';
+      field.hidden = !value; q(field, 'dd').textContent = value;
+    });
+    const rect = row.getBoundingClientRect();
+    preview.style.left = `${Math.max(12, rect.left - 294)}px`;
+    preview.style.top = `${Math.min(innerHeight - preview.offsetHeight - 12, Math.max(12, rect.top - 8))}px`;
+    preview.classList.add('show'); preview.setAttribute('aria-hidden', 'false');
+  }
+
+  function scheduleMrPreview(row, delay = 240) {
+    if (previewTarget === row && (previewTimer || q(document, '.dm-mr-preview.show'))) return;
+    hideRailOverlays(); previewTarget = row;
+    previewTimer = setTimeout(() => { if (document.contains(row)) showMrPreview(row); }, delay);
+  }
+
+  function clearRailRelations(order = null) {
+    const orders = order ? [order] : qa(document, '.dm-dependency-order.tracing');
+    orders.forEach(node => {
+      node.classList.remove('tracing');
+      qa(node, '.relation-source,.relation-linked,.active').forEach(item => item.classList.remove('relation-source', 'relation-linked', 'active'));
+    });
+  }
+
+  function showRailRelations(row) {
+    const order = row.closest('.dm-dependency-order'); if (!order) return;
+    clearRailRelations(order); order.classList.add('tracing'); row.classList.add('relation-source');
+    const source = row.dataset.dmRailMr, related = new Set((row.dataset.dmRelated || '').split(/\s+/).filter(Boolean));
+    qa(order, '.dm-rail-mr').forEach(item => item.classList.toggle('relation-linked', related.has(item.dataset.dmRailMr)));
+    qa(order, '.dm-dependency-graph .edge').forEach(edge => edge.classList.toggle('active', edge.dataset.dependent === source || edge.dataset.prerequisite === source));
+    qa(order, '.dm-dependency-graph .node').forEach(node => node.classList.toggle('active', node.dataset.node === source || related.has(node.dataset.node)));
+  }
+
+  function installRailEvents() {
+    if (railEventsInstalled) return; railEventsInstalled = true;
+    document.addEventListener('mouseover', event => {
+      const tipTarget = event.target.closest?.('[data-dm-tip-title]');
+      if (tipTarget && !tipTarget.contains(event.relatedTarget)) { hideMrPreviewOnly(); showRailTip(tipTarget); return; }
+      const row = event.target.closest?.('.dm-rail-mr[data-dm-rail-mr]');
+      if (row && !row.contains(event.relatedTarget)) { showRailRelations(row); scheduleMrPreview(row); }
+    });
+    document.addEventListener('mouseout', event => {
+      const tipTarget = event.target.closest?.('[data-dm-tip-title]');
+      if (tipTarget && !tipTarget.contains(event.relatedTarget)) q(document, '.dm-hover-tip')?.classList.remove('show');
+      const row = event.target.closest?.('.dm-rail-mr[data-dm-rail-mr]');
+      if (row && !row.contains(event.relatedTarget)) { clearRailRelations(row.closest('.dm-dependency-order')); hideRailOverlays(); }
+    });
+    document.addEventListener('mousemove', event => {
+      const row = event.target.closest?.('.dm-rail-mr[data-dm-rail-mr]');
+      if (!row) return;
+      if (event.target.closest?.('[data-dm-tip-title]')) hideMrPreviewOnly();
+      else { if (!row.classList.contains('relation-source')) showRailRelations(row); scheduleMrPreview(row); }
+    });
+    document.addEventListener('focusin', event => {
+      const row = event.target.closest?.('.dm-rail-mr[data-dm-rail-mr]');
+      if (row) { showRailRelations(row); showMrPreview(row); }
+    });
+    document.addEventListener('focusout', event => {
+      const row = event.target.closest?.('.dm-rail-mr[data-dm-rail-mr]');
+      if (row && !row.contains(event.relatedTarget)) { clearRailRelations(row.closest('.dm-dependency-order')); hideRailOverlays(); }
+    });
+    document.addEventListener('scroll', hideRailOverlays, true);
+    window.addEventListener('resize', hideRailOverlays);
   }
 
   function renderRail() {
     const rail = q(document, '#termModal .termres');
     if (!rail || !S.active) return;
-    rail.hidden = false; rail.innerHTML = railHtml(); bind(rail);
+    const previousScroll = q(rail, '.dm-rail-scroll')?.scrollTop || 0;
+    hideRailOverlays(); rail.hidden = false; rail.innerHTML = railHtml();
+    const nextScroll = q(rail, '.dm-rail-scroll');
+    if (nextScroll) nextScroll.scrollTop = previousScroll;
+    bind(rail);
   }
 
   function render() {
@@ -388,27 +623,16 @@
     render();
   }
 
-  function openAtMr(rootId, id) {
-    open(rootId);
-    S.selectedMr = id; S.expandedMr = id;
-    render();
-  }
-
-  function showShared() {
-    S.showAllShared = true;
-    render();
-    const pane = ensurePane(), scroll = q(pane, '.dm-scroll'), section = q(pane, '.dm-shared-section');
-    if (scroll && section) scroll.scrollTo({ top: Math.max(0, section.offsetTop - 58), behavior: 'smooth' });
-  }
-
-  async function openTarget(resourceId, mrContext = '') {
-    const row = resourceById(resourceId) || mrById(resourceId);
-    if (!row || !S.rootId) return;
+  async function openTarget(resourceId, mrContext = '', rootOverride = '', rowOverride = null) {
+    const rootId = rootOverride || S.rootId;
+    const row = rowOverride || resourceById(resourceId) || mrById(resourceId);
+    if (!row || !rootId) return;
     try {
-      const url = `${callbacks.origin()}/api/delivery-map/open-target?card=${encodeURIComponent(S.rootId)}&resource=${encodeURIComponent(resourceId)}${mrContext ? `&mr=${encodeURIComponent(mrContext)}` : ''}`;
+      const url = `${callbacks.origin()}/api/delivery-map/open-target?card=${encodeURIComponent(rootId)}&resource=${encodeURIComponent(resourceId)}${mrContext ? `&mr=${encodeURIComponent(mrContext)}` : ''}`;
       const response = await fetch(url, { cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
       if (response.status === 409 && body.state === 'choose') {
+        if (!S.active || S.rootId !== rootId) open(rootId);
         S.choice = { resourceId, row, options: body.options || [] }; render(); return;
       }
       if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
@@ -421,15 +645,14 @@
   }
 
   function openMr(id) { return openTarget(id); }
-  function selectResource(id) {
-    const mr = mrById(id);
-    if (mr) return expandMr(mr.id);
-    const delivery = deliveries().find(item => (item.mrs || []).some(row => (row.resource_ids || []).includes(id)));
-    const owner = delivery && (delivery.mrs || []).find(row => (row.resource_ids || []).includes(id));
-    if (owner) { S.selectedMr = owner.id; S.expandedMr = owner.id; }
-    render(); openTarget(id, owner?.id || '');
+  function openRailMr(event, rootId, id) {
+    event?.stopPropagation?.(); hideRailOverlays();
+    return openTarget(id, '', rootId, { id, type: 'MR' });
   }
-
+  function openRailResource(event, rootId, id) {
+    event?.stopPropagation?.(); hideRailOverlays();
+    return openTarget(id, '', rootId, { id });
+  }
   async function dependencyAction(decision, dependent, prerequisite) {
     try {
       const response = await fetch(`${callbacks.origin()}/api/delivery-map/dependency`, {
@@ -492,9 +715,6 @@
     qa(root, '[data-dm-select-mr]').forEach(node => node.onclick = event => {
       event.stopPropagation(); expandMr(node.dataset.dmSelectMr);
     });
-    qa(root, '[data-dm-toggle-mr]').forEach(node => node.onclick = event => {
-      event.stopPropagation(); expandMr(node.dataset.dmToggleMr);
-    });
     qa(root, '[data-dm-open-mr]').forEach(node => node.onclick = event => {
       event.stopPropagation(); openMr(node.dataset.dmOpenMr);
     });
@@ -507,7 +727,6 @@
     qa(root, '[data-dm-dependency]').forEach(node => node.onclick = () => dependencyAction(node.dataset.dmDependency, node.dataset.dependent, node.dataset.prerequisite));
     qa(root, '[data-dm-refresh]').forEach(node => node.onclick = () => load(true));
     qa(root, '[data-dm-open-delivery]').forEach(node => node.onclick = () => q(ensurePane(), '.dm-scroll')?.scrollTo({ top: 0, behavior: 'smooth' }));
-    qa(root, '[data-dm-show-shared]').forEach(node => node.onclick = showShared);
     qa(root, '[data-dm-shared-all]').forEach(node => node.onclick = () => { S.showAllShared = !S.showAllShared; render(); });
     qa(root, '[data-dm-choice]').forEach(node => node.onclick = () => {
       const option = S.choice?.options?.[Number(node.dataset.dmChoice)];
@@ -580,12 +799,12 @@
     return `<button class="delivery-nav${active ? ' on' : ''}" onclick="StrayDeliveryMap.open('${esc(rootId)}')" title="查看交付顺序与直接附件"><span class="delivery-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h5M5 12h10M5 18h14"/><circle cx="3" cy="6" r="1"/><circle cx="3" cy="12" r="1"/><circle cx="3" cy="18" r="1"/></svg></span><span class="delivery-nav-copy"><b>交付资源</b><small>代码评审关系与直接附件</small></span><span class="delivery-nav-count">${count ? `${count} 项` : '↗'}</span></button>`;
   }
   function sideFootHtml() { return '<div class="delivery-side-foot">这里只回答合并顺序；附件按需展开。</div>'; }
-  function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; injectStyle(); }
+  function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; injectStyle(); installRailEvents(); }
 
   window.StrayDeliveryMap = {
-    configure, open, openAtMr, showShared, deactivate,
+    configure, open, deactivate,
     isActive: rootId => S.active && (!rootId || S.rootId === rootId),
-    selectOwner, selectResource, expandMr, openMr,
+    selectOwner, expandMr, openMr, openRailMr, openRailResource, switchRailTab,
     renderInspector, navHtml, sideFootHtml, compactRailHtml,
     state: () => ({ ...S }), load,
   };

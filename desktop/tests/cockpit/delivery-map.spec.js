@@ -6,7 +6,7 @@ const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html')
 test.use({ viewport: { width: 1720, height: 950 } });
 
 
-test('Delivery Map renders readable merge order with progressive MR attachments', async ({ page }) => {
+test('Delivery Map keeps the center quiet and renders the finalized resource rail', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(String(error)));
   await page.addInitScript(() => {
@@ -20,7 +20,8 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
       comments: { state: comments, summary: comments === 'closed' ? '已闭环' : '4 / 5 已处理' },
     });
     const mr = (id, repo, title, status, tone, gate, resources, prerequisites = [], owner = 'card-root', merged = false, waitingFor = prerequisites) => ({
-      id, ref: id.split('::').pop(), repo, title, status, tone, gates: gate,
+      id, ref: id.split('::').pop(), repo, repo_full: `stray/${repo}`, title,
+      summary: `${title}的交付说明。`, status, tone, gates: gate,
       resource_ids: resources, prerequisites, waiting_for: waitingFor,
       owner_card_ids: [owner], merged,
       mergeable_now: !prerequisites.length && tone !== 'bad',
@@ -53,12 +54,12 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
           { resource_id: 'doc::57', scope: { kind: 'mrs', mr_ids: ['mr::193', 'mr::158', 'mr::197'] } },
         ],
         mrs: [
-          mr('mr::193', 'core', 'core · Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::57'], [], 'card-root', true),
-          mr('mr::158', 'provider', 'provider · 跨仓 Provider 适配', 'CI 失败', 'bad', gates('failed', 'pending', 'open'), ['diff::provider'], ['mr::193'], 'card-child', false, []),
-          mr('mr::197', 'desktop', 'desktop · 依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::57', 'report::visual'], ['mr::193'], 'card-root', false, []),
-          mr('mr::42', 'docs', 'docs · 设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::57'], ['mr::193'], 'card-root', false, []),
-          mr('mr::88', 'e2e', 'e2e · 跨仓端到端验收', '等待上游', 'warn', gates('running', 'pending', 'open'), ['report::visual'], ['mr::158', 'mr::197', 'mr::42']),
-          mr('mr::112', 'release', 'release · 读取路径生产切换', '等待上游', 'warn', gates('passed', 'approved', 'closed'), [], ['mr::88']),
+          mr('mr::193', 'resource-core', 'Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::57'], [], 'card-root', true),
+          mr('mr::158', 'resource-provider', '跨仓 Provider 适配', 'CI 失败', 'bad', gates('failed', 'pending', 'open'), ['diff::provider'], ['mr::193'], 'card-child', false, []),
+          mr('mr::197', 'claude-stray', '依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::57', 'report::visual'], ['mr::193'], 'card-root', false, []),
+          mr('mr::42', 'stray-docs', '设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::57'], ['mr::193'], 'card-root', false, []),
+          mr('mr::88', 'stray-e2e', '跨仓端到端验收', '等待上游', 'warn', gates('running', 'pending', 'open'), ['report::visual'], ['mr::158', 'mr::197', 'mr::42']),
+          mr('mr::112', 'claude-stray', '读取路径生产切换', '等待上游', 'warn', gates('passed', 'approved', 'closed'), [], ['mr::88']),
         ],
         edges: [
           { prerequisite: 'mr::193', dependent: 'mr::158', state: 'confirmed' },
@@ -109,7 +110,12 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
   expect(await page.evaluate(() => typeof window.StrayTaskMap)).toBe('undefined');
   const nav = page.locator('.delivery-nav');
   await expect(nav).toContainText('交付资源');
-  await expect(page.locator('.termres .dm-compact-head')).toContainText('3 并行 · 2 等待');
+  await expect(page.locator('.termres .dm-resource-tab')).toHaveCount(4);
+  await expect(page.locator('.termres .dm-resource-tab').nth(0)).toContainText('MR 6');
+  await expect(page.locator('.termres .dm-resource-tab').nth(1)).toContainText('文档 1');
+  await expect(page.locator('.termres .dm-resource-tab').nth(2)).toContainText('Issue 1');
+  await expect(page.locator('.termres .dm-resource-tab').nth(3)).toContainText('工作项 2');
+  await expect(page.locator('.termres [data-dm-panel="MR"] .dm-rail-mr')).toHaveCount(6);
   await nav.click();
 
   await expect(page.locator('.delivery-map-pane')).toBeVisible();
@@ -123,35 +129,64 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
   await expect(page.locator('.dm-connectors')).toHaveCount(0);
   await expect(page.locator('.dm-node, .dm-wave-btn, .dm-inspector')).toHaveCount(0);
   await expect(page.locator('.termres .dm-rail-mr')).toHaveCount(6);
-  await expect(page.locator('.termres .dm-rail-wave')).toHaveCount(3);
-  await expect(page.locator('.termres .dm-rail-wave').nth(1)).toContainText('现在可并行');
-  await expect(page.locator('.termres .dm-rail-wave').nth(2)).toContainText('等待依赖');
-  await expect(page.locator('.termres .dm-rail-wave').nth(2).locator('.dm-rail-mr')).toHaveCount(2);
-  await expect(page.locator('.termres .dm-rail-mr .dm-type.MR')).toHaveCount(0);
-  await expect(page.locator('.termres .dm-signal-set')).toHaveCount(0);
+  await expect(page.locator('.termres .dm-rail-wave,.termres .dm-rail-group')).toHaveCount(0);
+  await expect(page.locator('.termres .dm-dependency-graph .edge')).toHaveCount(7);
+  await expect(page.locator('.termres .dm-dependency-graph .node')).toHaveCount(6);
+  await expect(page.locator('.termres .dm-signal-set')).toHaveCount(6);
+  await expect(page.locator('.termres .dm-rail-mr').first()).toContainText('读取路径生产切换');
+  await expect(page.locator('.termres .dm-rail-mr').last()).toContainText('Snapshot 核心模型');
 
   const providerRail = page.locator('.termres .dm-rail-mr[data-dm-rail-mr="mr::158"]');
   await expect(providerRail).toContainText('跨仓 Provider 适配');
-  await expect(providerRail.locator('.dm-rail-repo')).toHaveText('provider');
-  await expect(providerRail.locator('.dm-rail-state')).toHaveText('CI 失败');
-  await providerRail.locator('.dm-rail-toggle').click();
-  await expect(providerRail).toHaveClass(/expanded/);
-  await expect(providerRail.locator('.dm-rail-details')).toContainText('2 / 3 通过');
-  await expect(providerRail.locator('.dm-rail-details')).toContainText('4 / 5 已处理');
-  await expect(providerRail.locator('.dm-rail-details')).toContainText('Provider 读取路径');
-  const desktopRail = page.locator('.termres .dm-rail-mr[data-dm-rail-mr="mr::197"]');
-  await desktopRail.locator('.dm-rail-toggle').click();
-  await expect(desktopRail).toHaveClass(/expanded/);
-  await expect(providerRail).not.toHaveClass(/expanded/);
-  await providerRail.locator('.dm-rail-toggle').click();
-  await expect(page.locator('.termres .dm-rail-mr[data-dm-rail-mr="mr::88"]')).toContainText('等待「跨仓 Provider 适配」等 3 项');
+  await expect(providerRail.locator('.dm-rail-repo')).toContainText('resource-provider');
+  await expect(providerRail.locator('.dm-mr-status')).toHaveText('CI 失败');
+  await expect(providerRail.locator('.dm-signal')).toHaveCount(3);
+  await providerRail.locator('.dm-signal').first().hover();
+  await expect(page.locator('.dm-hover-tip')).toHaveClass(/show/);
+  await expect(page.locator('.dm-hover-tip')).toContainText('2 / 3 通过');
+  await page.evaluate(() => { window.__OPENED = []; });
+  await providerRail.locator('.dm-signal').first().click();
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await providerRail.locator('.dm-rail-repo').hover();
+  await expect(page.locator('.dm-hover-tip')).toContainText('stray/resource-provider');
 
-  await page.locator('[data-dm-resource-menu="diff::provider"]').click();
+  await providerRail.locator('.dm-rail-title').hover();
+  await expect(page.locator('.dm-mr-preview')).toHaveClass(/show/, { timeout: 1000 });
+  await expect(page.locator('.dm-mr-preview')).toContainText('跨仓 Provider 适配');
+  await expect(page.locator('.dm-mr-preview')).toContainText('Snapshot 核心模型');
+  await expect(page.locator('.dm-mr-preview')).toContainText('跨仓端到端验收');
+  await expect(providerRail).toHaveClass(/relation-source/);
+  await expect(page.locator('.termres .dm-dependency-graph .edge.active')).toHaveCount(2);
+
+  const rowLefts = await page.locator('.termres .dm-rail-mr').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().left)));
+  expect(new Set(rowLefts).size).toBe(1);
+  await page.mouse.move(200, 120);
+  const mergedRail = page.locator('.termres .dm-rail-mr[data-dm-rail-mr="mr::193"]');
+  await expect.poll(() => mergedRail.evaluate(row => Number(getComputedStyle(row).opacity))).toBeLessThanOrEqual(0.5);
+
+  await page.locator('.termres .dm-resource-tab[data-dm-tab="DOC"]').click();
+  await expect(page.locator('.termres [data-dm-panel="DOC"]')).toBeVisible();
+  await expect(page.locator('.termres [data-dm-panel="DOC"] .dm-flat-row')).toHaveCount(1);
+  await page.locator('.termres .dm-resource-tab[data-dm-tab="ISSUE"]').click();
+  await expect(page.locator('.termres [data-dm-panel="ISSUE"] .dm-flat-row')).toHaveCount(1);
+  await page.locator('.termres .dm-resource-tab[data-dm-tab="WORK"]').click();
+  await expect(page.locator('.termres [data-dm-panel="WORK"] .dm-flat-row')).toHaveCount(2);
+  await page.evaluate(() => StrayDeliveryMap.renderInspector());
+  await expect(page.locator('.termres .dm-resource-tab[data-dm-tab="WORK"]')).toHaveClass(/on/);
+  await expect(page.locator('.termres [data-dm-panel="WORK"]')).toBeVisible();
+  await page.locator('.termres .dm-resource-tab[data-dm-tab="MR"]').click();
+
+  await page.evaluate(() => { window.__OPENED = []; });
+  await providerRail.locator('.dm-rail-main').click();
+  await expect.poll(() => page.evaluate(() => window.__OPENED)).toContain('https://code.test/docs/DD-057');
+
+  await page.locator('.delivery-map-pane [data-dm-select-mr="mr::158"]').click();
+  await page.locator('.delivery-map-pane [data-dm-resource-menu="diff::provider"]').click();
   await expect(page.locator('.dm-resource-menu')).toContainText('打开 / 预览');
   await expect(page.locator('.dm-resource-menu')).toContainText('保留在右翼');
   await expect(page.locator('.dm-resource-menu')).toContainText('移出当前交付');
   await page.keyboard.press('Escape');
-  await page.locator('[data-dm-open-resource="doc::57"]').first().click();
+  await page.locator('.delivery-map-pane [data-dm-open-resource="doc::57"]').first().click();
   await expect.poll(() => page.evaluate(() => window.__OPENED)).toContain('https://code.test/docs/DD-057');
 
   await page.locator('.termside .tside-item', { hasText: 'Provider 适配' }).click();
@@ -159,8 +194,6 @@ test('Delivery Map renders readable merge order with progressive MR attachments'
   await expect(page.locator('.dm-order-mr.selected')).toContainText('跨仓 Provider 适配');
   await expect(page.locator('.delivery-map-pane')).not.toContainText('!158');
   await expect(page.locator('.termres')).not.toContainText('!158');
-  await expect(page.locator('.delivery-map-pane')).not.toContainText('provider ·');
-  await expect(page.locator('.termres')).not.toContainText('provider ·');
 
   const layoutAt = width => page.evaluate(nextWidth => {
     document.documentElement.style.width = `${nextWidth}px`;

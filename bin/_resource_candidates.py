@@ -43,7 +43,7 @@ def resource_kind(resource: dict) -> str:
         kind, kind)
 
 
-def repo_name(resource: dict) -> str:
+def repo_coordinate(resource: dict) -> str:
     direct = str(
         resource.get("repo_name")
         or resource.get("repo")
@@ -51,14 +51,19 @@ def repo_name(resource: dict) -> str:
         or ""
     ).strip()
     if direct:
-        return direct.rstrip("/").rsplit("/", 1)[-1]
+        return direct.rstrip("/")
     locator = str(resource.get("locator") or resource.get("subtitle") or "")
     if " · " not in locator:
         return ""
     first = locator.split(" · ", 1)[0].strip()
     if not first or first.startswith(("http://", "https://")):
         return ""
-    return first.rsplit("/", 1)[-1]
+    return first.rstrip("/")
+
+
+def repo_name(resource: dict) -> str:
+    coordinate = repo_coordinate(resource)
+    return coordinate.rsplit("/", 1)[-1] if coordinate else ""
 
 
 def _canonical_key(resource: dict) -> str:

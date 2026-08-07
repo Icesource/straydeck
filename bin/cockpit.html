@@ -3387,10 +3387,9 @@
     if(!window.StrayDeliveryMap||!StrayDeliveryMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
     const root=map.root_card_id||'',owner=root===card?'':card,body=StrayDeliveryMap.compactRailHtml(map,owner);
     if(!body)return '';
-    return readerRailHead('按 MR 合并顺序整理 · 点击资源直接打开')+`<div class="reader-rail-scroll">${body}${locResHtml(locs||[])}</div>`+
-      `<div class="reader-rail-foot">展开一个 MR，查看它的门槛与直接附件。</div>`;
+    return readerRailHead('按资源类型查看 · 点击按默认方式打开')+body;
   }
-  function deliveryRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
+  function deliveryRailSignature(card,map,locs){return JSON.stringify({card,revision:map.candidate_revision||map.generated_at||map.map_state,resources:(map.resources||[]).map(x=>[x.id,x.title,x.type,x.status,x.pinned,x.repo,x.repo_full,x.summary]),deliveries:(map.deliveries||[]).map(x=>[x.id,x.coverage,(x.waves||[]),(x.edges||[]).map(edge=>[edge.dependent,edge.prerequisite,edge.state]),(x.mrs||[]).map(mr=>[mr.id,mr.status,mr.gates,mr.repo,mr.repo_full,mr.summary])]),unplaced:(map.unplaced_mrs||[]).map(x=>x.id),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});}
   function paintReaderRail(card,res,h,sig){
     if(!res||res.dataset.readerCard!==card)return;
     if(res.dataset.readerSig===sig&&res.querySelector('.reader-rail-scroll'))return;
@@ -3693,14 +3692,6 @@
     StrayDeliveryMap.open(rootId);
     const m=document.getElementById('termModal');
     if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
-  }
-  function openDeliveryMapRailResource(e,rootId,ownerId,rid){
-    if(e&&e.stopPropagation)e.stopPropagation();
-    const current=currentReaderCard(),item=READER_ITEMS[rid];
-    if(item&&item.card_id===current){openReaderResource(rid);return;}
-    openDeliveryMap(e,rootId);
-    if(ownerId)StrayDeliveryMap.selectOwner(null,ownerId);
-    StrayDeliveryMap.selectResource(rid);
   }
   if(window.StrayDeliveryMap)StrayDeliveryMap.configure({
     origin:()=>ORIGIN,
