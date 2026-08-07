@@ -163,6 +163,21 @@ test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避
   await expect(page.locator('#l3all')).toContainText('6 张主卡');
 });
 
+test('工作中的子卡把平静主卡上卷为在跑，同时保留主卡自身 band', async ({ page }) => {
+  const initiatives = [
+    { id: 'root', name: 'stray 长期主卡', sessions: ['root-sid'], attention_phase: 'done_unread' },
+    { id: 'child', name: '状态修复子卡', parent_id: 'root', sessions: ['child-sid'], attention_phase: 'running' },
+  ];
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'rollup', initiatives }] } }, live: {} });
+
+  expect(await page.locator('#spectrum .seg.running').count()).toBe(1);
+  expect(await page.locator('#spectrum .subdot.running').count()).toBe(1);
+  await page.evaluate(() => window.__island.setLevel(3));
+  const root = page.locator('#mind .leaf:not(.sub)', { hasText: 'stray 长期主卡' });
+  await expect(root).toHaveClass(/running/);
+  await expect(root.locator('.lnote2')).toContainText('状态修复子卡');
+});
+
 test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));

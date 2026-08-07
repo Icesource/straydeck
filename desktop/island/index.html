@@ -306,11 +306,13 @@
         (it.parent_session_id&&bySid.get(it.parent_session_id));
       if(par&&par!==it) (par._children=par._children||[]).push(it);
     }
-    // 子卡 needs_you 上卷到平静父卡(only needs,running/done 不上卷)
+    // 卡片族按最高注意力汇总到主卡；原始主卡状态保留在 _own_band。
     for(const it of inits){ if(it._children && it._children.length){
-      if(it._band==='running'||it._band==='needs'||it._band==='parked') continue;
+      if(it.runtime_policy==='hibernated'||it._band==='running'||it._band==='needs'||it._band==='parked'||it._band==='archived') continue;
       const cn = it._children.find(c=>c._band==='needs');
-      if(cn){ it._band='needs'; if(!it._reason) it._reason=cn._reason||'子卡等你确认'; } } }
+      if(cn){ it._own_band=it._band; it._band='needs'; it._reason=cn._reason||'子卡等你确认'; continue; }
+      const cr = it._children.find(c=>c._band==='running');
+      if(cr){ it._own_band=it._band; it._band='running'; it._reason=`子卡「${cr.name}」进行中`; } } }
     // 顶层卡:过滤子卡 + 过滤「已完成/已归档」(雷达只看在飞的活,done/archived 去大看板看)
     // 注意力是一等公民、目录(工作区)是二等的 → 不按工作区分组,按分带排。
     const top = inits.filter(it=>!children.has(it) && !['done','paused','archived'].includes(it._band) && it.status!=='archived')

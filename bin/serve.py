@@ -2291,6 +2291,17 @@ def _holder_generating(sid: str):
 _DASHBOARD_SID_CACHE = {"mtime": -1, "sids": frozenset()}
 _UI_LIVE_CACHE = {"at": 0.0, "sids": frozenset(), "value": {}}
 _UI_LIVE_CACHE_LOCK = threading.Lock()
+_LIVE_STATUS_CONDITION = threading.Condition()
+_LIVE_STATUS_SEQ = [0]
+
+
+def _publish_live_status_change() -> None:
+    """Invalidate the hot snapshot and wake every SSE client immediately."""
+    with _UI_LIVE_CACHE_LOCK:
+        _UI_LIVE_CACHE["at"] = 0.0
+    with _LIVE_STATUS_CONDITION:
+        _LIVE_STATUS_SEQ[0] += 1
+        _LIVE_STATUS_CONDITION.notify_all()
 
 
 def _dashboard_session_ids(mindmap: dict | None) -> frozenset[str]:
@@ -2471,14 +2482,19 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                 time.monotonic() + _ATTENTION_FAILURE_RETRY_SEC
             )
         return {**_empty_attention_result(), "error": str(error)}
+    if result.get("changed_sids"):
+        _publish_live_status_change()
     for sid in result.get("changed_sids") or []:
         _request_codeloc_refresh(str(sid), 0.0)
     return result
 
 
+_ATTENTION_OWNER_POLL_SEC = 0.1
+
+
 def _attention_inbox_loop(stop_event) -> None:
     """Single serve-owned spool consumer; UI reads never drain the inbox."""
-    while not stop_event.wait(0.5):
+    while not stop_event.wait(_ATTENTION_OWNER_POLL_SEC):
         _drain_attention_inbox()
 
 
@@ -5208,6 +5224,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         last_sig = None
         last_term_sig = None
         last_git_seq = _CODELOC_EVENT_SEQ[0]
+        with _LIVE_STATUS_CONDITION:
+            last_live_seq = _LIVE_STATUS_SEQ[0]
         try:
             last_dashboard_mtime = DASHBOARD_JSON.stat().st_mtime_ns
         except OSError:
@@ -5254,7 +5272,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
                     last_keepalive = now
-                time.sleep(1.0)
+                # Attention hooks wake this stream immediately. Terminal/git/
+                # dashboard compatibility signals retain a one-second fallback
+                # without forcing the live path to wait for that polling tick.
+                with _LIVE_STATUS_CONDITION:
+                    if _LIVE_STATUS_SEQ[0] == last_live_seq:
+                        _LIVE_STATUS_CONDITION.wait(timeout=1.0)
+                    last_live_seq = _LIVE_STATUS_SEQ[0]
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:

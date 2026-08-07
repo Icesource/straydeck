@@ -213,6 +213,12 @@ LAN 凭证可能出现在 `?k=` 等查询参数中。无论响应状态和日志
 - envelope 本身不被改写或提前删除，重启后仍能重新归属；事件 idempotency 继续由
   SQLite `events.event_id` 保证。
 
+`UserPromptSubmit` 的同步 hook 已经能在约几十毫秒内写入 envelope；用户看到的数秒
+延迟来自后续 500ms owner tick、1s live cache 和 1s SSE tick 的串联，而不是 hook 本身。
+serve owner 因此以 100ms 为 inbox 检查上限；一旦 applied attention 改变 Session，立即
+失效 live cache 并通过条件事件唤醒所有 SSE client。终端、git 与 dashboard 兼容信号仍
+保留 1s fallback。UI 读路径依然只读 SQLite，不能为了“更实时”自行 drain inbox。
+
 生产数据副本上，旧 `_attention.drain` 每次热读约 340–397 ms。首次消费 748 份
 envelope 仍需约 1.43 s，但此成本只在 owner 启动/定期重试发生；同一目录修订的后续
 drain 约 0.1 ms，`_ui_live_snapshot` 稳态由约 381–570 ms 降到约 41–44 ms。
@@ -296,6 +302,8 @@ DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量�
 - ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
 - 高频成功轮询不得默认写入持久请求日志，任何请求日志不得包含查询串凭证；
 - `/api/live`、SSE 和其他 UI 读路径不得消费 hook inbox 或重试 deferred envelope；
+- 已应用的 Attention 事件必须主动失效 live cache 并唤醒 SSE，不得再叠加等待完整的
+  cache TTL 与 SSE fallback 周期；
 - deferred hook facts 不得阻塞同一 inbox 中较新的、可归属 Card 的事实；
 - terminal-tabs 热投影不得逐卡调用 `public_state()`；
 - SSE 回调不得触发无边界并发刷新；

@@ -39,3 +39,32 @@ test('board counts only root Cards when an old parent is absent from the project
   expect(model.roots).not.toContain('历史待查看子卡');
   expect(model.all).toContainEqual({ name: '历史待查看子卡', parent_id: 'retired-parent' });
 });
+
+test('board rolls a running sub-card up to its calm root Card', async ({ page }) => {
+  await page.addInitScript(() => {
+    const initiatives = [
+      { id: 'root', name: 'stray 长期主卡', sessions: ['root-sid'], attention_phase: 'done_unread' },
+      { id: 'child', name: '状态修复子卡', parent_id: 'root', sessions: ['child-sid'], attention_phase: 'running' },
+    ];
+    const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.fetch = url => String(url).includes('/api/data')
+      ? ok({ mindmap: { workspaces: [{ name: 'rollup', initiatives }] }, archived: [], config: { lang: 'zh' } })
+      : ok({ live: {}, terminals: [] });
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof DATA !== 'undefined' && DATA.rows?.length === 1);
+  const model = await page.evaluate(() => ({
+    band: DATA.rows[0].band,
+    ownBand: DATA.rows[0]._own_band,
+    reason: DATA.rows[0].reason,
+    childBand: DATA.rows[0].children[0].band,
+    counts: DATA.counts,
+  }));
+  expect(model).toMatchObject({
+    band: 'running', ownBand: 'done_unread', childBand: 'running',
+    counts: { running: 1 },
+  });
+  expect(model.reason).toContain('状态修复子卡');
+});
