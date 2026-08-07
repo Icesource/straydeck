@@ -6076,7 +6076,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         status = 409 if target.get("state") == "choose" else (
             503 if target.get("state") == "error" else 200)
         return self._reply(status, {
-            "root_card_id": root_id, "resource_id": resource["id"], **target,
+            "root_card_id": root_id,
+            "resource_id": resource["id"],
+            "reader_resource_id": (
+                resource.get("reader_resource_id") or resource["id"]),
+            "alias_ids": list(resource.get("alias_ids") or []),
+            **target,
         })
 
     def _handle_delivery_dependency(self, body: dict):

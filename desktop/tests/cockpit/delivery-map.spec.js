@@ -41,10 +41,10 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
       summary: '核心模型先合入；Provider、桌面和文档随后并行，E2E 最后收口。',
       diagnostics: { candidate_count: 21 }, kept_resource_ids: ['issue::184', 'doc::57'],
       resources: [
-        { id: 'issue::184', type: 'ISSUE', title: '#184 · 资源工作台验收边界', pinned: true },
-        { id: 'doc::57', type: 'DOC', title: 'DD-057 · 交付依赖地图', pinned: true },
+        { id: 'issue::184', type: 'ISSUE', title: '#184 · 资源工作台验收边界', pinned: true, url: 'https://work.test/issues/184' },
+        { id: 'doc::57', type: 'DOC', title: 'DD-057 · 交付依赖地图', pinned: true, url: 'https://code.test/docs/DD-057' },
         { id: 'diff::provider', type: 'DIFF', title: 'Provider 读取路径' },
-        { id: 'report::visual', type: 'REPORT', title: '1280 / 1720 视觉验收' },
+        { id: 'report::visual', type: 'REPORT', title: '1280 / 1720 视觉验收', url: 'https://reports.test/visual' },
       ],
       deliveries: [{
         id: 'delivery::workspace', title: '资源工作台', coverage: 'confirmed',
@@ -74,6 +74,16 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
       }],
       unplaced_mrs: [],
     };
+    const readerResources = [
+      ...deliveryMap.deliveries[0].mrs.map(mr => ({
+        id: mr.id, card_id: 'card-root', type: 'url', kind: 'url',
+        resource_type: 'mr', title: mr.title, url: `https://code.test/${mr.repo}/${mr.id}`,
+      })),
+      { id: 'issue::184', card_id: 'card-root', type: 'url', kind: 'url', resource_type: 'issue', title: '资源工作台验收边界', url: 'https://work.test/issues/184' },
+      { id: 'doc::57', card_id: 'card-root', type: 'file', kind: 'markdown', title: 'DD-057 · 交付依赖地图' },
+      { id: 'diff::provider', card_id: 'card-root', type: 'diff', kind: 'diff', title: 'Provider 读取路径' },
+      { id: 'report::visual', card_id: 'card-root', type: 'url', kind: 'url', resource_type: 'report', title: '1280 / 1720 视觉验收', url: 'https://reports.test/visual' },
+    ];
     window.__OPENED = [];
     window.open = url => { window.__OPENED.push(url); return null; };
     window.fetch = (url) => {
@@ -84,10 +94,16 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
       });
       if (value.includes('/api/live')) return ok({ live: {} });
       if (value.includes('/api/delivery-map/open-target')) {
-        return ok({ state: 'ready', kind: 'canonical', url: 'https://code.test/docs/DD-057' });
+        const resourceId = new URL(value, 'http://stray.test').searchParams.get('resource');
+        const resource = readerResources.find(row => row.id === resourceId);
+        return ok({
+          state: 'ready', kind: 'remote', resource_id: resourceId,
+          reader_resource_id: resourceId,
+          url: resource?.url || 'https://code.test/docs/DD-057',
+        });
       }
       if (value.includes('/api/delivery-map')) return ok(deliveryMap);
-      if (value.includes('/api/reader/resources')) return ok({ card_id: 'card-root', resources: [], state: {} });
+      if (value.includes('/api/reader/resources')) return ok({ card_id: 'card-root', resources: readerResources, state: {} });
       if (value.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-root', url: 'about:blank' }] });
       return ok({});
     };
@@ -178,7 +194,11 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
 
   await page.evaluate(() => { window.__OPENED = []; });
   await providerRail.locator('.dm-rail-main').click();
-  await expect.poll(() => page.evaluate(() => window.__OPENED)).toContain('https://code.test/docs/DD-057');
+  await expect(page.locator('.readerpane')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('mr::158');
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await nav.click();
+  await expect(page.locator('.delivery-map-pane')).toBeVisible();
 
   await page.locator('.delivery-map-pane [data-dm-select-mr="mr::158"]').click();
   await page.locator('.delivery-map-pane [data-dm-resource-menu="diff::provider"]').click();
@@ -187,7 +207,12 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   await expect(page.locator('.dm-resource-menu')).toContainText('移出当前交付');
   await page.keyboard.press('Escape');
   await page.locator('.delivery-map-pane [data-dm-open-resource="doc::57"]').first().click();
-  await expect.poll(() => page.evaluate(() => window.__OPENED)).toContain('https://code.test/docs/DD-057');
+  await expect(page.locator('.readerpane')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('doc::57');
+  await expect(page.locator('.readerframe[data-rid="doc::57"]')).toHaveAttribute('src', 'https://code.test/docs/DD-057');
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await nav.click();
+  await expect(page.locator('.delivery-map-pane')).toBeVisible();
 
   await page.locator('.termside .tside-item', { hasText: 'Provider 适配' }).click();
   await expect(page.locator('.tside-item.delivery-owner-on')).toContainText('Provider 适配');
@@ -218,6 +243,7 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
     expect(layout.railFont).toBeGreaterThanOrEqual(12);
   }
 
+  await page.evaluate(() => hideReader());
   await page.locator('.termside .tside-h').click();
   await expect(page.locator('.delivery-map-pane')).toBeHidden();
   await expect(page.locator('.termstack')).toBeVisible();

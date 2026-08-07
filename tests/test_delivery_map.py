@@ -144,7 +144,7 @@ def test_summary_edges_are_suggestions_until_confirmed():
     assert delivery["mrs"][1]["own_gate_ready"] is False
 
 
-def test_one_document_is_shared_without_duplication():
+def test_one_document_is_shared_without_inventing_review_occurrences():
     root, cards, resources = family()
     candidates = delivery_map.build_candidates(root, cards, resources)
     snapshot = delivery_map.validate_snapshot(
@@ -167,17 +167,15 @@ def test_one_document_is_shared_without_duplication():
         for mr in view["deliveries"][0]["mrs"]
     )
     document = next(row for row in view["resources"] if row["id"] == "doc-057")
-    assert {row["mr_id"] for row in document["document"]["occurrences"]} == {
-        "mr-core", "mr-desktop", "mr-docs",
-    }
-    assert next(
-        row for row in document["document"]["occurrences"]
-        if row["mr_id"] == "mr-desktop"
-    )["precision"] == "mr"
+    assert document["document"]["occurrences"] == [{
+        "mr_id": "mr-docs", "state": "open",
+        "review_url": "https://code.test/docs/-/merge_requests/42/diffs#dd057",
+        "immutable_url": "https://code.test/docs/blob/abc/DD-057.md",
+    }]
     assert delivery_map.resolve_open_target(
         document, mr_context="mr-desktop") == {
-            "state": "ready", "kind": "review", "precision": "mr",
-            "url": "https://code.test/desktop/-/merge_requests/197",
+            "state": "ready", "kind": "review",
+            "url": "https://code.test/docs/-/merge_requests/42/diffs#dd057",
         }
 
 

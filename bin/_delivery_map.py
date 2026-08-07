@@ -525,41 +525,6 @@ def project(snapshot: dict, root: dict, cards: list[dict], candidates: list[dict
             attachment for attachment in delivery.get("attachments") or []
             if attachment.get("resource_id") in resource_by_id
         ]
-        # Summary owns attachment scope.  When it explicitly attaches one
-        # document to MRs, their real MR URLs become review occurrences.  This
-        # is a safe remote fallback (the MR remains an audit URL) while an
-        # exact file anchor/canonical locator can still be supplied by Provider.
-        for attachment in attachments:
-            resource = resource_by_id.get(str(attachment.get("resource_id") or ""))
-            scope = attachment.get("scope") or {}
-            if (not resource or resource.get("type") != "DOC"
-                    or scope.get("kind") != "mrs"):
-                continue
-            document = dict(resource.get("document") or {})
-            occurrences = [
-                dict(row) for row in document.get("occurrences") or []
-                if isinstance(row, dict)
-            ]
-            known_occurrences = {
-                str(row.get("mr_id") or "") for row in occurrences
-            }
-            for mr_id in scope.get("mr_ids") or []:
-                if mr_id in known_occurrences or mr_id not in candidate_by_id:
-                    continue
-                mr_resource = resource_by_id.get(mr_id) or {}
-                if not mr_resource.get("url"):
-                    continue
-                occurrences.append({
-                    "mr_id": mr_id,
-                    "review_url": mr_resource["url"],
-                    "state": "merged" if _is_merged(
-                        candidate_by_id[mr_id]["fact"]) else "open",
-                    "precision": "mr",
-                })
-            if occurrences:
-                document["occurrences"] = occurrences
-                resource["document"] = document
-                resource["open_target"] = resolve_open_target(resource)
         mr_rows = []
         for resource_id in mr_ids:
             resource = resource_by_id[resource_id]

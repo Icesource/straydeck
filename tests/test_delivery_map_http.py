@@ -182,6 +182,7 @@ def test_document_open_target_keeps_identity_and_requires_choice(monkeypatch):
 
     assert status == 409
     assert payload["resource_id"] == "doc-57"
+    assert payload["reader_resource_id"] == "doc-57"
     assert payload["state"] == "choose"
     assert [row["mr_id"] for row in payload["options"]] == ["mr-a", "mr-b"]
 
@@ -190,6 +191,7 @@ def test_document_open_target_keeps_identity_and_requires_choice(monkeypatch):
     )._handle_delivery_open_target()
     assert status == 200
     assert payload["resource_id"] == "doc-57"
+    assert payload["reader_resource_id"] == "doc-57"
     assert payload["kind"] == "review"
     assert payload["url"] == "https://code/reviews/b"
 

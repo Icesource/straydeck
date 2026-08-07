@@ -92,6 +92,28 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerpane')).toBeHidden();
 });
 
+test('a resolved delivery target stays in the native Reader and can change URL', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    window.__TAURI__ = { core: { invoke(command, args) {
+      window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
+    } } };
+    openReaderResource('rid-mr', 'https://code.example/mr/1/review-version');
+  });
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
+    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://code.example/mr/1/review-version');
+
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    openReaderResource('rid-mr', 'https://code.example/mr/1/canonical-version');
+  });
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
+    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://code.example/mr/1/canonical-version');
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await expect(page.locator('.readerpane')).toBeVisible();
+});
+
 test('a delayed MR open cannot reappear after switching to another card', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {

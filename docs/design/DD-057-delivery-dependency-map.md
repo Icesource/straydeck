@@ -216,6 +216,10 @@ Provider 维护的可变定位集合：
 同一文档可有多个 MR occurrence；一个 MR 也可引用多份文档。`logical_path` 用于展示和匹配，
 不承担永恒 identity；rename 由 Provider 更新 locator，`resource_id` 不变。
 
+`Attachment.scope` 只表达一份文档与哪些 MR 相关，不证明文档实际存在于那些 MR 中。只有 Provider
+基于仓库路径、评审 diff 或明确反链给出的事实才能创建 occurrence；Summary 不得把“关联多个 MR”
+扩写成“存在多个文档版本”。
+
 默认打开 resolver：
 
 1. 从某个 MR 下点击文档：打开该 MR occurrence 的 `review_url`；
@@ -224,6 +228,9 @@ Provider 维护的可变定位集合：
 4. 多个活跃 occurrence 且没有正式版本：要求用户选择，不猜主版本；
 5. MR 已合并：默认打开 canonical URL；若目标路径暂时不可用，退到 merge SHA 的 immutable URL；
 6. MR 关闭未合入：打开最后 head SHA 的 immutable URL，并明确标注“未合入版本”。
+
+以上 resolver 只决定内容目标，不决定展示容器。工作面内点击资源默认把目标交给 Reader，在中央区域
+打开；“原页面 / 新标签”是用户显式选择。只有当前工作面没有对应 Reader 事实时，才退到外部打开。
 
 若 Provider 暂时只能给出 MR 地址而没有文件级锚点，系统可把它保存为
 `precision=mr` 的评审 occurrence：仍然提供可共享的远程审计入口，但打开时明确提示“已打开对应 MR”，
