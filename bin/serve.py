@@ -571,6 +571,71 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
     if name not in ("STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN"):
         raise ValueError("unsupported launch token")
     return "export " + name + "=" + shlex.quote(value) + "; " + inner
+
+
+_TERMINAL_IDENTITY_ENV = (
+    "STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN", "STRAY_CARD_ID",
+    "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN", "STRAY_GENERATION",
+)
+
+
+def _with_terminal_identity(inner: str, *, card_id: str = "",
+                            attempt_id: str = "", launch_token: str = "",
+                            generation: int | None = None,
+                            created_token: str = "") -> str:
+    """Export the exact Card/attempt identity inside a holder shell.
+
+    The caller still wraps this with ``_wrap_in_holder``, which first clears
+    every inherited STRAY identity from the long-lived tmux server. This export
+    therefore describes only the terminal being launched, never the serve or
+    parent Card that happened to start it.
+    """
+    values = (
+        ("STRAY_CARD_ID", card_id),
+        ("STRAY_ATTEMPT_ID", attempt_id),
+        ("STRAY_LAUNCH_TOKEN", launch_token),
+        ("STRAY_GENERATION", generation),
+        ("STRAY_CREATED_TOKEN", created_token),
+    )
+    exports = [
+        "export " + name + "=" + shlex.quote(str(value))
+        for name, value in values if value not in (None, "")
+    ]
+    return "; ".join(exports + [inner]) if exports else inner
+
+
+def _terminal_child_env(source: dict | None = None) -> dict:
+    """Copy a spawn environment without another Card's durable identity."""
+    env = dict(os.environ if source is None else source)
+    for name in _TERMINAL_IDENTITY_ENV:
+        env.pop(name, None)
+    return env
+
+
+def _clear_terminal_identity(inner: str) -> str:
+    return "unset " + " ".join(_TERMINAL_IDENTITY_ENV) + "; " + inner
+
+
+def _terminal_card_identity(identity: str) -> dict:
+    """Resolve one public SID/token to the stable Card launch coordinates."""
+    store = _control_store()
+    if store is None:
+        return {}
+    try:
+        card_id = store.resolve_card_id(identity)
+        state = store.public_state(card_id) if card_id else None
+    except Exception:
+        return {}
+    if not state:
+        return {}
+    card = state.get("card") or {}
+    attempt = state.get("attempt") or {}
+    return {
+        "card_id": str(card.get("id") or card_id or ""),
+        "attempt_id": str(attempt.get("id") or ""),
+        "launch_token": str(attempt.get("token") or ""),
+        "generation": int(card.get("generation") or 0),
+    }
 _TERMINAL_TAB_INTENTS = {}
 _TERMINAL_TAB_INTENTS_LOCK = threading.Lock()
 _BROWSER_COOKIES = []
@@ -2197,8 +2262,11 @@ def _session_jsonl_path(sid: str):
 
 
 def _last_turn_epoch(jp: str) -> float:
-    """Epoch of the last REAL main-conversation turn in a transcript — a `user` or
-    `assistant` entry that is NOT a sub-agent (isSidechain) or meta. The file mtime
+    """Epoch of the last REAL Claude/Codex main-conversation turn.
+
+    Claude stores top-level ``user``/``assistant`` rows; Codex stores
+    ``response_item`` rows whose payload is a message with that role. Ignore
+    sub-agent/meta/telemetry rows in both formats. The file mtime
     is the WRONG signal for "the AI is working": Claude Code also bumps the jsonl for
     `ai-title` (background title gen), `file-history-snapshot`, `attachment`, and
     sidechain/sub-agent writes — none of which mean the main session is running. Using
@@ -2223,9 +2291,16 @@ def _last_turn_epoch(jp: str) -> float:
             d = json.loads(line)
         except Exception:
             continue
-        if d.get("type") not in ("user", "assistant"):
-            continue
-        if d.get("isSidechain") or d.get("isMeta"):
+        row_type = d.get("type")
+        if row_type in ("user", "assistant"):
+            if d.get("isSidechain") or d.get("isMeta"):
+                continue
+        elif row_type == "response_item":
+            payload = d.get("payload") or {}
+            if (payload.get("type") != "message"
+                    or payload.get("role") not in ("user", "assistant")):
+                continue
+        else:
             continue
         ts = d.get("timestamp")
         if not ts:
@@ -2407,6 +2482,99 @@ def _empty_attention_result() -> dict:
     }
 
 
+def _attention_holder_identity_resolver(store):
+    """Resolve hook process proof through the current exact tmux holder ledger.
+
+    The hook records only cheap environment/syscall facts. The long-lived serve
+    owner performs the tmux query once per drain and accepts a Card only when
+    ``pane + foreground pgid + current terminal_runtime + active holder row``
+    all agree. A stale STRAY_CREATED_TOKEN or a background process group cannot
+    replace a Card's current Session.
+    """
+    snapshot: dict[str, tuple[int, dict]] | None = None
+
+    def load() -> dict[str, tuple[int, dict]]:
+        nonlocal snapshot
+        if snapshot is not None:
+            return snapshot
+        snapshot = {}
+        tmux = shutil.which("tmux")
+        if not tmux:
+            return snapshot
+        try:
+            proc = subprocess.run(
+                [tmux, "-L", _TMUX_SOCKET, "list-panes", "-a", "-F",
+                 "#{pane_id}\t#{session_name}\t#{pane_pid}"],
+                capture_output=True, text=True, timeout=4,
+            )
+            if proc.returncode != 0:
+                return snapshot
+            holders = {
+                str(row.get("id") or ""): row
+                for row in store.terminal_holders(states=("active",))
+            }
+            by_name: dict[str, dict] = {}
+            ambiguous: set[str] = set()
+            for runtime in store.terminal_runtimes():
+                if runtime.get("kind") != "card" or not runtime.get("card_id"):
+                    continue
+                holder = holders.get(str(runtime.get("holder_id") or ""))
+                name = str(runtime.get("holder_name") or "")
+                if not holder or not name:
+                    continue
+                exact = (
+                    str(runtime.get("holder_kind") or "") == "tmux"
+                    and str(runtime.get("holder_namespace") or "") == _TMUX_SOCKET
+                    and str(holder.get("holder_kind") or "") == "tmux"
+                    and str(holder.get("holder_namespace") or "") == _TMUX_SOCKET
+                    and str(holder.get("holder_name") or "") == name
+                    and str(holder.get("card_id") or "")
+                    == str(runtime.get("card_id") or "")
+                    and int(holder.get("generation") or -1)
+                    == int(runtime.get("generation") or -2)
+                )
+                if not exact:
+                    continue
+                identity = {
+                    "card_id": str(runtime["card_id"]),
+                    "generation": int(runtime["generation"]),
+                    "proof": "current_holder",
+                }
+                if name in by_name and by_name[name] != identity:
+                    ambiguous.add(name)
+                else:
+                    by_name[name] = identity
+            for raw in (proc.stdout or "").splitlines():
+                fields = raw.split("\t")
+                if len(fields) != 3:
+                    continue
+                pane, name, pane_pid_raw = fields
+                identity = by_name.get(name)
+                if not pane or not identity or name in ambiguous:
+                    continue
+                try:
+                    pane_pid = int(pane_pid_raw)
+                except ValueError:
+                    continue
+                snapshot[pane] = (pane_pid, identity)
+        except Exception:
+            return snapshot
+        return snapshot
+
+    def resolve(envelope: dict) -> dict | None:
+        pane = str(envelope.get("holder_pane") or "")
+        try:
+            driver_pgid = int(envelope.get("driver_pgid"))
+        except (TypeError, ValueError):
+            return None
+        matched = load().get(pane)
+        if not matched or driver_pgid != matched[0]:
+            return None
+        return dict(matched[1])
+
+    return resolve
+
+
 def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
     """Consume hook facts on the serve-owned write path.
 
@@ -2441,6 +2609,7 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
             # SessionStart identity may have arrived through the older
             # compatibility registry. Bind it before applying Attention.
             _bind_captured_sessions()
+            identity_resolver = _attention_holder_identity_resolver(store)
             total = _empty_attention_result()
             changed = []
             more_eligible = False
@@ -2451,6 +2620,7 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                 result = _attention.drain(
                     CACHE_DIR, store, limit=_ATTENTION_DRAIN_BATCH,
                     skip_files=_ATTENTION_DRAIN_STATE["deferred_files"],
+                    identity_resolver=identity_resolver,
                 )
                 deferred_files = result.pop("_deferred_files", [])
                 processed = int(result.pop("_processed", 0))
@@ -2548,8 +2718,9 @@ def live_snapshot(sids=None) -> dict:
                     rec = {**rec, "status": "idle", "_inferred": "running-stale"}
         # Transcript-mtime override: the event model has a gap — answering an
         # elicit / approving a permission / a missed UserPromptSubmit doesn't fire
-        # a `running` event, so a session can stay stuck on needs_you / idle while
-        # actually working. If the jsonl was written AFTER that event and the
+        # a `running` event, so a session can stay stuck on needs_you / idle /
+        # the previous turn's done_unread while actually working. If the jsonl
+        # was written AFTER that event and the
         # session is still "warm", it's actively working → show running.
         #
         # The freshness window MUST match RUNNING_STALE_SECS (the running→idle
@@ -2559,7 +2730,7 @@ def live_snapshot(sids=None) -> dict:
         # the window and the stale needs_you/idle re-surfaces. Symmetric thresholds
         # mean "actively working" reads the same regardless of the last event type.
         st2 = rec.get("status")
-        if st2 in ("needs_you", "idle"):
+        if st2 in ("needs_you", "idle", "done_unread"):
             jp = _session_jsonl_path(sid)
             if jp:
                 jm = _last_turn_epoch(jp)   # last REAL turn write, not file mtime
@@ -2784,6 +2955,7 @@ def _rekey_captured_terminals() -> None:
     """Move token-keyed Codex card/chat terminals to captured real sids."""
     _bind_captured_sessions()
     _recover_unbound_codex_sessions()
+    _rekey_bound_card_terminals()
     changed = False
     rekeyed_tabs = []
     if _created is not None:
@@ -2810,6 +2982,48 @@ def _rekey_captured_terminals() -> None:
         _persist_terminal_registry()
         for token, sid in rekeyed_tabs:
             _replace_terminal_tab_identity(token, sid)
+
+
+def _rekey_bound_card_terminals(store=None) -> list[tuple[str, str]]:
+    """Converge a live Card terminal onto its newly-current Session identity.
+
+    Codex can start a fresh rollout inside the same long-lived foreground
+    holder. Once exact holder proof binds that SID to the Card, the adapter and
+    holder stay untouched; only the compatibility identity and durable
+    Workbench reference move to the new SID. ``route_key`` deliberately remains
+    unchanged so the existing ttyd WebSocket URL keeps working.
+    """
+    store = store or _control_store()
+    if store is None:
+        return []
+    try:
+        current_by_card = {
+            str(card.get("id") or ""): str(card.get("current_session_id") or "")
+            for card in store.cards(include_deleted=False)
+            if card.get("id") and card.get("current_session_id")
+        }
+    except Exception:
+        return []
+    rekeyed: list[tuple[str, str]] = []
+    for identity, ent in list(_TERMINALS.items()):
+        card_id = str((ent or {}).get("card_id") or "")
+        current_sid = current_by_card.get(card_id, "")
+        if not card_id or not current_sid or current_sid == identity:
+            continue
+        existing = _TERMINALS.get(current_sid)
+        if existing is not None:
+            # Never alias one Card to two live drivers. A conflicting current
+            # identity requires explicit diagnosis rather than choosing one.
+            continue
+        moved = _TERMINALS.pop(identity)
+        moved["session_id"] = current_sid
+        _TERMINALS[current_sid] = moved
+        rekeyed.append((identity, current_sid))
+    if rekeyed:
+        _persist_terminal_registry()
+        for old_identity, current_sid in rekeyed:
+            _replace_terminal_tab_identity(old_identity, current_sid)
+    return rekeyed
 
 
 def _bind_captured_sessions() -> list[tuple[str, str]]:
@@ -3302,6 +3516,11 @@ def _wrap_in_holder(sid: str, inner: str) -> tuple[str, str | None]:
     (command, holder_session_name|None). No holder installed → run `inner`
     directly (re-resumes on refresh; still fully functional — progressive
     enhancement, not required)."""
+    # The tmux server outlives individual Cards and retains its original
+    # environment. Always clear identity variables before the command's exact
+    # exports run; otherwise a resumed long-lived Card can emit hooks carrying
+    # the token of whichever Card first created the tmux server.
+    inner = _clear_terminal_identity(inner)
     h = _terminal_holder()
     name = "stray-" + sid[:8]
     if _happy_enabled():
@@ -7125,6 +7344,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             inner = _agent.launch_inner(_ag, cwd, sid=sid, resume=True, launcher=_launcher) \
                 if cwd else (_launcher + " " + " ".join(
                     shlex.quote(f) for f in _ag.resume_flags(sid)))
+        terminal_identity = _terminal_card_identity(sid)
+        inner = _with_terminal_identity(inner, **terminal_identity)
         # Run inside a holder (abduco/tmux) if available, so a page refresh
         # re-attaches to the SAME claude instead of re-resuming. Graceful
         # fallback to direct resume when no holder is installed.
@@ -7135,7 +7356,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # child would inherit ZELLIJ_SESSION_NAME and `zellij attach <that>`
         # would panic with "trying to attach to the current session". Clearing
         # it makes ttyd's shell a fresh client that can attach/mirror.
-        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
+        child_env = _terminal_child_env({
+            k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
+        })
         # xterm owns selection independently of its renderer. The patched index
         # forwards term.getSelection() through Clipboard API, so Canvas keeps
         # drag-select + ⌘C / right-click Copy without thousands of DOM rows.
@@ -7293,9 +7516,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         inner, holder_name = _wrap_in_holder(term_key, inner)
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
-        if token:
-            child_env["STRAY_CHAT_TOKEN"] = token
+        child_env = _terminal_child_env({
+            k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
+        })
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",
                 *_ttyd_terminal_options("chat"),
@@ -7441,7 +7664,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             parts = (launcher_str.split()
                      + new_agent.start_flags(child_sid, prompt=prompt or None))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
-        inner = _with_launch_token(inner, "STRAY_CREATED_TOKEN", token)
+        inner = _with_terminal_identity(
+            inner,
+            card_id=str((control_payload or {}).get("card_id") or ""),
+            attempt_id=str((control_payload or {}).get("attempt_id") or ""),
+            launch_token=token,
+            generation=(control_payload or {}).get("generation"),
+            created_token=token,
+        )
         # holder 按 term_key 命名(claude=预铸 child_sid,codex=token —— codex 无
         # 预铸 sid)。claude 必须用真 sid(stray-<sid8>):否则 tmux 会话叫
         # stray-new-XXXX,任何走「新起」分支的 _open_terminal(child_sid) 会造
@@ -7452,8 +7682,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         inner, holder_name = _wrap_in_holder(term_key, inner)
         import socket as _socket
         s = _socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
-        child_env["STRAY_CREATED_TOKEN"] = token
+        child_env = _terminal_child_env({
+            k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
+        })
         args = [*_ttyd_server_args(ttyd, port),
                 "-b", f"/term/{term_key}",   # DD-040/045: sid for claude, token for codex
                 *_ttyd_terminal_options("new"),

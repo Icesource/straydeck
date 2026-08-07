@@ -336,8 +336,9 @@ class SubcardAPI:
             fork_base = (S._worktree._git(main_repo, "rev-parse", "--abbrev-ref", "HEAD")
                          or "").strip() or None
         base_arg = (" " + shlex.quote(fork_base)) if fork_base else ""
-        child_env = {k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")}
-        child_env["STRAY_CREATED_TOKEN"] = token
+        child_env = S._terminal_child_env({
+            k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
+        })
         agent_parts = ([launcher]
                        + child_agent.start_flags(child_sid, identity=ident or None,
                                                  prompt=prompt or None))
@@ -346,7 +347,6 @@ class SubcardAPI:
                  + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
                  + shlex.quote(wt_path) + " && exec "
                  + " ".join(shlex.quote(p) for p in agent_parts))
-        inner = S._with_launch_token(inner, "STRAY_CREATED_TOKEN", token)
         control = S._control_store()
         control_created = None
         if control is not None:
@@ -369,6 +369,15 @@ class SubcardAPI:
             "attempt_id": control_created["attempt_id"],
             "generation": control_created["generation"],
         } if control_created else {})
+        inner = S._with_terminal_identity(
+            inner,
+            card_id=str(control_payload.get("card_id") or ""),
+            attempt_id=str(control_payload.get("attempt_id") or ""),
+            launch_token=token,
+            generation=control_payload.get("generation"),
+            created_token=token,
+        )
+        inner = S._clear_terminal_identity(inner)
         # Register BEFORE launch: Codex can emit SessionStart immediately, and
         # its hook needs this pending token in order to bind the real sid.
         if S._created is not None:
@@ -452,6 +461,15 @@ class SubcardAPI:
                 resume_parts = [launcher]
             resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec "
                           + " ".join(shlex.quote(p) for p in resume_parts))
+            resume_cmd = S._with_terminal_identity(
+                resume_cmd,
+                card_id=str(control_payload.get("card_id") or ""),
+                attempt_id=str(control_payload.get("attempt_id") or ""),
+                launch_token=token,
+                generation=control_payload.get("generation"),
+                created_token=token,
+            )
+            resume_cmd = S._clear_terminal_identity(resume_cmd)
             attach = (shlex.quote(tmux) + " -L " + S._TMUX_SOCKET + " -f " + shlex.quote(str(S._TMUX_CONF))
                       + " new-session -A -s " + shlex.quote(holder)
                       + " bash -lc " + shlex.quote(resume_cmd))

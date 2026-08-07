@@ -391,6 +391,11 @@ JSONL 和资源会分别指向不同 sid，表面表现为“新卡灰掉”“�
 轮询同步不得删除仍处于该交接窗口的 tab；UI 是否 connected 以 ttyd/xterm 首帧为准，不能以 iframe
 的 HTML `load` 事件代替。
 
+工作面在 `new-*` 尚未绑定 sid 时持有一个有界的前台输入 lease：服务端确认“打开 token”只证明
+临时路由已排序，不能释放这个 lease。只有 token→sid 证据出现、真实 sid 的激活命令完成，或用户
+显式关闭/切换，普通 active 快照才可再次接管。这个 lease 只保护当前工作面的输入目标，不成为第二份
+持久化 Workbench 权威。
+
 Codex 0.144.6 的空白 TUI 在用户发送第一句前不会创建 rollout，因此此时客观上没有 sid 可绑定。
 这不是启动失败：Card/Attempt/Terminal 已存在，`conversation_phase=binding`，而终端首帧可让
 `attention_phase=not_started`。第一句必须继续按唯一 launch token 路由到该 holder；rollout
@@ -475,6 +480,10 @@ holder、ttyd pid 和 iframe `load` 也不能证明 Agent 已能接收输入。�
 ### 6.6 Stray 故障期间改用外部 CLI
 
 - 从 Stray 打开的 terminal 总是注入 `STRAY_CARD_ID/STRAY_ATTEMPT_ID/STRAY_LAUNCH_TOKEN`，可精确回绑。
+- tmux server 的环境寿命长于任意 Card；每次 holder 启动必须先清掉继承的 `STRAY_*` 身份，再注入
+  当前 Card 坐标。若同一前台 holder 内 Codex 切换到新 rollout，serve 只接受
+  `TMUX_PANE + foreground pgid + current terminal_runtime + active holder ledger` 全部一致的重绑；
+  单独一个可继承的 token/Card 环境变量不足以替换已有 Session。
 - 用户完全在外部启动的新 CLI Session 默认成为“自动发现卡”，不能仅凭 cwd 猜测并抢占现有卡。
 - 用户在原卡点“关联最新对话”时，展示候选 Session（agent/cwd/开始时间/第一句）并显式确认。
 - 若外部 CLI 是对当前 sid 的原地 resume，刷新会识别为同一 Session，无需新段。

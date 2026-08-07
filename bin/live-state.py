@@ -116,6 +116,29 @@ def _agent_by_name(name: str):
     return CodexAgent() if name == "codex" else ClaudeAgent()
 
 
+def _env_int(name: str) -> int | None:
+    try:
+        value = str(os.environ.get(name) or "").strip()
+        return int(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _driver_identity() -> tuple[int | None, int | None]:
+    """Cheap process-group proof carried to the serve-owned inbox drain.
+
+    Hooks must not query tmux or SQLite on the synchronous prompt path. The
+    serve owner later matches this pgid + TMUX_PANE against its exact active
+    holder ledger, which distinguishes a foreground Card driver from an
+    unrelated/stale launch token.
+    """
+    try:
+        pid = os.getppid()
+        return pid, os.getpgid(pid)
+    except (AttributeError, OSError):
+        return None, None
+
+
 def read_stdin_with_timeout(timeout_sec: float = 0.5) -> str:
     if sys.stdin.isatty():
         return ""
@@ -170,6 +193,7 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
         return
 
     try:
+        driver_pid, driver_pgid = _driver_identity()
         _attention.enqueue(
             CACHE_DIR,
             sid=session_id,
@@ -178,7 +202,14 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
             status=status,
             reason=reason,
             cwd=payload.get("cwd") or os.environ.get("PWD") or "",
-            launch_token=os.environ.get("STRAY_CREATED_TOKEN") or "",
+            launch_token=(os.environ.get("STRAY_LAUNCH_TOKEN")
+                          or os.environ.get("STRAY_CREATED_TOKEN") or ""),
+            card_id=os.environ.get("STRAY_CARD_ID") or "",
+            attempt_id=os.environ.get("STRAY_ATTEMPT_ID") or "",
+            generation=_env_int("STRAY_GENERATION"),
+            holder_pane=os.environ.get("TMUX_PANE") or "",
+            driver_pid=driver_pid,
+            driver_pgid=driver_pgid,
             event_id=_hook_event_id(payload, session_id, agent_name, event),
         )
     except Exception:

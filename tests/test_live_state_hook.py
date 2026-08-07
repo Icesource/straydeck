@@ -25,7 +25,13 @@ def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
     # legitimately inherits this token.  This case asserts the no-token path.
     monkeypatch.delenv("STRAY_CREATED_TOKEN", raising=False)
     monkeypatch.delenv("STRAY_CHAT_TOKEN", raising=False)
+    monkeypatch.delenv("STRAY_CARD_ID", raising=False)
+    monkeypatch.delenv("STRAY_ATTEMPT_ID", raising=False)
+    monkeypatch.delenv("STRAY_LAUNCH_TOKEN", raising=False)
+    monkeypatch.delenv("STRAY_GENERATION", raising=False)
+    monkeypatch.delenv("TMUX_PANE", raising=False)
     mod = _load()
+    mod._driver_identity = lambda: (None, None)
     mod.record_payload({
         "session_id": "sid-one",
         "hook_event_name": "UserPromptSubmit",
@@ -45,6 +51,12 @@ def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
         "reason": None,
         "cwd": "/repo",
         "launch_token": "",
+        "card_id": "",
+        "attempt_id": "",
+        "generation": None,
+        "holder_pane": "",
+        "driver_pid": None,
+        "driver_pgid": None,
         "observed_at": _pending(tmp_path)[0]["observed_at"],
     }]
 
@@ -83,6 +95,35 @@ def test_session_start_carries_launch_token_for_serve_owned_binding(
     assert event["event"] == "SessionStart"
     assert event["phase"] == "idle"
     assert event["launch_token"] == "created-one"
+
+
+def test_hook_envelope_carries_stable_card_and_foreground_holder_identity(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("STRAY_CARD_ID", "card::stable")
+    monkeypatch.setenv("STRAY_ATTEMPT_ID", "attempt::stable")
+    monkeypatch.setenv("STRAY_LAUNCH_TOKEN", "launch-stable")
+    monkeypatch.setenv("STRAY_GENERATION", "4")
+    monkeypatch.setenv("TMUX_PANE", "%12")
+    mod = _load()
+    monkeypatch.setattr(mod.os, "getppid", lambda: 4321)
+    monkeypatch.setattr(mod.os, "getpgid", lambda _pid: 4000)
+
+    mod.record_payload({
+        "session_id": "sid-stable",
+        "hook_event_name": "UserPromptSubmit",
+        "turn_id": "turn-stable",
+        "cwd": "/repo",
+    }, "codex")
+
+    event = _pending(tmp_path)[0]
+    assert event["card_id"] == "card::stable"
+    assert event["attempt_id"] == "attempt::stable"
+    assert event["launch_token"] == "launch-stable"
+    assert event["generation"] == 4
+    assert event["holder_pane"] == "%12"
+    assert event["driver_pid"] == 4321
+    assert event["driver_pgid"] == 4000
 
 
 def test_codex_identity_binds_only_on_session_start(tmp_path, monkeypatch):

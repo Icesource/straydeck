@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 
 INBOX_VERSION = 1
@@ -47,6 +47,10 @@ def _event_filename(event_id: str) -> str:
 def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
             event: str, status: str, reason: str | None = None,
             cwd: str = "", launch_token: str = "",
+            card_id: str = "", attempt_id: str = "",
+            generation: int | None = None,
+            holder_pane: str = "", driver_pid: int | None = None,
+            driver_pgid: int | None = None,
             event_id: str | None = None, observed_at: str | None = None) -> str:
     """Atomically enqueue one normalized Agent event.
 
@@ -66,6 +70,12 @@ def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
         "reason": reason,
         "cwd": str(cwd or ""),
         "launch_token": str(launch_token or ""),
+        "card_id": str(card_id or ""),
+        "attempt_id": str(attempt_id or ""),
+        "generation": int(generation) if generation is not None else None,
+        "holder_pane": str(holder_pane or ""),
+        "driver_pid": int(driver_pid) if driver_pid is not None else None,
+        "driver_pgid": int(driver_pgid) if driver_pgid is not None else None,
         "observed_at": str(observed_at or _now()),
     }
     pending = Path(cache_dir) / "hook-inbox" / "attention" / "pending"
@@ -108,7 +118,9 @@ def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
 
 
 def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
-          skip_files: Iterable[str] | None = None) -> dict[str, Any]:
+          skip_files: Iterable[str] | None = None,
+          identity_resolver: Callable[[dict[str, Any]], dict[str, Any] | None]
+          | None = None) -> dict[str, Any]:
     """Apply pending envelopes through the serve-owned Store.
 
     Unbound fresh SessionStart/turn facts remain pending until identity arrives.
@@ -156,23 +168,59 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 raise ValueError("missing sid, phase or event_id")
 
             card_id = store.card_for_sid(sid)
-            if not card_id and event == "SessionStart" and token:
-                card_id = store.card_for_token(token)
-                if card_id:
-                    state = store.public_state(card_id) or {}
+            if not card_id:
+                declared_card_id = str(envelope.get("card_id") or "")
+                resolved: dict[str, Any] = {}
+                if identity_resolver is not None and envelope.get("holder_pane"):
+                    resolved = identity_resolver(envelope) or {}
+                resolved_card_id = str(resolved.get("card_id") or "")
+                if (declared_card_id and resolved_card_id
+                        and declared_card_id != resolved_card_id):
+                    raise ValueError("hook Card identity disagrees with current holder")
+                candidate_card_id = resolved_card_id or declared_card_id
+                holder_proven = resolved.get("proof") == "current_holder"
+                if not candidate_card_id and event == "SessionStart" and token:
+                    candidate_card_id = store.card_for_token(token) or ""
+                if candidate_card_id:
+                    state = store.public_state(candidate_card_id) or {}
+                    card = state.get("card") or {}
                     attempt = state.get("attempt") or {}
-                    store.bind_session(
-                        sid=sid,
-                        agent=str(envelope.get("agent") or "claude"),
-                        source="startup",
-                        card_id=card_id,
-                        launch_token=token if attempt.get("token") == token else None,
-                        expected_generation=(
-                            int(attempt["generation"])
-                            if attempt.get("generation") is not None else None
-                        ),
-                        event_id=event_id + "::bind",
+                    current_sid = str(card.get("current_session_id") or "")
+                    generation_raw = (
+                        resolved.get("generation")
+                        if resolved.get("generation") is not None
+                        else envelope.get("generation")
                     )
+                    expected_generation = (
+                        int(generation_raw)
+                        if generation_raw is not None
+                        else int(card.get("generation") or 0)
+                    )
+                    # STRAY_* variables are inherited by child workers. A
+                    # declared Card alone may bind the first launch-token SID,
+                    # but replacing an existing live Session requires exact
+                    # foreground-holder proof from the serve owner. This also
+                    # lets a missed SessionStart recover on UserPromptSubmit.
+                    initial_token_bind = bool(
+                        event == "SessionStart" and not current_sid and token
+                        and attempt.get("token") == token
+                    )
+                    if holder_proven or initial_token_bind:
+                        bind_token = token if initial_token_bind else None
+                        source = "resume" if current_sid else "startup"
+                        card_id = candidate_card_id
+                        store.bind_session(
+                            sid=sid,
+                            agent=str(envelope.get("agent") or "claude"),
+                            source=source,
+                            card_id=card_id,
+                            launch_token=bind_token,
+                            expected_generation=expected_generation,
+                            event_id=event_id + "::bind",
+                        )
+                # If a worker inherited a stable Card id but cannot prove that
+                # it is the current foreground holder, leave the envelope
+                # durable for bounded retry instead of stealing the Card.
             if not card_id:
                 if time.time() - _event_epoch(envelope) > UNRESOLVED_TTL_SECS:
                     _reject(path, envelope, "session is not bound to a Card")

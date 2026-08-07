@@ -974,7 +974,22 @@ class Store:
             )
             con.execute(
                 "UPDATE terminal_instances SET session_id=?,updated_at=? "
-                "WHERE card_id=? AND generation=? AND session_id IS NULL",
+                "WHERE card_id=? AND generation=?",
+                (sid, _now(), card_id, generation),
+            )
+            # One current Card holder may span a Codex /new or equivalent
+            # rollout replacement. Terminal/holder instance ledgers remain the
+            # same process instances, while their current Session projection
+            # must follow the newly bound driver. Adapter history stays in its
+            # immutable instance table.
+            con.execute(
+                "UPDATE terminal_runtime SET session_id=?,updated_at=? "
+                "WHERE card_id=? AND generation=?",
+                (sid, _now(), card_id, generation),
+            )
+            con.execute(
+                "UPDATE terminal_holder_instances SET session_id=?,updated_at=? "
+                "WHERE card_id=? AND generation=? AND state IN ('reserved','active')",
                 (sid, _now(), card_id, generation),
             )
             if attempt:

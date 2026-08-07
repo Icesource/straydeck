@@ -1098,17 +1098,15 @@ class TestTerminalTabIntent(unittest.TestCase):
             self.card(identity)
         serve._remember_terminal_tabs(["a", "b"], "b")
         serve._remember_terminal_tabs(["c"], "c")
-        self.assertEqual(
-            serve._control_terminal_tabs_doc(),
-            {"sids": ["a", "b", "c"], "active": "c"},
-        )
+        doc = serve._control_terminal_tabs_doc()
+        self.assertEqual(doc["sids"], ["a", "b", "c"])
+        self.assertEqual(doc["active"], "c")
         serve._forget_terminal_tab("b")
         self.assertEqual(serve._control_terminal_tabs_doc()["sids"], ["a", "c"])
         serve._forget_terminal_tab("c")
-        self.assertEqual(
-            serve._control_terminal_tabs_doc(),
-            {"sids": ["a"], "active": "a"},
-        )
+        doc = serve._control_terminal_tabs_doc()
+        self.assertEqual(doc["sids"], ["a"])
+        self.assertEqual(doc["active"], "a")
         self.assertFalse((self.cache / "terminal-tabs.json").exists())
 
     def test_refresh_restarts_holder_and_preserves_tab_intent(self):
@@ -1148,10 +1146,9 @@ class TestTerminalTabIntent(unittest.TestCase):
         h._handle_terminal_tabs({"action": "activate", "sid": "cockpit", "issuedAt": 200})
         self.assertEqual(serve._control_terminal_tabs_doc()["sids"], [])
         h._handle_terminal_tabs({"action": "open", "sid": "cockpit", "issuedAt": 400})
-        self.assertEqual(
-            serve._control_terminal_tabs_doc(),
-            {"sids": ["cockpit"], "active": "cockpit"},
-        )
+        doc = serve._control_terminal_tabs_doc()
+        self.assertEqual(doc["sids"], ["cockpit"])
+        self.assertEqual(doc["active"], "cockpit")
 
     def test_legacy_unversioned_window_cannot_cross_a_versioned_close(self):
         self.card("cockpit")

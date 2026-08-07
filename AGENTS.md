@@ -107,6 +107,12 @@ the behavior on current `main`.
   assuming the checkout and running processes are the same release. `GET /ping`
   exposes the loaded serve identity and startup persists the same record in
   `cache/runtime-serve.json`; deployment must match its source digest to disk.
+- A tmux server also outlives individual Cards and can retain the environment
+  of the process that first created it. Every holder launch must clear inherited
+  Card/attempt/token variables before exporting its exact identity. Replacing a
+  bound Session from hook evidence requires current foreground-holder proof;
+  an inherited `STRAY_CREATED_TOKEN` or `STRAY_CARD_ID` alone may never steal a
+  Card from its existing live driver.
 - User Card commands (park/unpark/archive/restore/delete) must commit
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before

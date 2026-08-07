@@ -116,9 +116,9 @@ def test_rekey_keeps_original_ttyd_route_after_codex_sid_capture(tmp_path, monke
 
     assert "new-token" not in terminals
     assert terminals["codex-sid"]["route_key"] == "new-token"
-    assert serve._control_terminal_tabs_doc(store) == {
-        "sids": ["codex-sid"], "active": "codex-sid",
-    }
+    tabs = serve._control_terminal_tabs_doc(store)
+    assert tabs["sids"] == ["codex-sid"]
+    assert tabs["active"] == "codex-sid"
     assert store.card(card["card_id"])["current_session_id"] == "codex-sid"
     assert not (tmp_path / "terminal-tabs.json").exists()
     h = object.__new__(serve.Handler)
@@ -130,6 +130,69 @@ def test_launch_token_is_exported_inside_tmux_command():
                                      "new-token;still-data")
     assert inner == "export STRAY_CREATED_TOKEN='new-token;still-data'; cd /repo && codex"
     assert serve._with_launch_token("codex", "STRAY_CHAT_TOKEN", None) == "codex"
+
+
+def test_terminal_identity_scrubs_inherited_stray_tokens_before_exact_exports():
+    inner = serve._with_terminal_identity(
+        "codex resume old-sid",
+        card_id="card::main", attempt_id="attempt::main",
+        launch_token="launch-main", generation=3,
+    )
+    wrapped, _holder = serve._wrap_in_holder("old-sid", inner)
+
+    assert "unset STRAY_CREATED_TOKEN STRAY_CHAT_TOKEN STRAY_CARD_ID" in wrapped
+    assert "export STRAY_CARD_ID=card::main" in wrapped
+    assert "export STRAY_ATTEMPT_ID=attempt::main" in wrapped
+    assert "export STRAY_LAUNCH_TOKEN=launch-main" in wrapped
+    assert "export STRAY_GENERATION=3" in wrapped
+    assert wrapped.index("unset STRAY_CREATED_TOKEN") < wrapped.index("export STRAY_CARD_ID")
+
+    clean = serve._terminal_child_env({
+        "STRAY_CREATED_TOKEN": "stale",
+        "STRAY_CHAT_TOKEN": "stale-chat",
+        "KEEP_ME": "yes",
+    })
+    assert clean["KEEP_ME"] == "yes"
+    assert "STRAY_CREATED_TOKEN" not in clean
+    assert "STRAY_CHAT_TOKEN" not in clean
+
+
+def test_bound_replacement_session_rekeys_the_same_card_terminal(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        agent="codex", idempotency_key="long-card", launch_token="old-launch",
+    )
+    store.bind_session(
+        sid="old-sid", agent="codex", launch_token="old-launch",
+        event_id="bind-old",
+    )
+    store.bind_session(
+        sid="new-sid", agent="codex", source="resume",
+        card_id=created["card_id"], expected_generation=created["generation"],
+        event_id="bind-new",
+    )
+    terminals = {
+        "old-sid": {
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "session_id": "old-sid",
+            "route_key": "old-sid",
+        },
+    }
+    monkeypatch.setattr(serve, "_TERMINALS", terminals)
+    monkeypatch.setattr(serve, "_persist_terminal_registry", lambda: None)
+    rekeys = []
+    monkeypatch.setattr(
+        serve, "_replace_terminal_tab_identity",
+        lambda old, new: rekeys.append((old, new)),
+    )
+
+    assert serve._rekey_bound_card_terminals(store) == [("old-sid", "new-sid")]
+    assert "old-sid" not in terminals
+    assert terminals["new-sid"]["route_key"] == "old-sid"
+    assert terminals["new-sid"]["session_id"] == "new-sid"
+    assert rekeys == [("old-sid", "new-sid")]
 
 
 def test_failed_provisional_runtime_never_deletes_card_tab_intent(tmp_path, monkeypatch):
@@ -153,9 +216,8 @@ def test_failed_provisional_runtime_never_deletes_card_tab_intent(tmp_path, monk
 
     doc = serve._sanitize_provisional_terminal_tabs()
 
-    assert doc == {
-        "sids": ["new-dead", "new-live"], "active": "new-dead",
-    }
+    assert doc["sids"] == ["new-dead", "new-live"]
+    assert doc["active"] == "new-dead"
     assert store.workbench()["open_card_ids"] == [
         dead["card_id"], live["card_id"],
     ]

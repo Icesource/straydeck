@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from unittest import mock
+from types import SimpleNamespace
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -78,6 +79,104 @@ def test_new_bound_event_bypasses_remembered_unbound_files(tmp_path):
 
     assert result["applied"] == 1
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
+
+
+def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
+        tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长期主卡", agent="codex", cwd="/repo",
+        idempotency_key="long-card", launch_token="old-launch",
+    )
+    store.bind_session(
+        sid="old-sid", agent="codex", source="startup",
+        launch_token="old-launch", event_id="bind-old",
+    )
+    _attention.enqueue(
+        tmp_path, sid="new-sid", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="new-rollout-turn",
+        holder_pane="%7", driver_pgid=700,
+    )
+
+    result = _attention.drain(
+        tmp_path, store,
+        identity_resolver=lambda envelope: {
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "proof": "current_holder",
+        },
+    )
+
+    assert result["applied"] == 1
+    assert store.card(created["card_id"])["current_session_id"] == "new-sid"
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "running"
+    assert store.card_for_sid("old-sid") == created["card_id"]
+    assert store.card_for_sid("new-sid") == created["card_id"]
+
+
+def test_inherited_card_environment_cannot_replace_current_session_without_holder_proof(
+        tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长期主卡", agent="codex", cwd="/repo",
+        idempotency_key="long-card", launch_token="old-launch",
+    )
+    store.bind_session(
+        sid="driver-sid", agent="codex", source="startup",
+        launch_token="old-launch", event_id="bind-driver",
+    )
+    _attention.enqueue(
+        tmp_path, sid="worker-sid", agent="codex",
+        event="SessionStart", status="idle", event_id="worker-start",
+        card_id=created["card_id"], generation=created["generation"],
+    )
+
+    result = _attention.drain(tmp_path, store)
+
+    assert result["deferred"] == 1
+    assert store.card(created["card_id"])["current_session_id"] == "driver-sid"
+    assert store.card_for_sid("worker-sid") is None
+
+
+def test_attention_holder_resolver_requires_current_ledger_and_foreground_pgid(
+        tmp_path, monkeypatch):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长期主卡", agent="codex", cwd="/repo",
+        idempotency_key="holder-card", launch_token="holder-launch",
+    )
+    store.bind_session(
+        sid="old-sid", agent="codex", launch_token="holder-launch",
+        event_id="bind-holder-old",
+    )
+    store.sync_terminal_runtime({
+        "old-sid": {
+            "route_key": "old-sid", "kind": "card",
+            "card_id": created["card_id"], "generation": created["generation"],
+            "session_id": "old-sid", "holder": "tmux",
+            "holder_namespace": "stray", "name": "stray-old",
+            "pid": 123, "port": 9000, "spawned_at": 1,
+        },
+    })
+    monkeypatch.setattr(serve.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setattr(
+        serve.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout="%7\tstray-old\t700\n", stderr="",
+        ),
+    )
+    resolve = serve._attention_holder_identity_resolver(store)
+
+    identity = resolve({"holder_pane": "%7", "driver_pgid": 700})
+    assert identity == {
+        "card_id": created["card_id"],
+        "generation": created["generation"],
+        "proof": "current_holder",
+    }
+    assert resolve({"holder_pane": "%7", "driver_pgid": 701}) is None
+    assert resolve({"holder_pane": "%99", "driver_pgid": 700}) is None
 
 
 def test_applied_attention_invalidates_live_cache_and_wakes_sse(tmp_path):

@@ -63,6 +63,43 @@ def test_counts_a_real_recent_turn():
         assert (now - lt) < 60, "a real recent assistant turn must count → running still detected"
 
 
+def test_counts_codex_response_item_turns():
+    now = time.time()
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "codex.jsonl")
+        _write(p, [
+            {"timestamp": _iso(now - 18), "type": "response_item", "payload": {
+                "type": "message", "role": "user", "content": []}},
+            {"timestamp": _iso(now - 7), "type": "response_item", "payload": {
+                "type": "message", "role": "assistant", "content": []}},
+            {"timestamp": _iso(now - 2), "type": "event_msg", "payload": {
+                "type": "token_count"}},
+        ])
+        lt = serve._last_turn_epoch(p)
+        assert abs(lt - (now - 7)) < 2
+
+
+def test_fresh_codex_turn_recovers_done_unread_after_a_missed_prompt_hook(monkeypatch):
+    now = time.time()
+    status_since = _iso(now - 45)
+    monkeypatch.setattr(serve._attention, "read_statuses", lambda *_args, **_kwargs: {
+        "codex-sid": {
+            "status": "done_unread",
+            "status_since": status_since,
+            "observed_at": status_since,
+        },
+    })
+    monkeypatch.setattr(serve, "_session_jsonl_path", lambda _sid: "/tmp/codex.jsonl")
+    monkeypatch.setattr(serve, "_last_turn_epoch", lambda _path: now - 10)
+    monkeypatch.setattr(serve, "_holder_generating", lambda _sid: True)
+    monkeypatch.setattr(serve, "_request_codeloc_refresh", lambda *_args: None)
+
+    snapshot = serve.live_snapshot({"codex-sid"})
+
+    assert snapshot["codex-sid"]["status"] == "running"
+    assert snapshot["codex-sid"]["_inferred"] == "jsonl-fresh"
+
+
 def test_empty_or_missing():
     assert serve._last_turn_epoch("") == 0.0
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0
