@@ -590,8 +590,8 @@ test('captured Codex sid stays active when its token iframe is reconciled', asyn
     serverTerms: [{ sid: 'old-card', url: 'about:blank#old' }],
     tabState: { sids: ['old-card'], active: 'old-card' },
     newSessionResponse: {
-      url: 'about:blank#fresh-token',
-      token: 'fresh-token',
+      url: 'about:blank#new-fresh-token',
+      token: 'new-fresh-token',
       agent: 'codex',
     },
   });
@@ -600,7 +600,9 @@ test('captured Codex sid stays active when its token iframe is reconciled', asyn
     await window.startNewSession('/tmp', { agent: 'codex', name: 'fresh' });
     window.__SERVER_TERMS = [
       { sid: 'old-card', url: 'about:blank#old' },
-      { sid: 'fresh-sid', url: 'about:blank#fresh-sid' },
+      // Production keeps the launch-token ttyd route while the compatibility
+      // identity changes to the captured rollout SID.
+      { sid: 'fresh-sid', url: 'about:blank#/term/new-fresh-token/' },
     ];
     window.__TAB_STATE = {
       sids: ['old-card', 'fresh-sid'],
@@ -627,6 +629,105 @@ test('native surface keeps the explicitly clicked card active over persisted act
   await page.evaluate(async () => { await window.syncOpenTerminals(); });
   expect(await page.$eval('#termModal', m => m.dataset.sid)).toBe('clicked-card');
   await expect(page.locator('iframe[data-sid="clicked-card"]')).not.toHaveClass(/off/);
+});
+
+test('an unacknowledged foreground click cannot flash or fall back to stale active state', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [
+      { sid: 'old-active', url: 'about:blank#old' },
+      { sid: 'clicked-card', url: 'about:blank#clicked' },
+    ],
+    tabState: { sids: ['old-active', 'clicked-card'], active: 'old-active' },
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#termModal .termstack iframe').length === 2);
+
+  const observed = await page.evaluate(async () => {
+    const baseFetch = window.fetch;
+    window.fetch = (url, opts) => {
+      const body = JSON.parse((opts && opts.body) || '{}');
+      if (String(url).includes('/api/terminal-tabs')
+          && body.action === 'open' && body.sid === 'clicked-card') {
+        return new Promise(resolve => {
+          window.__RESOLVE_CLICK_INTENT = () => {
+            window.__TAB_STATE.active = 'clicked-card';
+            resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve(window.__TAB_STATE),
+            });
+          };
+        });
+      }
+      return baseFetch(url, opts);
+    };
+
+    await window.surfaceOpen('clicked-card');
+    const modal = document.querySelector('#termModal');
+    const changes = [];
+    const observer = new MutationObserver(() => changes.push(modal.dataset.sid));
+    observer.observe(modal, { attributes: true, attributeFilter: ['data-sid'] });
+    await window.syncOpenTerminals();
+    observer.disconnect();
+    const result = {
+      active: modal.dataset.sid,
+      workbenchActive: WORKBENCH.tabs().active,
+      changes,
+    };
+    window.__RESOLVE_CLICK_INTENT();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // Once serve has ordered the click, a genuinely newer command from another
+    // surface must be allowed to close it; foreground protection is bounded to
+    // the unacknowledged request rather than becoming a second authority.
+    window.__TAB_STATE = { sids: ['old-active'], active: 'old-active' };
+    window.__SERVER_TERMS = [{ sid: 'old-active', url: 'about:blank#old' }];
+    await window.syncOpenTerminals();
+    result.afterNewerClose = modal.dataset.sid;
+    return result;
+  });
+
+  expect(observed.active).toBe('clicked-card');
+  expect(observed.workbenchActive).toBe('clicked-card');
+  expect(observed.changes).not.toContain('old-active');
+  expect(observed.afterNewerClose).toBe('old-active');
+});
+
+test('a blank Codex tab can be closed before its first prompt and reopened from its card', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [
+      { sid: 'old-card', url: 'about:blank#old' },
+      { sid: 'new-blank-token', url: 'about:blank#new-blank-token' },
+    ],
+    tabState: {
+      sids: ['old-card', 'new-blank-token'],
+      active: 'new-blank-token',
+    },
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="new-blank-token"]'));
+
+  await page.evaluate(async () => {
+    await window.endTermOne(null, 'new-blank-token');
+    window.__SERVER_TERMS = [{ sid: 'old-card', url: 'about:blank#old' }];
+    await window.surfaceOpen('new-blank-token');
+  });
+  await expect.poll(() => page.evaluate(() => window.__TERMINAL_CALLS)).toContain('new-blank-token');
+
+  await page.evaluate(async () => {
+    window.__SERVER_TERMS = [
+      { sid: 'old-card', url: 'about:blank#old' },
+      { sid: 'new-blank-token', url: 'about:blank#reattached-blank-token' },
+    ];
+    await window.syncOpenTerminals();
+    await window.syncOpenTerminals();
+  });
+
+  expect(await page.evaluate(() => window.__TAB_STATE)).toMatchObject({
+    sids: expect.arrayContaining(['new-blank-token']),
+    active: 'new-blank-token',
+  });
+  expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('new-blank-token');
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-blank-token');
+  await expect(page.locator('iframe[data-sid="new-blank-token"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="new-blank-token"]')).not.toHaveClass(/off/);
 });
 
 test('native surface shows the clicked tab immediately while terminal restore is still pending', async ({ page }) => {

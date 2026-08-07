@@ -2327,6 +2327,12 @@
   // 到在跑 holder → 秒开、不冷 resume;召唤的若是 claude-stray 这种活会话也走这条不卡),再聚焦召唤卡;
   // 召唤卡不在活组里才回退到冷开。
   let _surfaceRequestedSid=(location.hash.match(/surface=([\w-]+)/)||[])[1]||'';
+  let _surfaceRequestStampSid='',_surfaceRequestStamp=0,_surfaceRequestAckStamp=0;
+  function clearSurfaceRequest(sid){
+    if(sid&&_surfaceRequestedSid!==sid)return;
+    _surfaceRequestedSid='';_surfaceRequestStampSid='';
+    _surfaceRequestStamp=0;_surfaceRequestAckStamp=0;
+  }
   let _foregroundTerminalPending='';
   async function surfaceOpen(sid){
     const token=WORKBENCH.begin('surface-open');
@@ -2347,7 +2353,10 @@
       // so a perfectly live terminal flashed "阶段 1/3" and looked reloaded.
       const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
       if(existing&&!existing.dataset.pending){
-        setActiveTerm(sid);_surfaceRequestedSid='';
+        // Keep the foreground intent until /api/terminal-tabs causally orders
+        // the command. Clearing it merely because an iframe already exists lets
+        // an in-flight recovery read select its older active tab.
+        setActiveTerm(sid);
         if(existing.dataset.ready){hideTermLoading(sid);if(_foregroundTerminalPending===sid)_foregroundTerminalPending='';}
         else{_foregroundTerminalPending=sid;showTermLoading(t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'),sid);}
         hadExisting=true;
@@ -2899,7 +2908,10 @@
     // mounts the V3 workbench before constructing terminal DOM.
     if(await presentWorkbench(sid,{view:'terminal',name:row.name||'',band:row.band||''}))return;
     const m=getTermModal();
-    if(sid.indexOf('new-')!==0){WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);}
+    // A blank Codex card is addressed by its launch token until SessionStart
+    // binds a SID. The server resolves that token to the stable Card, so an
+    // explicit reopen must be persisted just like a bound Session.
+    WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);
     const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
     if(existing&&existing.dataset.pending){
       _revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);
@@ -3163,17 +3175,31 @@
   }catch(_){} }
   function termIntentTime(){return (performance&&performance.timeOrigin)?performance.timeOrigin+performance.now():Date.now();}
   function persistTermIntent(action,sid,issuedAt){
-    // new-* is server-created and must not be opened/activated from a stale
-    // browser snapshot, but closing a failed provisional tab must reach the
-    // shared server state or it comes back after every restart.
-    if(!sid||(sid.indexOf('new-')===0&&action!=='close'))return Promise.resolve();
+    // This function is called only for explicit navigation commands. A new-*
+    // launch token is not a second Card identity: serve resolves it through the
+    // current launch attempt before mutating the durable Workbench state.
+    if(!sid)return Promise.resolve();
     // Foreground navigation always beats an older restore/poll response.
     WORKBENCH.invalidate('terminal-restore');WORKBENCH.invalidate('terminal-sync');
-    const payload=JSON.stringify({action,sid,issuedAt:issuedAt||termIntentTime()});
+    const stamp=issuedAt||termIntentTime();
+    if(action!=='close'&&_surfaceRequestedSid===sid){
+      _surfaceRequestStampSid=sid;_surfaceRequestStamp=stamp;_surfaceRequestAckStamp=0;
+    }
+    const payload=JSON.stringify({action,sid,issuedAt:stamp});
     // The server orders cross-window intents by issuedAt. A per-window promise
     // queue only lets one lost request freeze every later click, so persistence
     // is deliberately independent and bounded.
-    return fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:payload},2500).catch(()=>null);
+    return fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:payload},2500).then(response=>{
+      // The command response means serve has ordered this intent (or rejected
+      // it behind a newer cross-window command). Invalidate any read that began
+      // before that boundary, then let later authoritative snapshots win.
+      if(response&&response.ok&&action!=='close'&&_surfaceRequestedSid===sid
+          &&_surfaceRequestStampSid===sid&&_surfaceRequestStamp===stamp){
+        WORKBENCH.invalidate('terminal-sync');
+        _surfaceRequestAckStamp=stamp;
+      }
+      return response;
+    }).catch(()=>null);
   }
   function _revealTerm(m){ m.style.display='flex'; m.style.visibility=''; m.style.pointerEvents=''; }
   function learnResidentChat(doc){
@@ -3261,25 +3287,69 @@
     hideTermLoading();m.style.display='none';m.style.visibility='';m.style.pointerEvents='';
     return true;
   }
-  let _terminalSyncFlight=null;
+  let _terminalSyncFlight=null,_terminalSyncQueued=false;
+  function terminalRouteIdentity(item){
+    const match=String(item&&item.url||'').match(/\/term\/([^/?#]+)/);
+    if(!match)return '';
+    try{return decodeURIComponent(match[1]);}catch(_){return match[1];}
+  }
+  function resolveSurfaceRequest(live,state){
+    const requested=_surfaceRequestedSid;
+    if(!requested||requested.indexOf('new-')!==0)return requested;
+    const durable=new Set((state&&state.sids)||[]);
+    const rebound=(live||[]).find(item=>item&&item.sid
+      &&terminalRouteIdentity(item)===requested
+      &&(state.active===item.sid||durable.has(item.sid)));
+    if(!rebound)return requested;
+    _surfaceRequestedSid=rebound.sid;
+    if(_surfaceRequestStampSid===requested)_surfaceRequestStampSid=rebound.sid;
+    if(_foregroundTerminalPending===requested)_foregroundTerminalPending=rebound.sid;
+    return rebound.sid;
+  }
   async function _syncOpenTerminals(){
     if(document.hidden||releaseNativeBoardTerminals())return[];
     const token=WORKBENCH.begin('terminal-sync');const [live,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]);if(live===null)return[];
     // A newer reconciliation or foreground click/close owns the workbench.
     if(!WORKBENCH.isCurrent(token))return[];
-    WORKBENCH.commit(token,{type:'TABS_REPLACE',sids:state.sids||[],active:state.active||WORKBENCH.tabs().active});
-    const allowed=new Set(WORKBENCH.tabs().sids);if(_surfaceRequestedSid)allowed.add(_surfaceRequestedSid);const list=live.filter(t=>allowed.has(t.sid));
-    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list),state.active||'');
-    const requested=_surfaceRequestedSid;
+    let requested=resolveSurfaceRequest(live,state);
+    // A command acknowledgement invalidates every read that started before it.
+    // Therefore this surviving reconciliation began after serve causally
+    // ordered the command and may safely return control to authoritative state
+    // (including a newer close from another surface).
+    if(requested&&_surfaceRequestStampSid===requested
+        &&_surfaceRequestStamp&&_surfaceRequestAckStamp===_surfaceRequestStamp){
+      clearSurfaceRequest(requested);requested='';
+    }
+    const serverSids=[...new Set(state.sids||[])];
+    const sids=requested&&!serverSids.includes(requested)?[...serverSids,requested]:serverSids;
+    const preferred=requested||state.active||WORKBENCH.tabs().active;
+    // A recovery snapshot is a backstop, not authority over a later foreground
+    // click. Keep that click in the local projection until its command result is
+    // visible in the authoritative active identity.
+    WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:preferred});
+    const allowed=new Set(WORKBENCH.tabs().sids);const list=live.filter(t=>allowed.has(t.sid));
+    const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list),preferred);
     if(requested&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(requested)}"]`)){
       if(m.dataset.sid!==requested)setActiveTerm(requested);else renderTermTabs(requested);
-      _surfaceRequestedSid='';
+      if(state.active===requested)clearSurfaceRequest(requested);
     }else if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
   function syncOpenTerminals(){
     if(document.hidden||releaseNativeBoardTerminals())return Promise.resolve([]);
-    if(_terminalSyncFlight)return _terminalSyncFlight;
-    const flight=_syncOpenTerminals();_terminalSyncFlight=flight;
-    return flight.finally(()=>{if(_terminalSyncFlight===flight)_terminalSyncFlight=null;});
+    const begin=()=>{const raw=_syncOpenTerminals();let tracked;
+      tracked=raw.finally(()=>{if(_terminalSyncFlight===tracked)_terminalSyncFlight=null;});
+      _terminalSyncFlight=tracked;return tracked;};
+    if(_terminalSyncFlight){
+      // SSE, a command acknowledgement and a user click may all request a
+      // reconciliation while one read is already in flight. Coalesce them into
+      // exactly one follow-up read instead of silently swallowing the newest
+      // state transition (notably launch-token -> SID capture).
+      _terminalSyncQueued=true;const active=_terminalSyncFlight;
+      return active.finally(()=>{if(!_terminalSyncQueued)return;
+        _terminalSyncQueued=false;
+        if(document.hidden||releaseNativeBoardTerminals())return;
+        return begin();});
+    }
+    return begin();
   }
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
@@ -4064,7 +4134,10 @@
   // 结束某个终端视图:关 ttyd、保留 holder 中的 Agent 会话;只影响这一个,其余不动。
   async function endTermOne(e,sid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
-    if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);const issuedAt=termIntentTime();WORKBENCH.dispatch({type:'TAB_CLOSE',sid});const intentSaved=persistTermIntent('close',sid,issuedAt);
+    if(!sid||_closingTerms.has(sid))return; _closingTerms.add(sid);
+    if(_surfaceRequestedSid===sid)clearSurfaceRequest(sid);
+    if(_foregroundTerminalPending===sid)_foregroundTerminalPending='';
+    const issuedAt=termIntentTime();WORKBENCH.dispatch({type:'TAB_CLOSE',sid});const intentSaved=persistTermIntent('close',sid,issuedAt);
     const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
     const rest=[...m.querySelectorAll('.termstack iframe')];

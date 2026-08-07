@@ -144,6 +144,14 @@ def test_legacy_tab_endpoint_is_an_ordered_adapter_to_sqlite(tmp_path, monkeypat
     assert accepted is False and stale["sids"] == []
     assert store.workbench()["revision"] == revision
 
+    reopened, accepted = serve._apply_terminal_tab_intent(
+        "open", "new-adapter", issued_at=250,
+    )
+    assert accepted is True
+    assert reopened["sids"] == ["new-adapter"]
+    assert reopened["active"] == "new-adapter"
+    assert store.workbench()["open_card_ids"] == [created["card_id"]]
+
 
 def test_resident_chat_survives_authoritative_workbench_reconciliation(
         tmp_path, monkeypatch):

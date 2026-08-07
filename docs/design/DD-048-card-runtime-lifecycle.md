@@ -298,6 +298,11 @@ failed → RetryLaunch → 新 attempt.queued
   激活、重连、恢复和重复打开已有 tab 只能更新 `active_card_id`，不得改变数组顺序。
 - 原生窗口的“显示/隐藏”可以是当前设备本地状态，但 tab、active card、reader 属于全局工作面。
 - `TAB_CLOSE` 只改本表；不触发 `StopRuntime/DeleteCard/UnbindSession`。
+- 空白 Codex 在 sid 绑定前允许 UI 用 launch token 发起显式 `OpenCard`；serve 必须先把
+  token 解析回稳定 Card，再修改 Workbench。不能因为兼容身份以 `new-*` 开头就丢弃重开。
+- 用户显式选择的前台 Card 在服务端对该命令完成因果排序前保持 pending；更早发起的恢复
+  快照不能抢回旧 tab。命令响应后应废弃这些在途旧读，并服从后续更新的权威状态；
+  token→sid 交接必须由该 terminal 的既有 route/Card 映射证明，不能按 cwd 或“最新 active”猜测。
 
 ---
 

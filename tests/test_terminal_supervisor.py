@@ -66,6 +66,9 @@ def test_dead_adapter_with_live_holder_reattaches_instead_of_resuming():
     })
     assert result.status == supervisor.HOLDER_ONLY
     assert supervisor.open_action(result, probe=False, resumable=True) == supervisor.REATTACH
+    # A blank Codex card has no resumable SID yet, but closing its ttyd view
+    # must still allow the same live holder to be reattached from the Card.
+    assert supervisor.open_action(result, probe=False, resumable=False) == supervisor.REATTACH
     assert supervisor.open_action(result, probe=True, resumable=True) == supervisor.MISS
 
 
