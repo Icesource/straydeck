@@ -386,6 +386,44 @@ test('Codex rollover keeps the stable Card title instead of showing the new sid'
   await expect(page.locator('.ttab')).not.toContainText('rollover');
 });
 
+test('Codex root rollover keeps its stable Card child rail visible', async ({ page }) => {
+  await mount(page, {
+    tabState: {
+      sids: ['root-current'], active: 'root-current',
+      tabs: [{
+        sid: 'root-current', kind: 'card', card_id: 'card::root',
+        name: 'stray 长期主卡', agent: 'codex', parent_card_id: '', parent_sid: '',
+      }],
+    },
+  });
+
+  await page.evaluate(() => {
+    const child = (id, name, sid) => ({
+      id, name, session: sid, sessions: [sid], parent_id: 'card::root',
+      parent_session_id: 'root-original', band: 'idle', agent: 'codex', children: [],
+    });
+    const root = {
+      id: 'card::root', name: 'stray 长期主卡', session: 'root-original',
+      sessions: ['root-original'], band: 'idle', agent: 'codex',
+      children: [
+        child('card::child-a', '外部资源设计重做', 'child-a-original'),
+        child('card::child-b', '机动卡', 'child-b-original'),
+      ],
+    };
+    DATA = { counts: { idle: 1 }, rows: [root], allRows: [root, ...root.children] };
+    learnTerminalCards(window.__TAB_STATE);
+    const modal = getTermModal();
+    modal.dataset.sid = 'root-current';
+    renderTermSide('root-current');
+  });
+
+  await expect(page.locator('.termside')).toBeVisible();
+  await expect(page.locator('.termside')).toContainText('stray 长期主卡');
+  await expect(page.locator('.termside')).toContainText('外部资源设计重做');
+  await expect(page.locator('.termside')).toContainText('机动卡');
+  await expect(page.locator('.tside-sub-h')).toContainText('2');
+});
+
 test('rapid cross-window intents are independently sent with causal timestamps', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {

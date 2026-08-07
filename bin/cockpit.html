@@ -3812,6 +3812,16 @@
     const rootSid=familyRootSid(sid);
     let root=top.find(r=>!r.sealed&&(r.session===rootSid||(r.sessions||[]).includes(rootSid)))
            ||top.find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
+    // A Codex resume may rotate the Session identity while the stable Card and
+    // its children remain unchanged.  The dashboard projection intentionally
+    // keeps the original transcript SID, whereas /api/terminal-tabs exposes the
+    // current runtime SID + card_id.  Resolve that rollover through the stable
+    // Card before deciding that the family does not exist; otherwise the whole
+    // left child rail disappears even though both children are still alive.
+    if(!root){
+      const meta=TERMINAL_CARD_META.get(rootSid);
+      if(meta&&meta.card_id) root=top.find(r=>r.id===meta.card_id);
+    }
     if(!root) return null;
     return {root, kids:root.children||[]};
   }
@@ -3983,6 +3993,12 @@
     // into its own header tab / standalone family. (用户 2026-06-30.) No termFamily
     // call here — termFamily calls us, so keep it acyclic.
     if(_PARENT_MEM[sid]) return _PARENT_MEM[sid];
+    // Runtime metadata is the bridge from a resumed Codex Session back to its
+    // stable Card family.  Prefer the projected current parent identity for a
+    // child; a resumed root remains its own family identity and termFamily()
+    // resolves it by card_id.
+    const meta=TERMINAL_CARD_META.get(sid);
+    if(meta&&meta.parent_session_id) return meta.parent_session_id;
     const rows=DATA.rows||[];
     let row=rows.find(r=>!r.sealed&&(r.session===sid||(r.sessions||[]).includes(sid)));
     if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>!c.sealed&&(c.session===sid||(c.sessions||[]).includes(sid))); if(c){ row=c; break; } }
