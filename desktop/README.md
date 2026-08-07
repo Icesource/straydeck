@@ -2,7 +2,7 @@
 
 Mac 桌面端使用同一份 **Tauri 2** 二进制启动两个角色不同的宿主进程：
 
-- `overlay`：唯一拥有灵动岛、Opt-1 工作面、scrim、reader、托盘与 Agent feed；
+- `overlay`：唯一拥有灵动岛、全局桌宠、Opt-1 工作面、scrim、reader、托盘与 Agent feed；
 - `board`：唯一拥有 Opt-3 大看板和 Dock/原生全屏身份；
 - `combined`：仅用于紧急回退的旧单进程模式，不是生产默认。
 
@@ -12,6 +12,19 @@ HTTP 服务，绝不能启动或关闭第二个服务。两者只通过有界本
 状态。完整边界见
 [`DD-051`](../docs/design/DD-051-macos-dual-desktop-hosts.md)，交互模型见
 [`DD-044`](../docs/design/DD-044-desktop-interaction.md)。
+
+## 正式启动
+
+仓库根目录的一键安装器会安装命令和 hooks，但不复制一份冻结的 App。日常运行：
+
+```bash
+stray desktop
+```
+
+`stray desktop` 直接委托给 `dev/run-real.sh`，每次先构建当前 Rust 源码，再运行最新
+debug 二进制。已有 9876 服务时 Overlay 只连接；没有时由 Overlay 托管唯一的
+`serve.py`；Board 永远是 connect-only。`stray serve` 是浏览器/LAN 兼容与排障入口，
+不是 Mac 日常启动路径。启动桌面端需要 Rust，不需要 Node.js 或 App 打包步骤。
 
 ## 切片2 · 注意力优先三层模型(当前形态)
 
@@ -121,6 +134,10 @@ STRAY_HK_DASH='Ctrl+Alt+Shift+Digit3' \
 desktop/src-tauri/target/debug/stray-desktop
 ```
 
+桌宠输入需要额外跨过 AppKit、WKWebView 与 Tauri capability。调试构建可在隔离
+`run-mock` 壳中设置 `STRAY_DESKTOP_PET_INPUT_PROBE=1`；探针会拒绝 `prod`
+namespace，并分别输出原生 `click`、窗口 `drag` 和“闲聊”工作面链路的 PASS/FAIL。
+
 **为什么 popover 能纯沙箱测**:它只通过 `window.__TAURI__.core.invoke` +
 `event.listen` 跟原生层说话;mock 掉这俩,整个渲染+交互就能在浏览器里闭环,
 无需真屏、不碰鼠标(见 `tests/popover/popover.spec.js`)。
@@ -160,10 +177,13 @@ WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 - [ ] 关主窗（红灯/⌘W）= 窗口隐藏，菜单栏图标仍在、serve 仍活。
 - [ ] Overlay 退出后 Board 在 500ms 级跟随退出；外部 19876 保持运行。由 Overlay
       托管 serve 时，正常退出才应回收它自己的 serve 子进程。
-- [ ] day-0 冒烟（建议用「指向真实 9876」模式，mock 没有真会话）：cockpit 在
-      WKWebView 里 SSE 实时刷新、ttyd 终端能开、⌘C 复制可用。
+- [ ] day-0 冒烟（干净隔离 HOME/cache + 至少一条近期真实格式会话）：首次源码构建
+      的终端提示清楚；cockpit 列出 Agent 标识和同步进度；第一张卡在近 10 天、最新
+      20 条、至少 1 次真实用户发言的门槛下出现；失败后可原地重试。
+- [ ] 第一张卡出现后，Opt-3 大看板与 Opt-1 工作面都能打开；WKWebView 的 SSE
+      实时刷新、ttyd 终端和 ⌘C 复制仍可用。
 
 ## 切片边界（DD-044 切片1）
 
-- 登录自启 / launchd 托管 `.app`：**只实现机制，不真装到本机登录项/launchd**。
-- Svelte 重写、桌宠、通知、全局热键、原生 PTY、签名公证：后续切片。
+- 登录自启和 App bundle 安装都未提供；用户通过 `stray desktop` 从 checkout 启动。
+- Svelte 重写、通知、原生 PTY、签名公证：后续切片。

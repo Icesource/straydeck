@@ -116,6 +116,14 @@ if [ "${1:-}" = "doctor" ]; then
   exec python3 "$REPO_ROOT/bin/_runtime_doctor.py" "$@"
 fi
 
+# --- Subcommand: desktop ----------------------------------------------------
+# Source-first desktop entry: build the current checkout and run its newest
+# debug binary. This keeps local edits one restart away from the running UI.
+if [ "${1:-}" = "desktop" ]; then
+  shift || true
+  exec bash "$REPO_ROOT/desktop/dev/run-real.sh" "$@"
+fi
+
 # --- Subcommand: milestone (DD-037) -----------------------------------------
 # Front-load a large, CHECKABLE milestone onto a card and write it as a standing
 # autonomous mandate into the card's worktree CLAUDE.local.md (the only CC memory
@@ -201,7 +209,7 @@ if [ "${1:-}" = "stop" ]; then
 fi
 
 # --- Subcommand aliases ------------------------------------------------------
-# The real subcommands above (spawn/subtasks/send/restart/doctor/milestone/stop)
+# The real subcommands above (spawn/subtasks/send/restart/doctor/desktop/milestone/stop)
 # already handled & exited. Everything else a user types as `stray <verb>` is a
 # thin alias for the legacy `--<verb>` flag, so the CLI reads as subcommands
 # (`stray serve`, `stray update`) instead of flags. The --flags stay fully
@@ -312,7 +320,8 @@ Usage: stray <command> [args]     (or the equivalent --flag; both work)
 Without a command: render the cached stray to stdout as an ANSI tree.
 
 Common commands:
-  stray serve [--lan] [--no-open]   Start the local dashboard server (recommended).
+  stray desktop                     Build current source and open the macOS desktop (recommended).
+  stray serve [--lan] [--no-open]   Browser/LAN compatibility server.
   stray export [FILE]               Export Cards, projects and Skills to .straypack.
   stray import FILE [--projects-root DIR]
                                     Import a pack while the target Stray is stopped.
@@ -327,7 +336,7 @@ Also: open · tree · diagnose · cost · status · pause · resume · weekly-re
 next-steps · tips · wellness  (each has a matching --flag below).
 
   --refresh, -r       Refresh cache (calls Claude) before rendering.
-  --serve, -s         RECOMMENDED. Start a local server on 127.0.0.1:9876,
+  --serve, -s         Start a browser-compatible server on 127.0.0.1:9876,
                       serve the cockpit, and act as the Zellij jump
                       helper. Auto-opens the browser unless --no-open.
   --open, -o          Alias for --serve (the classic static page was retired;

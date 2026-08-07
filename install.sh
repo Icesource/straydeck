@@ -6,17 +6,16 @@
 #   git clone https://github.com/Icesource/straydeck.git ~/.claude-stray && bash ~/.claude-stray/install.sh
 #
 # What it does:
-#   1. Pre-flight checks  (git, python3 >= 3.9, claude CLI logged in)
-#   2. Clone the repo to ~/Code/claude-stray (or update if it exists)
+#   1. Pre-flight checks  (git, python3 >= 3.9, supported Agent CLI)
+#   2. Clone the repo to ~/.claude-stray (or update if it exists)
 #   3. Run bin/install.sh  (slash commands, CLI wrapper, hooks)
-#   4. Run bin/install-skill.sh  (~/.claude/skills/stray/, unless --no-skill)
-#   5. Print next-step hints
+#   4. Run bin/install-skill.sh and print the source-first desktop command
 #
 # Knobs (set as env vars BEFORE the pipe, e.g. `INSTALL_DIR=~/foo curl ... | bash`):
 #   INSTALL_DIR    where to clone the repo  (default: ~/.claude-stray —
 #                  same convention as ~/.fzf, ~/.nvm, ~/.oh-my-zsh; the
 #                  tool manages this directory, users don't touch it)
-#   INSTALL_REF    branch/tag to checkout   (default: stable — the released line)
+#   INSTALL_REF    branch/tag to checkout   (default: main)
 #   LANG_CHOICE    zh-CN | en               (default: en)
 #   NO_SKILL=1     skip SKILL install
 #
@@ -27,7 +26,7 @@ set -euo pipefail
 
 # --- knobs -------------------------------------------------------------------
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
-INSTALL_REF="${INSTALL_REF:-stable}"
+INSTALL_REF="${INSTALL_REF:-main}"
 LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
 REPO_URL="${REPO_URL:-https://github.com/Icesource/straydeck.git}"
@@ -55,13 +54,28 @@ fi
 dim "  python3 $PY_VER ✓"
 dim "  git $(git --version | awk '{print $3}') ✓"
 
-if ! command -v claude >/dev/null; then
-  yellow "  ⚠  'claude' CLI not on PATH. The dashboard will install but the"
-  yellow "      Stop/SessionStart hooks need it to actually classify sessions."
-  yellow "      Install Claude Code from https://claude.com/code first if you"
-  yellow "      haven't already."
+if [ "$(uname)" = "Darwin" ]; then
+  if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+    . "$HOME/.cargo/env"
+  fi
+  if command -v cargo >/dev/null 2>&1; then
+    dim "  cargo $(cargo --version | awk '{print $2}') ✓"
+  else
+    die "cargo not found. Straydeck's macOS desktop builds from source. Install Rust from https://rustup.rs, open a new terminal, then re-run this installer."
+  fi
+fi
+
+agent_clis=()
+command -v claude >/dev/null 2>&1 && agent_clis+=("claude")
+command -v codex  >/dev/null 2>&1 && agent_clis+=("codex")
+if [ ${#agent_clis[@]} -eq 0 ]; then
+  yellow "  ⚠  No supported Agent CLI found on PATH. Straydeck will install,"
+  yellow "      but background analysis cannot run until Claude Code or Codex"
+  yellow "      is installed and signed in."
+  yellow "      Claude Code: https://claude.com/code"
+  yellow "      Codex:       https://github.com/openai/codex"
 else
-  dim "  claude CLI ✓"
+  dim "  Agent CLI: ${agent_clis[*]} ✓"
 fi
 
 case "$LANG_CHOICE" in
@@ -161,27 +175,32 @@ else
   STRAY_CMD="$INSTALL_DIR/bin/stray"
 fi
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
-  echo "下一步:"
+  echo "Straydeck 已安装。运行下面的命令启动桌面端："
   echo
-  echo "  打开 dashboard:"
-  echo "      $STRAY_CMD --serve"
+  echo "      $STRAY_CMD desktop"
   echo
-  echo "  浏览器会自动打开 http://127.0.0.1:9876/。第一次启动会自动"
-  echo "  扫描你的 Claude Code 历史会话生成卡片（约 30–120 秒）；"
-  echo "  之后每次会话结束都会在后台自动更新。"
+  echo "  首次源码构建可能需要几分钟，请保持终端开启。桌面启动后会扫描"
+  echo "  近 10 天最新的 20 条 Claude Code / Codex 会话并显示真实进度；"
+  echo "  第一张卡出现后，按 Opt-3 打开大看板，按 Opt-1 打开工作面。"
+  echo "  若首次同步失败，请先登录当前 Agent CLI，再点“重试首次同步”。"
   echo
-  echo "  老版本 mindmap 命名兼容仍可用（mindmap、/mindmap）。v0.7 后移除。"
+  if command -v claude >/dev/null 2>&1; then
+    echo "  Claude Code 里也可以使用 /stray。"
+  fi
 else
-  echo "Next steps:"
+  echo "Straydeck is installed. Start the desktop with:"
   echo
-  echo "  Open the dashboard:"
-  echo "      $STRAY_CMD --serve"
+  echo "      $STRAY_CMD desktop"
   echo
-  echo "  The browser opens http://127.0.0.1:9876/. First launch auto-scans"
-  echo "  your Claude Code session history into cards (~30–120s); every"
-  echo "  session afterwards updates the dashboard in the background."
+  echo "  The first source build can take a few minutes; keep this terminal open."
+  echo "  Once the desktop starts, it scans the newest 20 Claude Code / Codex sessions"
+  echo "  from the last 10 days and shows real progress. After the first card appears,"
+  echo "  press Option-3 for the board or Option-1 for the work surface. If sync fails,"
+  echo "  sign in to the configured Agent CLI and click Retry first sync."
   echo
-  echo "  Legacy 'mindmap' command names still work; removed in v0.7."
+  if command -v claude >/dev/null 2>&1; then
+    echo "  Inside Claude Code, you can also use /stray."
+  fi
 fi
 echo
 dim "  Uninstall any time:  bash $INSTALL_DIR/bin/uninstall.sh"

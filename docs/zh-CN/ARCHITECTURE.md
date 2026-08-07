@@ -1,6 +1,7 @@
 # 架构
 
-> **注意**：英文版已于 2026-06-11 更新，本文件部分内容滞后。以英文版为准。
+> **注意**：30 秒概览、首用输入源与已知短板已于 2026-08-07 校准；后续部分仍保留
+> 一些历史 pipeline 细节。涉及运行时所有权时，以英文版、DD-048/051/052/057 为准。
 
 英文版：[../ARCHITECTURE.md](../ARCHITECTURE.md)
 
@@ -17,24 +18,25 @@
 
 ## 1. 30 秒看懂
 
-读 `~/.claude/projects/*.jsonl`（Claude Code 自己的会话日志），跑
-**两步 Haiku 4.5 pipeline**（单 session 总结 → 跨 session 分类），
-把结果落成 `cache/dashboard.json`。主界面是**注意力驾驶舱**
+把 Claude Code 的 `~/.claude/projects/**/*.jsonl` 和 Codex 的
+`$CODEX_HOME/sessions/**/*.jsonl` 当作彼此独立的本地历史源，跑一次按 session
+分派到对应 Agent 的总结，再用无 AI 的机械装配生成 `cache/dashboard.json`。
+主界面是**注意力驾驶舱**
 （`bin/cockpit.html`，根路径 `/` 提供）：实时网页面板,按注意力态分带
-——**需要你 → 跑着 → 闲置 → 完成**——由 Claude Code hooks 实时遥测驱动,
+——**需要你 → 跑着 → 闲置 → 完成**——由 Claude Code / Codex hooks 实时遥测驱动,
 每张卡可开**内嵌 ttyd 终端**原地 resume 会话。(`/classic` 是旧卡片版;
-`stray` 不带参数打印 ANSI 树。)主流水线由 Claude Code 的 Stop / SessionStart
-hook 触发(实时)。
+`stray` 不带参数打印 ANSI 树。)主流水线由 Agent 生命周期 hook 触发。
 派生 AI 功能(tips、周报、下一步建议、wellness)由 `stray --serve`
 进程内调度器调度——只有 dashboard 开着时才跑,符合 DD-005 的懒刷新原则。
 
 ```mermaid
 flowchart LR
-    A["~/.claude/projects/<br/>*.jsonl"] --> L0["Layer 0:<br/>extract.py"]
+    A["~/.claude/projects/<br/>**/*.jsonl"] --> L0["Layer 0:<br/>extract.py"]
+    C["$CODEX_HOME/sessions/<br/>**/*.jsonl"] --> L0
     L0 --> S["cache/sessions/<br/>(每 session 元数据)"]
-    S --> L1["Layer 1:<br/>summarize.py<br/>(Haiku 4.5)"]
+    S --> L1["Layer 1:<br/>summarize.py<br/>(按 session Agent 分派)"]
     L1 --> SM["cache/summaries/<br/>每 session 一份 .md"]
-    SM --> L2["Layer 2:<br/>classify.py<br/>(Haiku 4.5)"]
+    SM --> L2["Layer 2:<br/>classify.py → _assemble.py<br/>(机械装配，无 AI)"]
     P["cache/dashboard.json<br/>(上一轮结果)"] -.->|PRIOR_MINDMAP| L2
     L2 --> M["cache/dashboard.json<br/>(新一轮结果)"]
     M --> R1["render.py — ANSI 树"]
@@ -50,9 +52,8 @@ flowchart LR
 ```
 
 对比旧的单脚本架构：Layer 0（廉价、按字节增量）跟 Layer 1（按
-session AI 总结，可扇出）和 Layer 2（跨 session 分类，coalesce）
-解耦了。Layer 1 只对真正变化过的 session 跑；Layer 2 只在某个
-Layer 1 真的写了新 summary 后才跑。
+session AI 总结，可扇出）和 Layer 2（机械装配，coalesce）解耦。
+Layer 1 只对真正变化过的 session 跑；Layer 2 不再做跨 session AI 分类。
 
 ---
 
@@ -60,9 +61,9 @@ Layer 1 真的写了新 summary 后才跑。
 
 | 概念 | 物理对应 | 谁创建 |
 |---|---|---|
-| **session** | 一个 jsonl 文件 = Claude Code 的一次会话 | Claude Code 自动写 |
-| **initiative** | 一个或多个 session 的逻辑聚合 = "一项工作" | AI 推断（在 Layer 2 classify 阶段） |
-| **workspace** | 一个仓库/目录 = initiative 的容器 | AI 推断（通常对应 cwd） |
+| **session** | 一个 jsonl 文件 = 一段 Claude Code / Codex 对话 | Agent 自动写 |
+| **initiative（Card）** | 稳定工作容器，可持有有序 Session 链 | 新卡由控制面创建；旧卡由装配/迁移生成 |
+| **workspace** | 一个仓库/目录 = Card 的容器 | 按 session cwd 机械归组 |
 
 例子：你在 `~/Code/hsf/ops-portal` 里有 5 个 session，分别做
 "ChangeFlow 重构" 和 "应用文档迭代"，AI 会输出：
@@ -125,7 +126,7 @@ claude-stray/
 │   ├── user_overrides.json       # 用户在 UI 上的编辑（待 Layer 2 消费）
 │   ├── deleted_ids.json          # 用户主动删除的 initiative tombstone
 │   ├── archive/<ws>/<id>.json    # 用户归档的 initiative（AI 永远看不到）
-│   ├── session_locations.json    # session → zellij pane 映射
+│   ├── session_locations.json    # 旧版 session → cwd/location 投影
 │   ├── .locks/<sid>.lock.d/      # 每 session 的 Layer 1 mkdir 锁
 │   ├── .locks/layer2.lock.d/     # 全局 Layer 2 coalesce 锁
 │   ├── .layer2.pending           # pending 标记（"当前跑完后再跑一次"）
@@ -176,9 +177,10 @@ graph TD
     srv -.->|spawn| rh
     srv -.->|spawn| rt
     srv -.->|spawn| prun
-    srv -.->|"zellij action"| zj["Zellij"]
+    srv -.->|spawn / own| term["ttyd + tmux"]
 
     ext -.->|读| jl["~/.claude/projects/*.jsonl"]
+    ext -.->|读| cjl["$CODEX_HOME/sessions/**/*.jsonl"]
     ext -.->|写| sess["cache/sessions/"]
     sum -.->|读| sess
     sum -.->|写| sumdir["cache/summaries/"]
@@ -593,20 +595,21 @@ util-linux 独占，stock macOS 没有（P14 上线踩过的雷，见
 活跃 session 突然 >120，最老的会落入"冷"区域，不再影响新一轮
 分类。实际不太遇到；写在这里以防规模变化。
 
-### 13.2 没有实时预算/告警
+### 13.2 成本告警已有监控，尚未自动熔断
 
-有 kill switch（`cache/.refresh-disabled`）但没实时告警。今天你
-只有手动跑 `stray --cost` 才知道异常。DD-004 规划了日预算 +
-速率监控 + 仪表盘 banner，未实现。
+`bin/_cost_alarm.py` 已按日成本和五分钟调用速率给出 `ok / warn / halt`，
+`stray --cost` 可查看；尚未实现到达 `halt` 后自动打开 kill switch、驾驶舱内 banner
+和 `/api/health` 暴露。全局开关仍是 `stray --pause` / `stray --resume`。
 
-### 13.3 没有生命周期控制面
+### 13.3 后台分析生命周期仍是粗粒度
 
-装上以后 pipeline 永远在跑。没有"周末暂停"或"只在我打开仪表盘
-时跑"的开关。DD-005 提了 opt-in 生命周期模型。
+`stray --pause` / `stray --resume` 已提供全局分析开关，Card 运行时生命周期由
+DD-048 控制；定时静默时段和按功能预算仍未实现。
 
 ### 13.4 跨主机/多用户
 
-故意只走 loopback。不远程访问、不协作，也不打算支持。
+桌面 owner 仍只在本机运行。`stray serve --lan` 可显式开启同一局域网内的 token
+访问，但没有云中继、共享多用户控制面或协同编辑模型。
 
 ---
 

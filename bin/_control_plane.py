@@ -758,7 +758,7 @@ class Store:
                     raise ControlPlaneError(
                         f"control plane schema {version} requires explicit "
                         f"migration to {SCHEMA_VERSION}")
-                # DD-057: an MR dependency is a relationship, not a property of
+                # DD-058: an MR dependency is a relationship, not a property of
                 # either resource.  Keep user confirmation/rejection in a
                 # revisioned edge table; Summary snapshots remain disposable.
                 con.execute(

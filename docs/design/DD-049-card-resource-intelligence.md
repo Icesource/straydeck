@@ -239,10 +239,10 @@ Codex 必须遵守同一 JSON 契约。
 对应 diff。提交时间线只在卡片位于非 main/master 分支且确实领先基线时出现；它用于理解
 子卡/worktree 的阶段性成果，不提供无边界的仓库 `git log` 浏览器。
 
-### 9.1 与 DD-057 Delivery Map 的展示分工
+### 9.1 与 DD-058 Delivery Map 的展示分工
 
 DD-049 的类型分组是机械事实层的即时首帧和失败降级，不再是长跑卡片的最终信息架构。存在一份
-有效 DD-057 Delivery Map Projection 时，普通卡片右翼与中央资源工作区都投影同一份
+有效 DD-058 Delivery Map Projection 时，普通卡片右翼与中央资源工作区都投影同一份
 `Delivery + MR dependency + attachment scope`；类型、状态、URL、文件内容和隐藏覆盖仍由
 DD-049 Reader/Provider 负责。
 

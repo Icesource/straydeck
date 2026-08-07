@@ -37,7 +37,7 @@ set -u
 # server reads — never a linked worktree's cache/. See bin/_repo-root.sh.
 . "$(dirname "$0")/_repo-root.sh" 2>/dev/null || true
 REPO_ROOT="${STRAY_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-CACHE_DIR="$REPO_ROOT/cache"
+CACHE_DIR="${STRAY_CACHE_DIR:-$REPO_ROOT/cache}"
 SESSIONS_DIR="$CACHE_DIR/sessions"
 SUMMARIES_DIR="$CACHE_DIR/summaries"
 
@@ -110,9 +110,10 @@ trap "rm -f $DIRTY_SIDS_FILE" EXIT
 # normal usage the dirty hot queue is 0-5 entries.
 HOT_HOURS=${CLAUDE_WORKTREE_HOT_HOURS:-48}
 MAX_BATCH_REFRESH=${CLAUDE_WORKTREE_MAX_BATCH_REFRESH:-40}
+MIN_TURNS=${CLAUDE_WORKTREE_MIN_TURNS:-1}
 
 python3 - "$SESSIONS_DIR" "$SUMMARIES_DIR" "$SID" \
-         "$HOT_HOURS" "$MAX_BATCH_REFRESH" \
+         "$HOT_HOURS" "$MAX_BATCH_REFRESH" "$MIN_TURNS" \
          > "$DIRTY_SIDS_FILE" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
@@ -123,6 +124,7 @@ summaries_dir = Path(sys.argv[2])
 restrict_sid = sys.argv[3] or None
 hot_hours = int(sys.argv[4])
 max_batch_refresh = int(sys.argv[5])
+min_turns = int(sys.argv[6])
 
 if not sessions_dir.exists():
     sys.exit(0)
@@ -154,7 +156,7 @@ for sj in candidates:
         continue
     if d.get("is_automation"):
         continue
-    if (d.get("user_message_count", 0) or 0) < 1:
+    if (d.get("user_message_count", 0) or 0) < min_turns:
         continue
     sm = summaries_dir / f"{sid}.md"
     is_dirty = not sm.exists() or sj.stat().st_mtime > sm.stat().st_mtime

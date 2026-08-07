@@ -158,10 +158,13 @@ struct BaseUrl(String);
 pub struct TrayFromIsland(pub std::sync::atomic::AtomicBool);
 
 pub const ISLAND_LABEL: &str = "island";
+pub const PET_LABEL: &str = "pet";
 pub const RESOURCE_LABEL: &str = "resource-inline";
 /// 灵动岛 L1 初始尺寸(逻辑 px);L2/L3 由 island_resize 报告内容尺寸后调整。
 const ISLAND_W0: f64 = 240.0;
 const ISLAND_H0: f64 = 54.0;
+const PET_W: f64 = 430.0;
+const PET_H: f64 = 150.0;
 
 /// 全局热键(常驻):⌃⌥G 切 L3 完整任务结构;⌃⌥T 召唤置顶等你卡工作面。
 /// 不用 ⌃⌥Space —— 那常被中文输入法/系统的「切换输入源」占用,按了没反应。
@@ -225,30 +228,33 @@ fn spawn_board_peer(base_url: &str, namespace: &str) -> std::io::Result<Child> {
         base_url,
         namespace
     );
-    let mut child = Command::new(executable)
+    let child = Command::new(executable)
         .env("STRAY_DESKTOP_ROLE", "board")
         .env("STRAY_DESKTOP_INSTANCE", namespace)
         .env("STRAY_DESKTOP_MANAGE_SERVE", "0")
         .env("STRAY_DESKTOP_PARENT_PID", std::process::id().to_string())
         .env_remove("STRAY_DESKTOP_ALLOW_MULTIPLE")
         .spawn()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while !socket.exists() {
-        if let Some(status) = child.try_wait()? {
-            return Err(std::io::Error::other(format!(
-                "board peer exited before IPC became ready: {status}"
-            )));
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "board peer IPC was not ready within 3s",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Do not block AppKit's setup hook waiting for the second AppKit process.
+    // Readiness remains bounded and observable, but is checked off the setup
+    // thread so launching Board cannot stall Overlay initialization.
+    let ready_socket = socket.clone();
+    let ready_namespace = namespace.to_string();
+    let _ = std::thread::Builder::new()
+        .name("stray-board-readiness".into())
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !ready_socket.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if ready_socket.exists() {
+                eprintln!("[shell] board peer ready namespace={ready_namespace}");
+            } else {
+                eprintln!(
+                    "[shell] board peer IPC not ready within 20s namespace={ready_namespace}"
+                );
+            }
+        });
     Ok(child)
 }
 
@@ -306,7 +312,17 @@ fn spawn_desktop_command_receiver(
                             );
                         }
                         (DesktopRole::Board, HostCommand::Quit) => {
+                            if let Some(bus) = handle.try_state::<DesktopBusState>() {
+                                let _ = std::fs::remove_file(desktop_bus::socket_path(
+                                    DesktopRole::Board,
+                                    bus.0.namespace(),
+                                ));
+                            }
                             handle.exit(0);
+                        }
+                        (DesktopRole::Overlay, HostCommand::Quit)
+                        | (DesktopRole::Combined, HostCommand::Quit) => {
+                            quit_desktop(&handle);
                         }
                         (_, command) => {
                             eprintln!(
@@ -371,10 +387,19 @@ pub(crate) fn request_dashboard(app: &tauri::AppHandle, sid: Option<String>) {
 }
 
 pub(crate) fn quit_desktop(app: &tauri::AppHandle) {
+    let namespace = app
+        .try_state::<DesktopBusState>()
+        .map(|state| state.0.namespace().to_string());
     if current_desktop_role(app) == DesktopRole::Overlay {
         if let Err(err) = send_desktop_intent(app, DesktopRole::Board, HostCommand::Quit) {
             eprintln!("[shell] board quit intent failed: {err}");
         }
+    }
+    if let Some(namespace) = namespace {
+        let _ = std::fs::remove_file(desktop_bus::socket_path(
+            current_desktop_role(app),
+            &namespace,
+        ));
     }
     app.exit(0);
 }
@@ -530,15 +555,18 @@ pub fn run() {
             if !host.wait_healthy(Duration::from_secs(20)) {
                 eprintln!("[shell] serve at {base_url} not healthy in 20s — UI may show errors.");
             }
-            app.manage(HostState(Mutex::new(host)));
-            app.manage(BaseUrl(base_url.clone()));
-            app.manage(DesktopRoleState(role));
-            app.manage(DesktopBusState(desktop_bus));
+            // Start the peer before transferring Host into Tauri state. If
+            // peer setup fails, the still-local Host drops and reaps its serve
+            // child instead of leaking it through Tauri's setup panic path.
             let peer = if role == DesktopRole::Overlay {
                 Some(spawn_board_peer(&base_url, &instance_namespace)?)
             } else {
                 None
             };
+            app.manage(HostState(Mutex::new(host)));
+            app.manage(BaseUrl(base_url.clone()));
+            app.manage(DesktopRoleState(role));
+            app.manage(DesktopBusState(desktop_bus));
             app.manage(DesktopPeerState(Mutex::new(peer)));
             spawn_overlay_parent_watchdog(handle.clone());
             app.manage(DockLabel(Mutex::new(("工作面".into(), String::new()))));
@@ -590,8 +618,9 @@ pub fn run() {
             }
 
             if capabilities.owns_overlay {
-                // DD-051 overlay host: island, scrim and work surface live in
-                // one immutable Accessory process. No board window exists here.
+                // DD-051 overlay host: island, global pet, scrim and work
+                // surface live in one immutable Accessory process. No board
+                // window exists here.
                 let island = WebviewWindowBuilder::new(
                     app,
                     ISLAND_LABEL,
@@ -632,7 +661,34 @@ pub fn run() {
                 });
                 platform::install_island_collapse(handle.clone());
                 platform::install_island_hover(handle.clone());
-                platform::install_ws_peek_monitor(handle.clone());
+                platform::install_ws_deactivation_monitor(handle.clone());
+
+                // DD-044 global companion: one transparent, non-activating
+                // panel on every Space. It loads only /api/derived instead of
+                // another full cockpit snapshot.
+                let pet = WebviewWindowBuilder::new(
+                    app,
+                    PET_LABEL,
+                    WebviewUrl::App("pet.html".into()),
+                )
+                .title("stray 桌宠")
+                .inner_size(PET_W, PET_H)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .resizable(false)
+                .skip_taskbar(true)
+                // The pet is a non-activating NSPanel. Without this, AppKit
+                // consumes every click as an activation click and WKWebView
+                // never sees cat/balloon/chat pointer events.
+                .accept_first_mouse(true)
+                .visible(false)
+                .build()?;
+                platform::make_interactive_panel(&pet);
+                position_pet_bottom_left(&pet);
+                platform::show_over_fullscreen(&pet);
+                platform::install_pet_input_probe(handle.clone(), &pet);
 
                 let (mw, mh, mx, my) = active_monitor_bounds(&handle);
                 let scrim = WebviewWindowBuilder::new(
@@ -721,6 +777,20 @@ fn center_island_top(win: &tauri::WebviewWindow, w_logical: f64) {
         let mon_y = mon.position().y as f64 / scale;
         let x = mon_x + (mon_w - w_logical) / 2.0;
         let _ = win.set_position(LogicalPosition { x, y: mon_y + 1.0 });
+    }
+}
+
+/// Keep the companion above ordinary/fullscreen apps without tying it to the
+/// Board window. Coordinates are logical points and include monitor origin so
+/// the placement remains correct when the primary display is not at (0, 0).
+fn position_pet_bottom_left(win: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let scale = mon.scale_factor();
+        let x = mon.position().x as f64 / scale + 18.0;
+        let y = mon.position().y as f64 / scale + mon.size().height as f64 / scale
+            - PET_H
+            - 24.0;
+        let _ = win.set_position(LogicalPosition { x, y });
     }
 }
 
@@ -850,6 +920,20 @@ fn work_surface_restore_pid(
         .filter(|pid| *pid > 0 && *pid != own_pid)
 }
 
+fn work_surface_restore_pid_for_hide(
+    restore_displaced_origin: bool,
+    origin_pid: Option<i32>,
+    presentation: WorkSurfacePresentation,
+    frontmost_pid: i32,
+    own_pid: i32,
+) -> Option<i32> {
+    if restore_displaced_origin {
+        work_surface_restore_pid(origin_pid, presentation, frontmost_pid, own_pid)
+    } else {
+        None
+    }
+}
+
 fn begin_work_surface_show(
     app: &tauri::AppHandle,
     presentation: WorkSurfacePresentation,
@@ -869,13 +953,21 @@ fn begin_work_surface_show(
     generation
 }
 
-fn begin_work_surface_hide(app: &tauri::AppHandle) -> Option<(u64, Option<i32>)> {
+fn begin_work_surface_hide(
+    app: &tauri::AppHandle,
+    restore_displaced_origin: bool,
+) -> Option<(u64, Option<i32>)> {
     let controller = app.try_state::<WorkSurfaceController>()?;
     let mut state = controller.0.lock().ok()?;
     let frontmost_pid = platform::frontmost_application_pid().unwrap_or(0);
     let own_pid = std::process::id() as i32;
-    let restore_pid =
-        work_surface_restore_pid(state.origin_pid, state.presentation, frontmost_pid, own_pid);
+    let restore_pid = work_surface_restore_pid_for_hide(
+        restore_displaced_origin,
+        state.origin_pid,
+        state.presentation,
+        frontmost_pid,
+        own_pid,
+    );
     let transition = state.begin_hide(restore_pid)?;
     eprintln!(
         "[shell] work surface generation={} visible->hiding origin_pid={:?} \
@@ -1159,8 +1251,8 @@ fn open_work_surface_local(
     hide_dock(app); // 工作面起来了,收掉恢复胶囊
     // 关窗 = 隐藏(下次召唤复用,不重载 cockpit)。不能再用 Focused(false) 收起：WKWebView
     // 首次创建/切 key window 时会产生一次瞬时 focus false，旧逻辑会在 400ms 后把刚显示的
-    // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正点击 Stray 之外由
-    // install_ws_peek_monitor 的全局 mouse-down 处理；切焦/通知抖动不应关闭工作面。
+    // 工作面吃掉，表现为「看板点 terminal 后什么也没打开」。真正切换到另一个应用由
+    // NSApplicationDidResignActive 处理；窗口内部焦点/通知抖动不应关闭工作面。
     let wapp = app.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
@@ -1195,7 +1287,19 @@ fn peek_work_surface(app: tauri::AppHandle) {
 /// or reset its visibility.  The scrim is hidden synchronously as well instead
 /// of waiting for the visibility poll.
 pub(crate) fn hide_work_surface(app: &tauri::AppHandle) {
-    let Some((generation, return_to_pid)) = begin_work_surface_hide(app) else {
+    hide_work_surface_with_restore(app, true);
+}
+
+/// The user already selected another application, so hiding must never restore
+/// the application that Opt-1 displaced when it was originally summoned.
+pub(crate) fn hide_work_surface_after_deactivation(app: &tauri::AppHandle) {
+    hide_work_surface_with_restore(app, false);
+}
+
+fn hide_work_surface_with_restore(app: &tauri::AppHandle, restore_displaced_origin: bool) {
+    let Some((generation, return_to_pid)) =
+        begin_work_surface_hide(app, restore_displaced_origin)
+    else {
         return;
     };
     let handle = app.clone();
@@ -1877,8 +1981,8 @@ fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
 mod policy_tests {
     use super::{
         dashboard_work_surface_presentation, work_surface_needs_input_retry,
-        work_surface_origin_pid, work_surface_restore_pid, WorkSurfaceInputMode,
-        WorkSurfaceLifecycle, WorkSurfacePhase, WorkSurfacePresentation,
+        work_surface_origin_pid, work_surface_restore_pid, work_surface_restore_pid_for_hide,
+        WorkSurfaceInputMode, WorkSurfaceLifecycle, WorkSurfacePhase, WorkSurfacePresentation,
     };
 
     fn activating_presentation(regular: bool) -> WorkSurfacePresentation {
@@ -2038,6 +2142,11 @@ mod policy_tests {
         assert_eq!(
             work_surface_restore_pid(None, activating, own_pid, own_pid),
             None
+        );
+        assert_eq!(
+            work_surface_restore_pid_for_hide(false, Some(4242), activating, own_pid, own_pid),
+            None,
+            "application deactivation must not steal focus back from Cmd-Tab"
         );
     }
 

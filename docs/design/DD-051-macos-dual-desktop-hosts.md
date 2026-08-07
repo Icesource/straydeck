@@ -59,7 +59,7 @@ fixes input ownership by selecting the board's Space instead.
         +-----------------------------+   +-----------------------------+
         | board host                  |   | overlay host                |
         | ActivationPolicy::Regular   |   | ActivationPolicy::Accessory |
-        | main board window only      |   | island/scrim/work surface   |
+        | main board window only      |   | island/pet/scrim/work surface |
         | FullScreenPrimary           |   | reader/tray/feed            |
         | owns Opt-3                  |   | owns Opt-1/Opt-2/reload      |
         +-----------------------------+   +-----------------------------+
@@ -76,7 +76,7 @@ fixes input ownership by selecting the board's Space instead.
 | ttyd/tmux/Agent process | serve Terminal Supervisor | never spawned by a desktop host |
 | serve child lifecycle | overlay host/launcher only | board always connects externally |
 | board native window | board host | overlay sends a command |
-| island/scrim/work surface/resource WebView | overlay host | board sends a command |
+| island/pet/scrim/work surface/resource WebView | overlay host | board sends a command |
 | Opt-3 global shortcut | board host | overlay never registers it |
 | Opt-1/Opt-2/reload shortcuts | overlay host | board never registers them |
 | tray/feed/widget preference | overlay host | board has no tray/feed |
@@ -145,6 +145,7 @@ The overlay:
 
 - acquires the overlay role lock before it starts a peer or registers hotkeys;
 - may own the one managed serve child;
+- owns the one all-Space, non-activating pet panel; the Board copy is retired;
 - starts/reuses the board peer;
 - registers only Opt-1/Opt-2/reload;
 - owns tray quit and terminates its board peer on a clean exit.
@@ -166,7 +167,23 @@ board is never hidden as part of Opt-1.
 
 The overlay host sets `Accessory` once during setup. Its work surface always
 uses the known-good activating NSPanel path. It never checks board focus or
-fullscreen state and never changes application activation policy.
+fullscreen state and never changes application activation policy. Interaction
+inside that surface, including the generated-image lightbox, does not dismiss
+it. An actual application deactivation (`Cmd-Tab` or selecting another app)
+does dismiss the visible surface through the explicit lifecycle owner.
+
+The global pet is a separate transparent non-activating panel owned by Overlay.
+It joins all Spaces, remains visible when another application is active and
+loads only the bounded `/api/derived` tips projection. Its speech balloon is
+visible without hover. Because the panel deliberately does not activate Stray,
+its WKWebView must accept the first mouse event and its parent must retain the
+interactive `NSPanel` subclass whose `canBecomeKeyWindow` returns true. Reclassing
+it to plain `NSPanel` silently drops every WebKit pointer event. Cat/balloon/chat
+clicks and the explicit native-delta drag path must remain usable while another app is active.
+The `pet` window label must also be present in the local Tauri capability that
+grants `get_base_url`, work-surface/dashboard opens and both drag commands; DOM
+events without that IPC capability are visible but every interaction is inert.
+Board and work-surface cockpit documents must not run a second pet or poller.
 
 `make_*` and `configure_*` remain configuration-only. Explicit lifecycle
 operations remain the only code allowed to show/order/focus native windows.
@@ -208,15 +225,18 @@ Real macOS, on the exact candidate binary:
    the board.
 4. Type Chinese, digits and shifted number-row symbols on first summon and
    after at least five hide/reopen cycles.
-5. Hide by Opt-1, backdrop and close button; none may switch to the board or a
-   stale origin application.
+5. Hide by Opt-1, backdrop, close button and Cmd-Tab; none may switch to the
+   board or a stale origin application. Opening and clicking a generated-image
+   preview must keep the work surface visible.
 6. Press Opt-3: the existing fullscreen board is selected without losing its
    fullscreen state.
 7. Open a card terminal from the board: exactly one overlay tab appears and
    terminal/Agent driver counts do not increase beyond the existing contract.
 8. Open/close a resource, switch cards and hide/reopen the overlay; no late
    child WebView may reappear.
-9. Verify one serve PID, one board PID, one overlay PID, one owner per hotkey
+9. Switch applications and Spaces: exactly one pet remains visible, its speech
+   is readable without hover and the Board contains no duplicate pet.
+10. Verify one serve PID, one board PID, one overlay PID, one owner per hotkey
    and matching build identities.
 
 Failure of steps 1–6 blocks integration. Browser Playwright cannot substitute

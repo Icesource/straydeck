@@ -134,7 +134,7 @@ the behavior on current `main`.
 
 - DD-051 splits one binary into two immutable activation domains. The `board`
   process is always Regular and owns only Opt-3; the `overlay` process is always
-  Accessory and owns island/scrim/reader/Opt-1/Opt-2/tray/feed. Do not restore
+  Accessory and owns island/pet/scrim/reader/Opt-1/Opt-2/tray/feed. Do not restore
   process-wide Regular/Accessory switching to coordinate these windows.
 - Desktop hosts are views over one `serve.py` and one SQLite control plane.
   Overlay may own the managed serve child; Board must use `Host::connect()` and
@@ -153,6 +153,9 @@ the behavior on current `main`.
   like WebKit bugs.
 - Diagnose WindowServer/window ordering and `work_surface_focus_diagnostics`
   before changing DOM focus, `NSTextInputClient`, window levels or activation.
+- Every local desktop WebView that invokes native commands must be named in an
+  explicit Tauri capability. A working DOM event is not proof that its IPC was
+  authorized; native interaction acceptance must cross the command boundary.
 - Browser Playwright tests cannot prove native full-screen/IME behavior.  Use a
   real macOS desktop acceptance pass for those contracts.
 - `stray restart` restarts serve; it does not prove a rebuilt desktop binary is

@@ -80,6 +80,51 @@ def test_new_bound_event_bypasses_remembered_unbound_files(tmp_path):
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
 
 
+def test_applied_attention_invalidates_live_cache_and_wakes_sse(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="即时状态卡", agent="codex", cwd="/repo",
+        idempotency_key="instant-status-card",
+    )
+    store.bind_session(
+        sid="sid-instant", agent="codex", source="external",
+        card_id=created["card_id"], event_id="bind-instant-card",
+    )
+    _attention.enqueue(
+        tmp_path, sid="sid-instant", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="instant-turn",
+    )
+    _reset_scheduler_state()
+    with serve._UI_LIVE_CACHE_LOCK:
+        previous_cache = dict(serve._UI_LIVE_CACHE)
+        serve._UI_LIVE_CACHE.update(
+            at=123.0,
+            sids=frozenset({"sid-instant"}),
+            value={"stale": True},
+        )
+    before_seq = serve._LIVE_STATUS_SEQ[0]
+    try:
+        with (
+            mock.patch.object(serve, "CACHE_DIR", tmp_path),
+            mock.patch.object(serve, "_control_store", return_value=store),
+            mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+            mock.patch.object(serve, "_request_codeloc_refresh"),
+        ):
+            result = serve._drain_attention_inbox()
+
+        assert result["changed_sids"] == ["sid-instant"]
+        assert serve._UI_LIVE_CACHE["at"] == 0.0
+        assert serve._LIVE_STATUS_SEQ[0] == before_seq + 1
+        assert serve._ATTENTION_OWNER_POLL_SEC <= 0.1
+    finally:
+        with serve._UI_LIVE_CACHE_LOCK:
+            serve._UI_LIVE_CACHE.clear()
+            serve._UI_LIVE_CACHE.update(previous_cache)
+        with serve._LIVE_STATUS_CONDITION:
+            serve._LIVE_STATUS_SEQ[0] = before_seq
+
+
 def test_persistent_store_failure_uses_bounded_retry(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     store.initialize()

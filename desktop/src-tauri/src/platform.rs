@@ -23,26 +23,31 @@ const NS_NONACTIVATING_PANEL: u64 = 1 << 7;
 /// NSPanel itself refuses key status for some borderless configurations. Tao's
 /// original `TaoWindow` subclass overrides `canBecomeKeyWindow`, but changing the
 /// live object's class to plain NSPanel discards that override. Keep a tiny panel
-/// subclass for the work surface so IME commit events reach its WKWebView.
+/// subclass for every interactive panel so pointer events reach the pet and IME
+/// commit events reach the work surface without activating the Overlay app.
 #[cfg(target_os = "macos")]
-fn work_surface_panel_class() -> &'static objc::runtime::Class {
+extern "C" fn interactive_panel_can_become_key(
+    _this: &objc::runtime::Object,
+    _cmd: objc::runtime::Sel,
+) -> objc::runtime::BOOL {
+    objc::runtime::YES
+}
+
+#[cfg(target_os = "macos")]
+fn interactive_panel_class() -> &'static objc::runtime::Class {
     use objc::declare::ClassDecl;
-    use objc::runtime::{Class, Object, Sel, BOOL, YES};
+    use objc::runtime::{Class, Object, Sel, BOOL};
     use objc::{class, sel, sel_impl};
 
-    extern "C" fn can_become_key(_this: &Object, _cmd: Sel) -> BOOL {
-        YES
-    }
-
-    if let Some(cls) = Class::get("StrayWorkSurfacePanel") {
+    if let Some(cls) = Class::get("StrayInteractivePanel") {
         return cls;
     }
-    let mut decl = ClassDecl::new("StrayWorkSurfacePanel", class!(NSPanel))
-        .expect("register StrayWorkSurfacePanel once");
+    let mut decl = ClassDecl::new("StrayInteractivePanel", class!(NSPanel))
+        .expect("register StrayInteractivePanel once");
     unsafe {
         decl.add_method(
             sel!(canBecomeKeyWindow),
-            can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
+            interactive_panel_can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
         );
     }
     decl.register()
@@ -90,6 +95,261 @@ pub fn make_panel(win: &tauri::WebviewWindow) {
         let _: () = msg_send![ns, setAcceptsMouseMovedEvents: YES];
     }
 }
+
+/// Make an all-Space panel interactive without activating the Overlay process.
+///
+/// `acceptsFirstMouse:` belongs to Wry's WKWebView and is necessary but not
+/// sufficient: `make_panel` reclasses Tao's key-capable NSWindow subclass to a
+/// plain borderless NSPanel, whose `canBecomeKeyWindow` is false. AppKit then
+/// stops the click at the parent window before WebKit can emit pointer events.
+/// Use the explicit key-capable subclass for controls such as the global pet.
+#[cfg(target_os = "macos")]
+pub fn make_interactive_panel(win: &tauri::WebviewWindow) {
+    use objc::runtime::{Class, Object, BOOL, NO};
+    use objc::{msg_send, sel, sel_impl};
+
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
+
+    make_panel(win);
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    let ns = ptr as *mut Object;
+    unsafe {
+        let _ = object_setClass(ns, interactive_panel_class() as *const Class);
+        let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
+        let can_key: BOOL = msg_send![ns, canBecomeKeyWindow];
+        let ignores_mouse: BOOL = msg_send![ns, ignoresMouseEvents];
+        let key_only: BOOL = msg_send![ns, becomesKeyOnlyIfNeeded];
+        eprintln!(
+            "[shell] interactive panel label={} canBecomeKey={} ignoresMouseEvents={} becomesKeyOnlyIfNeeded={}",
+            win.label(),
+            can_key != NO,
+            ignores_mouse != NO,
+            key_only != NO,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn make_interactive_panel(win: &tauri::WebviewWindow) {
+    make_panel(win);
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+unsafe fn post_test_mouse_event(window_number: i64, event_type: u64, point: NSPoint) {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    let event: *mut Object = msg_send![
+        class!(NSEvent),
+        mouseEventWithType: event_type
+        location: point
+        modifierFlags: 0_u64
+        timestamp: 0.0_f64
+        windowNumber: window_number
+        context: std::ptr::null_mut::<Object>()
+        eventNumber: 0_i64
+        clickCount: 1_i64
+        pressure: 1.0_f64
+    ];
+    if event.is_null() {
+        return;
+    }
+    let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+    let _: () = msg_send![app, postEvent: event atStart: objc::runtime::NO];
+}
+
+/// Debug-only native acceptance probe for the global pet.
+///
+/// Unlike Playwright, this travels through AppKit -> NSPanel -> WKWebView before
+/// the page sees a click or pointer move. It deliberately refuses the production
+/// namespace and runs only when an isolated test shell opts in. The click marks
+/// the page URL from a capture listener; the drag must move the actual NSWindow.
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub fn install_pet_input_probe(app: tauri::AppHandle, win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use tauri::Manager;
+
+    if std::env::var("STRAY_DESKTOP_PET_INPUT_PROBE").as_deref() != Ok("1") {
+        return;
+    }
+    if std::env::var("STRAY_DESKTOP_INSTANCE").as_deref() == Ok("prod") {
+        eprintln!("[pet-input-probe] REFUSED production namespace");
+        return;
+    }
+
+    let label = win.label().to_string();
+    std::thread::spawn(move || {
+        let delay_ms = std::env::var("STRAY_DESKTOP_PET_INPUT_PROBE_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(1400);
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        let inject_app = app.clone();
+        let inject_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = inject_app.get_webview_window(&inject_label) else { return };
+            let _ = pet.eval(
+                "window.addEventListener('click',()=>{location.hash='native-click-observed'},\
+                 {capture:true,once:true})",
+            );
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let frontmost_before = frontmost_application_pid();
+        let click_app = app.clone();
+        let click_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = click_app.get_webview_window(&click_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let point = NSPoint { x: 40.0, y: 35.0 };
+                post_test_mouse_event(number, 1, point);
+                post_test_mouse_event(number, 2, point);
+            }
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let click_observed = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string))
+            .as_deref()
+            == Some("native-click-observed");
+        let frontmost_after_click = frontmost_application_pid();
+        let click_kept_frontmost = frontmost_before.is_some()
+            && frontmost_before == frontmost_after_click;
+        eprintln!(
+            "[pet-input-probe] click={} frontmost_before={frontmost_before:?} frontmost_after={frontmost_after_click:?}",
+            if click_observed && click_kept_frontmost {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+
+        let trace_app = app.clone();
+        let trace_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = trace_app.get_webview_window(&trace_label) else { return };
+            let _ = pet.eval(
+                "window.__petProbeStart=null;\
+                 window.addEventListener('pointerdown',e=>{window.__petProbeStart=[e.clientX,e.screenX];\
+                   location.hash='native-drag-down'},{capture:true,once:true});\
+                 window.addEventListener('pointermove',e=>{if(window.__petProbeStart){\
+                   location.hash='native-drag-move-'+Math.round(e.clientX-window.__petProbeStart[0])+\
+                     '-'+Math.round(e.screenX-window.__petProbeStart[1])}},{capture:true,once:true})",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let before = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.outer_position().ok());
+        let drag_app = app.clone();
+        let drag_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = drag_app.get_webview_window(&drag_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let start = NSPoint { x: 200.0, y: 35.0 };
+                let end = NSPoint { x: 245.0, y: 55.0 };
+                post_test_mouse_event(number, 1, start);
+                post_test_mouse_event(number, 6, end);
+                post_test_mouse_event(number, 2, end);
+            }
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let after = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.outer_position().ok());
+        let drag_trace = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string));
+        let frontmost_after_drag = frontmost_application_pid();
+        let drag_observed = matches!((before, after), (Some(a), Some(b)) if a != b)
+            && frontmost_before == frontmost_after_drag;
+        eprintln!(
+            "[pet-input-probe] drag={} before={before:?} after={after:?} frontmost_after={frontmost_after_drag:?} trace={drag_trace:?}",
+            if drag_observed { "PASS" } else { "FAIL" }
+        );
+
+        let chat_trace_app = app.clone();
+        let chat_trace_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = chat_trace_app.get_webview_window(&chat_trace_label) else { return };
+            let _ = pet.eval(
+                "window.__petChatTrace=[];\
+                 window.addEventListener('click',e=>{window.__petChatTrace.push(\
+                   'target:'+(e.target.id||e.target.tagName)+':'+Math.round(e.clientX)+\
+                   ':'+Math.round(e.clientY))},{capture:true});\
+                 const __petProbeFetch=window.fetch.bind(window);\
+                 window.fetch=(...args)=>{window.__petChatTrace.push('fetch:'+args[0]);\
+                   return __petProbeFetch(...args)};\
+                 if(window.__TAURI__&&window.__TAURI__.core){\
+                   const __petProbeInvoke=window.__TAURI__.core.invoke.bind(window.__TAURI__.core);\
+                   window.__TAURI__.core.invoke=(command,args)=>__petProbeInvoke(command,args).catch(error=>{\
+                     window.__petChatTrace.push('invoke-fail:'+command);throw error})}",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let chat_app = app.clone();
+        let chat_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = chat_app.get_webview_window(&chat_label) else { return };
+            let Ok(ptr) = pet.ns_window() else { return };
+            if ptr.is_null() {
+                return;
+            }
+            let number: i64 = unsafe { msg_send![ptr as *mut Object, windowNumber] };
+            unsafe {
+                let point = NSPoint { x: 35.0, y: 85.0 };
+                post_test_mouse_event(number, 1, point);
+                post_test_mouse_event(number, 2, point);
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let report_app = app.clone();
+        let report_label = label.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(pet) = report_app.get_webview_window(&report_label) else { return };
+            let _ = pet.eval(
+                "location.hash='native-chat-trace-'+\
+                 encodeURIComponent(JSON.stringify(window.__petChatTrace||[]))",
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let chat_trace = app
+            .get_webview_window(&label)
+            .and_then(|pet| pet.url().ok())
+            .and_then(|url| url.fragment().map(str::to_string));
+        eprintln!(
+            "[pet-input-probe] chat={} trace={chat_trace:?}",
+            if crate::work_surface_is_visible(&app) {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+    });
+}
+
+#[cfg(not(all(target_os = "macos", debug_assertions)))]
+pub fn install_pet_input_probe(_app: tauri::AppHandle, _win: &tauri::WebviewWindow) {}
 
 /// Lock this window's NSAppearance to Dark (NSAppearanceNameDarkAqua) so any
 /// vibrancy material renders as DARK frosted glass regardless of the system's
@@ -576,7 +836,7 @@ pub fn make_float(win: &tauri::WebviewWindow, nonactivating: bool) {
         // Reclass the existing Tauri NSWindow in place. NSPanel adds no ivars
         // (the same layout-compatible technique used by make_panel). The exact
         // activating/non-activating mode is a per-summon lifecycle decision.
-        let _ = object_setClass(ns, work_surface_panel_class() as *const Class);
+        let _ = object_setClass(ns, interactive_panel_class() as *const Class);
         let mask: u64 = msg_send![ns, styleMask];
         let next_mask = if nonactivating {
             mask | NS_NONACTIVATING_PANEL
@@ -949,75 +1209,80 @@ pub fn set_island_movable(win: &tauri::WebviewWindow, movable: bool) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_island_movable(_win: &tauri::WebviewWindow, _movable: bool) {}
 
-/// 工作面两态几何 —— Tauri 逻辑坐标,相对【窗口当前所在显示器】定位(多屏安全)。
-/// 之前用绝对 Cocoa 坐标 + 假定主屏在原点,多屏下半隐胶囊落到错的屏/错的角(变成一大片
-/// 暗块)。工作面虽借壳 NSPanel，但当前仅靠 hide/show，不再运行时 resize。
-/// 失焦半隐:全局鼠标按下监听,当工作面在聚焦态(大窗)且点击落在它之外(= 你的全屏
-/// IDE)→ 把它缩到右下角半隐 + 通知 cockpit(加 ws-peeked 类)。点回半隐窗由 cockpit 处理。
+/// Dismiss the work surface when Cmd-Tab (or another explicit application
+/// switch) deactivates the overlay host.  This is a stronger boundary than the
+/// old global mouse monitor: WebKit child-process events and non-activating
+/// panel clicks can look global, while NSApplicationDidResignActive is emitted
+/// only after focus actually moved to another application.
 #[cfg(target_os = "macos")]
-pub fn install_ws_peek_monitor(app: tauri::AppHandle) {
+pub fn install_ws_deactivation_monitor(app: tauri::AppHandle) {
     use block::ConcreteBlock;
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
-    const MASK: u64 = (1 << 1) | (1 << 3); // left | right mouse down
-    // 全局监听只对【发给别的 app 的鼠标按下】触发(点工作面自己的面板 = 本 app 事件,
-    // 不会触发)。所以它一响 = 你点到了工作面之外(别的 app / 桌面 / 穿透到后面的 IDE)
-    // = 失焦 → 直接收起。不再判断「在不在窗内」—— 那个判断会把「点穿透到后面那一下」
-    // (鼠标坐标确实落在工作面透明窗内)误判成「点在窗内」而不收。
-    let handler = ConcreteBlock::new(move |_event: *mut Object| {
+    let Ok(raw_name) = std::ffi::CString::new("NSApplicationDidResignActiveNotification") else {
+        return;
+    };
+    let center: *mut Object = unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+    let name: *mut Object = unsafe {
+        msg_send![class!(NSString), stringWithUTF8String: raw_name.as_ptr()]
+    };
+    if center.is_null() || name.is_null() {
+        return;
+    }
+    let handler = ConcreteBlock::new(move |_notification: *mut Object| {
         use tauri::Emitter;
-        // WKWebView/ttyd and native child-webviews may be delivered by another
-        // WebKit process, so their mouse-down can also appear in a global event
-        // monitor.  The old unconditional branch consequently dismissed Opt-1
-        // when the user clicked *inside* the terminal.  Internal interaction
-        // keeps Stray active; a real click into another app deactivates it.
-        let active = unsafe {
-            let nsapp: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-            let value: objc::runtime::BOOL = msg_send![nsapp, isActive];
-            value != objc::runtime::NO
-        };
-        if should_dismiss_global_click(crate::work_surface_is_visible(&app), active) {
-            crate::hide_work_surface(&app);
+        if should_dismiss_app_deactivation(crate::work_surface_is_visible(&app)) {
+            eprintln!("[shell] work surface hide requested by application deactivation");
+            crate::hide_work_surface_after_deactivation(&app);
             let _ = app.emit_to(crate::ISLAND_LABEL, "island-collapse", ());
             crate::show_dock(&app);
         }
     });
     let handler = handler.copy();
     unsafe {
-        let _m: *mut Object = msg_send![
-            class!(NSEvent),
-            addGlobalMonitorForEventsMatchingMask: MASK
-            handler: &*handler
+        let _observer: *mut Object = msg_send![
+            center,
+            addObserverForName: name
+            object: std::ptr::null_mut::<Object>()
+            queue: std::ptr::null_mut::<Object>()
+            usingBlock: &*handler
         ];
     }
     std::mem::forget(handler);
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn install_ws_peek_monitor(_app: tauri::AppHandle) {}
+pub fn install_ws_deactivation_monitor(_app: tauri::AppHandle) {}
 
-fn should_dismiss_global_click(work_surface_visible: bool, stray_app_active: bool) -> bool {
-    // The work surface and its two translucent rails are non-activating
-    // panels. AppKit can therefore report a rail click while NSApp is still
-    // inactive, which made this global heuristic dismiss valid interaction.
-    // Backdrop/scrim and explicit close already own dismissal deterministically.
-    let _ = (work_surface_visible, stray_app_active);
-    false
+fn should_dismiss_app_deactivation(work_surface_visible: bool) -> bool {
+    work_surface_visible
 }
 
 #[cfg(test)]
 mod work_surface_event_tests {
-    use super::should_dismiss_global_click;
+    use super::should_dismiss_app_deactivation;
 
     #[test]
-    fn internal_webview_click_never_dismisses_the_active_work_surface() {
-        assert!(!should_dismiss_global_click(true, true));
+    fn application_deactivation_dismisses_only_a_visible_work_surface() {
+        assert!(should_dismiss_app_deactivation(true));
+        assert!(!should_dismiss_app_deactivation(false));
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod interactive_panel_tests {
+    use super::{interactive_panel_can_become_key, interactive_panel_class};
+    use objc::{sel, sel_impl};
 
     #[test]
-    fn global_activity_heuristics_never_override_explicit_backdrop_dismissal() {
-        assert!(!should_dismiss_global_click(true, false));
-        assert!(!should_dismiss_global_click(false, false));
+    fn interactive_panel_keeps_the_key_capability_override() {
+        let method = interactive_panel_class()
+            .instance_method(sel!(canBecomeKeyWindow))
+            .expect("interactive panel must override canBecomeKeyWindow");
+        assert_eq!(
+            method.implementation() as usize,
+            interactive_panel_can_become_key as *const () as usize,
+        );
     }
 }
 

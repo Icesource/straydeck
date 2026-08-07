@@ -11,6 +11,7 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   const pageErrors = []; page.on('pageerror', err => pageErrors.push(String(err)));
   await page.addInitScript(() => {
     window.__READER_SAVES = [];
+    window.__ANCHOR_SAVES = [];
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     const card = {
       id: 'card-1', name: 'stray 长期主卡', agent: 'codex', status: 'active', level: 1,
@@ -83,6 +84,7 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
         : u.includes('rid-commits') ? ok({ id:'rid-commits',kind:'commits',text:'commit abc\n    stabilize reader',count:1,mtime:1 })
         : ok({ id: 'rid-md', kind: 'markdown', text: '# 双路线\n\n**Codex** 接棒。', mtime: 1 });
       if (u.includes('/api/reader/hide') && opts.method === 'POST') { const {rid}=JSON.parse(opts.body);const at=resources.findIndex(x=>x.id===rid);if(at>=0)resources.splice(at,1);return ok({ok:true}); }
+      if (u.includes('/api/set-anchor') && opts.method === 'POST') { const body=JSON.parse(opts.body);window.__ANCHOR_SAVES.push(body);if(body.id===child.id)child.name=body.anchor;return ok({ok:true,anchor:body.anchor}); }
       if (u.includes('/api/reader/state') && opts.method === 'POST') {
         const intent = JSON.parse(opts.body);
         window.__READER_SAVES.push(intent);
@@ -109,6 +111,11 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
   await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');
+  await page.locator('.termside .tside-item', { hasText: '生产界面对齐' }).locator('.ts-rename').click();
+  await page.locator('#rtName').fill('子卡标题已重命名');
+  await page.locator('#rtGo').click();
+  await expect.poll(() => page.evaluate(() => window.__ANCHOR_SAVES)).toEqual([{id:'card-child',anchor:'子卡标题已重命名'}]);
+  await expect(page.locator('.termside .tside-item')).toContainText('子卡标题已重命名');
   await expect(page.locator('.termside .tside-children')).not.toContainText('stray 长期主卡');
   await expect(page.locator('.termidentity')).toContainText('webterminal · stray 长期主卡');
   await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
@@ -173,8 +180,8 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await expect(page.locator('.reader-rail-head .rail-sub')).toHaveText('按对象类型分组 · 点击在中央展开');
   await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railCenterGap:Math.round((r.top+r.bottom-c.top-c.bottom)/2),railBottomOver:Math.round(r.bottom-c.bottom)}; });
-  expect(geometry.left).toBe(218); expect(geometry.right).toBe(302);
-  expect(geometry.center).toBeGreaterThanOrEqual(1300);
+  expect(geometry.left).toBe(320); expect(geometry.right).toBe(302);
+  expect(geometry.center).toBeGreaterThanOrEqual(1200);
   expect(geometry.leftGap).toBe(8); expect(geometry.rightGap).toBe(8);
   expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(Math.abs(geometry.railBottomOver)).toBeLessThanOrEqual(1);
   const resourceStyle=await resource.locator('.rc-l').evaluate(el=>({font:getComputedStyle(el).fontSize,whiteSpace:getComputedStyle(el).whiteSpace,lineHeight:getComputedStyle(el).lineHeight}));

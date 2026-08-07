@@ -219,7 +219,7 @@ def test_document_open_target_keeps_identity_and_requires_choice(monkeypatch):
     class Maps:
         def assemble(self, *_args, **_kwargs):
             return {"resources": [{
-                "id": "doc-57", "type": "DOC", "title": "DD-057",
+                "id": "doc-58", "type": "DOC", "title": "DD-058",
                 "document": {"occurrences": [
                     {"mr_id": "mr-a", "state": "open",
                      "review_url": "https://code/reviews/a"},
@@ -236,21 +236,21 @@ def test_document_open_target_keeps_identity_and_requires_choice(monkeypatch):
     ))
 
     status, payload = _handler(
-        "/api/delivery-map/open-target?card=child&resource=doc-57"
+        "/api/delivery-map/open-target?card=child&resource=doc-58"
     )._handle_delivery_open_target()
 
     assert status == 409
-    assert payload["resource_id"] == "doc-57"
-    assert payload["reader_resource_id"] == "doc-57"
+    assert payload["resource_id"] == "doc-58"
+    assert payload["reader_resource_id"] == "doc-58"
     assert payload["state"] == "choose"
     assert [row["mr_id"] for row in payload["options"]] == ["mr-a", "mr-b"]
 
     status, payload = _handler(
-        "/api/delivery-map/open-target?card=child&resource=doc-57&mr=mr-b"
+        "/api/delivery-map/open-target?card=child&resource=doc-58&mr=mr-b"
     )._handle_delivery_open_target()
     assert status == 200
-    assert payload["resource_id"] == "doc-57"
-    assert payload["reader_resource_id"] == "doc-57"
+    assert payload["resource_id"] == "doc-58"
+    assert payload["reader_resource_id"] == "doc-58"
     assert payload["kind"] == "review"
     assert payload["url"] == "https://code/reviews/b"
 
@@ -260,7 +260,7 @@ def test_resource_keep_uses_existing_revision(monkeypatch):
 
     class Store:
         def resource_overrides(self, _card_id):
-            return {"doc-57": {"revision": 3, "pinned": False}}
+            return {"doc-58": {"revision": 3, "pinned": False}}
 
         def resource_dependency_overrides(self, _card_id):
             return []
@@ -271,7 +271,7 @@ def test_resource_keep_uses_existing_revision(monkeypatch):
 
     class Maps:
         def assemble(self, *_args, **_kwargs):
-            return {"resources": [{"id": "doc-57"}]}
+            return {"resources": [{"id": "doc-58"}]}
 
     monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
     monkeypatch.setattr(serve, "_READER", object())
@@ -283,13 +283,13 @@ def test_resource_keep_uses_existing_revision(monkeypatch):
     status, payload = _handler(
         "/api/delivery-map/resource"
     )._handle_delivery_resource({
-        "card": "child", "resource_id": "doc-57", "action": "keep",
+        "card": "child", "resource_id": "doc-58", "action": "keep",
         "event_id": "keep-doc",
     })
 
     assert status == 200
     assert payload["pinned"] is True
-    assert saved == [("root", "doc-57", {
+    assert saved == [("root", "doc-58", {
         "map_excluded": None, "pinned": True,
         "expected_revision": 3, "event_id": "keep-doc",
     })]

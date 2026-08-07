@@ -1,4 +1,4 @@
-"""DD-057 delivery map: MR dependencies with shared resource attachments.
+"""DD-058 delivery map: MR dependencies with shared resource attachments.
 
 Resource facts remain owned by Reader/Provider.  This module stores only a
 disposable Summary projection, validates it against the current facts and

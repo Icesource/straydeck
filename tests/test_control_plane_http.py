@@ -144,6 +144,14 @@ def test_legacy_tab_endpoint_is_an_ordered_adapter_to_sqlite(tmp_path, monkeypat
     assert accepted is False and stale["sids"] == []
     assert store.workbench()["revision"] == revision
 
+    reopened, accepted = serve._apply_terminal_tab_intent(
+        "open", "new-adapter", issued_at=250,
+    )
+    assert accepted is True
+    assert reopened["sids"] == ["new-adapter"]
+    assert reopened["active"] == "new-adapter"
+    assert store.workbench()["open_card_ids"] == [created["card_id"]]
+
 
 def test_resident_chat_survives_authoritative_workbench_reconciliation(
         tmp_path, monkeypatch):
@@ -255,6 +263,28 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
     assert init["attention_reason"] == "Agent 正在执行"
     assert init["attention_since"] == "2026-08-04T09:00:00+00:00"
     assert init["current_session_id"] == "sid-shared-status"
+
+
+def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    parent = store.create_card(
+        name="主卡", idempotency_key="parent", launch_token="new-parent",
+        open_tab=False,
+    )
+    child = store.create_card(
+        name="子卡", parent_id=parent["card_id"],
+        idempotency_key="child", launch_token="new-child", open_tab=False,
+    )
+    mindmap = {"workspaces": [{"initiatives": [{
+        "id": child["card_id"], "sessions": [],
+    }]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    init = mindmap["workspaces"][0]["initiatives"][0]
+    assert init["parent_id"] == parent["card_id"]
 
 
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):

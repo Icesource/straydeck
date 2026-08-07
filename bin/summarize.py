@@ -636,8 +636,8 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
 
     # DD-045 Phase 2: dispatch by the session's agent. codex transcripts live in
     # $CODEX_HOME/sessions (date-sharded) and are parsed by a codex-aware turn
-    # builder; claude stays the default path. The AI summarizer itself is claude
-    # either way (user's call — the worker layer doesn't switch).
+    # builder; Claude stays the default transcript path. The AI summarizer below
+    # is dispatched to the session's own Agent worker.
     agent_name = meta.get("agent") or "claude"
     if agent_name == "codex":
         import _agent

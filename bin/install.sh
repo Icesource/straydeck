@@ -2,7 +2,7 @@
 # One-step installer for claude-stray.
 # Sets up: slash commands, shell wrapper, Claude Code hooks.
 # Does NOT trigger a model call. Does NOT install a launchd timer —
-# the dashboard's own scheduler (`stray --serve`) now handles
+# the desktop-owned serve scheduler (or browser-compatible `stray serve`) handles
 # periodic derived features; the Stop/SessionStart hooks handle the
 # main pipeline in real time.
 #
@@ -87,9 +87,17 @@ echo
 CACHE_DIR="$REPO_ROOT/cache"
 CONFIG_FILE="$CACHE_DIR/config.json"
 mkdir -p "$CACHE_DIR"
-python3 - "$CONFIG_FILE" "$LANG_CHOICE" <<'PY'
+DEFAULT_AGENT="claude"
+if ! command -v claude >/dev/null 2>&1 && command -v codex >/dev/null 2>&1; then
+  DEFAULT_AGENT="codex"
+fi
+CODEX_INGEST_DEFAULT=0
+if command -v codex >/dev/null 2>&1; then
+  CODEX_INGEST_DEFAULT=1
+fi
+python3 - "$CONFIG_FILE" "$LANG_CHOICE" "$DEFAULT_AGENT" "$CODEX_INGEST_DEFAULT" <<'PY'
 import json, os, sys
-path, lang = sys.argv[1], sys.argv[2]
+path, lang, default_agent, codex_ingest_default = sys.argv[1:5]
 data = {}
 if os.path.exists(path):
     try:
@@ -98,9 +106,11 @@ if os.path.exists(path):
         data = {}
 data["lang"] = lang
 data.setdefault("version", 1)
+data.setdefault("default_agent", default_agent)
+data.setdefault("codex_ingest", codex_ingest_default == "1")
 json.dump(data, open(path, "w"), indent=2, ensure_ascii=False)
 PY
-echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE)"
+echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE; new-install agent=$DEFAULT_AGENT; codex history=$CODEX_INGEST_DEFAULT)"
 
 
 # --- 1. Slash commands -------------------------------------------------------
@@ -174,7 +184,7 @@ if ! echo ":$PATH:" | grep -q ":$LOCAL_BIN:"; then
       case "${_ans:-Y}" in
         ""|y|Y|yes|Yes|YES)
           printf '\n# claude-stray: put the stray CLI on PATH\n%s\n' "$EXPORT_LINE" >> "$RC"
-          echo "      added to $RC — run 'source $RC' or open a new terminal, then: stray --serve"
+          echo "      added to $RC — run 'source $RC' or open a new terminal, then: stray desktop"
           ON_PATH=2 ;;
         *) echo "      skipped. Add later:  echo '$EXPORT_LINE' >> $RC" ;;
       esac
@@ -312,7 +322,7 @@ fi
 # --- 5. Cleanup any pre-existing launchd timer ------------------------------
 # Earlier versions of this installer added a 2h launchd job as a "hook
 # missed" backup. We removed that — the hook is reliable, the
-# `stray --serve` scheduler now handles derived features (tips,
+# the active serve scheduler now handles derived features (tips,
 # weekly, etc.), and the 2h job clashed with the lazy-refresh
 # principle (it kept running even when no one was looking at the
 # dashboard). If we find an existing plist from an older install, evict it.
@@ -330,21 +340,27 @@ fi
 
 echo
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
-  echo "完成！现在在终端运行："
+  echo "完成！现在从当前源码启动桌面端："
   echo
-  echo "  $STRAY_CMD --serve"
+  echo "  $STRAY_CMD desktop"
   echo
-  echo "首次会自动扫描你的 Claude Code 历史会话生成卡片（~30-120 秒），"
-  echo "之后每次会话结束都会自动更新。"
-  echo "也可以用 /stray 在 Claude Code 里查看（老名字 /mindmap 仍兼容）。"
+  echo "首次源码构建可能需要几分钟；桌面随后会扫描近 10 天最新的 20 条"
+  echo "Claude Code / Codex 会话。第一张卡出现后，按 Opt-3 或 Opt-1 开始使用。"
+  echo "同步失败时，登录当前 Agent CLI，再点“重试首次同步”。"
+  if command -v claude >/dev/null 2>&1; then
+    echo "也可以用 /stray 在 Claude Code 里查看。"
+  fi
   echo "切换语言：bash bin/install.sh --lang en"
 else
-  echo "Done! Now in your terminal run:"
+  echo "Done! Now build and open the desktop from current source:"
   echo
-  echo "  $STRAY_CMD --serve"
+  echo "  $STRAY_CMD desktop"
   echo
-  echo "First launch auto-scans your Claude Code history into cards (~30-120s);"
-  echo "every session afterwards updates the dashboard automatically."
-  echo "Or use /stray inside Claude Code (legacy /mindmap still works)."
+  echo "The first source build can take a few minutes. The desktop then scans the newest"
+  echo "20 Claude Code / Codex sessions from the last 10 days. After the first card appears,"
+  echo "press Option-3 or Option-1. If sync fails, sign in to the Agent CLI and retry in place."
+  if command -v claude >/dev/null 2>&1; then
+    echo "Or use /stray inside Claude Code."
+  fi
   echo "Switch language:  bash bin/install.sh --lang zh-CN"
 fi

@@ -32,7 +32,7 @@ set -u
 # never a linked worktree's cache/. See bin/_repo-root.sh.
 . "$(dirname "$0")/_repo-root.sh" 2>/dev/null || true
 REPO_ROOT="${STRAY_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-CACHE_DIR="$REPO_ROOT/cache"
+CACHE_DIR="${STRAY_CACHE_DIR:-$REPO_ROOT/cache}"
 LOCKS_DIR="$CACHE_DIR/.locks"
 LOCK_DIR_PATH="$LOCKS_DIR/layer2.lock.d"
 PENDING_FILE="$LOCKS_DIR/layer2.pending"

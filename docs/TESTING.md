@@ -171,6 +171,16 @@ blocks; `tests/test_pipeline_trigger.py` verifies burst refresh events are
 serialized and fully drained. Local diagnosis may compare wall time against
 `cache/hook-performance.log`, whose default slow threshold is 500 ms.
 
+## Day-zero isolated first-card gate
+
+`tests/test_first_run_onboarding.py` copies only the required current source
+files into a temporary checkout, then starts a real `serve.py` with a temporary
+HOME, cache and port plus a fake signed-in Agent worker. Separate Claude and
+Codex cases prove that one recent real turn is extracted, summarized and
+assembled into the first `/api/data` card. The test also asserts that the
+source checkout's `cache/` stays empty, protecting the `STRAY_CACHE_DIR`
+boundary even if a shell layer regresses.
+
 ## DD-048 isolated real-process gate
 
 The default gate intentionally does not need Codex/Claude credentials or start

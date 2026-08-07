@@ -6,7 +6,7 @@
 <link rel="icon" href="data:,">
 <title>Stray · 交付依赖地图原型</title>
 <!--
-  DD-057 PROTOTYPE
+  DD-058 PROTOTYPE
   - Only MR/PR resources enter the confirmed merge DAG.
   - Other resources attach to a delivery or a subset of MRs and retain one identity.
   - Topological waves are mechanically derived; there is no stored merge plan.
@@ -174,7 +174,7 @@ const edge=(dependent,prerequisite,reason,state='confirmed')=>({dependent,prereq
 const RES={
   issue184:resource('issue-184','issue','#184 · 资源工作台验收边界','已确认','ok','Issue · claude-stray'),
   issue191:resource('issue-191','issue','#191 · 右翼缺少稳定记忆点','处理中','warn','Issue · desktop'),
-  doc057:resource('doc-057','doc','DD-057 · 交付依赖地图','评审中','warn','docs/design/DD-057…',{document:{canonical:{url:'https://code.example/claude-stray/blob/main/docs/design/DD-057-delivery-dependency-map.md',state:'missing'},occurrences:[{mrId:'mr-docs-42',state:'open',reviewUrl:'https://code.example/claude-stray/merge_requests/42/diffs#dd-057',immutableUrl:'https://code.example/claude-stray/blob/81b7f0d/docs/design/DD-057-delivery-dependency-map.md'}]}}),
+  doc057:resource('doc-057','doc','DD-058 · 交付依赖地图','评审中','warn','docs/design/DD-058…',{document:{canonical:{url:'https://code.example/claude-stray/blob/main/docs/design/DD-058-delivery-dependency-map.md',state:'missing'},occurrences:[{mrId:'mr-docs-42',state:'open',reviewUrl:'https://code.example/claude-stray/merge_requests/42/diffs#dd-058',immutableUrl:'https://code.example/claude-stray/blob/81b7f0d/docs/design/DD-058-delivery-dependency-map.md'}]}}),
   docApi:resource('doc-api','doc','跨仓库 Snapshot 接口约束','当前版本','ok','docs/api/resource-snapshot.md',{document:{canonical:{url:'https://code.example/core/blob/main/docs/resource-snapshot.md',state:'available'},occurrences:[]}}),
   docWindow:resource('doc-window','doc','DD-051 · 双进程窗口所有权','已合入','ok','docs/design/DD-051…',{document:{canonical:{url:'https://code.example/desktop/blob/main/docs/DD-051.md',state:'available'},occurrences:[]}}),
   diffCore:resource('diff-core','diff','核心模型工作区变更','未提交','warn','7 files · +412'),

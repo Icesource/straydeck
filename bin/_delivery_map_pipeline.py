@@ -1,4 +1,4 @@
-"""DD-057 family-level trigger coordinator for Delivery Map rebuilding.
+"""DD-058 family-level trigger coordinator for Delivery Map rebuilding.
 
 Session summarization emits only a small signal.  This module durably coalesces
 those signals and owns the single 45-minute quiet fallback; it never collects

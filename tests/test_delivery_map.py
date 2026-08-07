@@ -54,17 +54,17 @@ def family():
             "url": "https://work.test/issue/184", "status": "open",
         }, {
             "id": "doc-057", "card_id": "card-root", "type": "file",
-            "kind": "markdown", "title": "DD-057 · 交付依赖地图",
-            "locator": "docs/design/DD-057.md", "fingerprint": "doc-v1",
+            "kind": "markdown", "title": "DD-058 · 交付依赖地图",
+            "locator": "docs/design/DD-058.md", "fingerprint": "doc-v1",
             "document": {
                 "canonical_locator": {
-                    "url": "https://code.test/docs/blob/main/DD-057.md",
+                    "url": "https://code.test/docs/blob/main/DD-058.md",
                     "state": "missing",
                 },
                 "occurrences": [{
                     "mr_id": "mr-docs", "state": "open",
                     "review_url": "https://code.test/docs/-/merge_requests/42/diffs#dd057",
-                    "immutable_url": "https://code.test/docs/blob/abc/DD-057.md",
+                    "immutable_url": "https://code.test/docs/blob/abc/DD-058.md",
                 }],
             },
         }],
@@ -201,7 +201,7 @@ def test_one_document_is_shared_without_inventing_review_occurrences():
     assert document["document"]["occurrences"] == [{
         "mr_id": "mr-docs", "state": "open",
         "review_url": "https://code.test/docs/-/merge_requests/42/diffs#dd057",
-        "immutable_url": "https://code.test/docs/blob/abc/DD-057.md",
+        "immutable_url": "https://code.test/docs/blob/abc/DD-058.md",
     }]
     assert delivery_map.resolve_open_target(
         document, mr_context="mr-desktop") == {
@@ -294,7 +294,7 @@ def test_document_target_tracks_review_then_canonical_without_identity_change():
     canonical = delivery_map.resolve_open_target(resource)
     assert canonical == {
         "state": "ready", "kind": "canonical",
-        "url": "https://code.test/docs/blob/main/DD-057.md",
+        "url": "https://code.test/docs/blob/main/DD-058.md",
     }
     assert resource["id"] == "doc-057"
 

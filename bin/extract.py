@@ -34,11 +34,10 @@ import _codex_extract
 
 _TRANSCRIPT = ClaudeAgent(projects_dir=PROJECTS_DIR).transcript
 
-# DD-045 Phase 2: codex rollout ingestion. Default OFF. Enabling it makes the
-# pipeline card the user's codex history, reshaping the live dashboard — a
-# deliberate switch, read from BOTH the env var (one-off runs) AND
-# cache/config.json {"codex_ingest": true} (persistent; the auto-pipeline
-# triggered by hooks / launchd sees this, an env var it wouldn't).
+# DD-045 Phase 2 + DD-057: Codex rollout ingestion is a persisted capability.
+# New installs with the Codex CLI default it on so a Codex-only user's recent
+# history can produce the first card. Existing explicit false remains an opt-out.
+# The env var is still useful for one-off and isolated runs.
 def _codex_ingest_enabled() -> bool:
     if (os.environ.get("STRAY_CODEX_INGEST") or "").lower() in ("1", "true", "yes"):
         return True
@@ -330,10 +329,6 @@ def process_file(path: Path, state: dict[str, dict[str, Any]]) -> int:
 
 
 def main() -> int:
-    if not PROJECTS_DIR.exists():
-        print(f"projects dir not found: {PROJECTS_DIR}", file=sys.stderr)
-        return 1
-
     state = load_state()
     # Real Claude Code sessions live under cwd-encoded project dirs (the abs path
     # with '/'→'-', so they start with '-'). Claude Code's teammate / subagent
@@ -341,7 +336,10 @@ def main() -> int:
     # human sessions) — the Transcript seam excludes the `subagents/` namespace
     # so agent-teams mode never leaks junk cards into the cockpit. (We card only
     # independent, human-drivable sessions.)
-    files = _TRANSCRIPT.iter_sessions()
+    # Claude and Codex are independent history sources. A Codex-only user often
+    # has no ~/.claude/projects at all; that is an empty Claude source, not a
+    # fatal extraction error that may prevent the Codex scan below.
+    files = _TRANSCRIPT.iter_sessions() if PROJECTS_DIR.exists() else []
     total_applied = 0
     touched_files = 0
 

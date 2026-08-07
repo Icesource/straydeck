@@ -28,16 +28,17 @@ for when to write one.
 | [DD-016](DD-016-identity-model.md) | Stable initiative identity: session_id atom + persisted membership; AI as labeler | **Proposed — design-stage** (after DD-015 Stage 1) |
 | [DD-017](DD-017-cr-watcher.md) | CR/MR watcher: poll review state → tasks, auto-triage new comments to AI | **Proposed — idea-stage** (good first POC for DD-007) |
 | [DD-018](DD-018-session-interaction-model.md) | Session interaction: companion (observe/inject/jump) vs host (cockpit-native terminal) | **Accepted** (companion) · **Proposed** (host, long-term) |
-| [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **P1 implemented on isolated 19876 — production cutover pending acceptance** |
+| [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **Implemented — production cut over on 2026-07-24** |
 | [DD-049](DD-049-card-resource-intelligence.md) | Card resource collection and asynchronous AI-friendly presentation | **Implemented — accepted on isolated port 19876** |
 | [DD-050](DD-050-technical-debt-convergence.md) | Technical-debt convergence and feature freeze | **Accepted — in progress** |
 | [DD-051](DD-051-macos-dual-desktop-hosts.md) | Split the macOS board and overlay into independent activation domains | **Isolated implementation complete — unlocked macOS acceptance pending** |
 | [DD-052](DD-052-workbench-performance.md) | Workbench terminal performance budgets and refresh strategy | **Accepted** |
 | [DD-053](DD-053-portable-export-and-remote-source.md) | Portable `.straypack` export/import and remote data-source selection | **Implemented (format v1)** |
 | [DD-054](DD-054-mobile-attention-inbox.md) | Mobile `/m` one-handed attention inbox | **Implemented** |
-| [DD-055](DD-055-task-map.md) | AI-derived task map for cross-card, cross-repository delivery context | Superseded by DD-057 |
+| [DD-055](DD-055-task-map.md) | AI-derived task map for cross-card, cross-repository delivery context | Superseded by DD-058 |
 | [DD-056](DD-056-context-snapshot.md) | Summary-Agent ContextSnapshot for the current resource context | **Proposed for prototype acceptance** |
-| [DD-057](DD-057-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Implemented on feature worktree** |
+| [DD-057](DD-057-day-zero-onboarding.md) | Day-zero installation, recent-session sync and first-card bootstrap | **Implemented** |
+| [DD-058](DD-058-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Implemented on feature worktree** |
 
 ## Template
 

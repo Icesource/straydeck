@@ -128,6 +128,7 @@ except Exception as _runtime_identity_error:
 import _terminal_supervisor
 import _serve_owner
 import _session_recovery
+import _artifact_images
 
 
 def _control_store():
@@ -2298,6 +2299,17 @@ def _holder_generating(sid: str):
 _DASHBOARD_SID_CACHE = {"mtime": -1, "sids": frozenset()}
 _UI_LIVE_CACHE = {"at": 0.0, "sids": frozenset(), "value": {}}
 _UI_LIVE_CACHE_LOCK = threading.Lock()
+_LIVE_STATUS_CONDITION = threading.Condition()
+_LIVE_STATUS_SEQ = [0]
+
+
+def _publish_live_status_change() -> None:
+    """Invalidate the hot snapshot and wake every SSE client immediately."""
+    with _UI_LIVE_CACHE_LOCK:
+        _UI_LIVE_CACHE["at"] = 0.0
+    with _LIVE_STATUS_CONDITION:
+        _LIVE_STATUS_SEQ[0] += 1
+        _LIVE_STATUS_CONDITION.notify_all()
 
 
 def _dashboard_session_ids(mindmap: dict | None) -> frozenset[str]:
@@ -2478,14 +2490,19 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                 time.monotonic() + _ATTENTION_FAILURE_RETRY_SEC
             )
         return {**_empty_attention_result(), "error": str(error)}
+    if result.get("changed_sids"):
+        _publish_live_status_change()
     for sid in result.get("changed_sids") or []:
         _request_codeloc_refresh(str(sid), 0.0)
     return result
 
 
+_ATTENTION_OWNER_POLL_SEC = 0.1
+
+
 def _attention_inbox_loop(stop_event) -> None:
     """Single serve-owned spool consumer; UI reads never drain the inbox."""
-    while not stop_event.wait(0.5):
+    while not stop_event.wait(_ATTENTION_OWNER_POLL_SEC):
         _drain_attention_inbox()
 
 
@@ -4588,7 +4605,8 @@ def _attach_control_lifecycle(mindmap) -> None:
     if store is None:
         return
     aliases = {}
-    for card in store.cards(include_deleted=False):
+    cards = store.cards(include_deleted=False)
+    for card in cards:
         for identity in (
                 card.get("id"), card.get("current_session_id"),
                 card.get("legacy_token")):
@@ -4609,6 +4627,11 @@ def _attach_control_lifecycle(mindmap) -> None:
             init["runtime_policy"] = card.get("runtime_policy") or "active"
             init["generation"] = card.get("generation")
             init["current_session_id"] = card.get("current_session_id")
+            # The control plane owns Card ancestry.  ``parent_session_id`` is a
+            # compatibility projection whose referenced parent may already
+            # have aged out of dashboard.json; consumers still need the stable
+            # relation to keep that row classified as a sub-card.
+            init["parent_id"] = card.get("parent_id")
             init["attention_phase"] = card.get("attention_phase") or "unknown"
             init["attention_reason"] = card.get("attention_reason")
             init["attention_since"] = card.get("attention_since")
@@ -5211,7 +5234,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def _serve_file(self, path: Path, content_type: str | None = None):
+    def _serve_file(
+        self, path: Path, content_type: str | None = None,
+        cache_control: str = "no-store",
+    ):
         self._maybe_regen_html(path)
         if not path.exists() or not path.is_file():
             self._reply(404, {"error": "not found", "path": str(path)})
@@ -5222,8 +5248,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self._cors()
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") or "json" in ctype else ""))
         self.send_header("Content-Length", str(len(data)))
-        # Discourage browser caching so a re-render is immediately visible on reload.
-        self.send_header("Cache-Control", "no-store")
+        # Most mutable UI files remain no-store. Revisioned derived artifacts
+        # opt into immutable browser caching at their dedicated handler.
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(data)
 
@@ -5256,6 +5283,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         last_sig = None
         last_term_sig = None
         last_git_seq = _CODELOC_EVENT_SEQ[0]
+        with _LIVE_STATUS_CONDITION:
+            last_live_seq = _LIVE_STATUS_SEQ[0]
         try:
             last_dashboard_mtime = DASHBOARD_JSON.stat().st_mtime_ns
         except OSError:
@@ -5302,7 +5331,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
                     last_keepalive = now
-                time.sleep(1.0)
+                # Attention hooks wake this stream immediately. Terminal/git/
+                # dashboard compatibility signals retain a one-second fallback
+                # without forcing the live path to wait for that polling tick.
+                with _LIVE_STATUS_CONDITION:
+                    if _LIVE_STATUS_SEQ[0] == last_live_seq:
+                        _LIVE_STATUS_CONDITION.wait(timeout=1.0)
+                    last_live_seq = _LIVE_STATUS_SEQ[0]
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:
@@ -5731,7 +5766,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             paths = [p for p in (e.get("paths") or [])
                      if isinstance(p, str) and os.path.exists(p)]
             if paths:
-                live.append({**e, "paths": paths})
+                revisions = {
+                    p: revision for p in paths
+                    if (revision := _artifact_images.file_revision(p)) is not None
+                }
+                live.append({**e, "paths": paths, "revisions": revisions})
         return self._reply(200, {"sent_files": live})
 
     def _artifact_allowlist(self) -> set:
@@ -5746,13 +5785,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             return allow
         for jf in files:
-            try:
-                for entry in (json.loads(jf.read_text()).get("sent_files") or []):
-                    for p in (entry.get("paths") or []):
-                        if isinstance(p, str) and p.strip():
-                            allow.add(os.path.realpath(p))
-            except Exception:
-                continue
+            allow.update(_artifact_images.session_artifact_paths(jf))
         return allow
 
     def _handle_artifact(self):
@@ -5761,14 +5794,37 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from urllib.parse import parse_qs as _pqs
         qs = _pqs(urlparse(self.path).query)
         p = (qs.get("p") or [""])[0]
+        sid = (qs.get("sid") or [""])[0]
         if not p:
             return self._reply(400, {"error": "missing p"})
         real = os.path.realpath(p)
-        if real not in self._artifact_allowlist():
+        if sid and ("/" in sid or ".." in sid):
+            return self._reply(400, {"error": "bad sid"})
+        allowed = (
+            _artifact_images.session_artifact_paths(
+                CACHE_DIR / "sessions" / f"{sid}.json"
+            ) if sid else self._artifact_allowlist()
+        )
+        if real not in allowed:
             return self._reply(403, {"error": "not an allowlisted artifact"})
         if not os.path.isfile(real):
             return self._reply(404, {"error": "artifact gone", "path": p})
-        return self._serve_file(Path(real))
+        source = Path(real)
+        revision = _artifact_images.file_revision(source)
+        requested_revision = (qs.get("v") or [""])[0]
+        cache_control = (
+            "private, max-age=31536000, immutable"
+            if revision and requested_revision == revision else "no-store"
+        )
+        if (qs.get("thumb") or [""])[0] == "1":
+            thumbnail = _artifact_images.cached_thumbnail(
+                source, Path(CACHE_DIR) / "artifact-thumbnails",
+            )
+            if thumbnail is not None:
+                return self._serve_file(
+                    thumbnail, "image/jpeg", cache_control=cache_control,
+                )
+        return self._serve_file(source, cache_control=cache_control)
 
     def _handle_data(self):
         active_sid = ""
@@ -8848,6 +8904,35 @@ def _dashboard_empty() -> bool:
         return True
 
 
+def _wait_for_first_sync_assembly(timeout: float = 10.0) -> bool:
+    """Wait for a coalesced Layer-2 owner that outlived our pipeline process.
+
+    `layer2-trigger.sh` deliberately returns success after marking pending when
+    another owner holds the lock. The current owner then writes dashboard.json
+    and releases the lock. Treating the trigger's early return as an empty
+    result makes first-use status race with the card that is about to land.
+    """
+    lock = CACHE_DIR / ".locks" / "layer2.lock.d"
+    pending = CACHE_DIR / ".locks" / "layer2.pending"
+    deadline = time.monotonic() + timeout
+    while True:
+        if not _dashboard_empty():
+            return True
+        if not lock.exists() and not pending.exists():
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        threading.Event().wait(0.1)
+
+
+def _first_sync_pipeline_failed(returncode: int, log_text: str) -> bool:
+    """Recognize per-session failures that pipeline-run reports but tolerates."""
+    return returncode != 0 or bool(re.search(
+        r"AI call failed|summarize \S+ returned rc=[14]|jsonl not found",
+        log_text,
+    ))
+
+
 def _ui_en() -> bool:
     """True when the UI language is English (config.lang). Used to localize the
     few server-generated strings the cockpit shows (sync status, archive labels)."""
@@ -8876,7 +8961,9 @@ def _read_sync_status() -> dict:
 
 FIRST_SYNC_HOURS = int(os.environ.get("STRAY_FIRST_SYNC_HOURS") or 240)  # 10 days
 FIRST_SYNC_MAX = int(os.environ.get("STRAY_FIRST_SYNC_MAX") or 20)       # newest-N cap
-FIRST_SYNC_MIN_TURNS = int(os.environ.get("STRAY_FIRST_SYNC_MIN_TURNS") or 2)  # skip trivial OLD sessions
+FIRST_SYNC_MIN_TURNS = int(os.environ.get("STRAY_FIRST_SYNC_MIN_TURNS") or 1)
+_FIRST_SYNC_RUN_LOCK = threading.Lock()
+_FIRST_SYNC_RUN_ACTIVE = False
 
 
 def _auth_mode() -> str:
@@ -8905,11 +8992,12 @@ def _session_title(d: dict, sid: str) -> str:
     return t[:80] or sid[:8]
 
 
-def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX) -> list:
+def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX,
+                        min_turns: int = FIRST_SYNC_MIN_TURNS) -> list:
     """Sessions first-sync WOULD summarize: extracted but not yet summarized
     (or stale), non-automation, ≥1 user message, last active within the
-    window. Returns [{sid, title}] newest-first, capped to `cap`. Needs
-    extract.py to have populated cache/sessions/ first."""
+    window. Returns Agent-labelled candidates newest-first, capped to `cap`.
+    Needs extract.py to have populated cache/sessions/ first."""
     out = []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
     for p in (CACHE_DIR / "sessions").glob("*.json"):
@@ -8917,7 +9005,8 @@ def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX) -> list:
             d = json.loads(p.read_text())
         except Exception:
             continue
-        if d.get("is_automation") or (d.get("user_message_count", 0) or 0) < 1:
+        if (d.get("is_automation")
+                or (d.get("user_message_count", 0) or 0) < min_turns):
             continue
         sm = CACHE_DIR / "summaries" / f"{p.stem}.md"
         if sm.exists() and p.stat().st_mtime <= sm.stat().st_mtime:
@@ -8928,11 +9017,52 @@ def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX) -> list:
                 continue
         except ValueError:
             continue
-        out.append({"sid": p.stem, "title": _session_title(d, p.stem), "la": la})
+        agent = str(d.get("agent") or "claude")
+        label = "Codex" if agent == "codex" else "Claude Code"
+        title = _session_title(d, p.stem)
+        out.append({
+            "sid": p.stem,
+            "title": title,
+            "label": label + " · " + title,
+            "agent": agent,
+            "la": la,
+        })
     out.sort(key=lambda x: x["la"], reverse=True)
     # newest-first cap — keeps the most recently-active sessions and matches the
     # MAX_BATCH_REFRESH we hand the pipeline, so total/list == what's summarized.
-    return [{"sid": x["sid"], "title": x["title"]} for x in out[:cap]]
+    return [
+        {"sid": x["sid"], "title": x["title"], "label": x["label"],
+         "agent": x["agent"]}
+        for x in out[:cap]
+    ]
+
+
+def _has_recent_summarized(window_hours: int,
+                           min_turns: int = FIRST_SYNC_MIN_TURNS) -> bool:
+    """Whether a partial prior bootstrap already has an assemblable summary.
+
+    A first launch can be interrupted after Layer 1 wrote the summary but before
+    Layer 2 wrote dashboard.json. Such a session is no longer dirty, so treating
+    an empty dirty queue as "no recent sessions" strands the install forever.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    for p in (CACHE_DIR / "sessions").glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        if (d.get("is_automation")
+                or (d.get("user_message_count", 0) or 0) < min_turns
+                or not (CACHE_DIR / "summaries" / f"{p.stem}.md").exists()):
+            continue
+        try:
+            if datetime.fromisoformat(
+                    str(d.get("last_activity_at") or "").replace("Z", "+00:00")
+            ) >= cutoff:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 
 def _has_older_dirty(beyond_hours: int) -> bool:
@@ -8979,6 +9109,7 @@ def _start_window_sync(window_hours: int) -> bool:
     spend); otherwise summarize with live progress. The window is bounded, so
     spend is bounded — no confirm gate. Returns True if a run actually started.
     The dashboard polls /api/data and shows progress from data["sync"]."""
+    global _FIRST_SYNC_RUN_ACTIVE
     if not PIPELINE_RUN.exists():
         return False
     en = _ui_en()
@@ -8990,23 +9121,27 @@ def _start_window_sync(window_hours: int) -> bool:
     if not worker.available():
         _write_sync_status("failed",
             (f"{worker.cli} CLI not found — background analysis can't run. "
-             "Install and sign in to the configured agent, then refresh." if en else
-             f"未找到 {worker.cli} CLI —— 后台分析无法进行。请安装并登录当前配置的 Agent，然后刷新。"),
+             "Install and sign in to the configured agent, then retry." if en else
+             f"未找到 {worker.cli} CLI —— 后台分析无法进行。请安装并登录当前配置的 Agent，然后重试。"),
             mode=mode)
         print(f"[serve] sync: {worker.cli} CLI not found", file=sys.stderr)
         return False
+    env = os.environ.copy()
+    env["CLAUDE_WORKTREE_HOT_HOURS"] = str(window_hours)
+    # Cap to the newest-N substantive sessions (bounded spend + a tighter, less
+    # noisy first board); keep MIN_TURNS aligned with the mechanical card gate
+    # so progress lists exactly the sessions that can produce cards.
+    env["CLAUDE_WORKTREE_MAX_BATCH_REFRESH"] = str(FIRST_SYNC_MAX)
+    env["CLAUDE_WORKTREE_MIN_TURNS"] = str(FIRST_SYNC_MIN_TURNS)
+    with _FIRST_SYNC_RUN_LOCK:
+        if _FIRST_SYNC_RUN_ACTIVE:
+            return True
+        _FIRST_SYNC_RUN_ACTIVE = True
     _write_sync_status("running",
         ("Checking your recent sessions…" if en else "正在检查你最近的会话…"),
         mode=mode, window_days=window_days)
-    env = os.environ.copy()
-    env["CLAUDE_WORKTREE_HOT_HOURS"] = str(window_hours)
-    # cap to the newest-N substantive sessions (bounded spend + a tighter, less
-    # noisy first board); raise MIN_TURNS so bulk history minting skips trivial
-    # one-off OLD sessions — daily hook-driven classify keeps the default (1).
-    env["CLAUDE_WORKTREE_MAX_BATCH_REFRESH"] = str(FIRST_SYNC_MAX)
-    env["CLAUDE_WORKTREE_MIN_TURNS"] = str(FIRST_SYNC_MIN_TURNS)
 
-    def _runner():
+    def _run_once():
         # Layer 0 (extract) first, so we can enumerate what we'll summarize and
         # show real titles + a real total. Cheap, no AI.
         try:
@@ -9014,18 +9149,28 @@ def _start_window_sync(window_hours: int) -> bool:
                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
-        sessions = _dirty_hot_sessions(window_hours)
-        if not sessions:
+        sessions = _dirty_hot_sessions(
+            window_hours, min_turns=FIRST_SYNC_MIN_TURNS,
+        )
+        has_summarized = _has_recent_summarized(
+            window_hours, min_turns=FIRST_SYNC_MIN_TURNS,
+        )
+        if not sessions and not has_summarized:
             _write_sync_status("empty",
                 (f"No agent sessions in the last {window_days} days — start one and a "
                  "card appears here." if en else
                  f"近 {window_days} 天没有 Agent 会话 —— 开一个就会出卡。"),
                 has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
             return
-        title_by_sid = {s["sid"]: s["title"] for s in sessions}
-        _write_sync_status("running", "", total=len(sessions), done=0,
-                           sessions=[s["title"] for s in sessions][:60], current="",
-                           mode=mode, window_days=window_days)
+        title_by_sid = {s["sid"]: s["label"] for s in sessions}
+        _write_sync_status(
+            "running",
+            (("Preparing your recent cards…" if en else "正在整理你最近的卡片…")
+             if not sessions else ""),
+            total=len(sessions), done=0,
+            sessions=[s["label"] for s in sessions][:60], current="",
+            mode=mode, window_days=window_days,
+        )
         log = open(SYNC_LOG, "w")
         try:
             p = subprocess.Popen(
@@ -9046,19 +9191,21 @@ def _start_window_sync(window_hours: int) -> bool:
                 log.close()
             except Exception:
                 pass
-        if not _dashboard_empty():
+        if not _dashboard_empty() or (rc == 0 and _wait_for_first_sync_assembly()):
             _write_sync_status("ok")
             return
+        log_text = ""
         tail = ""
         try:
-            tail = "\n".join(SYNC_LOG.read_text(errors="replace").splitlines()[-12:])
+            log_text = SYNC_LOG.read_text(errors="replace")
+            tail = "\n".join(log_text.splitlines()[-12:])
         except Exception:
             pass
-        if rc != 0:
+        if _first_sync_pipeline_failed(rc, log_text):
             _write_sync_status("failed",
-                (f"Background sync hit an error — check the log below, and that `{worker.cli}` "
-                 "is signed in." if en else
-                 f"后台同步出错 —— 看下方日志，并确认 `{worker.cli}` 已登录。"),
+                ("Background sync hit an error — check the log below and confirm "
+                 "the Agent CLI shown there is signed in." if en else
+                 "后台同步出错 —— 查看下方日志，并确认其中显示的 Agent CLI 已登录。"),
                 tail, mode=mode)
             return
         _write_sync_status("empty",
@@ -9066,11 +9213,30 @@ def _start_window_sync(window_hours: int) -> bool:
              f"近 {window_days} 天没有产出卡片。"),
             has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
 
+    def _runner():
+        global _FIRST_SYNC_RUN_ACTIVE
+        try:
+            _run_once()
+        except Exception as error:
+            _write_sync_status(
+                "failed",
+                (f"Background sync stopped unexpectedly: {error}" if en else
+                 f"后台同步意外停止：{error}"),
+                mode=mode,
+                window_days=window_days,
+            )
+            print(f"[serve] sync runner failed: {error}", file=sys.stderr)
+        finally:
+            with _FIRST_SYNC_RUN_LOCK:
+                _FIRST_SYNC_RUN_ACTIVE = False
+
     try:
         threading.Thread(target=_runner, daemon=True).start()
         print(f"[serve] kicked a {window_days}d window sync in background")
         return True
     except Exception as e:
+        with _FIRST_SYNC_RUN_LOCK:
+            _FIRST_SYNC_RUN_ACTIVE = False
         _write_sync_status("failed",
             (f"Background sync failed to start: {e}" if en else f"后台同步启动失败:{e}"), mode=mode)
         print(f"[serve] sync kick failed: {e}", file=sys.stderr)
@@ -9455,11 +9621,6 @@ def serve(open_browser: bool = True, lan: bool = False):
         _load_or_create_token()
     # Regenerate HTML before serving so it's fresh.
     regenerate_html()
-    # First-time bootstrap: if the user just installed and the cache is
-    # still empty, kick off one pipeline run so they see cards within a
-    # minute or two instead of an empty dashboard.
-    if not _NO_BG:
-        _maybe_kick_first_sync()
     # DD-048 P1 authoritative startup: schema migration and live-process
     # reconciliation are serve-owned, but legacy JSON import is not. The latter
     # is an explicit offline maintenance command so restart cannot roll state
@@ -9491,6 +9652,11 @@ def serve(open_browser: bool = True, lan: bool = False):
         if any(attention.get(key) for key in ("applied", "rejected", "deferred")):
             print("[serve] attention inbox: "
                   + json.dumps(attention, ensure_ascii=False, sort_keys=True))
+    # Day-zero bootstrap starts only after the serve-owned control-plane schema
+    # and runtime reconciliation are ready. The work stays detached, so HTTP
+    # startup is still immediate and the cockpit can render live progress.
+    if not _NO_BG:
+        _maybe_kick_first_sync()
     if _TERMINALS:
         print(f"[serve] recovered {len(_TERMINALS)} live terminal(s) across restart")
         # DD-040: recovered ttyds were launched with `-I <cache>/ttyd-index.html`
@@ -9612,7 +9778,7 @@ def serve(open_browser: bool = True, lan: bool = False):
             print("[serve] derived scheduler: tips every 2h, weekly Fri noon",
                   file=sys.stderr)
 
-            # DD-057: current-map Provider facts refresh independently of AI.
+            # DD-058: current-map Provider facts refresh independently of AI.
             if (_status_refresh is not None and _DELIVERY_MAP is not None
                     and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,

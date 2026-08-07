@@ -98,3 +98,47 @@ test('archiveInit: no POST until confirmed; POSTs /api/archive with the id on co
   expect(body.id).toBe('card-1');
   expect(body.event_id).toMatch(/^card-command::archive::card-1::/);
 });
+
+test('closeSubcard: confirmed child disappears before cleanup resolves and returns on rejection', async ({ page }) => {
+  await page.addInitScript(() => {
+    const initiatives = [
+      { id: 'parent-card', name: '主卡', sessions: ['sid-parent'], attention_phase: 'idle' },
+      { id: 'card-delete', name: '慢清理子卡', parent_id: 'parent-card', sessions: ['sid-delete'], attention_phase: 'idle' },
+    ];
+    const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.__DELETE_REQUESTED = false;
+    window.fetch = url => {
+      const u = String(url);
+      if (u.includes('/api/data')) return okJson({
+        mindmap: { workspaces: [{ name: 'delete-test', initiatives }] },
+        live: {}, archived: [], config: { lang: 'zh' },
+      });
+      if (u.includes('/api/live')) return okJson({ live: {} });
+      if (u.includes('/api/subcard-close')) {
+        window.__DELETE_REQUESTED = true;
+        return new Promise(resolve => {
+          window.__REJECT_DELETE = () => resolve({
+            ok: false, status: 500, json: () => Promise.resolve({ error: 'cleanup failed' }),
+          });
+        });
+      }
+      return okJson({});
+    };
+    window.EventSource = class { constructor() {} close() {} };
+  });
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.closeSubcard === 'function' && DATA.allRows?.some(r => r.id === 'card-delete'));
+
+  await page.evaluate(() => { window.closeSubcard({ stopPropagation() {} }, 'sid-delete', 'card-delete', '慢清理子卡'); });
+  await page.locator('#cfDlg #cfYes').click();
+  await page.waitForFunction(() => window.__DELETE_REQUESTED);
+
+  // Exact runtime cleanup is deliberately still pending, but the confirmed
+  // Card no longer makes the board look frozen.
+  expect(await page.evaluate(() => DATA.allRows.some(r => r.id === 'card-delete'))).toBe(false);
+  expect(await page.locator('.subrow[data-sid="sid-delete"]').count()).toBe(0);
+
+  await page.evaluate(() => window.__REJECT_DELETE());
+  await page.waitForFunction(() => DATA.allRows?.some(r => r.id === 'card-delete'));
+  expect(await page.locator('.subrow[data-sid="sid-delete"]').count()).toBe(1);
+});

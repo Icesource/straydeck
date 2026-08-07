@@ -1,4 +1,4 @@
-# DD-057: 交付顺序——MR 合并关系与按需资源附件
+# DD-058: 交付顺序——MR 合并关系与按需资源附件
 
 **Status**: Accepted and implemented on `worktree-resource-visual-redesign`
 **Date**: 2026-08-07
@@ -197,19 +197,19 @@ Provider 维护的可变定位集合：
 {
   "resource_id": "doc::dd-057",
   "repo_id": "repo::claude-stray",
-  "logical_path": "docs/design/DD-057-delivery-dependency-map.md",
+  "logical_path": "docs/design/DD-058-delivery-dependency-map.md",
   "canonical_locator": {
     "branch": "main",
-    "url": "https://code.example/claude-stray/blob/main/docs/design/DD-057-delivery-dependency-map.md",
+    "url": "https://code.example/claude-stray/blob/main/docs/design/DD-058-delivery-dependency-map.md",
     "state": "available"
   },
   "occurrences": [
     {
       "mr_id": "mr::docs::42",
-      "path": "docs/design/DD-057-delivery-dependency-map.md",
+      "path": "docs/design/DD-058-delivery-dependency-map.md",
       "head_sha": "81b7f0d",
       "review_url": "https://code.example/claude-stray/merge_requests/42/diffs#file-dd057",
-      "immutable_url": "https://code.example/claude-stray/blob/81b7f0d/docs/design/DD-057-delivery-dependency-map.md",
+      "immutable_url": "https://code.example/claude-stray/blob/81b7f0d/docs/design/DD-058-delivery-dependency-map.md",
       "state": "open"
     }
   ]
@@ -289,7 +289,7 @@ MR/Delivery。UI 统一调用 `resolveOpenTarget(resource_id, mr_context?)`，�
 
 ## 9. 实现切换
 
-DD-057 采用一次性内部切换，不同时维护两份模型：
+DD-058 采用一次性内部切换，不同时维护两份模型：
 
 - 删除 DD-055 的 `_task_map.py`、`build-task-map.md` 与 `/api/task-map*`；
 - 机械候选逻辑进入 `_resource_candidates.py`，不得携带阶段、Epoch、依赖或布局判断；

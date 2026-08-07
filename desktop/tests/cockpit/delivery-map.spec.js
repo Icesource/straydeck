@@ -39,10 +39,10 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
     const deliveryMap = {
       root_card_id: 'card-root', map_state: 'ready', candidate_revision: '7f4ad278',
       summary: '核心模型先合入；Provider、桌面和文档随后并行，E2E 最后收口。',
-      diagnostics: { candidate_count: 21 }, kept_resource_ids: ['issue::184', 'doc::57'],
+      diagnostics: { candidate_count: 21 }, kept_resource_ids: ['issue::184', 'doc::58'],
       resources: [
         { id: 'issue::184', type: 'ISSUE', title: '#184 · 资源工作台验收边界', pinned: true, url: 'https://work.test/issues/184' },
-        { id: 'doc::57', type: 'DOC', title: 'DD-057 · 交付依赖地图', pinned: true, url: 'https://code.test/docs/DD-057' },
+        { id: 'doc::58', type: 'DOC', title: 'DD-058 · 交付依赖地图', pinned: true, url: 'https://code.test/docs/DD-058' },
         { id: 'diff::provider', type: 'DIFF', title: 'Provider 读取路径' },
         { id: 'report::visual', type: 'REPORT', title: '1280 / 1720 视觉验收', url: 'https://reports.test/visual' },
       ],
@@ -51,13 +51,13 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
         summary: '跨仓库完成模型、Provider、桌面和验收。',
         attachments: [
           { resource_id: 'issue::184', scope: { kind: 'delivery' } },
-          { resource_id: 'doc::57', scope: { kind: 'mrs', mr_ids: ['mr::193', 'mr::158', 'mr::197'] } },
+          { resource_id: 'doc::58', scope: { kind: 'mrs', mr_ids: ['mr::193', 'mr::158', 'mr::197'] } },
         ],
         mrs: [
-          mr('mr::193', 'resource-core', 'Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::57'], [], 'card-root', true),
+          mr('mr::193', 'resource-core', 'Snapshot 核心模型', '已合并', 'ok', gates('passed', 'approved', 'closed'), ['issue::184', 'doc::58'], [], 'card-root', true),
           mr('mr::158', 'resource-provider', '跨仓 Provider 适配', 'CI 失败', 'bad', gates('failed', 'pending', 'open'), ['diff::provider'], ['mr::193'], 'card-child', false, []),
-          mr('mr::197', 'claude-stray', '依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::57', 'report::visual'], ['mr::193'], 'card-root', false, []),
-          mr('mr::42', 'stray-docs', '设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::57'], ['mr::193'], 'card-root', false, []),
+          mr('mr::197', 'claude-stray', '依赖地图投影', '待评审', 'warn', gates('passed', 'pending', 'closed'), ['doc::58', 'report::visual'], ['mr::193'], 'card-root', false, []),
+          mr('mr::42', 'stray-docs', '设计决策与链接模型', '可合并', 'ok', gates('passed', 'approved', 'closed'), ['doc::58'], ['mr::193'], 'card-root', false, []),
           mr('mr::88', 'stray-e2e', '跨仓端到端验收', '等待上游', 'warn', gates('running', 'pending', 'open'), ['report::visual'], ['mr::158', 'mr::197', 'mr::42']),
           mr('mr::112', 'claude-stray', '读取路径生产切换', '等待上游', 'warn', gates('passed', 'approved', 'closed'), [], ['mr::88']),
         ],
@@ -80,7 +80,7 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
         resource_type: 'mr', title: mr.title, url: `https://code.test/${mr.repo}/${mr.id}`,
       })),
       { id: 'issue::184', card_id: 'card-root', type: 'url', kind: 'url', resource_type: 'issue', title: '资源工作台验收边界', url: 'https://work.test/issues/184' },
-      { id: 'doc::57', card_id: 'card-root', type: 'file', kind: 'markdown', title: 'DD-057 · 交付依赖地图' },
+      { id: 'doc::58', card_id: 'card-root', type: 'file', kind: 'markdown', title: 'DD-058 · 交付依赖地图' },
       { id: 'diff::provider', card_id: 'card-root', type: 'diff', kind: 'diff', title: 'Provider 读取路径' },
       { id: 'report::visual', card_id: 'card-root', type: 'url', kind: 'url', resource_type: 'report', title: '1280 / 1720 视觉验收', url: 'https://reports.test/visual' },
       // Reader facts may contain long-session history.  The right rail must use
@@ -102,7 +102,7 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
         return ok({
           state: 'ready', kind: 'remote', resource_id: resourceId,
           reader_resource_id: resourceId,
-          url: resource?.url || 'https://code.test/docs/DD-057',
+          url: resource?.url || 'https://code.test/docs/DD-058',
         });
       }
       if (value.includes('/api/delivery-map')) return ok(deliveryMap);
@@ -212,10 +212,10 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   await expect(page.locator('.dm-resource-menu')).toContainText('保留在右翼');
   await expect(page.locator('.dm-resource-menu')).toContainText('移出当前交付');
   await page.keyboard.press('Escape');
-  await page.locator('.delivery-map-pane [data-dm-open-resource="doc::57"]').first().click();
+  await page.locator('.delivery-map-pane [data-dm-open-resource="doc::58"]').first().click();
   await expect(page.locator('.readerpane')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('doc::57');
-  await expect(page.locator('.readerframe[data-rid="doc::57"]')).toHaveAttribute('src', 'https://code.test/docs/DD-057');
+  await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('doc::58');
+  await expect(page.locator('.readerframe[data-rid="doc::58"]')).toHaveAttribute('src', 'https://code.test/docs/DD-058');
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await nav.click();
   await expect(page.locator('.delivery-map-pane')).toBeVisible();
