@@ -16,24 +16,26 @@ After reading this doc you should be able to:
 
 ## 1. 30-second overview
 
-Reads `~/.claude/projects/*.jsonl` (Claude Code's own session log),
-runs **one Haiku 4.5 step** (per-session summarize) plus a **mechanical
+Reads Claude Code's `~/.claude/projects/**/*.jsonl` and Codex's
+date-sharded `$CODEX_HOME/sessions/**/*.jsonl` as independent local history
+sources, runs **one Agent-backed step** (per-session summarize) plus a **mechanical
 assembly step** (DD-033: one card per session, zero AI, sub-second) and
 persists the result to `cache/dashboard.json`.
 The primary surface is the **attention cockpit** (`bin/cockpit.html`,
 served at `/`): a live web dashboard that bands the work by attention
 state — **needs-you → running → idle → done** — driven by real-time
-telemetry from Claude Code hooks, with a per-card **embedded ttyd
+telemetry from Claude Code or Codex hooks, with a per-card **embedded ttyd
 terminal** to resume the session in place. (`/classic` keeps the older
 card grid; `stray` with no args prints an ANSI tree.) Triggered
-automatically by Claude Code Stop / SessionStart hooks. Derived AI
+automatically by Agent lifecycle hooks. Derived AI
 features (tips, weekly report, next-step suggestions) are scheduled by
 `stray --serve`'s in-process scheduler — they only run while the
 dashboard server is up, per DD-005's lazy-refresh principle.
 
 ```mermaid
 flowchart LR
-    A["~/.claude/projects/<br/>*.jsonl"] --> L0["Layer 0:<br/>extract.py"]
+    A["~/.claude/projects/<br/>**/*.jsonl"] --> L0["Layer 0:<br/>extract.py"]
+    C["$CODEX_HOME/sessions/<br/>**/*.jsonl"] --> L0
     L0 --> S["cache/sessions/<br/>(per-session metadata)"]
     S --> L1["Layer 1:<br/>summarize.py<br/>(Haiku 4.5)"]
     L1 --> SM["cache/summaries/<br/>*.md per session"]
@@ -222,7 +224,7 @@ claude-stray/
 │   ├── user_overrides.json       # Pending UI edits (consumed by Layer 2)
 │   ├── deleted_ids.json          # User-deleted initiative tombstones
 │   ├── archive/<ws>/<id>.json    # User-archived initiatives (AI never sees)
-│   ├── session_locations.json    # session → zellij pane map
+│   ├── session_locations.json    # legacy session → cwd/location projection
 │   ├── .locks/<sid>.lock.d/      # Per-sid Layer 1 mkdir locks
 │   ├── .locks/layer2.lock.d/     # Global Layer 2 coalesce lock
 │   ├── .layer2.pending           # Pending marker (signals "re-run after current finishes")
@@ -270,9 +272,10 @@ graph TD
     srv -.->|serves| ck["cockpit.html"]
     srv -.->|spawns| rt
     srv -.->|spawns| prun
-    srv -.->|"zellij action"| zj["Zellij"]
+    srv -.->|spawns / owns| term["ttyd + tmux"]
 
     ext -.->|reads| jl["~/.claude/projects/*.jsonl"]
+    ext -.->|reads| cjl["$CODEX_HOME/sessions/**/*.jsonl"]
     ext -.->|writes| sess["cache/sessions/"]
     sum -.->|reads| sess
     sum -.->|writes| sumdir["cache/summaries/"]
@@ -473,7 +476,7 @@ erDiagram
     ARCHIVE ||--o{ HTML_CARDS : "shown as archived"
     COST ||--o{ COST_REPORT : "cost.py reads"
 
-    JSONL { string path "~/.claude/projects/.../sid.jsonl" }
+    JSONL { string path "Claude projects or Codex sessions jsonl" }
     SESSIONS { string path "cache/sessions/sid.json" }
     SUMMARIES { string path "cache/summaries/sid.md" }
     PRIOR { string path "cache/dashboard.json (previous round)" }
@@ -722,15 +725,18 @@ Until then: the kill switch (`stray --pause` / `touch cache/.refresh-disabled`)
 remains the only auto-stop mechanism. Run `stray --cost` for a one-shot
 cost report.
 
-### 13.3 No lifecycle control surface
+### 13.3 Background analysis lifecycle remains coarse-grained
 
-The pipeline runs forever once installed. There's no
-"pause for the weekend" or "only run when I open the dashboard". DD-005
-proposes an opt-in lifecycle model.
+`stray --pause` / `stray --resume` provide a global analysis kill switch, and
+Card runtime lifecycle is authoritative in DD-048. There is still no scheduled
+quiet-hours policy or per-feature budget control; DD-004/DD-005 retain those
+unimplemented pieces.
 
 ### 13.4 Cross-host / multi-user
 
-Loopback-only is intentional. No remote access, no collaboration, no plans to support either.
+Normal desktop ownership remains local. `stray serve --lan` provides explicit,
+token-gated access on the same LAN, but there is no cloud relay, shared
+multi-user control plane or collaborative editing model.
 
 ---
 

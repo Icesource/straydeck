@@ -25,7 +25,8 @@ command -v claude || command -v codex
 ```
 
 缺 Rust 时从 [rustup.rs](https://rustup.rs/) 安装。只安装 Claude 时默认 Agent 是
-Claude；只安装 Codex 时默认是 Codex；两者都有时可在新建任务时逐次选择。
+Claude；只安装 Codex 时默认是 Codex；两者都有时可在新建任务时逐次选择，首次使用会
+同时读取两边的本地历史。重新安装会保留用户显式关闭 Codex 历史摄取的选择。
 
 Codex 0.143 及以后版本会在安装后显示一次 hook 信任确认。请为 Straydeck 安装的 hook
 选择 **Trust all and continue**，否则历史卡片仍可读取，但实时状态和自动更新不会运行。
@@ -44,6 +45,8 @@ bash ~/.claude-stray/install.sh
   `/stray` 命令和可选 skill；
 - 保留可直接修改的完整源码；桌面端不复制到 `~/Applications`，也不会在安装时冻结一份
   二进制。
+- 检测已安装的 Agent CLI，让 Codex-only 账号无需等待 Claude 目录出现即可整理 Codex
+  历史。
 
 安装期间不会运行 Agent，也不会上传 transcript。主要会离开本机的是安装后通过你已有
 Agent CLI 发出的 AI 总结和派生文案请求，以及你主动触发的 Provider 查询。
@@ -57,12 +60,16 @@ stray desktop
 ```
 
 这条命令会执行 `desktop/dev/run-real.sh`：先用 `cargo build` 校验当前 Rust 源码，再
-运行刚构建的 debug 二进制。若 9876 已有 Stray 服务，它只连接并校验该服务；若没有，
+运行刚构建的 debug 二进制。第一次源码构建可能需要几分钟，请保持这个终端开启。若
+9876 已有 Stray 服务，它只连接并校验该服务；若没有，
 Overlay 会托管一个当前源码的 `serve.py` 子进程。Board 始终只连接，不会起第二份服务。
 关闭大看板窗口只会隐藏窗口；从菜单栏退出或 ⌘Q 才会退出桌面端。
 
-空缓存首次启动会扫描近 10 天符合条件的会话并显示同步进度，少量会话通常需要
-30–120 秒。如果近 10 天没有会话，空态会保持到你完成一轮 Claude Code 或 Codex 对话。
+空缓存首次启动会独立扫描已安装的 Claude Code 与 Codex 历史源，选择近 10 天最新的
+20 条合格会话；只要有 1 次真实用户发言即可成卡。大看板会标出每条会话来自哪个 Agent、
+显示真实进度，并可能在其余会话仍在总结时先显示第一张卡；不会生成演示卡。桌面就绪后，
+少量会话通常需要 30–120 秒。如果近 10 天没有会话，空态会保持到你完成一轮 Claude
+Code 或 Codex 对话。
 
 第一张卡出现后：
 
@@ -95,7 +102,8 @@ stray doctor
 
 - 找不到 `stray`：新开终端，或运行 `~/.claude-stray/bin/stray desktop`；
 - `cargo` 缺失或构建失败：先安装 Rust，或按命令输出修复编译错误；
-- 后台分析失败：打开当前 Agent CLI 完成登录，再运行 `stray refresh`；
+- 后台分析失败：打开当前 Agent CLI 完成登录，再在大看板点击“重试首次同步”；
+  `stray refresh` 仍可作为命令行兜底；
 - 某条会话不显示：运行 `stray diagnose` 或 `stray diagnose <SID>`；
 - 内嵌终端不可用：同时安装 `ttyd` 和 `tmux`；
 - owner 数量异常：先运行 `stray doctor`，不要靠反复启动多个 `serve.py` 猜测。

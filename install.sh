@@ -61,8 +61,7 @@ if [ "$(uname)" = "Darwin" ]; then
   if command -v cargo >/dev/null 2>&1; then
     dim "  cargo $(cargo --version | awk '{print $2}') ✓"
   else
-    yellow "  ⚠  cargo not found. CLI/hooks can still install, but stray desktop"
-    yellow "     needs Rust from https://rustup.rs before its first source build."
+    die "cargo not found. Straydeck's macOS desktop builds from source. Install Rust from https://rustup.rs, open a new terminal, then re-run this installer."
   fi
 fi
 
@@ -180,10 +179,10 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
   echo
   echo "      $STRAY_CMD desktop"
   echo
-  echo "  每次启动都会先构建当前 checkout，再运行最新桌面二进制；"
-  echo "  因此修改源码后退出并重跑这条命令即可生效。第一次启动会自动"
-  echo "  扫描你的 Claude Code / Codex 历史会话生成卡片（约 30–120 秒）；"
-  echo "  之后每次会话结束都会在后台自动更新。"
+  echo "  首次源码构建可能需要几分钟，请保持终端开启。桌面启动后会扫描"
+  echo "  近 10 天最新的 20 条 Claude Code / Codex 会话并显示真实进度；"
+  echo "  第一张卡出现后，按 Opt-3 打开大看板，按 Opt-1 打开工作面。"
+  echo "  若首次同步失败，请先登录当前 Agent CLI，再点“重试首次同步”。"
   echo
   if command -v claude >/dev/null 2>&1; then
     echo "  Claude Code 里也可以使用 /stray。"
@@ -193,10 +192,11 @@ else
   echo
   echo "      $STRAY_CMD desktop"
   echo
-  echo "  Every launch builds the current checkout and runs its newest desktop binary,"
-  echo "  so source edits apply after quitting and running this command again. First launch scans"
-  echo "  your Claude Code / Codex session history into cards (~30–120s); every"
-  echo "  session afterwards updates the dashboard in the background."
+  echo "  The first source build can take a few minutes; keep this terminal open."
+  echo "  Once the desktop starts, it scans the newest 20 Claude Code / Codex sessions"
+  echo "  from the last 10 days and shows real progress. After the first card appears,"
+  echo "  press Option-3 for the board or Option-1 for the work surface. If sync fails,"
+  echo "  sign in to the configured Agent CLI and click Retry first sync."
   echo
   if command -v claude >/dev/null 2>&1; then
     echo "  Inside Claude Code, you can also use /stray."

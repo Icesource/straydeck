@@ -91,9 +91,13 @@ DEFAULT_AGENT="claude"
 if ! command -v claude >/dev/null 2>&1 && command -v codex >/dev/null 2>&1; then
   DEFAULT_AGENT="codex"
 fi
-python3 - "$CONFIG_FILE" "$LANG_CHOICE" "$DEFAULT_AGENT" <<'PY'
+CODEX_INGEST_DEFAULT=0
+if command -v codex >/dev/null 2>&1; then
+  CODEX_INGEST_DEFAULT=1
+fi
+python3 - "$CONFIG_FILE" "$LANG_CHOICE" "$DEFAULT_AGENT" "$CODEX_INGEST_DEFAULT" <<'PY'
 import json, os, sys
-path, lang, default_agent = sys.argv[1], sys.argv[2], sys.argv[3]
+path, lang, default_agent, codex_ingest_default = sys.argv[1:5]
 data = {}
 if os.path.exists(path):
     try:
@@ -103,9 +107,10 @@ if os.path.exists(path):
 data["lang"] = lang
 data.setdefault("version", 1)
 data.setdefault("default_agent", default_agent)
+data.setdefault("codex_ingest", codex_ingest_default == "1")
 json.dump(data, open(path, "w"), indent=2, ensure_ascii=False)
 PY
-echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE; new-install agent=$DEFAULT_AGENT)"
+echo "[0/3] wrote config: $CONFIG_FILE (lang=$LANG_CHOICE; new-install agent=$DEFAULT_AGENT; codex history=$CODEX_INGEST_DEFAULT)"
 
 
 # --- 1. Slash commands -------------------------------------------------------
@@ -335,12 +340,13 @@ fi
 
 echo
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
-    echo "完成！现在从当前源码启动桌面端："
+  echo "完成！现在从当前源码启动桌面端："
   echo
   echo "  $STRAY_CMD desktop"
   echo
-  echo "首次会自动扫描你的 Claude Code / Codex 历史会话生成卡片（~30-120 秒），"
-  echo "之后每次会话结束都会自动更新。"
+  echo "首次源码构建可能需要几分钟；桌面随后会扫描近 10 天最新的 20 条"
+  echo "Claude Code / Codex 会话。第一张卡出现后，按 Opt-3 或 Opt-1 开始使用。"
+  echo "同步失败时，登录当前 Agent CLI，再点“重试首次同步”。"
   if command -v claude >/dev/null 2>&1; then
     echo "也可以用 /stray 在 Claude Code 里查看。"
   fi
@@ -350,8 +356,9 @@ else
   echo
   echo "  $STRAY_CMD desktop"
   echo
-  echo "First launch auto-scans your Claude Code / Codex history into cards (~30-120s);"
-  echo "every session afterwards updates the dashboard automatically."
+  echo "The first source build can take a few minutes. The desktop then scans the newest"
+  echo "20 Claude Code / Codex sessions from the last 10 days. After the first card appears,"
+  echo "press Option-3 or Option-1. If sync fails, sign in to the Agent CLI and retry in place."
   if command -v claude >/dev/null 2>&1; then
     echo "Or use /stray inside Claude Code."
   fi

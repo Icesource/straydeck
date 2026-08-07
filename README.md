@@ -33,6 +33,11 @@ stray desktop
 
 This builds the current checkout and starts the newest desktop binary. After
 editing or updating the source, quit Straydeck and run the same command again.
+The first source build can take a few minutes. The desktop then scans up to 20
+recent Claude Code and Codex sessions from the last ten days, shows progress,
+and turns each eligible session into a real card; one real user turn is enough.
+It never inserts demo data. After the first card appears, press Option-3 for the
+board or Option-1 for the work surface.
 
 ## What it does
 

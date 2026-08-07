@@ -27,7 +27,8 @@ command -v claude || command -v codex
 
 Install Rust from [rustup.rs](https://rustup.rs/) if needed. Claude-only installs
 select Claude as the default Agent; Codex-only installs select Codex. When both
-exist, each new task can choose either one.
+exist, each new task can choose either one and first use reads both local history
+sources. Reinstalling preserves an explicit Codex-history opt-out.
 
 Codex 0.143 and newer show a one-time hook trust prompt. Choose **Trust all and
 continue** for Straydeck's hook; without it, historical cards remain readable
@@ -47,6 +48,8 @@ The installer follows `main` by default. It:
   `/stray` command and the optional skill;
 - preserves a complete editable source checkout; it does not copy a frozen
   binary into `~/Applications`.
+- detects installed Agent CLIs so a Codex-only account can summarize Codex
+  history immediately instead of waiting for a Claude directory to exist.
 
 No Agent runs during installation and transcripts are not uploaded. After
 installation, AI-backed summaries/derived text and explicit provider lookups
@@ -61,16 +64,21 @@ stray desktop
 ```
 
 This delegates to `desktop/dev/run-real.sh`: it validates current Rust sources
-with `cargo build`, then runs the binary it just built. If a Stray service
+with `cargo build`, then runs the binary it just built. The first source build
+can take several minutes; keep that terminal open. If a Stray service
 already owns port 9876, the desktop connects to and validates it; otherwise
 Overlay owns a current-source `serve.py` child. Board is always connect-only and
 cannot create a second service. Closing the board window hides it; quitting from
 the menu bar or with Cmd-Q exits the desktop.
 
-With an empty cache, the first launch scans eligible sessions from the last ten
-days and shows progress. A few sessions usually take 30–120 seconds. If there
-are no recent sessions, the honest empty state remains until a Claude Code or
-Codex turn completes.
+With an empty cache, the first launch independently scans the installed Claude
+Code and Codex history sources. It selects the newest 20 eligible sessions from
+the last ten days; one real user turn is enough. The board names the Agent for
+each session, shows progress, and may reveal the first card while later sessions
+are still being summarized. It never creates a sample card. A few sessions
+usually take 30–120 seconds after the desktop is ready. If there are no recent
+sessions, the honest empty state remains until a Claude Code or Codex turn
+completes.
 
 After the first card appears:
 
@@ -108,8 +116,8 @@ owner. Common recovery paths:
   `~/.claude-stray/bin/stray desktop`;
 - `cargo` is absent or compilation fails: install Rust or fix the reported
   build error;
-- background analysis fails: finish the configured Agent CLI login, then run
-  `stray refresh`;
+- background analysis fails: finish the configured Agent CLI login and click
+  **Retry first sync** in the board; `stray refresh` remains the CLI fallback;
 - a session is missing: run `stray diagnose` or `stray diagnose <SID>`;
 - embedded terminals are unavailable: install both `ttyd` and `tmux`;
 - ownership is inconsistent: inspect `stray doctor` instead of repeatedly

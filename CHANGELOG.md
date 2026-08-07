@@ -10,6 +10,9 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
+- **Day-zero 首次使用收口**：新安装会按本机已安装的 Agent 启用对应历史源，首次桌面
+  同步统一扫描近 10 天最新的 20 条 Claude Code / Codex 会话；至少 1 次真实用户发言
+  即可生成第一张卡，界面显示 Agent 标识与真实进度，不插入演示卡。
 - **新用户流程改为源码桌面优先**：安装器默认跟随 `main` 并安装命令与 hooks；
   `stray desktop` 每次构建当前 checkout 后直接启动最新桌面二进制，避免 App bundle
   冻结旧代码。已有 9876 服务时 Overlay 复用它，没有时托管当前源码的唯一服务，Board
@@ -17,6 +20,9 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Fixed
 
+- **Codex-only 与中断后首次同步不再卡在空看板**：缺少 Claude history 目录时仍会
+  独立摄取 Codex rollout；所有 pipeline 层遵守隔离 cache；已有 summary 但尚未生成
+  dashboard 的半成品会继续装配。同步失败后可在空态直接重试。
 - **Codex-only 首次安装不再错误选择 Claude 后台 worker**：安装器会按本机可用
   CLI 为新配置选择默认 Agent；仅有 Codex 时直接写入 `default_agent=codex`，
   已有用户的显式选择保持不变。

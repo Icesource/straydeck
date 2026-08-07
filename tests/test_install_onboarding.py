@@ -78,11 +78,19 @@ def _run_install(tmp_path: Path, agents: tuple[str, ...], existing=None) -> dict
 
 
 def test_codex_only_new_install_selects_codex(tmp_path):
-    assert _run_install(tmp_path, ("codex",))["default_agent"] == "codex"
+    config = _run_install(tmp_path, ("codex",))
+    assert config["default_agent"] == "codex"
+    assert config["codex_ingest"] is True
 
 
 def test_both_agents_new_install_keeps_claude_default(tmp_path):
-    assert _run_install(tmp_path, ("claude", "codex"))["default_agent"] == "claude"
+    config = _run_install(tmp_path, ("claude", "codex"))
+    assert config["default_agent"] == "claude"
+    assert config["codex_ingest"] is True
+
+
+def test_claude_only_new_install_does_not_enable_absent_codex_history(tmp_path):
+    assert _run_install(tmp_path, ("claude",))["codex_ingest"] is False
 
 
 def test_reinstall_preserves_existing_explicit_agent(tmp_path):
@@ -93,3 +101,17 @@ def test_reinstall_preserves_existing_explicit_agent(tmp_path):
     )
     assert config["default_agent"] == "codex"
     assert config["lang"] == "en"
+
+
+def test_reinstall_preserves_explicit_codex_history_opt_out(tmp_path):
+    config = _run_install(
+        tmp_path,
+        ("claude", "codex"),
+        existing={
+            "lang": "zh-CN",
+            "default_agent": "claude",
+            "codex_ingest": False,
+            "version": 1,
+        },
+    )
+    assert config["codex_ingest"] is False
