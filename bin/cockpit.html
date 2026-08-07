@@ -2328,14 +2328,17 @@
   // 召唤卡不在活组里才回退到冷开。
   let _surfaceRequestedSid=(location.hash.match(/surface=([\w-]+)/)||[])[1]||'';
   let _surfaceRequestStampSid='',_surfaceRequestStamp=0,_surfaceRequestAckStamp=0;
+  let _surfaceRekeyActivationSid='';
   function clearSurfaceRequest(sid){
     if(sid&&_surfaceRequestedSid!==sid)return;
+    if(!sid||_surfaceRekeyActivationSid===sid)_surfaceRekeyActivationSid='';
     _surfaceRequestedSid='';_surfaceRequestStampSid='';
     _surfaceRequestStamp=0;_surfaceRequestAckStamp=0;
   }
   let _foregroundTerminalPending='';
   async function surfaceOpen(sid){
     const token=WORKBENCH.begin('surface-open');
+    if(sid&&_surfaceRequestedSid!==sid)_surfaceRekeyActivationSid='';
     _surfaceRequestedSid=sid||_surfaceRequestedSid;
     // Navigation must be optimistic: put the clicked card/tab on screen before
     // asking the server which ttyds are already alive.  The old order awaited
@@ -2901,7 +2904,10 @@
     const openToken=WORKBENCH.begin('terminal-open',sid);
     // In a native work surface the explicit card/tab click must beat the
     // persisted active tab restored a few hundred ms earlier during page load.
-    if(document.body.classList.contains('surface-mode'))_surfaceRequestedSid=sid;
+    if(document.body.classList.contains('surface-mode')){
+      if(_surfaceRequestedSid!==sid)_surfaceRekeyActivationSid='';
+      _surfaceRequestedSid=sid;
+    }
     const row=findRowForSid(sid)||{};
     // All card entry points use the same host decision.  There is no legal
     // "legacy terminal modal" path any more — even IPC failure/file dev/LAN
@@ -3302,7 +3308,12 @@
       &&(state.active===item.sid||durable.has(item.sid)));
     if(!rebound)return requested;
     _surfaceRequestedSid=rebound.sid;
-    if(_surfaceRequestStampSid===requested)_surfaceRequestStampSid=rebound.sid;
+    // The launch-token command only ordered the provisional route. It cannot
+    // acknowledge ownership of the captured SID. Keep the foreground lease,
+    // discard that old acknowledgement and explicitly activate the captured
+    // identity after this reconciliation completes.
+    _surfaceRequestStampSid='';_surfaceRequestStamp=0;_surfaceRequestAckStamp=0;
+    _surfaceRekeyActivationSid=rebound.sid;
     if(_foregroundTerminalPending===requested)_foregroundTerminalPending=rebound.sid;
     return rebound.sid;
   }
@@ -3316,7 +3327,7 @@
     // Therefore this surviving reconciliation began after serve causally
     // ordered the command and may safely return control to authoritative state
     // (including a newer close from another surface).
-    if(requested&&_surfaceRequestStampSid===requested
+    if(requested&&requested.indexOf('new-')!==0&&_surfaceRequestStampSid===requested
         &&_surfaceRequestStamp&&_surfaceRequestAckStamp===_surfaceRequestStamp){
       clearSurfaceRequest(requested);requested='';
     }
@@ -3331,8 +3342,23 @@
     const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list),preferred);
     if(requested&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(requested)}"]`)){
       if(m.dataset.sid!==requested)setActiveTerm(requested);else renderTermTabs(requested);
-      if(state.active===requested)clearSurfaceRequest(requested);
-    }else if(m.dataset.sid)renderTermTabs(m.dataset.sid);return list;}
+      // A blank Codex route is not yet a stable session identity. Even when
+      // serve acknowledges the token, retain the local input owner until
+      // SessionStart rekeys it; otherwise an unrelated active snapshot makes
+      // the terminal jump before the user can type the first prompt.
+      if(requested.indexOf('new-')!==0&&state.active===requested){
+        if(_surfaceRekeyActivationSid===requested)_surfaceRekeyActivationSid='';
+        clearSurfaceRequest(requested);
+      }
+    }else if(m.dataset.sid)renderTermTabs(m.dataset.sid);
+    const rekeySid=_surfaceRekeyActivationSid;
+    if(rekeySid&&_surfaceRequestedSid===rekeySid){
+      _surfaceRekeyActivationSid='';
+      void persistTermIntent('activate',rekeySid).finally(()=>{
+        if(_surfaceRequestedSid===rekeySid)syncOpenTerminals();
+      });
+    }
+    return list;}
   function syncOpenTerminals(){
     if(document.hidden||releaseNativeBoardTerminals())return Promise.resolve([]);
     const begin=()=>{const raw=_syncOpenTerminals();let tracked;

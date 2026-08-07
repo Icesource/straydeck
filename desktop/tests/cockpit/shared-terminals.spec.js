@@ -616,6 +616,59 @@ test('captured Codex sid stays active when its token iframe is reconciled', asyn
   expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-sid');
 });
 
+test('blank Codex foreground survives authoritative tab changes until SessionStart rekeys it', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [
+      { sid: 'old-active', url: 'about:blank#old' },
+      { sid: 'new-binding-token', url: 'about:blank#new-binding-token' },
+    ],
+    tabState: {
+      sids: ['old-active', 'new-binding-token'],
+      active: 'new-binding-token',
+    },
+    hash: '#surface=new-binding-token',
+  });
+  await page.waitForFunction(() => document.querySelector('#termModal')?.dataset.sid === 'new-binding-token');
+  await page.waitForFunction(() => _surfaceRequestAckStamp > 0);
+
+  await page.evaluate(async () => {
+    // A different view/poll can publish an older bound Card while this Codex
+    // launch still has only a token. The blank foreground must remain the input
+    // owner until SessionStart supplies its real SID.
+    window.__TAB_STATE = {
+      sids: ['old-active', 'new-binding-token'],
+      active: 'old-active',
+    };
+    await window.syncOpenTerminals();
+    await window.syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-binding-token');
+  expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('new-binding-token');
+
+  await page.evaluate(async () => {
+    window.__SERVER_TERMS = [
+      { sid: 'old-active', url: 'about:blank#old' },
+      { sid: 'captured-sid', url: 'about:blank#/term/new-binding-token/' },
+    ];
+    window.__TAB_STATE = {
+      sids: ['old-active', 'captured-sid'],
+      active: 'old-active',
+    };
+    await window.syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'captured-sid');
+  await expect.poll(() => page.evaluate(() => window.__TAB_STATE.active)).toBe('captured-sid');
+  await page.waitForFunction(() => _surfaceRequestedSid === '');
+
+  // Once the real SID command is acknowledged, normal cross-view authority is
+  // restored; the binding lease must not become another permanent state owner.
+  await page.evaluate(async () => {
+    window.__TAB_STATE.active = 'old-active';
+    await window.syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'old-active');
+});
+
 test('native surface keeps the explicitly clicked card active over persisted active state', async ({ page }) => {
   await mount(page, {
     serverTerms: [
