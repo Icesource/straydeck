@@ -19,6 +19,65 @@ def _handler(path):
     return value
 
 
+def test_work_surface_views_form_a_short_lived_foreground_poll_scope():
+    serve._DELIVERY_MAP_VIEWS.clear()
+    serve._mark_delivery_map_view("root-a", now_ts=100)
+    serve._mark_delivery_map_view("root-b", now_ts=40)
+
+    assert serve._recent_delivery_roots(
+        {"root-a", "root-b", "root-c"}, now_ts=120) == {"root-a"}
+    assert serve._recent_delivery_roots(
+        {"root-a", "root-c"}, now_ts=176) == set()
+
+
+def test_status_poll_intervals_keep_foreground_and_board_cadences_distinct():
+    assert serve._RES_POLL_FOREGROUND_INTERVAL == 30
+    assert serve._RES_POLL_FOREGROUND_TTL < serve._RES_POLL_FOREGROUND_INTERVAL
+    assert serve._RES_POLL_BACKGROUND_INTERVAL == 180
+    assert serve._RES_POLL_BACKGROUND_TTL < serve._RES_POLL_BACKGROUND_INTERVAL
+
+
+def test_first_work_surface_view_schedules_ai_instead_of_exposing_inventory(monkeypatch):
+    calls = []
+
+    class Store:
+        def resource_overrides(self, _card_id):
+            return {}
+
+        def resource_dependency_overrides(self, _card_id):
+            return []
+
+    class Maps:
+        def assemble(self, *_args, **_kwargs):
+            state = "deterministic" if "refresh" not in calls else "building"
+            return {"root_card_id": "root", "map_state": state, "resources": []}
+
+        def refresh(self, *_args, **_kwargs):
+            calls.append("refresh")
+            return True
+
+    class Coordinator:
+        def mark_dispatched(self, root_id):
+            calls.append(("dispatched", root_id))
+
+    viewed = []
+    monkeypatch.setattr(serve, "_DELIVERY_MAP", Maps())
+    monkeypatch.setattr(serve, "_DELIVERY_MAP_COORDINATOR", Coordinator())
+    monkeypatch.setattr(serve, "_READER", object())
+    monkeypatch.setattr(serve, "_mark_delivery_map_view", viewed.append)
+    monkeypatch.setattr(serve, "_collect_delivery_map_family", lambda _requested: (
+        Store(), {"id": "root"}, {"id": "root"}, [{"id": "root"}],
+        {"root": [{"id": "doc-old"}]},
+    ))
+
+    status, payload = _handler("/api/delivery-map?card=root")._handle_delivery_map()
+
+    assert status == 200
+    assert payload["map_state"] == "building"
+    assert calls == ["refresh", ("dispatched", "root")]
+    assert viewed == ["root"]
+
+
 def test_delivery_map_joins_resource_and_dependency_overrides(monkeypatch):
     captured = {}
 

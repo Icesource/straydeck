@@ -63,7 +63,7 @@
       .dm-section-head{display:flex;align-items:center;gap:9px;margin:20px 0 9px}.dm-section-head::after{content:"";height:1px;flex:1;background:var(--hair-soft)}.dm-section-head b{font:500 10.5px var(--mono);letter-spacing:.04em;color:var(--ink-dim)}.dm-section-head span{color:var(--ink-faint);font-size:10px}.dm-section-head button{order:3;border:0;background:transparent;color:var(--run);cursor:pointer;font-size:10px}.dm-shared-list{display:flex;flex-wrap:wrap;gap:6px}.dm-shared-resource{min-width:0;max-width:330px;height:34px;display:flex;gap:7px;align-items:center;padding:0 8px;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg-row)}.dm-shared-resource>button{min-width:0;border:0;background:transparent;padding:0;text-align:left;color:var(--ink);cursor:pointer}.dm-shared-resource b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:500}.dm-shared-resource small{color:var(--ink-faint);font-size:9px;white-space:nowrap}
       .dm-deliveries{display:flex;flex-direction:column;gap:32px;margin-top:27px}.dm-delivery{min-width:0}.dm-delivery+.dm-delivery{padding-top:28px;border-top:1px solid var(--hair)}.dm-delivery-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:end;margin-bottom:17px}.dm-delivery-head h2{margin:0;font-size:15px;font-weight:650}.dm-delivery-head p{margin:4px 0 0;color:var(--ink-dim);font-size:12px;line-height:1.5}.dm-delivery-stat{color:var(--ink-faint);font-size:10.5px;white-space:nowrap}.dm-delivery-stat b{color:var(--run);font-weight:600}
       .dm-order{display:flex;flex-direction:column;gap:21px}.dm-order-step{min-width:0}.dm-order-step.current{margin:0}.dm-step-label{display:flex;align-items:center;gap:9px;margin:0 2px 8px}.dm-step-label::after{content:"";height:1px;flex:1;background:var(--hair-soft)}.dm-step-label b{font-size:11.5px;font-weight:600;color:var(--ink-dim)}.dm-step-label small{color:var(--ink-faint);font-size:10px}.dm-step-label.current b{color:var(--run)}.dm-step-label.current::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--run);box-shadow:0 0 7px color-mix(in srgb,var(--run) 55%,transparent)}.dm-step-list{min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.dm-step-list.size-1{grid-template-columns:minmax(0,520px)}.dm-step-list.size-2{grid-template-columns:repeat(2,minmax(0,1fr))}.dm-order-mr{min-width:0;border:1px solid var(--hair-soft);border-radius:7px;background:var(--bg-row);overflow:hidden}.dm-order-mr:hover{border-color:var(--hair)}.dm-order-mr.selected{grid-column:1/-1;border-color:color-mix(in srgb,var(--run) 50%,transparent);background:var(--run-bg)}.dm-order-main{width:100%;min-height:76px;display:grid;grid-template-columns:minmax(0,1fr) auto 15px;grid-template-areas:"copy status chevron" "id relation relation";gap:8px 9px;align-content:center;border:0;background:transparent;padding:11px 12px;color:var(--ink);text-align:left;cursor:pointer}.dm-order-main:hover{background:var(--bg-row-hover)}.dm-order-copy{grid-area:copy;min-width:0}.dm-order-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}.dm-order-id{grid-area:id;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden;color:var(--ink-faint);font:10px var(--mono);white-space:nowrap}.dm-order-relation{grid-area:relation;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-faint);font-size:10.5px}.dm-order-main>.dm-status{grid-area:status}.dm-status{color:var(--ink-dim);font:10px var(--mono);white-space:nowrap}.dm-status.bad{color:var(--dm-bad)}.dm-status.warn{color:var(--needs)}.dm-status.ok{color:var(--done)}.dm-chevron{grid-area:chevron;color:var(--ink-faint);font-size:14px;transition:transform .16s ease}.dm-order-mr.selected .dm-chevron,.dm-rail-mr.expanded .dm-chevron{transform:rotate(180deg)}
-      .dm-mr-details{display:grid;grid-template-columns:minmax(180px,.9fr) minmax(240px,1.2fr) auto;gap:18px;padding:13px 12px 14px;border-top:1px solid var(--hair-soft);background:var(--proj-open)}.dm-detail-block{min-width:0}.dm-detail-block>label{display:block;margin-bottom:7px;color:var(--ink-faint);font:9px var(--mono);letter-spacing:.06em}.dm-gates{display:flex;flex-wrap:wrap;gap:7px 11px}.dm-gate{display:inline-flex;align-items:center;gap:5px;color:var(--ink-dim);font-size:10.5px}.dm-gate::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--idle)}.dm-gate.bad{color:var(--dm-bad)}.dm-gate.bad::before{background:var(--dm-bad)}.dm-gate.warn{color:var(--needs)}.dm-gate.warn::before{background:var(--needs)}.dm-gate.ok{color:var(--done)}.dm-gate.ok::before{background:var(--done)}.dm-detail-resources{display:flex;flex-wrap:wrap;gap:6px}.dm-res-shell{display:flex;min-width:0}.dm-res-open{height:29px;max-width:210px;display:flex;align-items:center;gap:6px;border:1px solid var(--hair);border-radius:5px 0 0 5px;background:var(--bg-row);padding:0 7px;color:var(--ink-dim);cursor:pointer}.dm-res-open:hover{border-color:var(--ink-faint);color:var(--ink)}.dm-res-open span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}.dm-res-more{width:27px;border:1px solid var(--hair);border-left:0;border-radius:0 5px 5px 0;background:var(--bg-row);color:var(--ink-faint);cursor:pointer}.dm-open-mr{align-self:end;height:29px;border:1px solid color-mix(in srgb,var(--mr) 45%,transparent);border-radius:5px;background:transparent;color:var(--mr);padding:0 10px;cursor:pointer;font-size:10px}.dm-proposals{grid-column:1/-1;margin-top:-3px;border-top:1px solid color-mix(in srgb,var(--needs) 25%,transparent)}.dm-proposal{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px 0;font-size:10.5px}.dm-proposal span{color:var(--needs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dm-proposal button{height:25px;border:1px solid color-mix(in srgb,var(--needs) 35%,transparent);background:transparent;color:var(--needs);cursor:pointer;font-size:9.5px}.dm-proposal button.quiet{border-color:var(--hair);color:var(--ink-faint)}
+      .dm-mr-details{display:grid;grid-template-columns:minmax(180px,.9fr) minmax(240px,1.2fr) auto;gap:18px;padding:13px 12px 14px;border-top:1px solid var(--hair-soft);background:var(--proj-open)}.dm-detail-block{min-width:0}.dm-detail-block>label{display:block;margin-bottom:7px;color:var(--ink-faint);font:9px var(--mono);letter-spacing:.06em}.dm-gates{display:flex;flex-wrap:wrap;gap:7px 11px}.dm-gate{display:inline-flex;align-items:center;gap:5px;color:var(--ink-dim);font-size:10.5px}.dm-gate::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--idle)}.dm-gate.bad{color:var(--dm-bad)}.dm-gate.bad::before{background:var(--dm-bad)}.dm-gate.warn{color:var(--needs)}.dm-gate.warn::before{background:var(--needs)}.dm-gate.ok{color:var(--done)}.dm-gate.ok::before{background:var(--done)}.dm-detail-resources{display:flex;flex-wrap:wrap;gap:6px}.dm-res-shell{display:flex;min-width:0}.dm-res-open{height:29px;max-width:210px;display:flex;align-items:center;gap:6px;border:1px solid var(--hair);border-radius:5px 0 0 5px;background:var(--bg-row);padding:0 7px;color:var(--ink-dim);cursor:pointer}.dm-res-open:hover{border-color:var(--ink-faint);color:var(--ink)}.dm-res-open span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}.dm-res-more{width:27px;border:1px solid var(--hair);border-left:0;border-radius:0 5px 5px 0;background:var(--bg-row);color:var(--ink-faint);cursor:pointer}.dm-open-mr{align-self:end;height:29px;border:1px solid color-mix(in srgb,var(--mr) 45%,transparent);border-radius:5px;background:transparent;color:var(--mr);padding:0 10px;cursor:pointer;font-size:10px}
       .dm-unplaced{margin-top:18px;padding:10px 11px;border:1px dashed color-mix(in srgb,var(--needs) 35%,var(--hair));border-radius:6px;background:var(--needs-bg);color:var(--ink-dim);font-size:11px;line-height:1.5}.dm-unplaced b{margin-left:8px;color:var(--needs)}
       .termres .dm-rail-shell,.dm-compact{--dm-panel:var(--bg-elev);--dm-ink:var(--ink);--dm-dim:var(--ink-dim);--dm-faint:var(--ink-faint);--dm-hair:var(--hair);--dm-hair2:var(--hair-soft);--dm-run:var(--run);--dm-warn:var(--needs);--dm-bad:#ff7a7a;--dm-ok:var(--done);--dm-mr:var(--mr);--dm-issue:#d7a55f;--dm-doc:var(--cr);--dm-diff:#c98aa9;--dm-ci:#7ca6d8;--dm-report:#72b6a5;--dm-deploy:var(--cd);--dm-link:var(--ink-dim)}
       .termres .dm-rail-shell{height:100%;min-height:0;display:flex;flex-direction:column;background:transparent;color:var(--ink);font-family:var(--sans)}
@@ -201,31 +201,20 @@
     return `<section class="dm-shared-section"><div class="dm-section-head"><b>共用资料</b><span>多项任务共用时只出现一次</span>${rows.length > 6 ? `<button data-dm-shared-all>${S.showAllShared ? '收起' : `展开全部 ${rows.length} 项`}</button>` : ''}</div><div class="dm-shared-list">${visible.map(row => `<article class="dm-shared-resource">${typeChip(row.type, true)}<button data-dm-open-resource="${esc(row.id)}"><b>${esc(row.title)}</b></button><small>${row.pinned ? '已保留' : `用于 ${useCount(row.id)} 项`}</small></article>`).join('')}</div></section>`;
   }
 
-  function proposalHtml(delivery, mr) {
-    const rows = (delivery.edges || []).filter(edge => edge.state === 'proposed'
-      && (edge.dependent === mr.id || edge.prerequisite === mr.id));
-    if (!rows.length) return '';
-    return `<div class="dm-proposals">${rows.map(edge => {
-      const dependent = mrById(edge.dependent), prerequisite = mrById(edge.prerequisite);
-      const label = `「${dependent ? displayTitle(dependent) : '当前任务'}」等待「${prerequisite ? displayTitle(prerequisite) : '上游任务'}」`;
-      return `<div class="dm-proposal"><span title="${esc(edge.reason || '')}">待确认 · ${esc(label)}</span><button data-dm-dependency="confirmed" data-dependent="${esc(edge.dependent)}" data-prerequisite="${esc(edge.prerequisite)}">确认</button><button class="quiet" data-dm-dependency="rejected" data-dependent="${esc(edge.dependent)}" data-prerequisite="${esc(edge.prerequisite)}">忽略</button></div>`;
-    }).join('')}</div>`;
-  }
-
   function resourceButtons(mr) {
     const owned = (mr.resource_ids || []).map(resourceById).filter(Boolean);
     if (!owned.length) return '<span class="dm-status">暂无附件</span>';
     return owned.map(row => `<span class="dm-res-shell"><button class="dm-res-open" data-dm-open-resource="${esc(row.id)}" data-mr-context="${esc(mr.id)}">${typeChip(row.type, true)}<span>${esc(row.title)}</span></button><button class="dm-res-more" data-dm-resource-menu="${esc(row.id)}" data-mr-context="${esc(mr.id)}" aria-label="资源操作">•••</button></span>`).join('');
   }
 
-  function mrDetails(delivery, mr) {
+  function mrDetails(mr) {
     if (S.expandedMr !== mr.id) return '';
-    return `<div class="dm-mr-details"><div class="dm-detail-block"><label>当前门槛</label>${gateBadges(mr)}</div><div class="dm-detail-block"><label>直接附件 · ${(mr.resource_ids || []).length}</label><div class="dm-detail-resources">${resourceButtons(mr)}</div></div><button class="dm-open-mr" data-dm-open-mr="${esc(mr.id)}">打开评审</button>${proposalHtml(delivery, mr)}</div>`;
+    return `<div class="dm-mr-details"><div class="dm-detail-block"><label>当前门槛</label>${gateBadges(mr)}</div><div class="dm-detail-block"><label>直接附件 · ${(mr.resource_ids || []).length}</label><div class="dm-detail-resources">${resourceButtons(mr)}</div></div><button class="dm-open-mr" data-dm-open-mr="${esc(mr.id)}">打开评审</button></div>`;
   }
 
-  function mrRow(delivery, mr) {
+  function mrRow(mr) {
     const selected = S.expandedMr === mr.id;
-    return `<article class="dm-order-mr${selected ? ' selected' : ''}" data-dm-order-mr="${esc(mr.id)}"><button class="dm-order-main" data-dm-select-mr="${esc(mr.id)}"><span class="dm-order-copy"><b class="dm-order-title">${esc(displayTitle(mr))}</b></span><span class="dm-status ${esc(mr.tone || '')}">${esc(statusText(mr))}</span><span class="dm-chevron">⌄</span><span class="dm-order-id">${typeChip('MR', true)}${esc(mr.repo || '代码变更')}</span><small class="dm-order-relation">${esc(relationText(mr))}</small></button>${mrDetails(delivery, mr)}</article>`;
+    return `<article class="dm-order-mr${selected ? ' selected' : ''}" data-dm-order-mr="${esc(mr.id)}"><button class="dm-order-main" data-dm-select-mr="${esc(mr.id)}"><span class="dm-order-copy"><b class="dm-order-title">${esc(displayTitle(mr))}</b></span><span class="dm-status ${esc(mr.tone || '')}">${esc(statusText(mr))}</span><span class="dm-chevron">⌄</span><span class="dm-order-id">${typeChip('MR', true)}${esc(mr.repo || '代码变更')}</span><small class="dm-order-relation">${esc(relationText(mr))}</small></button>${mrDetails(mr)}</article>`;
   }
 
   function stepLabel(delivery, ids, index, currentIndex) {
@@ -252,14 +241,14 @@
     const showHead = deliveries().length > 1 || rows.length > 2;
     return `<section class="dm-delivery" data-delivery="${esc(delivery.id)}">${showHead ? `<header class="dm-delivery-head"><div><h2>${deliveries().length > 1 ? `${index + 1}. ` : ''}${esc(delivery.title)}</h2><p>${esc(delivery.summary)}</p></div><div class="dm-delivery-stat"><b>${stats.actionable} 可推进</b> · ${stats.waiting} 等待</div></header>` : ''}<div class="dm-order">${waves.map((ids, stepIndex) => {
       const label = stepLabel(delivery, ids, stepIndex, currentIndex);
-      return `<section class="dm-order-step ${label.tone}"><header class="dm-step-label ${label.tone}"><b>${label.title}</b><small>${label.note}</small></header><div class="dm-step-list size-${Math.min(ids.length, 3)}">${ids.map(mrById).filter(Boolean).map(mr => mrRow(delivery, mr)).join('')}</div></section>`;
+      return `<section class="dm-order-step ${label.tone}"><header class="dm-step-label ${label.tone}"><b>${label.title}</b><small>${label.note}</small></header><div class="dm-step-list size-${Math.min(ids.length, 3)}">${ids.map(mrById).filter(Boolean).map(mrRow).join('')}</div></section>`;
     }).join('')}</div></section>`;
   }
 
   function unplacedHtml() {
     const rows = S.data?.unplaced_mrs || [];
     if (!rows.length) return '';
-    return `<div class="dm-unplaced">${typeChip('MR', true)}<b>待确认顺序 · ${rows.length}</b><br>${esc(rows.map(displayTitle).join('；'))}</div>`;
+    return `<div class="dm-unplaced">${typeChip('MR', true)}<b>关系待整理 · ${rows.length}</b><br>${esc(rows.map(displayTitle).join('；'))}</div>`;
   }
 
   function choiceHtml() {
@@ -272,7 +261,7 @@
     if (S.error && !S.data) return `<div class="dm-shell"><div class="dm-topbar"><b>交付资源</b></div><div class="dm-scroll"><div class="dm-error">${esc(S.error)}</div><button data-dm-refresh>重试</button></div></div>`;
     if (!S.data) return '';
     const stats = deliveryStats();
-    return `<div class="dm-shell"><div class="dm-topbar"><b>交付资源</b><span>任务关系与直接附件</span><button data-dm-refresh>重新整理</button></div><div class="dm-scroll">${S.error ? `<div class="dm-error">整理失败，继续展示上一份有效结果：${esc(S.error)}</div>` : ''}<header class="dm-head"><div><h1>交付顺序</h1><p>${esc(S.data.summary || '当前卡片的代码评审关系与共用资料。')}</p><span class="dm-state ${esc(S.data.map_state || '')}">${['building', 'updating'].includes(S.data.map_state) ? '更新中 · 当前位置保持不变' : S.data.map_state === 'deterministic' ? '顺序尚未确认' : '已整理'}</span></div><div class="dm-head-meta"><b>${stats.actionable} 可推进 · ${stats.waiting} 等待</b><span>${stats.total} 项代码评审 · ${deliveries().length} 项交付</span></div></header>${sharedBand()}<div class="dm-deliveries">${deliveries().map(deliveryHtml).join('') || '<div class="dm-empty">已发现资源，但尚未形成可靠的交付关系。</div>'}</div>${unplacedHtml()}</div>${choiceHtml()}</div>`;
+    return `<div class="dm-shell"><div class="dm-topbar"><b>交付资源</b><span>任务关系与直接附件</span><button data-dm-refresh>重新整理</button></div><div class="dm-scroll">${S.error ? `<div class="dm-error">整理失败，继续展示上一份有效结果：${esc(S.error)}</div>` : ''}<header class="dm-head"><div><h1>交付顺序</h1><p>${esc(S.data.summary || '当前卡片的代码评审关系与共用资料。')}</p><span class="dm-state ${esc(S.data.map_state || '')}">${['building', 'updating'].includes(S.data.map_state) ? '更新中 · 当前位置保持不变' : S.data.map_state === 'deterministic' ? '尚未完成整理' : '已整理'}</span></div><div class="dm-head-meta"><b>${stats.actionable} 可推进 · ${stats.waiting} 等待</b><span>${stats.total} 项代码评审 · ${deliveries().length} 项交付</span></div></header>${sharedBand()}<div class="dm-deliveries">${deliveries().map(deliveryHtml).join('') || '<div class="dm-empty">AI 尚未从现有资源中形成交付关系。</div>'}</div>${unplacedHtml()}</div>${choiceHtml()}</div>`;
   }
 
   function railState(mr) {
@@ -440,7 +429,7 @@
     const panels = railTabSpecs.map(tab => {
       let body;
       if (tab.id === 'MR') {
-        body = `${deliveries().map(delivery => railDelivery(delivery, compact)).join('')}${(S.data?.unplaced_mrs || []).length ? `<div class="dm-panel-summary"><strong>关系待确认</strong><span>${S.data.unplaced_mrs.length} 项</span></div><div class="dm-dependency-order">${S.data.unplaced_mrs.map(mr => railMr({ edges: [] }, mr, compact)).join('')}</div>` : ''}`;
+        body = `${deliveries().map(delivery => railDelivery(delivery, compact)).join('')}${(S.data?.unplaced_mrs || []).length ? `<div class="dm-panel-summary"><strong>关系待整理</strong><span>${S.data.unplaced_mrs.length} 项</span></div><div class="dm-dependency-order">${S.data.unplaced_mrs.map(mr => railMr({ edges: [] }, mr, compact)).join('')}</div>` : ''}`;
       } else {
         const rows = resourceRows(tab.id);
         body = rows.length ? `<div class="dm-flat-list">${rows.map(row => flatResourceRow(row, compact)).join('')}</div>` : '<div class="dm-panel-empty">当前没有这类资源</div>';
@@ -456,7 +445,7 @@
   }
 
   function compactRailHtml(data, ownerId = '') {
-    if (!data || !(data.resources || []).length) return '';
+    if (!data) return '';
     const previous = { data: S.data, rootId: S.rootId, ownerId: S.ownerId, selectedMr: S.selectedMr, expandedMr: S.expandedMr };
     S.data = data; S.rootId = data.root_card_id || S.rootId; S.ownerId = ownerId || '';
     ensureSelection();
@@ -653,24 +642,6 @@
     event?.stopPropagation?.(); hideRailOverlays();
     return openTarget(id, '', rootId, { id });
   }
-  async function dependencyAction(decision, dependent, prerequisite) {
-    try {
-      const response = await fetch(`${callbacks.origin()}/api/delivery-map/dependency`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          card: S.rootId, dependent, prerequisite, decision,
-          event_id: `delivery-dependency::${Date.now()}::${Math.random().toString(16).slice(2)}`,
-        }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
-      callbacks.notify(decision === 'confirmed' ? '依赖关系已确认' : '建议关系已忽略');
-      await load(false);
-    } catch (error) {
-      callbacks.notify(`关系更新失败：${error?.message || error}`);
-    }
-  }
-
   async function resourceAction(action, resourceId) {
     try {
       const response = await fetch(`${callbacks.origin()}/api/delivery-map/resource`, {
@@ -724,7 +695,6 @@
     qa(root, '[data-dm-resource-menu]').forEach(node => node.onclick = event => {
       event.stopPropagation(); showResourceMenu(node, node.dataset.dmResourceMenu, node.dataset.mrContext || '');
     });
-    qa(root, '[data-dm-dependency]').forEach(node => node.onclick = () => dependencyAction(node.dataset.dmDependency, node.dataset.dependent, node.dataset.prerequisite));
     qa(root, '[data-dm-refresh]').forEach(node => node.onclick = () => load(true));
     qa(root, '[data-dm-open-delivery]').forEach(node => node.onclick = () => q(ensurePane(), '.dm-scroll')?.scrollTo({ top: 0, behavior: 'smooth' }));
     qa(root, '[data-dm-shared-all]').forEach(node => node.onclick = () => { S.showAllShared = !S.showAllShared; render(); });

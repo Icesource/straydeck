@@ -2,8 +2,9 @@
 
 Resource facts remain owned by Reader/Provider.  This module stores only a
 disposable Summary projection, validates it against the current facts and
-mechanically derives merge waves.  Summary output can propose a dependency;
-only a Provider fact or a revisioned user override can confirm one.
+mechanically derives merge waves.  Summary owns delivery organization,
+including direct MR dependencies; Provider facts and revisioned user overrides
+may still correct that projection without creating a second merge plan.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from _resource_candidates import (
 
 
 SCHEMA_VERSION = 1
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 MAX_PROMPT_CHARS = 96 * 1024
 RESOURCE_TYPES = frozenset({
     "MR", "ISSUE", "DOC", "DIFF", "CI", "REPORT", "DEPLOY", "LINK",
@@ -125,7 +126,7 @@ def _delivery_id(raw_id: str, title: str, mr_ids: list[str],
 
 def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
                       revision: str, previous: dict | None = None) -> dict:
-    """Bounded truthful fallback: show known MRs, but invent no grouping/order."""
+    """Bounded truthful fallback: show known MRs, but no unscreened inventory."""
     mr_ids = [
         row["resource_id"] for row in candidates
         if _map_type(row) == "MR" and row.get("hard_inclusion")
@@ -143,6 +144,7 @@ def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
             220,
         ),
         "deliveries": [],
+        "standalone_resource_ids": [],
         "unplaced_mr_ids": mr_ids,
         "source": "deterministic",
     }
@@ -151,7 +153,7 @@ def fallback_snapshot(root: dict, cards: list[dict], candidates: list[dict],
 def validate_snapshot(raw: str, root: dict, cards: list[dict],
                       candidates: list[dict], revision: str, *,
                       previous: dict | None = None) -> dict:
-    """Validate Summary structure; every Summary edge remains only proposed."""
+    """Validate Summary-owned structure against facts before it becomes visible."""
     value = _json_object(raw)
     known = {row["resource_id"]: row for row in candidates}
     eligible_mrs = {
@@ -204,12 +206,17 @@ def validate_snapshot(raw: str, root: dict, cards: list[dict],
             edges.append({
                 "dependent": dependent,
                 "prerequisite": prerequisite,
-                "state": "proposed",
+                "state": "confirmed",
                 "reason": _clean(raw_edge.get("reason"), 200)
                 or "Summary 根据当前任务上下文提出。",
                 "evidence_resource_ids": list(dict.fromkeys(evidence_ids)),
             })
             seen_edges.add(key)
+
+        # Summary owns the delivery organization, but it still cannot publish an
+        # impossible merge order.  Reject the whole candidate snapshot before it
+        # replaces last-good; never ask the browser to discover the cycle later.
+        topological_waves(mr_ids, edges)
 
         attachments = []
         seen_attachments = set()
@@ -255,6 +262,19 @@ def validate_snapshot(raw: str, root: dict, cards: list[dict],
             "attachments": attachments,
         })
 
+    attached_resource_ids = {
+        str(attachment.get("resource_id") or "")
+        for delivery in deliveries
+        for attachment in delivery.get("attachments") or []
+    }
+    standalone = []
+    for raw_id in value.get("standalone_resource_ids") or []:
+        resource_id = str(raw_id or "")
+        if (resource_id in known and _map_type(known[resource_id]) != "MR"
+                and resource_id not in attached_resource_ids
+                and resource_id not in standalone and len(standalone) < 12):
+            standalone.append(resource_id)
+
     unplaced = []
     for raw_id in value.get("unplaced_mr_ids") or []:
         resource_id = str(raw_id or "")
@@ -270,6 +290,7 @@ def validate_snapshot(raw: str, root: dict, cards: list[dict],
         "generated_at": _utc_now(),
         "summary": summary,
         "deliveries": deliveries,
+        "standalone_resource_ids": standalone,
         "unplaced_mr_ids": unplaced,
         "source": "ai",
     }
@@ -451,7 +472,7 @@ def _resolved_edges(delivery: dict, candidates_by_id: dict[str, dict],
                 "dependent": dependent, "prerequisite": prerequisite,
                 "state": "confirmed", "authority": "user",
                 "reason": _clean(override.get("reason"), 200)
-                or previous.get("reason") or "用户确认了这条合并依赖。",
+                or previous.get("reason") or "用户纠正了这条合并依赖。",
                 "evidence_resource_ids": previous.get("evidence_resource_ids") or [],
             }
         # cleared deliberately restores the Summary/Provider projection.
@@ -480,7 +501,11 @@ def project(snapshot: dict, root: dict, cards: list[dict], candidates: list[dict
         for resource_id, override in resource_overrides.items()
         if override.get("pinned")
     }
-    referenced = set(snapshot.get("unplaced_mr_ids") or []) | pinned
+    referenced = (
+        set(snapshot.get("unplaced_mr_ids") or [])
+        | set(snapshot.get("standalone_resource_ids") or [])
+        | pinned
+    )
     for delivery in snapshot.get("deliveries") or []:
         referenced.update(delivery.get("mr_ids") or [])
         referenced.update(
@@ -605,6 +630,10 @@ def project(snapshot: dict, root: dict, cards: list[dict], candidates: list[dict
         "candidate_revision": snapshot.get("candidate_revision"),
         "deliveries": projected_deliveries,
         "resources": resources,
+        "standalone_resource_ids": [
+            resource_id for resource_id in snapshot.get("standalone_resource_ids") or []
+            if resource_id in resource_by_id
+        ],
         "unplaced_mrs": unplaced,
         "kept_resource_ids": sorted(pinned & set(resource_by_id)),
         "diagnostics": {

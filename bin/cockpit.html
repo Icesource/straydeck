@@ -3381,11 +3381,15 @@
     const m=document.getElementById('termModal'),res=m&&m.querySelector('.termres');
     const row=(DATA.allRows||DATA.rows||[]).find(item=>item.id===card);
     if(!m||!res||!row)return;
-    delete READER_LOADS[card];delete res.dataset.readerSig;
+    delete READER_LOADS[card];delete DELIVERY_RAIL_LOADS[card];delete DELIVERY_RAIL_CACHE[card];delete res.dataset.readerSig;
     loadReaderResources(row,res,codeLocList(row),false);
   }
+  function deliveryRailWaitingHtml(card,message,error){
+    const action=error?`<button class="btn" onclick="retryReaderResources('${esc(card)}')">重试</button>`:'';
+    return readerRailHead('AI 筛选与梳理后展示')+`<div class="reader-rail-loading">${esc(message)}${action}</div>`;
+  }
   function deliveryRailProjectionHtml(card,map,locs){
-    if(!window.StrayDeliveryMap||!StrayDeliveryMap.compactRailHtml||!map||!(map.resources||[]).length)return '';
+    if(!window.StrayDeliveryMap||!StrayDeliveryMap.compactRailHtml||!map)return '';
     const root=map.root_card_id||'',owner=root===card?'':card,body=StrayDeliveryMap.compactRailHtml(map,owner);
     if(!body)return '';
     return readerRailHead('按资源类型查看 · 点击按默认方式打开')+body;
@@ -3404,13 +3408,18 @@
     const cached=DELIVERY_RAIL_CACHE[card];if(cached&&Date.now()-cached.at<25000)return null;
     const flight=(async()=>{try{
       const response=await fetchDeadline(ORIGIN+'/api/delivery-map?card='+encodeURIComponent(card),{},READER_RESOURCE_TIMEOUT_MS);
-      if(!response.ok)return;const map=await response.json();if(!(map.resources||[]).length)return;
+      if(!response.ok)throw new Error('HTTP '+response.status);const map=await response.json();
       DELIVERY_RAIL_CACHE[card]={at:Date.now(),map};
       const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
       if(!modal||!active||active.id!==card||window.StrayDeliveryMap&&StrayDeliveryMap.isActive())return;
       const h=deliveryRailProjectionHtml(card,map,locs),sig=deliveryRailSignature(card,map,locs);
       if(h){READER_HTML[card]=h;READER_SIG[card]=sig;paintReaderRail(card,res,h,sig);requestAnimationFrame(alignSurfaceResourceRail);}
-    }catch(_){/* Mechanical Reader is the bounded fallback. */}})();
+    }catch(_){
+      const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
+      if(!modal||!active||active.id!==card||window.StrayDeliveryMap&&StrayDeliveryMap.isActive())return;
+      const h=deliveryRailWaitingHtml(card,'资源整理暂不可用',true),sig='delivery-error::'+card;
+      READER_HTML[card]=h;READER_SIG[card]=sig;paintReaderRail(card,res,h,sig);
+    }})();
     DELIVERY_RAIL_LOADS[card]=flight;return flight.finally(()=>{if(DELIVERY_RAIL_LOADS[card]===flight)delete DELIVERY_RAIL_LOADS[card];});
   }
   const READER_RESOURCE_TIMEOUT_MS=60000;
@@ -3430,6 +3439,7 @@
       let sig=JSON.stringify({card,resources:(d.resources||[]).map(x=>[x.id,x.title,x.subtitle,x.summary,x.category,x.importance,x.enrichment_state,x.status,x.mtime,x.resource_type]),locs:(locs||[]).map(x=>[x.type,x.ref_id,x.title])});
       const deliveryCached=DELIVERY_RAIL_CACHE[card],deliveryHtml=deliveryCached&&deliveryRailProjectionHtml(card,deliveryCached.map,locs);
       if(deliveryHtml){h=deliveryHtml;sig=deliveryRailSignature(card,deliveryCached.map,locs);}
+      else if(window.StrayDeliveryMap&&StrayDeliveryMap.compactRailHtml){h=deliveryRailWaitingHtml(card,'正在筛选当前任务真正相关的资源…',false);sig='delivery-pending::'+card;}
       READER_HTML[card]=h;READER_SIG[card]=sig;
       // Delivery Map and Reader share facts, not presentation ownership. A Reader
       // request started just before the user opens Delivery Map may finish later;

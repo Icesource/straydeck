@@ -3888,12 +3888,41 @@ RESOURCE_EVENTS_JSON = CACHE_DIR / "resource-events.json"   # DD-035 S4 transiti
 # elsewhere), so we refresh proactively on a timer rather than only on-view.
 # Kept lean: only two "free" optimizations survive — terminal resources are never
 # re-queried, and errored ones back off — everything else is just the interval.
-_RES_POLL_INTERVAL = 180.0        # current-map Provider facts every 3 min
+_RES_POLL_FOREGROUND_INTERVAL = 30.0   # currently open work surface
+_RES_POLL_BACKGROUND_INTERVAL = 180.0  # other active cards on the board
 _RES_POLL_IDLE_PAUSE = 7200.0     # pause polling if nobody's opened the dashboard in 2h
-_RES_POLL_TTL = 170.0             # leave margin before the next 3 min sweep
+_RES_POLL_FOREGROUND_TTL = 25.0   # leave margin before the next 30s sweep
+_RES_POLL_BACKGROUND_TTL = 170.0  # leave margin before the next 3 min sweep
 _RES_POLL_ACTIVE_DAYS = 30.0      # skip resources on cards untouched > 30 days
 _RES_POLL_BUDGET = 60             # per-cycle safety cap (well above the typical ~30 non-terminal)
 _DASHBOARD_LAST_VIEW = [0.0]      # wall-clock of the last /api/data render (drives idle-pause)
+_DELIVERY_MAP_VIEW_TTL = 75.0      # 30s browser poll + bounded scheduling jitter
+_DELIVERY_MAP_VIEWS: dict[str, float] = {}
+_DELIVERY_MAP_VIEWS_LOCK = threading.Lock()
+
+
+def _mark_delivery_map_view(root_id: str, now_ts: float | None = None) -> None:
+    """Remember a work-surface projection without making the browser authority."""
+    root_id = str(root_id or "")
+    if not root_id:
+        return
+    with _DELIVERY_MAP_VIEWS_LOCK:
+        _DELIVERY_MAP_VIEWS[root_id] = time.time() if now_ts is None else now_ts
+
+
+def _recent_delivery_roots(active_root_ids: set[str], *,
+                           now_ts: float | None = None) -> set[str]:
+    """Return roots whose Delivery Map is still being polled by an open surface."""
+    now_ts = time.time() if now_ts is None else now_ts
+    with _DELIVERY_MAP_VIEWS_LOCK:
+        stale = [
+            root_id for root_id, viewed_at in _DELIVERY_MAP_VIEWS.items()
+            if root_id not in active_root_ids
+            or now_ts - viewed_at > _DELIVERY_MAP_VIEW_TTL
+        ]
+        for root_id in stale:
+            _DELIVERY_MAP_VIEWS.pop(root_id, None)
+        return set(_DELIVERY_MAP_VIEWS) & active_root_ids
 
 
 def _now_iso() -> str:
@@ -3970,7 +3999,7 @@ def _resource_status_sweep(mindmap: dict, budget: int = 60,
         else:
             due = [a for _, a in _status_refresh.collect_due(
                 mindmap, sidecar, now_ts,
-                ttl_sec if ttl_sec is not None else _RES_POLL_TTL,
+                ttl_sec if ttl_sec is not None else _RES_POLL_BACKGROUND_TTL,
                 active_days if active_days is not None else _RES_POLL_ACTIVE_DAYS)]
             if allowed_identities is not None:
                 due = [
@@ -4067,13 +4096,15 @@ def _attach_dimmed(mindmap: dict) -> int:
 
 
 def _resource_poll_loop() -> None:
-    """Refresh only non-terminal Provider facts in active delivery projections."""
+    """Refresh foreground delivery facts at 30s and other active facts at 3m."""
     if _status_refresh is None:
         return
+    last_background_sweep = 0.0
     while True:
-        time.sleep(_RES_POLL_INTERVAL)
+        time.sleep(_RES_POLL_FOREGROUND_INTERVAL)
         try:
-            if time.time() - _DASHBOARD_LAST_VIEW[0] > _RES_POLL_IDLE_PAUSE:
+            now_ts = time.time()
+            if now_ts - _DASHBOARD_LAST_VIEW[0] > _RES_POLL_IDLE_PAUSE:
                 continue                           # idle — skip this cycle
             mm = json.loads(DASHBOARD_JSON.read_text())
             _attach_resource_urls(mm)              # backfill urls
@@ -4084,11 +4115,31 @@ def _resource_poll_loop() -> None:
                 if not card.get("parent_id")
                 and str(card.get("work_state") or "active") == "active"
             }
-            identities = _delivery_map.current_provider_identities(
-                CACHE_DIR, active_root_ids=active_roots)
-            evs = _resource_status_sweep(
-                mm, budget=_RES_POLL_BUDGET,
-                allowed_identities=identities)
+            foreground_roots = _recent_delivery_roots(
+                active_roots, now_ts=now_ts)
+            evs = []
+            remaining_budget = _RES_POLL_BUDGET
+            if foreground_roots:
+                foreground_identities = _delivery_map.current_provider_identities(
+                    CACHE_DIR, active_root_ids=foreground_roots)
+                foreground_budget = min(
+                    remaining_budget, len(foreground_identities))
+                if foreground_budget:
+                    evs.extend(_resource_status_sweep(
+                        mm, budget=foreground_budget,
+                        ttl_sec=_RES_POLL_FOREGROUND_TTL,
+                        allowed_identities=foreground_identities))
+                    remaining_budget -= foreground_budget
+            if now_ts - last_background_sweep >= _RES_POLL_BACKGROUND_INTERVAL:
+                background_roots = active_roots - foreground_roots
+                if background_roots and remaining_budget:
+                    background_identities = _delivery_map.current_provider_identities(
+                        CACHE_DIR, active_root_ids=background_roots)
+                    evs.extend(_resource_status_sweep(
+                        mm, budget=remaining_budget,
+                        ttl_sec=_RES_POLL_BACKGROUND_TTL,
+                        allowed_identities=background_identities))
+                last_background_sweep = now_ts
             if evs:
                 print(f"[resource-poll] {len(evs)} status transition(s)")
         except Exception:
@@ -6030,6 +6081,27 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 resource_overrides=resource_overrides,
                 dependency_overrides=dependency_overrides,
             )
+            _mark_delivery_map_view(root_id)
+            # Opening the work surface is itself a bounded, high-intent signal:
+            # never expose an unfiltered Reader inventory for up to 45 minutes
+            # while waiting for the quiet fallback.  One pending job/backoff per
+            # root is still enforced inside DeliveryMapService.refresh().
+            if ((q.get("refresh") or [""])[0] not in {"1", "true", "yes"}
+                    and result.get("map_state") in {"deterministic", "stale"}):
+                scheduled = _DELIVERY_MAP.refresh(
+                    root, cards, resources_by_card,
+                    resource_overrides=resource_overrides,
+                    dependency_overrides=dependency_overrides,
+                )
+                if (_DELIVERY_MAP_COORDINATOR is not None
+                        and scheduled is not False):
+                    _DELIVERY_MAP_COORDINATOR.mark_dispatched(root_id)
+                if scheduled:
+                    result = _DELIVERY_MAP.assemble(
+                        root, cards, resources_by_card,
+                        resource_overrides=resource_overrides,
+                        dependency_overrides=dependency_overrides,
+                    )
         except KeyError as error:
             return self._reply(404, {"error": str(error)})
         except RuntimeError as error:
@@ -6058,6 +6130,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 resource_overrides=store.resource_overrides(root_id),
                 dependency_overrides=store.resource_dependency_overrides(root_id),
             )
+            _mark_delivery_map_view(root_id)
             resource = next((
                 row for row in projection.get("resources") or []
                 if row.get("id") == resource_id
@@ -9544,7 +9617,7 @@ def serve(open_browser: bool = True, lan: bool = False):
                     and (shutil.which("a1") or shutil.which("gh"))):
                 threading.Thread(target=_resource_poll_loop, daemon=True,
                                  name="ccw-resource-poll").start()
-                print("[serve] resource poll: current map every 3 min (idle pause 2h)",
+                print("[serve] resource poll: foreground 30s, board 3 min (idle pause 2h)",
                       file=sys.stderr)
 
             if (_DELIVERY_MAP is not None and _DELIVERY_MAP.enabled

@@ -49,7 +49,7 @@ MR 6       文档 4       Issue 2       工作项 3
 核心规则：
 
 1. 只有 MR/PR 可以进入合并依赖关系；其他资源不能成为伪阶段或伪步骤。实现内部按“有方向且不能绕回原点”的关系计算，产品界面不暴露 DAG 等图论术语；
-2. MR 之间只保存带证据、已确认的直接依赖，合并顺序由纯派生层机械推导，不存第二份合并计划；
+2. MR 之间只采用 Summary Agent 梳理出的直接依赖；后端完成端点、事实存在性与无环校验后立即生效，合并顺序由纯派生层机械推导，不存第二份合并计划；
 3. Issue、Doc、Diff、CI、Report、Deploy、Link 通过 `scope` 附着到整项交付或一组 MR；
 4. 同一个资源 identity 在一份 Snapshot 中只出现一次，多个 MR 只保存引用；
 5. 右翼是稳定交付导航，中央是可读合并顺序；两者只在信息密度上不同，不引入另一套组织模型；
@@ -65,12 +65,12 @@ MR 6       文档 4       Issue 2       工作项 3
 |---|---|---|
 | 资源是否存在、类型、仓库、状态、打开目标 | `ResourceFact` / Provider | 读取和展示 |
 | 哪些资源值得呈现、属于哪项交付、附件作用域与解释 | Summary Agent | 按数组顺序投影，不二次分类 |
-| MR 依赖候选与理由 | Summary Agent | 显示“待确认”，不参与排序 |
-| MR 依赖确认 | Provider 的明确关系或用户确认 | 校验后参与拓扑排序 |
-| 用户保留、移出和确认关系 | Resource Override | 高于下一次 Summary 整理 |
+| MR 直接依赖与理由 | Summary Agent | 校验通过后直接参与拓扑排序 |
+| Provider 明确依赖 | ResourceFact / Provider | 高于 Summary，并参与拓扑排序 |
+| 用户保留、移出和关系纠错 | Resource Override | 高于下一次 Summary 整理 |
 | 拓扑层、可合并状态、默认打开地址 | 纯派生 resolver | 不持久化为另一份计划 |
 
-AI 不得发明 MR、URL、SHA、Provider 状态、依赖确认或资源所有权。UI 也不得根据标题、仓库相同、
+AI 不得发明 MR、URL、SHA、Provider 状态或资源所有权；它可以基于已有任务证据梳理直接依赖。UI 不得根据标题、仓库相同、
 创建时间或常见研发流程自行补边。
 
 ## 4. 固定资源语法
@@ -138,6 +138,7 @@ AI 不得发明 MR、URL、SHA、Provider 状态、依赖确认或资源所有�
       ]
     }
   ],
+  "standalone_resource_ids": ["doc::runbook"],
   "unplaced_mr_ids": ["mr::plugin::205"]
 }
 ```
@@ -147,19 +148,20 @@ AI 不得发明 MR、URL、SHA、Provider 状态、依赖确认或资源所有�
 - `mr_ids`、`attachments.resource_id` 和依赖端点必须命中同批 `ResourceFact`；
 - 一个 MR 只能属于当前 Snapshot 中的一项 Delivery；共享非 MR 资源可以作用于多个 Delivery；
 - `dependency_edges` 只接受 MR→MR，方向永远是 `dependent` 等待 `prerequisite`；
-- `state=proposed` 的边可显示理由但绝不参与拓扑层；
+- Summary 输出的依赖边在端点校验后进入 confirmed 子图，不要求用户逐条确认；
 - confirmed 子图必须无环；出现环时拒绝新 Snapshot，继续展示 last-good；
 - `scope.kind=mrs` 的 id 必须是对应 Delivery 的子集；空子集非法；
+- `standalone_resource_ids` 只允许当前候选中的非 MR 资源，用于无 MR 会话或无法自然附着到某个 MR 的少量关键资料；
 - UI 只按 ResourceFact 的事实类型生成 `MR / 文档 / Issue / 工作项` 四个入口，不在每个 Tab 内自行推断阶段、归属组或优先级；同一资源 identity 仍只投影一次。
 
 ### 5.1 拓扑层与并行语义
 
-拓扑层只从 `state=confirmed` 的边机械生成。图中同一层表示“确认关系中没有先后”，但只有
+拓扑层只从校验通过的 `state=confirmed` 直接边机械生成。图中同一层表示“当前梳理没有先后”，但只有
 `dependency_coverage=confirmed` 时才可以标成“可并行”；若覆盖仍为 `partial`，文案必须是
-“尚无确认顺序”，不能承诺安全并行。
+“关系尚未完整梳理”，不能承诺安全并行。
 
 没有边不等于并行。一个刚被发现、尚未经过 Summary 整理的 MR 先进入 `unplaced_mr_ids`，在右翼显示
-低干扰“待归位”；新 Snapshot 成功后才原子进入骨架。系统不能按仓库、时间或编号猜测位置。
+低干扰“关系待整理”；新 Snapshot 成功后才原子进入骨架。系统不能按仓库、时间或编号猜测位置。
 
 ### 5.2 合并门槛与当前工作面
 
@@ -180,6 +182,7 @@ mergeable_now = own_gate_ready
 ### 5.3 稳定性与动态更新
 
 - CI、评论、评审、部署等 Provider 状态只在原位置更新；
+- 当前工作面持续查看的 Card 家族每 30 秒刷新一次 Provider；其他活跃看板 Card 每 3 分钟刷新一次；
 - 已合并 MR 在本次 Delivery 结束前保留在原拓扑层并压缩显示，不突然消失；
 - 新结构由 revision 原子替换，旧图在整理中继续可用；
 - 被新 MR 替代时，旧 MR 保留 `replaced_by` 谱系和最后状态，依赖必须重新确认，不自动继承；
@@ -258,7 +261,7 @@ MR/Delivery。UI 统一调用 `resolveOpenTarget(resource_id, mr_context?)`，�
 - 悬浮 MR 时只增强与它直接相连的边和节点，其余行低对比退后；离开后立即恢复，不保存另一份选择模型；
 - 已合并 MR 保留原位置并整体置灰，悬浮或成为关系端点时才暂时提亮；Provider 实时更新只改原行状态，不重排行；
 - 文档、Issue 和工作项 Tab 使用单层行，点击按默认 resolver 打开。UI 不在 Tab 内再做“共用/特定任务”“阶段/波次”等二次分类；
-- `unplaced_mr_ids` 在 MR Tab 底部以低干扰“关系待确认”收口，不猜测位置，也不画虚构依赖；
+- `unplaced_mr_ids` 在 MR Tab 底部以低干扰“关系待整理”收口，不猜测位置，也不画虚构依赖；
 - 约 302px 右翼中 MR 主标题不小于 12px；不依赖 hover 也能辨认任务、仓库、主要状态和三类 gate。
 
 ### 7.2 中央 Resource Workspace
@@ -279,7 +282,7 @@ MR/Delivery。UI 统一调用 `resolveOpenTarget(resource_id, mr_context?)`，�
 ## 8. 失败与降级
 
 - Snapshot 超时/校验失败：继续显示 last-good，并给出 `error · 可重试`；
-- 首次无 Snapshot：右翼显示真实 ResourceFacts 的有界机械入口，不伪造关系；
+- 首次无 Snapshot：只显示强证据 MR 和用户保留项，并立即异步触发 Summary；非 MR 资源在 AI 筛选前不回退为机械库存；
 - Provider URL 失效：resolver 返回明确错误和可重试状态，不静默打开旧地址；
 - 依赖环或端点缺失：整份结构更新被拒绝，保留旧图并在诊断抽屉列出错误；
 - 文档多活跃 occurrence 无 canonical：显示选择器，不能把数组第一项当默认版本。

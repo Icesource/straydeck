@@ -10,10 +10,31 @@ async function mount(page) {
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     const card = { id: 'card-1', name: 'MR 登录', agent: 'codex', status: 'active', level: 1, sessions: ['sid-1'], artifacts: [] };
     const remote = { id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url', resource_type: 'mr', title: '登录态 MR', subtitle: 'repo · !1', status: 'open', url: 'https://code.example/mr/1' };
+    const delivery = {
+      root_card_id: 'card-1', map_state: 'ready', candidate_revision: 'one',
+      summary: '登录态 MR', deliveries: [], resources: [{
+        id: 'rid-mr', type: 'MR', title: '登录态 MR', status: 'open',
+        repo: 'repo', repo_full: 'group/repo', url: remote.url,
+      }],
+      unplaced_mrs: [{
+        id: 'rid-mr', type: 'MR', title: '登录态 MR', status: 'open',
+        repo: 'repo', repo_full: 'group/repo', url: remote.url,
+        merged: false, tone: 'warn', owner_card_ids: ['card-1'],
+        gates: {
+          ci: { state: 'unknown' }, review: { state: 'unknown' },
+          comments: { state: 'unknown' },
+        },
+      }],
+    };
     window.fetch = url => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card] }] }, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources: [remote], state: {} });
+      if (u.includes('/api/delivery-map/open-target')) return ok({
+        state: 'ready', kind: 'remote', resource_id: remote.id,
+        reader_resource_id: remote.id, url: remote.url,
+      });
+      if (u.includes('/api/delivery-map')) return ok(delivery);
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
       return ok({});
     };
@@ -26,12 +47,12 @@ async function mount(page) {
     document.documentElement.classList.add('surface-host'); document.body.classList.add('surface-mode');
     await loadData(); const modal = getTermModal(); addTerm('sid-1', 'about:blank', true); _revealTerm(modal); setActiveTerm('sid-1');
   });
-  await expect(page.locator('.reader-res', { hasText: '登录态 MR' })).toBeVisible();
+  await expect(page.locator('.dm-rail-mr', { hasText: '登录态 MR' })).toBeVisible();
 }
 
 test('browser mode keeps a remote resource inside the workbench reader', async ({ page }) => {
   await mount(page);
-  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await expect(page.locator('.readerpane')).toBeVisible();
   await expect(page.locator('.readerframe')).toHaveCount(1);
@@ -53,7 +74,7 @@ test('an installed companion does not pull the resource out of the workbench', a
     else Object.defineProperty(window, 'chrome', { configurable: true, value: { runtime } });
     STRAY_COMPANION = true;
   });
-  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   const sent = await page.evaluate(() => window.__COMPANION_MESSAGES);
   expect(sent).toHaveLength(0);
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
@@ -68,7 +89,7 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
       window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
     } } };
   });
-  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer'))).toEqual(expect.objectContaining({
     command: 'open_resource_viewer', args: expect.objectContaining({ url: 'https://code.example/mr/1' }),
   }));
@@ -134,7 +155,7 @@ test('a delayed MR open cannot reappear after switching to another card', async 
       return Promise.resolve();
     } } };
   });
-  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   await expect.poll(() => page.evaluate(() => typeof window.__RESOLVE_OLD_MR)).toBe('function');
   await page.evaluate(() => { addTerm('other-card', 'about:blank#other', true); setActiveTerm('other-card'); });
 
@@ -159,7 +180,7 @@ test('closing a workbench hides its native resource before dismissing the surfac
       window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
     } } };
   });
-  await page.locator('.reader-res', { hasText: '登录态 MR' }).click();
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'open_resource_viewer'))).toBe(true);
   await page.evaluate(() => hideTerm());
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);

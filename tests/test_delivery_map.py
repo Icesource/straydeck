@@ -108,7 +108,7 @@ def answer(prompt):
     }, ensure_ascii=False)
 
 
-def test_summary_edges_are_suggestions_until_confirmed():
+def test_summary_edges_directly_drive_the_validated_merge_order():
     root, cards, resources = family()
     candidates = delivery_map.build_candidates(root, cards, resources)
     revision = delivery_map.candidate_revision(root, cards, candidates)
@@ -119,29 +119,60 @@ def test_summary_edges_are_suggestions_until_confirmed():
         root, cards, candidates, revision,
     )
 
-    suggested = delivery_map.project(
+    projected = delivery_map.project(
         snapshot, root, cards, candidates, "ready",
     )
-    delivery = suggested["deliveries"][0]
-    assert [edge["state"] for edge in delivery["edges"]] == ["proposed", "proposed"]
-    assert delivery["waves"] == [["mr-core", "mr-desktop", "mr-docs"]]
-    assert delivery["coverage"] == "partial"
-
-    confirmed = delivery_map.project(
-        snapshot, root, cards, candidates, "ready",
-        dependency_overrides=[{
-            "dependent_resource_id": "mr-desktop",
-            "prerequisite_resource_id": "mr-core", "decision": "confirmed",
-        }, {
-            "dependent_resource_id": "mr-docs",
-            "prerequisite_resource_id": "mr-core", "decision": "confirmed",
-        }],
-    )
-    delivery = confirmed["deliveries"][0]
+    delivery = projected["deliveries"][0]
+    assert [edge["state"] for edge in delivery["edges"]] == ["confirmed", "confirmed"]
+    assert [edge["authority"] for edge in delivery["edges"]] == ["summary", "summary"]
     assert delivery["waves"] == [["mr-core"], ["mr-desktop", "mr-docs"]]
     assert delivery["coverage"] == "confirmed"
     assert delivery["mrs"][1]["waiting_for"] == []
     assert delivery["mrs"][1]["own_gate_ready"] is False
+
+
+def test_summary_selects_a_bounded_doc_only_rail_without_mr_inventory():
+    root = {"id": "root", "name": "长期设计会话", "generation": 1}
+    resources = {"root": [{
+        "id": f"doc-{index}", "card_id": "root", "type": "file",
+        "kind": "markdown", "title": f"历史资料 {index}",
+        "locator": f"docs/history-{index}.md", "fingerprint": f"v{index}",
+    } for index in range(30)]}
+    candidates = delivery_map.build_candidates(root, [root], resources)
+    revision = delivery_map.candidate_revision(root, [root], candidates)
+    snapshot = delivery_map.validate_snapshot(json.dumps({
+        "summary": "只保留当前仍有用的设计依据。",
+        "deliveries": [],
+        "standalone_resource_ids": ["doc-3", "doc-17"],
+        "unplaced_mr_ids": [],
+    }), root, [root], candidates, revision)
+
+    projected = delivery_map.project(
+        snapshot, root, [root], candidates, "ready")
+
+    assert [row["id"] for row in projected["resources"]] == ["doc-3", "doc-17"]
+    assert projected["standalone_resource_ids"] == ["doc-3", "doc-17"]
+
+
+def test_summary_cycle_is_rejected_before_replacing_last_good():
+    root, cards, resources = family()
+    candidates = delivery_map.build_candidates(root, cards, resources)
+    with pytest.raises(ValueError, match="dependency cycle"):
+        delivery_map.validate_snapshot(json.dumps({
+            "summary": "错误循环",
+            "deliveries": [{
+                "id": "cycle", "title": "cycle", "summary": "cycle",
+                "mr_ids": ["mr-core", "mr-desktop"],
+                "dependency_coverage": "confirmed",
+                "dependency_edges": [
+                    {"dependent": "mr-core", "prerequisite": "mr-desktop"},
+                    {"dependent": "mr-desktop", "prerequisite": "mr-core"},
+                ],
+                "attachments": [],
+            }],
+            "standalone_resource_ids": [], "unplaced_mr_ids": ["mr-docs"],
+        }), root, cards, candidates,
+            delivery_map.candidate_revision(root, cards, candidates))
 
 
 def test_one_document_is_shared_without_inventing_review_occurrences():

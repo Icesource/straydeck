@@ -83,6 +83,9 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
       { id: 'doc::57', card_id: 'card-root', type: 'file', kind: 'markdown', title: 'DD-057 · 交付依赖地图' },
       { id: 'diff::provider', card_id: 'card-root', type: 'diff', kind: 'diff', title: 'Provider 读取路径' },
       { id: 'report::visual', card_id: 'card-root', type: 'url', kind: 'url', resource_type: 'report', title: '1280 / 1720 视觉验收', url: 'https://reports.test/visual' },
+      // Reader facts may contain long-session history.  The right rail must use
+      // only the Summary-selected Delivery projection, never this inventory.
+      { id: 'doc::old', card_id: 'card-root', type: 'file', kind: 'markdown', title: '过期历史资料，不应展示' },
     ];
     window.__OPENED = [];
     window.open = url => { window.__OPENED.push(url); return null; };
@@ -132,6 +135,7 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   await expect(page.locator('.termres .dm-resource-tab').nth(2)).toContainText('Issue 1');
   await expect(page.locator('.termres .dm-resource-tab').nth(3)).toContainText('工作项 2');
   await expect(page.locator('.termres [data-dm-panel="MR"] .dm-rail-mr')).toHaveCount(6);
+  await expect(page.locator('.termres')).not.toContainText('过期历史资料');
   await nav.click();
 
   await expect(page.locator('.delivery-map-pane')).toBeVisible();
@@ -144,6 +148,8 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   await expect(page.locator('.dm-shared-resource')).toHaveCount(2);
   await expect(page.locator('.dm-connectors')).toHaveCount(0);
   await expect(page.locator('.dm-node, .dm-wave-btn, .dm-inspector')).toHaveCount(0);
+  await expect(page.locator('[data-dm-dependency]')).toHaveCount(0);
+  await expect(page.locator('.delivery-map-pane')).not.toContainText('待确认');
   await expect(page.locator('.termres .dm-rail-mr')).toHaveCount(6);
   await expect(page.locator('.termres .dm-rail-wave,.termres .dm-rail-group')).toHaveCount(0);
   await expect(page.locator('.termres .dm-dependency-graph .edge')).toHaveCount(7);

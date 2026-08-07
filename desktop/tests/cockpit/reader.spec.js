@@ -7,7 +7,7 @@ const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 test.use({ viewport: { width: 1920, height: 1080 } });
 
-test('V3 workbench aligns hierarchy identity tabs curated resources and stable reader state', async ({ page }) => {
+test('Reader fallback preserves content and tab state when Delivery Map JS is unavailable', async ({ page }) => {
   const pageErrors = []; page.on('pageerror', err => pageErrors.push(String(err)));
   await page.addInitScript(() => {
     window.__READER_SAVES = [];
@@ -96,7 +96,13 @@ test('V3 workbench aligns hierarchy identity tabs curated resources and stable r
   });
   await page.goto(COCKPIT+'?k=lan-token');
   await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
-  await page.evaluate(async () => { document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal(),frame=addTerm('sid-1','about:blank',true);frame.dataset.ready='1';_revealTerm(modal);setActiveTerm('sid-1'); });
+  await page.evaluate(async () => {
+    // Normal work surfaces use the AI-screened Delivery rail (covered by
+    // delivery-map.spec.js).  This file owns the lower-level Reader fallback,
+    // so explicitly model the exceptional partial-deploy/asset-failure case.
+    window.StrayDeliveryMap=null;
+    document.documentElement.classList.add('surface-host');document.body.classList.add('surface-mode');await loadData(); const modal=getTermModal(),frame=addTerm('sid-1','about:blank',true);frame.dataset.ready='1';_revealTerm(modal);setActiveTerm('sid-1');
+  });
 
   const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
   await expect(page.locator('.termside .ws-kicker')).toHaveText('当前卡片家族');
