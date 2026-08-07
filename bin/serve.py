@@ -697,6 +697,7 @@ def _control_terminal_tabs_doc(store=None) -> dict:
     projection = store.workbench_terminal_projection()
     workbench = projection["workbench"]
     identities = dict(projection["identities"])
+    card_meta = dict(projection.get("cards") or {})
     tab_refs = workbench.get("open_tab_refs") or workbench.get("open_card_ids") or []
     for tab_ref in tab_refs:
         identity = _chat_tab_identity(tab_ref)
@@ -711,6 +712,15 @@ def _control_terminal_tabs_doc(store=None) -> dict:
         if str(tab_ref).startswith("chat::"):
             item["kind"] = "chat"
             item["agent"] = str(tab_ref).split("::", 1)[1]
+        else:
+            meta = card_meta.get(str(tab_ref)) or {}
+            item.update({
+                "card_id": str(meta.get("card_id") or tab_ref),
+                "name": str(meta.get("name") or ""),
+                "agent": str(meta.get("agent") or ""),
+                "parent_card_id": str(meta.get("parent_card_id") or ""),
+                "parent_sid": str(meta.get("parent_identity") or ""),
+            })
         tabs.append(item)
     return {
         "sids": [tab["sid"] for tab in tabs],
@@ -3012,23 +3022,65 @@ def _rekey_bound_card_terminals(store=None) -> list[tuple[str, str]]:
         }
     except Exception:
         return []
+    def same_holder(left: dict, right: dict) -> bool:
+        left_id = str((left or {}).get("holder_id") or "")
+        right_id = str((right or {}).get("holder_id") or "")
+        if left_id and right_id:
+            return left_id == right_id
+        left_exact = (
+            str((left or {}).get("holder") or ""),
+            str((left or {}).get("holder_namespace") or ""),
+            str((left or {}).get("name") or ""),
+        )
+        right_exact = (
+            str((right or {}).get("holder") or ""),
+            str((right or {}).get("holder_namespace") or ""),
+            str((right or {}).get("name") or ""),
+        )
+        return bool(left_exact[0] and left_exact[2] and left_exact == right_exact)
+
+    def adapter_score(value: dict) -> tuple[int, int, float]:
+        return (
+            int(value.get("pid") is not None and value.get("port") is not None),
+            int(bool(value.get("adapter_id"))),
+            float(value.get("spawned_at") or 0),
+        )
+
     rekeyed: list[tuple[str, str]] = []
     for identity, ent in list(_TERMINALS.items()):
+        if identity not in _TERMINALS:
+            continue
         card_id = str((ent or {}).get("card_id") or "")
         current_sid = current_by_card.get(card_id, "")
         if not card_id or not current_sid or current_sid == identity:
             continue
         existing = _TERMINALS.get(current_sid)
         if existing is not None:
-            # Never alias one Card to two live drivers. A conflicting current
-            # identity requires explicit diagnosis rather than choosing one.
+            # A rollover can be observed twice: first as a holder-only current
+            # SID and then as the still-live adapter under its immutable old
+            # route.  When both projections prove the exact same holder, fold
+            # them into one current identity and keep the stronger adapter.
+            # Different holders are different drivers and remain diagnostic;
+            # never choose between them here.
+            if same_holder(ent, existing):
+                winner = max((ent, existing), key=adapter_score)
+                _TERMINALS.pop(identity, None)
+                _TERMINALS.pop(current_sid, None)
+                winner["session_id"] = current_sid
+                _TERMINALS[current_sid] = winner
+                rekeyed.append((identity, current_sid))
             continue
         moved = _TERMINALS.pop(identity)
         moved["session_id"] = current_sid
         _TERMINALS[current_sid] = moved
         rekeyed.append((identity, current_sid))
     if rekeyed:
-        _persist_terminal_registry()
+        if not _persist_terminal_registry():
+            print(
+                "[serve] deferred bound terminal rekey persistence: "
+                + ", ".join(old + "->" + new for old, new in rekeyed),
+                file=sys.stderr,
+            )
         for old_identity, current_sid in rekeyed:
             _replace_terminal_tab_identity(old_identity, current_sid)
     return rekeyed

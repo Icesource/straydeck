@@ -1488,7 +1488,35 @@ class Store:
                     if int(card["generation"]) != int(item["generation"]):
                         raise StaleGenerationError(
                             f"terminal runtime generation {item['generation']} is stale")
-                old = current.get(identity) or by_route.get(item["route_key"])
+                identity_row = current.get(identity)
+                route_row = by_route.get(item["route_key"])
+                # A Session rollover may briefly leave two projections for the
+                # same holder: the newly-current identity (holder-only) and the
+                # still-live adapter under its immutable old route.  Converging
+                # them selects both the target identity and the old route, so
+                # remove the route incumbent before updating the target row.
+                # Looking up with ``identity OR route`` used to choose only the
+                # identity row and then hit the route UNIQUE constraint, which
+                # poisoned every later terminal registry write.
+                if (
+                    identity_row is not None and route_row is not None
+                    and identity_row["identity_key"] != route_row["identity_key"]
+                ):
+                    if (
+                        route_row["adapter_id"]
+                        and route_row["adapter_id"] != item["adapter_id"]
+                    ):
+                        con.execute(
+                            "UPDATE terminal_adapter_instances "
+                            "SET state='retiring',updated_at=? "
+                            "WHERE id=? AND state IN ('reserved','active')",
+                            (now, route_row["adapter_id"]),
+                        )
+                    con.execute(
+                        "DELETE FROM terminal_runtime WHERE identity_key=?",
+                        (route_row["identity_key"],),
+                    )
+                old = identity_row or route_row
                 if old and old["identity_key"] != identity:
                     if (
                         old["adapter_id"]
@@ -2300,19 +2328,37 @@ class Store:
                 if ref not in SYSTEM_TAB_REFS
             ))
             identities: dict[str, str] = {}
+            cards: dict[str, dict[str, Any]] = {}
             if card_ids:
                 placeholders = ",".join("?" for _ in card_ids)
                 for row in con.execute(
-                    "SELECT c.id,c.current_session_id,a.token "
+                    "SELECT c.id,c.name,c.agent,c.parent_id,c.current_session_id,"
+                    "a.token,p.current_session_id AS parent_session_id,"
+                    "pa.token AS parent_token "
                     "FROM cards c LEFT JOIN launch_attempts a "
                     "ON a.id=c.current_attempt_id "
+                    "LEFT JOIN cards p ON p.id=c.parent_id "
+                    "LEFT JOIN launch_attempts pa ON pa.id=p.current_attempt_id "
                     f"WHERE c.id IN ({placeholders})",
                     card_ids,
                 ):
                     identity = row["current_session_id"] or row["token"]
                     if identity:
                         identities[row["id"]] = str(identity)
-            return {"workbench": workbench, "identities": identities}
+                        cards[row["id"]] = {
+                            "card_id": str(row["id"]),
+                            "name": str(row["name"] or ""),
+                            "agent": str(row["agent"] or ""),
+                            "parent_card_id": str(row["parent_id"] or ""),
+                            "parent_identity": str(
+                                row["parent_session_id"] or row["parent_token"] or ""
+                            ),
+                        }
+            return {
+                "workbench": workbench,
+                "identities": identities,
+                "cards": cards,
+            }
 
     def resolve_card_id(self, identity: str) -> str | None:
         """Resolve an opaque card id, Session id, or launch token.

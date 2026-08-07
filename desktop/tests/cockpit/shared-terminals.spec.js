@@ -360,6 +360,32 @@ test('a slow terminal open may finish in background but cannot steal the newer a
   await expect(page.locator('iframe[data-sid="fast-B"]')).toHaveCount(1);
 });
 
+test('Codex rollover keeps the stable Card title instead of showing the new sid', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'rollover-sid', url: 'about:blank#rollover' }],
+    tabState: {
+      sids: ['rollover-sid'], active: 'rollover-sid',
+      tabs: [{
+        sid: 'rollover-sid', kind: 'card', card_id: 'card::stable-game',
+        name: 'Clockwork Folktale 游戏项目', agent: 'codex',
+        parent_card_id: '', parent_sid: '',
+      }],
+    },
+  });
+  await page.evaluate(async () => {
+    await window.serverTerminalTabs();
+    const modal = window.getTermModal();
+    WORKBENCH.dispatch({ type: 'TABS_REPLACE', sids: ['rollover-sid'], active: 'rollover-sid' });
+    modal.dataset.sid = 'rollover-sid';
+    window.renderTermTabs('rollover-sid');
+    window.renderTermIdentity('rollover-sid');
+  });
+
+  await expect(page.locator('.ttab')).toContainText('Clockwork Folkta…');
+  await expect(page.locator('.termidentity')).toContainText('Clockwork Folktale 游戏项目');
+  await expect(page.locator('.ttab')).not.toContainText('rollover');
+});
+
 test('rapid cross-window intents are independently sent with causal timestamps', async ({ page }) => {
   await mount(page);
   await page.evaluate(async () => {

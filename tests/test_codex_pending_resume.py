@@ -195,6 +195,56 @@ def test_bound_replacement_session_rekeys_the_same_card_terminal(tmp_path, monke
     assert rekeys == [("old-sid", "new-sid")]
 
 
+def test_bound_replacement_converges_duplicate_projection_for_same_holder(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        agent="codex", idempotency_key="duplicate-holder",
+        launch_token="duplicate-launch",
+    )
+    store.bind_session(
+        sid="old-sid", agent="codex", launch_token="duplicate-launch",
+        event_id="bind-duplicate-old",
+    )
+    store.bind_session(
+        sid="new-sid", agent="codex", source="resume",
+        card_id=created["card_id"], expected_generation=created["generation"],
+        event_id="bind-duplicate-new",
+    )
+    holder = {
+        "holder": "tmux", "holder_namespace": "stray",
+        "name": "stray-old", "holder_id": "holder::same",
+        "card_id": created["card_id"], "generation": created["generation"],
+    }
+    terminals = {
+        "old-sid": {
+            **holder, "session_id": "old-sid", "route_key": "old-route",
+            "adapter_id": "adapter::live", "pid": 42, "port": 9001,
+            "spawned_at": 10,
+        },
+        "new-sid": {
+            **holder, "session_id": "new-sid", "route_key": "new-sid",
+            "adapter_id": None, "pid": None, "port": None,
+            "spawned_at": 20,
+        },
+    }
+    persisted = []
+    monkeypatch.setattr(serve, "_TERMINALS", terminals)
+    monkeypatch.setattr(
+        serve, "_persist_terminal_registry",
+        lambda: persisted.append(dict(serve._TERMINALS)) or True,
+    )
+    monkeypatch.setattr(serve, "_replace_terminal_tab_identity", lambda *_: None)
+
+    assert serve._rekey_bound_card_terminals(store) == [("old-sid", "new-sid")]
+    assert list(terminals) == ["new-sid"]
+    assert terminals["new-sid"]["adapter_id"] == "adapter::live"
+    assert terminals["new-sid"]["route_key"] == "old-route"
+    assert terminals["new-sid"]["session_id"] == "new-sid"
+    assert len(persisted) == 1
+
+
 def test_failed_provisional_runtime_never_deletes_card_tab_intent(tmp_path, monkeypatch):
     created = tmp_path / "created-cards.json"
     created.write_text(json.dumps({

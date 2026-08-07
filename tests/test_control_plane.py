@@ -433,6 +433,53 @@ def test_terminal_holder_ledger_survives_rekey_and_projection_close(store):
     assert store.terminal_holders()[0]["state"] == "stopped"
 
 
+def test_terminal_rollover_converges_current_identity_and_old_route(store):
+    launch = store.create_card(
+        agent="codex", idempotency_key="rollover-route",
+        launch_token="rollover-launch",
+    )
+    holder = {
+        "kind": "card", "card_id": launch["card_id"],
+        "generation": launch["generation"], "holder": "tmux",
+        "holder_namespace": "isolated-socket", "name": "stray-rollover",
+        "agent": "codex", "spawned_at": 1.0,
+    }
+    old = store.sync_terminal_runtime({
+        "old-sid": {
+            **holder, "route_key": "old-route", "session_id": "old-sid",
+            "adapter_id": "adapter::rollover", "pid": 101, "port": 8101,
+        },
+    })["old-sid"]
+    # Reproduce the interrupted handoff found in production: a holder-only row
+    # already owns the new SID while the adapter row still owns the old route.
+    store.sync_terminal_runtime({
+        "old-sid": {
+            **holder, "route_key": "old-route", "session_id": "new-sid",
+            "holder_id": old["holder_id"], "adapter_id": "adapter::rollover",
+            "pid": 101, "port": 8101,
+        },
+        "new-sid": {
+            **holder, "route_key": "new-sid", "session_id": "new-sid",
+            "holder_id": old["holder_id"], "pid": None, "port": None,
+            "adapter_status": "disconnected",
+        },
+    })
+
+    written = store.sync_terminal_runtime({
+        "new-sid": {
+            **holder, "route_key": "old-route", "session_id": "new-sid",
+            "holder_id": old["holder_id"], "adapter_id": "adapter::rollover",
+            "pid": 101, "port": 8101,
+        },
+    })
+
+    assert list(written) == ["new-sid"]
+    assert written["new-sid"]["route_key"] == "old-route"
+    assert written["new-sid"]["adapter_id"] == "adapter::rollover"
+    assert [row["identity_key"] for row in store.terminal_runtimes()] == ["new-sid"]
+    assert store.audit()["ok"] is True
+
+
 def test_terminal_holder_exact_process_cannot_be_claimed_by_two_cards(store):
     one = store.create_card(
         agent="codex", idempotency_key="holder-one", launch_token="holder-one",
@@ -1243,6 +1290,16 @@ def test_workbench_terminal_projection_uses_current_session_or_attempt_token(sto
     assert projection["identities"] == {
         bound["card_id"]: "bound-session",
         pending["card_id"]: retried["token"],
+    }
+    assert projection["cards"] == {
+        bound["card_id"]: {
+            "card_id": bound["card_id"], "name": "", "agent": "claude",
+            "parent_card_id": "", "parent_identity": "",
+        },
+        pending["card_id"]: {
+            "card_id": pending["card_id"], "name": "", "agent": "claude",
+            "parent_card_id": "", "parent_identity": "",
+        },
     }
 
 

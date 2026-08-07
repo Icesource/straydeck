@@ -227,8 +227,16 @@ def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
         "sids": ["sid-compact-first", "new-compact-second"],
         "active": "new-compact-second",
         "tabs": [
-            {"sid": "sid-compact-first", "kind": "card"},
-            {"sid": "new-compact-second", "kind": "card"},
+            {
+                "sid": "sid-compact-first", "kind": "card",
+                "card_id": first["card_id"], "name": "", "agent": "claude",
+                "parent_card_id": "", "parent_sid": "",
+            },
+            {
+                "sid": "new-compact-second", "kind": "card",
+                "card_id": second["card_id"], "name": "", "agent": "claude",
+                "parent_card_id": "", "parent_sid": "",
+            },
         ],
     }
 
