@@ -169,6 +169,38 @@ def test_process_codex_file_rebuilds_unchanged_legacy_summary_once(tmp_path, mon
     assert state[str(rollout)]["summary_version"] == extract_mod._CODEX_SUMMARY_VERSION
     assert extract_mod.process_codex_file(rollout, state) is False
 
+
+def test_codex_only_main_does_not_require_claude_projects_dir(tmp_path, monkeypatch):
+    rollout = _write_rollout(tmp_path, [
+        {"type": "session_meta", "timestamp": "2026-08-07T02:00:00Z",
+         "payload": {"id": "SID-CODEX-ONLY", "cwd": str(tmp_path),
+                     "timestamp": "2026-08-07T02:00:00Z"}},
+        {"type": "event_msg", "timestamp": "2026-08-07T02:00:01Z",
+         "payload": {"type": "user_message", "message": "finish onboarding"}},
+    ])
+    cache = tmp_path / "cache"
+
+    class EmptyClaudeTranscript:
+        def iter_sessions(self):
+            return []
+
+    class OneCodexTranscript:
+        def iter_sessions(self):
+            return [rollout]
+
+    monkeypatch.setattr(extract_mod, "PROJECTS_DIR", tmp_path / "missing-claude-projects")
+    monkeypatch.setattr(extract_mod, "CACHE_DIR", cache)
+    monkeypatch.setattr(extract_mod, "SESSIONS_DIR", cache / "sessions")
+    monkeypatch.setattr(extract_mod, "STATE_FILE", cache / "state.json")
+    monkeypatch.setattr(extract_mod, "_TRANSCRIPT", EmptyClaudeTranscript())
+    monkeypatch.setattr(extract_mod, "_CODEX_TRANSCRIPT", OneCodexTranscript())
+    monkeypatch.setattr(extract_mod, "_codex_ingest_enabled", lambda: True)
+
+    assert extract_mod.main() == 0
+    saved = json.loads((cache / "sessions" / "SID-CODEX-ONLY.json").read_text())
+    assert saved["agent"] == "codex"
+    assert saved["first_user_prompt"] == "finish onboarding"
+
 def test_edited_files_keep_recent_materials_on_long_lived_card(tmp_path, monkeypatch):
     monkeypatch.setattr(cx, "_EDITED_FILES_LIMIT", 3)
     calls = []

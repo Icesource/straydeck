@@ -27,6 +27,16 @@
 | [DD-016](../../design/DD-016-identity-model.md) | 稳定的 initiative 身份:session_id 原子 + 持久化成员集合;AI 做标注 | **Proposed —— 设计阶段**(DD-015 Stage 1 之后) |
 | [DD-017](../../design/DD-017-cr-watcher.md) | CR/MR 监视器:定时轮询评审状态→任务、新评论自动交给 AI 分诊 | **Proposed —— idea 阶段**(DD-007 的理想首个 POC) |
 | [DD-018](../../design/DD-018-session-interaction-model.md) | 会话交互模型:伴随式(观察/注入/跳转)vs 托管式(驾驶舱原生终端) | **Accepted**(伴随)· **Proposed**(托管,长期) |
+| [DD-048](../../design/DD-048-card-runtime-lifecycle.md) | 卡片运行时生命周期和用户流程 | **已实施，2026-07-24 切入生产** |
+| [DD-049](../../design/DD-049-card-resource-intelligence.md) | 卡片资源收集与异步 AI 呈现 | **已实施** |
+| [DD-050](../../design/DD-050-technical-debt-convergence.md) | 技术债收敛与功能冻结 | **Accepted，进行中** |
+| [DD-051](../../design/DD-051-macos-dual-desktop-hosts.md) | macOS 大看板与 Overlay 双进程激活域 | **隔离实现完成，真机验收待完成** |
+| [DD-052](../../design/DD-052-workbench-performance.md) | 工作面终端性能预算与刷新策略 | **Accepted** |
+| [DD-053](../../design/DD-053-portable-export-and-remote-source.md) | 可移植 `.straypack` 导入导出与远程数据源 | **已实施** |
+| [DD-054](../../design/DD-054-mobile-attention-inbox.md) | 移动端 `/m` 单手注意力收件箱 | **已实施** |
+| [DD-055](../../design/DD-055-task-map.md) | 跨卡片、跨仓库交付上下文的 AI Task Map | **Accepted，生产实现中** |
+| [DD-056](../../design/DD-056-context-snapshot.md) | Summary Agent 的当前资源 ContextSnapshot | **Proposed** |
+| [DD-057](../../design/DD-057-day-zero-onboarding.md) | Day-zero 安装、近期会话同步与第一张卡引导 | **已实施** |
 
 ## 模板
 

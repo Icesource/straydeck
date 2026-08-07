@@ -47,8 +47,35 @@ def test_installer_does_not_package_or_launch_an_app_bundle():
     assert "install-desktop.sh" not in installer
     assert "Straydeck.app" not in installer
     assert "NO_DESKTOP" not in installer
-    assert "stray desktop" in installer
+    assert '$STRAY_CMD desktop' in installer
     assert not (ROOT / "bin" / "install-desktop.sh").exists()
+
+
+def test_macos_installer_requires_the_source_build_toolchain():
+    installer = (ROOT / "install.sh").read_text()
+
+    assert "cargo not found" in installer
+    assert "https://rustup.rs" in installer
+    assert 'die "cargo not found' in installer
+
+
+def test_first_sync_shell_layers_share_the_isolated_cache_contract():
+    pipeline = (ROOT / "bin" / "pipeline-run.sh").read_text()
+    layer2 = (ROOT / "bin" / "layer2-trigger.sh").read_text()
+
+    expected = 'CACHE_DIR="${STRAY_CACHE_DIR:-$REPO_ROOT/cache}"'
+    assert expected in pipeline
+    assert expected in layer2
+
+
+def test_first_sync_failure_can_retry_in_place_in_both_languages():
+    cockpit = (ROOT / "bin" / "cockpit.html").read_text()
+
+    assert "function retryFirstSync()" in cockpit
+    assert "retryFirstSync()" in cockpit
+    assert "重试首次同步" in cockpit
+    assert "Retry first sync" in cockpit
+    assert "then refresh" not in cockpit
 
 
 def test_user_docs_describe_the_source_first_entrypoint_concisely():

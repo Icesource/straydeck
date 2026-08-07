@@ -1689,15 +1689,15 @@
     next_prefix:'▸ Next:', next_title:'The next action, inferred by the AI', sd_next:'Next',
     tl_progress:'Progress', no_progress:'(no progress summary yet)', fresh_tag:'● Live · this round',
     es_noworker_t:'⚠ Background AI agent not found',
-    es_noworker_b:'Background analysis can’t run. Install and sign in to the configured agent CLI, then refresh.',
+    es_noworker_b:'Background analysis can’t run. Install and sign in to the configured agent CLI, then retry.',
     es_loading:'Loading cards…', es_loading_b:'First load can take a few seconds',
     es_sync_t:'First sync…', es_sync_b:'Analyzing your recent sessions (first run ~1–2 min, uses a little Haiku).',
     es_sync_t2:'Summarizing your recent sessions…', es_prog_done:'summarized', sb_label:'Summarizing your recent sessions', sb_retrans:'Translating cards',
     rt_fail:'translation failed', rt_fail_tip:'This card failed to translate last time and is still in the original language; click the language button again to retry.',
     es_cost_api:'~$0.3–0.5 of API usage', es_cost_sub:'Runs on your Claude plan’s Haiku quota — no extra bill',
-    es_newtask:'＋ New task', es_look:'Look further back (30 days)', to_extend_fail:'Couldn’t start',
+    es_newtask:'＋ New task', es_look:'Look further back (30 days)', es_retry:'Retry first sync', to_extend_fail:'Couldn’t start',
     es_fail_t:'⚠ Background sync hit a problem', es_fail_b:'Sync failed.',
-    es_fail_b2:'Fix it and refresh, or run <code>stray --refresh</code> in a terminal.',
+    es_fail_b2:'Confirm that the configured Agent CLI is signed in, then retry.',
     es_empty_t:'No cards yet',
     all_idle:'Everything’s idle — if something just happened but nothing changed, run stray --diagnose to check the hooks are wired up.',
     mid_notstarted:'🆕 Not started · open the terminal and say the first line',
@@ -2212,15 +2212,17 @@
   }
   function extendWindow(days){
     fetch(ORIGIN+'/api/extend-window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({days})})
-      .then(()=>{ SYNC={state:'running',reason:LANG==='en'?'Looking further back…':'正在往前翻…'}; refreshUI(); setTimeout(loadData,800); })
+      .then(async r=>{const body=await r.json().catch(()=>({}));if(!r.ok)throw new Error(body.error||'sync failed');return body;})
+      .then(()=>{ SYNC={state:'running',reason:LANG==='en'?'Checking recent sessions…':'正在检查最近的会话…',window_days:days}; refreshUI(); setTimeout(loadData,800); })
       .catch(()=>toast(t('to_extend_fail','启动失败')));
   }
+  function retryFirstSync(){extendWindow(+SYNC.window_days||10)}
   function emptyStateHTML(){
     // DD-040: until the FIRST /api/data resolves we don't yet know whether
     // there are cards — show a loading spinner, NOT "还没有卡片" (which made an
     // in-flight load look like an empty board). /api/data can take a few seconds.
     if(!LOADED) return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${t('es_loading','正在加载卡片…')}</div><div class="es-b">${t('es_loading_b','首次加载可能要几秒')}</div></div>`;
-    if(!WORKER_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noworker_t','⚠ 未找到后台 AI Agent')}</div><div class="es-b">${t('es_noworker_b','后台分析无法进行。请安装并登录当前配置的 Agent CLI，然后刷新。')}</div></div>`;
+    if(!WORKER_OK) return `<div class="empty-state err"><div class="es-t">${t('es_noworker_t','⚠ 未找到后台 AI Agent')}</div><div class="es-b">${t('es_noworker_b','后台分析无法进行。请安装并登录当前配置的 Agent CLI，然后重试。')}</div><div class="es-actions"><button class="es-btn primary" onclick="retryFirstSync()">${t('es_retry','重试首次同步')}</button></div></div>`;
     const st=SYNC.state||'';
     if(st==='running'){
       const total=+SYNC.total||0, done=Math.min(+SYNC.done||0, total);
@@ -2231,7 +2233,7 @@
       const list = sess.length ? `<div class="es-list">`+sess.slice(0,8).map((s,i)=>`<div class="es-li ${i<done?'done':(i===done?'cur':'')}">${i<done?'✓':(i===done?'◌':'·')} ${esc(s)}</div>`).join('')+(sess.length>8?`<div class="es-li dim">+${sess.length-8} …</div>`:'')+`</div>` : '';
       return `<div class="empty-state"><div class="es-spin"></div><div class="es-t">${head}</div>${bar}${list}${costHint()}</div>`;
     }
-    if(st==='failed') return `<div class="empty-state err"><div class="es-t">${t('es_fail_t','⚠ 后台同步出问题了')}</div><div class="es-b">${esc(SYNC.reason||t('es_fail_b','同步失败。'))}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">${t('es_fail_b2','修好后刷新页面,或在终端跑 <code>stray --refresh</code>。')}</div></div>`;
+    if(st==='failed') return `<div class="empty-state err"><div class="es-t">${t('es_fail_t','⚠ 后台同步出问题了')}</div><div class="es-b">${esc(SYNC.reason||t('es_fail_b','同步失败。'))}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">${t('es_fail_b2','确认当前 Agent CLI 已登录，然后直接重试。')}</div><div class="es-actions"><button class="es-btn primary" onclick="retryFirstSync()">${t('es_retry','重试首次同步')}</button></div></div>`;
     // no cards yet — honest empty state with real next steps (no mock data)
     const days = +SYNC.window_days||10;
     const body = (LANG==='en')
