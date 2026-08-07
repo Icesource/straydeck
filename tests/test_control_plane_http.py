@@ -257,6 +257,28 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
     assert init["current_session_id"] == "sid-shared-status"
 
 
+def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    parent = store.create_card(
+        name="主卡", idempotency_key="parent", launch_token="new-parent",
+        open_tab=False,
+    )
+    child = store.create_card(
+        name="子卡", parent_id=parent["card_id"],
+        idempotency_key="child", launch_token="new-child", open_tab=False,
+    )
+    mindmap = {"workspaces": [{"initiatives": [{
+        "id": child["card_id"], "sessions": [],
+    }]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    init = mindmap["workspaces"][0]["initiatives"][0]
+    assert init["parent_id"] == parent["card_id"]
+
+
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()

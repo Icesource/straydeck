@@ -18,7 +18,8 @@ const DATA = {
     ]},
     { name: 'claude-stray', initiatives: [
       { id: 'c5', name: 'claude-stray 驾驶舱', sessions: ['s5'], t: '6h' },
-      { id: 'c5a', name: 'DD-044 桌面壳', sessions: ['s5a'], parent_session_id: 's5', t: '3h' },
+      // Stable Card ancestry must work without the legacy parent_session_id.
+      { id: 'c5a', name: 'DD-044 桌面壳', sessions: ['s5a'], parent_id: 'c5', t: '3h' },
       { id: 'c5b', name: 'DD-030 归档周视图', sessions: ['s5b'], parent_session_id: 's5', t: '9天' }, // idle 子卡 → 默认收起
     ]},
     { name: 'ai-study', initiatives: [
@@ -41,13 +42,13 @@ const LIVE = {
   s7: { status: 'idle' },
 };
 
-async function mount(page) {
+async function mount(page, { data = DATA, live = LIVE } = {}) {
   await page.addInitScript(({ data, live }) => {
     window.__MOCK_CALLS = [];
     window.__MOCK_INVOKE = (cmd, args) => { window.__MOCK_CALLS.push({ cmd, args }); return Promise.resolve(null); };
     window.__MOCK_LISTEN = () => Promise.resolve(() => {});
     window.__ISLAND_MOCK = { data, live };
-  }, { data: DATA, live: LIVE });
+  }, { data, live });
   await page.goto(ISLAND);
   await page.waitForSelector('.L3 .leaf, .mind .leaf', { timeout: 8000 }).catch(() => {});
 }
@@ -90,11 +91,52 @@ test('岛把顶层卡 band 计数推给托盘(sync_tray),数字与看板一致',
   expect(calls[calls.length - 1].args).toEqual({ needs: 3, running: 2, idle: 2 });
 });
 
-test('L1 光谱:每张顶层卡一段(7),按分带分组(等你/在跑/闲置 = 3 组,不按工作区)', async ({ page }) => {
+test('L1 两排光谱:上排只有7张主卡,下排用2个小点显示子卡状态', async ({ page }) => {
   await mount(page);
   expect(await page.locator('#spectrum .seg').count()).toBe(7);
+  expect(await page.locator('#spectrum .radar-card').count()).toBe(7);
+  expect(await page.locator('#spectrum .subdot').count()).toBe(2);
+  expect(await page.locator('#spectrum .subdot.needs').count()).toBe(1);
+  expect(await page.locator('#spectrum .subdot.idle').count()).toBe(1);
+  const childTitles = await page.locator('#spectrum .subdot').evaluateAll(els => els.map(e => e.title));
+  expect(childTitles).toEqual(expect.arrayContaining([
+    expect.stringContaining('DD-044 桌面壳'),
+    expect.stringContaining('DD-030 归档周视图'),
+  ]));
+  const mainTitles = await page.locator('#spectrum .seg').evaluateAll(els => els.map(e => e.title));
+  expect(mainTitles.join('\n')).not.toContain('DD-044 桌面壳');
   // 注意力一等公民:按分带分组,不按目录 → 3 个分带组(needs/running/idle)
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
+});
+
+test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避免旧暂停卡变闲置', async ({ page }) => {
+  const initiatives = [
+    { id: 'idle-main', name: '唯一闲置主卡', sessions: ['idle-main-sid'], attention_phase: 'idle' },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `review-main-${i}`, name: `待查看主卡${i + 1}`,
+      sessions: [`review-main-sid-${i}`], attention_phase: 'done_unread',
+    })),
+    // 父卡已退出当前投影；这些仍是子卡，不能变成岛上主卡。
+    ...Array.from({ length: 3 }, (_, i) => ({
+      id: `orphan-idle-${i}`, name: `历史闲置子卡${i + 1}`,
+      parent_id: 'retired-parent', sessions: [`orphan-idle-sid-${i}`], attention_phase: 'idle',
+    })),
+    { id: 'orphan-review', name: '历史待查看子卡', parent_id: 'retired-parent',
+      sessions: ['orphan-review-sid'], attention_phase: 'done_unread' },
+    // 旧实现在无 live 行时把它们都兜底成 idle，造成 1 -> 6。
+    { id: 'paused-1', name: '旧暂停卡1', status: 'paused', attention_phase: 'unknown',
+      sessions: ['paused-sid-1'], last_activity_at: '2026-01-01T00:00:00Z' },
+    { id: 'paused-2', name: '旧暂停卡2', status: 'paused', attention_phase: 'unknown',
+      sessions: ['paused-sid-2'], last_activity_at: '2026-01-01T00:00:00Z' },
+  ];
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'alignment', initiatives }] } }, live: {} });
+
+  expect(await page.locator('#spectrum .seg').count()).toBe(6);
+  expect(await page.locator('#spectrum .seg.idle').count()).toBe(1);
+  expect(await page.locator('#spectrum .seg.review').count()).toBe(5);
+  await expect(page.locator('#mind .wsh', { hasText: '待查看' }).locator('.cnt')).toHaveText('5');
+  await expect(page.locator('#mind .wsh[data-band="idle"] .cnt')).toHaveText('1');
+  await expect(page.locator('#l3all')).toContainText('6 张主卡');
 });
 
 test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {

@@ -1463,7 +1463,8 @@
         session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         retrans_failed:!!init.retrans_failed,
-        parent_session_id:init.parent_session_id||null, pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
+        parent_id:init.parent_id||null, parent_session_id:init.parent_session_id||null,
+        pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
         next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
         subtitle:init.subtitle||null,   // DD-037 (subtitle 卡;与本卡里程碑 DD-037 编号撞车)
         parked_until:b.parked_until||null, parked_note:b.parked_note||'', woke:!!b.woke,  // DD-038
@@ -1493,16 +1494,25 @@
     const counts={}; top.forEach(r=>counts[r.band]=(counts[r.band]||0)+1);
     DATA={counts, rows:top, allRows:rows};
   }
-  // DD-025: attach each sub-card (parent_session_id → a known card's session) to
-  // its parent as r.children, and return the top-level rows (children removed, so
-  // they render nested, not twice). Pure — node-checked.
+  // DD-025: attach each sub-card to its parent and return top-level rows.  The
+  // stable Card parent_id wins; parent_session_id remains a legacy fallback.
+  // A declared child remains a child even if its old parent has aged out of the
+  // current projection.  Promoting that orphan to a root makes dashboard/island
+  // counts depend on retention timing and was the 1→6 idle count regression.
   function groupSubcards(rows){
+    const byId=new Map();
+    for(const r of rows) if(r.id&&!byId.has(r.id)) byId.set(r.id,r);
     const bySid=new Map();
     for(const r of rows) for(const s of (r.sessions||[])) if(s&&!bySid.has(s)) bySid.set(s,r);
-    const childIds=new Set();
-    for(const r of rows){ const p=r.parent_session_id;
-      if(p&&bySid.has(p)&&bySid.get(p)!==r){ const par=bySid.get(p);
-        (par.children=par.children||[]).push(r); childIds.add(r.id); r.is_subcard=true; } }
+    const children=new Set();
+    for(const r of rows){
+      const declared=!!(r.parent_id||r.parent_session_id);
+      if(!declared) continue;
+      children.add(r); r.is_subcard=true;
+      const par=(r.parent_id&&byId.get(r.parent_id)) ||
+        (r.parent_session_id&&bySid.get(r.parent_session_id));
+      if(par&&par!==r) (par.children=par.children||[]).push(r);
+    }
     // 注意力归带:只有子卡的 needs_you 会上卷到平静的主卡(埋在 idle 区的
     // 「子卡等你」不能错过)。running/done 一律不上卷 —— 子卡在跑由 ⑃ 徽章表达,
     // 主卡的 band 永远是它自己的真实状态,不被子卡活动遮蔽(用户 2026-06-11:
@@ -1514,7 +1524,7 @@
       const cn=r.children.find(c=>c.band==='needs_you');
       if(cn){ r._own_band=r.band; r.band='needs_you';
         if(!r.reason) r.reason=cn.reason||t('reason_sub_needs','子卡等你确认'); } } }
-    return rows.filter(r=>!childIds.has(r.id));
+    return rows.filter(r=>!children.has(r));
   }
   // roll-up of a parent's children: counts by band for the parent's badge
   function subRollup(ch){const c={total:ch.length,needs:0,done:0,running:0};

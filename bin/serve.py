@@ -4530,7 +4530,8 @@ def _attach_control_lifecycle(mindmap) -> None:
     if store is None:
         return
     aliases = {}
-    for card in store.cards(include_deleted=False):
+    cards = store.cards(include_deleted=False)
+    for card in cards:
         for identity in (
                 card.get("id"), card.get("current_session_id"),
                 card.get("legacy_token")):
@@ -4551,6 +4552,11 @@ def _attach_control_lifecycle(mindmap) -> None:
             init["runtime_policy"] = card.get("runtime_policy") or "active"
             init["generation"] = card.get("generation")
             init["current_session_id"] = card.get("current_session_id")
+            # The control plane owns Card ancestry.  ``parent_session_id`` is a
+            # compatibility projection whose referenced parent may already
+            # have aged out of dashboard.json; consumers still need the stable
+            # relation to keep that row classified as a sub-card.
+            init["parent_id"] = card.get("parent_id")
             init["attention_phase"] = card.get("attention_phase") or "unknown"
             init["attention_reason"] = card.get("attention_reason")
             init["attention_since"] = card.get("attention_since")
