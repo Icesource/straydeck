@@ -9,8 +9,7 @@
 #   1. Pre-flight checks  (git, python3 >= 3.9, supported Agent CLI)
 #   2. Clone the repo to ~/.claude-stray (or update if it exists)
 #   3. Run bin/install.sh  (slash commands, CLI wrapper, hooks)
-#   4. Run bin/install-skill.sh  (~/.claude/skills/stray/, unless --no-skill)
-#   5. Build/install the macOS desktop app and launch it
+#   4. Run bin/install-skill.sh and print the source-first desktop command
 #
 # Knobs (set as env vars BEFORE the pipe, e.g. `INSTALL_DIR=~/foo curl ... | bash`):
 #   INSTALL_DIR    where to clone the repo  (default: ~/.claude-stray —
@@ -19,7 +18,6 @@
 #   INSTALL_REF    branch/tag to checkout   (default: main)
 #   LANG_CHOICE    zh-CN | en               (default: en)
 #   NO_SKILL=1     skip SKILL install
-#   NO_DESKTOP=1   skip the macOS desktop build (browser/CLI-only install)
 #
 # Source / docs:
 #   https://github.com/Icesource/straydeck/blob/main/install.sh
@@ -31,7 +29,6 @@ INSTALL_DIR="${INSTALL_DIR:-$HOME/.claude-stray}"
 INSTALL_REF="${INSTALL_REF:-main}"
 LANG_CHOICE="${LANG_CHOICE:-en}"
 NO_SKILL="${NO_SKILL:-0}"
-NO_DESKTOP="${NO_DESKTOP:-0}"
 REPO_URL="${REPO_URL:-https://github.com/Icesource/straydeck.git}"
 
 # --- pretty print -------------------------------------------------------------
@@ -43,7 +40,7 @@ step()   { printf "\n\033[1m▶ %s\033[0m\n" "$*"; }
 die()    { red "✗ $*"; exit 1; }
 
 # --- pre-flight checks -------------------------------------------------------
-step "[1/5] Pre-flight checks"
+step "[1/4] Pre-flight checks"
 
 command -v git >/dev/null     || die "git not found. Install git and re-run."
 command -v python3 >/dev/null || die "python3 not found. Install Python 3.9+ and re-run."
@@ -57,14 +54,16 @@ fi
 dim "  python3 $PY_VER ✓"
 dim "  git $(git --version | awk '{print $3}') ✓"
 
-if [ "$(uname)" = "Darwin" ] && [ "$NO_DESKTOP" != "1" ]; then
+if [ "$(uname)" = "Darwin" ]; then
   if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
   fi
-  command -v cargo >/dev/null 2>&1 || die "cargo not found. Install Rust from https://rustup.rs, or set NO_DESKTOP=1 for a browser-only install."
-  command -v npm >/dev/null 2>&1 || die "npm not found. Install Node.js 20+, or set NO_DESKTOP=1 for a browser-only install."
-  dim "  cargo $(cargo --version | awk '{print $2}') ✓"
-  dim "  npm $(npm --version) ✓"
+  if command -v cargo >/dev/null 2>&1; then
+    dim "  cargo $(cargo --version | awk '{print $2}') ✓"
+  else
+    yellow "  ⚠  cargo not found. CLI/hooks can still install, but stray desktop"
+    yellow "     needs Rust from https://rustup.rs before its first source build."
+  fi
 fi
 
 agent_clis=()
@@ -86,7 +85,7 @@ case "$LANG_CHOICE" in
 esac
 
 # --- clone / update ----------------------------------------------------------
-step "[2/5] Cloning repo to $INSTALL_DIR (ref=$INSTALL_REF)"
+step "[2/4] Cloning repo to $INSTALL_DIR (ref=$INSTALL_REF)"
 
 if [ -d "$INSTALL_DIR/.git" ]; then
   dim "  repo already present — fetching and checking out $INSTALL_REF"
@@ -104,11 +103,11 @@ fi
 green "  done: $(git rev-parse --short HEAD) on $INSTALL_REF"
 
 # --- main installer ----------------------------------------------------------
-step "[3/5] Running bin/install.sh"
+step "[3/4] Running bin/install.sh"
 bash "$INSTALL_DIR/bin/install.sh" --lang "$LANG_CHOICE"
 
 # --- skill (opt-out via NO_SKILL=1) ------------------------------------------
-step "[4/5] Installing SKILL ($([ "$NO_SKILL" = "1" ] && echo skip || echo into ~/.claude/skills/stray))"
+step "[4/4] Installing SKILL ($([ "$NO_SKILL" = "1" ] && echo skip || echo into ~/.claude/skills/stray))"
 if [ "$NO_SKILL" = "1" ]; then
   dim "  skipped (NO_SKILL=1). To install later: bash $INSTALL_DIR/bin/install-skill.sh"
 else
@@ -162,18 +161,6 @@ else
   fi
 fi
 
-# --- desktop ---------------------------------------------------------------
-# Keep this after interactive dependency prompts: launching the native window
-# must not steal focus while the installer is waiting for terminal input.
-step "[5/5] Installing the macOS desktop app"
-if [ "$(uname)" != "Darwin" ]; then
-  dim "  skipped — the native desktop host currently supports macOS only"
-elif [ "$NO_DESKTOP" = "1" ]; then
-  dim "  skipped (NO_DESKTOP=1). Install later with: $INSTALL_DIR/bin/stray desktop install"
-else
-  bash "$INSTALL_DIR/bin/install-desktop.sh" --launch
-fi
-
 # --- next steps --------------------------------------------------------------
 echo
 green "════════════════════════════════════════════════════════════"
@@ -189,15 +176,12 @@ else
   STRAY_CMD="$INSTALL_DIR/bin/stray"
 fi
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
-  if [ "$(uname)" = "Darwin" ] && [ "$NO_DESKTOP" != "1" ]; then
-    echo "Straydeck 桌面端已经启动。日常直接从“应用程序”打开，或运行："
-  else
-    echo "Straydeck CLI 已安装。当前跳过了 macOS 桌面端；需要时运行："
-  fi
+  echo "Straydeck 已安装。运行下面的命令启动桌面端："
   echo
   echo "      $STRAY_CMD desktop"
   echo
-  echo "  桌面端会托管本机服务。第一次启动会自动"
+  echo "  每次启动都会先构建当前 checkout，再运行最新桌面二进制；"
+  echo "  因此修改源码后退出并重跑这条命令即可生效。第一次启动会自动"
   echo "  扫描你的 Claude Code / Codex 历史会话生成卡片（约 30–120 秒）；"
   echo "  之后每次会话结束都会在后台自动更新。"
   echo
@@ -205,15 +189,12 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
     echo "  Claude Code 里也可以使用 /stray。"
   fi
 else
-  if [ "$(uname)" = "Darwin" ] && [ "$NO_DESKTOP" != "1" ]; then
-    echo "The Straydeck desktop app is running. Open it from Applications next time, or run:"
-  else
-    echo "The Straydeck CLI is installed. The macOS desktop was skipped; install it with:"
-  fi
+  echo "Straydeck is installed. Start the desktop with:"
   echo
   echo "      $STRAY_CMD desktop"
   echo
-  echo "  The desktop app manages the local service. First launch auto-scans"
+  echo "  Every launch builds the current checkout and runs its newest desktop binary,"
+  echo "  so source edits apply after quitting and running this command again. First launch scans"
   echo "  your Claude Code / Codex session history into cards (~30–120s); every"
   echo "  session afterwards updates the dashboard in the background."
   echo

@@ -10,10 +10,10 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
-- **新用户流程改为桌面优先**：安装器默认跟随 `main`，本地构建并安装
-  `Straydeck.app`，由 Overlay 托管唯一服务、Board 只连接；`stray serve` 降为
-  浏览器/LAN 兼容与排障入口。文档同步覆盖首次同步、Codex/Claude 差异、健康检查和
-  安全卸载步骤，并修正 classify 成本、Agent 登录与数据出机范围等过时说明。
+- **新用户流程改为源码桌面优先**：安装器默认跟随 `main` 并安装命令与 hooks；
+  `stray desktop` 每次构建当前 checkout 后直接启动最新桌面二进制，避免 App bundle
+  冻结旧代码。已有 9876 服务时 Overlay 复用它，没有时托管当前源码的唯一服务，Board
+  始终只连接；`stray serve` 降为浏览器/LAN 兼容与排障入口。
 
 ### Fixed
 

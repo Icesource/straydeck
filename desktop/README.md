@@ -13,19 +13,18 @@ HTTP 服务，绝不能启动或关闭第二个服务。两者只通过有界本
 [`DD-051`](../docs/design/DD-051-macos-dual-desktop-hosts.md)，交互模型见
 [`DD-044`](../docs/design/DD-044-desktop-interaction.md)。
 
-## 正式安装与启动
+## 正式启动
 
-仓库根目录的一键安装器会从当前 `main` 本地构建并安装
-`~/Applications/Straydeck.app`，随后直接启动它。日常从“应用程序”打开，或运行：
+仓库根目录的一键安装器会安装命令和 hooks，但不复制一份冻结的 App。日常运行：
 
 ```bash
 stray desktop
 ```
 
-桌面 Overlay 默认托管唯一的 `serve.py`；Board 永远是 connect-only。更新源码后用
-`stray desktop install` 重建并替换 App。`stray serve` 是浏览器/LAN 兼容与排障入口，
-不是 Mac 日常启动路径。公开仓库尚未发布签名二进制，因此首次安装当前需要 Rust 与
-Node.js 20+ 完成本机构建。
+`stray desktop` 直接委托给 `dev/run-real.sh`，每次先构建当前 Rust 源码，再运行最新
+debug 二进制。已有 9876 服务时 Overlay 只连接；没有时由 Overlay 托管唯一的
+`serve.py`；Board 永远是 connect-only。`stray serve` 是浏览器/LAN 兼容与排障入口，
+不是 Mac 日常启动路径。启动桌面端需要 Rust，不需要 Node.js 或 App 打包步骤。
 
 ## 切片2 · 注意力优先三层模型(当前形态)
 
@@ -183,5 +182,5 @@ WKWebView 又没有 WebDriver,**沙箱测不了**,需要真 GUI 一次性核对:
 
 ## 切片边界（DD-044 切片1）
 
-- 登录自启仍未安装；App 本体由一键安装器装到 `~/Applications`，用户直接打开。
+- 登录自启和 App bundle 安装都未提供；用户通过 `stray desktop` 从 checkout 启动。
 - Svelte 重写、通知、原生 PTY、签名公证：后续切片。

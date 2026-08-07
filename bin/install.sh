@@ -317,7 +317,7 @@ fi
 # --- 5. Cleanup any pre-existing launchd timer ------------------------------
 # Earlier versions of this installer added a 2h launchd job as a "hook
 # missed" backup. We removed that — the hook is reliable, the
-# the desktop-owned serve scheduler now handles derived features (tips,
+# the active serve scheduler now handles derived features (tips,
 # weekly, etc.), and the 2h job clashed with the lazy-refresh
 # principle (it kept running even when no one was looking at the
 # dashboard). If we find an existing plist from an older install, evict it.
@@ -335,9 +335,9 @@ fi
 
 echo
 if [ "$LANG_CHOICE" = "zh-CN" ]; then
-    echo "完成！现在安装并打开桌面端："
+    echo "完成！现在从当前源码启动桌面端："
   echo
-  echo "  $STRAY_CMD desktop install"
+  echo "  $STRAY_CMD desktop"
   echo
   echo "首次会自动扫描你的 Claude Code / Codex 历史会话生成卡片（~30-120 秒），"
   echo "之后每次会话结束都会自动更新。"
@@ -346,9 +346,9 @@ if [ "$LANG_CHOICE" = "zh-CN" ]; then
   fi
   echo "切换语言：bash bin/install.sh --lang en"
 else
-  echo "Done! Now install and open the desktop app:"
+  echo "Done! Now build and open the desktop from current source:"
   echo
-  echo "  $STRAY_CMD desktop install"
+  echo "  $STRAY_CMD desktop"
   echo
   echo "First launch auto-scans your Claude Code / Codex history into cards (~30-120s);"
   echo "every session afterwards updates the dashboard automatically."

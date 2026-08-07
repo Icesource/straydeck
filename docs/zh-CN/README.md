@@ -9,7 +9,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [../GETTING_STARTED.zh-CN.md](../GETTING_STARTED.zh-CN.md) | 已核对的桌面安装、首次启动、服务所有权、浏览器兼容和卸载流程 |
+| [../GETTING_STARTED.zh-CN.md](../GETTING_STARTED.zh-CN.md) | 已核对的源码桌面安装、首次启动、服务所有权、浏览器兼容和卸载流程 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 系统是怎么跑起来的：pipeline 各阶段、cache 文件清单、并发情况、关键不变量 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | commit/PR 规范、文档规范、何时该写设计文档 |
 | [RELEASE.md](RELEASE.md) | 分支模型（`main` / `stable` / topic）、SemVer 规则、release 检查清单、hotfix 流程 |

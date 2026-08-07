@@ -1,18 +1,18 @@
 # 新用户上手
 
-这是一条从干净 macOS 账号到可用 Straydeck 桌面端的最短路径。原生桌面端是正式入口：
-Overlay 进程托管唯一的本机 `serve.py`，并提供全局桌宠、灵动岛、Opt-1 工作面；它拉起
-的 Board 进程提供 Opt-3 大看板。浏览器模式只用于局域网访问、兼容和排障。
+这是一条从干净 macOS 账号到可用 Straydeck 桌面端的最短路径。`stray desktop` 是正式
+入口：它每次先构建当前 checkout，再直接运行最新桌面二进制。Overlay 提供全局桌宠、
+灵动岛和 Opt-1 工作面，它拉起的 Board 进程提供 Opt-3 大看板；浏览器模式只用于局域网
+访问、兼容和排障。
 
 English version: [GETTING_STARTED.md](GETTING_STARTED.md)
 
 ## 1. 安装前准备
 
-当前公开仓库还没有预编译、签名的 `.app` Release，因此安装器会在本机从源码构建一次。
-需要：
+桌面端直接从 checkout 构建并运行，需要：
 
 - macOS、Git、Python 3.9+；
-- Rust 工具链（`cargo`）和 Node.js 20+（`npm`），用于构建桌面端；
+- Rust 工具链（`cargo`），用于启动前构建桌面端；
 - 至少一个已经登录的 Agent CLI：Claude Code（`claude`）或 OpenAI Codex
   （`codex`）；
 - 可选的 `ttyd` 和 `tmux`，用于卡片内嵌终端和子卡。
@@ -21,18 +21,16 @@ English version: [GETTING_STARTED.md](GETTING_STARTED.md)
 python3 --version
 git --version
 cargo --version
-npm --version
 command -v claude || command -v codex
 ```
 
-缺 Rust 时从 [rustup.rs](https://rustup.rs/) 安装；缺 Node.js 时安装 Node.js 20 或
-更高版本。只安装 Claude 时默认 Agent 是 Claude；只安装 Codex 时默认是 Codex；两者
-都有时可在新建任务时逐次选择。
+缺 Rust 时从 [rustup.rs](https://rustup.rs/) 安装。只安装 Claude 时默认 Agent 是
+Claude；只安装 Codex 时默认是 Codex；两者都有时可在新建任务时逐次选择。
 
 Codex 0.143 及以后版本会在安装后显示一次 hook 信任确认。请为 Straydeck 安装的 hook
 选择 **Trust all and continue**，否则历史卡片仍可读取，但实时状态和自动更新不会运行。
 
-## 2. 一键安装并启动桌面端
+## 2. 一键安装
 
 ```bash
 git clone https://github.com/Icesource/straydeck.git ~/.claude-stray
@@ -44,30 +42,24 @@ bash ~/.claude-stray/install.sh
 - 把源码保存在 `~/.claude-stray`；
 - 安装幂等的 Claude Code / Codex 会话 hooks、`stray` 命令、Claude Code 的
   `/stray` 命令和可选 skill；
-- 构建并安装 `~/Applications/Straydeck.app`；
-- 把源码路径记录进 App bundle，让从 Finder 启动时也能定位本机服务；
-- 迁移并停用旧的独立 `serve.py` launchd owner，然后直接启动桌面端。
+- 保留可直接修改的完整源码；桌面端不复制到 `~/Applications`，也不会在安装时冻结一份
+  二进制。
 
 安装期间不会运行 Agent，也不会上传 transcript。主要会离开本机的是安装后通过你已有
 Agent CLI 发出的 AI 总结和派生文案请求，以及你主动触发的 Provider 查询。
 
-如果只想安装 CLI / 浏览器兼容模式，可显式运行：
-
-```bash
-NO_DESKTOP=1 bash ~/.claude-stray/install.sh
-```
-
 ## 3. 第一次使用
 
-安装完成后 Straydeck 已经启动，以后从“应用程序”打开 **Straydeck** 即可，也可以运行：
+安装完成后运行：
 
 ```bash
 stray desktop
 ```
 
-不要再额外运行 `stray serve`：桌面 Overlay 会托管唯一的 loopback 服务，Board 只连接
-它，不会再起第二份。关闭大看板窗口只会隐藏窗口；从菜单栏退出或 ⌘Q 才会退出桌面端并
-收回它托管的服务。
+这条命令会执行 `desktop/dev/run-real.sh`：先用 `cargo build` 校验当前 Rust 源码，再
+运行刚构建的 debug 二进制。若 9876 已有 Stray 服务，它只连接并校验该服务；若没有，
+Overlay 会托管一个当前源码的 `serve.py` 子进程。Board 始终只连接，不会起第二份服务。
+关闭大看板窗口只会隐藏窗口；从菜单栏退出或 ⌘Q 才会退出桌面端。
 
 空缓存首次启动会扫描近 10 天符合条件的会话并显示同步进度，少量会话通常需要
 30–120 秒。如果近 10 天没有会话，空态会保持到你完成一轮 Claude Code 或 Codex 对话。
@@ -80,18 +72,18 @@ stray desktop
 4. 按 Opt-3 打开大看板；用“新建任务”启动 Claude / Codex，用“子卡”把并行 git 工作
    隔离到独立 worktree。
 
-## 4. 更新、重建和健康检查
+## 4. 更新、重启和健康检查
 
-源码更新后，重建并替换本机 App：
+源码更新后直接重启源码入口：
 
 ```bash
 cd ~/.claude-stray
 git pull --ff-only origin main
-stray desktop install
+stray desktop
 ```
 
-`stray desktop install` 会构建、安装并启动当前 checkout 对应的桌面二进制。仅重启
-`serve.py` 不能让 Rust / AppKit 改动生效。
+无需重新安装 App。每次 `stray desktop` 都会构建当前 checkout；Rust / AppKit 改动在
+退出旧进程并重跑后生效，HTML 在服务读取时直接使用磁盘上的当前版本。
 
 运行只读审计：
 
@@ -102,7 +94,7 @@ stray doctor
 健康生产拓扑应只有一个 Overlay、一个由它拉起的 Board 和一个 serve owner。常见问题：
 
 - 找不到 `stray`：新开终端，或运行 `~/.claude-stray/bin/stray desktop`；
-- 桌面端缺失或版本旧：运行 `stray desktop install`；
+- `cargo` 缺失或构建失败：先安装 Rust，或按命令输出修复编译错误；
 - 后台分析失败：打开当前 Agent CLI 完成登录，再运行 `stray refresh`；
 - 某条会话不显示：运行 `stray diagnose` 或 `stray diagnose <SID>`；
 - 内嵌终端不可用：同时安装 `ttyd` 和 `tmux`；
@@ -120,8 +112,8 @@ Wi-Fi 的手机或另一台电脑访问，应先退出桌面端，避免两个 o
 stray serve --lan
 ```
 
-它只在同一局域网提供带 token 的访问，不做公网穿透。用完按 `Ctrl-C` 停止，再重新打开
-Straydeck.app。
+它只在同一局域网提供带 token 的访问，不做公网穿透。用完按 `Ctrl-C` 停止，再运行
+`stray desktop`。
 
 ## 6. 卸载
 
@@ -131,5 +123,6 @@ Straydeck.app。
 bash ~/.claude-stray/bin/uninstall.sh
 ```
 
-普通卸载会移除 App、hooks、命令和 skill，保留源码、缓存和 Agent transcript。卸载脚本
-会另行说明具有破坏性的 `--purge`；普通卸载绝不会隐含执行它。
+普通卸载会移除 hooks、命令和 skill，保留源码、缓存和 Agent transcript；若检测到旧版
+曾安装的 App，也会一并清理。卸载脚本会另行说明具有破坏性的 `--purge`；普通卸载绝不
+会隐含执行它。

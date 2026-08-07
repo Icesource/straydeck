@@ -117,28 +117,11 @@ if [ "${1:-}" = "doctor" ]; then
 fi
 
 # --- Subcommand: desktop ----------------------------------------------------
-# The macOS app is the normal product entry point. It owns the one local
-# serve.py child; `stray serve` remains available for browser/LAN diagnostics.
+# Source-first desktop entry: build the current checkout and run its newest
+# debug binary. This keeps local edits one restart away from the running UI.
 if [ "${1:-}" = "desktop" ]; then
   shift || true
-  case "${1:-}" in
-    install|rebuild)
-      shift || true
-      exec bash "$REPO_ROOT/bin/install-desktop.sh" --launch "$@"
-      ;;
-    "")
-      APP="${STRAY_APP_HOME:-$HOME/Applications}/Straydeck.app"
-      if [ ! -d "$APP" ]; then
-        exec bash "$REPO_ROOT/bin/install-desktop.sh" --launch
-      fi
-      exec open --env "STRAY_REPO_ROOT=$REPO_ROOT" \
-                --env "STRAY_SERVE_PY=$REPO_ROOT/bin/serve.py" "$APP"
-      ;;
-    *)
-      echo "Usage: stray desktop [install]" >&2
-      exit 2
-      ;;
-  esac
+  exec bash "$REPO_ROOT/desktop/dev/run-real.sh" "$@"
 fi
 
 # --- Subcommand: milestone (DD-037) -----------------------------------------
@@ -337,8 +320,7 @@ Usage: stray <command> [args]     (or the equivalent --flag; both work)
 Without a command: render the cached stray to stdout as an ANSI tree.
 
 Common commands:
-  stray desktop                     Open the macOS desktop app (recommended).
-  stray desktop install             Rebuild, install and open the app.
+  stray desktop                     Build current source and open the macOS desktop (recommended).
   stray serve [--lan] [--no-open]   Browser/LAN compatibility server.
   stray export [FILE]               Export Cards, projects and Skills to .straypack.
   stray import FILE [--projects-root DIR]

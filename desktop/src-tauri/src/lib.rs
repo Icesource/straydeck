@@ -222,33 +222,22 @@ fn spawn_board_peer(base_url: &str, namespace: &str) -> std::io::Result<Child> {
         }
     }
     let executable = std::env::current_exe()?;
-    // AppKit/LaunchServices will not reliably start the same executable path a
-    // second time from inside an already-running .app. The installer places an
-    // exact-byte sibling copy in Contents/MacOS for the Board role. Source/dev
-    // binaries keep using themselves, where direct dual-process launch works.
-    let board_executable = executable
-        .parent()
-        .map(|parent| parent.join("stray-desktop-board"))
-        .filter(|candidate| candidate.is_file())
-        .unwrap_or_else(|| executable.clone());
     eprintln!(
         "[shell] spawning board peer binary={} serve={} namespace={}",
-        board_executable.display(),
+        executable.display(),
         base_url,
         namespace
     );
-    let child = Command::new(board_executable)
+    let child = Command::new(executable)
         .env("STRAY_DESKTOP_ROLE", "board")
         .env("STRAY_DESKTOP_INSTANCE", namespace)
         .env("STRAY_DESKTOP_MANAGE_SERVE", "0")
         .env("STRAY_DESKTOP_PARENT_PID", std::process::id().to_string())
         .env_remove("STRAY_DESKTOP_ALLOW_MULTIPLE")
         .spawn()?;
-    // Do not block AppKit's setup hook waiting for the second AppKit process:
-    // a bundled app can serialize didFinishLaunching across the two roles,
-    // making the child wait for the Overlay setup that is itself waiting here.
-    // Readiness is still bounded and observable, but checked off the setup
-    // thread; the installer waits for this socket before reporting success.
+    // Do not block AppKit's setup hook waiting for the second AppKit process.
+    // Readiness remains bounded and observable, but is checked off the setup
+    // thread so launching Board cannot stall Overlay initialization.
     let ready_socket = socket.clone();
     let ready_namespace = namespace.to_string();
     let _ = std::thread::Builder::new()

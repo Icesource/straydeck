@@ -11,7 +11,7 @@
 //! throwaway isolated serve in dev/CI and the real one in production:
 //!   * `STRAY_DESKTOP_MANAGE_SERVE` — "0" to NOT spawn (serve already running,
 //!      e.g. integration tests point us at their own Harness serve). Default on.
-//!   * `STRAY_SERVE_PY`   — optional explicit path to `bin/serve.py`.
+//!   * `STRAY_SERVE_PY`   — path to `bin/serve.py` (required to spawn).
 //!   * `STRAY_PYTHON`     — interpreter (default `python3`).
 //!   * `STRAY_PORTS`      — serve's port list; we connect to the first. Default 9876.
 //! All the isolation knobs (`STRAY_CACHE_DIR`, `STRAY_PROJECTS_DIR`,
@@ -19,7 +19,6 @@
 //! wrapper sets them, we just inherit our own environment into the child.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -46,78 +45,6 @@ impl Host {
         std::env::var("STRAY_DESKTOP_MANAGE_SERVE").as_deref() != Ok("0")
     }
 
-    /// Locate the Python host without requiring Finder/launchd to inherit a
-    /// shell-only environment.  The installed app carries a tiny pointer to
-    /// its source checkout; the standard ~/.claude-stray location is the final
-    /// compatibility fallback.
-    fn resolve_serve_py() -> std::io::Result<PathBuf> {
-        let mut candidates = Vec::new();
-        if let Some(path) = std::env::var_os("STRAY_SERVE_PY") {
-            candidates.push(PathBuf::from(path));
-        }
-        if let Some(root) = std::env::var_os("STRAY_REPO_ROOT") {
-            candidates.push(PathBuf::from(root).join("bin/serve.py"));
-        }
-        if let Ok(executable) = std::env::current_exe() {
-            if let Some(contents) = executable.parent().and_then(Path::parent) {
-                let pointer = contents.join("Resources/stray-repo-root");
-                if let Ok(root) = std::fs::read_to_string(pointer) {
-                    let root = root.trim();
-                    if !root.is_empty() {
-                        candidates.push(PathBuf::from(root).join("bin/serve.py"));
-                    }
-                }
-            }
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            candidates.push(PathBuf::from(home).join(".claude-stray/bin/serve.py"));
-        }
-        if let Some(path) = candidates.iter().find(|path| path.is_file()) {
-            return Ok(path.clone());
-        }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!(
-                "cannot locate bin/serve.py; reinstall the desktop app or set STRAY_SERVE_PY (tried: {})",
-                candidates
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ))
-    }
-
-    /// GUI apps receive a much smaller PATH than an interactive shell.  Add
-    /// the conventional user/Homebrew locations so the managed serve can find
-    /// the already-installed Agent, ttyd and tmux binaries.
-    fn managed_path() -> String {
-        let mut dirs = Vec::<PathBuf>::new();
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
-            dirs.push(home.join(".local/bin"));
-            dirs.push(home.join(".cargo/bin"));
-        }
-        dirs.push(PathBuf::from("/opt/homebrew/bin"));
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-        dirs.push(PathBuf::from("/bin"));
-        dirs.push(PathBuf::from("/usr/sbin"));
-        dirs.push(PathBuf::from("/sbin"));
-        if let Some(existing) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&existing));
-        }
-        let mut unique = Vec::new();
-        for dir in dirs {
-            if !unique.contains(&dir) {
-                unique.push(dir);
-            }
-        }
-        std::env::join_paths(unique)
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".into())
-    }
-
     /// Build the host and, unless told otherwise, spawn the managed serve child.
     /// Does NOT block on health — call [`Host::wait_healthy`] for that.
     pub fn start() -> std::io::Result<Self> {
@@ -136,24 +63,17 @@ impl Host {
         let base_url = format!("http://127.0.0.1:{}", port);
 
         let child = if allow_managed_child && Self::manage_serve() {
-            let serve_py = Self::resolve_serve_py()?;
-            let python = std::env::var("STRAY_PYTHON").unwrap_or_else(|_| "python3".to_string());
-            eprintln!(
-                "[host] spawning serve: {} {} --no-open",
-                python,
-                serve_py.display()
-            );
-            let child = Command::new(python)
-                .arg(&serve_py)
-                .arg("--no-open")
-                .env(
-                    "STRAY_REPO_ROOT",
-                    serve_py
-                        .parent()
-                        .and_then(Path::parent)
-                        .unwrap_or(Path::new(".")),
+            let serve_py = std::env::var("STRAY_SERVE_PY").map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "STRAY_SERVE_PY not set — cannot locate serve.py to manage",
                 )
-                .env("PATH", Self::managed_path())
+            })?;
+            let python = std::env::var("STRAY_PYTHON").unwrap_or_else(|_| "python3".to_string());
+            eprintln!("[host] spawning serve: {} {} --no-open", python, serve_py);
+            let child = Command::new(python)
+                .arg(serve_py)
+                .arg("--no-open")
                 // inherit our environment verbatim — the dev wrapper has already
                 // planted the STRAY_* isolation knobs into it.
                 .spawn()?;
