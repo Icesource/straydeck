@@ -3213,11 +3213,18 @@
     const items=doc&&Array.isArray(doc.tabs)?doc.tabs:[];
     for(const item of items){
       if(!item||item.kind!=='card'||!item.sid||!item.card_id)continue;
-      TERMINAL_CARD_META.set(item.sid,{
+      const meta={
         card_id:item.card_id,name:item.name||'',agent:item.agent||'',
         parent_card_id:item.parent_card_id||'',parent_session_id:item.parent_sid||'',
-        origin_session_id:item.origin_sid||''
-      });
+        origin_session_id:item.origin_sid||'',current_session_id:item.sid
+      };
+      // A stable Card can be addressed by both its physical transcript SID and
+      // a process-scoped resume SID.  Teach every consumer the alias pair at
+      // the ingestion boundary; otherwise the child rail may resolve through
+      // the new parent SID while an already-open root tab still uses the old
+      // SID, briefly rendering the same Card twice.
+      TERMINAL_CARD_META.set(item.sid,meta);
+      if(item.origin_sid)TERMINAL_CARD_META.set(item.origin_sid,meta);
     }
   }
   function learnResidentChat(doc){
@@ -4000,13 +4007,17 @@
     // otherwise shadow the real card, has no parent, and breaks the sub-card out
     // into its own header tab / standalone family. (用户 2026-06-30.) No termFamily
     // call here — termFamily calls us, so keep it acyclic.
-    if(_PARENT_MEM[sid]) return _PARENT_MEM[sid];
     // Runtime metadata is the bridge from a resumed Codex Session back to its
-    // stable Card family.  Prefer the projected current parent identity for a
-    // child; a resumed root remains its own family identity and termFamily()
-    // resolves it by card_id.
+    // stable Card family. Prefer it over remembered transcript ancestry: the
+    // latter deliberately contains the old parent SID and would split one
+    // stable family into duplicate header tabs after a resume rollover.
     const meta=TERMINAL_CARD_META.get(sid);
     if(meta&&meta.parent_session_id) return meta.parent_session_id;
+    if(meta&&meta.current_session_id) return meta.current_session_id;
+    if(_PARENT_MEM[sid]){
+      const parent=_PARENT_MEM[sid],parentMeta=TERMINAL_CARD_META.get(parent);
+      return (parentMeta&&parentMeta.current_session_id)||parent;
+    }
     const rows=DATA.rows||[];
     let row=rows.find(r=>!r.sealed&&(r.session===sid||(r.sessions||[]).includes(sid)));
     if(!row) for(const r of rows){ const c=(r.children||[]).find(c=>!c.sealed&&(c.session===sid||(c.sessions||[]).includes(sid))); if(c){ row=c; break; } }
@@ -4147,7 +4158,7 @@
     const m=getTermModal(); if(!m) return;
     const tabsEl=m.querySelector('.termtabs'); if(!tabsEl) return;
     const frames=[...m.querySelectorAll('.termstack iframe')];
-    const openSids=new Set(frames.map(f=>f.dataset.sid));
+    const openRoots=new Set(frames.map(f=>familyRootSid(f.dataset.sid)));
     const activeRoot=familyRootSid(sid);
     const roots=[], seen=new Set();
     const pushRoot=rs=>{ if(rs&&!seen.has(rs)){ seen.add(rs); roots.push(rs); } };
@@ -4156,7 +4167,7 @@
     pushRoot(activeRoot);
     tabsEl.innerHTML=roots.map(rs=>{
       const r=findRowForSid(rs), nm=r&&r.name?r.name:'';
-      const rootOpen=openSids.has(rs), on=rs===activeRoot;
+      const rootOpen=openRoots.has(rs), on=rs===activeRoot;
       const icon=`<i class="tt-status ${esc((r&&r.band)||'idle')}"></i>`; // simple prototype-aligned family state dot
       const lbl=rs===CHAT_SID?t('chat_tab_label','闲聊'):rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
       // 子卡状态小圆点:每个子卡一个,颜色=真实 band(running 转圈 / needs_you 红 / …),
