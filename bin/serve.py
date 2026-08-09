@@ -4967,7 +4967,7 @@ def _attach_control_lifecycle(mindmap) -> None:
     for card in cards:
         for identity in (
                 card.get("id"), card.get("current_session_id"),
-                card.get("legacy_token")):
+                card.get("legacy_token"), card.get("origin_session_id")):
             if identity:
                 aliases[str(identity)] = card
     for workspace in mindmap.get("workspaces") or []:
