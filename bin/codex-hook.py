@@ -2,8 +2,8 @@
 """Single stdin owner for stray's Codex hook chain.
 
 SessionStart/Stop go through refresh-bg.sh (live state + location + detached AI
-pipeline). UserPromptSubmit/PermissionRequest only update cheap live state; on a
-prompt submit we also emit the existing parent/resource context to Codex.
+pipeline). UserPromptSubmit/PermissionRequest/SessionEnd only update cheap live
+state; on a prompt submit we also emit the existing parent context to Codex.
 """
 from __future__ import annotations
 

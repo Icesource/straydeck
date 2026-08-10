@@ -55,7 +55,9 @@ ATTENTION_PHASES = frozenset({
     "not_started", "running", "needs_user", "done_unread", "idle", "ended",
     "error", "unknown",
 })
-SESSION_SOURCES = frozenset({"startup", "resume", "fork", "compact", "external", "import"})
+SESSION_SOURCES = frozenset({
+    "startup", "resume", "clear", "fork", "compact", "external", "import",
+})
 READER_MODES = frozenset({"hidden", "split", "focus"})
 TERMINAL_RUNTIME_KINDS = frozenset({"card", "chat"})
 TERMINAL_ADAPTER_STATES = frozenset({
@@ -1022,15 +1024,24 @@ class Store:
                     (sid, card_id, ordinal, agent or card["agent"], source,
                      transcript_path, now),
                 )
-            elif transcript_path:
+            else:
                 # Hooks are the authoritative source of transcript identity.
                 # In particular, a resumed Codex SID may be bound before the
                 # hook/runtime versions converge; later turn facts must repair
-                # that missing path without minting another Session.
-                con.execute(
-                    "UPDATE sessions SET transcript_path=? WHERE sid=?",
-                    (transcript_path, sid),
-                )
+                # that missing path without minting another Session. Likewise,
+                # a prompt can race ahead of SessionStart in the compatibility
+                # inbox: the later explicit /clear source repairs the already-
+                # bound Session without changing its Card/attempt/generation.
+                if transcript_path:
+                    con.execute(
+                        "UPDATE sessions SET transcript_path=? WHERE sid=?",
+                        (transcript_path, sid),
+                    )
+                if source == "clear":
+                    con.execute(
+                        "UPDATE sessions SET source='clear' WHERE sid=?",
+                        (sid,),
+                    )
             con.execute(
                 "UPDATE cards SET current_session_id=?,updated_at=? WHERE id=?",
                 (sid, _now(), card_id),
@@ -3113,17 +3124,21 @@ class Store:
         """Resolve one SID to the ordered transcript aliases of its Card.
 
         Codex may expose a new runtime SID while continuing to append the
-        original rollout file.  The exact SID remains first; newer and older
-        siblings provide the bounded fallback without rebuilding public Card
-        state on the hot live-status path.
+        original rollout file after a resume/compact boundary.  Those sources
+        may use sibling Session aliases as a bounded fallback.  A ``clear`` is
+        a fresh context, so it must remain exact-only until its own transcript
+        exists; borrowing the previous Session's unfinished task would leak old
+        runtime state into the cleared work surface.
         """
         self.initialize()
         with self.connection() as con:
             return [dict(row) for row in con.execute(
                 "SELECT candidate.sid,candidate.agent,candidate.transcript_path,"
-                "candidate.ordinal FROM sessions requested "
+                "candidate.ordinal,requested.source AS requested_source "
+                "FROM sessions requested "
                 "JOIN sessions candidate ON candidate.card_id=requested.card_id "
-                "WHERE requested.sid=? "
+                "WHERE requested.sid=? AND (candidate.sid=requested.sid "
+                "OR requested.source IN ('resume','compact')) "
                 "ORDER BY CASE WHEN candidate.sid=requested.sid THEN 0 ELSE 1 END,"
                 "candidate.ordinal DESC,candidate.sid",
                 (sid,),

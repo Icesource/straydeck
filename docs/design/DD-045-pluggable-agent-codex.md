@@ -23,6 +23,21 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
 > Claude 与 Codex 历史独立枚举，首次同步按近 10 天、最新 20 条、至少 1 次真实
 > 用户发言的统一门槛生成卡片。下文“默认关”仅记录 Phase 2 当时的迁移策略。
 
+> **2026-08-10 契约更正（覆盖下文 0.143 时代的事件枚举结论）**：当前官方
+> [Codex Hooks](https://developers.openai.com/codex/hooks) 已包含 `SessionEnd`，
+> 但它描述 session/client 关闭（无客户端时还有延迟），不是单轮 turn 完成权威；`Stop`
+> 也可在同一 turn 继续前出现。当前官方
+> [App Server](https://developers.openai.com/codex/app-server) 提供
+> `thread/status/changed`、`turn/started`、`turn/completed` 等结构化运行态，但只对该
+> app-server 自己加载/驱动的 thread 权威。Stray 目前让用户直接操作 ttyd 内的 TUI，
+> 因此另起 app-server 不能旁路查询这张卡；迁移过去等价于让 Stray 成为 Agent 前端，
+> 仍需独立 DD。当前实现把 Hook 当因果证据、rollout 当恢复证据，以同一卡唯一 live
+> holder/process + 稳定 TUI prompt 为即时运行态最高证据；`SessionEnd` 仅补充结束事件。
+> 当前 [Claude Code Hooks](https://code.claude.com/docs/en/hooks) 同样把
+> `SessionStart(source=clear)` 与 `SessionEnd` 定义为会话边界，不能替代 live driver
+> 对“此刻是否仍在生成”的观测。下文“Codex 没有 SessionEnd”的文字保留为历史 Spike 记录，
+> 不再代表当前版本契约。
+
 ---
 
 ## 交付状态(2026-07-13,一晚自主实现)
@@ -567,7 +582,8 @@ class Agent:                       # bin/_agent.py
 
 **Alternatives considered**:
 1. **`codex app-server`(JSON-RPC)驱动** —— 官方嵌入路子,能一次解决 ①+④,且拿 id 干净
-   (`thread/start` 直接回 id,无需回填)。**否决理由**:stray 的交互模型是「人在 ttyd 里
+   (`thread/start` 直接回 id,无需回填；当前版本还提供 thread/turn 状态事件)。**本 DD 不选理由**:
+   stray 的交互模型是「人在 ttyd 里
    直接摸 TUI」,app-server 意味着 stray 自己变成前端、重造终端 UI —— 违反宪法
    (不重造 agent supervisor,见记忆 DD-039)。**但值得记一笔:若将来要做无终端的纯看板
    驱动,这是唯一正路。**

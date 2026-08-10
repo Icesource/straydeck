@@ -261,7 +261,7 @@ echo "[3/3] installed Claude Code hooks (Stop, SessionStart + live: UserPromptSu
 # cards live status + binds a '新建 codex 卡' placeholder to its real sid.
 if command -v codex >/dev/null 2>&1; then
   if python3 "$REPO_ROOT/bin/install-codex-hooks.py" "$REPO_ROOT"; then
-    echo "[3/3] installed codex hooks (SessionStart/UserPromptSubmit/Stop/PermissionRequest)"
+    echo "[3/3] installed codex hooks (SessionStart/UserPromptSubmit/Stop/PermissionRequest/SessionEnd)"
   fi
 fi
 

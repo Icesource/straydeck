@@ -384,10 +384,13 @@ class CodexAgent(Agent):
         return "esc to interrupt"
 
     def status_for(self, payload: dict) -> tuple[str | None, str | None]:
-        """codex hook events → stray bands. Event names verified against the
-        source enum HookEventName (protocol.rs:1483, exactly 10 events; there is
-        NO SessionEnd and NO Notification). `ended` therefore has no event and is
-        inferred elsewhere (holder process death)."""
+        """Codex hook events → Stray bands.
+
+        Current Codex documents SessionEnd, but it is a session/client lifecycle
+        event (including a delayed no-client boundary), not proof that an
+        individual turn finished. Holder death remains the immediate fallback.
+        Codex still has no Claude-style Notification event.
+        """
         event = payload.get("hook_event_name") or ""
         if event == "UserPromptSubmit":
             return "running", None
@@ -395,6 +398,8 @@ class CodexAgent(Agent):
             return "done_unread", None
         if event == "SessionStart":
             return "idle", None
+        if event == "SessionEnd":
+            return "ended", None
         if event == "PermissionRequest":
             return "needs_you", "等待你授权 / 输入"
         return None, None
@@ -406,7 +411,9 @@ class CodexAgent(Agent):
 
 # The events stray's codex live hook subscribes to. Same four bands as claude,
 # with PermissionRequest standing in for claude's Notification(permission_prompt).
-CODEX_LIVE_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest")
+CODEX_LIVE_HOOK_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "SessionEnd",
+)
 
 # Substring that identifies stray's OWN hook command, for idempotent re-install
 # (remove any prior stray group before appending the fresh one). Kept stable.

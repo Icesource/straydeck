@@ -282,14 +282,13 @@ def test_codex_headless_is_exec_ephemeral(codex):
     ("Stop", "done_unread"),
     ("SessionStart", "idle"),
     ("PermissionRequest", "needs_you"),
+    ("SessionEnd", "ended"),
 ])
-def test_codex_status_for_maps_four_bands(codex, event, expected):
+def test_codex_status_for_maps_lifecycle_bands(codex, event, expected):
     assert codex.status_for({"hook_event_name": event})[0] == expected
 
 
-def test_codex_has_no_sessionend_or_notification(codex):
-    """Source enum HookEventName has neither — ended is inferred, not evented."""
-    assert codex.status_for({"hook_event_name": "SessionEnd"}) == (None, None)
+def test_codex_has_no_notification(codex):
     assert codex.status_for({"hook_event_name": "Notification"}) == (None, None)
     assert codex.status_for({"hook_event_name": "PostToolUse"}) == (None, None)
 
@@ -412,7 +411,7 @@ def _cmds(merged, event):
     return [h["command"] for g in merged["hooks"].get(event, []) for h in g["hooks"]]
 
 
-def test_hook_plan_covers_the_four_bands():
+def test_hook_plan_covers_lifecycle_bands():
     plan = codex_hook_install_plan("/repo")
     assert set(plan) == set(CODEX_LIVE_HOOK_EVENTS)
     assert all("bin/codex-hook.py" in c for c in plan.values())

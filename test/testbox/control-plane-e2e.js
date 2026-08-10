@@ -49,6 +49,7 @@ if (!['claude', 'codex'].includes(agent)) {
 }
 const screenshot = process.env.STRAY_E2E_SCREENSHOT;
 const marker = `STRAY_DD048_${agent.toUpperCase()}_READY_${Date.now()}`;
+const clearMarker = `STRAY_DD048_${agent.toUpperCase()}_CLEAR_${Date.now()}`;
 const timings = [];
 
 const wait = milliseconds =>
@@ -217,6 +218,100 @@ async function main() {
       ),
     );
 
+    const cleared = await timed('/clear keeps Card and live work surface', async () => {
+      const oldSid = completed.card.current_session_id;
+      const oldHolder = (completed.card.holders || []).find(holder =>
+        ['reserved', 'active'].includes(holder.state),
+      );
+      const beforeTerminals = await json(
+        await context.request.post(`${base}/api/terminals`, { data: {} }),
+        'list terminal before clear',
+      );
+      const oldTerminal = (beforeTerminals.terminals || []).find(
+        item => item.sid === oldSid,
+      );
+      if (!oldTerminal) {
+        throw new Error(`current terminal missing before /clear: ${oldSid}`);
+      }
+      await poll('completed TUI prompt surface', async () => {
+        const text = await terminalText(terminal);
+        assertAgentEnvironment(text);
+        return text.includes(marker) && /(^|\n)\s*[›❯]\s+/m.test(text)
+          ? text
+          : null;
+      });
+      const sent = await context.request.post(`${base}/api/send`, {
+        data: { sid: oldSid, text: '/clear' },
+      });
+      if (!sent.ok()) {
+        throw new Error(
+          `/clear send failed: HTTP ${sent.status()} ${await sent.text()}`,
+        );
+      }
+      // Codex creates the replacement rollout lazily on the first prompt after
+      // /clear. Keep using the old SID as a compatibility route during this
+      // blank-context gap; SessionStart will atomically rebind the same holder.
+      await poll('cleared TUI prompt surface', async () => {
+        const text = await terminalText(terminal);
+        assertAgentEnvironment(text);
+        return !text.includes(marker) && /(^|\n)\s*[›❯]\s+/m.test(text)
+          ? text
+          : null;
+      });
+      const firstPrompt = await context.request.post(`${base}/api/send`, {
+        data: {
+          sid: oldSid,
+          text: `Reply exactly ${clearMarker} and do not modify files.`,
+        },
+      });
+      if (!firstPrompt.ok()) {
+        throw new Error(
+          `first prompt after /clear failed: HTTP ${firstPrompt.status()} ` +
+            await firstPrompt.text(),
+        );
+      }
+
+      return poll('/clear Session rollover', async () => {
+        const text = await terminalText(terminal);
+        assertAgentEnvironment(text);
+        const state = await json(
+          await context.request.get(
+            `${base}/api/card-state?card_id=${encodeURIComponent(created.card_id)}`,
+          ),
+          'read cleared card state',
+        );
+        const newSid = state.card?.current_session_id;
+        const sessions = state.card?.sessions || [];
+        const currentSession = sessions.find(item => item.sid === newSid);
+        const liveHolders = (state.card?.holders || []).filter(holder =>
+          ['reserved', 'active'].includes(holder.state),
+        );
+        if (
+          !newSid ||
+          newSid === oldSid ||
+          currentSession?.source !== 'clear' ||
+          state.attention_phase !== 'done_unread' ||
+          !text.includes(clearMarker) ||
+          liveHolders.length !== 1 ||
+          liveHolders[0].id !== oldHolder?.id
+        ) {
+          return null;
+        }
+        const terminals = await json(
+          await context.request.post(`${base}/api/terminals`, { data: {} }),
+          'list terminal after clear',
+        );
+        const currentTerminal = (terminals.terminals || []).find(
+          item => item.sid === newSid,
+        );
+        if (!currentTerminal || currentTerminal.url !== oldTerminal.url) {
+          return null;
+        }
+        return { state, terminal: currentTerminal, oldSid, newSid };
+      }, 120_000);
+    });
+    const currentSid = cleared.newSid;
+
     const reopened = await timed('close and reopen same workbench tab', async () => {
       const cards = await json(
         await context.request.get(`${base}/api/cards`),
@@ -253,8 +348,7 @@ async function main() {
       if (
         opened.card_id !== created.card_id ||
         !opened.url ||
-        opened.state.card.current_session_id !==
-          bound.card.current_session_id
+        opened.state.card.current_session_id !== currentSid
       ) {
         throw new Error(
           `reopen lost card, session, or terminal identity: ${JSON.stringify(opened)}`,
@@ -317,7 +411,7 @@ async function main() {
         opened.read_only !== true ||
         opened.can_continue !== true ||
         opened.url !== null ||
-        opened.state.card.current_session_id !== bound.card.current_session_id
+        opened.state.card.current_session_id !== currentSid
       ) {
         throw new Error(`hibernated card was not read-only history: ${JSON.stringify(opened)}`);
       }
@@ -326,7 +420,7 @@ async function main() {
 
     const blockedTerminal = await expectJsonStatus(
       await context.request.post(`${base}/api/terminal`, {
-        data: { sid: bound.card.current_session_id },
+        data: { sid: currentSid },
       }),
       409,
       'start terminal while hibernated',
@@ -337,7 +431,7 @@ async function main() {
     const blockedSend = await expectJsonStatus(
       await context.request.post(`${base}/api/send`, {
         data: {
-          sid: bound.card.current_session_id,
+          sid: currentSid,
           text: 'this message must never reach a hibernated Agent',
         },
       }),
@@ -363,7 +457,7 @@ async function main() {
       }
       const openedTerminal = await json(
         await context.request.post(`${base}/api/terminal`, {
-          data: { sid: bound.card.current_session_id },
+          data: { sid: currentSid },
           timeout: 60_000,
         }),
         'resume terminal',
@@ -393,7 +487,7 @@ async function main() {
         );
         if (
           state.card?.runtime_policy !== 'active' ||
-          state.card?.current_session_id !== bound.card.current_session_id ||
+          state.card?.current_session_id !== currentSid ||
           liveHolders.length !== 1 ||
           liveHolders[0].state !== 'active'
         ) {
@@ -404,7 +498,7 @@ async function main() {
           'list resumed terminals',
         );
         const owned = (terminals.terminals || []).filter(
-          item => item.sid === bound.card.current_session_id,
+          item => item.sid === currentSid,
         );
         return owned.length === 1 ? { state, terminal: owned[0] } : null;
       }, 60_000);
@@ -432,12 +526,19 @@ async function main() {
           base,
           agent,
           card_id: created.card_id,
-          session_id: bound.card.current_session_id,
+          session_id: currentSid,
+          initial_session_id: bound.card.current_session_id,
           terminal_id: completed.terminal.id,
           reopened_url: reopened.url,
           hibernated_policy: hibernated.card.runtime_policy,
           history_presentation: history.presentation,
           resumed_terminal: resumed.terminal.url,
+          cleared_session: {
+            old_sid: cleared.oldSid,
+            new_sid: cleared.newSid,
+            source: 'clear',
+            terminal_url: cleared.terminal.url,
+          },
           audit: controlPlane.audit,
           timings,
         },

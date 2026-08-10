@@ -19,6 +19,8 @@ State machine (verified against the hooks docs, 2026-06-01):
                                             BUT never downgrades a pending
                                             needs_you / done_unread (opening a
                                             card ≠ acting on it)
+  SessionStart (clear)                   -> idle      (new Session/context in the
+                                            same Card/work surface)
   SessionEnd                             -> ended
   (other notifications)                  -> ignored   (don't clobber current status)
 
@@ -204,6 +206,7 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
             event=event,
             status=status,
             reason=reason,
+            session_source=(payload.get("source") or "") if event == "SessionStart" else "",
             cwd=payload.get("cwd") or os.environ.get("PWD") or "",
             launch_token=(os.environ.get("STRAY_LAUNCH_TOKEN")
                           or os.environ.get("STRAY_CREATED_TOKEN") or ""),

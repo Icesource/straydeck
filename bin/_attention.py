@@ -50,6 +50,7 @@ def _event_filename(event_id: str) -> str:
 
 def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
             event: str, status: str, reason: str | None = None,
+            session_source: str = "",
             cwd: str = "", launch_token: str = "",
             card_id: str = "", attempt_id: str = "",
             generation: int | None = None,
@@ -73,6 +74,7 @@ def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
         "event": str(event or ""),
         "phase": str(phase),
         "reason": reason,
+        "session_source": str(session_source or ""),
         "cwd": str(cwd or ""),
         "launch_token": str(launch_token or ""),
         "card_id": str(card_id or ""),
@@ -311,10 +313,12 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             event = str(envelope.get("event") or "")
             event_id = str(envelope.get("event_id") or "")
             token = str(envelope.get("launch_token") or "")
+            session_source = str(envelope.get("session_source") or "")
             if not sid or not phase or not event_id:
                 raise ValueError("missing sid, phase or event_id")
 
             card_id = store.card_for_sid(sid)
+            bound_this_event = False
             if not card_id:
                 declared_card_id = str(envelope.get("card_id") or "")
                 resolved: dict[str, Any] = {}
@@ -354,7 +358,14 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     )
                     if holder_proven or initial_token_bind:
                         bind_token = token if initial_token_bind else None
-                        source = "resume" if current_sid else "startup"
+                        # SessionStart.source is upstream identity evidence. In
+                        # particular, /clear creates a fresh Session inside the
+                        # same Card/holder; treating it as resume lets the new
+                        # context inherit the previous transcript and status.
+                        source = (
+                            session_source
+                            or ("resume" if current_sid else "startup")
+                        )
                         card_id = candidate_card_id
                         store.bind_session(
                             sid=sid,
@@ -367,6 +378,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                                              or None),
                             event_id=event_id + "::bind",
                         )
+                        bound_this_event = True
                 # If a worker inherited a stable Card id but cannot prove that
                 # it is the current foreground holder, leave the envelope
                 # durable for bounded retry instead of stealing the Card.
@@ -378,6 +390,27 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     result["deferred"] += 1
                     result["_deferred_files"].append(path.name)
                 continue
+
+            # Hash-named spool files need not drain in causal order. A first
+            # prompt can therefore bind the new SID as a generic resume before
+            # its earlier SessionStart(clear) is consumed. Repair only the
+            # already-current Session's source; never let a late historical
+            # SessionStart steal current identity back from a newer SID.
+            if (event == "SessionStart" and session_source == "clear"
+                    and not bound_this_event):
+                current = store.public_state(card_id) or {}
+                current_card = current.get("card") or {}
+                if str(current_card.get("current_session_id") or "") == sid:
+                    store.bind_session(
+                        sid=sid,
+                        agent=str(envelope.get("agent") or "claude"),
+                        source="clear",
+                        card_id=card_id,
+                        expected_generation=int(current_card.get("generation") or 0),
+                        transcript_path=(str(envelope.get("transcript_path") or "")
+                                         or None),
+                        event_id=event_id + "::bind",
+                    )
 
             state = store.public_state(card_id) or {}
             card = state.get("card") or {}
@@ -425,12 +458,17 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     result["deduplicated"] += 1
                     continue
             if event == "SessionStart":
-                # Opening/resuming is not an acknowledgement.
-                if current_phase in ("not_started", "needs_user", "done_unread"):
+                # Opening/resuming is not an acknowledgement. /clear is
+                # different: upstream explicitly reset the context and minted
+                # a new Session, so the same Card becomes idle without carrying
+                # the historical Session's unread/blocked/running Attention.
+                if session_source == "clear":
+                    phase = "idle"
+                elif current_phase in ("not_started", "needs_user", "done_unread"):
                     path.unlink(missing_ok=True)
                     result["deduplicated"] += 1
                     continue
-                if token:
+                if token and session_source != "clear":
                     phase = "not_started"
             changed_row = store.record_attention(
                 card_id=card_id,

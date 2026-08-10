@@ -1,7 +1,7 @@
 # DD-048: 卡片运行时状态模型、生命周期与用户流程
 
 **Status**: Accepted — P1 已通过隔离验收并切换生产 9876
-**Date**: 2026-07-18（2026-07-24 更新生产切换事实）
+**Date**: 2026-07-18（2026-08-10 更新运行态权威与 `/clear` 语义）
 **Supersedes**: DD-030 中 `pending::<token> → card::<sid>`、失败占位卡 TTL 自动消失和“按 sid 才能打开”语义
 **Completes**: DD-046（卡身份与 Session 解耦）、DD-047（工作面客户端状态内核）
 **Keeps**: DD-020 的注意力分带目标、DD-033 的机械装配、DD-045 的多 Agent 接口
@@ -25,8 +25,8 @@ Stray 目前的问题不是某一个 loading 或 terminal bug，而是五个不�
 |---|---|---|
 | Card | 这件工作是否存在、叫什么、在哪个仓库、是否归档 | Card Store |
 | Launch Attempt | 这一次启动进行到哪一步、为什么失败 | Card Store |
-| Session | 这张卡绑定了哪段 Claude/Codex 对话 | Card Store + Agent Hook |
-| Agent Turn | AI 在跑、等人、完成待看，还是可继续 | 当前 Session 的 live event |
+| Session | 这张卡绑定了哪段 Claude/Codex 对话 | Card Store；SessionStart 是绑定证据 |
+| Agent Turn | AI 在跑、等人、完成待看，还是可继续 | SQLite Attention + 当前 Card 所有的 live driver 观测 |
 | Terminal | holder/ttyd/WebSocket 是否可交互 | Terminal Supervisor |
 | Workbench | 哪些卡被打开、当前 tab、reader 内容 | Workbench State |
 
@@ -281,6 +281,20 @@ failed → RetryLaunch → 新 attempt.queued
 
 “用户已查看”的 acknowledgement 是显式事件，不能用“打开过页面”或定时器猜。
 
+`attention` 表是唯一持久化投影，但 Hook 不是唯一事实源。直连 TUI 模式下没有一个可从旁路
+查询另一个 Codex/Claude Code 进程内存状态的官方 API；因此当前显示态按以下证据层级合成，
+这些观测不能反向创造 Card、Session 或生命周期命令：
+
+1. 当前 Card 唯一的 live driver：精确 holder/process 存活与稳定 TUI 工作面；
+2. Hook 提交的因果事件（Prompt、Stop、Permission、SessionStart/End）；
+3. transcript/rollout 的持久化 turn 边界，只用于确认和恢复；
+4. 缺少可验证 driver 时的有界 stale 降级。
+
+若未来 Stray 改为自己通过 Codex app-server 或 Claude Agent SDK 驱动会话，则该同一 driver
+发出的结构化 turn/thread 状态可提升为第 1 层权威。单独启动另一个 app-server 只能看到它
+自己加载的 thread，不能权威查询当前直连 TUI。Codex 的持久化 goal 表示工作目标，不表示
+此刻是否仍有 turn 在执行；它与 Card `work_state`、Agent Turn 必须继续分轴。
+
 Codex 的 `Stop` 是候选边界，不是可直接提交的完成事实：Hook 返回后同一 turn 仍可能继续，
 真正的终止事实是 rollout 中同一 `turn_id` 的 `task_complete`（`turn_aborted` 只表示中止，
 不得伪装成完成）。Hook 信封必须保留收到的 `turn_id` 和 `transcript_path`，由 cache owner
@@ -288,7 +302,10 @@ Codex 的 `Stop` 是候选边界，不是可直接提交的完成事实：Hook �
 `transcript_path` 时，由 serve owner 通过当前 Card 的 Session aliases 解析原始 rollout；
 未确认或无法解析的 Stop 只写 `CandidateStopIgnored` 审计事件，
 不改变 Attention。续聊产生多个 SID 时，当前 Session 的 transcript 可以回落到同一稳定
-Card 的历史 Session 路径，但看板/SSE 只用 `current_session_id` 决定当前 Attention。
+Card 的历史 Session 路径，但看板/SSE 只用 `current_session_id` 决定当前 Attention；只有
+`source=resume|compact` 允许这个 transcript alias。`source=clear` 表示新上下文：它追加新
+Session、保持 Card/Attempt/generation/holder/terminal route，并把当前 Attention 重置为 idle，
+绝不继承旧 Session 的 transcript 或 `task_started`。第一条新 Prompt 再转为 running。
 
 ### 3.5 Workbench View（用户视图，持久但不控制运行时）
 
@@ -829,6 +846,7 @@ serve 共用 cache owner lease，已有 SQLite 选择永远优先。普通启动
 | Retry A 后立即 Retry B | A 的迟到事件不能抢 B 的 current |
 | terminal 断线时切到另一卡 | A 恢复完成不能把界面抢回去 |
 | tab 关闭/重开 | 仅改变视图；卡、Session、Agent 状态不变 |
+| 同一工作面执行 `/clear` | Card/tab/holder/route 不变；current SID 换新、旧 Session 留历史、新上下文先 idle |
 | Opt1/Opt3/LAN 切换 | 打开 tab 集合与 active card 一致，无旧 tab 复活 |
 | 外部 CLI 产生新 Session | 默认自动发现为新卡；人工关联后才进入旧卡 |
 | 子卡创建/worktree 失败 | 子卡保留失败状态，可重试/删除；主卡和主仓不受影响 |

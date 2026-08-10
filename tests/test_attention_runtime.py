@@ -216,6 +216,99 @@ def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
     assert store.card_for_sid("new-sid") == created["card_id"]
 
 
+def test_clear_replaces_only_session_context_and_resets_attention(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长期工作面", agent="codex", cwd="/repo",
+        idempotency_key="clear-card", launch_token="clear-launch",
+    )
+    store.bind_session(
+        sid="sid-before-clear", agent="codex", source="startup",
+        launch_token="clear-launch", event_id="bind-before-clear",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-before-clear",
+        phase="done_unread", event_id="done-before-clear",
+    )
+    before = store.public_state(created["card_id"])
+    _attention.enqueue(
+        tmp_path, sid="sid-after-clear", agent="codex",
+        event="SessionStart", status="idle", session_source="clear",
+        event_id="clear-session-start", holder_pane="%7", driver_pgid=700,
+    )
+
+    result = _attention.drain(
+        tmp_path, store,
+        identity_resolver=lambda _envelope: {
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "proof": "current_holder",
+        },
+    )
+
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["card"]["id"] == before["card"]["id"]
+    assert state["card"]["generation"] == before["card"]["generation"]
+    assert state["attempt"]["id"] == before["attempt"]["id"]
+    assert state["card"]["current_session_id"] == "sid-after-clear"
+    assert state["attention_phase"] == "idle"
+    sessions = state["card"]["sessions"]
+    assert [(row["sid"], row["source"]) for row in sessions] == [
+        ("sid-before-clear", "startup"),
+        ("sid-after-clear", "clear"),
+    ]
+
+    _attention.enqueue(
+        tmp_path, sid="sid-after-clear", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="first-turn-after-clear",
+    )
+    assert _attention.drain(tmp_path, store)["applied"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"
+
+
+def test_late_clear_start_repairs_source_without_rolling_back_newer_prompt(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="clear race 卡", agent="codex", cwd="/repo",
+        idempotency_key="clear-race", launch_token="clear-race",
+    )
+    store.bind_session(
+        sid="sid-old", agent="codex", launch_token="clear-race",
+        event_id="bind-clear-race-old",
+    )
+    proof = lambda _envelope: {
+        "card_id": created["card_id"],
+        "generation": created["generation"],
+        "proof": "current_holder",
+    }
+    _attention.enqueue(
+        tmp_path, sid="sid-new", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="clear-race-prompt", holder_pane="%8", driver_pgid=800,
+        observed_at="2026-08-10T04:00:01.000000Z",
+    )
+    assert _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+    )["applied"] == 1
+    assert store.card(created["card_id"])["sessions"][-1]["source"] == "resume"
+
+    _attention.enqueue(
+        tmp_path, sid="sid-new", agent="codex",
+        event="SessionStart", status="idle", session_source="clear",
+        event_id="clear-race-start", holder_pane="%8", driver_pgid=800,
+        observed_at="2026-08-10T04:00:00.000000Z",
+    )
+    result = _attention.drain(tmp_path, store, identity_resolver=proof)
+
+    assert result["deduplicated"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "running"
+    assert state["card"]["current_session_id"] == "sid-new"
+    assert state["card"]["sessions"][-1]["source"] == "clear"
+
+
 def test_inherited_card_environment_cannot_replace_current_session_without_holder_proof(
         tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")

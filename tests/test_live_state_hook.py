@@ -49,6 +49,7 @@ def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
         "event": "UserPromptSubmit",
         "phase": "running",
         "reason": None,
+        "session_source": "",
         "cwd": "/repo",
         "launch_token": "",
         "card_id": "",
@@ -97,6 +98,25 @@ def test_session_start_carries_launch_token_for_serve_owned_binding(
     assert event["event"] == "SessionStart"
     assert event["phase"] == "idle"
     assert event["launch_token"] == "created-one"
+
+
+def test_clear_session_start_preserves_upstream_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("STRAY_CARD_ID", "card::work-surface")
+    mod = _load()
+    mod._bind_codex_sid = lambda *_args: None
+
+    mod.record_payload({
+        "session_id": "sid-after-clear",
+        "hook_event_name": "SessionStart",
+        "source": "clear",
+        "cwd": "/repo",
+    }, "codex")
+
+    event = _pending(tmp_path)[0]
+    assert event["event"] == "SessionStart"
+    assert event["session_source"] == "clear"
+    assert event["phase"] == "idle"
 
 
 def test_hook_envelope_carries_stable_card_and_foreground_holder_identity(

@@ -164,6 +164,121 @@ def test_resumed_sid_resolves_origin_rollout_from_stable_card(monkeypatch, tmp_p
     assert serve._session_jsonl_path("sid-resumed") == str(transcript)
 
 
+def test_clear_sid_never_borrows_previous_session_rollout(monkeypatch, tmp_path):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PROJECTS_DIR", tmp_path / "projects")
+    serve._JSONL_PATH_CACHE.clear()
+    store = serve._control_store()
+    created = store.create_card(
+        name="清空上下文卡", agent="codex", cwd="/repo",
+        idempotency_key="clear-transcript", launch_token="clear-transcript",
+    )
+    old_transcript = tmp_path / "old-rollout.jsonl"
+    old_transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "old-turn"},
+    }) + "\n")
+    store.bind_session(
+        sid="sid-before-clear", agent="codex", launch_token="clear-transcript",
+        transcript_path=str(old_transcript), event_id="bind-before-clear-transcript",
+    )
+    store.bind_session(
+        sid="sid-after-clear", agent="codex", source="clear",
+        card_id=created["card_id"], event_id="bind-after-clear-transcript",
+    )
+
+    assert store.session_transcript_candidates("sid-after-clear") == [{
+        "sid": "sid-after-clear",
+        "agent": "codex",
+        "transcript_path": None,
+        "ordinal": 2,
+        "requested_source": "clear",
+    }]
+    assert serve._session_jsonl_path("sid-after-clear") is None
+
+
+def test_current_sid_uses_same_card_terminal_for_pane_truth(monkeypatch, tmp_path):
+    now = time.time()
+    status_since = _iso(now - 120)
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="SID rollover 卡", agent="codex", cwd="/repo",
+        idempotency_key="rollover-pane", launch_token="rollover-pane",
+    )
+    store.bind_session(
+        sid="sid-old-route", agent="codex", launch_token="rollover-pane",
+        event_id="bind-old-route",
+    )
+    store.bind_session(
+        sid="sid-current", agent="codex", source="resume",
+        card_id=created["card_id"], event_id="bind-current-route",
+    )
+    serve._TERMINALS["sid-old-route"] = {
+        "card_id": created["card_id"],
+        "generation": created["generation"],
+        "holder": "tmux",
+        "holder_namespace": serve._TMUX_SOCKET,
+        "name": "stray-rollover-pane",
+        "pid": 123,
+        "port": 9877,
+        "spawned_at": now - 1000,
+    }
+    monkeypatch.setattr(serve._attention, "read_statuses", lambda *_args, **_kwargs: {
+        "sid-current": {
+            "agent": "codex",
+            "status": "running",
+            "status_since": status_since,
+            "observed_at": status_since,
+        },
+    })
+    monkeypatch.setattr(serve, "_session_jsonl_path", lambda _sid: None)
+    monkeypatch.setattr(serve, "_holder_generating", lambda sid: (
+        False if serve._terminal_for_live_session(sid) is not None else None
+    ))
+    monkeypatch.setattr(serve, "_terminal_driver_alive", lambda _entry: True)
+    monkeypatch.setattr(serve, "_request_codeloc_refresh", lambda *_args: None)
+    try:
+        snapshot = serve.live_snapshot({"sid-current"})
+    finally:
+        serve._TERMINALS.pop("sid-old-route", None)
+
+    assert snapshot["sid-current"]["status"] == "needs_you"
+    assert snapshot["sid-current"]["_inferred"] == "pane-waiting"
+
+
+def test_dead_owned_holder_outranks_stale_codex_task_started(monkeypatch, tmp_path):
+    now = time.time()
+    status_since = _iso(now - 3600)
+    transcript = tmp_path / "stale-task.jsonl"
+    _write(transcript, [{
+        "timestamp": _iso(now - 3600),
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "stale-turn"},
+    }])
+    terminal = {
+        "card_id": "card::dead-holder", "holder": "tmux", "name": "dead-holder",
+    }
+    monkeypatch.setattr(serve._attention, "read_statuses", lambda *_args, **_kwargs: {
+        "sid-dead-holder": {
+            "agent": "codex",
+            "transcript_path": str(transcript),
+            "status": "running",
+            "status_since": status_since,
+            "observed_at": status_since,
+        },
+    })
+    monkeypatch.setattr(serve, "_terminal_for_live_session", lambda _sid: terminal)
+    monkeypatch.setattr(serve, "_terminal_driver_alive", lambda _entry: False)
+    monkeypatch.setattr(serve, "_holder_generating", lambda _sid: None)
+    monkeypatch.setattr(serve, "_request_codeloc_refresh", lambda *_args: None)
+
+    snapshot = serve.live_snapshot({"sid-dead-holder"})
+
+    assert snapshot["sid-dead-holder"]["status"] == "idle"
+    assert snapshot["sid-dead-holder"]["_inferred"] == "holder-ended"
+
+
 def test_empty_or_missing():
     assert serve._last_turn_epoch("") == 0.0
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0

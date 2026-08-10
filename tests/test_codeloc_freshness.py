@@ -96,8 +96,8 @@ def test_attention_inbox_owner_drain_signals_exact_sid(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     _bound_store(tmp_path, "hooked")
     _attention.enqueue(
-        tmp_path, sid="hooked", agent="codex", event="Stop",
-        status="done_unread", event_id="hooked-stop",
+        tmp_path, sid="hooked", agent="codex", event="UserPromptSubmit",
+        status="running", event_id="hooked-prompt",
     )
     serve._drain_attention_inbox()
     assert calls == ["hooked"]
@@ -109,8 +109,8 @@ def test_queued_hook_is_not_lost_on_first_owner_tick_after_restart(
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     _bound_store(tmp_path, "fresh")
     _attention.enqueue(
-        tmp_path, sid="fresh", agent="codex", event="Stop",
-        status="done_unread", event_id="fresh-stop",
+        tmp_path, sid="fresh", agent="codex", event="UserPromptSubmit",
+        status="running", event_id="fresh-prompt",
     )
 
     serve._drain_attention_inbox()

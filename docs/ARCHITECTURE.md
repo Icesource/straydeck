@@ -301,7 +301,7 @@ Two most important paths:
 
 The latency-sensitive hook path is separate: Claude's `live-hook.sh` and
 Codex's `codex-hook.py` decode the payload once through `_hook_runtime.py`,
-persist live state, and derive only bounded parent/sub-card coordination in the
+enqueue causal Session/Turn evidence, and derive only bounded parent/sub-card coordination in the
 same Python process. DD-058 Delivery Map content is human-facing and is not injected
 into `UserPromptSubmit`. SessionStart/Stop record location/live state
 synchronously, then enqueue detached pipeline work through
@@ -311,6 +311,13 @@ overlapping extractors. Per-session summaries may emit a small
 stable root Card and dispatches the separate family-level Builder asynchronously.
 `_resource_candidates.py` supplies only deduplicated ResourceFact candidates;
 it does not know deliveries, dependencies, merge waves or UI placement.
+
+Hooks are not polled as a competing source of truth. The serve owner commits
+their evidence to `control-plane.sqlite`; the displayed current-turn state also
+reconciles the exact Card-owned Agent holder and stable TUI prompt surface.
+Transcript/rollout data is durable recovery evidence. A `SessionStart` with
+`source=clear` appends a fresh Session to the same Card and workbench terminal;
+it never inherits the prior Session's transcript or active-task marker.
 
 ---
 

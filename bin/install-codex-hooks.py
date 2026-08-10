@@ -3,8 +3,9 @@
 
 codex has its own hook system (source enum HookEventName, protocol.rs:1483) that
 stray uses for live status, sid binding, context injection, and Stop extraction.
-This installs the four
-events stray needs (SessionStart / UserPromptSubmit / Stop / PermissionRequest),
+This installs the five
+events stray needs (SessionStart / UserPromptSubmit / Stop / PermissionRequest /
+SessionEnd),
 appending to whatever hooks the user already has (superset / r2c / audit) WITHOUT
 clobbering them, and idempotently (re-running never stacks duplicates).
 

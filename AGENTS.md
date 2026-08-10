@@ -58,6 +58,17 @@ the behavior on current `main`.
   still only a completion candidate: the serve owner must resolve the current
   Card's rollout aliases and confirm the durable task boundary. Missing hook
   metadata must never restore the legacy Stop-implies-complete behavior.
+- Hook payloads and transcript/rollout boundaries are causal and recovery
+  evidence, not a standalone runtime authority. For a Stray-owned direct TUI,
+  the current Card's exact live holder/process and stable pane state outrank a
+  historical `task_started`; a dead holder or a stably returned input surface
+  must not remain `running`. An official app-server/SDK event stream becomes
+  authoritative only if Stray itself owns that Agent driver.
+- `/clear` is a Session boundary, not a Card/workbench/terminal boundary. Carry
+  `SessionStart.source=clear`, append the new SID to the same stable Card, keep
+  its attempt/generation/holder/route, reset current Attention to idle, and
+  never borrow the old Session's transcript or unfinished task state. A later
+  first prompt moves only the new current Session to running.
 - A tmux holder, ttyd pid, WebSocket or iframe load is not proof that an Agent
   can receive input. New-card sends must wait for the real Agent descendant and
   TUI prompt surface; otherwise return a retryable starting state. An HTTP 200

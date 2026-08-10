@@ -2363,6 +2363,71 @@ _PANE_CACHE: dict = {}     # holder -> (checked_at, raw_generating, notgen_since
 PANE_WAIT_STABLE = 7.0     # not-generating must PERSIST this long to count as "waiting"
 
 
+def _terminal_for_live_session(sid: str) -> dict | None:
+    """Resolve a Session alias to the Card's one in-memory terminal driver.
+
+    ``bind_session`` moves the durable Card projection immediately, while the
+    compatibility registry can still be keyed by the previous SID until its
+    next convergence pass.  Live Attention must join through stable Card
+    identity in that window; an exact-SID miss is not evidence that the work
+    surface disappeared.  Multiple distinct drivers fail closed as unknown.
+    """
+    exact = _TERMINALS.get(sid)
+    if exact is not None:
+        return exact
+    try:
+        store = _control_store()
+        card_id = store.card_for_sid(sid) if store is not None else None
+    except Exception:
+        card_id = None
+    if not card_id:
+        return None
+
+    def driver_key(entry: dict) -> tuple:
+        holder_id = str((entry or {}).get("holder_id") or "")
+        if holder_id:
+            return ("holder", holder_id)
+        holder = str((entry or {}).get("holder") or "")
+        namespace = str((entry or {}).get("holder_namespace") or "")
+        name = str((entry or {}).get("name") or "")
+        if holder and name:
+            return ("holder-name", holder, namespace, name)
+        return (
+            "adapter",
+            str((entry or {}).get("adapter_id") or ""),
+            int((entry or {}).get("pid") or 0),
+        )
+
+    matches = [
+        entry for entry in _TERMINALS.values()
+        if str((entry or {}).get("card_id") or "") == card_id
+    ]
+    drivers: dict[tuple, list[dict]] = {}
+    for entry in matches:
+        drivers.setdefault(driver_key(entry), []).append(entry)
+    if len(drivers) != 1:
+        return None
+    return max(
+        next(iter(drivers.values())),
+        key=lambda entry: (
+            int(entry.get("pid") is not None and entry.get("port") is not None),
+            int(bool(entry.get("adapter_id"))),
+            float(entry.get("spawned_at") or 0),
+        ),
+    )
+
+
+def _terminal_driver_alive(entry: dict | None) -> bool | None:
+    """Return liveness only when Stray has an owned terminal to verify."""
+    if not entry:
+        return None
+    if entry.get("holder"):
+        return _holder_session_alive(entry)
+    if entry.get("pid") is not None:
+        return _pid_alive(entry.get("pid"))
+    return None
+
+
 def _holder_generating(sid: str):
     """For a card running in a stray-owned tmux holder, is its claude actively
     generating? Ground truth = Claude Code's pane footer shows 'esc to interrupt'
@@ -2380,7 +2445,7 @@ def _holder_generating(sid: str):
     we only return False once not-generating has PERSISTED ≥ PANE_WAIT_STABLE;
     inside that grace window we stay optimistic (True) — a real wait is indefinite,
     a between-actions gap is sub-second. Cached ~2.5s to bound capture cost."""
-    ent = _TERMINALS.get(sid) or {}
+    ent = _terminal_for_live_session(sid) or {}
     holder = ent.get("name")
     if not holder or ent.get("holder") != "tmux":
         return None
@@ -2393,10 +2458,15 @@ def _holder_generating(sid: str):
         if not tmux:
             return None
         try:
-            cap = subprocess.run([tmux, "-L", _TMUX_SOCKET, "capture-pane", "-p", "-t", holder],
-                                 capture_output=True, text=True, timeout=4).stdout
+            capture = subprocess.run(
+                [tmux, "-L", _TMUX_SOCKET, "capture-pane", "-p", "-t", holder],
+                capture_output=True, text=True, timeout=4,
+            )
         except Exception:
             return None
+        if capture.returncode != 0:
+            return None
+        cap = capture.stdout
         if not (cap or "").strip():
             return None
         raw = _CLAUDE_AGENT.busy_pane_marker() in cap
@@ -2778,6 +2848,8 @@ def live_snapshot(sids=None) -> dict:
         if status == "running":
             jm = _last_turn_epoch(jp) if jp else 0   # last REAL turn, not file mtime
             silent = (now - jm) if jm else None
+            terminal = _terminal_for_live_session(sid)
+            driver_alive = _terminal_driver_alive(terminal)
             # Pane truth first (only for tmux we own; cheap, gated on quiet so an
             # actively-streaming card skips the capture). It RESOLVES the ambiguity
             # that silence alone can't: quiet+generating = long tool call (keep
@@ -2785,12 +2857,19 @@ def live_snapshot(sids=None) -> dict:
             # the user's "子卡等我确认却显示运行中" bug). Authoritative because not
             # every wait fires a Notification.
             gen = _holder_generating(sid) if (silent is None or silent > 20) else True
-            if gen is False:
+            if driver_alive is False:
+                # A historical task_started is recovery evidence, not proof that
+                # an Agent still runs. Exact owned runtime death is stronger.
+                rec = {**rec, "status": "idle", "_inferred": "holder-ended"}
+            elif gen is False:
                 rec = {**rec, "status": "needs_you",
                        "reason": rec.get("reason") or "等你输入 / 确认",
                        "_inferred": "pane-waiting"}
-            elif codex_state == "running":
-                pass  # durable Codex task boundary outranks transcript silence
+            elif codex_state == "running" and terminal is not None:
+                # An owned, live work surface plus a durable task boundary may
+                # represent a quiet long tool. Without owned runtime, the stale
+                # timeout below remains necessary for external/crashed sessions.
+                pass
             elif gen is True and silent is not None and silent <= RUNNING_STALE_SECS:
                 pass  # confirmed generating (or recently active) → stays running
             else:
