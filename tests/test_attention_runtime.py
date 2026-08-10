@@ -118,6 +118,69 @@ def test_candidate_stop_uses_short_owner_retry_instead_of_unbound_cadence(tmp_pa
     )
 
 
+def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="恢复会话卡", agent="codex", cwd="/repo",
+        idempotency_key="resume-without-hook-path",
+    )
+    store.bind_session(
+        sid="sid-resumed", agent="codex", source="resume",
+        card_id=created["card_id"], event_id="bind-resumed",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-resumed", phase="running",
+        event_id="start-resumed",
+    )
+    transcript = tmp_path / "original-rollout.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-resumed"},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-resumed", agent="codex",
+        event="Stop", status="done_unread", event_id="stop-resumed",
+        turn_id="turn-resumed",
+    )
+    resolved = []
+
+    result = _attention.drain(
+        tmp_path, store,
+        transcript_resolver=lambda sid: (
+            resolved.append(sid) or str(transcript)
+        ),
+    )
+
+    assert resolved == ["sid-resumed"]
+    assert result["deduplicated"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"
+    assert any(
+        event["type"] == "CandidateStopIgnored"
+        for event in store.events(created["card_id"], limit=20)
+    )
+
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-resumed"},
+        }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-resumed", agent="codex",
+        event="Stop", status="done_unread", event_id="stop-resumed",
+        turn_id="turn-resumed",
+    )
+    result = _attention.drain(
+        tmp_path, store, transcript_resolver=lambda _sid: str(transcript),
+    )
+
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "done_unread"
+    assert state["card"]["sessions"][0]["transcript_path"] == str(transcript)
+
+
 def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
         tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")

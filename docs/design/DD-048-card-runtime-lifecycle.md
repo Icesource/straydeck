@@ -283,8 +283,10 @@ failed → RetryLaunch → 新 attempt.queued
 
 Codex 的 `Stop` 是候选边界，不是可直接提交的完成事实：Hook 返回后同一 turn 仍可能继续，
 真正的终止事实是 rollout 中同一 `turn_id` 的 `task_complete`（`turn_aborted` 只表示中止，
-不得伪装成完成）。Hook 信封必须保留 `turn_id + transcript_path`，由 cache owner 延迟一个
-短确认窗后读取有界 transcript tail；未确认的 Stop 只写 `CandidateStopIgnored` 审计事件，
+不得伪装成完成）。Hook 信封必须保留收到的 `turn_id` 和 `transcript_path`，由 cache owner
+延迟一个短确认窗后读取有界 transcript tail；Codex hook 只给 `turn_id`、没有
+`transcript_path` 时，由 serve owner 通过当前 Card 的 Session aliases 解析原始 rollout；
+未确认或无法解析的 Stop 只写 `CandidateStopIgnored` 审计事件，
 不改变 Attention。续聊产生多个 SID 时，当前 Session 的 transcript 可以回落到同一稳定
 Card 的历史 Session 路径，但看板/SSE 只用 `current_session_id` 决定当前 Attention。
 

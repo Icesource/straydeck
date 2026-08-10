@@ -26,6 +26,7 @@ def _drain(tmp_path, store):
 
 
 def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_path, monkeypatch):
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
     monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
     monkeypatch.setenv("STRAY_CREATED_TOKEN", "new-hook")
     (tmp_path / "created-cards.json").write_text(json.dumps({
@@ -49,8 +50,14 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     assert store.card_for_sid("sid-hook") == created["card_id"]
     assert store.public_state(created["card_id"])["attention_phase"] == "not_started"
 
+    transcript = tmp_path / "hook-rollout.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-1"},
+    }) + "\n")
     payload["hook_event_name"] = "UserPromptSubmit"
     payload["turn_id"] = "turn-1"
+    payload["transcript_path"] = str(transcript)
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
     _drain(tmp_path, store)
@@ -59,6 +66,11 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     assert state["attempt"]["phase"] == "ready"
 
     payload["hook_event_name"] = "Stop"
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-1"},
+        }) + "\n")
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
     _drain(tmp_path, store)
@@ -68,6 +80,11 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     # session-wide idempotency key suppressed both transitions after turn 1.
     payload["turn_id"] = "turn-2"
     payload["hook_event_name"] = "UserPromptSubmit"
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_started", "turn_id": "turn-2"},
+        }) + "\n")
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
     _drain(tmp_path, store)
@@ -83,6 +100,11 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     ]) == 2
 
     payload["hook_event_name"] = "Stop"
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-2"},
+        }) + "\n")
     hook.read_stdin_with_timeout = lambda *a, **k: json.dumps(payload)
     assert hook.main(["--agent", "codex"]) == 0
     _drain(tmp_path, store)

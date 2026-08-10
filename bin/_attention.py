@@ -265,7 +265,9 @@ def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
 def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
           skip_files: Iterable[str] | None = None,
           identity_resolver: Callable[[dict[str, Any]], dict[str, Any] | None]
-          | None = None) -> dict[str, Any]:
+          | None = None,
+          transcript_resolver: Callable[[str], str | None] | None = None,
+          ) -> dict[str, Any]:
     """Apply pending envelopes through the serve-owned Store.
 
     Unbound fresh SessionStart/turn facts remain pending until identity arrives.
@@ -383,7 +385,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             transcript_path = str(envelope.get("transcript_path") or "")
             turn_id = str(envelope.get("turn_id") or "")
             if (str(envelope.get("agent") or "") == "codex"
-                    and event == "Stop" and transcript_path and turn_id):
+                    and event == "Stop"):
                 remaining = CODEX_STOP_SETTLE_SECS - (
                     time.time() - _event_epoch(envelope)
                 )
@@ -396,7 +398,20 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                         else min(float(retry_after), remaining)
                     )
                     continue
-                terminal_state = codex_task_state(transcript_path, turn_id)
+                # Current Codex releases carry ``turn_id`` but can omit
+                # ``transcript_path`` from lifecycle hooks.  The serve owner
+                # already knows how a resumed runtime SID aliases the Card's
+                # original rollout, so resolve it here rather than falling
+                # through to the legacy Stop -> done mapping.  An unresolved
+                # Stop is not proof of completion and must remain harmless.
+                if not transcript_path and transcript_resolver is not None:
+                    try:
+                        transcript_path = str(transcript_resolver(sid) or "")
+                    except Exception:
+                        transcript_path = ""
+                terminal_state = codex_task_state(
+                    transcript_path, turn_id or None,
+                )
                 if terminal_state != "complete":
                     store.record_candidate_stop(
                         card_id=card_id,

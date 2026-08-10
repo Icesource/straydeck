@@ -54,6 +54,10 @@ the behavior on current `main`.
   conversation is still binding. Route its first prompt by the unique launch
   token, then bind the sid from SessionStart or a unique cwd/time/unclaimed
   rollout fallback; never fail or guess from cwd alone.
+- A Codex lifecycle hook may carry a turn id without a transcript path. Stop is
+  still only a completion candidate: the serve owner must resolve the current
+  Card's rollout aliases and confirm the durable task boundary. Missing hook
+  metadata must never restore the legacy Stop-implies-complete behavior.
 - A tmux holder, ttyd pid, WebSocket or iframe load is not proof that an Agent
   can receive input. New-card sends must wait for the real Agent descendant and
   TUI prompt surface; otherwise return a retryable starting state. An HTTP 200

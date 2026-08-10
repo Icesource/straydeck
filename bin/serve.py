@@ -2673,6 +2673,7 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                     CACHE_DIR, store, limit=_ATTENTION_DRAIN_BATCH,
                     skip_files=_ATTENTION_DRAIN_STATE["deferred_files"],
                     identity_resolver=identity_resolver,
+                    transcript_resolver=_session_jsonl_path,
                 )
                 deferred_files = result.pop("_deferred_files", [])
                 processed = int(result.pop("_processed", 0))
