@@ -227,8 +227,17 @@ def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
         "sids": ["sid-compact-first", "new-compact-second"],
         "active": "new-compact-second",
         "tabs": [
-            {"sid": "sid-compact-first", "kind": "card"},
-            {"sid": "new-compact-second", "kind": "card"},
+            {
+                "sid": "sid-compact-first", "kind": "card",
+                "card_id": first["card_id"], "name": "", "agent": "claude",
+                "parent_card_id": "", "parent_sid": "",
+                "origin_sid": "sid-compact-first",
+            },
+            {
+                "sid": "new-compact-second", "kind": "card",
+                "card_id": second["card_id"], "name": "", "agent": "claude",
+                "parent_card_id": "", "parent_sid": "", "origin_sid": "",
+            },
         ],
     }
 
@@ -263,6 +272,38 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
     assert init["attention_reason"] == "Agent 正在执行"
     assert init["attention_since"] == "2026-08-04T09:00:00+00:00"
     assert init["current_session_id"] == "sid-shared-status"
+
+
+def test_card_mindmap_joins_legacy_origin_row_after_codex_resume(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="稳定项目卡", agent="codex", idempotency_key="rollover-status",
+        launch_token="new-rollover-status", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-origin", agent="codex", launch_token="new-rollover-status",
+    )
+    store.bind_session(
+        sid="sid-resumed", agent="codex", card_id=created["card_id"],
+        source="resume",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-resumed",
+        phase="done_unread", observed_at="2026-08-07T11:16:00+00:00",
+    )
+    mindmap = {"workspaces": [{"initiatives": [{
+        "id": "card::sid-origin", "sessions": ["sid-origin"],
+        "status": "active",
+    }]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    init = mindmap["workspaces"][0]["initiatives"][0]
+    assert init["current_session_id"] == "sid-resumed"
+    assert init["attention_phase"] == "done_unread"
+    assert init["runtime_policy"] == "active"
 
 
 def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(

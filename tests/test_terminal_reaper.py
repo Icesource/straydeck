@@ -897,6 +897,70 @@ class TestTerminalRecovery(unittest.TestCase):
         observed.assert_called_once()
 
 
+class TestStableCardTerminalAdoption(unittest.TestCase):
+    def test_session_alias_adopts_the_only_live_card_holder(self):
+        old = serve._TERMINALS
+        entry = {
+            "card_id": "card::one", "holder_id": "holder::one",
+            "holder": "tmux", "holder_namespace": "stray",
+            "name": "stray-origin", "pid": 17, "port": 4321,
+            "adapter_id": "adapter::one", "spawned_at": 1,
+            "session_id": "sid-origin", "route_key": "sid-origin",
+        }
+        store = mock.Mock()
+        store.resolve_card_id.return_value = "card::one"
+        serve._TERMINALS = {"sid-origin": entry}
+        try:
+            with mock.patch.object(
+                    serve, "_holder_session_alive", return_value=True), \
+                 mock.patch.object(
+                    serve, "_persist_terminal_registry", return_value=True) as save, \
+                 mock.patch.object(serve, "_replace_terminal_tab_identity") as replace:
+                adopted, conflict = serve._adopt_live_card_terminal(
+                    "sid-resumed", store,
+                )
+        finally:
+            result = dict(serve._TERMINALS)
+            serve._TERMINALS = old
+
+        self.assertIsNone(conflict)
+        self.assertIs(adopted, entry)
+        self.assertEqual(set(result), {"sid-resumed"})
+        self.assertEqual(result["sid-resumed"]["session_id"], "sid-resumed")
+        self.assertEqual(result["sid-resumed"]["route_key"], "sid-origin")
+        save.assert_called_once()
+        replace.assert_called_once_with("sid-origin", "sid-resumed")
+
+    def test_two_live_card_holders_fail_closed_without_switching(self):
+        old = serve._TERMINALS
+        first = {
+            "card_id": "card::one", "holder_id": "holder::one",
+            "holder": "tmux", "name": "stray-first", "pid": 17,
+        }
+        second = {
+            "card_id": "card::one", "holder_id": "holder::two",
+            "holder": "tmux", "name": "stray-second", "pid": 18,
+        }
+        store = mock.Mock()
+        store.resolve_card_id.return_value = "card::one"
+        serve._TERMINALS = {"sid-first": first, "sid-second": second}
+        try:
+            with mock.patch.object(
+                    serve, "_holder_session_alive", return_value=True), \
+                 mock.patch.object(serve, "_persist_terminal_registry") as save:
+                adopted, conflict = serve._adopt_live_card_terminal(
+                    "sid-current", store,
+                )
+                result = dict(serve._TERMINALS)
+        finally:
+            serve._TERMINALS = old
+
+        self.assertIsNone(adopted)
+        self.assertEqual(conflict["error"], "duplicate_live_card_holders")
+        self.assertEqual(set(result), {"sid-first", "sid-second"})
+        save.assert_not_called()
+
+
 class TestUnboundAttemptFailure(unittest.TestCase):
     def test_captured_codex_session_defers_false_failure_during_schema_mismatch(self):
         store = mock.Mock()
