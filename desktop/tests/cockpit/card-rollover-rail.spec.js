@@ -81,13 +81,16 @@ test('root and child transcript aliases render one stable family tab', async ({ 
     const parent = {
       id: 'card::parent-origin', name: 'stray 长期主卡', agent: 'codex',
       status: 'active', sessions: ['parent-origin'],
+      current_session_id: 'parent-current',
       attention_phase: 'done_unread', last_activity_at: new Date().toISOString(),
       artifacts: [],
     };
     const child = {
       id: 'card::child-origin', name: '机动卡', agent: 'codex',
       status: 'active', sessions: ['child-origin'],
+      current_session_id: 'child-current',
       parent_session_id: 'parent-origin',
+      merge_status: { merged: false, ahead: 1, dirty: false },
       attention_phase: 'done_unread', last_activity_at: new Date().toISOString(),
       artifacts: [],
     };
@@ -100,7 +103,8 @@ test('root and child transcript aliases render one stable family tab', async ({ 
       name: '机动卡', agent: 'codex', parent_card_id: 'card::parent-stable',
       parent_sid: 'parent-current', origin_sid: 'child-origin',
     }];
-    window.fetch = (url) => {
+    window.__MERGE_BODIES = [];
+    window.fetch = (url, options) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'stray', initiatives: [parent, child] }] },
@@ -111,6 +115,10 @@ test('root and child transcript aliases render one stable family tab', async ({ 
       });
       if (value.includes('/api/terminals')) return ok({ terminals: [] });
       if (value.includes('/api/live')) return ok({ live: {} });
+      if (value.includes('/api/subcard-merge')) {
+        window.__MERGE_BODIES.push(JSON.parse(options.body));
+        return ok({ ok: true, target: 'main' });
+      }
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
@@ -151,4 +159,18 @@ test('root and child transcript aliases render one stable family tab', async ({ 
   await expect(page.locator('.ttab')).not.toHaveClass(/closed/);
   await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toContainText('机动卡');
+
+  // A merge click is a child action, not a row activation. It must open the
+  // in-page prompt and submit the stable Card's current Session, never the
+  // historical transcript SID retained in sessions[0].
+  const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
+  await childRow.hover();
+  await childRow.locator('.ts-merge').click();
+  await expect(page.locator('#cfDlg')).toBeVisible();
+  await page.locator('#cfDlg #cfIn').fill('main');
+  await page.locator('#cfDlg #cfYes').click();
+  await expect.poll(() => page.evaluate(() => window.__MERGE_BODIES.length)).toBe(1);
+  expect(await page.evaluate(() => window.__MERGE_BODIES[0])).toEqual({
+    sid: 'child-current', target: 'main', force: false,
+  });
 });

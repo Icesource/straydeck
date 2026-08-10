@@ -1465,8 +1465,11 @@
         tasks_total:tasksTotal, tasks_pending:tasksPending,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         // A blank Codex Card has no SID yet; its launch token remains the live
-        // terminal route until SessionStart binds the conversation.
-        session:(init.sessions||[])[0]||init.session||init.origin_session||null,
+        // terminal route until SessionStart binds the conversation. Once the
+        // stable Card has resumed, only its authoritative current Session may
+        // receive terminal/merge commands; sessions[0] is historical history.
+        current_session_id:init.current_session_id||null,
+        session:init.current_session_id||(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, fresh:!!init._fresh,
         retrans_failed:!!init.retrans_failed,
         parent_id:init.parent_id||null, parent_session_id:init.parent_session_id||null,
@@ -3849,7 +3852,7 @@
     const open=new Set([...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid));
     const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(fam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
-    const item=(r,isSub)=>{ const s=r.session||(r.sessions||[])[0]||r.origin_session||'';
+    const item=(r,isSub)=>{ const s=r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session||'';
       const on=s===sid;
       const close=isSub?`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
       // DD-034 single button (same logic as the dashboard): merge / merging / queued / land-blocked
@@ -3873,9 +3876,15 @@
       const rename=r.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(r.id)}','${esc((r.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'';
       const deliveryOwnerOn=deliveryMapActive&&isSub&&deliveryMapOwner===r.id;
       const click=deliveryMapActive&&isSub?`StrayDeliveryMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
-      return `<button class="tside-item${isSub?' sub':''}${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" onclick="${click}" title="${tip}">`+
-        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+rename+reload+close+`</button>`; };
-    const rootSid=fam.root.session||(fam.root.sessions||[])[0]||'';
+      // The row contains independent merge/rename/reload/close actions. Keeping
+      // those inside a <button> made the whole subtree invalid interactive HTML;
+      // WebKit could route the click to the row and silently skip the child
+      // action. A keyboard-operable role row preserves the same UX without
+      // nesting controls.
+      const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();${click}}`;
+      return `<div class="tside-item${isSub?' sub':''}${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
+        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+rename+reload+close+`</div>`; };
+    const rootSid=fam.root.current_session_id||fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
     // pending tab the instant you hit 起子卡, so there's no "where did it go" gap.

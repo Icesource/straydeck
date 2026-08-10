@@ -114,6 +114,93 @@ def test_failed_catchup_delivery_releases_claim():
         assert _merge.claim_catchup_nudge(p, "A", "tip-1") is True
 
 
+def test_resumed_subcard_merge_targets_current_card_holder():
+    """A historical SID must resolve through the stable Card before merge.
+
+    Codex resume rotates Session ids while the token-named holder/worktree stay
+    owned by one Card. The old SID used to wake a historical guessed holder,
+    making the cockpit click appear to do nothing in the current conversation.
+    """
+    previous = _subcard_api.S
+    with tempfile.TemporaryDirectory() as worktree:
+        card_id = "card::stable-subcard"
+        old_sid = "sid-origin"
+        current_sid = "sid-current"
+
+        class Store:
+            def card_for_sid(self, sid):
+                return card_id if sid in (old_sid, current_sid) else None
+
+            def card_for_token(self, _token):
+                return None
+
+            def card(self, requested):
+                assert requested == card_id
+                return {
+                    "id": card_id,
+                    "current_session_id": current_sid,
+                    "worktree": worktree,
+                    "sessions": [
+                        {"sid": old_sid, "ordinal": 1},
+                        {"sid": current_sid, "ordinal": 2},
+                    ],
+                }
+
+            def terminal_holders(self, *, card_id, states):
+                assert card_id == "card::stable-subcard"
+                assert states == ("active", "reserved")
+                return [{
+                    "holder_kind": "tmux",
+                    "holder_namespace": "stray-test",
+                    "holder_name": "stray-new-token",
+                    "session_id": current_sid,
+                    "state": "active",
+                    "updated_at": "2026-08-10T00:00:00Z",
+                }]
+
+        class Created:
+            @staticmethod
+            def load(_path):
+                return {"new-token": {
+                    "sid": old_sid, "card_id": card_id,
+                    "worktree_path": worktree, "base_branch": "main",
+                }}
+
+            @staticmethod
+            def by_sid(doc):
+                return {entry["sid"]: entry for entry in doc.values()}
+
+        store = Store()
+
+        class Serve:
+            _created = Created()
+            CREATED_JSON = os.path.join(worktree, "created-cards.json")
+            _TMUX_SOCKET = "stray-test"
+            _TERMINALS = {}
+
+            @staticmethod
+            def _control_store():
+                return store
+
+            @staticmethod
+            def _resume_cwd_for(_sid):
+                return ""
+
+        try:
+            _subcard_api.install(Serve)
+            api = _subcard_api.SubcardAPI()
+            delivered = []
+            api._send_to_holder = lambda holder, text: delivered.append((holder, text)) or True
+
+            assert api._subcard_cwd(old_sid) == worktree
+            assert api._recorded_base_branch(current_sid) == "main"
+            assert api._subcard_identity(old_sid)["current_sid"] == current_sid
+            assert api._nudge_sub_session(old_sid, "merge main") is True
+            assert delivered == [("stray-new-token", "merge main")]
+        finally:
+            _subcard_api.install(previous)
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

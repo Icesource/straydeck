@@ -155,21 +155,91 @@ def _drop_summary(sid: str) -> None:
 
 
 class SubcardAPI:
-    @staticmethod
-    def _subcard_cwd(sid: str) -> str:
-        """A sub-card's working dir. The created-cards registry is authoritative
-        (worktree_path recorded at spawn — exists even BEFORE the child's first
-        message writes a jsonl, which matters now that sids are pre-minted via
-        --session-id). The session jsonl cwd is the fallback for older cards."""
+    def _subcard_identity(self, sid: str) -> dict:
+        """Resolve any Session/token alias through the authoritative Card.
+
+        A resumed Codex Card can own several physical Session rows.  Merge is a
+        Card command, but the UI and the legacy merge queue still carry a SID;
+        treating that SID as the Card identity sent instructions to historical
+        holders after a resume.  Keep the compatibility input while resolving
+        the current Session and full alias set from control-plane SQLite.
+        """
+        identity = {
+            "card_id": "", "card": None, "current_sid": sid,
+            "aliases": [sid] if sid else [],
+        }
+        if not sid:
+            return identity
         try:
-            if S._created is not None:
-                ent = S._created.by_sid(S._created.load(str(S.CREATED_JSON))).get(sid) or {}
-                wt = ent.get("worktree_path")
-                if wt and os.path.isdir(wt):
-                    return wt
+            store = S._control_store()
+            if store is None:
+                return identity
+            card_id = store.card_for_sid(sid) or store.card_for_token(sid)
+            if not card_id:
+                return identity
+            card = store.card(card_id)
+            if not card:
+                return identity
+            aliases = []
+            current = str(card.get("current_session_id") or sid)
+            for value in [current, sid, *[
+                    row.get("sid") for row in (card.get("sessions") or [])
+                    if isinstance(row, dict)]]:
+                value = str(value or "")
+                if value and value not in aliases:
+                    aliases.append(value)
+            identity.update({
+                "card_id": str(card_id), "card": card,
+                "current_sid": current, "aliases": aliases,
+            })
         except Exception:
             pass
-        return S._resume_cwd_for(sid)
+        return identity
+
+    def _created_entry_for_subcard(self, sid: str) -> dict:
+        """Find legacy spawn metadata by stable Card before SID fallback."""
+        if S._created is None:
+            return {}
+        identity = self._subcard_identity(sid)
+        try:
+            doc = S._created.load(str(S.CREATED_JSON))
+            by_sid = S._created.by_sid(doc)
+            for alias in identity["aliases"]:
+                ent = by_sid.get(alias)
+                if isinstance(ent, dict):
+                    return ent
+            card_id = identity["card_id"]
+            if card_id:
+                for ent in (doc or {}).values():
+                    if isinstance(ent, dict) and str(ent.get("card_id") or "") == card_id:
+                        return ent
+        except Exception:
+            pass
+        return {}
+
+    def _subcard_cwd(self, sid: str) -> str:
+        """Resolve a sub-card worktree from its stable Card.
+
+        SQLite is authoritative. created-cards is only the compatibility
+        fallback for pre-control-plane cards; transcript cwd is the last resort.
+        """
+        identity = self._subcard_identity(sid)
+        card = identity.get("card") or {}
+        wt = card.get("worktree")
+        if wt and os.path.isdir(wt):
+            return wt
+        try:
+            ent = self._created_entry_for_subcard(sid)
+            wt = ent.get("worktree_path")
+            if wt and os.path.isdir(wt):
+                return wt
+        except Exception:
+            pass
+        for alias in identity["aliases"]:
+            cwd = S._resume_cwd_for(alias)
+            if cwd:
+                return cwd
+        return ""
 
     @staticmethod
     def _resolve_root_parent(parent_sid: str) -> str:
@@ -189,15 +259,13 @@ class SubcardAPI:
         except Exception:
             return parent_sid
 
-    @staticmethod
-    def _recorded_base_branch(sid: str) -> str:
+    def _recorded_base_branch(self, sid: str) -> str:
         """The branch this sub-card was forked from at spawn (recorded in the
         created-cards registry) — the branch it should merge BACK to. Empty for
         legacy sub-cards spawned before this was recorded."""
         try:
-            if S._created is not None:
-                ent = S._created.by_sid(S._created.load(str(S.CREATED_JSON))).get(sid) or {}
-                return (ent.get("base_branch") or "").strip()
+            ent = self._created_entry_for_subcard(sid)
+            return (ent.get("base_branch") or "").strip()
         except Exception:
             pass
         return ""
@@ -784,10 +852,9 @@ class SubcardAPI:
 
     def _parent_of_sid(self, sid: str) -> str:
         try:
-            if S._created:
-                ent = (S._created.by_sid(S._created.load(str(S.CREATED_JSON))) or {}).get(sid)
-                if ent and ent.get("parent"):
-                    return ent["parent"]
+            ent = self._created_entry_for_subcard(sid)
+            if ent.get("parent"):
+                return ent["parent"]
         except Exception:
             pass
         return ""
@@ -880,10 +947,39 @@ class SubcardAPI:
 
     def _nudge_sub_session(self, sid: str, text: str) -> bool:
         """Deliver an instruction to the sub-card's OWN session if it's live in
-        a tmux holder (spawned cards are token-named; resume terminals use
-        stray-<sid8> — try both)."""
-        ent = S._TERMINALS.get(sid) or {}
-        for holder in dict.fromkeys([ent.get("name"), "stray-" + sid[:8]]):
+        a tmux holder. Stable Card holder ownership outranks a guessed name:
+        resumed Codex cards keep token-named holders while their current SID
+        changes, so guessing stray-<sid8> can target a historical process."""
+        identity = self._subcard_identity(sid)
+        current = identity["current_sid"] or sid
+        holders = []
+        card_id = identity["card_id"]
+        if card_id:
+            try:
+                store = S._control_store()
+                durable = store.terminal_holders(
+                    card_id=card_id, states=("active", "reserved"),
+                ) if store is not None else []
+                durable.sort(key=lambda row: (
+                    str(row.get("session_id") or "") == current,
+                    str(row.get("updated_at") or row.get("created_at") or ""),
+                ), reverse=True)
+                holders.extend(
+                    row.get("holder_name") for row in durable
+                    if row.get("holder_kind") == "tmux"
+                    and (not current or not row.get("session_id")
+                         or str(row.get("session_id")) == current)
+                    and (not row.get("holder_namespace")
+                         or row.get("holder_namespace") == S._TMUX_SOCKET)
+                )
+            except Exception:
+                pass
+        runtime_aliases = [current] if card_id and current else identity["aliases"]
+        for alias in runtime_aliases:
+            ent = S._TERMINALS.get(alias) or {}
+            holders.append(ent.get("name"))
+        holders.extend("stray-" + alias[:8] for alias in runtime_aliases)
+        for holder in dict.fromkeys(value for value in holders if value):
             if holder and self._send_to_holder(holder, text):
                 return True
         return False
@@ -894,6 +990,8 @@ class SubcardAPI:
         context (it wrote the code — better at resolving its own conflicts than
         any fresh agent). The cockpit terminal later attaches to this SAME
         holder, so it stays single-driver."""
+        identity = self._subcard_identity(sid)
+        sid = identity["current_sid"] or sid
         cwd = self._subcard_cwd(sid)
         if not cwd or not os.path.isdir(cwd):
             return False
@@ -941,6 +1039,10 @@ class SubcardAPI:
         force = bool(body.get("force"))
         if not sid:
             return self._reply(400, {"error": "sid required"})
+        # Merge is a stable-Card command even though the compatibility API still
+        # accepts a SID. Normalize before resolving the worktree, base branch,
+        # queue key and live holder so a resumed Card never wakes an old Session.
+        sid = self._subcard_identity(sid)["current_sid"] or sid
         cwd = self._subcard_cwd(sid)
         cl = S._worktree.compute_code_location(cwd) if cwd else None
         if not cl or not cl.get("is_worktree"):
