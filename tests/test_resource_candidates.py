@@ -60,6 +60,64 @@ def test_hard_facts_survive_soft_budget_but_unrelated_mr_is_not_hard():
         == MAX_SOFT_CANDIDATES
 
 
+def test_layer1_delivery_declaration_keeps_cross_repo_mr_hard():
+    root = {"id": "root", "name": "HSFOPS 服务下线提醒", "cwd": "/work/hsf-workspace"}
+    resource = {
+        "id": "mr-risk", "card_id": "root", "type": "url",
+        "resource_type": "mr", "ref_id": "29124066",
+        "repo_name": "middleware-container/hsfops-react-ui",
+        "url": "https://code.test/hsfops-react-ui/codereview/29124066",
+        "provenance": ["delivery_declaration", "transcript"],
+    }
+
+    candidate = build_candidates(root, [root], {"root": [resource]})[0]
+
+    assert candidate["evidence_strength"] == "hard"
+    assert candidate["hard_inclusion"] is True
+
+
+def test_recent_resource_map_signal_backfills_legacy_cross_repo_mr():
+    root = {
+        "id": "root", "name": "HSFOPS 服务下线提醒",
+        "cwd": "/work/hsf-workspace", "resource_map_signal": "refresh",
+        "resource_map_signal_at": "2026-08-10T02:28:33Z",
+    }
+    resource = {
+        "id": "mr-risk", "card_id": "root", "type": "url",
+        "resource_type": "mr", "ref_id": "29124066",
+        "repo_name": "middleware-container/hsfops-react-ui",
+        "url": "https://code.test/hsfops-react-ui/codereview/29124066",
+        "last_mentioned_at": "2026-08-10T02:28:30.000Z",
+        "provenance": ["transcript"],
+    }
+
+    candidate = build_candidates(root, [root], {"root": [resource]})[0]
+
+    assert candidate["evidence_strength"] == "hard"
+    assert candidate["hard_inclusion"] is True
+    assert candidate["provenance"] == ["transcript", "delivery_signal"]
+
+
+def test_old_transcript_mr_stays_weak_after_unrelated_resource_refresh():
+    root = {
+        "id": "root", "cwd": "/work/root", "resource_map_signal": "refresh",
+        "resource_map_signal_at": "2026-08-10T02:28:33Z",
+    }
+    resource = {
+        "id": "old-mr", "card_id": "root", "type": "url",
+        "resource_type": "mr", "repo_name": "unrelated",
+        "url": "https://code.test/unrelated/codereview/1",
+        "last_mentioned_at": "2026-08-09T02:28:33Z",
+        "provenance": ["transcript"],
+    }
+
+    candidate = build_candidates(root, [root], {"root": [resource]})[0]
+
+    assert candidate["evidence_strength"] == "weak"
+    assert candidate["hard_inclusion"] is False
+    assert candidate["provenance"] == ["transcript"]
+
+
 def test_provider_status_and_next_step_do_not_change_structural_revision():
     root = {
         "id": "root", "name": "delivery", "generation": 2,

@@ -9,11 +9,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 
 MAX_SOFT_CANDIDATES = 80
 _STRENGTH = {"weak": 0, "medium": 1, "hard": 2}
+_DELIVERY_SIGNAL_WINDOW_SECONDS = 10 * 60
 
 
 def clean(value, limit: int = 120) -> str:
@@ -100,6 +102,30 @@ def _repo_matches_card(resource: dict, card: dict) -> bool:
     return repo in names
 
 
+def _near_delivery_signal(resource: dict, card: dict) -> bool:
+    """Backfill evidence for projections written before provenance existed.
+
+    Layer-1 emits ``resource_map_signal=refresh`` together with the summary
+    which declares a new/changed delivery resource.  Older dashboard rows did
+    not persist ``delivery_declaration`` on those artifacts.  Correlate only a
+    resource mentioned in that same bounded summary window; an old transcript
+    URL must not become hard merely because the Card once requested a refresh.
+    """
+    if str(card.get("resource_map_signal") or "none") != "refresh":
+        return False
+    mentioned = str(resource.get("last_mentioned_at") or "").strip()
+    signaled = str(card.get("resource_map_signal_at") or "").strip()
+    if not mentioned or not signaled:
+        return False
+    try:
+        mentioned_at = datetime.fromisoformat(mentioned.replace("Z", "+00:00"))
+        signaled_at = datetime.fromisoformat(signaled.replace("Z", "+00:00"))
+        return abs((mentioned_at - signaled_at).total_seconds()) \
+            <= _DELIVERY_SIGNAL_WINDOW_SECONDS
+    except (TypeError, ValueError):
+        return False
+
+
 def evidence_strength(resource: dict, card: dict, root_id: str) -> str:
     kind = resource_kind(resource)
     if resource.get("type") in {"diff", "commits"}:
@@ -107,6 +133,7 @@ def evidence_strength(resource: dict, card: dict, root_id: str) -> str:
     if kind in {"mr", "pr"}:
         provenance = set(resource.get("provenance") or [])
         if (_repo_matches_card(resource, card)
+                or _near_delivery_signal(resource, card)
                 or provenance & {
                     "user_input", "delivery_declaration", "provider_relation",
                     "opened", "edited",
@@ -152,6 +179,11 @@ def build_candidates(root: dict, cards: list[dict],
         card_id = str(card.get("id") or "")
         for raw in resources_by_card.get(card_id) or []:
             resource = dict(raw)
+            if _near_delivery_signal(resource, card):
+                provenance = list(resource.get("provenance") or [])
+                if "delivery_signal" not in provenance:
+                    provenance.append("delivery_signal")
+                resource["provenance"] = provenance
             raw_id = str(resource.get("id") or "")
             if not raw_id:
                 continue

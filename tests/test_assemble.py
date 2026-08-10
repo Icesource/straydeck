@@ -119,6 +119,24 @@ def test_layer1_title_replaces_prior_mechanical_resource_title():
         "    title: 补充 fake SDK 依赖污染排查手册\n    url: " + url))
     card = cards_of(run([summary], prior=prior))[0]
     assert card["artifacts"][0]["title"] == "补充 fake SDK 依赖污染排查手册"
+    assert card["artifacts"][0]["provenance"] == ["delivery_declaration"]
+
+
+def test_layer1_delivery_provenance_merges_with_harvested_resource():
+    url = "https://code.example.com/cross/repo/codereview/29124066"
+    harvested = {"s1": [{
+        "type": "mr", "ref_id": "29124066", "title": "MR 29124066",
+        "url": url, "identity": "codereview:29124066",
+        "res_ctx": {"repo": "cross/repo"}, "provenance": ["transcript"],
+    }]}
+    summary = mk_summary("s1", artifacts=(
+        "artifacts:\n  - type: mr\n    ref_id: 29124066\n"
+        "    title: HSF 下线风险评审 MR\n    url: " + url))
+
+    artifact = cards_of(run([summary], sid_to_artifacts=harvested))[0]["artifacts"][0]
+
+    assert artifact["title"] == "HSF 下线风险评审 MR"
+    assert artifact["provenance"] == ["delivery_declaration", "transcript"]
 
 
 def test_name_precedence():

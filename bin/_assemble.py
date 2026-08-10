@@ -219,6 +219,12 @@ def merge_artifacts(prior_init: dict | None, fm_arts: list[dict],
         for f in ("type", "title", "ref_id", "url", "identity", "res_ctx"):
             if not cur.get(f) and art.get(f):
                 cur[f] = art[f]
+        provenance = list(cur.get("provenance") or [])
+        for source in art.get("provenance") or []:
+            if source and source not in provenance:
+                provenance.append(source)
+        if provenance:
+            cur["provenance"] = provenance
         a_lm = art.get("last_mentioned_at") or source_recency or ""
         if a_lm and a_lm > (cur.get("last_mentioned_at") or ""):
             cur["last_mentioned_at"] = a_lm
@@ -319,8 +325,20 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     title = (fm.get("title") or "").strip()
     if title and title[:60] != anchor:
         init["subtitle"] = title[:80]
-    discovered = c.parse_artifacts_from_fm(raw_fm) + list(
-        (sid_to_artifacts or {}).get(sid) or [])
+    # Layer-1's top-level artifacts are an explicit, bounded declaration of
+    # the Session's delivery resources.  Preserve that server-owned provenance
+    # so DD-058 can keep a cross-/nested-repository MR in the Delivery Map even
+    # when its repository name differs from the Card's workspace root.  Raw
+    # transcript URL harvesting remains weaker evidence and is merged below.
+    declared = []
+    for artifact in c.parse_artifacts_from_fm(raw_fm):
+        artifact = dict(artifact)
+        provenance = list(artifact.get("provenance") or [])
+        if "delivery_declaration" not in provenance:
+            provenance.append("delivery_declaration")
+        artifact["provenance"] = provenance
+        declared.append(artifact)
+    discovered = declared + list((sid_to_artifacts or {}).get(sid) or [])
     arts = merge_artifacts(prior_init, discovered,
                            fm.get("last_activity_at") or "", hidden)
     if arts:
