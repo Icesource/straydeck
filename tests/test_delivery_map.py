@@ -154,6 +154,28 @@ def test_summary_selects_a_bounded_doc_only_rail_without_mr_inventory():
     assert projected["standalone_resource_ids"] == ["doc-3", "doc-17"]
 
 
+def test_legacy_snapshot_cannot_hide_new_hard_mr_while_map_rebuilds():
+    root = {"id": "root", "name": "HSFOPS 服务下线提醒", "generation": 1}
+    resource = {
+        "id": "mr-risk", "card_id": "root", "type": "url",
+        "resource_type": "mr", "ref_id": "29124066",
+        "title": "HSF 下线风险评审 MR", "repo_name": "hsfops-react-ui",
+        "url": "https://code.test/hsfops-react-ui/codereview/29124066",
+        "provenance": ["delivery_declaration"],
+    }
+    candidates = delivery_map.build_candidates(root, [root], {"root": [resource]})
+    revision = delivery_map.candidate_revision(root, [root], candidates)
+    legacy_snapshot = delivery_map.fallback_snapshot(
+        root, [root], candidates, revision)
+    legacy_snapshot["unplaced_mr_ids"] = []
+
+    projected = delivery_map.project(
+        legacy_snapshot, root, [root], candidates, "stale")
+
+    assert [row["id"] for row in projected["unplaced_mrs"]] == ["mr-risk"]
+    assert [row["id"] for row in projected["resources"]] == ["mr-risk"]
+
+
 def test_summary_cycle_is_rejected_before_replacing_last_good():
     root, cards, resources = family()
     candidates = delivery_map.build_candidates(root, cards, resources)

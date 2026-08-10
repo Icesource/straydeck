@@ -118,6 +118,29 @@ def test_old_transcript_mr_stays_weak_after_unrelated_resource_refresh():
     assert candidate["provenance"] == ["transcript"]
 
 
+def test_delivery_evidence_upgrade_changes_candidate_revision():
+    root = {"id": "root", "name": "delivery", "generation": 1, "cwd": "/work/root"}
+    resource = {
+        "id": "mr", "card_id": "root", "type": "url",
+        "resource_type": "mr", "repo_name": "cross-repo",
+        "url": "https://code.test/cross-repo/codereview/42",
+        "last_mentioned_at": "2026-08-10T02:28:30Z",
+        "provenance": ["transcript"],
+    }
+    weak = build_candidates(root, [root], {"root": [resource]})
+    weak_revision = candidate_revision(root, [root], weak)
+
+    root.update({
+        "resource_map_signal": "refresh",
+        "resource_map_signal_at": "2026-08-10T02:28:33Z",
+    })
+    hard = build_candidates(root, [root], {"root": [resource]})
+
+    assert weak[0]["evidence_strength"] == "weak"
+    assert hard[0]["evidence_strength"] == "hard"
+    assert candidate_revision(root, [root], hard) != weak_revision
+
+
 def test_provider_status_and_next_step_do_not_change_structural_revision():
     root = {
         "id": "root", "name": "delivery", "generation": 2,

@@ -501,10 +501,15 @@ def project(snapshot: dict, root: dict, cards: list[dict], candidates: list[dict
         for resource_id, override in resource_overrides.items()
         if override.get("pinned")
     }
+    hard_mrs = {
+        candidate["resource_id"] for candidate in candidates
+        if _map_type(candidate) == "MR" and candidate.get("hard_inclusion")
+    }
     referenced = (
         set(snapshot.get("unplaced_mr_ids") or [])
         | set(snapshot.get("standalone_resource_ids") or [])
         | pinned
+        | hard_mrs
     )
     for delivery in snapshot.get("deliveries") or []:
         referenced.update(delivery.get("mr_ids") or [])
@@ -605,6 +610,25 @@ def project(snapshot: dict, root: dict, cards: list[dict], candidates: list[dict
             "tone": _tone(fact, gates), "gates": gates,
         })
     unplaced_ids = {row["id"] for row in unplaced}
+    # A snapshot produced by an older release may predate stronger provenance
+    # for a newly declared MR. Hard inclusion is a mechanical invariant, so
+    # expose that MR as unplaced immediately while the stale map rebuilds; do
+    # not let a last-good-but-empty AI structure hide a known delivery fact.
+    for candidate in candidates:
+        resource_id = candidate["resource_id"]
+        if (resource_id not in hard_mrs or resource_id in used_mrs
+                or resource_id in unplaced_ids):
+            continue
+        resource = resource_by_id.get(resource_id)
+        if not resource or resource["type"] != "MR":
+            continue
+        fact = candidate_by_id[resource_id]["fact"]
+        gates = {key: _gate(fact, key) for key in ("ci", "review", "comments")}
+        unplaced.append({
+            **resource, "merged": _is_merged(fact),
+            "tone": _tone(fact, gates), "gates": gates,
+        })
+        unplaced_ids.add(resource_id)
     for resource_id in sorted(pinned - used_mrs - unplaced_ids):
         resource = resource_by_id.get(resource_id)
         if not resource or resource["type"] != "MR":
