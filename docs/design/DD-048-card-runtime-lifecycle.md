@@ -271,7 +271,7 @@ failed → RetryLaunch → 新 attempt.queued
 | 值 | 含义 |
 |---|---|
 | `not_started` | Agent/terminal 已可用，但用户还没发第一句 |
-| `running` | 已收到 UserPromptSubmit，尚未 Stop |
+| `running` | 已收到 UserPromptSubmit，且没有可验证的终止边界 |
 | `needs_user` | 等授权、选择或补充输入 |
 | `done_unread` | Agent 完成一轮，用户尚未查看/确认 |
 | `idle` | 已查看且当前没有动作在执行，可随时继续 |
@@ -280,6 +280,13 @@ failed → RetryLaunch → 新 attempt.queued
 | `unknown` | 暂时没有可靠遥测；不能自动等同 idle |
 
 “用户已查看”的 acknowledgement 是显式事件，不能用“打开过页面”或定时器猜。
+
+Codex 的 `Stop` 是候选边界，不是可直接提交的完成事实：Hook 返回后同一 turn 仍可能继续，
+真正的终止事实是 rollout 中同一 `turn_id` 的 `task_complete`（`turn_aborted` 只表示中止，
+不得伪装成完成）。Hook 信封必须保留 `turn_id + transcript_path`，由 cache owner 延迟一个
+短确认窗后读取有界 transcript tail；未确认的 Stop 只写 `CandidateStopIgnored` 审计事件，
+不改变 Attention。续聊产生多个 SID 时，当前 Session 的 transcript 可以回落到同一稳定
+Card 的历史 Session 路径，但看板/SSE 只用 `current_session_id` 决定当前 Attention。
 
 ### 3.5 Workbench View（用户视图，持久但不控制运行时）
 
@@ -348,7 +355,7 @@ stateDiagram-v2
   ReadyForInput --> Running: UserPromptSubmit
   Running --> NeedsUser: Permission/Elicitation
   NeedsUser --> Running: UserInput
-  Running --> DoneUnread: Stop
+  Running --> DoneUnread: Claude Stop / Codex Stop + matching task_complete
   DoneUnread --> Idle: Acknowledge
   Idle --> Running: UserPromptSubmit
   ReadyForInput --> Recovering: terminal 断连

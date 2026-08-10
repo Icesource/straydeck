@@ -306,6 +306,41 @@ def test_card_mindmap_joins_legacy_origin_row_after_codex_resume(
     assert init["runtime_policy"] == "active"
 
 
+def test_card_mindmap_joins_every_historical_session_alias(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="多次续聊卡", agent="codex", idempotency_key="many-rollovers",
+        launch_token="new-many-rollovers", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-origin", agent="codex", launch_token="new-many-rollovers",
+    )
+    store.bind_session(
+        sid="sid-middle", agent="codex", card_id=created["card_id"],
+        source="resume",
+    )
+    store.bind_session(
+        sid="sid-current", agent="codex", card_id=created["card_id"],
+        source="resume",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-current", phase="running",
+        observed_at="2026-08-10T02:00:00+00:00",
+    )
+    mindmap = {"workspaces": [{"initiatives": [{
+        "id": "card::sid-middle", "sessions": ["sid-middle"],
+        "status": "done",
+    }]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    init = mindmap["workspaces"][0]["initiatives"][0]
+    assert init["current_session_id"] == "sid-current"
+    assert init["attention_phase"] == "running"
+
+
 def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)

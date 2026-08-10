@@ -1,7 +1,9 @@
 """Serve-owned Attention scheduling keeps unresolved hooks off UI reads."""
 from __future__ import annotations
 
+import json
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
@@ -79,6 +81,41 @@ def test_new_bound_event_bypasses_remembered_unbound_files(tmp_path):
 
     assert result["applied"] == 1
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
+
+
+def test_candidate_stop_uses_short_owner_retry_instead_of_unbound_cadence(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="候选 Stop 卡", agent="codex", cwd="/repo",
+        idempotency_key="candidate-stop-card",
+    )
+    store.bind_session(
+        sid="sid-candidate-stop", agent="codex", source="external",
+        card_id=created["card_id"], event_id="bind-candidate-stop",
+    )
+    transcript = tmp_path / "candidate-stop.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-candidate"},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-candidate-stop", agent="codex",
+        event="Stop", status="done_unread", event_id="candidate-stop",
+        transcript_path=str(transcript), turn_id="turn-candidate",
+    )
+    _reset_scheduler_state()
+    before = time.monotonic()
+    with (
+        mock.patch.object(serve, "CACHE_DIR", tmp_path),
+        mock.patch.object(serve, "_control_store", return_value=store),
+        mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+    ):
+        result = serve._drain_attention_inbox(retry_deferred=True)
+
+    assert result["deferred"] == 1
+    assert before < serve._ATTENTION_DRAIN_STATE["retry_at"] <= (
+        before + _attention.CODEX_STOP_SETTLE_SECS + 0.5
+    )
 
 
 def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(

@@ -24,6 +24,10 @@ from typing import Any, Callable, Iterable
 
 INBOX_VERSION = 1
 UNRESOLVED_TTL_SECS = 24 * 60 * 60
+CODEX_STOP_SETTLE_SECS = 3.0
+CODEX_TASK_TAIL_BYTES = 1024 * 1024
+_CODEX_TASK_STATE_CACHE: dict[tuple[str, int, int, str], str | None] = {}
+_CODEX_LATEST_TASK_CACHE: dict[str, dict[str, Any]] = {}
 
 STATUS_TO_PHASE = {
     "needs_you": "needs_user",
@@ -49,6 +53,7 @@ def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
             cwd: str = "", launch_token: str = "",
             card_id: str = "", attempt_id: str = "",
             generation: int | None = None,
+            transcript_path: str = "", turn_id: str = "",
             holder_pane: str = "", driver_pid: int | None = None,
             driver_pgid: int | None = None,
             event_id: str | None = None, observed_at: str | None = None) -> str:
@@ -73,6 +78,8 @@ def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
         "card_id": str(card_id or ""),
         "attempt_id": str(attempt_id or ""),
         "generation": int(generation) if generation is not None else None,
+        "transcript_path": str(transcript_path or ""),
+        "turn_id": str(turn_id or ""),
         "holder_pane": str(holder_pane or ""),
         "driver_pid": int(driver_pid) if driver_pid is not None else None,
         "driver_pgid": int(driver_pgid) if driver_pgid is not None else None,
@@ -103,6 +110,144 @@ def _event_epoch(envelope: dict[str, Any]) -> float:
         ).timestamp()
     except (TypeError, ValueError):
         return time.time()
+
+
+def _codex_boundary(line: str, wanted: str = "") -> str | None:
+    if '"type":"event_msg"' not in line and '"type": "event_msg"' not in line:
+        return None
+    try:
+        row = json.loads(line)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if row.get("type") != "event_msg":
+        return None
+    payload = row.get("payload") or {}
+    state = {
+        "task_started": "running",
+        "task_complete": "complete",
+        "turn_aborted": "aborted",
+    }.get(str(payload.get("type") or ""))
+    if not state:
+        return None
+    if wanted and str(payload.get("turn_id") or "") != wanted:
+        return None
+    return state
+
+
+def _complete_jsonl_size(path: str, size: int) -> int:
+    """Byte offset immediately after the last complete JSONL row."""
+    if size <= 0:
+        return 0
+    position = size
+    try:
+        with open(path, "rb") as handle:
+            while position > 0:
+                start = max(0, position - 65536)
+                handle.seek(start)
+                block = handle.read(position - start)
+                newline = block.rfind(b"\n")
+                if newline >= 0:
+                    return start + newline + 1
+                position = start
+    except OSError:
+        return 0
+    return 0
+
+
+def _latest_codex_boundary(path: str, complete_size: int) -> str | None:
+    """Search backward once for the newest complete task boundary."""
+    position = complete_size
+    carry = b""
+    try:
+        with open(path, "rb") as handle:
+            while position > 0:
+                start = max(0, position - CODEX_TASK_TAIL_BYTES)
+                handle.seek(start)
+                data = handle.read(position - start) + carry
+                lines = data.split(b"\n")
+                carry = lines[0]
+                for raw in reversed(lines[1:]):
+                    state = _codex_boundary(raw.decode("utf-8", "replace"))
+                    if state:
+                        return state
+                position = start
+            return _codex_boundary(carry.decode("utf-8", "replace"))
+    except OSError:
+        return None
+
+
+def _latest_codex_task_state(path: str, size: int) -> str | None:
+    """Read the latest boundary once, then parse only newly appended rows."""
+    complete_size = _complete_jsonl_size(path, size)
+    cached = _CODEX_LATEST_TASK_CACHE.get(path)
+    if cached and complete_size >= int(cached.get("offset") or 0):
+        offset = int(cached.get("offset") or 0)
+        state = cached.get("state")
+        if complete_size == offset:
+            return state
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(offset)
+                appended = handle.read(complete_size - offset).decode(
+                    "utf-8", "replace"
+                )
+        except OSError:
+            return state
+        for line in appended.splitlines():
+            boundary = _codex_boundary(line)
+            if boundary:
+                state = boundary
+    else:
+        state = _latest_codex_boundary(path, complete_size)
+    if len(_CODEX_LATEST_TASK_CACHE) >= 256:
+        _CODEX_LATEST_TASK_CACHE.clear()
+    _CODEX_LATEST_TASK_CACHE[path] = {
+        "offset": complete_size,
+        "state": state,
+    }
+    return state
+
+
+def codex_task_state(transcript_path: os.PathLike[str] | str,
+                     turn_id: str | None = None) -> str | None:
+    """Return the latest Codex task boundary from a bounded rollout tail.
+
+    ``Stop`` runs before Codex appends ``task_complete`` and can also run at an
+    intermediate agentic boundary.  The hook therefore cannot decide whether
+    a turn is actually over.  The long-lived serve owner checks the durable
+    rollout a moment later.  Exact-turn checks require a matching ``turn_id``;
+    presentation repair without one finds the latest boundary backward once,
+    then parses only appended complete JSONL rows. Exact-turn confirmation is
+    bounded to the final MiB because its terminal boundary is necessarily new.
+    """
+    path = str(transcript_path or "")
+    if not path:
+        return None
+    try:
+        stat = os.stat(path)
+        size = stat.st_size
+        if not turn_id:
+            return _latest_codex_task_state(path, size)
+        cache_key = (path, size, stat.st_mtime_ns, str(turn_id or ""))
+        if cache_key in _CODEX_TASK_STATE_CACHE:
+            return _CODEX_TASK_STATE_CACHE[cache_key]
+        with open(path, "rb") as handle:
+            if size > CODEX_TASK_TAIL_BYTES:
+                handle.seek(-CODEX_TASK_TAIL_BYTES, os.SEEK_END)
+                handle.readline()
+            tail = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    wanted = str(turn_id or "")
+    state = None
+    for line in tail.splitlines():
+        boundary = _codex_boundary(line, wanted)
+        if boundary:
+            state = boundary
+    if len(_CODEX_TASK_STATE_CACHE) >= 512:
+        _CODEX_TASK_STATE_CACHE.clear()
+    _CODEX_TASK_STATE_CACHE[cache_key] = state
+    return state
 
 
 def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
@@ -138,7 +283,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
     result: dict[str, Any] = {
         "applied": 0, "deduplicated": 0, "deferred": 0,
         "rejected": 0, "changed_sids": [],
-        "_processed": 0, "_deferred_files": [],
+        "_processed": 0, "_deferred_files": [], "_retry_after": None,
     }
     if not pending.is_dir():
         return result
@@ -216,6 +361,8 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                             card_id=card_id,
                             launch_token=bind_token,
                             expected_generation=expected_generation,
+                            transcript_path=(str(envelope.get("transcript_path") or "")
+                                             or None),
                             event_id=event_id + "::bind",
                         )
                 # If a worker inherited a stable Card id but cannot prove that
@@ -233,6 +380,35 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             state = store.public_state(card_id) or {}
             card = state.get("card") or {}
             current_phase = state.get("attention_phase") or "unknown"
+            transcript_path = str(envelope.get("transcript_path") or "")
+            turn_id = str(envelope.get("turn_id") or "")
+            if (str(envelope.get("agent") or "") == "codex"
+                    and event == "Stop" and transcript_path and turn_id):
+                remaining = CODEX_STOP_SETTLE_SECS - (
+                    time.time() - _event_epoch(envelope)
+                )
+                if remaining > 0:
+                    result["deferred"] += 1
+                    result["_deferred_files"].append(path.name)
+                    retry_after = result.get("_retry_after")
+                    result["_retry_after"] = (
+                        remaining if retry_after is None
+                        else min(float(retry_after), remaining)
+                    )
+                    continue
+                terminal_state = codex_task_state(transcript_path, turn_id)
+                if terminal_state != "complete":
+                    store.record_candidate_stop(
+                        card_id=card_id,
+                        sid=sid,
+                        generation=int(card.get("generation") or 0),
+                        terminal_state=terminal_state,
+                        observed_at=str(envelope.get("observed_at") or _now()),
+                        event_id=event_id + "::candidate-stop",
+                    )
+                    path.unlink(missing_ok=True)
+                    result["deduplicated"] += 1
+                    continue
             if event == "SessionStart":
                 # Opening/resuming is not an acknowledgement.
                 if current_phase in ("not_started", "needs_user", "done_unread"):
@@ -247,6 +423,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 phase=phase,
                 reason=envelope.get("reason"),
                 generation=int(card.get("generation") or 0),
+                transcript_path=transcript_path or None,
                 event_id=event_id + "::attention",
                 observed_at=str(envelope.get("observed_at") or _now()),
             )
@@ -309,7 +486,7 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         rows = con.execute(
             "SELECT a.sid,a.phase,a.reason,a.unread,a.updated_at,"
             f"{since_expr} AS phase_since,{observed_expr} AS observed_at,"
-            "s.agent,s.started_at,c.cwd "
+            "s.agent,s.transcript_path,s.started_at,c.cwd "
             "FROM attention a JOIN cards c ON c.id=a.card_id "
             "LEFT JOIN sessions s ON s.sid=a.sid" + where,
             args,
@@ -329,6 +506,7 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         out[sid] = {
             "session_id": sid,
             "agent": row["agent"] or "",
+            "transcript_path": row["transcript_path"] or "",
             "cwd": row["cwd"] or "",
             "status": PHASE_TO_STATUS.get(row["phase"], row["phase"]),
             "reason": row["reason"],

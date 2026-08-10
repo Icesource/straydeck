@@ -2256,7 +2256,13 @@ _JSONL_PATH_CACHE: dict = {}
 
 
 def _session_jsonl_path(sid: str):
-    """Cached path to a session's transcript jsonl (stable for a session)."""
+    """Resolve a Session's transcript, including stable-Card SID rollover.
+
+    A resumed Codex driver can expose a new runtime SID while appending the
+    original rollout.  Hook-provided paths are authoritative; sibling Session
+    aliases are a bounded fallback.  Misses are never cached because a blank
+    Card can acquire its first rollout immediately after this read.
+    """
     cached = _JSONL_PATH_CACHE.get(sid)
     if cached and os.path.isfile(cached):
         return cached
@@ -2272,6 +2278,26 @@ def _session_jsonl_path(sid: str):
             p = str(hits[0]) if hits else None
         except Exception:
             p = None
+    if not p or not os.path.exists(p):
+        try:
+            store = _control_store()
+            candidates = store.session_transcript_candidates(sid) if store else []
+        except Exception:
+            candidates = []
+        for candidate in candidates:
+            candidate_path = str(candidate.get("transcript_path") or "")
+            if candidate_path and os.path.isfile(candidate_path):
+                p = candidate_path
+            else:
+                try:
+                    found = _agent.agent_for_identity(
+                        candidate.get("agent")
+                    ).transcript.find_session(str(candidate.get("sid") or ""))
+                    p = str(found) if found else None
+                except Exception:
+                    p = None
+            if p and os.path.isfile(p):
+                break
     # A positive transcript path is stable enough to cache, but file existence
     # is still checked above. Never cache a miss: a blank/new card can acquire
     # its first transcript immediately after this read.
@@ -2408,7 +2434,7 @@ def _dashboard_session_ids(mindmap: dict | None) -> frozenset[str]:
             for sid in (card or {}).get("sessions") or []:
                 if sid:
                     found.add(str(sid))
-            for key in ("origin_session", "parent_session_id"):
+            for key in ("origin_session", "parent_session_id", "current_session_id"):
                 sid = (card or {}).get(key)
                 if sid:
                     found.add(str(sid))
@@ -2437,6 +2463,12 @@ def _ui_live_session_ids() -> frozenset[str]:
     found = set(_DASHBOARD_SID_CACHE["sids"])
     found.update(str(sid) for sid in _TERMINALS if sid)
     found.update(_control_terminal_tabs_doc().get("sids") or [])
+    try:
+        store = _control_store()
+        if store is not None:
+            found.update(store.current_session_ids_for_identities(found))
+    except Exception:
+        pass
     if _created is not None:
         try:
             for token, item in _created.load(str(CREATED_JSON)).items():
@@ -2632,6 +2664,7 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
             total = _empty_attention_result()
             changed = []
             more_eligible = False
+            short_retry_after = None
             # Drain multiple bounded batches so a large first-run inbox cannot
             # leave a fresh bound event permanently behind unresolved files.
             # Eight batches cap one pass while covering the normal 24h spool.
@@ -2643,6 +2676,12 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                 )
                 deferred_files = result.pop("_deferred_files", [])
                 processed = int(result.pop("_processed", 0))
+                retry_after = result.pop("_retry_after", None)
+                if retry_after is not None:
+                    short_retry_after = (
+                        float(retry_after) if short_retry_after is None
+                        else min(short_retry_after, float(retry_after))
+                    )
                 _ATTENTION_DRAIN_STATE["deferred_files"].update(deferred_files)
                 for key in ("applied", "deduplicated", "deferred", "rejected"):
                     total[key] += int(result.get(key) or 0)
@@ -2657,6 +2696,11 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
             _ATTENTION_DRAIN_STATE["pending_mtime_ns"] = (
                 -1 if more_eligible else _attention_pending_mtime_ns()
             )
+            if short_retry_after is not None:
+                _ATTENTION_DRAIN_STATE["retry_at"] = min(
+                    float(_ATTENTION_DRAIN_STATE["retry_at"] or float("inf")),
+                    time.monotonic() + max(0.01, short_retry_after),
+                )
             result = total
     except Exception as error:
         # Attention is a presentation projection. One unreadable envelope or
@@ -2710,10 +2754,27 @@ def live_snapshot(sids=None) -> dict:
         except (TypeError, ValueError):
             age = 0
         status = rec.get("status")
+        jp = rec.get("transcript_path") or _session_jsonl_path(sid)
+        if rec.get("transcript_path"):
+            rec = {**rec}
+            rec.pop("transcript_path", None)
+        codex_state = (
+            _attention.codex_task_state(jp)
+            if rec.get("agent") == "codex" and jp else None
+        )
+        # Codex writes the durable task boundary independently of Hook Stop.
+        # It repairs already-wrong projections after an upgrade and prevents a
+        # live resumed turn from oscillating through done/idle on quiet tools.
+        if codex_state == "running" and status in ("idle", "done_unread"):
+            rec = {**rec, "status": "running", "_inferred": "codex-task-active"}
+        elif codex_state == "complete" and status == "running":
+            rec = {**rec, "status": "done_unread", "_inferred": "codex-task-complete"}
+        elif codex_state == "aborted" and status == "running":
+            rec = {**rec, "status": "idle", "_inferred": "codex-turn-aborted"}
+        status = rec.get("status")
         if status == "ended" and age > 3600:
             continue
         if status == "running":
-            jp = _session_jsonl_path(sid)
             jm = _last_turn_epoch(jp) if jp else 0   # last REAL turn, not file mtime
             silent = (now - jm) if jm else None
             # Pane truth first (only for tmux we own; cheap, gated on quiet so an
@@ -2727,6 +2788,8 @@ def live_snapshot(sids=None) -> dict:
                 rec = {**rec, "status": "needs_you",
                        "reason": rec.get("reason") or "等你输入 / 确认",
                        "_inferred": "pane-waiting"}
+            elif codex_state == "running":
+                pass  # durable Codex task boundary outranks transcript silence
             elif gen is True and silent is not None and silent <= RUNNING_STALE_SECS:
                 pass  # confirmed generating (or recently active) → stays running
             else:
@@ -2750,7 +2813,6 @@ def live_snapshot(sids=None) -> dict:
         # mean "actively working" reads the same regardless of the last event type.
         st2 = rec.get("status")
         if st2 in ("needs_you", "idle", "done_unread"):
-            jp = _session_jsonl_path(sid)
             if jp:
                 jm = _last_turn_epoch(jp)   # last REAL turn write, not file mtime
                 # (so /model, ai-title, snapshots, sub-agent writes don't fake "running")
@@ -4964,12 +5026,23 @@ def _attach_control_lifecycle(mindmap) -> None:
         return
     aliases = {}
     cards = store.cards(include_deleted=False)
+    cards_by_id = {str(card.get("id") or ""): card for card in cards}
     for card in cards:
         for identity in (
                 card.get("id"), card.get("current_session_id"),
                 card.get("legacy_token"), card.get("origin_session_id")):
             if identity:
                 aliases[str(identity)] = card
+    # A stable Card can accumulate several resumed runtime SIDs. Derived
+    # dashboard rows may be keyed by any one of them, not just origin/current;
+    # every alias must receive the same authoritative lifecycle projection.
+    try:
+        for sid, card_id in store.session_card_map().items():
+            card = cards_by_id.get(str(card_id))
+            if card is not None:
+                aliases[str(sid)] = card
+    except Exception:
+        pass
     for workspace in mindmap.get("workspaces") or []:
         for init in workspace.get("initiatives") or []:
             card = aliases.get(str(init.get("id") or ""))

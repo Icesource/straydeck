@@ -54,6 +54,8 @@ def test_hook_writes_inbox_not_live_json_or_sqlite(tmp_path, monkeypatch):
         "card_id": "",
         "attempt_id": "",
         "generation": None,
+        "transcript_path": "",
+        "turn_id": "turn-one",
         "holder_pane": "",
         "driver_pid": None,
         "driver_pgid": None,

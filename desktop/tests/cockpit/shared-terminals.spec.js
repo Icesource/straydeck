@@ -88,6 +88,28 @@ test('cold views use authoritative attention until their live snapshot arrives',
   expect(bands.live).toMatchObject({ band: 'done_unread' });
 });
 
+test('resumed cards use only the current session attention', async ({ page }) => {
+  await mount(page);
+  const band = await page.evaluate(() => {
+    LIVE = {
+      'origin-session': {
+        status: 'done_unread', status_since: '2026-08-10T01:00:00+00:00',
+      },
+      'current-session': {
+        status: 'running', status_since: '2026-08-10T02:00:00+00:00',
+      },
+    };
+    return bandFor({
+      sessions: ['origin-session'],
+      current_session_id: 'current-session',
+      attention_phase: 'running',
+      status: 'done',
+    });
+  });
+
+  expect(band).toMatchObject({ band: 'running' });
+});
+
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
 async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
   await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {

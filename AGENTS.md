@@ -44,6 +44,11 @@ the behavior on current `main`.
   identity repair, never another live alias or UI-only dedupe.
 - A session has at most one live driver.  Resume only a dead session; inject or
   focus an existing live one.
+- A Codex `Stop` hook is only a candidate turn boundary. Persist its
+  `turn_id + transcript_path`, and commit `done_unread` only after the matching
+  rollout `task_complete`; an intermediate Stop or `turn_aborted` must never
+  masquerade as completion. Resumed SID aliases may share the stable Card's
+  transcript, but only `current_session_id` owns current Attention and UI band.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
   A blank interactive Codex card may therefore be terminal-ready while its
   conversation is still binding. Route its first prompt by the unique launch
