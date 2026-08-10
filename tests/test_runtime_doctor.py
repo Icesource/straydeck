@@ -149,6 +149,49 @@ class RuntimeDoctorTests(unittest.TestCase):
                 "cache_dir": str(cache),
             }])
 
+    def test_wal_control_plane_is_readable_without_existing_sidecars(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cache = Path(raw)
+            path = cache / "control-plane.sqlite"
+            con = sqlite3.connect(path)
+            try:
+                con.execute("PRAGMA journal_mode=WAL")
+                con.executescript(
+                    """
+                    CREATE TABLE cards(id TEXT PRIMARY KEY, work_state TEXT);
+                    CREATE TABLE sessions(sid TEXT, card_id TEXT);
+                    CREATE TABLE launch_attempts(token TEXT, card_id TEXT);
+                    CREATE TABLE terminal_runtime(
+                      holder_name TEXT,identity_key TEXT,route_key TEXT,
+                      pid INTEGER,port INTEGER,card_id TEXT,holder_kind TEXT,
+                      revision INTEGER,kind TEXT
+                    );
+                    CREATE TABLE events(
+                      seq INTEGER PRIMARY KEY,card_id TEXT,type TEXT,
+                      payload_json TEXT,created_at TEXT
+                    );
+                    INSERT INTO cards VALUES('card::one','active');
+                    INSERT INTO terminal_runtime VALUES(
+                      'stray-current','sid-one','route-one',42,9010,
+                      'card::one','tmux',7,'card'
+                    );
+                    INSERT INTO events VALUES(
+                      1,'card::one','RuntimeExited','{}','now'
+                    );
+                    """
+                )
+                con.commit()
+            finally:
+                con.close()
+
+            self.assertFalse(Path(str(path) + "-wal").exists())
+            self.assertEqual(doctor._registry(cache)[0]["card_id"], "card::one")
+            self.assertEqual(
+                doctor._holder_ownership(cache)["stray-current"][0]["card_id"],
+                "card::one",
+            )
+            self.assertEqual(doctor._recent_events(cache)[0]["type"], "RuntimeExited")
+
     def test_holder_ownership_comes_from_runtime_card_and_resident_chat_facts(self):
         with tempfile.TemporaryDirectory() as raw:
             cache = Path(raw)

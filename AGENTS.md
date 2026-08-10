@@ -99,6 +99,10 @@ the behavior on current `main`.
   must use `Store.transaction()`. After a control-plane deployment, exercise
   the hot read APIs and verify that process/file-descriptor and SQLite fd
   counts plateau instead of treating one successful `/ping` as acceptance.
+- A diagnostic reader of the WAL control plane must allow SQLite to create its
+  transient WAL/SHM coordination files, then enforce `query_only`; `mode=ro`
+  can fail when those sidecars do not exist and must never be interpreted as an
+  empty terminal registry or missing Card ownership.
 - Workbench tab order is durable user layout, not most-recently-used order.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move

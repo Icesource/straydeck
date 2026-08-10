@@ -196,13 +196,31 @@ def _file_digest(path: Path, memo: dict[Path, str]) -> str | None:
     return digest
 
 
+def _open_control_plane(path: Path) -> sqlite3.Connection:
+    """Open an existing control plane for logical read-only diagnosis.
+
+    SQLite cannot always open a WAL database with ``mode=ro`` when no WAL/SHM
+    sidecars currently exist: opening the reader may itself need to create
+    those coordination files.  Use ``mode=rw`` to require that the database
+    already exists, then enforce ``query_only`` before issuing any query.
+    """
+    uri = path.resolve().as_uri() + "?mode=rw"
+    con = sqlite3.connect(uri, uri=True, timeout=0.25)
+    try:
+        con.execute("PRAGMA query_only=ON")
+    except BaseException:
+        con.close()
+        raise
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def _registry(cache: Path) -> list[dict[str, Any]]:
     path = cache / "control-plane.sqlite"
     if not path.exists():
         return []
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.25)
-        con.row_factory = sqlite3.Row
+        con = _open_control_plane(path)
         try:
             tables = {
                 row[0] for row in con.execute(
@@ -317,8 +335,7 @@ def _holder_ownership(cache: Path) -> dict[str, list[dict[str, Any]]]:
     path = cache / "control-plane.sqlite"
     if path.exists():
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.25)
-            con.row_factory = sqlite3.Row
+            con = _open_control_plane(path)
             try:
                 tables = {
                     row[0] for row in con.execute(
@@ -390,8 +407,7 @@ def _recent_events(cache: Path, limit: int = 12) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.25)
-        con.row_factory = sqlite3.Row
+        con = _open_control_plane(path)
         try:
             rows = con.execute(
                 "SELECT seq,card_id,type,payload_json,created_at FROM events "
