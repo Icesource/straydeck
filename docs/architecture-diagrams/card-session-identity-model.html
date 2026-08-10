@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Stray Card / Session 关联模型</title>
+  <link rel="stylesheet" href="./stray-model-diagrams.css">
+</head>
+<body>
+<!--
+  Junior-designer notes
+  - Audience: Stray maintainer / incident reviewer, viewed at laptop or exported PNG.
+  - Narrative role: architecture map plus the 2026-08-10 shared-regression timeline.
+  - Visual temperature: calm, diagnostic, high-density; palette is taken from bin/cockpit.html.
+  - Source of truth: AGENTS.md, DD-045/046/048, _agent.py, _control_plane.py,
+    _attention.py, serve.py at commit 96348fc.
+-->
+<main class="stage" id="stage">
+  <header class="page-header">
+    <div>
+      <div class="kicker">Stray architecture map · identity first</div>
+      <h1>卡片与会话，到底是什么关系？</h1>
+      <div class="subtitle">Card 是稳定工作的身份；Session 是有序的对话版本；Transcript 与终端只是可替换的运行证据。</div>
+    </div>
+    <div class="stamp">CURRENT MODEL · 96348fc · 2026-08-10</div>
+  </header>
+
+  <section class="panel" style="left:56px;top:145px;width:1688px;height:134px;">
+    <div class="panel-title">01 · UI / READ MODEL — 只能引用 Card，不能发明身份</div>
+    <div class="flow" style="position:absolute;left:20px;right:20px;top:42px;gap:12px;">
+      <div class="node" style="width:354px;height:75px;padding:9px 13px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;height:100%;">
+          <div>
+            <div class="eyebrow">Workbench intent</div>
+            <div class="title" style="font-size:14px;">Tab / 左翼 / 当前卡</div>
+            <div class="body code" style="margin-top:3px;">ref = card::stable-id</div>
+          </div>
+          <div style="border-left:1px solid var(--hair-soft);padding-left:12px;">
+            <div class="eyebrow">Derived dashboard</div>
+            <div class="title" style="font-size:14px;">N 条 transcript 行</div>
+            <div class="body code" style="margin-top:3px;">S1 · S2 · S3</div>
+          </div>
+        </div>
+      </div>
+      <div class="arrow orange" style="width:45px;">──▶</div>
+      <div class="node warn" style="width:344px;height:75px;padding:9px 13px;">
+        <div class="eyebrow">Identity resolver + canonicalizer</div>
+        <div class="title" style="font-size:14px;">解析 Card ID；按 Card 合并派生行</div>
+        <div class="body" style="margin-top:3px;">Session alias 只参与定位，AI 标题只丰富内容</div>
+      </div>
+      <div class="arrow teal" style="width:45px;">──▶</div>
+      <div class="node strong" style="width:340px;height:75px;padding:9px 13px;">
+        <div class="eyebrow">Control plane authority</div>
+        <div class="title" style="font-size:15px;">Stable Card · 唯一 UI 身份</div>
+        <div class="body" style="margin-top:3px;">稳定名称、父子关系、工作状态与 current 指针</div>
+      </div>
+      <div class="arrow red" style="width:45px;">──╳</div>
+      <div class="callout danger" style="width:366px;">
+        <strong>绝不能倒过来认身份：</strong><br>
+        DOM tab、AI 标题、SID、tmux 名、ttyd URL 都不是 Card
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" style="left:56px;top:300px;width:1688px;height:216px;">
+    <div class="panel-title">02 · DURABLE IDENTITY — 一张 Card 可以经历多次 Session rollover</div>
+    <div class="node strong" style="position:absolute;left:20px;top:42px;width:430px;height:150px;">
+      <div class="eyebrow">Stable product identity</div>
+      <div class="title" style="font-size:21px;">CARD · <span style="color:var(--teal);">card::8f6e…</span></div>
+      <div class="rule" style="margin:10px 0;"></div>
+      <div class="kv">
+        <div class="k">owns</div><div class="v">name · parent_id · work_state</div>
+        <div class="k">runtime</div><div class="v">runtime_policy · generation</div>
+        <div class="k">pointer</div><div class="v">current_session_id → S3</div>
+        <div class="k">invariant</div><div class="v">refresh / resume / clear 后仍不变</div>
+      </div>
+    </div>
+    <div class="arrow teal" style="position:absolute;left:466px;top:104px;width:52px;">1 ─ N<br>──▶</div>
+    <div style="position:absolute;left:530px;right:20px;top:42px;">
+      <div class="flow" style="gap:8px;">
+        <div class="node" style="width:230px;height:102px;">
+          <div class="eyebrow">ordinal 1</div>
+          <div class="title code">S1 · startup</div>
+          <div class="body">首次真实会话；保留在历史链</div>
+        </div>
+        <div class="arrow">──▶</div>
+        <div class="node" style="width:230px;height:102px;">
+          <div class="eyebrow">ordinal 2</div>
+          <div class="title code">S2 · resume</div>
+          <div class="body">重连产生的逻辑别名；仍属同一卡</div>
+        </div>
+        <div class="arrow">──▶</div>
+        <div class="node strong" style="width:230px;height:102px;">
+          <div class="eyebrow">ordinal 3 · current</div>
+          <div class="title code">S3 · resume</div>
+          <div class="body">唯一 current；Attention / UI 只认它</div>
+        </div>
+        <div class="arrow orange">──▶</div>
+        <div class="node warn" style="width:230px;height:102px;">
+          <div class="eyebrow">context boundary</div>
+          <div class="title code">S4 · clear</div>
+          <div class="body">新上下文；不得借用旧 transcript</div>
+        </div>
+      </div>
+      <div class="flow" style="margin-top:13px;justify-content:space-between;">
+        <div class="pill teal">Card 1 ─ N Session</div>
+        <div class="pill blue">current_session_id 只是指针，不是 Card ID</div>
+        <div class="pill orange">/clear：换 Session，不换 Card / tab / holder route</div>
+        <div class="pill red">同一 SID 最多属于一张 Card</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" style="left:56px;top:538px;width:1110px;height:302px;">
+    <div class="panel-title">03 · AGENT ADAPTER — Claude 与 Codex 共用 Card 模型，只在适配层不同</div>
+    <div class="node claude" style="position:absolute;left:20px;top:42px;width:515px;height:236px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="title" style="font-size:20px;">Claude Code</div>
+        <span class="pill claude">CLAUDE ADAPTER</span>
+      </div>
+      <div class="rule" style="margin:10px 0 11px;"></div>
+      <div class="kv" style="grid-template-columns:132px 1fr;gap:7px 10px;">
+        <div class="k">建卡时</div><div class="v">可预铸 SID：<span style="color:var(--claude);">--session-id S1</span></div>
+        <div class="k">存储</div><div class="v">~/.claude/projects/&lt;cwd&gt;/&lt;sid&gt;.jsonl</div>
+        <div class="k">恢复</div><div class="v">claude --resume &lt;sid&gt;</div>
+        <div class="k">常见映射</div><div class="v">逻辑 SID ≈ 物理 transcript SID</div>
+        <div class="k">注意</div><div class="v">/clear 仍是明确的新 Session 边界</div>
+      </div>
+      <div class="callout" style="position:absolute;left:14px;right:14px;bottom:12px;">
+        SID 在启动前可知，所以新卡可以直接用 SID 命名路由与 holder。
+      </div>
+    </div>
+    <div class="node codex" style="position:absolute;left:555px;top:42px;width:535px;height:236px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="title" style="font-size:20px;">Codex</div>
+        <span class="pill codex">CODEX ADAPTER</span>
+      </div>
+      <div class="rule" style="margin:10px 0 11px;"></div>
+      <div class="kv" style="grid-template-columns:132px 1fr;gap:7px 10px;">
+        <div class="k">建卡时</div><div class="v">不能预铸 SID；先用 launch token</div>
+        <div class="k">绑定</div><div class="v">SessionStart hook 回填真实逻辑 SID</div>
+        <div class="k">存储</div><div class="v">~/.codex/sessions/YYYY/MM/DD/rollout-…-&lt;sid&gt;.jsonl</div>
+        <div class="k">恢复</div><div class="v">codex resume &lt;physical rollout sid&gt;</div>
+        <div class="k">关键差异</div><div class="v"><span style="color:var(--codex);">route_sid 可不等于 resume_sid</span></div>
+      </div>
+      <div class="callout warn" style="position:absolute;left:14px;right:14px;bottom:12px;">
+        reconnect 可出现新逻辑 SID 却继续写旧 rollout；/clear 则必须 exact-only。
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" style="left:1188px;top:538px;width:556px;height:302px;">
+    <div class="panel-title">04 · REPLACEABLE RUNTIME — 运行实例不是身份</div>
+    <div style="position:absolute;left:20px;right:20px;top:43px;">
+      <div class="flow" style="gap:6px;">
+        <div class="node" style="width:110px;height:74px;padding:9px;">
+          <div class="eyebrow">generation</div><div class="title" style="font-size:13px;">Attempt</div>
+        </div>
+        <div class="arrow">▶</div>
+        <div class="node strong" style="width:126px;height:74px;padding:9px;">
+          <div class="eyebrow">durable driver</div><div class="title" style="font-size:13px;">tmux holder</div>
+        </div>
+        <div class="arrow">▶</div>
+        <div class="node" style="width:118px;height:74px;padding:9px;">
+          <div class="eyebrow">disposable</div><div class="title" style="font-size:13px;">ttyd adapter</div>
+        </div>
+        <div class="arrow">▶</div>
+        <div class="node" style="width:76px;height:74px;padding:9px;">
+          <div class="eyebrow">view</div><div class="title" style="font-size:13px;">iframe</div>
+        </div>
+      </div>
+      <div class="rule" style="margin:16px 0 13px;"></div>
+      <div class="callout">
+        <strong>ttyd 断开：</strong>只重建 adapter，不 resume Agent。
+      </div>
+      <div class="callout warn" style="margin-top:9px;">
+        <strong>holder 退出：</strong>按 Card 找 physical transcript，再恢复一个 driver。
+      </div>
+      <div class="callout danger" style="margin-top:9px;">
+        <strong>CloseTab：</strong>只关闭视图；不得杀 holder、删 Session 或改 Card。
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" style="left:56px;top:862px;width:1688px;height:211px;">
+    <div class="panel-title">05 · WHY NOW? — 不是“恢复一直有问题”，而是 8 月 10 日共享投影与恢复规则同时回归</div>
+    <div style="position:absolute;left:20px;right:20px;top:42px;height:108px;display:grid;grid-template-columns:1.02fr 1.15fr 1.15fr 1.12fr;gap:10px;">
+      <div class="node" style="height:108px;">
+        <div class="timeline-time" style="color:var(--ink-faint);font-size:10px;">08-09 · BEFORE</div>
+        <div class="title" style="margin-top:6px;font-size:14px;">存量别名长期存在</div>
+        <div class="body">投影只认 Card / current / origin；不完美，但历史行没有全部伪装成 current。</div>
+      </div>
+      <div class="node danger" style="height:108px;">
+        <div class="timeline-time" style="color:var(--red);font-size:10px;">11:04 · 166a798</div>
+        <div class="title" style="margin-top:6px;font-size:14px;">别名全展开，未先合并</div>
+        <div class="body">一张 Card 的 N 条摘要行都被写入同一个 current SID → 重名 tab、错标题、左翼缺失。</div>
+      </div>
+      <div class="node danger" style="height:108px;">
+        <div class="timeline-time" style="color:var(--red);font-size:10px;">12:24 · d8ea73a</div>
+        <div class="title" style="margin-top:6px;font-size:14px;">逻辑 SID 与物理 rollout 混用</div>
+        <div class="body">Codex reconnect 上报 startup；恢复路径找不到或拿逻辑别名去 resume → 卡片变灰、终端打不开。</div>
+      </div>
+      <div class="node strong" style="height:108px;">
+        <div class="timeline-time" style="color:var(--teal);font-size:10px;">14:58 · 96348fc</div>
+        <div class="title" style="margin-top:6px;font-size:14px;">按 Card 收拢，并拆开两种 SID</div>
+        <div class="body">canonical row + stable name；route_sid 保持当前，resume_sid 指向真实 transcript。</div>
+      </div>
+    </div>
+    <div class="callout warn" style="position:absolute;left:20px;right:20px;bottom:13px;font-size:12px;">
+      <strong>为什么三张一起挂：</strong>三张都是积累了多次 rollover 的长期 Codex 卡；刷新后共同经过同一套全局 read-model / terminal resolver。不是三份数据同时损坏，而是一次共享算法变更同时激活了相同的历史形态。
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>SOURCES · AGENTS.md · DD-045 · DD-046 · DD-048 · bin/_agent.py · bin/_control_plane.py · bin/_attention.py · bin/serve.py</span>
+    <span>STRAY · IDENTITY ≠ SESSION ≠ TRANSCRIPT ≠ RUNTIME ≠ VIEW</span>
+  </footer>
+</main>
+<script>
+  function fitStage() {
+    const scale = Math.min(window.innerWidth / 1800, window.innerHeight / 1120);
+    document.documentElement.style.setProperty('--scale', String(scale));
+  }
+  window.addEventListener('resize', fitStage);
+  fitStage();
+</script>
+</body>
+</html>

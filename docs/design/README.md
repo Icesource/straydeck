@@ -8,6 +8,11 @@ for when to write one.
 
 ## Index
 
+Visual companions for the runtime model:
+
+- [Card / Session identity map](../architecture-diagrams/card-session-identity-model.html)
+- [Card runtime state model](../architecture-diagrams/card-runtime-state-model.html)
+
 | ID | Title | Status |
 |---|---|---|
 | [DD-001](DD-001-two-pass-classification.md) | Two-pass classification: per-session AI summaries replace hard compression | Superseded by DD-002 |
