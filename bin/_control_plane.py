@@ -20,7 +20,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 
 SCHEMA_VERSION = 10
@@ -966,6 +966,12 @@ class Store:
             prior_event = self._event_row(con, event_id)
             if prior_event:
                 payload = _loads(prior_event["payload_json"], {})
+                if transcript_path:
+                    con.execute(
+                        "UPDATE sessions SET transcript_path=? "
+                        "WHERE sid=? AND card_id=?",
+                        (transcript_path, sid, prior_event["card_id"]),
+                    )
                 return {
                     "card_id": prior_event["card_id"],
                     "sid": payload.get("sid") or sid,
@@ -1016,6 +1022,15 @@ class Store:
                     (sid, card_id, ordinal, agent or card["agent"], source,
                      transcript_path, now),
                 )
+            elif transcript_path:
+                # Hooks are the authoritative source of transcript identity.
+                # In particular, a resumed Codex SID may be bound before the
+                # hook/runtime versions converge; later turn facts must repair
+                # that missing path without minting another Session.
+                con.execute(
+                    "UPDATE sessions SET transcript_path=? WHERE sid=?",
+                    (transcript_path, sid),
+                )
             con.execute(
                 "UPDATE cards SET current_session_id=?,updated_at=? WHERE id=?",
                 (sid, _now(), card_id),
@@ -1055,12 +1070,19 @@ class Store:
     def record_attention(self, *, card_id: str, sid: str | None, phase: str,
                          reason: str | None = None, unread: bool | None = None,
                          generation: int | None = None, event_id: str | None = None,
-                         observed_at: str | None = None) -> bool:
+                         observed_at: str | None = None,
+                         transcript_path: str | None = None) -> bool:
         if phase not in ATTENTION_PHASES:
             raise ValueError(f"invalid attention phase: {phase}")
         self.initialize()
         with self.transaction() as con:
             if self._event_row(con, event_id):
+                if sid and transcript_path:
+                    con.execute(
+                        "UPDATE sessions SET transcript_path=? "
+                        "WHERE sid=? AND card_id=?",
+                        (transcript_path, sid, card_id),
+                    )
                 return False
             card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
             if not card:
@@ -1074,6 +1096,12 @@ class Store:
                 if card["current_session_id"] and card["current_session_id"] != sid:
                     raise StaleGenerationError(
                         f"session {sid} is historical; current is {card['current_session_id']}")
+                if transcript_path:
+                    con.execute(
+                        "UPDATE sessions SET transcript_path=? "
+                        "WHERE sid=? AND card_id=?",
+                        (transcript_path, sid, card_id),
+                    )
             now = _now()
             observed = _iso(observed_at) if observed_at is not None else now
             unread_value = int(unread if unread is not None else phase == "done_unread")
@@ -1123,6 +1151,41 @@ class Store:
                                    "observed_at": observed,
                                },
                                event_id=event_id, created_at=observed)
+
+    def record_candidate_stop(self, *, card_id: str, sid: str,
+                              generation: int, terminal_state: str | None,
+                              observed_at: str | None = None,
+                              event_id: str | None = None) -> bool:
+        """Audit a Codex Stop which did not end its durable rollout turn."""
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(generation) != int(card["generation"]):
+                raise StaleGenerationError(f"attention generation {generation} is stale")
+            owner = con.execute(
+                "SELECT card_id FROM sessions WHERE sid=?", (sid,),
+            ).fetchone()
+            if not owner or owner["card_id"] != card_id:
+                raise ConflictError(f"session {sid} does not belong to {card_id}")
+            if card["current_session_id"] and card["current_session_id"] != sid:
+                raise StaleGenerationError(
+                    f"session {sid} is historical; current is {card['current_session_id']}")
+            observed = _iso(observed_at) if observed_at is not None else _now()
+            return self._event(
+                con, "CandidateStopIgnored", card_id=card_id,
+                attempt_id=card["current_attempt_id"],
+                generation=int(card["generation"]),
+                payload={
+                    "sid": sid,
+                    "terminal_state": terminal_state or "unconfirmed",
+                    "observed_at": observed,
+                },
+                event_id=event_id, created_at=observed,
+            )
 
     def upsert_terminal(self, *, terminal_id: str, card_id: str, generation: int,
                         attempt_id: str | None = None, session_id: str | None = None,
@@ -3036,6 +3099,53 @@ class Store:
         with self.connection() as con:
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
             return row["card_id"] if row else None
+
+    def session_card_map(self) -> dict[str, str]:
+        """Return every Session alias mapped to its stable Card identity."""
+        self.initialize()
+        with self.connection() as con:
+            return {
+                str(row["sid"]): str(row["card_id"])
+                for row in con.execute("SELECT sid,card_id FROM sessions")
+            }
+
+    def session_transcript_candidates(self, sid: str) -> list[dict[str, Any]]:
+        """Resolve one SID to the ordered transcript aliases of its Card.
+
+        Codex may expose a new runtime SID while continuing to append the
+        original rollout file.  The exact SID remains first; newer and older
+        siblings provide the bounded fallback without rebuilding public Card
+        state on the hot live-status path.
+        """
+        self.initialize()
+        with self.connection() as con:
+            return [dict(row) for row in con.execute(
+                "SELECT candidate.sid,candidate.agent,candidate.transcript_path,"
+                "candidate.ordinal FROM sessions requested "
+                "JOIN sessions candidate ON candidate.card_id=requested.card_id "
+                "WHERE requested.sid=? "
+                "ORDER BY CASE WHEN candidate.sid=requested.sid THEN 0 ELSE 1 END,"
+                "candidate.ordinal DESC,candidate.sid",
+                (sid,),
+            )]
+
+    def current_session_ids_for_identities(self,
+                                           identities: Iterable[str]) -> list[str]:
+        """Project current Session ids for rendered Card/session aliases."""
+        wanted = list(dict.fromkeys(str(value) for value in identities if value))
+        if not wanted:
+            return []
+        self.initialize()
+        placeholders = ",".join("?" for _ in wanted)
+        with self.connection() as con:
+            rows = con.execute(
+                "SELECT DISTINCT c.current_session_id FROM cards c "
+                "LEFT JOIN sessions s ON s.card_id=c.id "
+                f"WHERE c.id IN ({placeholders}) OR s.sid IN ({placeholders})",
+                wanted + wanted,
+            ).fetchall()
+        return [str(row["current_session_id"]) for row in rows
+                if row["current_session_id"]]
 
     def card_for_token(self, token: str) -> str | None:
         self.initialize()

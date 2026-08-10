@@ -135,6 +135,11 @@ The content pipeline and runtime control plane have different ownership:
   serve process drains it and is the sole `attention` writer. `/api/live`, SSE,
   the desktop feed and sub-card prompt context read SQLite. Historical
   `cache/live/*.json` files remain offline migration inputs only.
+- Codex `Stop` is a candidate boundary because the same turn may continue after
+  the hook returns. The envelope preserves `turn_id` and `transcript_path`; the
+  serve owner commits `done_unread` only after the matching rollout
+  `task_complete`. Resumed SID aliases resolve transcript identity through their
+  stable Card, while UI attention is projected from `current_session_id` only.
 - Attention stores both `phase_since` (the stable UI timer) and `observed_at`
   (the causal watermark). Repeated same-phase events preserve `phase_since`;
   distinct delayed events are audited and rejected instead of rolling the Card

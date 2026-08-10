@@ -9,7 +9,10 @@ the competing ``cache/live/<sid>.json`` projection.
 
 State machine (verified against the hooks docs, 2026-06-01):
   UserPromptSubmit                       -> running   (you sent a prompt, AI working)
-  Stop                                   -> idle      (turn ended)
+  Stop (Claude)                          -> done_unread (turn ended)
+  Stop (Codex)                           -> candidate done_unread; the serve
+                                            owner waits for matching durable
+                                            task_complete before committing it
   Notification permission_prompt/elicit  -> needs_you (AI blocked on your approval/input)
   Notification idle_prompt               -> (no change; never downgrades done_unread)
   SessionStart (startup/resume)          -> idle      (opened, nothing running yet),
@@ -207,6 +210,8 @@ def record_payload(payload: dict, agent_name: str = "claude") -> None:
             card_id=os.environ.get("STRAY_CARD_ID") or "",
             attempt_id=os.environ.get("STRAY_ATTEMPT_ID") or "",
             generation=_env_int("STRAY_GENERATION"),
+            transcript_path=payload.get("transcript_path") or "",
+            turn_id=payload.get("turn_id") or "",
             holder_pane=os.environ.get("TMUX_PANE") or "",
             driver_pid=driver_pid,
             driver_pgid=driver_pgid,

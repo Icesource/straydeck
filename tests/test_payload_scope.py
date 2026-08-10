@@ -18,10 +18,45 @@ class TestPayloadScope(unittest.TestCase):
     def test_dashboard_session_ids_include_family_identity(self):
         dashboard = {"workspaces": [{"initiatives": [{
             "sessions": ["card"], "origin_session": "origin",
-            "parent_session_id": "parent",
+            "parent_session_id": "parent", "current_session_id": "current",
         }]}]}
         self.assertEqual(serve._dashboard_session_ids(dashboard),
-                         frozenset({"card", "origin", "parent"}))
+                         frozenset({"card", "origin", "parent", "current"}))
+
+    def test_hot_set_projects_current_session_from_rendered_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old_cache = serve.CACHE_DIR
+            old_dashboard = serve.DASHBOARD_JSON
+            old_terminal_tabs = serve._control_terminal_tabs_doc
+            serve.CACHE_DIR = Path(directory)
+            serve.DASHBOARD_JSON = Path(directory) / "dashboard.json"
+            serve.DASHBOARD_JSON.write_text(
+                '{"workspaces":[{"initiatives":[{"sessions":["origin"]}]}]}'
+            )
+            store = serve._control_store()
+            card = store.create_card(
+                name="热集续聊卡", agent="codex", cwd="/repo",
+                idempotency_key="hot-current", launch_token="hot-current",
+            )
+            store.bind_session(
+                sid="origin", agent="codex", launch_token="hot-current",
+                event_id="bind-hot-origin",
+            )
+            store.bind_session(
+                sid="current", agent="codex", source="resume",
+                card_id=card["card_id"], event_id="bind-hot-current",
+            )
+            serve._DASHBOARD_SID_CACHE.update(mtime=-1, sids=frozenset())
+            serve._control_terminal_tabs_doc = lambda: {"sids": []}
+            try:
+                self.assertTrue({"origin", "current"}.issubset(
+                    serve._ui_live_session_ids()
+                ))
+            finally:
+                serve.CACHE_DIR = old_cache
+                serve.DASHBOARD_JSON = old_dashboard
+                serve._control_terminal_tabs_doc = old_terminal_tabs
+                serve._DASHBOARD_SID_CACHE.update(mtime=-1, sids=frozenset())
 
     def test_locations_are_limited_to_renderable_sessions(self):
         locations = {"version": 3, "by_session_id": {

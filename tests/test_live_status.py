@@ -100,6 +100,70 @@ def test_fresh_codex_turn_recovers_done_unread_after_a_missed_prompt_hook(monkey
     assert snapshot["codex-sid"]["_inferred"] == "jsonl-fresh"
 
 
+def test_active_codex_task_outranks_done_and_transcript_silence(monkeypatch, tmp_path):
+    now = time.time()
+    status_since = _iso(now - 1800)
+    transcript = tmp_path / "active-codex.jsonl"
+    _write(transcript, [{
+        "timestamp": _iso(now - 1200),
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-active"},
+    }])
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "timestamp": _iso(now - 600),
+            "type": "event_msg",
+            "payload": {"type": "token_count", "padding": "x" * (1100 * 1024)},
+        }) + "\n")
+    assert transcript.stat().st_size > serve._attention.CODEX_TASK_TAIL_BYTES
+    monkeypatch.setattr(serve._attention, "read_statuses", lambda *_args, **_kwargs: {
+        "codex-sid": {
+            "agent": "codex",
+            "transcript_path": str(transcript),
+            "status": "done_unread",
+            "status_since": status_since,
+            "observed_at": status_since,
+        },
+    })
+    monkeypatch.setattr(serve, "_holder_generating", lambda _sid: None)
+    monkeypatch.setattr(serve, "_request_codeloc_refresh", lambda *_args: None)
+
+    snapshot = serve.live_snapshot({"codex-sid"})
+
+    assert snapshot["codex-sid"]["status"] == "running"
+    assert snapshot["codex-sid"]["_inferred"] == "codex-task-active"
+
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "timestamp": _iso(now),
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-active"},
+        }) + "\n")
+    assert serve._attention.codex_task_state(transcript) == "complete"
+
+
+def test_resumed_sid_resolves_origin_rollout_from_stable_card(monkeypatch, tmp_path):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    serve._JSONL_PATH_CACHE.clear()
+    store = serve._control_store()
+    created = store.create_card(
+        name="续聊卡", agent="codex", cwd="/repo",
+        idempotency_key="resume-transcript", launch_token="resume-transcript",
+    )
+    transcript = tmp_path / "origin-rollout.jsonl"
+    transcript.write_text("{}\n")
+    store.bind_session(
+        sid="sid-origin", agent="codex", launch_token="resume-transcript",
+        transcript_path=str(transcript), event_id="bind-origin-transcript",
+    )
+    store.bind_session(
+        sid="sid-resumed", agent="codex", source="resume",
+        card_id=created["card_id"], event_id="bind-resumed-transcript",
+    )
+
+    assert serve._session_jsonl_path("sid-resumed") == str(transcript)
+
+
 def test_empty_or_missing():
     assert serve._last_turn_epoch("") == 0.0
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0

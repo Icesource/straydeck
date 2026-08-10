@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -143,6 +144,98 @@ def test_claude_turns_use_transcript_metadata_when_turn_id_is_absent(tmp_path, m
     events = store.events(created["card_id"], limit=20)
     assert len([event for event in events if event["type"] == "TurnStarted"]) == 2
     assert len([event for event in events if event["type"] == "TurnStopped"]) == 2
+
+
+def test_codex_stop_waits_for_matching_task_complete_and_persists_transcript(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长任务卡", agent="codex", cwd="/repo",
+        idempotency_key="codex-stop-confirm", launch_token="codex-stop-confirm",
+    )
+    store.bind_session(
+        sid="sid-codex-stop", agent="codex", source="startup",
+        launch_token="codex-stop-confirm", event_id="bind-codex-stop",
+    )
+    transcript = tmp_path / "rollout.jsonl"
+    turn_id = "turn-long-running"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": turn_id},
+    }) + "\n")
+    hook = _load_hook()
+    payload = {
+        "session_id": "sid-codex-stop",
+        "hook_event_name": "UserPromptSubmit",
+        "turn_id": turn_id,
+        "transcript_path": str(transcript),
+        "cwd": "/repo",
+    }
+
+    hook.record_payload(payload, "codex")
+    assert _drain(tmp_path, store)["applied"] == 1
+    session = store.card(created["card_id"])["sessions"][0]
+    assert session["transcript_path"] == str(transcript)
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"
+
+    # Codex can emit Stop at an intermediate agentic boundary. Without a
+    # matching durable task_complete this is audited, but cannot end the turn.
+    payload["hook_event_name"] = "Stop"
+    hook.record_payload(payload, "codex")
+    result = _drain(tmp_path, store)
+    assert result["deduplicated"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"
+    assert any(
+        event["type"] == "CandidateStopIgnored"
+        for event in store.events(created["card_id"], limit=20)
+    )
+
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": turn_id},
+        }) + "\n")
+    # The final Stop has the same causal hook id. The candidate audit uses a
+    # separate idempotency suffix, so confirmed completion can still commit.
+    hook.record_payload(payload, "codex")
+    assert _drain(tmp_path, store)["applied"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
+
+
+def test_fresh_codex_stop_is_deferred_without_blocking_the_hook(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="Stop settle 卡", agent="codex", cwd="/repo",
+        idempotency_key="stop-settle",
+    )
+    store.bind_session(
+        sid="sid-stop-settle", agent="codex", source="external",
+        card_id=created["card_id"], event_id="bind-stop-settle",
+    )
+    store.record_attention(
+        card_id=created["card_id"], sid="sid-stop-settle", phase="running",
+        event_id="start-stop-settle",
+    )
+    transcript = tmp_path / "settle.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-settle"},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-stop-settle", agent="codex",
+        event="Stop", status="done_unread", event_id="stop-settle",
+        transcript_path=str(transcript), turn_id="turn-settle",
+        observed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    )
+
+    result = _attention.drain(tmp_path, store)
+
+    assert result["deferred"] == 1
+    assert 0 < result["_retry_after"] <= _attention.CODEX_STOP_SETTLE_SECS
+    assert list((tmp_path / "hook-inbox" / "attention" / "pending").glob("*.json"))
+    assert store.public_state(created["card_id"])["attention_phase"] == "running"
 
 
 def test_new_hook_does_not_migrate_an_old_running_serve_schema(tmp_path, monkeypatch):

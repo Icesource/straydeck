@@ -1356,7 +1356,13 @@
       if(['archived','deleting','deleted'].includes(init.work_state))
         return {band:'archived'};
     }
-    const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null,hasLive=false;
+    // DD-048: Attention belongs to the Card's current Session. A resumed
+    // runtime may keep the original transcript SID in `sessions`; combining
+    // that historical done/idle row with the current one makes a live Card
+    // flicker back to 已完成/闲置. Legacy rows without control-plane identity
+    // retain the old family fallback.
+    const sids=init.current_session_id?[init.current_session_id]:(init.sessions||[]);
+    let run=false,need=false,dun=false,idle=false,since=null,reason=null,hasLive=false;
     for(const s of sids){ const r=LIVE[s]; if(!r)continue;
       hasLive=true;
       if(r.status==='needs_you'){need=true; reason=r.reason; since=r.status_since||since;}
@@ -1457,6 +1463,7 @@
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
         work_state:init.work_state||'active', runtime_policy:init.runtime_policy||'active',
         generation:init.generation,
+        current_session_id:init.current_session_id||null,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
