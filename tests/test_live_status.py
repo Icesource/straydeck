@@ -162,6 +162,39 @@ def test_resumed_sid_resolves_origin_rollout_from_stable_card(monkeypatch, tmp_p
     )
 
     assert serve._session_jsonl_path("sid-resumed") == str(transcript)
+    assert serve._session_resume_target("sid-resumed") == {
+        "sid": "sid-origin",
+        "agent": "codex",
+        "path": str(transcript),
+    }
+
+
+def test_later_startup_alias_recovers_origin_rollout_as_legacy_resume(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "PROJECTS_DIR", tmp_path / "projects")
+    serve._JSONL_PATH_CACHE.clear()
+    store = serve._control_store()
+    created = store.create_card(
+        name="长期主卡", agent="codex", cwd="/repo",
+        idempotency_key="legacy-startup", launch_token="legacy-startup",
+    )
+    transcript = tmp_path / "origin-rollout.jsonl"
+    transcript.write_text("{}\n")
+    store.bind_session(
+        sid="sid-origin", agent="codex", launch_token="legacy-startup",
+        transcript_path=str(transcript), event_id="bind-legacy-origin",
+    )
+    store.bind_session(
+        sid="sid-bad-startup", agent="codex", source="startup",
+        card_id=created["card_id"], event_id="bind-legacy-startup",
+    )
+
+    assert serve._session_resume_target("sid-bad-startup") == {
+        "sid": "sid-origin",
+        "agent": "codex",
+        "path": str(transcript),
+    }
 
 
 def test_clear_sid_never_borrows_previous_session_rollout(monkeypatch, tmp_path):

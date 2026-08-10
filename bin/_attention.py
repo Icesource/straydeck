@@ -362,10 +362,22 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                         # particular, /clear creates a fresh Session inside the
                         # same Card/holder; treating it as resume lets the new
                         # context inherit the previous transcript and status.
-                        source = (
-                            session_source
-                            or ("resume" if current_sid else "startup")
-                        )
+                        # Upstream Codex reports ``startup`` again when an
+                        # existing holder is resumed/reconnected.  Once a Card
+                        # already owns a Session, a newly proven SID is a
+                        # rollover, never a second birth of the Card.  Preserve
+                        # the one explicit context boundary (clear); normalize
+                        # every other replacement to resume unless the hook
+                        # explicitly identified a compact.
+                        if session_source == "clear":
+                            source = "clear"
+                        elif current_sid:
+                            source = (
+                                "compact" if session_source == "compact"
+                                else "resume"
+                            )
+                        else:
+                            source = session_source or "startup"
                         card_id = candidate_card_id
                         store.bind_session(
                             sid=sid,

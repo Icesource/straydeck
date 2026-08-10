@@ -341,6 +341,48 @@ def test_card_mindmap_joins_every_historical_session_alias(
     assert init["attention_phase"] == "running"
 
 
+def test_card_mindmap_collapses_rollover_rows_and_preserves_stable_name(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="stray 长期主卡", agent="codex",
+        idempotency_key="stable-title", launch_token="new-stable-title",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-origin", agent="codex", launch_token="new-stable-title",
+    )
+    store.bind_session(
+        sid="sid-rollover", agent="codex", card_id=created["card_id"],
+        source="resume",
+    )
+    mindmap = {"workspaces": [{"initiatives": [
+        {
+            "id": created["card_id"], "name": "stray 长期主卡",
+            "sessions": ["sid-origin"],
+            "progress": "较早进度",
+            "last_activity_at": "2026-08-09T01:00:00Z",
+        },
+        {
+            "id": "card::sid-rollover", "name": "任务状态未转进行中",
+            "sessions": ["sid-rollover"],
+            "progress": "最新进度",
+            "last_activity_at": "2026-08-10T01:00:00Z",
+        },
+    ]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    initiatives = mindmap["workspaces"][0]["initiatives"]
+    assert len(initiatives) == 1
+    assert initiatives[0]["id"] == created["card_id"]
+    assert initiatives[0]["name"] == "stray 长期主卡"
+    assert initiatives[0]["progress"] == "最新进度"
+    assert initiatives[0]["sessions"] == ["sid-origin", "sid-rollover"]
+    assert initiatives[0]["current_session_id"] == "sid-rollover"
+
+
 def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)

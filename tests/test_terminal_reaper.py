@@ -961,6 +961,74 @@ class TestStableCardTerminalAdoption(unittest.TestCase):
         save.assert_not_called()
 
 
+class TestStableCardPhysicalResume(unittest.TestCase):
+    def test_logical_route_resumes_the_physical_codex_rollout(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        captured = {}
+        fake_agent = mock.Mock()
+        fake_agent.name = "codex"
+        fake_agent.launcher.return_value = "codex"
+        fake_agent.resume_flags.side_effect = lambda sid: ["resume", sid]
+        published = {
+            "pid": 99, "port": 9001, "holder": None,
+            "route_key": "sid-logical", "agent": "codex",
+        }
+        old = serve._TERMINALS
+        serve._TERMINALS = {}
+        try:
+            with mock.patch.object(
+                    serve, "_adopt_live_card_terminal",
+                    return_value=(None, None)), \
+                 mock.patch.object(serve, "_created", None), \
+                 mock.patch.object(
+                     serve, "_observe_terminal_chain",
+                     return_value=serve._terminal_supervisor.Observation(
+                         status=serve._terminal_supervisor.DEAD_ADAPTER,
+                         adapter_alive=False, holder_alive=False, fresh=False,
+                         adapter_compatible=False,
+                     )), \
+                 mock.patch.object(
+                     serve, "_session_resume_target", return_value={
+                         "sid": "sid-physical", "agent": "codex",
+                         "path": "/tmp/physical-rollout.jsonl",
+                     }), \
+                 mock.patch.object(serve, "_resume_cwd_for", return_value="/repo") \
+                         as cwd, \
+                 mock.patch.object(
+                     serve._agent, "agent_for_identity", return_value=fake_agent), \
+                 mock.patch.object(serve, "_codex_config_provider", return_value="openai"), \
+                 mock.patch.object(serve, "_terminal_card_identity", return_value={}), \
+                 mock.patch.object(
+                     serve, "_wrap_in_holder",
+                     side_effect=lambda sid, inner: (
+                         captured.update(route_sid=sid, inner=inner) or inner,
+                         None,
+                     )), \
+                 mock.patch.object(serve, "_ttyd_patched_index", return_value=None), \
+                 mock.patch.object(
+                     serve, "_reserve_terminal_adapter", return_value={}), \
+                 mock.patch.object(serve.subprocess, "Popen", return_value=mock.Mock()), \
+                 mock.patch.object(
+                     serve, "_publish_terminal_adapter", return_value=published), \
+                 mock.patch.object(serve, "_control_terminal_observed"), \
+                 mock.patch.object(serve, "_persist_terminal_registry"), \
+                 mock.patch.object(serve.time, "sleep"):
+                status, payload = handler._open_terminal(
+                    "sid-logical", {"sid": "sid-logical"}, "/opt/ttyd",
+                )
+        finally:
+            serve._TERMINALS = old
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["mode"], "resume")
+        self.assertEqual(captured["route_sid"], "sid-logical")
+        self.assertIn("codex -c model_provider=openai resume sid-physical",
+                      captured["inner"])
+        self.assertNotIn("resume sid-logical", captured["inner"])
+        cwd.assert_called_once_with("sid-physical")
+
+
 class TestUnboundAttemptFailure(unittest.TestCase):
     def test_captured_codex_session_defers_false_failure_during_schema_mismatch(self):
         store = mock.Mock()
@@ -988,6 +1056,30 @@ class TestUnboundAttemptFailure(unittest.TestCase):
 
 
 class TestCapturedSessionInbox(unittest.TestCase):
+    def test_historical_captured_sid_is_already_drained_after_rollover(self):
+        store = mock.Mock()
+        store.cards.return_value = [{
+            "id": "card::one",
+            "legacy_token": "new-card",
+            "current_session_id": "sid-current",
+        }]
+        store.session_card_map.return_value = {
+            "sid-origin": "card::one", "sid-current": "card::one",
+        }
+        created = mock.Mock()
+        created.load.return_value = {
+            "new-card": {
+                "sid": "sid-origin", "card_id": "card::one",
+                "agent": "codex",
+            },
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_created", created):
+            assert serve._bind_captured_sessions() == []
+
+        store.public_state.assert_not_called()
+        store.bind_session.assert_not_called()
+
     def test_already_bound_session_skips_per_card_public_state(self):
         store = mock.Mock()
         store.cards.return_value = [{

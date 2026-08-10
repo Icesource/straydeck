@@ -3138,7 +3138,8 @@ class Store:
                 "FROM sessions requested "
                 "JOIN sessions candidate ON candidate.card_id=requested.card_id "
                 "WHERE requested.sid=? AND (candidate.sid=requested.sid "
-                "OR requested.source IN ('resume','compact')) "
+                "OR requested.source IN ('resume','compact') "
+                "OR (requested.source='startup' AND requested.ordinal>1)) "
                 "ORDER BY CASE WHEN candidate.sid=requested.sid THEN 0 ELSE 1 END,"
                 "candidate.ordinal DESC,candidate.sid",
                 (sid,),

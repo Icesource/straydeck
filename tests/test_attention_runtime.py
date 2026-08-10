@@ -216,6 +216,39 @@ def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
     assert store.card_for_sid("new-sid") == created["card_id"]
 
 
+def test_existing_card_normalizes_upstream_startup_to_resume(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="长期主卡", agent="codex", cwd="/repo",
+        idempotency_key="startup-rollover", launch_token="startup-rollover",
+    )
+    store.bind_session(
+        sid="sid-origin", agent="codex", source="startup",
+        launch_token="startup-rollover", event_id="bind-startup-origin",
+    )
+    _attention.enqueue(
+        tmp_path, sid="sid-reconnected", agent="codex",
+        event="SessionStart", status="idle", session_source="startup",
+        event_id="startup-reconnected", holder_pane="%7", driver_pgid=700,
+    )
+
+    result = _attention.drain(
+        tmp_path, store,
+        identity_resolver=lambda _envelope: {
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "proof": "current_holder",
+        },
+    )
+
+    assert result["applied"] == 1
+    assert [(row["sid"], row["source"])
+            for row in store.card(created["card_id"])["sessions"]] == [
+        ("sid-origin", "startup"),
+        ("sid-reconnected", "resume"),
+    ]
+
+
 def test_clear_replaces_only_session_context_and_resets_attention(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     created = store.create_card(

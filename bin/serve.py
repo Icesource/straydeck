@@ -2255,55 +2255,107 @@ def _reap_dead_terminals() -> int:
 _JSONL_PATH_CACHE: dict = {}
 
 
-def _session_jsonl_path(sid: str):
-    """Resolve a Session's transcript, including stable-Card SID rollover.
+def _session_resume_target(sid: str) -> dict | None:
+    """Return the physical transcript identity used to resume ``sid``.
 
-    A resumed Codex driver can expose a new runtime SID while appending the
-    original rollout.  Hook-provided paths are authoritative; sibling Session
-    aliases are a bounded fallback.  Misses are never cached because a blank
-    Card can acquire its first rollout immediately after this read.
+    DD-048 keeps the public route on the Card's newest logical Session alias.
+    Codex may nevertheless continue writing an older rollout file.  Existence
+    checks were already able to borrow that sibling file, but terminal launch
+    still executed ``codex resume <logical-alias>`` and exited immediately.
+    Keep those identities separate: callers route by ``sid`` and resume the
+    returned physical ``sid``/agent/path.
     """
+    candidates: list[dict] = []
+    extracted = {}
+    try:
+        extracted = json.loads(
+            (CACHE_DIR / "sessions" / f"{sid}.json").read_text()
+        )
+    except Exception:
+        extracted = {}
+    candidates.append({
+        "sid": sid,
+        "agent": str(extracted.get("agent") or ""),
+        "transcript_path": str(extracted.get("source_file") or ""),
+    })
+    try:
+        store = _control_store()
+        stored = store.session_transcript_candidates(sid) if store else []
+        for candidate in stored:
+            if str(candidate.get("sid") or "") == sid:
+                candidates[0]["agent"] = (
+                    candidates[0].get("agent") or candidate.get("agent") or ""
+                )
+                candidates[0]["transcript_path"] = (
+                    candidates[0].get("transcript_path")
+                    or candidate.get("transcript_path") or ""
+                )
+            else:
+                candidates.append(candidate)
+    except Exception:
+        pass
+    try:
+        doc = _created.load(str(CREATED_JSON)) if _created is not None else {}
+        created_agent = next((
+            str(entry.get("agent") or "") for entry in doc.values()
+            if isinstance(entry, dict) and entry.get("sid") == sid
+        ), "")
+        if created_agent and not candidates[0].get("agent"):
+            candidates[0]["agent"] = created_agent
+    except Exception:
+        pass
+
+    seen = set()
+    for candidate in candidates:
+        candidate_sid = str(candidate.get("sid") or "")
+        if not candidate_sid or candidate_sid in seen:
+            continue
+        seen.add(candidate_sid)
+        agent_name = str(candidate.get("agent") or "")
+        path = str(candidate.get("transcript_path") or "")
+        if not path or not os.path.isfile(path):
+            try:
+                hits = list(PROJECTS_DIR.glob(f"*/{candidate_sid}.jsonl"))
+                path = str(hits[0]) if hits else ""
+                if path and not agent_name:
+                    agent_name = "claude"
+            except Exception:
+                path = ""
+        if not path or not os.path.isfile(path):
+            agent_names = [agent_name] if agent_name else ["codex", "claude"]
+            for name in agent_names:
+                try:
+                    found = _agent.agent_for_identity(
+                        name
+                    ).transcript.find_session(candidate_sid)
+                    path = str(found) if found else ""
+                except Exception:
+                    path = ""
+                if path and os.path.isfile(path):
+                    agent_name = name
+                    break
+        if path and os.path.isfile(path):
+            return {
+                "sid": candidate_sid,
+                "agent": agent_name or "claude",
+                "path": path,
+            }
+    return None
+
+
+def _session_jsonl_path(sid: str):
+    """Resolve a Session transcript, including stable-Card SID rollover."""
     cached = _JSONL_PATH_CACHE.get(sid)
     if cached and os.path.isfile(cached):
         return cached
     _JSONL_PATH_CACHE.pop(sid, None)
-    p = None
-    try:
-        p = json.loads((CACHE_DIR / "sessions" / f"{sid}.json").read_text()).get("source_file")
-    except Exception:
-        p = None
-    if not p or not os.path.exists(p):
-        try:
-            hits = list(PROJECTS_DIR.glob(f"*/{sid}.jsonl"))
-            p = str(hits[0]) if hits else None
-        except Exception:
-            p = None
-    if not p or not os.path.exists(p):
-        try:
-            store = _control_store()
-            candidates = store.session_transcript_candidates(sid) if store else []
-        except Exception:
-            candidates = []
-        for candidate in candidates:
-            candidate_path = str(candidate.get("transcript_path") or "")
-            if candidate_path and os.path.isfile(candidate_path):
-                p = candidate_path
-            else:
-                try:
-                    found = _agent.agent_for_identity(
-                        candidate.get("agent")
-                    ).transcript.find_session(str(candidate.get("sid") or ""))
-                    p = str(found) if found else None
-                except Exception:
-                    p = None
-            if p and os.path.isfile(p):
-                break
-    # A positive transcript path is stable enough to cache, but file existence
-    # is still checked above. Never cache a miss: a blank/new card can acquire
-    # its first transcript immediately after this read.
-    if p:
-        _JSONL_PATH_CACHE[sid] = p
-    return p
+    target = _session_resume_target(sid)
+    path = str((target or {}).get("path") or "")
+    # Never cache a miss: a blank Card can acquire its first rollout
+    # immediately after this read.
+    if path:
+        _JSONL_PATH_CACHE[sid] = path
+    return path or None
 
 
 def _last_turn_epoch(jp: str) -> float:
@@ -3349,6 +3401,15 @@ def _bind_captured_sessions() -> list[tuple[str, str]]:
                 cards_by_token[token] = card
             if current_sid:
                 cards_by_sid[current_sid] = card
+        try:
+            session_map = store.session_card_map()
+        except Exception:
+            session_map = {}
+        if isinstance(session_map, dict):
+            for session_sid, card_id in session_map.items():
+                card = cards_by_id.get(str(card_id))
+                if card is not None:
+                    cards_by_sid[str(session_sid)] = card
     except Exception:
         # A rolling-upgrade/schema mismatch must keep the old, slower path
         # available until the long-lived serve owner is restarted.
@@ -3364,10 +3425,15 @@ def _bind_captured_sessions() -> list[tuple[str, str]]:
         if not sid:
             continue
         cached_card = (
-            cards_by_id.get(str(ent.get("card_id") or ""))
+            cards_by_sid.get(sid)
+            or cards_by_id.get(str(ent.get("card_id") or ""))
             or cards_by_token.get(str(token))
-            or cards_by_sid.get(sid)
         )
+        # The compatibility inbox is append-like.  A captured origin SID stays
+        # in it after the stable Card rolls to a newer current Session; that is
+        # already reconciled history, not a request to move current backwards.
+        if sid in cards_by_sid:
+            continue
         if cached_card and str(cached_card.get("current_session_id") or "") == sid:
             continue
         if agent != "codex" and not _session_jsonl_exists(sid):
@@ -4095,6 +4161,14 @@ def _agent_for_sid(sid: str) -> "object":
             doc = _created.load(str(CREATED_JSON)) if _created is not None else {}
             name = next((e.get("agent") for e in doc.values()
                          if isinstance(e, dict) and e.get("sid") == sid), None)
+        except Exception:
+            name = None
+    if not name:
+        try:
+            store = _control_store()
+            candidates = store.session_transcript_candidates(sid) if store else []
+            name = next((candidate.get("agent") for candidate in candidates
+                         if candidate.get("agent")), None)
         except Exception:
             name = None
     # Wild Codex sessions (started outside stray) have no created entry.  A
@@ -5116,15 +5190,24 @@ def _attach_control_lifecycle(mindmap) -> None:
     # A stable Card can accumulate several resumed runtime SIDs. Derived
     # dashboard rows may be keyed by any one of them, not just origin/current;
     # every alias must receive the same authoritative lifecycle projection.
+    session_map = {}
     try:
-        for sid, card_id in store.session_card_map().items():
+        session_map = store.session_card_map()
+        for sid, card_id in session_map.items():
             card = cards_by_id.get(str(card_id))
             if card is not None:
                 aliases[str(sid)] = card
     except Exception:
         pass
+
+    # dashboard.json is transcript-derived and can contain one row for every
+    # resumed SID.  The control plane owns one stable Card.  Collapse all rows
+    # belonging to that Card before projecting lifecycle fields; otherwise
+    # every alias impersonates ``current_session_id`` and the UI may pick a
+    # transient AI title (for example “任务状态未转进行中”) as the Card/tab name.
+    grouped: dict[str, list[tuple[dict, int, dict, dict]]] = {}
     for workspace in mindmap.get("workspaces") or []:
-        for init in workspace.get("initiatives") or []:
+        for index, init in enumerate(workspace.get("initiatives") or []):
             card = aliases.get(str(init.get("id") or ""))
             if card is None:
                 card = next((
@@ -5132,6 +5215,57 @@ def _attach_control_lifecycle(mindmap) -> None:
                     for identity in (init.get("sessions") or [])
                     if aliases.get(str(identity)) is not None
                 ), None)
+            if card is None:
+                continue
+            grouped.setdefault(str(card.get("id") or ""), []).append(
+                (workspace, index, init, card)
+            )
+
+    removals: dict[int, set[int]] = {}
+    for card_id, rows in grouped.items():
+        card = rows[0][3]
+        origin_sid = str(card.get("origin_session_id") or "")
+        anchor = next((row for row in rows
+                       if str(row[2].get("id") or "") == card_id), None)
+        if anchor is None and origin_sid:
+            anchor = next((row for row in rows
+                           if origin_sid in (row[2].get("sessions") or [])), None)
+        content = max(rows, key=lambda row: (
+            int(not bool(row[2].get("_pending"))),
+            str(row[2].get("last_activity_at") or ""),
+            len(row[2].get("tasks") or []),
+        ))
+        anchor = anchor or content
+        canonical = copy.deepcopy(content[2])
+        session_ids = []
+        for _workspace, _index, init, _card in rows:
+            for session_sid in init.get("sessions") or []:
+                if session_sid and session_sid not in session_ids:
+                    session_ids.append(session_sid)
+        for session_sid, owner in session_map.items():
+            if str(owner) == card_id and session_sid not in session_ids:
+                session_ids.append(str(session_sid))
+        canonical["id"] = card_id
+        canonical["name"] = str(card.get("name") or canonical.get("name") or "")
+        canonical["agent"] = str(card.get("agent") or canonical.get("agent") or "claude")
+        canonical["sessions"] = session_ids
+        anchor[0].setdefault("initiatives", [])[anchor[1]] = canonical
+        for row in rows:
+            if row is anchor:
+                continue
+            removals.setdefault(id(row[0]), set()).add(row[1])
+
+    for workspace in mindmap.get("workspaces") or []:
+        removed = removals.get(id(workspace), set())
+        if removed:
+            workspace["initiatives"] = [
+                init for index, init in enumerate(workspace.get("initiatives") or [])
+                if index not in removed
+            ]
+
+    for workspace in mindmap.get("workspaces") or []:
+        for init in workspace.get("initiatives") or []:
+            card = cards_by_id.get(str(init.get("id") or ""))
             if card is None:
                 continue
             init["work_state"] = card.get("work_state") or "active"
@@ -7735,7 +7869,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # never mistaken for a reusable live Agent.
         observation = _observe_terminal_chain(
             ex or {}, force_holder_probe=True, force_adapter_probe=True)
-        resumable = not sid.startswith("new-") and _session_jsonl_exists(sid)
+        resume_target = (
+            None if sid.startswith("new-") else _session_resume_target(sid)
+        )
+        resumable = bool(resume_target)
         action = _terminal_supervisor.open_action(
             observation, probe=bool(body.get("probe")), resumable=resumable,
         )
@@ -7832,7 +7969,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # Use the session's project cwd (from its jsonl), NOT the latest cwd in
         # session_locations — otherwise `claude --resume` fails "No conversation
         # found" when the user cd'd into a subdir during the session.
-        cwd = _resume_cwd_for(sid)
+        resume_sid = str((resume_target or {}).get("sid") or sid)
+        cwd = _resume_cwd_for(resume_sid)
         # 护栏(用户 2026-07-09:新建卡片后终端 [exited] + "No conversation found"):
         # 这条路径只会 `claude --resume <sid>`。若该会话【还没有 jsonl】(刚预铸的新会话尚未
         # 落盘,或 'new-…' 占位 token),resume 必然报 "No conversation found" 并立刻退出 → ttyd
@@ -7849,20 +7987,22 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # DD-045: resume with the card's OWN agent. claude → `claude --resume`
         # (happy bridge preserved); codex → `codex resume`. launch_inner emits
         # byte-identical claude strings, so the claude path is unchanged.
-        _ag = _agent_for_sid(sid)
+        _ag = _agent.agent_for_identity(
+            (resume_target or {}).get("agent") or _agent_for_sid(sid).name
+        )
         _launcher = _ag.launcher(happy=_happy_enabled())
         if _ag.name == "codex":
             # Override the stale recorded provider with today's config default,
             # else resume of a session made under a now-removed provider [exits].
             _flags = ["-c", "model_provider=" + _codex_config_provider()] + \
-                list(_ag.resume_flags(sid))
+                list(_ag.resume_flags(resume_sid))
             inner = _launcher + " " + " ".join(shlex.quote(f) for f in _flags)
             if cwd:
                 inner = "cd " + shlex.quote(cwd) + " && " + inner
         else:
-            inner = _agent.launch_inner(_ag, cwd, sid=sid, resume=True, launcher=_launcher) \
+            inner = _agent.launch_inner(_ag, cwd, sid=resume_sid, resume=True, launcher=_launcher) \
                 if cwd else (_launcher + " " + " ".join(
-                    shlex.quote(f) for f in _ag.resume_flags(sid)))
+                    shlex.quote(f) for f in _ag.resume_flags(resume_sid)))
         terminal_identity = _terminal_card_identity(sid)
         inner = _with_terminal_identity(inner, **terminal_identity)
         # Run inside a holder (abduco/tmux) if available, so a page refresh
