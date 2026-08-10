@@ -128,9 +128,20 @@ test('L1 主卡条有可读基线,并随子卡数自动伸长包住所有状态�
       firstDotLeft: dots[0].left, lastDotRight: dots[dots.length - 1].right };
   });
   expect(await page.locator('#spectrum .subdot').count()).toBe(8);
-  expect(geometry.segWidth).toBeGreaterThanOrEqual(24);
+  expect(geometry.segWidth).toBeGreaterThanOrEqual(22);
   expect(geometry.segLeft).toBeLessThanOrEqual(geometry.firstDotLeft);
   expect(geometry.segRight).toBeGreaterThanOrEqual(geometry.lastDotRight);
+});
+
+test('L1 无子卡主卡使用紧凑的 22px 基线', async ({ page }) => {
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'compact', initiatives: [
+    { id: 'solo', name: '单卡', sessions: ['solo-sid'], attention_phase: 'running' },
+  ] }] } }, live: {} });
+
+  const width = await page.locator('#spectrum .seg').evaluate(
+    segment => segment.getBoundingClientRect().width,
+  );
+  expect(width).toBe(22);
 });
 
 test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避免旧暂停卡变闲置', async ({ page }) => {

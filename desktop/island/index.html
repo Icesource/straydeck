@@ -53,14 +53,14 @@
   .spectrum{display:flex;align-items:flex-start;gap:3px}
   .ws-grp{display:flex;align-items:flex-start;gap:2px;padding:0 3px}
   .ws-grp + .ws-grp{border-left:1px solid rgba(255,255,255,.07)}
-  /* 24px 是主卡的呼吸灯基线；grid 列由下排子卡点的内在宽度撑开，
+  /* 22px 是主卡的呼吸灯基线；grid 列由下排子卡点的内在宽度撑开，
      主条 width:100% 随之伸长，不会再出现「点溢出主条」。 */
-  .radar-card{display:grid;grid-template-rows:5px 4px;justify-items:center;align-items:center;gap:4px;min-width:24px}
-  .seg{width:100%;min-width:24px;height:5px;border-radius:3px}
+  .radar-card{display:grid;grid-template-rows:5px 4px;justify-items:center;align-items:center;gap:4px;min-width:22px}
+  .seg{width:100%;min-width:22px;height:5px;border-radius:3px}
   .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
   .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
   .seg.parked{background:#8a7bc8} .seg.review{background:#8fc9a0;box-shadow:0 0 6px rgba(143,201,160,.5)}
-  .subdots{display:flex;align-items:center;justify-content:center;gap:2px;height:4px;min-width:24px}
+  .subdots{display:flex;align-items:center;justify-content:center;gap:2px;height:4px;min-width:22px}
   .subdot{width:3px;height:3px;border-radius:50%;background:#3a3a44;flex:none}
   .subdot.needs{background:var(--needs);box-shadow:0 0 4px rgba(255,168,64,.65)}
   .subdot.running{background:var(--run)} .subdot.review{background:#8fc9a0}
