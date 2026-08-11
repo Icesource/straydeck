@@ -18,6 +18,7 @@ from _control_plane import (
     import_reader_state,
     import_terminal_runtime,
 )
+from _lifecycle_migration import reconcile_conversation_evidence
 from _serve_owner import ServeOwnerBusy, acquire as acquire_cache_owner
 
 
@@ -79,9 +80,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "migrate":
             store.initialize(allow_migrate=True)
+            evidence = reconcile_conversation_evidence(cache, store)
             with store.connect() as con:
                 value = {"ok": True, "schema_version": int(
-                    con.execute("PRAGMA user_version").fetchone()[0])}
+                    con.execute("PRAGMA user_version").fetchone()[0]),
+                    "evidence": evidence}
+            if not evidence.get("ok"):
+                value["ok"] = False
         elif args.command == "import":
             value = import_legacy(cache, db, allow_migrate=True)
         elif args.command == "import-reader":
@@ -112,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         if lease is not None:
             lease.close()
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
-    if args.command == "audit" and not value.get("ok"):
+    if args.command in {"migrate", "audit"} and not value.get("ok"):
         return 1
     return 0
 

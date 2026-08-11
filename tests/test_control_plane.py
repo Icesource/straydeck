@@ -108,7 +108,9 @@ def test_existing_schema_requires_explicit_migration_and_interrupted_additive_mi
             "SELECT open_card_ids,active_card_id,open_tab_refs,active_tab_ref "
             "FROM workbench_state"
         ).fetchone()
-        assert json.loads(row["open_tab_refs"]) == ["chat::codex", "card::old"]
+        # DD-059 migration prunes Card refs that have no surviving Card row;
+        # otherwise a deleted/unknown card can reappear on the next render.
+        assert json.loads(row["open_tab_refs"]) == ["chat::codex"]
         assert row["active_tab_ref"] == "chat::codex"
 
 

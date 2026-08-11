@@ -624,6 +624,16 @@ Runtime/Turn 账本重建的持久投影；snoozed/archived Card 的值固定为
 
 迁移离线执行、持有 cache owner lease，并先备份 SQLite：
 
+```bash
+python3 bin/control-plane.py --cache cache migrate
+```
+
+该命令除了升级 SQLite 结构，还必须执行证据迁移：读取 transcript 内容校验 Agent 与物理 SID，
+清除跨 Agent/缺失文件产生的伪 Conversation；对仍存活的 tmux holder，从其真实前台 CLI
+进程和 `resume` 参数确定 current Conversation，并登记 exact Runtime。逻辑路由 SID 继续供
+Workbench/terminal 使用，不能为了匹配物理 transcript 而重写 Card 或 tab 身份。存在所有权冲突
+或 Runtime 冲突时命令必须非零退出，禁止继续切换生产。
+
 1. 保留稳定 card id、名称、父子关系、Workbench 和资源；
 2. WorkState 映射：
    - `active` → active；
