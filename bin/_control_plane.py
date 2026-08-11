@@ -1095,6 +1095,61 @@ class Store:
                             "UPDATE cards SET current_conversation_id=? WHERE id=?",
                             (conversation_id, session["card_id"]),
                         )
+                # Workbench is a view over live Card identities.  Older
+                # delete paths removed a Card from the board but could leave
+                # Reader/tab references behind.  Prune them inside the same
+                # offline migration transaction so a deleted or unknown Card
+                # cannot reappear when the new workbench projection starts.
+                known_cards = {
+                    str(row[0]) for row in con.execute(
+                        "SELECT id FROM cards WHERE deleted_at IS NULL"
+                    )
+                }
+                for workbench in con.execute(
+                    "SELECT * FROM workbench_state"
+                ).fetchall():
+                    open_refs = [
+                        ref for ref in _loads(workbench["open_tab_refs"], [])
+                        if isinstance(ref, str)
+                        and (ref in SYSTEM_TAB_REFS or ref in known_cards)
+                    ]
+                    open_cards = [
+                        ref for ref in open_refs if ref in known_cards
+                    ]
+                    active_ref = str(workbench["active_tab_ref"] or "")
+                    if active_ref not in open_refs:
+                        active_ref = open_refs[-1] if open_refs else ""
+                    active_card = active_ref if active_ref in known_cards else None
+                    readers = {
+                        str(card_id): value
+                        for card_id, value in _loads(
+                            workbench["reader_json"], {}
+                        ).items()
+                        if str(card_id) in known_cards
+                    }
+                    before = (
+                        _loads(workbench["open_card_ids"], []),
+                        workbench["active_card_id"],
+                        _loads(workbench["open_tab_refs"], []),
+                        workbench["active_tab_ref"],
+                        _loads(workbench["reader_json"], {}),
+                    )
+                    after = (
+                        open_cards, active_card, open_refs,
+                        active_ref or None, readers,
+                    )
+                    if before != after:
+                        con.execute(
+                            "UPDATE workbench_state SET open_card_ids=?,"
+                            "active_card_id=?,open_tab_refs=?,active_tab_ref=?,"
+                            "reader_json=?,revision=revision+1,updated_at=? "
+                            "WHERE profile=?",
+                            (
+                                _json(open_cards), active_card,
+                                _json(open_refs), active_ref or None,
+                                _json(readers), now, workbench["profile"],
+                            ),
+                        )
                 con.execute("PRAGMA user_version=11")
                 version = 11
             con.execute(

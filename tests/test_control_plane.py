@@ -298,6 +298,45 @@ def test_v7_runtime_policy_migration_converges_archived_card(tmp_path):
     assert card["runtime_policy"] == "hibernated"
 
 
+def test_v10_lifecycle_migration_prunes_unknown_workbench_references(tmp_path):
+    path = tmp_path / "control-plane.sqlite"
+    store = Store(path)
+    live = store.create_card(
+        idempotency_key="v10-workbench-live",
+        launch_token="v10-workbench-live-token",
+    )["card_id"]
+    with store.connect() as con:
+        con.execute(
+            "UPDATE workbench_state SET open_card_ids=?,active_card_id=?,"
+            "open_tab_refs=?,active_tab_ref=?,reader_json=? "
+            "WHERE profile='default'",
+            (
+                json.dumps([live, "card::missing"]), "card::missing",
+                json.dumps(["chat::codex", live, "card::missing"]),
+                "card::missing",
+                json.dumps({
+                    live: {"open": ["live-doc"], "active": "live-doc"},
+                    "card::missing": {
+                        "open": ["ghost-doc"], "active": "ghost-doc",
+                    },
+                }),
+            ),
+        )
+        con.execute("PRAGMA user_version=10")
+
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+
+    workbench = store.workbench()
+    assert workbench["open_card_ids"] == [live]
+    assert workbench["open_tab_refs"] == ["chat::codex", live]
+    assert workbench["active_card_id"] == live
+    assert workbench["active_tab_ref"] == live
+    assert set(workbench["reader_by_card"]) == {live}
+    assert store.audit()["ok"] is True
+
+
 def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
     launch = store.create_card(
         agent="codex", idempotency_key="runtime-card", launch_token="new-runtime",
