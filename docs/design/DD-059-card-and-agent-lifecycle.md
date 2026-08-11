@@ -1,6 +1,7 @@
 # 卡片与 Agent 生命周期
 
 - **Status**：Implemented — 2026-08-11 用户 Review 通过并完成仓库实现
+- **Implementation commit**：`d88664a`
 - **Date**：2026-08-11
 - **Scope**：Card、Conversation、Runtime/Turn 证据、Workbench、父子卡、外部资源作用域、删除，以及 Claude Code/Codex Hook 适配
 - **Authority**：本文件是上述范围的唯一规范；其他文档只能引用，不能另建状态模型
