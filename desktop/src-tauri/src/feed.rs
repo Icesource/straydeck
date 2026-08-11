@@ -4,13 +4,12 @@
 //! 即隐"). A hidden WKWebView gets its JS timers/SSE throttled by macOS, so we
 //! must NOT derive the tray from the cockpit's webview. Instead this runs a
 //! native, throttle-immune subscription on background threads:
-//!   * an SSE reader on `/api/events` (instant on every live-status change), and
-//!   * a slow poll of `/api/data` (refreshes card titles / membership).
-//! Each update folds the two together via [`bands::aggregate`] and pushes the
-//! resulting counts onto the tray. The counts live in shared state so the island
-//! (`sync_tray`) can take authoritative ownership once it renders.
+//!   * an SSE reader on `/api/events` used only as an invalidation signal, and
+//!   * a slow poll of `/api/data` as the sole CardView/state source.
+//! Each update folds the authoritative DD-059 Card projections via
+//! [`bands::aggregate`] and pushes the counts onto the tray.
 
-use crate::bands::{self, BandState, Dashboard, LiveMap};
+use crate::bands::{self, BandState, Dashboard};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,11 +20,8 @@ use tauri::{AppHandle, Manager};
 #[derive(Clone)]
 pub struct SharedBands(pub Arc<Mutex<BandState>>);
 
-/// Internal mutable view both threads update, guarded together so a recompute
-/// always sees a consistent (dashboard, live) pair.
 struct Inner {
     dashboard: Dashboard,
-    live: LiveMap,
 }
 
 pub struct Feed {
@@ -49,7 +45,6 @@ impl Feed {
                 dashboard: Dashboard {
                     workspaces: Vec::new(),
                 },
-                live: LiveMap::new(),
             })),
             bands: bands.clone(),
         });
@@ -61,7 +56,6 @@ impl Feed {
             let a = app.clone();
             std::thread::spawn(move || {
                 f.refresh_dashboard();
-                f.refresh_live_once();
                 f.recompute(&a);
             });
         }
@@ -77,7 +71,8 @@ impl Feed {
             });
         }
 
-        // SSE: instant live-status changes, with reconnect backoff.
+        // SSE: instant invalidation, with reconnect backoff. Its legacy
+        // per-session payload is intentionally ignored.
         {
             let f = feed.clone();
             let a = app.clone();
@@ -99,19 +94,7 @@ impl Feed {
         }
     }
 
-    fn refresh_live_once(&self) {
-        let url = format!("{}/api/live", self.base_url);
-        if let Ok(resp) = ureq::get(&url).timeout(Duration::from_secs(5)).call() {
-            if let Ok(body) = resp.into_string() {
-                let m = bands::parse_live_response(&body);
-                if let Ok(mut inner) = self.inner.lock() {
-                    inner.live = m;
-                }
-            }
-        }
-    }
-
-    /// Recompute bands from the current (dashboard, live) pair, store it, push
+    /// Recompute bands from the current authoritative CardView, store it, push
     /// the tray glyph/title (fallback until the island takes ownership).
     fn recompute(&self, app: &AppHandle) {
         let state = {
@@ -119,7 +102,7 @@ impl Feed {
                 Ok(g) => g,
                 Err(_) => return,
             };
-            bands::aggregate(&inner.dashboard, &inner.live)
+            bands::aggregate(&inner.dashboard)
         };
         let changed = {
             let mut cur = match self.bands.lock() {
@@ -173,11 +156,8 @@ impl Feed {
                 Ok(0) => return, // EOF → reconnect
                 Ok(_) => {
                     let l = line.trim_end();
-                    if let Some(payload) = l.strip_prefix("data: ") {
-                        let m = bands::parse_live_payload(payload);
-                        if let Ok(mut inner) = self.inner.lock() {
-                            inner.live = m;
-                        }
+                    if l.starts_with("data: ") {
+                        self.refresh_dashboard();
                         self.recompute(app);
                     }
                     // `: keepalive` and blank separator lines are ignored.

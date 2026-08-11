@@ -24,6 +24,22 @@ def _reset_scheduler_state():
     )
 
 
+def _proof(created, *, sid=None, pid=701, holder="holder::test"):
+    def resolve(envelope):
+        if sid and envelope.get("sid") != sid:
+            return None
+        return {
+        "card_id": created["card_id"],
+        "generation": created["generation"],
+        "holder_id": holder,
+        "agent": "codex",
+        "driver_pid": pid,
+        "driver_started_at": "Mon Aug 11 10:00:01 2026",
+        "proof": "current_holder",
+        }
+    return resolve
+
+
 def test_unchanged_unbound_spool_is_not_reparsed(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     store.initialize()
@@ -70,6 +86,10 @@ def test_new_bound_event_bypasses_remembered_unbound_files(tmp_path):
         mock.patch.object(serve, "CACHE_DIR", tmp_path),
         mock.patch.object(serve, "_control_store", return_value=store),
         mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+        mock.patch.object(
+            serve, "_attention_holder_identity_resolver",
+            return_value=_proof(created, sid="sid-bound"),
+        ),
     ):
         serve._drain_attention_inbox(retry_deferred=True)
         _attention.enqueue(
@@ -109,6 +129,10 @@ def test_candidate_stop_uses_short_owner_retry_instead_of_unbound_cadence(tmp_pa
         mock.patch.object(serve, "CACHE_DIR", tmp_path),
         mock.patch.object(serve, "_control_store", return_value=store),
         mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+        mock.patch.object(
+            serve, "_attention_holder_identity_resolver",
+            return_value=_proof(created, sid="sid-candidate-stop"),
+        ),
     ):
         result = serve._drain_attention_inbox(retry_deferred=True)
 
@@ -130,8 +154,16 @@ def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
         sid="sid-resumed", agent="codex", source="resume",
         card_id=created["card_id"], event_id="bind-resumed",
     )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-resumed", phase="running",
+    active_runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::resume", runtime_nonce="resume",
+        event_id="runtime-resumed",
+    )
+    store.apply_lifecycle(
+        created["card_id"], "TurnStarted",
+        runtime_id=active_runtime["id"], turn_id="turn-resumed",
         event_id="start-resumed",
     )
     transcript = tmp_path / "original-rollout.jsonl"
@@ -188,24 +220,25 @@ def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
         name="长期主卡", agent="codex", cwd="/repo",
         idempotency_key="long-card", launch_token="old-launch",
     )
+    old_path = tmp_path / "rollout-old-sid.jsonl"
+    old_path.write_text("")
+    new_path = tmp_path / "rollout-new-sid.jsonl"
+    new_path.write_text("")
     store.bind_session(
         sid="old-sid", agent="codex", source="startup",
-        launch_token="old-launch", event_id="bind-old",
+        launch_token="old-launch", transcript_path=str(old_path),
+        event_id="bind-old",
     )
     _attention.enqueue(
         tmp_path, sid="new-sid", agent="codex",
         event="UserPromptSubmit", status="running",
         event_id="new-rollout-turn",
-        holder_pane="%7", driver_pgid=700,
+        holder_pane="%7", driver_pgid=700, transcript_path=str(new_path),
     )
 
     result = _attention.drain(
         tmp_path, store,
-        identity_resolver=lambda envelope: {
-            "card_id": created["card_id"],
-            "generation": created["generation"],
-            "proof": "current_holder",
-        },
+        identity_resolver=_proof(created, sid="new-sid"),
     )
 
     assert result["applied"] == 1
@@ -222,23 +255,23 @@ def test_existing_card_normalizes_upstream_startup_to_resume(tmp_path):
         name="长期主卡", agent="codex", cwd="/repo",
         idempotency_key="startup-rollover", launch_token="startup-rollover",
     )
+    transcript = tmp_path / "rollout-origin.jsonl"
+    transcript.write_text("")
     store.bind_session(
         sid="sid-origin", agent="codex", source="startup",
-        launch_token="startup-rollover", event_id="bind-startup-origin",
+        launch_token="startup-rollover", transcript_path=str(transcript),
+        event_id="bind-startup-origin",
     )
     _attention.enqueue(
         tmp_path, sid="sid-reconnected", agent="codex",
         event="SessionStart", status="idle", session_source="startup",
         event_id="startup-reconnected", holder_pane="%7", driver_pgid=700,
+        transcript_path=str(transcript),
     )
 
     result = _attention.drain(
         tmp_path, store,
-        identity_resolver=lambda _envelope: {
-            "card_id": created["card_id"],
-            "generation": created["generation"],
-            "proof": "current_holder",
-        },
+        identity_resolver=_proof(created, sid="sid-reconnected"),
     )
 
     assert result["applied"] == 1
@@ -255,28 +288,26 @@ def test_clear_replaces_only_session_context_and_resets_attention(tmp_path):
         name="长期工作面", agent="codex", cwd="/repo",
         idempotency_key="clear-card", launch_token="clear-launch",
     )
+    before_path = tmp_path / "rollout-before-clear.jsonl"
+    before_path.write_text("")
+    after_path = tmp_path / "rollout-after-clear.jsonl"
+    after_path.write_text("")
     store.bind_session(
         sid="sid-before-clear", agent="codex", source="startup",
-        launch_token="clear-launch", event_id="bind-before-clear",
-    )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-before-clear",
-        phase="done_unread", event_id="done-before-clear",
+        launch_token="clear-launch", transcript_path=str(before_path),
+        event_id="bind-before-clear",
     )
     before = store.public_state(created["card_id"])
     _attention.enqueue(
         tmp_path, sid="sid-after-clear", agent="codex",
         event="SessionStart", status="idle", session_source="clear",
         event_id="clear-session-start", holder_pane="%7", driver_pgid=700,
+        transcript_path=str(after_path),
     )
 
     result = _attention.drain(
         tmp_path, store,
-        identity_resolver=lambda _envelope: {
-            "card_id": created["card_id"],
-            "generation": created["generation"],
-            "proof": "current_holder",
-        },
+        identity_resolver=_proof(created, sid="sid-after-clear"),
     )
 
     assert result["applied"] == 1
@@ -285,7 +316,8 @@ def test_clear_replaces_only_session_context_and_resets_attention(tmp_path):
     assert state["card"]["generation"] == before["card"]["generation"]
     assert state["attempt"]["id"] == before["attempt"]["id"]
     assert state["card"]["current_session_id"] == "sid-after-clear"
-    assert state["attention_phase"] == "idle"
+    assert state["attention_phase"] == "needs_user"
+    assert state["card"]["activity_reason"] == "first_prompt"
     sessions = state["card"]["sessions"]
     assert [(row["sid"], row["source"]) for row in sessions] == [
         ("sid-before-clear", "startup"),
@@ -297,7 +329,10 @@ def test_clear_replaces_only_session_context_and_resets_attention(tmp_path):
         event="UserPromptSubmit", status="running",
         event_id="first-turn-after-clear",
     )
-    assert _attention.drain(tmp_path, store)["applied"] == 1
+    assert _attention.drain(
+        tmp_path, store,
+        identity_resolver=_proof(created, sid="sid-after-clear"),
+    )["applied"] == 1
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
 
 
@@ -307,19 +342,20 @@ def test_late_clear_start_repairs_source_without_rolling_back_newer_prompt(tmp_p
         name="clear race 卡", agent="codex", cwd="/repo",
         idempotency_key="clear-race", launch_token="clear-race",
     )
+    old_path = tmp_path / "rollout-old.jsonl"
+    old_path.write_text("")
+    new_path = tmp_path / "rollout-new.jsonl"
+    new_path.write_text("")
     store.bind_session(
         sid="sid-old", agent="codex", launch_token="clear-race",
-        event_id="bind-clear-race-old",
+        transcript_path=str(old_path), event_id="bind-clear-race-old",
     )
-    proof = lambda _envelope: {
-        "card_id": created["card_id"],
-        "generation": created["generation"],
-        "proof": "current_holder",
-    }
+    proof = _proof(created, sid="sid-new", pid=801, holder="holder::clear")
     _attention.enqueue(
         tmp_path, sid="sid-new", agent="codex",
         event="UserPromptSubmit", status="running",
         event_id="clear-race-prompt", holder_pane="%8", driver_pgid=800,
+        transcript_path=str(new_path),
         observed_at="2026-08-10T04:00:01.000000Z",
     )
     assert _attention.drain(
@@ -331,6 +367,7 @@ def test_late_clear_start_repairs_source_without_rolling_back_newer_prompt(tmp_p
         tmp_path, sid="sid-new", agent="codex",
         event="SessionStart", status="idle", session_source="clear",
         event_id="clear-race-start", holder_pane="%8", driver_pgid=800,
+        transcript_path=str(new_path),
         observed_at="2026-08-10T04:00:00.000000Z",
     )
     result = _attention.drain(tmp_path, store, identity_resolver=proof)
@@ -366,7 +403,7 @@ def test_inherited_card_environment_cannot_replace_current_session_without_holde
     assert store.card_for_sid("worker-sid") is None
 
 
-def test_attention_holder_resolver_requires_current_ledger_and_foreground_pgid(
+def test_attention_holder_resolver_requires_current_ledger_and_exact_driver(
         tmp_path, monkeypatch):
     store = Store(tmp_path / "control-plane.sqlite")
     created = store.create_card(
@@ -383,26 +420,34 @@ def test_attention_holder_resolver_requires_current_ledger_and_foreground_pgid(
             "card_id": created["card_id"], "generation": created["generation"],
             "session_id": "old-sid", "holder": "tmux",
             "holder_namespace": "stray", "name": "stray-old",
+            "agent": "codex",
             "pid": 123, "port": 9000, "spawned_at": 1,
         },
     })
     monkeypatch.setattr(serve.shutil, "which", lambda name: "/usr/bin/tmux")
-    monkeypatch.setattr(
-        serve.subprocess, "run",
-        lambda *args, **kwargs: SimpleNamespace(
-            returncode=0, stdout="%7\tstray-old\t700\n", stderr="",
-        ),
-    )
+    def run(argv, **_kwargs):
+        if argv[0].endswith("tmux"):
+            return SimpleNamespace(
+                returncode=0, stdout="%7\tstray-old\t700\n", stderr="")
+        return SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "700 1 Mon Aug 11 10:00:00 2026 /bin/zsh\n"
+                "701 700 Mon Aug 11 10:00:01 2026 /usr/bin/codex\n"
+            ), stderr="")
+    monkeypatch.setattr(serve.subprocess, "run", run)
     resolve = serve._attention_holder_identity_resolver(store)
 
-    identity = resolve({"holder_pane": "%7", "driver_pgid": 700})
-    assert identity == {
-        "card_id": created["card_id"],
-        "generation": created["generation"],
-        "proof": "current_holder",
-    }
-    assert resolve({"holder_pane": "%7", "driver_pgid": 701}) is None
-    assert resolve({"holder_pane": "%99", "driver_pgid": 700}) is None
+    identity = resolve({
+        "holder_pane": "%7", "driver_pid": 701, "agent": "codex"})
+    assert identity["card_id"] == created["card_id"]
+    assert identity["generation"] == created["generation"]
+    assert identity["proof"] == "current_holder"
+    assert identity["driver_pid"] == 701
+    assert identity["driver_started_at"] == "Mon Aug 11 10:00:01 2026"
+    assert identity["holder_id"]
+    assert resolve({"holder_pane": "%7", "driver_pid": 999}) is None
+    assert resolve({"holder_pane": "%99", "driver_pid": 701}) is None
 
 
 def test_applied_attention_invalidates_live_cache_and_wakes_sse(tmp_path):
@@ -434,6 +479,10 @@ def test_applied_attention_invalidates_live_cache_and_wakes_sse(tmp_path):
             mock.patch.object(serve, "CACHE_DIR", tmp_path),
             mock.patch.object(serve, "_control_store", return_value=store),
             mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+            mock.patch.object(
+                serve, "_attention_holder_identity_resolver",
+                return_value=_proof(created, sid="sid-instant"),
+            ),
             mock.patch.object(serve, "_request_codeloc_refresh"),
         ):
             result = serve._drain_attention_inbox()

@@ -55,6 +55,7 @@ def main() -> int:
     if event in ("SessionStart", "Stop"):
         env = os.environ.copy()
         env["STRAY_AGENT"] = "codex"
+        env["STRAY_HOOK_DRIVER_PID"] = str(os.getppid())
         run(["bash", str(REPO_ROOT / "bin" / "refresh-bg.sh")], env=env)
     else:
         contexts = _hook_runtime.dispatch(payload, "codex")

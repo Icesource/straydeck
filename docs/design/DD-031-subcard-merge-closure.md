@@ -6,7 +6,7 @@
 原 Status: Accepted (grilled to convergence with user, 2026-06-10)
 **Author**: Claude (with user)
 **Date**: 2026-06-10
-**Predecessors**: DD-025(并行子卡)、DD-030(创建卡统一身份)、项目命题「triage+handoff,
+**Predecessors**: DD-025(并行子卡)、DD-059(唯一 Card 身份与生命周期)、项目命题「triage+handoff,
 execution 复用 Claude Code」
 **补齐的空白**: 子卡的核心卖点「并行支线 → 合并回主干」此前完全没做(关闭流程只是
 假设你已手动 `git merge`);也是对 Agent View(故意扁平、不记父子、无合并)的差异点。
@@ -70,7 +70,7 @@ stray 只做编排(spawn + 串行 + 落地那一步 FF),execution(merge/解冲�
 - 「一个没合完又点另一个」→ 自然**排队尾**。一个合并 = 一张合并 agent 子卡(符合「一卡一会话」)。
 
 ## 复用的基建
-- 子卡 spawn / worktree / 嵌套 / 关闭 / live 状态 = DD-025 + DD-030(全复用)。
+- 子卡 spawn / worktree / 嵌套 / 关闭 / live 状态 = DD-025 + DD-059(全复用)。
 - `_worktree._git()` 跑所有 git 操作。
 - 落地的 FF + 串行锁 + 队列 = 本设计新增的少量编排逻辑。
 

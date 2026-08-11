@@ -3,8 +3,8 @@
 **Status**: Proposed (design; informed by industry + Claude Code research)
 **Author**: Claude (with user)
 **Date**: 2026-06-06
-**Predecessors**: DD-018 (single-driver), DD-022 (worktree first-class),
-project pivot "card = one session"
+**Lifecycle dependency**: DD-059 (stable Card relation and one current Runtime/driver).
+**Other predecessor**: DD-022 (worktree first-class).
 
 ## Why
 
@@ -157,7 +157,7 @@ parent/child registry + the nested render. Nothing else.
 **single-driver detail (must钉):** a `--bg` child runs under Claude Code's supervisor.
 So the cockpit's "open terminal" for such a child must `claude attach <id>` (take over
 the supervised process), **NOT** `claude --resume <id>` (that would be a second driver →
-forks the jsonl, violates DD-018). The live-status gate (DD-018) must know "this card is
+forks the jsonl, violates DD-059). The live-status gate (DD-059) must know "this card is
 a `--bg`-supervised child" and route to attach.
 
 ## Injecting sub-card progress into the parent (human-pull, metadata JSON)

@@ -9,8 +9,9 @@ the behavior on current `main`.
 
 1. Run `git status --short` and inspect recent `main` commits.  Preserve user
    changes and never assume an old release tag is the current architecture.
-2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For runtime/card state
-   read DD-048; for resources read DD-049; for macOS work-surface behavior read
+2. Read `docs/ARCHITECTURE.md`, then the relevant DD.  For Card identity,
+   Conversation/Runtime/Turn boundaries, runtime state, deletion and families
+   read DD-059; for resources read DD-049; for macOS work-surface behavior read
    DD-044 and the newer process-ownership decision DD-051. Read DD-050 when
    changing the technical-debt program itself. Read DD-052 before changing
    ttyd rendering, workbench polling or background terminal performance.
@@ -34,21 +35,22 @@ the behavior on current `main`.
 
 ## Architecture invariants
 
-- Card, launch attempt, session, agent turn, terminal and workbench are separate
+- Card, launch attempt, Conversation, Runtime, Turn, terminal and workbench are separate
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
-  kill an agent or erase its session.  A terminal is disposable and rebuildable.
-- Session ownership outranks a later legacy `card::<sid>` projection. Explicit
+  kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
   identity repair, never another live alias or UI-only dedupe.
-- A session has at most one live driver.  Resume only a dead session; inject or
-  focus an existing live one.
+- A Card has at most one current live Driver.  Resume only a dead Driver;
+  inject or focus the existing live one.
 - A Codex `Stop` hook is only a candidate turn boundary. Persist its
   `turn_id + transcript_path`, and commit `done_unread` only after the matching
   rollout `task_complete`; an intermediate Stop or `turn_aborted` must never
   masquerade as completion. Resumed SID aliases may share the stable Card's
-  transcript, but only `current_session_id` owns current Attention and UI band.
+  transcript, but only the current Conversation/Runtime/Turn tuple owns current
+  Attention; an external SID alias never owns a UI band.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
   A blank interactive Codex card may therefore be terminal-ready while its
   conversation is still binding. Route its first prompt by the unique launch
@@ -59,16 +61,16 @@ the behavior on current `main`.
   Card's rollout aliases and confirm the durable task boundary. Missing hook
   metadata must never restore the legacy Stop-implies-complete behavior.
 - Hook payloads and transcript/rollout boundaries are causal and recovery
-  evidence, not a standalone runtime authority. For a Stray-owned direct TUI,
-  the current Card's exact live holder/process and stable pane state outrank a
-  historical `task_started`; a dead holder or a stably returned input surface
-  must not remain `running`. An official app-server/SDK event stream becomes
-  authoritative only if Stray itself owns that Agent driver.
-- `/clear` is a Session boundary, not a Card/workbench/terminal boundary. Carry
-  `SessionStart.source=clear`, append the new SID to the same stable Card, keep
-  its attempt/generation/holder/route, reset current Attention to idle, and
-  never borrow the old Session's transcript or unfinished task state. A later
-  first prompt moves only the new current Session to running.
+  evidence, not a standalone runtime authority. Stray drives Claude Code and
+  Codex through the same direct-TUI contract: the current Card's exact live
+  driver process and holder instance outrank a historical `task_started`; a
+  dead exact driver must not remain `running`.
+- `/clear` is a Conversation boundary, not a Card/Driver/workbench/terminal
+  boundary. Carry `SessionStart.source=clear`, create a new Conversation under
+  the same stable Card, keep its generation/holder/route, reset current
+  Attention to `needs_user(reason=first_prompt)`, and never borrow the old Conversation's transcript or
+  unfinished Turn state. A later first prompt moves only the new current
+  Conversation's Turn to running.
 - A tmux holder, ttyd pid, WebSocket or iframe load is not proof that an Agent
   can receive input. New-card sends must wait for the real Agent descendant and
   TUI prompt surface; otherwise return a retryable starting state. An HTTP 200
@@ -113,7 +115,7 @@ the behavior on current `main`.
   Reader open/activate/close/mode/ratio changes are causal intents, while
   rename/pin/hide live in typed `resource_overrides`; never replace either
   state from a browser snapshot.
-- `dashboard.json` is a derived view, not the control plane.  DD-048's
+- `dashboard.json` is a derived view, not the control plane.  DD-059's
   `control-plane.sqlite` is the accepted runtime authority.  Production `9876`
   was explicitly cut over on 2026-07-24 after isolated `19876` acceptance;
   `cache/config.json` persists the authoritative/required decision while
@@ -134,24 +136,25 @@ the behavior on current `main`.
 - A tmux server also outlives individual Cards and can retain the environment
   of the process that first created it. Every holder launch must clear inherited
   Card/attempt/token variables before exporting its exact identity. Replacing a
-  bound Session from hook evidence requires current foreground-holder proof;
+  bound Conversation from hook evidence requires current foreground-holder proof;
   an inherited `STRAY_CREATED_TOKEN` or `STRAY_CARD_ID` alone may never steal a
   Card from its existing live driver.
-- User Card commands (park/unpark/archive/restore/delete) must commit
+- User Card commands (snooze/continue/archive/restore/delete; legacy routes may
+  still spell these park/unpark) must commit
   `cards.work_state` first; legacy override/archive files are compatibility
   projections.  A handler must resolve a stable Card even before
   `dashboard.json` contains a transcript-derived row.
-- `cards.runtime_policy` is the separate durable permission for live runtime.
-  Explicit park/complete/archive/delete commands commit `hibernated` before
-  exact adapter/holder convergence; continue/unpark/restore commit `active`.
-  Legacy or AI-derived `completed` status never implies hibernation. A
-  hibernated Card opens as read-only history and cannot resume or receive
-  input until an explicit Continue command.
-- Delete is a two-boundary command: commit `deleting`, enumerate and stop every
-  durable adapter/holder already owned by that Card (including off-tab and
-  superseded instances), then commit `deleted`. A rejected
-  cleanup remains retryable `deleting`; `deleted + terminal_runtime` is an
-  audit failure, never a successful tombstone.
+- `cards.runtime_policy` is a compatibility safety projection mechanically
+  derived from `work_state/deleted_at`, not a third user-visible or independently
+  writable Card state. Non-active/deleted Cards project `hibernated`; active
+  Cards project `active`. Legacy or AI-derived `completed` content never changes
+  it. A hibernated Card opens as read-only history and cannot resume or receive
+  input until an explicit Continue command changes `work_state`.
+- Delete immediately commits an irreversible `deleted_at` tombstone and removes
+  the Card from every view. Exact adapter/holder cleanup is a durable retryable
+  job; cleanup failure never creates a fake `deleting` work state and can never
+  resurrect the Card. `deleted_at + live terminal_runtime` remains an audit
+  error until cleanup converges.
 - Merge newly-created Card projections before attaching parked/resource/status
   overlays.  A success response whose authoritative state/read model does not
   change is a failed lifecycle command.
@@ -290,8 +293,8 @@ full-repository gate, not a default pre-commit hook.
   stay durable but use a bounded retry cadence; they must neither be reparsed
   every second nor starve newer facts that already resolve to a Card.
 - Hot compatibility projections query only the fields they render. In
-  particular, workbench terminal tabs resolve the current Session id/current
-  Attempt token in one Store projection; they must not rebuild each Card
+  particular, workbench terminal tabs resolve the current Conversation/Runtime
+  route in one Store projection; they must not rebuild each Card
   through `public_state()` merely to render tab identities.
 - When the development loop feels slow, measure before changing behavior:
   baseline a no-op Python process, a git lookup, the hook itself, system load,
@@ -301,7 +304,7 @@ full-repository gate, not a default pre-commit hook.
   spend minutes extending an already-proven local fix into an unrelated
   credential, native-window or full-suite investigation without first handing
   back the confirmed result and naming the new boundary.
-- For DD-048 real lifecycle changes, run
+- For DD-059 real lifecycle changes, run
   `control-plane-e2e.js`, `control-plane-ui-e2e.js`,
   `control-plane-recovery-e2e.js` and
   `control-plane-missing-hook-e2e.js` against the isolated testbox and use their

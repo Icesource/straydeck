@@ -2,7 +2,7 @@
 
 **Status**: Implemented (2026-08-07)
 **Date**: 2026-08-07
-**Depends on**: DD-045 pluggable Agent, DD-048 Card/runtime lifecycle,
+**Depends on**: DD-045 pluggable Agent, DD-059 Card/runtime lifecycle,
 DD-051 macOS dual desktop hosts
 
 ## Problem

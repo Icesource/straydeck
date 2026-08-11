@@ -14,6 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 from _agent import (  # noqa: E402
+    FOREGROUND_IDENTITY_ENV,
+    background_worker_env,
     default_worker,
     run_worker,
     Agent,
@@ -128,8 +130,8 @@ def test_headless_argv_omits_optional_parts(claude):
 @pytest.mark.parametrize("event,expected", [
     ("UserPromptSubmit", "running"),
     ("Stop", "done_unread"),
-    ("SessionStart", "idle"),
-    ("SessionEnd", "ended"),
+    ("SessionStart", "unknown"),
+    ("SessionEnd", "unknown"),
 ])
 def test_status_for_core_events(claude, event, expected):
     status, _ = claude.status_for({"hook_event_name": event})
@@ -137,7 +139,7 @@ def test_status_for_core_events(claude, event, expected):
 
 
 def test_status_for_reads_source_when_event_name_absent(claude):
-    assert claude.status_for({"source": "SessionStart"})[0] == "idle"
+    assert claude.status_for({"source": "SessionStart"})[0] == "unknown"
 
 
 @pytest.mark.parametrize("nt", ["permission_prompt", "elicitation_dialog"])
@@ -280,9 +282,9 @@ def test_codex_headless_is_exec_ephemeral(codex):
 @pytest.mark.parametrize("event,expected", [
     ("UserPromptSubmit", "running"),
     ("Stop", "done_unread"),
-    ("SessionStart", "idle"),
+    ("SessionStart", "unknown"),
     ("PermissionRequest", "needs_you"),
-    ("SessionEnd", "ended"),
+    ("SessionEnd", "unknown"),
 ])
 def test_codex_status_for_maps_lifecycle_bands(codex, event, expected):
     assert codex.status_for({"hook_event_name": event})[0] == expected
@@ -544,8 +546,10 @@ class _FakeSP:
     def __init__(self, proc):
         self._proc = proc
         self.argv = None
+        self.kwargs = None
     def run(self, argv, **kw):
         self.argv = argv
+        self.kwargs = kw
         return self._proc
 
 
@@ -554,6 +558,17 @@ def test_run_worker_claude_builds_and_parses():
     env, text, rc, _ = run_worker(ClaudeAgent(), "p", timeout=60, subprocess_mod=sp)
     assert rc == 0 and text == "hi"
     assert "claude" in sp.argv and "--no-session-persistence" in sp.argv
+    assert sp.kwargs["start_new_session"] is True
+
+
+def test_background_worker_cannot_inherit_foreground_card_identity():
+    source = {name: "leaked" for name in FOREGROUND_IDENTITY_ENV}
+    source.update({"PATH": "/bin", "STRAY_CACHE_DIR": "/tmp/cache"})
+    clean = background_worker_env(source)
+    assert FOREGROUND_IDENTITY_ENV.isdisjoint(clean)
+    assert clean["PATH"] == "/bin"
+    assert clean["STRAY_CACHE_DIR"] == "/tmp/cache"
+    assert clean["STRAY_BACKGROUND_WORKER"] == "1"
 
 
 def test_run_worker_codex_uses_codex_mini():

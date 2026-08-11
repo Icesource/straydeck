@@ -107,6 +107,35 @@
   const placedMrs = () => deliveries().flatMap(delivery => orderedMrs(delivery));
   const allMrs = () => placedMrs().concat(S.data?.unplaced_mrs || []);
   const mrById = id => allMrs().find(row => row.id === id);
+  const currentRailCardId = () => S.ownerId || S.data?.scope_card_id
+    || S.data?.requested_card_id || S.rootId || S.data?.root_card_id || '';
+  const belongsToCard = (row, cardId) => !cardId
+    || (row?.owner_card_ids || []).includes(cardId);
+
+  function scopeDataForCard(data, cardId) {
+    if (!data || !cardId) return data;
+    const scopedResources = (data.resources || []).filter(row => belongsToCard(row, cardId));
+    const resourceIds = new Set(scopedResources.map(row => row.id));
+    const deliveries = (data.deliveries || []).map(delivery => {
+      const mrs = (delivery.mrs || []).filter(row => belongsToCard(row, cardId));
+      const mrIds = new Set(mrs.map(row => row.id));
+      return {
+        ...delivery,
+        mrs,
+        waves: (delivery.waves || []).map(wave => wave.filter(id => mrIds.has(id))).filter(wave => wave.length),
+        edges: (delivery.edges || []).filter(edge => mrIds.has(edge.dependent) && mrIds.has(edge.prerequisite)),
+        attachments: (delivery.attachments || []).filter(row => resourceIds.has(row.resource_id)),
+      };
+    }).filter(delivery => delivery.mrs.length || delivery.attachments.length);
+    return {
+      ...data,
+      scope_card_id: cardId,
+      resources: scopedResources,
+      deliveries,
+      unplaced_mrs: (data.unplaced_mrs || []).filter(row => belongsToCard(row, cardId)),
+      kept_resource_ids: (data.kept_resource_ids || []).filter(id => resourceIds.has(id)),
+    };
+  }
   const statusText = mr => stateLabel[String(mr?.status || '').toLowerCase()] || mr?.status || (mr?.merged ? '已合并' : '状态未知');
   const typeChip = (type, mini = false) => `<span class="dm-type ${esc(type)}${mini ? ' mini' : ''}">${esc(typeLabel[type] || type || 'LINK')}</span>`;
   const displayTitle = mr => {
@@ -378,7 +407,7 @@
   }
 
   function railMr(delivery, mr, compact = false) {
-    const root = S.rootId || S.data?.root_card_id || '';
+    const root = currentRailCardId();
     const state = conciseRailState(mr), rowTone = mr.merged ? 'done' : state.tone;
     const repo = mr.repo || '代码仓库', repoFull = mr.repo_full || repo;
     const action = compact
@@ -408,7 +437,7 @@
   }
 
   function flatResourceRow(row, compact) {
-    const root = S.rootId || S.data?.root_card_id || '';
+    const root = currentRailCardId();
     const action = compact
       ? `onclick="StrayDeliveryMap.openRailResource(event,'${esc(root)}','${esc(row.id)}')"`
       : `data-dm-open-resource="${esc(row.id)}"`;
@@ -423,7 +452,7 @@
   ];
 
   function railTabsHtml(compact = false) {
-    const root = S.rootId || S.data?.root_card_id || '';
+    const root = currentRailCardId();
     const active = railTabSpecs.some(tab => tab.id === S.railTabs[root]) ? S.railTabs[root] : 'MR';
     const tabs = railTabSpecs.map(tab => `<button class="dm-resource-tab${tab.id === active ? ' on' : ''}" data-dm-tab="${tab.id}" onclick="StrayDeliveryMap.switchRailTab(event,'${tab.id}')">${tab.label} <span class="count">${resourceRows(tab.id).length}</span></button>`).join('');
     const panels = railTabSpecs.map(tab => {
@@ -441,15 +470,17 @@
 
   function railHtml() {
     if (!S.data) return '<div class="dm-rail-shell"><div class="dm-rail-head"><h2>外部资源</h2><p>正在读取资源…</p></div></div>';
-    return `<div class="dm-rail-shell" data-dm-rail-root="${esc(S.rootId)}"><div class="dm-rail-head"><div class="dm-rail-kicker">当前卡片<span>${['building', 'updating'].includes(S.data.map_state) ? '更新中' : '已整理'}</span></div><h2>外部资源</h2><p>按资源类型查看 · 点击按默认方式打开</p></div>${railTabsHtml()}<div class="dm-rail-foot"><button data-dm-open-delivery>查看交付顺序</button><span>悬浮图标看状态</span></div></div>`;
+    return `<div class="dm-rail-shell" data-dm-rail-root="${esc(currentRailCardId())}"><div class="dm-rail-head"><div class="dm-rail-kicker">当前卡片<span>${['building', 'updating'].includes(S.data.map_state) ? '更新中' : '已整理'}</span></div><h2>外部资源</h2><p>按资源类型查看 · 点击按默认方式打开</p></div>${railTabsHtml()}<div class="dm-rail-foot"><button data-dm-open-delivery>查看交付顺序</button><span>悬浮图标看状态</span></div></div>`;
   }
 
   function compactRailHtml(data, ownerId = '') {
     if (!data) return '';
     const previous = { data: S.data, rootId: S.rootId, ownerId: S.ownerId, selectedMr: S.selectedMr, expandedMr: S.expandedMr };
-    S.data = data; S.rootId = data.root_card_id || S.rootId; S.ownerId = ownerId || '';
+    const currentCardId = ownerId || data.requested_card_id || data.root_card_id || '';
+    S.data = scopeDataForCard(data, currentCardId);
+    S.rootId = data.root_card_id || S.rootId; S.ownerId = currentCardId;
     ensureSelection();
-    const html = `<div class="dm-compact" data-dm-rail-root="${esc(data.root_card_id || '')}">${railTabsHtml(true)}<div class="dm-rail-foot">悬浮 MR 看详情<span>悬浮图标看状态</span></div></div>`;
+    const html = `<div class="dm-compact" data-dm-rail-root="${esc(currentCardId)}">${railTabsHtml(true)}<div class="dm-rail-foot">悬浮 MR 看详情<span>悬浮图标看状态</span></div></div>`;
     Object.assign(S, previous);
     return html;
   }
@@ -589,7 +620,13 @@
     const rail = q(document, '#termModal .termres');
     if (!rail || !S.active) return;
     const previousScroll = q(rail, '.dm-rail-scroll')?.scrollTop || 0;
-    hideRailOverlays(); rail.hidden = false; rail.innerHTML = railHtml();
+    const familyData = S.data;
+    try {
+      S.data = scopeDataForCard(familyData, currentRailCardId());
+      hideRailOverlays(); rail.hidden = false; rail.innerHTML = railHtml();
+    } finally {
+      S.data = familyData;
+    }
     const nextScroll = q(rail, '.dm-rail-scroll');
     if (nextScroll) nextScroll.scrollTop = previousScroll;
     bind(rail);

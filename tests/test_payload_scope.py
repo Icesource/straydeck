@@ -40,11 +40,14 @@ class TestPayloadScope(unittest.TestCase):
             )
             store.bind_session(
                 sid="origin", agent="codex", launch_token="hot-current",
+                transcript_path=str(Path(directory) / "rollout-hot.jsonl"),
                 event_id="bind-hot-origin",
             )
             store.bind_session(
                 sid="current", agent="codex", source="resume",
-                card_id=card["card_id"], event_id="bind-hot-current",
+                card_id=card["card_id"],
+                transcript_path=str(Path(directory) / "rollout-hot.jsonl"),
+                event_id="bind-hot-current",
             )
             serve._DASHBOARD_SID_CACHE.update(mtime=-1, sids=frozenset())
             serve._control_terminal_tabs_doc = lambda: {"sids": []}
@@ -79,10 +82,12 @@ class TestPayloadScope(unittest.TestCase):
                     )
                     store.bind_session(
                         sid=sid, agent="codex", source="external",
-                        card_id=card["card_id"], event_id="bind-" + sid,
+                        card_id=card["card_id"],
+                        transcript_path=str(Path(directory) / (sid + ".jsonl")),
+                        event_id="bind-" + sid,
                     )
-                    store.record_attention(
-                        card_id=card["card_id"], sid=sid, phase="idle",
+                    store.apply_lifecycle(
+                        card["card_id"], "CardIdled",
                         event_id="idle-" + sid,
                     )
                 self.assertEqual(set(serve.live_snapshot({"shown"})), {"shown"})
@@ -101,18 +106,21 @@ class TestPayloadScope(unittest.TestCase):
                 )
                 store.bind_session(
                     sid="shown", agent="codex", source="external",
-                    card_id=card["card_id"], event_id="bind-shown",
+                    card_id=card["card_id"],
+                    transcript_path=str(Path(directory) / "shown.jsonl"),
+                    event_id="bind-shown",
                 )
-                store.record_attention(
-                    card_id=card["card_id"], sid="shown", phase="idle",
+                store.apply_lifecycle(
+                    card["card_id"], "CardIdled",
                     event_id="idle-shown",
                 )
                 with mock.patch.object(
                         serve._attention, "drain",
-                        side_effect=OSError("damaged inbox")):
+                        side_effect=OSError("damaged inbox")) as drain:
                     self.assertEqual(
                         set(serve.live_snapshot({"shown"})), {"shown"},
                     )
+                drain.assert_not_called()
             finally:
                 serve.CACHE_DIR = old
 

@@ -2,7 +2,7 @@
 
 **Status**: Proposed for prototype acceptance
 **Date**: 2026-08-05
-**Depends on**: DD-048 Card/Session 生命周期、DD-049 资源事实层与 Reader
+**Depends on**: DD-059 Card/Conversation 生命周期、DD-049 资源事实层与 Reader
 **Supersedes**: DD-055 的 Task Map 产品模型、Map Epoch、阶段/角色/disposition/merge plan 展示模型
 **Prototype**: `desktop/design/context-snapshot-resource-workbench.html`
 

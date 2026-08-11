@@ -29,9 +29,9 @@ fixes input ownership by selecting the board's Space instead.
 
 - Keep the board `Regular` for its entire process lifetime.
 - Keep the overlay host `Accessory` for its entire process lifetime.
-- Preserve one serve process and one DD-048 control plane.
-- Preserve one terminal supervisor, one ttyd per terminal and one Agent driver
-  per Session.
+- Preserve one serve process and one DD-059 control plane.
+- Preserve one terminal supervisor, one ttyd per terminal and at most one live
+  Runtime/Agent driver per Card.
 - Preserve one durable workbench/tab state; desktop hosts are views.
 - Make duplicate desktop processes and duplicate hotkey ownership impossible
   by construction.
@@ -278,6 +278,6 @@ dedicated Space but removes behavior the user explicitly values.
 
 ### Duplicate serve/cache per desktop process
 
-Rejected. It violates DD-048, creates competing terminal supervisors and
+Rejected. It violates DD-059, creates competing terminal supervisors and
 reintroduces the ttyd kill/recreate ping-pong already documented in
 `desktop/dev/run-real.sh`.

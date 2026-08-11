@@ -537,7 +537,8 @@ class TestCardTerminalCleanup(unittest.TestCase):
         handler = object.__new__(serve.Handler)
         store = mock.Mock()
         store.card.return_value = {
-            "work_state": "deleting", "sessions": [], "attempts": [],
+            "work_state": "archived", "deleted_at": "2026-08-11T00:00:00Z",
+            "sessions": [], "attempts": [],
         }
         store.terminal_holders.return_value = [{
             "id": "holder::off-tab", "identity_key": "sid-off-tab",
@@ -568,6 +569,30 @@ class TestCardTerminalCleanup(unittest.TestCase):
             "adapter::reserved", state="failed",
             reason="card deleted before adapter publication",
         )
+
+    def test_runtime_reconcile_rejects_foreign_tmux_namespace(self):
+        store = mock.Mock()
+        store.terminal_holders.return_value = [{
+            "id": "holder::foreign", "holder_kind": "tmux",
+            "holder_namespace": "another-stray", "holder_name": "same-name",
+        }]
+        store.agent_runtimes.return_value = [{
+            "id": "runtime::foreign", "holder_id": "holder::foreign",
+            "driver_pid": 42, "driver_started_at": "Mon Aug 11 10:00:00 2026",
+        }]
+        store.reconcile_agent_runtimes.return_value = {
+            "observed": 1, "exited": 1,
+        }
+        with mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve, "_agent_driver_process_starts", return_value={
+                 42: "Mon Aug 11 10:00:00 2026",
+             }), \
+             mock.patch.object(serve, "_holder_session_alive") as holder_alive:
+            result = serve._control_reconcile_agent_runtimes()
+
+        self.assertEqual(result, {"observed": 1, "exited": 1})
+        holder_alive.assert_not_called()
+        store.reconcile_agent_runtimes.assert_called_once_with(set())
 
     def test_startup_converges_only_explicit_hibernation_policy(self):
         store = mock.Mock()

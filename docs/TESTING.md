@@ -154,7 +154,7 @@ layer.
 Current structural follow-ups:
 
 - split the large shared-terminal browser suite by lifecycle/ownership concern;
-- extend the existing DD-048 duplicate, stale-generation and revision tests
+- extend the existing DD-059 duplicate, stale-generation and revision tests
   with broader generated event sequences;
 - extend the controlled real-process matrix from create/open/reopen to
   restart, killed ttyd, killed holder and missing-hook recovery;
@@ -181,7 +181,7 @@ assembled into the first `/api/data` card. The test also asserts that the
 source checkout's `cache/` stays empty, protecting the `STRAY_CACHE_DIR`
 boundary even if a shell layer regresses.
 
-## DD-048 isolated real-process gate
+## DD-059 isolated real-process gate
 
 The default gate intentionally does not need Codex/Claude credentials or start
 real Agents.  Lifecycle changes additionally run in the disposable testbox:
@@ -205,26 +205,26 @@ Agent-completion failures.
 
 The E2E asserts:
 
-1. the Card/Attempt/tab transaction exists before a Session;
+1. the Card/Attempt/tab transaction exists before a Conversation;
 2. a real ttyd mounts and first input waits for the real Agent prompt surface;
-3. a real Codex `SessionStart` binds the launch token to the same card;
+3. a real Codex `SessionStart` plus persistent rollout evidence binds the same Card;
 4. the browser sends a new blank card's first prompt only to that card;
 5. killed ttyd reattaches to the live holder, while a killed holder resumes the
-   same durable Session with one driver;
+   same durable Conversation with one Runtime/driver;
 6. restarting only `serve.py` adopts the same live ttyd/tmux/Agent chain
    without replacing its terminal generation, pid or holder;
 7. resident Codex chat routes its first prompt by launch token before sid
    binding, remains Card-less, reattaches after ttyd loss and survives a
    serve-only restart with one driver;
 8. a missing SessionStart keeps first-input token routing, then binds only a
-   unique rollout candidate;
-9. close/reopen changes only Workbench state and preserves Card, Session and
+   unique persistent rollout candidate;
+9. close/reopen changes only Workbench state and preserves Card, Conversation and
    Terminal identity;
 10. a Card without a dashboard transcript can load resources and visibly
    park/unpark/archive/restore/delete through the same browser command path;
 11. explicit park/complete/archive commits `runtime_policy=hibernated`, stops
     only that Card's durable adapter/holder identities, and exposes read-only
-    history; Continue reactivates before the same Session may resume;
+    history; Continue reactivates before the same Conversation may resume;
 12. migrating a legacy completed Card defaults its runtime policy to active,
     so an AI/read-model label never becomes destructive process authority;
 13. every scenario ends with a clean SQLite audit.

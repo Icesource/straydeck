@@ -12,4 +12,5 @@ set -u
 # `|| true` + :- fallback keep the hook working even if the helper is missing.
 . "$(dirname "$0")/_repo-root.sh" 2>/dev/null || true
 REPO_ROOT="${STRAY_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+export STRAY_HOOK_DRIVER_PID="$PPID"
 exec python3 "$REPO_ROOT/bin/live-hook.py" 2>/dev/null

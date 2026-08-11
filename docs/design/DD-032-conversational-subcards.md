@@ -2,7 +2,7 @@
 
 **Status**: Accepted (grilled with user, 2026-06-11 夜)
 **Author**: Claude (with user)
-**Predecessors**: DD-025(并行子卡)、DD-030(创建卡统一)、DD-031(合并闭环)
+**Predecessors**: DD-025(并行子卡)、DD-059(唯一 Card 生命周期)、DD-031(合并闭环)
 **补齐的空白**: 黄金场景「主卡梳理 → fan out → 并行 → 合并收口」的**开头**。
 spawn/subtasks/send 三原语早已在 `stray` CLI 里,但「主会话懂得用它们」此前
 只活在用户私人的 `~/.claude/CLAUDE.md` 指令块里,不是产品的一部分。

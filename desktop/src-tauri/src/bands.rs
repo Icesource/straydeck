@@ -1,36 +1,12 @@
 //! Band aggregation — the menu-bar's single source of truth.
 //!
-//! This module is deliberately PURE (no Tauri, no IO): it turns the two pieces
-//! of server truth the desktop subscribes to —
-//!   * `/api/data`   → which cards exist + their titles (keyed by session_id)
-//!   * `/api/events` → live per-session status (the `live_snapshot` dict)
-//! — into a [`BandState`]: the counts that drive the tray title (`⚠N` / `◐M` /
-//! quiet). Just the counts — the "等你" card list lives in the island now.
-//!
-//! ## Why server-status, not a Rust port of cockpit's `bandFor`
-//! The cockpit's `bandFor` (JS) layers richer concerns on top of the live
-//! status — manual park, 7-day staleness, sub-card roll-up, done_unread rank.
-//! Re-implementing that in Rust would duplicate complex logic and invite drift
-//! (the design's explicit "绝不叠屎山"). Slice 1 instead consumes the SAME
-//! server truth `bandFor` consumes — `live_snapshot`'s inferred `status`, which
-//! already resolves the hard cases (pane-waiting → needs_you, stale → idle) in
-//! ONE place in `serve.py`. The semantics line up; the extra `bandFor` nuance
-//! can later be pushed down into serve as a shared endpoint (design open
-//! question #4) and the tray upgrades with zero code change here.
+//! This module is deliberately PURE (no Tauri, no IO): it folds the DD-059
+//! CardView returned by `/api/data` into the counts that drive the tray title.
+//! The lifecycle reducer is the only status owner. Rust never joins Session ids
+//! to `/api/live`, rolls child state into a parent, or guesses from time/process
+//! observations.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-
-/// A live status record as it arrives from `/api/events` / `/api/live`.
-/// We only need a couple of fields; everything else is ignored.
-#[derive(Debug, Clone, Deserialize)]
-pub struct LiveRecord {
-    pub status: Option<String>,
-    pub reason: Option<String>,
-}
-
-/// The live map: session_id → record (the shape `live_snapshot()` returns).
-pub type LiveMap = BTreeMap<String, LiveRecord>;
 
 // ---- /api/data (dashboard) minimal shapes -----------------------------------
 
@@ -52,6 +28,9 @@ pub struct Initiative {
     pub name: String,
     #[serde(default)]
     pub sessions: Vec<String>,
+    pub work_state: Option<String>,
+    pub agent_activity: Option<String>,
+    pub deleted_at: Option<String>,
 }
 
 // ---- output -----------------------------------------------------------------
@@ -99,42 +78,43 @@ impl BandState {
     }
 }
 
-/// The band a single card falls into, derived from its sessions' live statuses.
-/// needs_you dominates running dominates everything else (mirrors cockpit's
-/// need > run precedence).
+/// The band a single active Card falls into. Snoozed/archived/deleted Cards do
+/// not participate in attention counts at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CardBand {
     Needs,
     Running,
-    Other,
+    Idle,
+    Excluded,
 }
 
-fn card_band(sessions: &[String], live: &LiveMap) -> CardBand {
-    let mut band = CardBand::Other;
-    for sid in sessions {
-        if let Some(rec) = live.get(sid) {
-            match rec.status.as_deref() {
-                Some("needs_you") => return CardBand::Needs, // needs_you wins outright
-                Some("running") => band = CardBand::Running,
-                _ => {}
-            }
-        }
+fn card_band(card: &Initiative) -> CardBand {
+    if card.deleted_at.is_some() || card.work_state.as_deref() != Some("active") {
+        return CardBand::Excluded;
     }
-    band
+    match card.agent_activity.as_deref() {
+        Some("needs_user") | Some("done_unread") => CardBand::Needs,
+        Some("running") => CardBand::Running,
+        Some("idle") => CardBand::Idle,
+        // A v11 active Card always has one activity. If a malformed/legacy
+        // projection slips through, exclude it instead of inventing a status.
+        _ => CardBand::Excluded,
+    }
 }
 
-/// Fold dashboard cards + live statuses into the menu-bar [`BandState`] counts.
-pub fn aggregate(dashboard: &Dashboard, live: &LiveMap) -> BandState {
+/// Fold authoritative Card projections into the menu-bar [`BandState`] counts.
+pub fn aggregate(dashboard: &Dashboard) -> BandState {
     let mut needs = 0u32;
     let mut running = 0u32;
     let mut idle = 0u32;
 
     for ws in &dashboard.workspaces {
         for init in &ws.initiatives {
-            match card_band(&init.sessions, live) {
+            match card_band(init) {
                 CardBand::Needs => needs += 1,
                 CardBand::Running => running += 1,
-                CardBand::Other => idle += 1,
+                CardBand::Idle => idle += 1,
+                CardBand::Excluded => {}
             }
         }
     }
@@ -144,25 +124,6 @@ pub fn aggregate(dashboard: &Dashboard, live: &LiveMap) -> BandState {
         running,
         idle,
     }
-}
-
-/// Parse a raw `/api/events` SSE `data:` payload (the bare `live_snapshot` dict)
-/// into a [`LiveMap`]. Returns an empty map on malformed input rather than
-/// erroring — a single bad frame must not kill the feed.
-pub fn parse_live_payload(raw: &str) -> LiveMap {
-    serde_json::from_str(raw).unwrap_or_default()
-}
-
-/// Parse a `/api/live` response (`{"live": {...}}`) into a [`LiveMap`].
-pub fn parse_live_response(raw: &str) -> LiveMap {
-    #[derive(Deserialize)]
-    struct Wrap {
-        #[serde(default)]
-        live: LiveMap,
-    }
-    serde_json::from_str::<Wrap>(raw)
-        .map(|w| w.live)
-        .unwrap_or_default()
 }
 
 /// Parse a `/api/data` response into a [`Dashboard`] (lenient).
@@ -188,29 +149,17 @@ pub fn parse_dashboard(raw: &str) -> Dashboard {
 mod tests {
     use super::*;
 
-    fn live(pairs: &[(&str, &str, Option<&str>)]) -> LiveMap {
-        pairs
-            .iter()
-            .map(|(sid, status, reason)| {
-                (
-                    sid.to_string(),
-                    LiveRecord {
-                        status: Some(status.to_string()),
-                        reason: reason.map(|s| s.to_string()),
-                    },
-                )
-            })
-            .collect()
-    }
-
-    fn dash(cards: &[(&str, &[&str])]) -> Dashboard {
+    fn dash(cards: &[(&str, &str, Option<&str>)]) -> Dashboard {
         Dashboard {
             workspaces: vec![Workspace {
                 initiatives: cards
                     .iter()
-                    .map(|(name, sids)| Initiative {
+                    .map(|(name, work_state, activity)| Initiative {
                         name: name.to_string(),
-                        sessions: sids.iter().map(|s| s.to_string()).collect(),
+                        sessions: Vec::new(),
+                        work_state: Some(work_state.to_string()),
+                        agent_activity: activity.map(|value| value.to_string()),
+                        deleted_at: None,
                     })
                     .collect(),
             }],
@@ -219,9 +168,8 @@ mod tests {
 
     #[test]
     fn all_quiet_yields_no_title() {
-        let d = dash(&[("A", &["s1"])]);
-        let l = live(&[("s1", "idle", None)]);
-        let st = aggregate(&d, &l);
+        let d = dash(&[("A", "active", Some("idle"))]);
+        let st = aggregate(&d);
         assert_eq!(st.needs, 0);
         assert_eq!(st.running, 0);
         assert_eq!(st.idle, 1);
@@ -230,13 +178,12 @@ mod tests {
 
     #[test]
     fn running_only_shows_soft_count() {
-        let d = dash(&[("A", &["s1"]), ("B", &["s2"]), ("C", &["s3"])]);
-        let l = live(&[
-            ("s1", "running", None),
-            ("s2", "running", None),
-            ("s3", "idle", None),
+        let d = dash(&[
+            ("A", "active", Some("running")),
+            ("B", "active", Some("running")),
+            ("C", "active", Some("idle")),
         ]);
-        let st = aggregate(&d, &l);
+        let st = aggregate(&d);
         assert_eq!(st.running, 2);
         assert_eq!(st.needs, 0);
         assert_eq!(st.tone(), Tone::Running);
@@ -244,12 +191,11 @@ mod tests {
 
     #[test]
     fn running_takes_the_tone_over_needs_but_both_counted() {
-        let d = dash(&[("A", &["s1"]), ("B", &["s2"])]);
-        let l = live(&[
-            ("s1", "needs_you", Some("等你确认合并")),
-            ("s2", "running", None),
+        let d = dash(&[
+            ("A", "active", Some("needs_user")),
+            ("B", "active", Some("running")),
         ]);
-        let st = aggregate(&d, &l);
+        let st = aggregate(&d);
         assert_eq!(st.needs, 1);
         assert_eq!(st.running, 1);
         // running drives the glanceable tone (liveness) even though a card waits;
@@ -259,42 +205,29 @@ mod tests {
 
     #[test]
     fn needs_tone_only_when_nothing_running() {
-        let d = dash(&[("A", &["s1"])]);
-        let l = live(&[("s1", "needs_you", Some("等你"))]);
-        let st = aggregate(&d, &l);
+        let d = dash(&[("A", "active", Some("needs_user"))]);
+        let st = aggregate(&d);
         assert_eq!(st.tone(), Tone::Needs);
     }
 
     #[test]
-    fn needs_within_a_card_beats_its_own_running_session() {
-        // a card with two sessions: one running, one waiting → card is needs_you
-        let d = dash(&[("multi", &["run", "wait"])]);
-        let l = live(&[("run", "running", None), ("wait", "needs_you", Some("等你"))]);
-        let st = aggregate(&d, &l);
+    fn one_card_has_exactly_one_authoritative_activity() {
+        let d = dash(&[("multi", "active", Some("done_unread"))]);
+        let st = aggregate(&d);
         assert_eq!(st.needs, 1);
         assert_eq!(st.running, 0);
     }
 
     #[test]
-    fn card_with_no_live_record_is_idle() {
-        let d = dash(&[("ghost", &["nope"])]);
-        let l = live(&[]);
-        let st = aggregate(&d, &l);
-        assert_eq!(st.idle, 1);
+    fn non_active_or_malformed_card_is_not_an_attention_card() {
+        let d = dash(&[
+            ("snoozed", "snoozed", None),
+            ("archived", "archived", None),
+            ("malformed", "active", None),
+        ]);
+        let st = aggregate(&d);
+        assert_eq!(st.idle, 0);
         assert_eq!(st.tone(), Tone::Quiet);
-    }
-
-    #[test]
-    fn parse_live_payload_is_lenient() {
-        assert!(parse_live_payload("not json").is_empty());
-        let m = parse_live_payload(r#"{"s1":{"status":"running"}}"#);
-        assert_eq!(m.get("s1").unwrap().status.as_deref(), Some("running"));
-    }
-
-    #[test]
-    fn parse_live_response_unwraps_live_key() {
-        let m = parse_live_response(r#"{"live":{"s1":{"status":"needs_you","reason":"x"}}}"#);
-        assert_eq!(m.get("s1").unwrap().reason.as_deref(), Some("x"));
     }
 
     #[test]
@@ -302,7 +235,7 @@ mod tests {
         assert!(parse_dashboard("garbage").workspaces.is_empty());
         // bare dashboard.json shape
         let d = parse_dashboard(
-            r#"{"workspaces":[{"initiatives":[{"name":"X","sessions":["a"]}]}]}"#,
+            r#"{"workspaces":[{"initiatives":[{"name":"X","work_state":"active","agent_activity":"idle"}]}]}"#,
         );
         assert_eq!(d.workspaces[0].initiatives[0].name, "X");
     }
@@ -312,7 +245,7 @@ mod tests {
         // what /api/data actually returns: board nested under "mindmap"
         let d = parse_dashboard(
             r#"{"config":{},"sync":{},"mindmap":{"workspaces":[
-                {"initiatives":[{"name":"Y","sessions":["s1"]}]}]}}"#,
+                {"initiatives":[{"name":"Y","work_state":"active","agent_activity":"running"}]}]}}"#,
         );
         assert_eq!(d.workspaces[0].initiatives[0].name, "Y");
     }

@@ -109,10 +109,11 @@ DOM 文本节点，因此复制契约可以保留。
   首选证据，不再优先递归扫描 Codex rollout 树；
 - 只缓存仍存在的正向路径，并在使用时重新检查文件；缺失状态绝不缓存，因为新卡可能
   随后才产生第一份 transcript；
-- `bind_session` 写入的 `current_session_id` 可作为“已经开工”的权威事实。即使旧
-  transcript 后来被移动，也不应把已完成卡重新投影成待开工占位卡；
+- 当前实现的快路径读取 `bind_session` 写入的 `current_session_id`；DD-059 已明确它不能再
+  作为“已经开工”的权威事实。迁移后快路径必须一次读取 current Conversation/Runtime，且
+  transcript 后来移动也不能把既有 Card 重铸成待开工占位卡；
 - 未绑定卡、旧版元数据和 schema 不匹配仍回落到原兼容路径，性能快路径不得削弱
-  DD-048 的绑定校验。
+  DD-059 的绑定校验。
 
 在同一份隔离生产快照上，五次稳态 `_handle_data` 的 cProfile 均值由约 458 ms
 降到约 194 ms；每次请求的 SQLite connection 由约 108 次降到 6 次，已绑定卡的

@@ -27,18 +27,29 @@ function fixture(label = '') {
           cwd: '/tmp/stray',
           initiatives: [
             initiative('parent', `${label}迁移 Stray 到 Mac mini`, 'parent-sid', {
+              work_state: 'active', agent_activity: 'needs_user',
+              activity_reason: '确认手机端信息层级', activity_since: '2026-08-02T08:05:00Z',
               subtitle: '一次搬过去，然后从手机继续',
               progress: '导出与远程数据源已完成，正在收紧手机体验。',
               artifacts: [{ kind: 'doc', title: '多端使用说明', url: 'https://example.test/multi-device' }],
               tasks: [{ text: '确认移动布局', status: 'pending' }],
             }),
             initiative('child', '验证手机断点续聊', 'child-sid', {
+              work_state: 'active', agent_activity: 'needs_user',
+              activity_reason: '选择是否保留这个入口', activity_since: '2026-08-02T08:06:00Z',
               parent_session_id: 'parent-sid',
               awaiting_user: '选择是否保留这个入口',
             }),
-            initiative('runner', `${label}移动端视觉实现`, 'runner-sid'),
-            initiative('result', `${label}导出包验证`, 'result-sid'),
-            initiative('idle', `${label}整理使用文档`, 'idle-sid'),
+            initiative('runner', `${label}移动端视觉实现`, 'runner-sid', {
+              work_state: 'active', agent_activity: 'running', activity_since: '2026-08-02T08:07:00Z',
+            }),
+            initiative('result', `${label}导出包验证`, 'result-sid', {
+              work_state: 'active', agent_activity: 'done_unread', activity_since: '2026-08-02T08:08:00Z',
+            }),
+            initiative('idle', `${label}整理使用文档`, 'idle-sid', {
+              work_state: 'active', agent_activity: 'idle', activity_reason: 'user_deferred',
+              activity_since: '2026-08-02T08:09:00Z',
+            }),
           ],
         }],
       },

@@ -1,4 +1,4 @@
-"""DD-048 card-first coordinator HTTP seam."""
+"""DD-059 card-first lifecycle HTTP seam."""
 from __future__ import annotations
 
 import importlib.util
@@ -20,6 +20,33 @@ def _handler():
     value._reply = lambda status, payload: (status, payload)
     value.path = "/"
     return value
+
+
+def _bind_running(store, created, sid: str, *, token: str | None = None,
+                  transcript: str | None = None,
+                  observed_at: str | None = None):
+    """Build the exact Runtime/Turn evidence required for ``running``."""
+    bound = store.bind_session(
+        sid=sid, agent="codex", launch_token=token,
+        card_id=None if token else created["card_id"],
+        source="startup" if token else "resume",
+        transcript_path=transcript or f"/tmp/rollout-{sid}.jsonl",
+    )
+    runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=42001,
+        driver_started_at="Mon Aug 11 10:00:00 2026",
+        holder_id="holder::" + created["card_id"],
+        runtime_nonce="runtime-proof::" + created["card_id"],
+        conversation_id=bound["conversation_id"],
+    )
+    turn_id = "turn::" + sid
+    store.apply_lifecycle(
+        created["card_id"], "TurnStarted",
+        runtime_id=runtime["id"], turn_id=turn_id,
+        observed_at=observed_at,
+    )
+    return runtime, turn_id
 
 
 def test_ping_exposes_loaded_release_identity(monkeypatch):
@@ -250,13 +277,8 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
         name="共享状态卡", agent="codex", idempotency_key="shared-status",
         launch_token="new-shared-status", open_tab=False,
     )
-    store.bind_session(
-        sid="sid-shared-status", agent="codex",
-        launch_token="new-shared-status",
-    )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-shared-status",
-        phase="running", reason="Agent 正在执行",
+    runtime, turn_id = _bind_running(
+        store, created, "sid-shared-status", token="new-shared-status",
         observed_at="2026-08-04T09:00:00+00:00",
     )
     mindmap = {"workspaces": [{"initiatives": [{
@@ -269,7 +291,7 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
 
     init = mindmap["workspaces"][0]["initiatives"][0]
     assert init["attention_phase"] == "running"
-    assert init["attention_reason"] == "Agent 正在执行"
+    assert init["attention_reason"] == "executing"
     assert init["attention_since"] == "2026-08-04T09:00:00+00:00"
     assert init["current_session_id"] == "sid-shared-status"
 
@@ -284,14 +306,20 @@ def test_card_mindmap_joins_legacy_origin_row_after_codex_resume(
     )
     store.bind_session(
         sid="sid-origin", agent="codex", launch_token="new-rollover-status",
+        transcript_path="/tmp/rollout-stable-project.jsonl",
     )
     store.bind_session(
         sid="sid-resumed", agent="codex", card_id=created["card_id"],
-        source="resume",
+        source="resume", transcript_path="/tmp/rollout-stable-project.jsonl",
     )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-resumed",
-        phase="done_unread", observed_at="2026-08-07T11:16:00+00:00",
+    runtime, turn_id = _bind_running(
+        store, created, "sid-resumed",
+        transcript="/tmp/rollout-stable-project.jsonl",
+    )
+    store.apply_lifecycle(
+        created["card_id"], "TurnCompleted",
+        runtime_id=runtime["id"], turn_id=turn_id,
+        observed_at="2026-08-07T11:16:00+00:00",
     )
     mindmap = {"workspaces": [{"initiatives": [{
         "id": "card::sid-origin", "sessions": ["sid-origin"],
@@ -316,17 +344,18 @@ def test_card_mindmap_joins_every_historical_session_alias(
     )
     store.bind_session(
         sid="sid-origin", agent="codex", launch_token="new-many-rollovers",
+        transcript_path="/tmp/rollout-many.jsonl",
     )
     store.bind_session(
         sid="sid-middle", agent="codex", card_id=created["card_id"],
-        source="resume",
+        source="resume", transcript_path="/tmp/rollout-many.jsonl",
     )
     store.bind_session(
         sid="sid-current", agent="codex", card_id=created["card_id"],
-        source="resume",
+        source="resume", transcript_path="/tmp/rollout-many.jsonl",
     )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-current", phase="running",
+    runtime, turn_id = _bind_running(
+        store, created, "sid-current", transcript="/tmp/rollout-many.jsonl",
         observed_at="2026-08-10T02:00:00+00:00",
     )
     mindmap = {"workspaces": [{"initiatives": [{
@@ -352,10 +381,11 @@ def test_card_mindmap_collapses_rollover_rows_and_preserves_stable_name(
     )
     store.bind_session(
         sid="sid-origin", agent="codex", launch_token="new-stable-title",
+        transcript_path="/tmp/rollout-title.jsonl",
     )
     store.bind_session(
         sid="sid-rollover", agent="codex", card_id=created["card_id"],
-        source="resume",
+        source="resume", transcript_path="/tmp/rollout-title.jsonl",
     )
     mindmap = {"workspaces": [{"initiatives": [
         {
@@ -497,7 +527,8 @@ def test_reader_state_rejects_ambiguous_full_snapshot(tmp_path, monkeypatch):
     assert store.workbench()["reader_by_card"] == {}
 
 
-def test_card_state_drains_session_start_before_reply(tmp_path, monkeypatch):
+def test_card_state_quarantines_unproven_session_start_before_reply(
+        tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "CREATED_JSON", tmp_path / "created-cards.json")
     store = serve._control_store()
@@ -522,8 +553,8 @@ def test_card_state_drains_session_start_before_reply(tmp_path, monkeypatch):
     status, state = h._handle_control_card_state()
 
     assert status == 200
-    assert state["conversation_phase"] == "bound"
-    assert state["card"]["current_session_id"] == "sid-drain"
+    assert state["conversation_phase"] == "binding"
+    assert state["card"]["current_conversation_id"] is None
     assert not list(
         (tmp_path / "hook-inbox" / "attention" / "pending").glob("*.json")
     )
@@ -660,7 +691,7 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
         "note": "等评审",
     })
     assert status == 200 and parked["ok"] is True
-    assert store.card(card_id)["work_state"] == "parked"
+    assert store.card(card_id)["work_state"] == "snoozed"
     parked_doc = json.loads((tmp_path / "parked.json").read_text())
     assert parked_doc["parked"][0]["id"] == card_id
 
@@ -703,7 +734,7 @@ def test_park_commits_hibernation_before_runtime_drain(tmp_path, monkeypatch):
     })
 
     assert status == 200 and payload["ok"] is True
-    assert observed == [("parked", "hibernated")]
+    assert observed == [("snoozed", "hibernated")]
 
 
 def test_park_runtime_drain_failure_is_committed_and_retryable(
@@ -850,11 +881,11 @@ def test_projection_failure_reports_committed_authoritative_state(
     assert payload["error"] == "compatibility_projection_failed"
     assert payload["committed"] is True
     assert payload["retryable"] is True
-    assert store.card(created["card_id"])["work_state"] == "parked"
+    assert store.card(created["card_id"])["work_state"] == "snoozed"
     assert not (tmp_path / "parked.json").exists()
 
 
-def test_delete_uses_two_phase_authority_before_projecting_tombstone(
+def test_delete_tombstones_before_retryable_runtime_cleanup(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
@@ -894,21 +925,25 @@ def test_delete_uses_two_phase_authority_before_projecting_tombstone(
     })
 
     assert status == 200
-    assert payload["work_state"] == "deleted"
+    assert payload["deleted"] is True
+    assert payload["work_state"] is None
+    assert payload["cleanup_pending"] is False
     assert payload["closed_terminals"] == ["new-two-phase-delete"]
     assert close_states == [(
-        "new-two-phase-delete", True, "card deletion", "deleting",
+        "new-two-phase-delete", True, "card deletion", "active",
     )]
     assert [
         event["type"] for event in store.events(created["card_id"])
         if event["type"] in {"CardDeleting", "CardDeleted"}
-    ] == ["CardDeleted", "CardDeleting"]
+    ] == ["CardDeleted"]
+    assert store.card(created["card_id"])["deleted_at"]
+    assert store.cleanup_jobs(states=("done",))[0]["card_id"] == created["card_id"]
     assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
         "id"
     ] == created["card_id"]
 
 
-def test_delete_stays_retryable_deleting_when_holder_stop_is_rejected(
+def test_delete_stays_tombstoned_when_holder_cleanup_is_rejected(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(serve, "DELETED_JSON", tmp_path / "deleted.json")
@@ -933,12 +968,15 @@ def test_delete_stays_retryable_deleting_when_holder_stop_is_rejected(
         "event_id": "delete-cleanup-failure",
     })
 
-    assert status == 409
-    assert payload["error"] == "card_delete_cleanup_failed"
-    assert payload["retryable"] is True
-    assert payload["work_state"] == "deleting"
-    assert store.card(created["card_id"])["work_state"] == "deleting"
-    assert not (tmp_path / "deleted.json").exists()
+    assert status == 200
+    assert payload["deleted"] is True
+    assert payload["cleanup_pending"] is True
+    assert payload["work_state"] is None
+    assert store.card(created["card_id"])["deleted_at"]
+    assert store.cleanup_jobs(states=("failed",))[0]["card_id"] == created["card_id"]
+    assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
+        "id"
+    ] == created["card_id"]
 
 
 def test_save_endpoint_cannot_batch_overwrite_card_lifecycle(

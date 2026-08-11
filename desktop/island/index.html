@@ -227,6 +227,13 @@
   // resource_events / parked_until / dimmed / 7天陈旧 / status),不只是 live 状态。
   // (之前岛只看 live[session] → 真数据里多数卡 session 不在 live 或 band 来自字段 → 全 idle。)
   function bandForCard(init, LIVE){
+    if(init.deleted_at) return {band:'archived'};
+    if(init.work_state==='snoozed') return {band:'parked'};
+    if(init.work_state==='archived') return {band:'archived'};
+    if(init.work_state==='active'&&init.agent_activity){
+      return {band:{needs_user:'needs',done_unread:'review'}[init.agent_activity]||init.agent_activity,
+              reason:init.activity_reason||null};
+    }
     if(init.sealed) return {band:'done'};
     // DD-048 lifecycle intent outranks stale transcript/live presentation.
     if(init.runtime_policy==='hibernated'){
@@ -306,13 +313,7 @@
         (it.parent_session_id&&bySid.get(it.parent_session_id));
       if(par&&par!==it) (par._children=par._children||[]).push(it);
     }
-    // 卡片族按最高注意力汇总到主卡；原始主卡状态保留在 _own_band。
-    for(const it of inits){ if(it._children && it._children.length){
-      if(it.runtime_policy==='hibernated'||it._band==='running'||it._band==='needs'||it._band==='parked'||it._band==='archived') continue;
-      const cn = it._children.find(c=>c._band==='needs');
-      if(cn){ it._own_band=it._band; it._band='needs'; it._reason=cn._reason||'子卡等你确认'; continue; }
-      const cr = it._children.find(c=>c._band==='running');
-      if(cr){ it._own_band=it._band; it._band='running'; it._reason=`子卡「${cr.name}」进行中`; } } }
+    // 子卡只贡献家族计数，绝不覆盖父卡自己的注意力状态。
     // 顶层卡:过滤子卡 + 过滤「已完成/已归档」(雷达只看在飞的活,done/archived 去大看板看)
     // 注意力是一等公民、目录(工作区)是二等的 → 不按工作区分组,按分带排。
     const top = inits.filter(it=>!children.has(it) && !['done','paused','archived'].includes(it._band) && it.status!=='archived')

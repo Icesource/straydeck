@@ -1,5 +1,9 @@
 # DD-045: 可替换的底层 Agent —— 接入 codex-cli 的可行性与分期方案
 
+> **Lifecycle boundary**：本文只保留 Agent 能力与接入历史。所有 Card、
+> Conversation、SID、Runtime、Turn 和 Attention 语义均已被
+> [DD-059](DD-059-card-and-agent-lifecycle.md) 取代，本文中的旧方案不得作为实现依据。
+
 **Status**: Phase 0 + Phase 1 + Phase 2 implemented (2026-07-13) on branch
 worktree-task-37521a — see "交付状态" below. Wiring that must be click-tested by
 the user (codex interactive launch, real ~/.codex hook install) is deliberately
@@ -26,13 +30,9 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
 > **2026-08-10 契约更正（覆盖下文 0.143 时代的事件枚举结论）**：当前官方
 > [Codex Hooks](https://developers.openai.com/codex/hooks) 已包含 `SessionEnd`，
 > 但它描述 session/client 关闭（无客户端时还有延迟），不是单轮 turn 完成权威；`Stop`
-> 也可在同一 turn 继续前出现。当前官方
-> [App Server](https://developers.openai.com/codex/app-server) 提供
-> `thread/status/changed`、`turn/started`、`turn/completed` 等结构化运行态，但只对该
-> app-server 自己加载/驱动的 thread 权威。Stray 目前让用户直接操作 ttyd 内的 TUI，
-> 因此另起 app-server 不能旁路查询这张卡；迁移过去等价于让 Stray 成为 Agent 前端，
-> 仍需独立 DD。当前实现把 Hook 当因果证据、rollout 当恢复证据，以同一卡唯一 live
-> holder/process + 稳定 TUI prompt 为即时运行态最高证据；`SessionEnd` 仅补充结束事件。
+> 也可在同一 turn 继续前出现。DD-059 已明确选择 Claude/Codex 一致的 direct-TUI + Hook
+> Adapter 模型，不采用另一套 App Server Runtime。当前实现把 Hook 当因果证据、rollout
+> 当恢复证据，以同一卡唯一 exact driver + holder 为即时运行权威；`SessionEnd` 只记审计。
 > 当前 [Claude Code Hooks](https://code.claude.com/docs/en/hooks) 同样把
 > `SessionStart(source=clear)` 与 `SessionEnd` 定义为会话边界，不能替代 live driver
 > 对“此刻是否仍在生成”的观测。下文“Codex 没有 SessionEnd”的文字保留为历史 Spike 记录，
@@ -47,7 +47,7 @@ DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(
 | 块 | 交付 | commit | 验证 |
 |---|---|---|---|
 | **Phase 0** | `bin/_agent.py` 接缝 + ClaudeAgent;live-state/extract/serve 接线 | 0aa6eef…6e376bc | 纯重构零行为变更;去静默兜底改硬依赖(用户要求) |
-| **DD-046** | `bin/_cards.py` 卡身份注册表(card id ⊥ sid);_assemble 反向索引 | 7cb8bb2…42826d1 | 向后兼容(空注册表 = 今天);删卡清 _cards |
+| **历史身份解耦实现（现由 DD-059 取代）** | `bin/_cards.py` 卡身份注册表(card id ⊥ sid);_assemble 反向索引 | 7cb8bb2…42826d1 | 向后兼容(空注册表 = 今天);删卡清 _cards |
 | **P1 S1** | CodexAgent 七方法 + which-gated 注册表 + 默认 agent 配置 | fa73737 | 源码+Spike 实证锁进测试 |
 | **P1 S2** | `launch_inner` 启动命令构造器 + 卡 agent 字段 | dcc8740 | claude 逐字节 drop-in;codex 命令形状正确 |
 | **P1 S3** | live-state `--agent` 分派 + codex hook 追加不覆盖安装计划 | 4ce42b7 | 幂等 merge;codex PermissionRequest→needs_you 端到端 |
@@ -481,12 +481,12 @@ codex 的 `--json` 流在 `turn.completed` 里给 `usage` token 统计,事后记
 
 ## 3 — 身份:codex 会话 id 如何纳入
 
-> **⚠️ 本节已被 [DD-046](DD-046-card-identity-session-decoupling.md) 取代(2026-07-09,用户设计主张)。**
+> **⚠️ 本节已被 [DD-059](DD-059-card-and-agent-lifecycle.md) 取代。**
 > 下文的「pending id + 回填改名」方案保留作记录,但**不采纳**——它保留了
 > placeholder→real 的改名交接(DD-027 的 bug 引擎)。
-> DD-046 的做法更彻底:**卡 id = `card::<uuid4>`,出生即定、永不改变**,agent 会话
+> DD-059 的做法更彻底:**卡 id = `card::<uuid4>`,出生即定、永不改变**,agent 会话
 > 以有序 `sessions[]` 链绑定上去。于是「codex 不能预铸 sid」这条硬伤**从根上消失**——
-> 卡 id 本就与 agent 无关。**DD-046 是本 DD Phase 0 的前置。**
+> 卡 id 本就与 agent 无关。**DD-059 是本 DD Phase 0 的前置。**
 
 stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id 是稳定原子(DD-016)。
 好消息:**消费端从不校验 sid 格式**,全程当不透明字符串(仅 glob 文件名 + dict key);
@@ -518,7 +518,7 @@ stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id
 | 阶段 | 内容 | 可行性 | 主要风险 |
 |---|---|---|---|
 | **Phase 0** | 抽 `bin/_agent.py`:`Agent` 接口 + `ClaudeAgent`,把启动/路径/flag/状态映射收进去。**纯重构,零行为变更** | ✅ **成立** | 低。唯一真风险:**接口形状被 claude 的能力集带偏**(见 §7) |
-| **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-046 移除) | ① ~~sid 不可预铸~~ → **DD-046 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
+| **Phase 1** | `CodexAgent` 启动/驱动(`which codex` 启停) | ⚠️ **中等**(硬伤已被 DD-059 移除) | ① ~~sid 不可预铸~~ → **DD-059 解耦身份后不再是问题**;仅剩「sid 未回填」的 TTL 墓碑<br>② 无 `--append-system-prompt` → 子卡身份注入(`_subcard_api.py:285-292`)须改走 AGENTS.md,与 DD-039 常驻授权机制冲突需重设计<br>③ **`_holder_generating()` 的 `esc to interrupt` 文案探测失效**(第 ⑤ 层)<br>④ folder-trust 探测(`~/.claude.json`)无 codex 对应物 |
 | **Phase 2** | `CodexTranscript` 适配 extract | ⚠️ **中等** | ① 定位:日期分层 → 按 cwd 找会话必须**读每个文件首行** `session_meta.cwd`,O(N) → 需建索引<br>② **`edited_files` 是真成本点**:Claude 有结构化 `Write.input.file_path`;codex 走 `apply_patch` 工具的 `arguments`(patch 文本)→ **必须解析 patch** 才能取文件名<br>③ `task_events`(TaskCreate/Update)仍为 CC 独有；新 Codex 的 `image_generation_end.saved_path` 已可映射为 `sent_files`<br>④ ~~版本探测~~ **不做**(用户决定:先支持 0.143,仅基本防御性解析) |
 | **Phase 3** | codex live 状态 | ✅ **比预期好得多**(但非白送) | ① [源码] 四带有对应(含 `PermissionRequest`);**`ended` 无事件但几乎无害**(§2.5 实测:Claude 的 SessionEnd 本就不可靠,已有超时兜底);需版本下限 ≥0.143<br>② **[实测] hook trust**:hook 首次需被信任才跑,`install.sh` 要处理<br>③ #17532:hook 必须装全局,仓库级不触发<br>④ payload 字段名随版本变(官方称 hooks 仍在演进)<br>⑤ **hook 是 needs_you 的下界而非全集**(见第 ⑤ 层的 2026-06-12 实测),仍须写 codex 版 pane 探测器 |
 
@@ -629,10 +629,10 @@ Phase 0 接口的两条硬约束来自实测:
 - `mint_session_id() -> str | None` —— codex 返回 `None`(不可预铸),sid 由 SessionStart 回填;
 - `inject_identity(worktree, text)` —— claude 用 flag,codex 写 `AGENTS.md`,**不能假定有 flag**。
 
-**但 Phase 0 之前还有一步:[DD-046](DD-046-card-identity-session-decoupling.md)。**
+**但 Phase 0 之前还有一步:[DD-059](DD-059-card-and-agent-lifecycle.md)。**
 把卡 id 与会话 id 解耦(`card::<uuid4>` + 有序 `sessions[]` 链)之后,
 「codex 不能预铸 sid」这条硬伤从根上消失,`None` 分支才有落脚点。
-**推荐顺序:DD-046 → Phase 0 → Phase 1 → Phase 3(live)→ Phase 2(extract)。**
+**推荐顺序:DD-059 → Phase 0 → Phase 1 → Phase 3(live)→ Phase 2(extract)。**
 
 **阶段顺序也随实测更新**:④ 因 payload 同名同义(§2.5)已成**最便宜**的一层,
 而 ② 因 patch 解析 + schema 演进成为**最贵**的一层。故推荐:

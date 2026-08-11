@@ -8,8 +8,11 @@ After reading this doc you should be able to:
 - Trace a real user action down to the code path
 - Know where to add a feature or fix a bug
 
-> Last refreshed for the 3-layer content pipeline plus the isolated DD-048
-> runtime control plane. Earlier single-script orchestration
+> Last refreshed for the 3-layer content pipeline plus the SQLite runtime
+> control plane. [DD-059](design/DD-059-card-and-agent-lifecycle.md) is the sole target
+> model for Card identity and lifecycle. The per-session assembly paths named
+> below describe legacy implementation debt, not an alternative design.
+> Earlier single-script orchestration
 > (`refresh.sh` + `aggregate.py`) was retired in `2ae5071`.
 
 ---
@@ -18,8 +21,8 @@ After reading this doc you should be able to:
 
 Reads Claude Code's `~/.claude/projects/**/*.jsonl` and Codex's
 date-sharded `$CODEX_HOME/sessions/**/*.jsonl` as independent local history
-sources, runs **one Agent-backed step** (per-session summarize) plus a **mechanical
-assembly step** (DD-033: one card per session, zero AI, sub-second) and
+sources, runs **one Agent-backed step** (per-session summarize) plus a legacy
+**mechanical assembly step** (currently one derived row per session, zero AI) and
 persists the result to `cache/dashboard.json`.
 The primary surface is the **attention cockpit** (`bin/cockpit.html`,
 served at `/`): a live web dashboard that bands the work by attention
@@ -58,9 +61,9 @@ byte-incremental) is decoupled from Layer 1 (per-session AI summarize,
 fan-out-able) and Layer 2 (mechanical assembly, coalesced). Layer 1
 runs only on sessions that actually changed; Layer 2 runs only when
 some Layer 1 wrote a new summary. The AI in Layer 2 was removed by
-DD-033 — once card = session (north star 2026-06-04), nothing remained
-for it to decide, and its slowness was the root of a whole family of
-card-vanishing/renaming race bugs.
+the 2026-06 mechanical-assembly change. Its old `card = session` premise is
+now rejected by DD-059: content may remain per Conversation, but online Card
+identity and lifecycle come only from SQLite.
 
 ---
 
@@ -68,8 +71,9 @@ card-vanishing/renaming race bugs.
 
 | Concept | Physical form | Created by |
 |---|---|---|
-| **session** | One jsonl file = one Claude/Codex conversation segment | Agent (automatic) |
-| **initiative (card)** | Stable work container; may have an ordered Session chain (DD-048) | control plane for new cards; legacy assembly/importer for old cards |
+| **Conversation** | One real, continuous Agent context; normally backed by one upstream thread/transcript | Agent adapter + control plane |
+| **Card** | Stable user work container; owns Conversations and never derives identity from them | control plane |
+| **Runtime / Turn** | One live Agent instance / one prompt-to-boundary execution | Agent adapter + runtime reducer |
 | **workspace** | One repo/dir = container of initiatives | mechanical (session cwd; a worktree folds into its main repo) |
 
 Example: 5 Agent sessions in `~/Code/hsf/ops-portal`, working on
@@ -79,7 +83,7 @@ Example: 5 Agent sessions in `~/Code/hsf/ops-portal`, working on
   - **initiative** `ops-portal-changeflow-cleanup` (3 of 5 sessions)
   - **initiative** `ops-portal-app-doc-version-no` (2 of 5 sessions)
 
-An initiative can span multiple Session segments and cwds (e.g. one feature touching
+One Card can span multiple Conversation segments and cwds (e.g. one feature touching
 frontend + backend + skill files). AI picks the **most semantically
 fitting** cwd as primary; others go under `linked_cwds`.
 
@@ -87,8 +91,9 @@ The content pipeline and runtime control plane have different ownership:
 
 - `cache/dashboard.json` is a rebuildable presentation/read model enriched by
   extraction and AI summaries.
-- `cache/control-plane.sqlite` owns runtime identity and transitions for Card,
-  Launch Attempt, Session, Terminal, Attention and Workbench.
+- `cache/control-plane.sqlite` owns runtime identity and transitions. Its current
+  Session-shaped schema is migration debt; DD-059 splits Conversation, Runtime,
+  Turn and external AgentAlias.
 - legacy JSON files are migration inputs or compatibility projections in the
   P1 implementation; they must not become competing writers.
 - production `9876` uses the authoritative control plane after isolated
@@ -107,16 +112,15 @@ The content pipeline and runtime control plane have different ownership:
   projections or fallbacks. They may be read only by the explicit offline
   `control-plane.py import` / `import-reader` maintenance commands under the
   cache owner lease.
-- user lifecycle commands resolve a stable Card and commit
-  `cards.work_state` before touching compatibility JSON. `cards.runtime_policy`
-  separately records whether the Card may own a live Agent runtime: explicit
-  park/complete/archive commands hibernate it, while continue/unpark/restore
-  reactivate it. Legacy migration defaults to active even for AI-completed
-  rows; derived status is never permission to kill a process. Delete and sub-card
-  teardown use `deleting → cleanup → deleted`; a failed cleanup remains
-  explicitly retryable in `deleting`. `parked.json`, archive payloads,
-  `deleted_ids.json`, and immediate dashboard patches are downstream
-  compatibility projections, never permission to bypass the control plane.
+- user lifecycle commands resolve a stable Card and pass a DD-059 domain event
+  through the sole reducer before touching compatibility JSON. `active` owns one
+  `agent_activity`; `snoozed/archived` own none. `cards.runtime_policy` is only
+  a compatibility permission projection and cannot become a third UI state.
+  Delete writes an immediate permanent `deleted_at` tombstone; exact runtime
+  cleanup continues through `cleanup_jobs` and cannot resurrect or retain the
+  Card in a fake `deleting` state. `parked.json`, archive payloads,
+  `deleted_ids.json`, and dashboard patches are downstream compatibility
+  projections, never permission to bypass the reducer.
 - ttyd adapters and Agent holders have separate durable ledgers. The current
   runtime row is only a route projection: replacing or closing it does not
   erase process ownership. Destructive cleanup requires the exact adapter
@@ -137,14 +141,13 @@ The content pipeline and runtime control plane have different ownership:
   `cache/live/*.json` files remain offline migration inputs only.
 - Codex `Stop` is a candidate boundary because the same turn may continue after
   the hook returns. The envelope preserves `turn_id` and `transcript_path`; the
-  serve owner commits `done_unread` only after the matching rollout
-  `task_complete`. Resumed SID aliases resolve transcript identity through their
-  stable Card, while UI attention is projected from `current_session_id` only.
-- Attention stores both `phase_since` (the stable UI timer) and `observed_at`
-  (the causal watermark). Repeated same-phase events preserve `phase_since`;
-  distinct delayed events are audited and rejected instead of rolling the Card
-  backwards. `done_unread` is cleared only by an explicit later event, never by
-  elapsed wall time or merely opening a Card.
+  matching rollout `task_complete` confirms completion. The current implementation
+  still projects Attention from `current_session_id`; this is known migration debt.
+  DD-059 permits active Attention only from the current Runtime and Turn.
+- The current Attention table stores `phase_since` and `observed_at`. Under
+  DD-059, Turn execution, acknowledgement and lifecycle evidence health are
+  separate projections: `done_unread` is derived from a completed,
+  unacknowledged current Turn and is never inferred from elapsed wall time.
 
 ---
 
@@ -170,10 +173,10 @@ claude-stray/
 │   ├── summarize.py              # Layer 1: cache/sessions/<sid>.json → cache/summaries/<sid>.md
 │   ├── classify.py               # Layer 2: cache/summaries/*.md → cache/dashboard.json
 │   │
-│   ├── _created.py               # DD-030: card creation registry (fcntl-locked, atomic)
-│   ├── _control_plane.py         # DD-048: SQLite Card/Attempt/Session/Terminal/Workbench owner
+│   ├── _created.py               # legacy creation compatibility registry
+│   ├── _control_plane.py         # SQLite control-plane owner; DD-059 migration target
 │   ├── _attention.py             # DD-050: version-neutral Hook inbox + read-only Attention view
-│   ├── control-plane.py          # DD-048 offline imports/audit/snapshot diagnostic CLI
+│   ├── control-plane.py          # offline imports/audit/snapshot diagnostic CLI
 │   ├── _merge.py                 # DD-031: sub-card merge orchestration (queue + landing plan)
 │   ├── _subcards.py              # DD-025: sub-card registration (spawn/list/close)
 │   ├── _worktree.py              # Worktree lifecycle helpers (create/clean up git worktrees)
@@ -205,7 +208,7 @@ claude-stray/
 ├── prompts/
 │   ├── summarize-session.md      # Layer 1 prompt (per-session digest)
 │   ├── build-delivery-map.md     # DD-058 family-level delivery structure prompt
-│   └── (classify-cross-session.md removed by DD-033 — Layer 2 has no AI)
+│   └── (classify-cross-session.md retired — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
 ├── desktop/                      # Tauri macOS hosts (DD-044 + DD-051)
@@ -220,7 +223,7 @@ claude-stray/
 ├── cache/                        # Runtime state, gitignored
 │   ├── config.json               # language, agent and local cutover settings
 │   ├── dashboard.json            # Derived presentation/read model
-│   ├── control-plane.sqlite      # DD-048 runtime authority
+│   ├── control-plane.sqlite      # runtime authority; schema evolves under DD-059
 │   ├── dashboard.html            # Rendered artifact
 │   ├── mindmap-tree.html         # Rendered artifact (markmap)
 │   ├── sessions/                 # Layer 0 output: <sid>.json per session
@@ -316,8 +319,9 @@ Hooks are not polled as a competing source of truth. The serve owner commits
 their evidence to `control-plane.sqlite`; the displayed current-turn state also
 reconciles the exact Card-owned Agent holder and stable TUI prompt surface.
 Transcript/rollout data is durable recovery evidence. A `SessionStart` with
-`source=clear` appends a fresh Session to the same Card and workbench terminal;
-it never inherits the prior Session's transcript or active-task marker.
+`source=clear` creates a fresh Conversation under the same Card, Driver route
+and workbench terminal; it never inherits the prior Conversation's transcript
+or active Turn.
 
 ---
 
@@ -389,12 +393,12 @@ lock prevents duplicate concurrent work on the same session.
 - `--max-budget-usd 0.50` — per-call hard ceiling.
 - `--disallowedTools "Bash Edit Write Read Glob Grep"` — pure text gen.
 
-### Layer 2 — `classify.py` → `bin/_assemble.py` (via `layer2-trigger.sh`)
+### Layer 2 — legacy content assembly (`classify.py` → `bin/_assemble.py`)
 
-DD-033: mechanical assembly, zero AI. Reads ALL `cache/summaries/*.md`
-plus the prior dashboard.json and deterministically builds the new one:
-one card (`card::<sid>`) per eligible session, grouped into workspaces
-by cwd (a worktree folds into its main repo).
+This zero-AI compatibility stage reads `cache/summaries/*.md` plus the prior
+`dashboard.json` and currently builds one derived row per eligible session.
+That cardinality is not the Card model. DD-059 replaces it with per-Conversation
+content facts assembled into exactly one SQLite-rooted CardView.
 
 Eligibility gate — a session becomes a card iff it has a summary AND
 (it is hot OR it already had a card in PRIOR), is not session-tombstoned
@@ -509,7 +513,7 @@ Sample contents: see the Chinese version for full JSON / MD samples
 
 ## 8. End-to-end walkthroughs
 
-### Walkthrough 1: a new session becomes a card
+### Walkthrough 1: legacy external-history discovery
 
 ```mermaid
 sequenceDiagram
@@ -580,14 +584,14 @@ flowchart LR
     H -.->|next round| A
 ```
 
-DD-033: the Continuity rules are no longer *prompt* rules — they are
-construction invariants of `bin/_assemble.py`:
+The legacy continuity rules are construction behavior of `bin/_assemble.py`:
 
-1. **Stable id** — `card::<session_id>`, fixed at creation, trivially stable
+1. **Legacy derived id** — `card::<session_id>`; DD-059 forbids it as online Card identity
 2. **Stable name** — the prior card name wins; Layer-1 `title:` only names new cards
 3. **Monotone terminal** — a done/cancelled task or merged/closed artifact never reverts
 4. **Don't delete prior tasks/artifacts** — PRIOR is the union floor (plus a shrink guard)
-5. **No resurrection** — session-level tombstones + the cold-session gate
+5. **Legacy tombstone window** — known to permit resurrection after later session
+   activity; DD-059 replaces it with a permanent SQLite Card tombstone
 
 "User-marked-done tasks survive" because the assembler carries PRIOR
 verbatim and only ever upgrades pending → terminal; there is no AI left
@@ -640,7 +644,7 @@ All mkdir locks (Layer 1/2) include stale-lock cleanup (`find -mmin +N` before
 acquire) and `trap rmdir EXIT` to release on crash. The `_subcards.py` / `_created.py` /
 `_merge.py` family use `fcntl.flock(LOCK_EX)` — POSIX advisory, available on macOS and
 Linux. `flock(1)` (the util-linux shell command) is NOT used anywhere — it's missing on
-stock macOS (lesson from P14 ship bug, [feedback_macos_portability](../../.claude/projects/-Users-bby-Code-claude-stray/memory/feedback_macos_portability.md)).
+stock macOS (lesson from the P14 ship bug recorded as `feedback_macos_portability`).
 
 ---
 
@@ -681,7 +685,7 @@ tray / feed / optional serve child   <───>  connect-only Host
 ```
 
 The command bus carries only causal UI intents (`OpenDashboard`,
-`OpenWorkSurface`, `Quit`). Card, Session, Terminal, resource and workbench
+`OpenWorkSurface`, `Quit`). Card, Conversation/Runtime, Terminal, resource and workbench
 state remain owned by `serve.py` and `control-plane.sqlite`; neither desktop
 process keeps a competing copy. Per-namespace role locks permit one Overlay
 and one Board but reject duplicate owners and the legacy `combined` rollback
@@ -743,7 +747,7 @@ cost report.
 ### 13.3 Background analysis lifecycle remains coarse-grained
 
 `stray --pause` / `stray --resume` provide a global analysis kill switch, and
-Card runtime lifecycle is authoritative in DD-048. There is still no scheduled
+Card runtime lifecycle is defined only by DD-059. There is still no scheduled
 quiet-hours policy or per-feature budget control; DD-004/DD-005 retain those
 unimplemented pieces.
 

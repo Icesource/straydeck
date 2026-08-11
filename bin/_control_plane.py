@@ -1,4 +1,4 @@
-"""DD-048 control-plane store.
+"""DD-059 Card/Agent lifecycle control-plane store.
 
 The control plane owns durable *runtime identity and intent*.  Agent JSONL,
 summaries, source files and ``dashboard.json`` remain filesystem artifacts;
@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -22,9 +23,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from _card_lifecycle import (
+    AGENT_ACTIVITIES,
+    WORK_STATES,
+    CardProjection,
+    LifecycleEvent,
+    LifecycleTransitionError,
+    reduce_card,
+)
 
-SCHEMA_VERSION = 10
-LEGACY_IMPORT_VERSION = 3
+
+SCHEMA_VERSION = 11
+LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
@@ -32,15 +42,12 @@ ATTEMPT_PREFIX = "attempt::"
 TERMINAL_PREFIX = "terminal::"
 SYSTEM_TAB_REFS = frozenset({"chat::claude", "chat::codex"})
 
-WORK_STATES = frozenset({
-    "active", "parked", "completed", "archived", "deleting", "deleted",
-})
 LEGACY_WORK_STATES = {
     "active": "active", "idle": "active", "running": "active",
     "needs_you": "active", "done_unread": "active",
-    "parked": "parked", "paused": "parked", "shelved": "parked",
-    "done": "completed", "complete": "completed", "completed": "completed",
-    "archived": "archived", "deleted": "deleted",
+    "parked": "snoozed", "paused": "snoozed", "shelved": "snoozed",
+    "done": "archived", "complete": "archived", "completed": "archived",
+    "archived": "archived", "deleted": "archived",
 }
 ATTEMPT_PHASES = frozenset({
     "queued", "provisioning_worktree", "spawning_holder",
@@ -169,6 +176,24 @@ def _card_id_for_sid(sid: str) -> str:
     return CARD_PREFIX + sid
 
 
+def _canonical_upstream_id(agent: str, transcript_path: str) -> str:
+    """Return a stable upstream identity only from durable transcript proof."""
+    path = Path(str(transcript_path)).expanduser()
+    stem = path.stem
+    match = re.search(
+        r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+        r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$", stem)
+    upstream = match.group(1).lower() if match else stem
+    return f"{str(agent or 'claude').lower()}::{upstream}"
+
+
+def _conversation_id(agent: str, canonical_upstream_id: str) -> str:
+    return "conversation::" + str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"stray-conversation:{str(agent).lower()}:{canonical_upstream_id}",
+    ))
+
+
 class Store:
     def __init__(self, path: os.PathLike[str] | str, *, busy_timeout_ms: int = 5000):
         self.path = Path(path)
@@ -237,7 +262,21 @@ class Store:
                       cwd TEXT NOT NULL DEFAULT '',
                       parent_id TEXT REFERENCES cards(id),
                       worktree TEXT,
-                      work_state TEXT NOT NULL DEFAULT 'active',
+                      work_state TEXT NOT NULL DEFAULT 'active' CHECK(
+                        work_state IN ('active','snoozed','archived')
+                      ),
+                      snoozed_until TEXT,
+                      archived_at TEXT,
+                      agent_activity TEXT DEFAULT 'needs_user' CHECK(
+                        agent_activity IN ('idle','running','needs_user','done_unread')
+                      ),
+                      activity_reason TEXT,
+                      activity_since TEXT,
+                      activity_runtime_id TEXT,
+                      activity_turn_id TEXT,
+                      current_conversation_id TEXT,
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      deleted_at TEXT,
                       runtime_policy TEXT NOT NULL DEFAULT 'active' CHECK(
                         runtime_policy IN ('active','hibernated')
                       ),
@@ -246,7 +285,16 @@ class Store:
                       generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),
                       legacy_token TEXT UNIQUE,
                       created_at TEXT NOT NULL,
-                      updated_at TEXT NOT NULL
+                      updated_at TEXT NOT NULL,
+                      CHECK(
+                        (deleted_at IS NOT NULL AND agent_activity IS NULL)
+                        OR
+                        (deleted_at IS NULL AND work_state='active'
+                          AND agent_activity IS NOT NULL)
+                        OR
+                        (deleted_at IS NULL AND work_state IN ('snoozed','archived')
+                          AND agent_activity IS NULL)
+                      )
                     );
 
                     CREATE TABLE sessions (
@@ -259,6 +307,79 @@ class Store:
                       started_at TEXT NOT NULL,
                       ended_at TEXT,
                       UNIQUE(card_id, ordinal)
+                    );
+
+                    CREATE TABLE conversations (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      agent TEXT NOT NULL,
+                      canonical_upstream_id TEXT NOT NULL,
+                      transcript_path TEXT NOT NULL,
+                      boundary TEXT NOT NULL,
+                      created_at TEXT NOT NULL,
+                      UNIQUE(agent, canonical_upstream_id)
+                    );
+                    CREATE INDEX conversation_card_idx
+                      ON conversations(card_id, created_at);
+
+                    CREATE TABLE conversation_aliases (
+                      agent TEXT NOT NULL,
+                      raw_session_id TEXT NOT NULL,
+                      conversation_id TEXT REFERENCES conversations(id)
+                        ON DELETE CASCADE,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      source TEXT NOT NULL,
+                      persistent INTEGER NOT NULL DEFAULT 0,
+                      observed_at TEXT NOT NULL,
+                      PRIMARY KEY(agent, raw_session_id)
+                    );
+                    CREATE INDEX conversation_alias_card_idx
+                      ON conversation_aliases(card_id, observed_at);
+
+                    CREATE TABLE runtimes (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                      generation INTEGER NOT NULL,
+                      agent TEXT NOT NULL,
+                      driver_pid INTEGER NOT NULL,
+                      driver_started_at TEXT NOT NULL,
+                      holder_id TEXT NOT NULL,
+                      runtime_nonce TEXT NOT NULL,
+                      started_at TEXT NOT NULL,
+                      stopped_at TEXT,
+                      exit_reason TEXT
+                    );
+                    CREATE UNIQUE INDEX one_live_runtime_per_card
+                      ON runtimes(card_id) WHERE stopped_at IS NULL;
+
+                    CREATE TABLE turns (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                      runtime_id TEXT NOT NULL REFERENCES runtimes(id) ON DELETE CASCADE,
+                      upstream_turn_id TEXT,
+                      started_at TEXT NOT NULL,
+                      finished_at TEXT,
+                      outcome TEXT CHECK(
+                        outcome IN ('completed','interrupted','failed')
+                      ),
+                      acknowledged_at TEXT,
+                      deferred_at TEXT
+                    );
+                    CREATE UNIQUE INDEX one_open_turn_per_card
+                      ON turns(card_id) WHERE finished_at IS NULL;
+
+                    CREATE TABLE cleanup_jobs (
+                      card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+                      state TEXT NOT NULL DEFAULT 'pending' CHECK(
+                        state IN ('pending','running','done','failed')
+                      ),
+                      attempts INTEGER NOT NULL DEFAULT 0,
+                      last_error TEXT,
+                      next_attempt_at TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
                     );
 
                     CREATE TABLE launch_attempts (
@@ -784,6 +905,198 @@ class Store:
                 )
                 con.execute("PRAGMA user_version=10")
                 version = 10
+            if version < 11:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # DD-059 replaces the overlapping legacy work/attention/SID
+                # projections with one hierarchical Card state and durable
+                # Conversation/Runtime/Turn ledgers.  Legacy tables remain as
+                # read-only compatibility projections during the cutover.
+                columns = {
+                    row["name"] for row in con.execute("PRAGMA table_info(cards)")
+                }
+                additions = (
+                    ("snoozed_until", "TEXT"),
+                    ("archived_at", "TEXT"),
+                    ("agent_activity", "TEXT"),
+                    ("activity_reason", "TEXT"),
+                    ("activity_since", "TEXT"),
+                    ("activity_runtime_id", "TEXT"),
+                    ("activity_turn_id", "TEXT"),
+                    ("current_conversation_id", "TEXT"),
+                    ("revision", "INTEGER NOT NULL DEFAULT 1"),
+                    ("deleted_at", "TEXT"),
+                )
+                for name, declaration in additions:
+                    if name not in columns:
+                        con.execute(
+                            f"ALTER TABLE cards ADD COLUMN {name} {declaration}")
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS conversations (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      agent TEXT NOT NULL,
+                      canonical_upstream_id TEXT NOT NULL,
+                      transcript_path TEXT NOT NULL,
+                      boundary TEXT NOT NULL,
+                      created_at TEXT NOT NULL,
+                      UNIQUE(agent, canonical_upstream_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS conversation_card_idx
+                      ON conversations(card_id, created_at);
+                    CREATE TABLE IF NOT EXISTS conversation_aliases (
+                      agent TEXT NOT NULL,
+                      raw_session_id TEXT NOT NULL,
+                      conversation_id TEXT REFERENCES conversations(id)
+                        ON DELETE CASCADE,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      source TEXT NOT NULL,
+                      persistent INTEGER NOT NULL DEFAULT 0,
+                      observed_at TEXT NOT NULL,
+                      PRIMARY KEY(agent, raw_session_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS conversation_alias_card_idx
+                      ON conversation_aliases(card_id, observed_at);
+                    CREATE TABLE IF NOT EXISTS runtimes (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                      generation INTEGER NOT NULL,
+                      agent TEXT NOT NULL,
+                      driver_pid INTEGER NOT NULL,
+                      driver_started_at TEXT NOT NULL,
+                      holder_id TEXT NOT NULL,
+                      runtime_nonce TEXT NOT NULL,
+                      started_at TEXT NOT NULL,
+                      stopped_at TEXT,
+                      exit_reason TEXT
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS one_live_runtime_per_card
+                      ON runtimes(card_id) WHERE stopped_at IS NULL;
+                    CREATE TABLE IF NOT EXISTS turns (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                      runtime_id TEXT NOT NULL REFERENCES runtimes(id) ON DELETE CASCADE,
+                      upstream_turn_id TEXT,
+                      started_at TEXT NOT NULL,
+                      finished_at TEXT,
+                      outcome TEXT CHECK(
+                        outcome IN ('completed','interrupted','failed')
+                      ),
+                      acknowledged_at TEXT,
+                      deferred_at TEXT
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS one_open_turn_per_card
+                      ON turns(card_id) WHERE finished_at IS NULL;
+                    CREATE TABLE IF NOT EXISTS cleanup_jobs (
+                      card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+                      state TEXT NOT NULL DEFAULT 'pending' CHECK(
+                        state IN ('pending','running','done','failed')
+                      ),
+                      attempts INTEGER NOT NULL DEFAULT 0,
+                      last_error TEXT,
+                      next_attempt_at TEXT,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    """
+                )
+                now = _now()
+                for row in con.execute(
+                    "SELECT c.*,n.phase AS old_attention,n.reason AS old_reason,"
+                    "n.phase_since AS old_since FROM cards c "
+                    "LEFT JOIN attention n ON n.card_id=c.id"
+                ).fetchall():
+                    old_work = str(row["work_state"] or "active")
+                    deleted_at = now if old_work in {"deleting", "deleted"} else None
+                    work_state = (
+                        "snoozed" if old_work == "parked" else
+                        "archived" if old_work in {
+                            "completed", "archived", "deleting", "deleted"
+                        } else "active"
+                    )
+                    activity = reason = since = None
+                    if work_state == "active":
+                        old_attention = str(row["old_attention"] or "")
+                        since = row["old_since"] or row["updated_at"] or now
+                        if old_attention == "done_unread":
+                            activity, reason = "done_unread", "completed"
+                        elif old_attention == "needs_user":
+                            activity = "needs_user"
+                            reason = row["old_reason"] or "next_step"
+                        elif old_attention == "running":
+                            activity, reason = "needs_user", "status_uncertain"
+                        elif row["current_session_id"]:
+                            activity, reason = "needs_user", "next_step"
+                        else:
+                            activity, reason = "needs_user", "first_prompt"
+                    con.execute(
+                        "UPDATE cards SET work_state=?,agent_activity=?,"
+                        "activity_reason=?,activity_since=?,deleted_at=?,"
+                        "runtime_policy=?,revision=COALESCE(revision,1) WHERE id=?",
+                        (
+                            work_state, activity, reason, since, deleted_at,
+                            "active" if work_state == "active" else "hibernated",
+                            row["id"],
+                        ),
+                    )
+                for session in con.execute(
+                    "SELECT * FROM sessions ORDER BY card_id,ordinal,sid"
+                ).fetchall():
+                    agent = str(session["agent"] or "claude").lower()
+                    path = str(session["transcript_path"] or "").strip()
+                    conversation_id = None
+                    if path:
+                        canonical = _canonical_upstream_id(agent, path)
+                        conversation_id = _conversation_id(agent, canonical)
+                        owner = con.execute(
+                            "SELECT card_id FROM conversations WHERE id=?",
+                            (conversation_id,),
+                        ).fetchone()
+                        if not owner or owner["card_id"] == session["card_id"]:
+                            con.execute(
+                                "INSERT OR IGNORE INTO conversations"
+                                "(id,card_id,agent,canonical_upstream_id,"
+                                "transcript_path,boundary,created_at) "
+                                "VALUES(?,?,?,?,?,?,?)",
+                                (
+                                    conversation_id, session["card_id"], agent,
+                                    canonical, path,
+                                    "clear" if session["source"] == "clear" else
+                                    ("fork" if session["source"] == "fork" else
+                                     ("import" if session["source"] == "import" else
+                                      "startup")),
+                                    session["started_at"] or now,
+                                ),
+                            )
+                        else:
+                            conversation_id = None
+                    con.execute(
+                        "INSERT OR IGNORE INTO conversation_aliases"
+                        "(agent,raw_session_id,conversation_id,card_id,source,"
+                        "persistent,observed_at) VALUES(?,?,?,?,?,?,?)",
+                        (
+                            agent, session["sid"], conversation_id,
+                            session["card_id"], session["source"],
+                            int(bool(conversation_id)), session["started_at"] or now,
+                        ),
+                    )
+                    current = con.execute(
+                        "SELECT current_session_id FROM cards WHERE id=?",
+                        (session["card_id"],),
+                    ).fetchone()
+                    if (conversation_id and current
+                            and current["current_session_id"] == session["sid"]):
+                        con.execute(
+                            "UPDATE cards SET current_conversation_id=? WHERE id=?",
+                            (conversation_id, session["card_id"]),
+                        )
+                con.execute("PRAGMA user_version=11")
+                version = 11
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -825,6 +1138,436 @@ class Store:
             "SELECT * FROM events WHERE event_id=?", (event_id,),
         ).fetchone()
 
+    @staticmethod
+    def _projection(row: sqlite3.Row | dict[str, Any]) -> CardProjection:
+        return CardProjection.from_mapping(dict(row))
+
+    @staticmethod
+    def _write_projection(con: sqlite3.Connection, card_id: str,
+                          projection: CardProjection, now: str) -> None:
+        projection.validate()
+        con.execute(
+            "UPDATE cards SET work_state=?,snoozed_until=?,archived_at=?,"
+            "agent_activity=?,activity_reason=?,activity_since=?,"
+            "activity_runtime_id=?,activity_turn_id=?,deleted_at=?,"
+            "runtime_policy=?,revision=revision+1,updated_at=? WHERE id=?",
+            (
+                projection.work_state, projection.snoozed_until,
+                projection.archived_at, projection.agent_activity,
+                projection.activity_reason, projection.activity_since,
+                projection.activity_runtime_id, projection.activity_turn_id,
+                projection.deleted_at,
+                "active" if projection.work_state == "active" else "hibernated",
+                now, card_id,
+            ),
+        )
+        # ``attention`` is a compatibility projection only.  Old readers may
+        # consume it during the cutover, but no code may reduce it back into a
+        # Card.  Non-active Cards intentionally carry no phase.
+        if projection.agent_activity:
+            con.execute(
+                "INSERT INTO attention"
+                "(card_id,sid,phase,reason,unread,phase_since,observed_at,updated_at) "
+                "VALUES(?,NULL,?,?,?,?,?,?) ON CONFLICT(card_id) DO UPDATE SET "
+                "sid=NULL,phase=excluded.phase,reason=excluded.reason,"
+                "unread=excluded.unread,phase_since=excluded.phase_since,"
+                "observed_at=excluded.observed_at,updated_at=excluded.updated_at",
+                (
+                    card_id, projection.agent_activity,
+                    projection.activity_reason,
+                    int(projection.agent_activity == "done_unread"),
+                    projection.activity_since or now, now, now,
+                ),
+            )
+        else:
+            con.execute("DELETE FROM attention WHERE card_id=?", (card_id,))
+
+    def apply_lifecycle(self, card_id: str, event_type: str, *,
+                        reason: str | None = None,
+                        until: str | None = None,
+                        runtime_id: str | None = None,
+                        turn_id: str | None = None,
+                        expected_revision: int | None = None,
+                        expected_generation: int | None = None,
+                        observed_at: str | None = None,
+                        event_id: str | None = None,
+                        close_workbench: bool | None = None,
+                        profile: str = "default") -> dict[str, Any]:
+        """Apply one DD-059 domain event and all ledger effects atomically."""
+        self.initialize()
+        now = _iso(observed_at) if observed_at is not None else _now()
+        with self.transaction() as con:
+            prior = self._event_row(con, event_id)
+            if prior:
+                row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+                if not row:
+                    raise KeyError(card_id)
+                return dict(row)
+            row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not row:
+                raise KeyError(card_id)
+            # Delete is a permanent tombstone, not another recoverable work
+            # state. Late hooks and stale browser commands remain useful audit
+            # evidence, but they can never mutate or resurrect the Card.
+            if row["deleted_at"]:
+                self._event(
+                    con,
+                    ("CardDeleteRepeated" if event_type == "CardDeleted"
+                     else "DeletedCardEventIgnored"),
+                    card_id=card_id,
+                    attempt_id=row["current_attempt_id"],
+                    generation=int(row["generation"]),
+                    payload={
+                        "ignored_event_type": event_type,
+                        "reason": reason,
+                        "runtime_id": runtime_id,
+                        "turn_id": turn_id,
+                    },
+                    event_id=event_id,
+                    created_at=now,
+                )
+                return dict(row)
+            if expected_revision is not None and int(row["revision"]) != int(expected_revision):
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {row['revision']}")
+            if (expected_generation is not None
+                    and int(row["generation"]) != int(expected_generation)):
+                raise StaleGenerationError(
+                    f"expected generation {expected_generation}, current {row['generation']}")
+
+            projection = self._projection(row)
+            stale_pointer = False
+            turn = None
+            runtime = None
+            if runtime_id:
+                runtime = con.execute(
+                    "SELECT * FROM runtimes WHERE id=?", (runtime_id,),
+                ).fetchone()
+                if not runtime or runtime["card_id"] != card_id:
+                    stale_pointer = True
+                elif int(runtime["generation"]) != int(row["generation"]):
+                    stale_pointer = True
+            if turn_id:
+                turn = con.execute("SELECT * FROM turns WHERE id=?", (turn_id,)).fetchone()
+                if turn and turn["card_id"] != card_id:
+                    stale_pointer = True
+
+            if event_type == "TurnStarted":
+                if stale_pointer or not runtime or runtime["stopped_at"]:
+                    raise StaleGenerationError("Turn belongs to a non-current Runtime")
+                if not turn_id:
+                    raise ValueError("TurnStarted requires turn_id")
+                existing_turn = con.execute(
+                    "SELECT * FROM turns WHERE id=?", (turn_id,),
+                ).fetchone()
+                if not existing_turn:
+                    con.execute(
+                        "UPDATE turns SET finished_at=?,outcome='interrupted' "
+                        "WHERE card_id=? AND finished_at IS NULL",
+                        (now, card_id),
+                    )
+                    con.execute(
+                        "INSERT INTO turns"
+                        "(id,card_id,conversation_id,runtime_id,upstream_turn_id,started_at) "
+                        "VALUES(?,?,?,?,?,?)",
+                        (
+                            turn_id, card_id, row["current_conversation_id"],
+                            runtime_id, turn_id, now,
+                        ),
+                    )
+            elif event_type in {"TurnCompleted", "TurnFailed"} and turn:
+                outcome = "completed" if event_type == "TurnCompleted" else "failed"
+                con.execute(
+                    "UPDATE turns SET finished_at=COALESCE(finished_at,?),"
+                    "outcome=COALESCE(outcome,?) WHERE id=?",
+                    (now, outcome, turn_id),
+                )
+                if (projection.activity_turn_id != turn_id
+                        or (runtime_id and projection.activity_runtime_id != runtime_id)):
+                    stale_pointer = True
+            elif event_type == "TurnAcknowledged" and turn:
+                con.execute(
+                    "UPDATE turns SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=?",
+                    (now, turn_id),
+                )
+                if (projection.agent_activity != "done_unread"
+                        or projection.activity_turn_id != turn_id):
+                    stale_pointer = True
+            elif event_type == "DriverExited" and runtime:
+                con.execute(
+                    "UPDATE runtimes SET stopped_at=COALESCE(stopped_at,?),"
+                    "exit_reason=COALESCE(exit_reason,?) WHERE id=?",
+                    (now, reason or "driver_exited", runtime_id),
+                )
+                con.execute(
+                    "UPDATE turns SET finished_at=COALESCE(finished_at,?),"
+                    "outcome=COALESCE(outcome,'interrupted') "
+                    "WHERE runtime_id=? AND finished_at IS NULL",
+                    (now, runtime_id),
+                )
+                if (projection.activity_runtime_id
+                        and projection.activity_runtime_id != runtime_id):
+                    stale_pointer = True
+
+            if event_type in {
+                    "CardSnoozed", "CardArchived", "CardIdled", "CardDeleted",
+                    "ConversationCleared"}:
+                outcome = "interrupted"
+                con.execute(
+                    "UPDATE turns SET finished_at=?,outcome=?,"
+                    "deferred_at=CASE WHEN ?='CardIdled' THEN ? ELSE deferred_at END "
+                    "WHERE card_id=? AND finished_at IS NULL",
+                    (now, outcome, event_type, now, card_id),
+                )
+            if event_type in {"CardSnoozed", "CardArchived", "CardIdled", "CardDeleted"}:
+                con.execute(
+                    "UPDATE runtimes SET stopped_at=COALESCE(stopped_at,?),"
+                    "exit_reason=COALESCE(exit_reason,?) "
+                    "WHERE card_id=? AND stopped_at IS NULL",
+                    (now, event_type.lower(), card_id),
+                )
+
+            next_projection = projection
+            if not stale_pointer:
+                try:
+                    next_projection = reduce_card(
+                        projection,
+                        LifecycleEvent(
+                            event_type, now, reason=reason, until=until,
+                            runtime_id=runtime_id, turn_id=turn_id,
+                        ),
+                    )
+                except LifecycleTransitionError as error:
+                    raise InvalidTransitionError(str(error)) from error
+            changed = next_projection != projection
+            if changed:
+                self._write_projection(con, card_id, next_projection, now)
+
+            if event_type == "CardDeleted":
+                con.execute(
+                    "INSERT OR IGNORE INTO cleanup_jobs"
+                    "(card_id,state,attempts,created_at,updated_at) "
+                    "VALUES(?,'pending',0,?,?)",
+                    (card_id, now, now),
+                )
+            should_close = (
+                event_type in {"CardSnoozed", "CardArchived", "CardDeleted"}
+                if close_workbench is None else bool(close_workbench)
+            )
+            if should_close:
+                current = self._workbench_row(con, profile)
+                if card_id in current["open_card_ids"]:
+                    self._apply_workbench_locked(con, profile, "close", card_id)
+
+            self._event(
+                con, event_type if not stale_pointer else "StaleLifecycleEventIgnored",
+                card_id=card_id, attempt_id=row["current_attempt_id"],
+                generation=int(row["generation"]),
+                payload={
+                    "reason": reason, "until": until,
+                    "runtime_id": runtime_id, "turn_id": turn_id,
+                    "stale_pointer": stale_pointer,
+                    "previous_revision": int(row["revision"]),
+                },
+                event_id=event_id, created_at=now,
+            )
+            return dict(con.execute(
+                "SELECT * FROM cards WHERE id=?", (card_id,),
+            ).fetchone())
+
+    def register_runtime(self, *, card_id: str, generation: int, agent: str,
+                         driver_pid: int, driver_started_at: str,
+                         holder_id: str, runtime_nonce: str,
+                         conversation_id: str | None = None,
+                         observed_at: str | None = None,
+                         event_id: str | None = None) -> dict[str, Any]:
+        """Register the one exact foreground Agent Runtime for a Card."""
+        if not driver_pid or not driver_started_at or not holder_id or not runtime_nonce:
+            raise ValueError("exact Runtime identity is incomplete")
+        self.initialize()
+        now = _iso(observed_at) if observed_at is not None else _now()
+        runtime_id = "runtime::" + str(uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"{card_id}:{generation}:{driver_pid}:{driver_started_at}:"
+            f"{holder_id}:{runtime_nonce}",
+        ))
+        with self.transaction() as con:
+            row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not row:
+                raise KeyError(card_id)
+            if row["deleted_at"]:
+                raise InvalidTransitionError("deleted Card cannot own a Runtime")
+            if row["work_state"] != "active":
+                raise InvalidTransitionError(
+                    f"{row['work_state']} Card cannot own a live Runtime")
+            if int(row["generation"]) != int(generation):
+                raise StaleGenerationError(
+                    f"runtime generation {generation} is stale")
+            existing = con.execute(
+                "SELECT * FROM runtimes WHERE card_id=? AND stopped_at IS NULL",
+                (card_id,),
+            ).fetchone()
+            if existing and existing["id"] != runtime_id:
+                raise ConflictError(
+                    f"Card already owns live Runtime {existing['id']}")
+            con.execute(
+                "INSERT OR IGNORE INTO runtimes"
+                "(id,card_id,conversation_id,generation,agent,driver_pid,"
+                "driver_started_at,holder_id,runtime_nonce,started_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    runtime_id, card_id,
+                    conversation_id or row["current_conversation_id"],
+                    generation, agent or row["agent"], int(driver_pid),
+                    driver_started_at, holder_id, runtime_nonce, now,
+                ),
+            )
+            # Exact foreground Runtime readiness is also the successful end of
+            # the current launch attempt. Conversation binding is independent:
+            # Codex may expose the TUI before its first durable rollout exists.
+            if row["current_attempt_id"]:
+                con.execute(
+                    "UPDATE launch_attempts SET phase='ready',phase_since=?,"
+                    "updated_at=? WHERE id=? AND generation=? "
+                    "AND phase NOT IN ('ready','failed','cancelled')",
+                    (
+                        now, now, row["current_attempt_id"], generation,
+                    ),
+                )
+            self._event(
+                con, "RuntimeReady", card_id=card_id,
+                attempt_id=row["current_attempt_id"], generation=generation,
+                payload={"runtime_id": runtime_id, "driver_pid": int(driver_pid)},
+                event_id=event_id, created_at=now,
+            )
+            return dict(con.execute(
+                "SELECT * FROM runtimes WHERE id=?", (runtime_id,),
+            ).fetchone())
+
+    def agent_runtimes(self, *, live_only: bool = False) -> list[dict[str, Any]]:
+        """Return exact foreground Agent Runtime identities for supervision."""
+        self.initialize()
+        where = " WHERE stopped_at IS NULL" if live_only else ""
+        with self.connection() as con:
+            return [dict(row) for row in con.execute(
+                "SELECT * FROM runtimes" + where + " ORDER BY started_at,id"
+            )]
+
+    def reconcile_agent_runtimes(
+        self, live_runtime_ids: Iterable[str], *,
+        observed_at: str | None = None,
+    ) -> dict[str, int]:
+        """Converge exact Agent Runtime ledgers after process observation.
+
+        The caller supplies Runtime ids whose exact ``driver_pid + start time +
+        holder instance`` all remain live. A missing identity is supervisor
+        evidence for ``DriverExited``; the reducer decides visible activity.
+        """
+        self.initialize()
+        live = {str(value) for value in live_runtime_ids if str(value)}
+        with self.connection() as con:
+            missing = [dict(row) for row in con.execute(
+                "SELECT * FROM runtimes WHERE stopped_at IS NULL"
+            ) if str(row["id"]) not in live]
+        exited = 0
+        for runtime in missing:
+            before = self.card(str(runtime["card_id"]))
+            self.apply_lifecycle(
+                str(runtime["card_id"]), "DriverExited",
+                reason="holder_not_live",
+                runtime_id=str(runtime["id"]),
+                expected_generation=int(runtime["generation"]),
+                observed_at=observed_at,
+                event_id="driver-exited::" + str(runtime["id"]),
+            )
+            after = self.card(str(runtime["card_id"]))
+            before_runtime = next(
+                (row for row in (before or {}).get("runtimes", [])
+                 if row.get("id") == runtime["id"]), None)
+            after_runtime = next(
+                (row for row in (after or {}).get("runtimes", [])
+                 if row.get("id") == runtime["id"]), None)
+            if (before_runtime and not before_runtime.get("stopped_at")
+                    and after_runtime and after_runtime.get("stopped_at")):
+                exited += 1
+        return {"observed": len(missing), "exited": exited}
+
+    def record_driver_exit(self, holder_id: str, *, reason: str,
+                           observed_at: str | None = None) -> int:
+        """Apply ``DriverExited`` only to Runtimes owned by one exact holder."""
+        self.initialize()
+        with self.connection() as con:
+            runtimes = [dict(row) for row in con.execute(
+                "SELECT * FROM runtimes WHERE holder_id=? AND stopped_at IS NULL",
+                (str(holder_id),),
+            )]
+        for runtime in runtimes:
+            self.apply_lifecycle(
+                str(runtime["card_id"]), "DriverExited",
+                reason=str(reason or "driver_exited"),
+                runtime_id=str(runtime["id"]),
+                expected_generation=int(runtime["generation"]),
+                observed_at=observed_at,
+                event_id="driver-exited::" + str(runtime["id"]),
+            )
+        return len(runtimes)
+
+    def cleanup_jobs(self, *, states: Iterable[str] = ("pending", "failed"),
+                     limit: int = 100) -> list[dict[str, Any]]:
+        """Return bounded post-delete cleanup work for the sole serve owner."""
+        wanted = tuple(dict.fromkeys(str(value) for value in states))
+        if not wanted:
+            return []
+        if any(value not in {"pending", "running", "done", "failed"}
+               for value in wanted):
+            raise ValueError("invalid cleanup job state")
+        self.initialize()
+        marks = ",".join("?" for _ in wanted)
+        with self.connection() as con:
+            return [dict(row) for row in con.execute(
+                f"SELECT * FROM cleanup_jobs WHERE state IN ({marks}) "
+                "ORDER BY updated_at,card_id LIMIT ?",
+                (*wanted, max(1, min(int(limit), 1000))),
+            )]
+
+    def record_cleanup_result(self, card_id: str, *, ok: bool,
+                              error: str | None = None,
+                              observed_at: str | None = None) -> dict[str, Any]:
+        """Persist one exact-runtime cleanup attempt without reviving a Card."""
+        self.initialize()
+        now = _iso(observed_at) if observed_at is not None else _now()
+        with self.transaction() as con:
+            card = con.execute(
+                "SELECT deleted_at FROM cards WHERE id=?", (card_id,),
+            ).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if not card["deleted_at"]:
+                raise InvalidTransitionError(
+                    "cleanup jobs are only valid for deleted Cards")
+            con.execute(
+                "INSERT INTO cleanup_jobs"
+                "(card_id,state,attempts,last_error,next_attempt_at,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(card_id) DO UPDATE SET "
+                "state=excluded.state,attempts=cleanup_jobs.attempts+1,"
+                "last_error=excluded.last_error,"
+                "next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at",
+                (
+                    card_id, "done" if ok else "failed", 1,
+                    None if ok else str(error or "runtime cleanup failed"),
+                    None, now, now,
+                ),
+            )
+            self._event(
+                con, "CardCleanupCompleted" if ok else "CardCleanupFailed",
+                card_id=card_id,
+                payload={"error": None if ok else str(error or "runtime cleanup failed")},
+                created_at=now,
+            )
+            return dict(con.execute(
+                "SELECT * FROM cleanup_jobs WHERE card_id=?", (card_id,),
+            ).fetchone())
+
     def create_card(self, *, name: str = "", agent: str = "claude", cwd: str = "",
                     parent_id: str | None = None, worktree: str | None = None,
                     idempotency_key: str, card_id: str | None = None,
@@ -856,10 +1599,11 @@ class Store:
             token = launch_token or "launch::" + str(uuid.uuid4())
             con.execute(
                 "INSERT INTO cards"
-                "(id,name,agent,cwd,parent_id,worktree,work_state,generation,legacy_token,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?, 'active',1,?,?,?)",
+                "(id,name,agent,cwd,parent_id,worktree,work_state,agent_activity,"
+                "activity_reason,activity_since,generation,legacy_token,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?, 'active','needs_user','first_prompt',?,1,?,?,?)",
                 (cid, (name or "").strip(), agent or "claude", cwd or "", parent_id,
-                 worktree, token, now, now),
+                 worktree, now, token, now, now),
             )
             con.execute(
                 "INSERT INTO launch_attempts"
@@ -947,6 +1691,18 @@ class Store:
             event_type = "LaunchFailed" if phase == "failed" else (
                 "LaunchCancelled" if phase == "cancelled" else
                 "".join(part.title() for part in phase.split("_")))
+            if phase in {"failed", "cancelled"}:
+                card = con.execute(
+                    "SELECT * FROM cards WHERE id=?", (row["card_id"],),
+                ).fetchone()
+                projection = self._projection(card)
+                next_projection = reduce_card(
+                    projection, LifecycleEvent(event_type, now),
+                )
+                if next_projection != projection:
+                    self._write_projection(
+                        con, str(row["card_id"]), next_projection, now,
+                    )
             return self._event(
                 con, event_type, card_id=row["card_id"], attempt_id=attempt_id,
                 generation=generation, payload={"phase": phase, "error_code": error_code,
@@ -959,6 +1715,12 @@ class Store:
                      expected_generation: int | None = None,
                      transcript_path: str | None = None, started_at: str | None = None,
                      event_id: str | None = None) -> dict[str, Any]:
+        """Bind a raw Agent SID and, only with durable proof, a Conversation.
+
+        ``sessions/current_session_id`` remain compatibility routing indexes.
+        The authoritative Card pointer is ``current_conversation_id`` and can
+        only reference a transcript/rollout-backed Conversation.
+        """
         if not sid:
             raise ValueError("sid is required")
         if source not in SESSION_SOURCES:
@@ -966,20 +1728,6 @@ class Store:
         self.initialize()
         with self.transaction() as con:
             prior_event = self._event_row(con, event_id)
-            if prior_event:
-                payload = _loads(prior_event["payload_json"], {})
-                if transcript_path:
-                    con.execute(
-                        "UPDATE sessions SET transcript_path=? "
-                        "WHERE sid=? AND card_id=?",
-                        (transcript_path, sid, prior_event["card_id"]),
-                    )
-                return {
-                    "card_id": prior_event["card_id"],
-                    "sid": payload.get("sid") or sid,
-                    "generation": prior_event["generation"],
-                    "attempt_id": prior_event["attempt_id"],
-                }
             attempt = None
             if launch_token:
                 attempt = con.execute(
@@ -1042,59 +1790,165 @@ class Store:
                         "UPDATE sessions SET source='clear' WHERE sid=?",
                         (sid,),
                     )
-            con.execute(
-                "UPDATE cards SET current_session_id=?,updated_at=? WHERE id=?",
-                (sid, _now(), card_id),
+
+            agent_name = str(agent or card["agent"] or "claude").lower()
+            path = str(transcript_path or "").strip()
+            conversation_id = None
+            boundary = (
+                "clear" if source == "clear" else
+                ("fork" if source == "fork" else
+                 ("import" if source == "import" else "startup"))
             )
+            if path:
+                canonical = _canonical_upstream_id(agent_name, path)
+                conversation_id = _conversation_id(agent_name, canonical)
+                owner = con.execute(
+                    "SELECT card_id FROM conversations "
+                    "WHERE agent=? AND canonical_upstream_id=?",
+                    (agent_name, canonical),
+                ).fetchone()
+                if owner and owner["card_id"] != card_id:
+                    raise ConflictError(
+                        f"Conversation {canonical} belongs to {owner['card_id']}")
+                con.execute(
+                    "INSERT INTO conversations"
+                    "(id,card_id,agent,canonical_upstream_id,transcript_path,"
+                    "boundary,created_at) VALUES(?,?,?,?,?,?,?) "
+                    "ON CONFLICT(agent,canonical_upstream_id) DO UPDATE SET "
+                    "transcript_path=excluded.transcript_path",
+                    (
+                        conversation_id, card_id, agent_name, canonical, path,
+                        boundary, now,
+                    ),
+                )
+            alias = con.execute(
+                "SELECT card_id FROM conversation_aliases "
+                "WHERE agent=? AND raw_session_id=?",
+                (agent_name, sid),
+            ).fetchone()
+            if alias and alias["card_id"] != card_id:
+                raise ConflictError(f"raw SID {sid} belongs to {alias['card_id']}")
             con.execute(
-                "UPDATE terminal_instances SET session_id=?,updated_at=? "
-                "WHERE card_id=? AND generation=?",
-                (sid, _now(), card_id, generation),
+                "INSERT INTO conversation_aliases"
+                "(agent,raw_session_id,conversation_id,card_id,source,persistent,observed_at) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent,raw_session_id) DO UPDATE SET "
+                "conversation_id=COALESCE(excluded.conversation_id,conversation_id),"
+                "source=excluded.source,persistent=MAX(persistent,excluded.persistent),"
+                "observed_at=excluded.observed_at",
+                (
+                    agent_name, sid, conversation_id, card_id, source,
+                    int(bool(conversation_id)), now,
+                ),
             )
+
+            prior_conversation_id = card["current_conversation_id"]
+            conversation_changed = bool(
+                conversation_id and conversation_id != prior_conversation_id)
+            # A raw SID is allowed to seed the legacy route only before any
+            # durable Conversation exists.  It may never replace an established
+            # route until persistent evidence resolves it.
+            route_selected = bool(conversation_id or not card["current_session_id"])
+            if route_selected:
+                con.execute(
+                    "UPDATE cards SET current_session_id=?,"
+                    "current_conversation_id=COALESCE(?,current_conversation_id),"
+                    "updated_at=? WHERE id=?",
+                    (sid, conversation_id, _now(), card_id),
+                )
+                con.execute(
+                    "UPDATE terminal_instances SET session_id=?,updated_at=? "
+                    "WHERE card_id=? AND generation=?",
+                    (sid, _now(), card_id, generation),
+                )
             # One current Card holder may span a Codex /new or equivalent
             # rollout replacement. Terminal/holder instance ledgers remain the
             # same process instances, while their current Session projection
             # must follow the newly bound driver. Adapter history stays in its
             # immutable instance table.
-            con.execute(
-                "UPDATE terminal_runtime SET session_id=?,updated_at=? "
-                "WHERE card_id=? AND generation=?",
-                (sid, _now(), card_id, generation),
-            )
-            con.execute(
-                "UPDATE terminal_holder_instances SET session_id=?,updated_at=? "
-                "WHERE card_id=? AND generation=? AND state IN ('reserved','active')",
-                (sid, _now(), card_id, generation),
-            )
+            if route_selected:
+                con.execute(
+                    "UPDATE terminal_runtime SET session_id=?,updated_at=? "
+                    "WHERE card_id=? AND generation=?",
+                    (sid, _now(), card_id, generation),
+                )
+                con.execute(
+                    "UPDATE terminal_holder_instances SET session_id=?,updated_at=? "
+                    "WHERE card_id=? AND generation=? AND state IN ('reserved','active')",
+                    (sid, _now(), card_id, generation),
+                )
             if attempt:
                 con.execute(
                     "UPDATE launch_attempts SET phase='ready',phase_since=?,updated_at=? WHERE id=?",
                     (_now(), _now(), attempt["id"]),
                 )
-            self._event(con, "SessionBound", card_id=card_id,
-                        attempt_id=attempt["id"] if attempt else card["current_attempt_id"],
-                        generation=generation, payload={"sid": sid, "agent": agent, "source": source},
-                        event_id=event_id)
-            return {"card_id": card_id, "sid": sid, "generation": generation,
-                    "attempt_id": attempt["id"] if attempt else card["current_attempt_id"]}
+            if not prior_event:
+                self._event(
+                    con, "ConversationBound" if conversation_id else "RawSessionObserved",
+                    card_id=card_id,
+                    attempt_id=attempt["id"] if attempt else card["current_attempt_id"],
+                    generation=generation,
+                    payload={
+                        "sid": sid, "agent": agent_name, "source": source,
+                        "conversation_id": conversation_id,
+                        "persistent": bool(conversation_id),
+                    },
+                    event_id=event_id,
+                )
+            if (conversation_changed and prior_conversation_id
+                    and source in {"clear", "startup"}):
+                projection = self._projection(card)
+                # Hash-named Hook files may drain out of order.  A delayed
+                # SessionStart(clear) repairs Conversation/source identity but
+                # cannot roll a newer accepted Prompt back to first_prompt.
+                causal = not projection.activity_since or str(now) >= str(
+                    projection.activity_since)
+                next_projection = (
+                    reduce_card(
+                        projection,
+                        LifecycleEvent("ConversationCleared", now),
+                    ) if causal else projection
+                )
+                con.execute(
+                    "UPDATE turns SET finished_at=?,outcome='interrupted' "
+                    "WHERE card_id=? AND finished_at IS NULL AND started_at<=?",
+                    (now, card_id, now),
+                )
+                if next_projection != projection:
+                    self._write_projection(con, card_id, next_projection, now)
+                self._event(
+                    con, "ConversationCleared", card_id=card_id,
+                    attempt_id=attempt["id"] if attempt else card["current_attempt_id"],
+                    generation=generation,
+                    payload={
+                        "conversation_id": conversation_id, "sid": sid,
+                        "projection_applied": causal,
+                    },
+                    event_id=(event_id + "::cleared") if event_id else None,
+                )
+            return {
+                "card_id": card_id, "sid": sid,
+                "conversation_id": conversation_id,
+                "generation": generation,
+                "attempt_id": attempt["id"] if attempt else card["current_attempt_id"],
+            }
 
     def record_attention(self, *, card_id: str, sid: str | None, phase: str,
                          reason: str | None = None, unread: bool | None = None,
                          generation: int | None = None, event_id: str | None = None,
                          observed_at: str | None = None,
-                         transcript_path: str | None = None) -> bool:
+                         transcript_path: str | None = None,
+                         runtime_id: str | None = None,
+                         turn_id: str | None = None) -> bool:
+        """Compatibility adapter from old attention phases to DD-059 events.
+
+        It deliberately does not preserve the old semantics: SessionStart,
+        SessionEnd, missing Runtime evidence, and timeouts cannot manufacture
+        ``idle`` or any other current Card state.
+        """
         if phase not in ATTENTION_PHASES:
             raise ValueError(f"invalid attention phase: {phase}")
         self.initialize()
         with self.transaction() as con:
-            if self._event_row(con, event_id):
-                if sid and transcript_path:
-                    con.execute(
-                        "UPDATE sessions SET transcript_path=? "
-                        "WHERE sid=? AND card_id=?",
-                        (transcript_path, sid, card_id),
-                    )
-                return False
             card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
             if not card:
                 raise KeyError(card_id)
@@ -1104,64 +1958,44 @@ class Store:
                 owner = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
                 if owner and owner["card_id"] != card_id:
                     raise ConflictError(f"session {sid} belongs to another card")
-                if card["current_session_id"] and card["current_session_id"] != sid:
-                    raise StaleGenerationError(
-                        f"session {sid} is historical; current is {card['current_session_id']}")
                 if transcript_path:
                     con.execute(
                         "UPDATE sessions SET transcript_path=? "
                         "WHERE sid=? AND card_id=?",
                         (transcript_path, sid, card_id),
                     )
-            now = _now()
-            observed = _iso(observed_at) if observed_at is not None else now
-            unread_value = int(unread if unread is not None else phase == "done_unread")
-            prior = con.execute(
-                "SELECT sid,phase,phase_since,observed_at FROM attention WHERE card_id=?",
-                (card_id,),
-            ).fetchone()
-            # A delayed hook must be audited/consumed but may not roll the
-            # projection backwards. Fixed-width UTC timestamps compare
-            # lexicographically; inbox writers use exactly that format.
-            if prior and str(prior["observed_at"] or "") > observed:
-                self._event(
-                    con, "StaleAttentionIgnored", card_id=card_id,
-                    attempt_id=card["current_attempt_id"],
-                    generation=int(card["generation"]),
-                    payload={
-                        "sid": sid, "phase": phase, "reason": reason,
-                        "observed_at": observed,
-                        "current_observed_at": prior["observed_at"],
-                    },
-                    event_id=event_id, created_at=observed,
-                )
-                return False
-            phase_since = observed
-            if (prior and prior["phase"] == phase
-                    and (prior["sid"] or None) == (sid or None)):
-                phase_since = prior["phase_since"] or observed
-            con.execute(
-                "INSERT INTO attention"
-                "(card_id,sid,phase,reason,unread,phase_since,observed_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(card_id) DO UPDATE SET sid=excluded.sid,phase=excluded.phase,"
-                "reason=excluded.reason,unread=excluded.unread,"
-                "phase_since=excluded.phase_since,observed_at=excluded.observed_at,"
-                "updated_at=excluded.updated_at",
-                (card_id, sid, phase, reason, unread_value, phase_since, observed, now),
-            )
-            event_type = {
-                "running": "TurnStarted", "done_unread": "TurnStopped",
-                "needs_user": "AttentionNeeded", "idle": "AttentionAcknowledged",
-            }.get(phase, "AttentionChanged")
-            return self._event(con, event_type, card_id=card_id,
-                               attempt_id=card["current_attempt_id"],
-                               generation=int(card["generation"]),
-                               payload={
-                                   "sid": sid, "phase": phase, "reason": reason,
-                                   "observed_at": observed,
-                               },
-                               event_id=event_id, created_at=observed)
+            before_revision = int(card["revision"])
+            selected_runtime = runtime_id or card["activity_runtime_id"]
+            selected_turn = turn_id or card["activity_turn_id"]
+
+        domain_event = None
+        if phase == "running":
+            domain_event = "TurnStarted" if selected_runtime else "EvidenceConflict"
+            if selected_runtime and not selected_turn:
+                selected_turn = "turn::" + str(uuid.uuid5(
+                    uuid.NAMESPACE_URL, event_id or str(uuid.uuid4())))
+        elif phase == "done_unread":
+            domain_event = "TurnCompleted" if selected_turn else "EvidenceConflict"
+        elif phase == "needs_user":
+            domain_event = "UserInputRequired"
+        elif phase == "error":
+            domain_event = "TurnFailed" if selected_turn else "EvidenceConflict"
+        elif phase == "idle" and reason in {"user_deferred", "migration_confirmed"}:
+            domain_event = "CardIdled"
+        elif phase in {"ended", "unknown", "not_started", "idle"}:
+            domain_event = "SessionEnded"
+        if domain_event is None:
+            return False
+        result = self.apply_lifecycle(
+            card_id, domain_event,
+            reason=reason,
+            runtime_id=selected_runtime,
+            turn_id=selected_turn,
+            expected_generation=generation,
+            observed_at=observed_at,
+            event_id=event_id,
+        )
+        return int(result["revision"]) != before_revision
 
     def record_candidate_stop(self, *, card_id: str, sid: str,
                               generation: int, terminal_state: str | None,
@@ -2237,100 +3071,49 @@ class Store:
             return state
 
     def set_work_state(self, card_id: str, state: str, *,
+                       snoozed_until: str | None = None,
                        close_workbench: bool | None = None,
                        profile: str = "default",
                        expected_generation: int | None = None,
                        event_id: str | None = None) -> dict[str, Any]:
-        """Commit one user-visible Card lifecycle transition.
-
-        Card commands must update the control plane before compatibility files
-        are projected back to legacy readers.  Keeping this write here prevents
-        ``/api/park`` or ``/api/archive`` from reporting success while the
-        authoritative Card remains active.
-        """
+        """Compatibility command adapter for the DD-059 WorkState reducer."""
         state = str(state or "").strip().lower()
-        if state not in WORK_STATES:
+        accepted = WORK_STATES | {
+            "parked", "completed", "deleting", "deleted",
+        }
+        if state not in accepted:
             raise ValueError(f"invalid work state: {state}")
         self.initialize()
-        with self.transaction() as con:
-            prior_event = self._event_row(con, event_id)
-            if prior_event:
-                row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
-                if not row:
-                    raise KeyError(card_id)
-                return dict(row)
-            row = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
-            if not row:
-                raise KeyError(card_id)
-            generation = int(row["generation"])
-            if (expected_generation is not None
-                    and int(expected_generation) != generation):
-                raise StaleGenerationError(
-                    f"expected generation {expected_generation}, current {generation}")
-            previous = str(row["work_state"] or "active")
-            previous_policy = str(row["runtime_policy"] or "active")
-            runtime_policy = (
-                "active" if state == "active" else "hibernated"
-            )
-            if previous == "deleted" and state == "deleting":
-                # A retried two-phase delete may replay its begin step after
-                # the prior request already finalized. Never move the terminal
-                # tombstone backwards.
-                return dict(row)
-            if previous == "deleted" and state != "deleted":
-                raise InvalidTransitionError(
-                    f"deleted Card {card_id} cannot transition to {state}")
-            if previous == "deleting" and state not in {"deleting", "deleted"}:
-                raise InvalidTransitionError(
-                    f"deleting Card {card_id} can only transition to deleted")
-            should_close = (
-                state in {"parked", "completed", "archived", "deleting", "deleted"}
-                if close_workbench is None else bool(close_workbench)
-            )
-            if previous != state or previous_policy != runtime_policy:
-                con.execute(
-                    "UPDATE cards SET work_state=?,runtime_policy=?,updated_at=? "
-                    "WHERE id=?",
-                    (state, runtime_policy, _now(), card_id),
-                )
-            if should_close:
-                current = self._workbench_row(con, profile)
-                if card_id in current["open_card_ids"]:
-                    self._apply_workbench_locked(con, profile, "close", card_id)
-            event_type = {
-                "active": "CardActivated",
-                "parked": "CardParked",
-                "completed": "CardCompleted",
-                "archived": "CardArchived",
-                "deleting": "CardDeleting",
-                "deleted": "CardDeleted",
-            }[state]
-            payload = {
-                "previous": previous,
-                "state": state,
-                "previous_runtime_policy": previous_policy,
-                "runtime_policy": runtime_policy,
-            }
-            if previous != state or previous_policy != runtime_policy:
-                self._event(
-                    con, event_type, card_id=card_id,
-                    generation=generation,
-                    payload=payload,
-                    event_id=event_id,
-                )
-            elif event_id:
-                # A command that confirms the already-current state is still a
-                # consumed idempotency key. Otherwise the same delayed HTTP
-                # retry could mutate the Card after a later opposite command.
-                self._event(
-                    con, "CardWorkStateConfirmed", card_id=card_id,
-                    generation=generation,
-                    payload=payload,
-                    event_id=event_id,
-                )
-            return dict(con.execute(
-                "SELECT * FROM cards WHERE id=?", (card_id,),
-            ).fetchone())
+        card = self.card(card_id)
+        if not card:
+            raise KeyError(card_id)
+        if card.get("deleted_at"):
+            if state in {"deleting", "deleted"}:
+                return card
+            raise InvalidTransitionError(f"deleted Card {card_id} cannot transition")
+        if state in {"deleting", "deleted"}:
+            event_type = "CardDeleted"
+        elif state in {"parked", "snoozed"}:
+            event_type = "CardSnoozed"
+        elif state in {"completed", "archived"}:
+            event_type = "CardArchived"
+        elif card["work_state"] == "snoozed":
+            event_type = "CardContinued"
+        elif card["work_state"] == "archived":
+            event_type = "CardRestored"
+        elif card.get("agent_activity") == "idle":
+            event_type = "CardReactivated"
+        else:
+            # A repeated active command is an explicit re-focus, never idle.
+            event_type = "CardReactivated"
+        return self.apply_lifecycle(
+            card_id, event_type,
+            until=snoozed_until,
+            expected_generation=expected_generation,
+            event_id=event_id,
+            close_workbench=close_workbench,
+            profile=profile,
+        )
 
     def replace_workbench(self, open_card_ids: list[str], active_card_id: str | None, *,
                           profile: str = "default", event_id: str | None = None) -> dict[str, Any]:
@@ -2586,9 +3369,9 @@ class Store:
     def cards(self, *, include_deleted: bool = False) -> list[dict[str, Any]]:
         """Return the small control-plane projection, not transcript content."""
         self.initialize()
-        where = "" if include_deleted else "WHERE c.work_state != 'deleted'"
+        where = "" if include_deleted else "WHERE c.deleted_at IS NULL"
         with self.connection() as con:
-            return [dict(row) for row in con.execute(
+            rows = [dict(row) for row in con.execute(
                 "SELECT c.*,a.phase AS attempt_phase,a.phase_since,a.error_code,a.error_detail,"
                 "n.phase AS attention_phase,n.reason AS attention_reason,"
                 "n.unread,n.phase_since AS attention_since,"
@@ -2598,6 +3381,36 @@ class Store:
                 "LEFT JOIN attention n ON n.card_id=c.id " + where +
                 " ORDER BY c.updated_at DESC,c.id"
             )]
+        by_parent: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            if row.get("parent_id"):
+                by_parent.setdefault(str(row["parent_id"]), []).append(row)
+
+        def family_counts(card_id: str, trail: set[str] | None = None) -> dict[str, int]:
+            counts = {
+                "total": 0, "idle": 0, "running": 0,
+                "needs_user": 0, "done_unread": 0,
+                "snoozed": 0, "archived": 0,
+            }
+            trail = set(trail or ()) | {card_id}
+            for child in by_parent.get(card_id, []):
+                child_id = str(child["id"])
+                if child_id in trail:
+                    continue
+                counts["total"] += 1
+                key = (str(child.get("agent_activity") or "")
+                       if child.get("work_state") == "active"
+                       else str(child.get("work_state") or ""))
+                if key in counts:
+                    counts[key] += 1
+                nested = family_counts(child_id, trail)
+                for name, value in nested.items():
+                    counts[name] += value
+            return counts
+
+        for row in rows:
+            row["family_attention"] = family_counts(str(row["id"]))
+        return rows
 
     def portable_snapshot(self) -> dict[str, Any]:
         """Export machine-independent Card state for a ``.straypack``.
@@ -2613,6 +3426,7 @@ class Store:
                 "control_plane_schema": SCHEMA_VERSION,
                 "cards": [],
                 "sessions": [],
+                "conversations": [],
                 "workbenches": [{
                     "profile": "default", "open_card_ids": [],
                     "active_card_id": None, "open_tab_refs": [],
@@ -2624,12 +3438,18 @@ class Store:
             }
         card_columns = (
             "id", "name", "agent", "cwd", "parent_id", "worktree",
-            "work_state", "current_session_id", "generation", "created_at",
-            "updated_at",
+            "work_state", "snoozed_until", "archived_at", "agent_activity",
+            "activity_reason", "activity_since", "current_conversation_id",
+            "revision", "deleted_at", "current_session_id", "generation",
+            "created_at", "updated_at",
         )
         session_columns = (
             "sid", "card_id", "ordinal", "agent", "source",
             "transcript_path", "started_at", "ended_at",
+        )
+        conversation_columns = (
+            "id", "card_id", "agent", "canonical_upstream_id",
+            "transcript_path", "boundary", "created_at",
         )
         override_columns = (
             "card_id", "resource_id", "hidden", "title", "pinned",
@@ -2662,6 +3482,12 @@ class Store:
                     "SELECT * FROM sessions ORDER BY card_id,ordinal,sid"
                 )
             ]
+            conversations = [
+                {column: row[column] for column in conversation_columns}
+                for row in con.execute(
+                    "SELECT * FROM conversations ORDER BY card_id,created_at,id"
+                )
+            ]
             workbenches = []
             for row in con.execute("SELECT * FROM workbench_state ORDER BY profile"):
                 workbenches.append({
@@ -2687,6 +3513,36 @@ class Store:
                     "ORDER BY card_id,dependent_resource_id,prerequisite_resource_id"
                 )
             ]
+            # A portable pack deliberately contains no Runtime/Turn ledger.
+            # Therefore it cannot truthfully preserve ``running`` or a raw SID
+            # as the current durable Conversation route on another machine.
+            conversation_by_id = {
+                str(row["id"]): row for row in conversations
+            }
+            sessions_by_card: dict[str, list[dict[str, Any]]] = {}
+            for session in sessions:
+                sessions_by_card.setdefault(str(session["card_id"]), []).append(session)
+            for card in cards:
+                if card.get("deleted_at") or card.get("work_state") != "active":
+                    card["agent_activity"] = None
+                    card["activity_reason"] = None
+                    card["activity_since"] = None
+                elif card.get("agent_activity") == "running":
+                    card["agent_activity"] = "needs_user"
+                    card["activity_reason"] = "status_uncertain"
+                conversation = conversation_by_id.get(
+                    str(card.get("current_conversation_id") or ""))
+                durable_sid = None
+                if conversation:
+                    canonical = str(conversation.get("canonical_upstream_id") or "")
+                    for session in sessions_by_card.get(str(card["id"]), []):
+                        path = str(session.get("transcript_path") or "")
+                        if path and _canonical_upstream_id(
+                                str(session.get("agent") or "claude"), path) == canonical:
+                            durable_sid = str(session["sid"])
+                            if durable_sid == str(card.get("current_session_id") or ""):
+                                break
+                card["current_session_id"] = durable_sid
         finally:
             con.close()
         return {
@@ -2694,6 +3550,7 @@ class Store:
             "control_plane_schema": schema,
             "cards": cards,
             "sessions": sessions,
+            "conversations": conversations,
             "workbenches": workbenches,
             "resource_overrides": overrides,
             "resource_dependency_overrides": dependency_overrides,
@@ -2713,11 +3570,13 @@ class Store:
             raise ValueError("unsupported portable control-plane snapshot")
         cards = snapshot.get("cards")
         sessions = snapshot.get("sessions")
+        conversations = snapshot.get("conversations") or []
         workbenches = snapshot.get("workbenches")
         overrides = snapshot.get("resource_overrides")
         dependency_overrides = snapshot.get("resource_dependency_overrides") or []
         if not all(isinstance(value, list) for value in (
-                cards, sessions, workbenches, overrides, dependency_overrides)):
+                cards, sessions, conversations, workbenches, overrides,
+                dependency_overrides)):
             raise ValueError("portable snapshot sections must be lists")
 
         def unique(rows: list[Any], key: str, section: str) -> dict[str, dict[str, Any]]:
@@ -2728,11 +3587,12 @@ class Store:
                 identity = str(value[key])
                 if identity in indexed:
                     raise ValueError(f"duplicate {section} identity: {identity}")
-                indexed[identity] = value
+                indexed[identity] = dict(value)
             return indexed
 
         card_rows = unique(cards, "id", "card")
         session_rows = unique(sessions, "sid", "session")
+        conversation_rows = unique(conversations, "id", "conversation")
         workbench_rows = unique(workbenches, "profile", "workbench")
         override_rows: dict[tuple[str, str], dict[str, Any]] = {}
         for value in overrides:
@@ -2760,6 +3620,21 @@ class Store:
         for cid, card in card_rows.items():
             if card.get("work_state") not in WORK_STATES:
                 raise ValueError(f"invalid work_state for {cid}")
+            if card.get("deleted_at") or card.get("work_state") != "active":
+                card["agent_activity"] = None
+                card["activity_reason"] = None
+                card["activity_since"] = None
+            elif card.get("agent_activity") == "running":
+                # Runtime ownership is not portable; fail safe to a user-visible
+                # uncertainty instead of importing a permanently running Card.
+                card["agent_activity"] = "needs_user"
+                card["activity_reason"] = "status_uncertain"
+            elif card.get("agent_activity") not in AGENT_ACTIVITIES:
+                raise ValueError(f"invalid agent_activity for {cid}")
+            card["runtime_policy"] = (
+                "hibernated" if card.get("deleted_at")
+                or card.get("work_state") != "active" else "active"
+            )
             try:
                 if int(card.get("generation") or 0) < 0:
                     raise ValueError
@@ -2769,6 +3644,19 @@ class Store:
             if parent_id and parent_id not in card_rows:
                 raise ValueError(f"missing parent Card {parent_id} for {cid}")
         session_ordinals: set[tuple[str, int]] = set()
+        canonical_conversations: set[tuple[str, str]] = set()
+        for conversation_id, conversation in conversation_rows.items():
+            if conversation.get("card_id") not in card_rows:
+                raise ValueError(
+                    f"missing Card for Conversation {conversation_id}")
+            key = (
+                str(conversation.get("agent") or ""),
+                str(conversation.get("canonical_upstream_id") or ""),
+            )
+            if not all(key) or key in canonical_conversations:
+                raise ValueError(
+                    f"invalid or duplicate Conversation identity: {conversation_id}")
+            canonical_conversations.add(key)
         for sid, session in session_rows.items():
             if session.get("card_id") not in card_rows:
                 raise ValueError(f"missing Card for Session {sid}")
@@ -2786,6 +3674,30 @@ class Store:
             sid = card.get("current_session_id")
             if sid and (sid not in session_rows or session_rows[sid].get("card_id") != cid):
                 raise ValueError(f"invalid current Session {sid} for {cid}")
+            conversation_id = card.get("current_conversation_id")
+            if conversation_id and (
+                    conversation_id not in conversation_rows
+                    or conversation_rows[conversation_id].get("card_id") != cid):
+                raise ValueError(
+                    f"invalid current Conversation {conversation_id} for {cid}")
+            if conversation_id:
+                conversation = conversation_rows[conversation_id]
+                candidates = [
+                    session for session in session_rows.values()
+                    if session.get("card_id") == cid
+                    and session.get("transcript_path")
+                    and _canonical_upstream_id(
+                        str(session.get("agent") or "claude"),
+                        str(session["transcript_path"]),
+                    ) == str(conversation.get("canonical_upstream_id") or "")
+                ]
+                if not candidates:
+                    raise ValueError(
+                        f"current Conversation has no durable Session alias for {cid}")
+                if not sid or not any(candidate["sid"] == sid for candidate in candidates):
+                    card["current_session_id"] = str(candidates[-1]["sid"])
+            else:
+                card["current_session_id"] = None
         for (cid, _resource_id) in override_rows:
             if cid not in card_rows:
                 raise ValueError(f"missing Card for resource override: {cid}")
@@ -2839,7 +3751,8 @@ class Store:
                 raise ValueError(f"invalid Workbench revision: {profile}") from None
 
         self.initialize()
-        counts = {"cards": 0, "sessions": 0, "workbenches": 0,
+        counts = {"cards": 0, "sessions": 0, "conversations": 0,
+                  "workbenches": 0,
                   "resource_overrides": 0,
                   "resource_dependency_overrides": 0, "skipped": 0}
 
@@ -2849,12 +3762,18 @@ class Store:
 
         card_compare = (
             "id", "name", "agent", "cwd", "parent_id", "worktree",
-            "work_state", "current_session_id", "generation", "created_at",
-            "updated_at",
+            "work_state", "snoozed_until", "archived_at", "agent_activity",
+            "activity_reason", "activity_since", "current_conversation_id",
+            "revision", "deleted_at", "runtime_policy", "current_session_id", "generation",
+            "created_at", "updated_at",
         )
         session_compare = (
             "sid", "card_id", "ordinal", "agent", "source",
             "transcript_path", "started_at", "ended_at",
+        )
+        conversation_compare = (
+            "id", "card_id", "agent", "canonical_upstream_id",
+            "transcript_path", "boundary", "created_at",
         )
         override_compare = (
             "card_id", "resource_id", "hidden", "title", "pinned",
@@ -2885,6 +3804,19 @@ class Store:
                     counts["skipped"] += 1
                 else:
                     raise ConflictError(f"Session id conflict: {sid}")
+
+            new_conversations: list[dict[str, Any]] = []
+            for conversation_id, conversation in conversation_rows.items():
+                existing = con.execute(
+                    "SELECT * FROM conversations WHERE id=?", (conversation_id,),
+                ).fetchone()
+                if not existing:
+                    new_conversations.append(conversation)
+                elif same(existing, conversation, conversation_compare):
+                    counts["skipped"] += 1
+                else:
+                    raise ConflictError(
+                        f"Conversation id conflict: {conversation_id}")
 
             pending_workbenches: list[dict[str, Any]] = []
             for profile, workbench in workbench_rows.items():
@@ -2954,6 +3886,7 @@ class Store:
                 return {
                     "ok": True, "dry_run": True,
                     "cards": len(new_cards), "sessions": len(new_sessions),
+                    "conversations": len(new_conversations),
                     "workbenches": len(pending_workbenches),
                     "resource_overrides": len(new_overrides),
                     "resource_dependency_overrides": len(new_dependency_overrides),
@@ -2965,16 +3898,39 @@ class Store:
             for card in new_cards:
                 con.execute(
                     "INSERT INTO cards"
-                    "(id,name,agent,cwd,parent_id,worktree,work_state,current_session_id,"
+                    "(id,name,agent,cwd,parent_id,worktree,work_state,snoozed_until,"
+                    "archived_at,agent_activity,activity_reason,activity_since,"
+                    "current_conversation_id,revision,deleted_at,runtime_policy,current_session_id,"
                     "current_attempt_id,generation,legacy_token,created_at,updated_at) "
-                    "VALUES(?,?,?,?,NULL,?, ?,NULL,NULL,?,NULL,?,?)",
+                    "VALUES(?,?,?,?,NULL,?,?,?,?,?,?,?, ?,?, ?,?,NULL,NULL,?,NULL,?,?)",
                     (card["id"], str(card.get("name") or ""),
                      str(card.get("agent") or "claude"), str(card.get("cwd") or ""),
                      card.get("worktree"), card["work_state"],
+                     card.get("snoozed_until"), card.get("archived_at"),
+                     ((card.get("agent_activity") or "needs_user")
+                      if card["work_state"] == "active" else None),
+                     ((card.get("activity_reason") or "status_uncertain")
+                      if card["work_state"] == "active" else None),
+                     ((_iso(card.get("activity_since"))
+                       if card.get("activity_since") else _iso(card.get("updated_at")))
+                      if card["work_state"] == "active" else None),
+                     card.get("current_conversation_id"),
+                     max(1, int(card.get("revision") or 1)),
+                     card.get("deleted_at"),
+                     card["runtime_policy"],
                      max(0, int(card.get("generation") or 0)),
                      _iso(card.get("created_at")), _iso(card.get("updated_at"))),
                 )
                 counts["cards"] += 1
+            for conversation in new_conversations:
+                con.execute(
+                    "INSERT INTO conversations"
+                    "(id,card_id,agent,canonical_upstream_id,transcript_path,"
+                    "boundary,created_at) VALUES(?,?,?,?,?,?,?)",
+                    tuple(conversation.get(column)
+                          for column in conversation_compare),
+                )
+                counts["conversations"] += 1
             for card in new_cards:
                 con.execute(
                     "UPDATE cards SET parent_id=? WHERE id=?",
@@ -2989,6 +3945,30 @@ class Store:
                      str(session.get("agent") or "claude"), session["source"],
                      session.get("transcript_path"), _iso(session.get("started_at")),
                      _iso(session["ended_at"]) if session.get("ended_at") else None),
+                )
+                path = str(session.get("transcript_path") or "").strip()
+                conversation_id = None
+                if path:
+                    canonical = _canonical_upstream_id(
+                        str(session.get("agent") or "claude"), path)
+                    conversation = con.execute(
+                        "SELECT id FROM conversations WHERE agent=? "
+                        "AND canonical_upstream_id=? AND card_id=?",
+                        (
+                            str(session.get("agent") or "claude"), canonical,
+                            session["card_id"],
+                        ),
+                    ).fetchone()
+                    conversation_id = conversation["id"] if conversation else None
+                con.execute(
+                    "INSERT OR IGNORE INTO conversation_aliases"
+                    "(agent,raw_session_id,conversation_id,card_id,source,"
+                    "persistent,observed_at) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        str(session.get("agent") or "claude"), session["sid"],
+                        conversation_id, session["card_id"], session["source"],
+                        int(bool(conversation_id)), _iso(session.get("started_at")),
+                    ),
                 )
                 counts["sessions"] += 1
             for card in new_cards:
@@ -3069,7 +4049,7 @@ class Store:
                         if row["id"] == card.get("current_attempt_id")), None)
         terminal = next((row for row in reversed(card["terminals"])
                          if int(row["generation"]) == int(card["generation"])), None)
-        if card.get("current_session_id"):
+        if card.get("current_conversation_id"):
             conversation = "bound"
         elif attempt and attempt["phase"] not in ("failed", "cancelled"):
             conversation = "binding"
@@ -3082,7 +4062,7 @@ class Store:
             "attempt": attempt,
             "terminal": terminal,
             "conversation_phase": conversation,
-            "attention_phase": (card.get("attention") or {}).get("phase") or "unknown",
+            "attention_phase": card.get("agent_activity"),
             "events": self.events(card_id),
         }
 
@@ -3094,6 +4074,15 @@ class Store:
                 return None
             card["sessions"] = [dict(x) for x in con.execute(
                 "SELECT * FROM sessions WHERE card_id=? ORDER BY ordinal", (card_id,))]
+            card["conversations"] = [dict(x) for x in con.execute(
+                "SELECT * FROM conversations WHERE card_id=? ORDER BY created_at,id",
+                (card_id,))]
+            card["runtimes"] = [dict(x) for x in con.execute(
+                "SELECT * FROM runtimes WHERE card_id=? ORDER BY started_at,id",
+                (card_id,))]
+            card["turns"] = [dict(x) for x in con.execute(
+                "SELECT * FROM turns WHERE card_id=? ORDER BY started_at,id",
+                (card_id,))]
             card["attempts"] = [dict(x) for x in con.execute(
                 "SELECT * FROM launch_attempts WHERE card_id=? ORDER BY generation", (card_id,))]
             card["terminals"] = [dict(x) for x in con.execute(
@@ -3172,7 +4161,9 @@ class Store:
     def snapshot(self) -> dict[str, Any]:
         self.initialize()
         with self.connection() as con:
-            tables = ("cards", "sessions", "launch_attempts", "terminal_instances",
+            tables = ("cards", "sessions", "conversations", "conversation_aliases",
+                      "runtimes", "turns", "cleanup_jobs",
+                      "launch_attempts", "terminal_instances",
                       "terminal_runtime", "terminal_adapter_instances",
                       "terminal_holder_instances",
                       "attention", "resource_overrides",
@@ -3202,6 +4193,34 @@ class Store:
                 "JOIN launch_attempts a ON a.id=c.current_attempt_id "
                 "WHERE c.generation != a.generation"):
                 errors.append({"code": "generation_mismatch", **dict(row)})
+            for row in con.execute(
+                "SELECT c.id,c.current_conversation_id FROM cards c "
+                "LEFT JOIN conversations v ON v.id=c.current_conversation_id "
+                "WHERE c.current_conversation_id IS NOT NULL AND "
+                "(v.id IS NULL OR v.card_id!=c.id)"
+            ):
+                errors.append({"code": "invalid_current_conversation", **dict(row)})
+            for row in con.execute(
+                "SELECT id,work_state,agent_activity FROM cards WHERE "
+                "(deleted_at IS NOT NULL AND agent_activity IS NOT NULL) OR "
+                "(deleted_at IS NULL AND work_state='active' AND agent_activity IS NULL) OR "
+                "(deleted_at IS NULL AND work_state IN ('snoozed','archived') "
+                "AND agent_activity IS NOT NULL) OR "
+                "work_state NOT IN ('active','snoozed','archived') OR "
+                "(agent_activity IS NOT NULL AND agent_activity NOT IN "
+                "('idle','running','needs_user','done_unread'))"
+            ):
+                errors.append({"code": "invalid_card_state_sum_type", **dict(row)})
+            for row in con.execute(
+                "SELECT c.id,c.activity_runtime_id,c.activity_turn_id "
+                "FROM cards c LEFT JOIN runtimes r ON r.id=c.activity_runtime_id "
+                "LEFT JOIN turns t ON t.id=c.activity_turn_id "
+                "WHERE (c.activity_runtime_id IS NOT NULL AND "
+                "(r.id IS NULL OR r.card_id!=c.id)) OR "
+                "(c.activity_turn_id IS NOT NULL AND "
+                "(t.id IS NULL OR t.card_id!=c.id))"
+            ):
+                errors.append({"code": "invalid_activity_pointer", **dict(row)})
             for row in con.execute(
                 "SELECT r.identity_key,r.card_id,r.generation,"
                 "c.generation AS card_generation FROM terminal_runtime r "
@@ -3249,7 +4268,7 @@ class Store:
             for row in con.execute(
                 "SELECT r.card_id,r.identity_key,r.route_key,r.holder_name "
                 "FROM terminal_runtime r JOIN cards c ON c.id=r.card_id "
-                "WHERE c.work_state='deleted'"
+                "WHERE c.deleted_at IS NOT NULL"
             ):
                 errors.append({
                     "code": "deleted_card_runtime",
@@ -3260,7 +4279,7 @@ class Store:
                 "h.holder_namespace,h.holder_name,h.state "
                 "FROM terminal_holder_instances h "
                 "JOIN cards c ON c.id=h.card_id "
-                "WHERE c.work_state='deleted' "
+                "WHERE c.deleted_at IS NOT NULL "
                 "AND h.state IN ('reserved','active')"
             ):
                 errors.append({"code": "deleted_card_holder", **dict(row)})
@@ -3268,7 +4287,7 @@ class Store:
                 "SELECT a.card_id,a.id AS adapter_id,a.pid,a.port,a.state "
                 "FROM terminal_adapter_instances a "
                 "JOIN cards c ON c.id=a.card_id "
-                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "WHERE c.runtime_policy='hibernated' AND c.deleted_at IS NULL "
                 "AND a.state IN ('reserved','active','retiring')"
             ):
                 errors.append({"code": "hibernated_card_adapter", **dict(row)})
@@ -3277,12 +4296,13 @@ class Store:
                 "h.holder_namespace,h.holder_name,h.state "
                 "FROM terminal_holder_instances h "
                 "JOIN cards c ON c.id=h.card_id "
-                "WHERE c.runtime_policy='hibernated' AND c.work_state!='deleted' "
+                "WHERE c.runtime_policy='hibernated' AND c.deleted_at IS NULL "
                 "AND h.state IN ('reserved','active')"
             ):
                 errors.append({"code": "hibernated_card_holder", **dict(row)})
             wb = self._workbench_row(con, "default")
-            known = {row[0] for row in con.execute("SELECT id FROM cards")}
+            known = {row[0] for row in con.execute(
+                "SELECT id FROM cards WHERE deleted_at IS NULL")}
             for cid in wb["open_card_ids"]:
                 if cid not in known:
                     errors.append({"code": "unknown_open_card", "card_id": cid})
@@ -3761,12 +4781,25 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
         # Insert identities first and parent edges second.  Legacy source order
         # is arbitrary, while SQLite enforces that every parent already exists.
         for cid, spec in list(card_specs.items()):
-            work_state = "deleted" if cid in deleted_ids else (
-                "parked" if cid in parked_ids else spec.get("work_state", "active"))
+            deleted_at = now if cid in deleted_ids else None
+            work_state = (
+                "archived" if deleted_at else
+                ("snoozed" if cid in parked_ids else spec.get("work_state", "active"))
+            )
+            if work_state not in WORK_STATES:
+                work_state = LEGACY_WORK_STATES.get(str(work_state), "active")
+            activity = "needs_user" if work_state == "active" else None
+            activity_reason = "first_prompt" if work_state == "active" else None
+            runtime_policy = (
+                "active" if work_state == "active" and not deleted_at
+                else "hibernated"
+            )
             con.execute(
                 "INSERT INTO cards"
-                "(id,name,agent,cwd,parent_id,worktree,work_state,generation,legacy_token,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "(id,name,agent,cwd,parent_id,worktree,work_state,agent_activity,"
+                "activity_reason,activity_since,deleted_at,runtime_policy,generation,legacy_token,"
+                "created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "name=CASE WHEN cards.name='' THEN excluded.name ELSE cards.name END,"
                 "agent=excluded.agent,cwd=CASE WHEN cards.cwd='' THEN excluded.cwd ELSE cards.cwd END,"
                 "parent_id=COALESCE(cards.parent_id,excluded.parent_id),"
@@ -3774,6 +4807,8 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                 "legacy_token=COALESCE(cards.legacy_token,excluded.legacy_token),updated_at=excluded.updated_at",
                 (cid, spec.get("name") or "", spec.get("agent") or "claude",
                  spec.get("cwd") or "", None, spec.get("worktree"), work_state,
+                 activity, activity_reason, now if activity else None, deleted_at,
+                 runtime_policy,
                  spec.get("legacy_token"), spec.get("created_at") or now, now),
             )
             imported["cards"] += 1
@@ -3826,7 +4861,51 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                     (sid, cid, ordinal, agent, source_name if source_name in SESSION_SOURCES else "import",
                      transcript, started),
                 )
-            con.execute("UPDATE cards SET current_session_id=? WHERE id=?", (sid, cid))
+            agent_name = str(agent or "claude").lower()
+            path = str(transcript or "").strip()
+            conversation_id = None
+            if path:
+                canonical = _canonical_upstream_id(agent_name, path)
+                conversation_id = _conversation_id(agent_name, canonical)
+                conversation_owner = con.execute(
+                    "SELECT card_id FROM conversations WHERE agent=? "
+                    "AND canonical_upstream_id=?",
+                    (agent_name, canonical),
+                ).fetchone()
+                if conversation_owner and conversation_owner["card_id"] != cid:
+                    conflicts.append({
+                        "kind": "conversation_owner",
+                        "canonical_upstream_id": canonical,
+                        "kept_card_id": conversation_owner["card_id"],
+                        "ignored_card_id": cid,
+                    })
+                    conversation_id = None
+                else:
+                    con.execute(
+                        "INSERT INTO conversations"
+                        "(id,card_id,agent,canonical_upstream_id,transcript_path,"
+                        "boundary,created_at) VALUES(?,?,?,?,?,'import',?) "
+                        "ON CONFLICT(agent,canonical_upstream_id) DO UPDATE SET "
+                        "transcript_path=excluded.transcript_path",
+                        (conversation_id, cid, agent_name, canonical, path, started),
+                    )
+            con.execute(
+                "INSERT INTO conversation_aliases"
+                "(agent,raw_session_id,conversation_id,card_id,source,persistent,observed_at) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent,raw_session_id) DO UPDATE SET "
+                "conversation_id=COALESCE(excluded.conversation_id,conversation_id),"
+                "persistent=MAX(persistent,excluded.persistent),observed_at=excluded.observed_at",
+                (agent_name, sid, conversation_id, cid, "import",
+                 int(bool(conversation_id)), started),
+            )
+            # Raw aliases are diagnostic/routing evidence only. They may never
+            # become the current durable Conversation during migration.
+            if conversation_id:
+                con.execute(
+                    "UPDATE cards SET current_session_id=?,"
+                    "current_conversation_id=?,updated_at=? WHERE id=?",
+                    (sid, conversation_id, now, cid),
+                )
             imported["sessions"] += 1
 
         for token, ent in (created_doc.items() if isinstance(created_doc, dict) else []):
@@ -3913,8 +4992,30 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                      "done_unread": "done_unread"}.get(status, status)
             if phase not in ATTENTION_PHASES:
                 phase = "unknown"
+            if phase == "done_unread":
+                activity, activity_reason = "done_unread", "completed"
+            elif phase == "needs_user":
+                activity, activity_reason = "needs_user", (
+                    rec.get("reason") or "input_required")
+            elif phase == "running":
+                activity, activity_reason = "needs_user", "status_uncertain"
+            elif phase == "error":
+                activity, activity_reason = "needs_user", "turn_failed"
+            else:
+                # Legacy idle/ended/unknown contains no proof that the user
+                # explicitly deferred the Card.
+                activity, activity_reason = "needs_user", "next_step"
             observed = _iso(rec.get("updated_at"))
             phase_since = _iso(rec.get("status_since") or observed)
+            card = con.execute(
+                "SELECT work_state,deleted_at FROM cards WHERE id=?", (cid,),
+            ).fetchone()
+            if card and card["work_state"] == "active" and not card["deleted_at"]:
+                con.execute(
+                    "UPDATE cards SET agent_activity=?,activity_reason=?,"
+                    "activity_since=?,revision=revision+1,updated_at=? WHERE id=?",
+                    (activity, activity_reason, phase_since, observed, cid),
+                )
             con.execute(
                 "INSERT INTO attention"
                 "(card_id,sid,phase,reason,unread,phase_since,observed_at,updated_at) "
@@ -3923,7 +5024,8 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
                 "reason=excluded.reason,unread=excluded.unread,"
                 "phase_since=excluded.phase_since,observed_at=excluded.observed_at,"
                 "updated_at=excluded.updated_at",
-                (cid, sid, phase, rec.get("reason"), int(phase == "done_unread"),
+                (cid, sid, activity, activity_reason,
+                 int(activity == "done_unread"),
                  phase_since, observed, observed),
             )
             imported["attention"] += 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent hook → DD-050 version-neutral Attention inbox.
+"""Agent hook → DD-059 version-neutral lifecycle inbox.
 
 Maps one Claude/Codex hook event to a normalized Attention phase and appends a
 small atomic envelope under ``cache/hook-inbox``.  The long-running serve
@@ -7,7 +7,7 @@ process consumes it with its own loaded schema and is the only SQLite writer.
 Hooks never open or migrate the control-plane database and no longer maintain
 the competing ``cache/live/<sid>.json`` projection.
 
-State machine (verified against the hooks docs, 2026-06-01):
+Adapter mapping (verified against the hooks docs, 2026-08-11):
   UserPromptSubmit                       -> running   (you sent a prompt, AI working)
   Stop (Claude)                          -> done_unread (turn ended)
   Stop (Codex)                           -> candidate done_unread; the serve
@@ -15,18 +15,15 @@ State machine (verified against the hooks docs, 2026-06-01):
                                             task_complete before committing it
   Notification permission_prompt/elicit  -> needs_you (AI blocked on your approval/input)
   Notification idle_prompt               -> (no change; never downgrades done_unread)
-  SessionStart (startup/resume)          -> idle      (opened, nothing running yet),
-                                            BUT never downgrades a pending
-                                            needs_you / done_unread (opening a
-                                            card ≠ acting on it)
-  SessionStart (clear)                   -> idle      (new Session/context in the
-                                            same Card/work surface)
-  SessionEnd                             -> ended
+  SessionStart                           -> identity evidence only
+  SessionStart (clear)                   -> new persistent Conversation; the
+                                            reducer selects first_prompt
+  SessionEnd                             -> audit only
   (other notifications)                  -> ignored   (don't clobber current status)
 
-There is no "thinking" hook, so `running` simply persists from
-UserPromptSubmit until the next Stop. `status_since` lets the UI render
-"running 5m" / "idle 2h".
+There is no "thinking" hook, so `running` persists from UserPromptSubmit until
+the matching Turn boundary.  No Hook or timeout is allowed to create `idle`;
+that state is a user command.
 
 Non-fatal by design: any error is swallowed so it never blocks the hook chain.
 The critical path is one normalized event and one atomic local file write—no
@@ -130,17 +127,18 @@ def _env_int(name: str) -> int | None:
 
 
 def _driver_identity() -> tuple[int | None, int | None]:
-    """Cheap process-group proof carried to the serve-owned inbox drain.
+    """Cheap exact Agent PID candidate carried to the serve-owned drain.
 
     Hooks must not query tmux or SQLite on the synchronous prompt path. The
-    serve owner later matches this pgid + TMUX_PANE against its exact active
-    holder ledger, which distinguishes a foreground Card driver from an
-    unrelated/stale launch token.
+    shell wrappers preserve their Agent caller PID before starting Python;
+    direct Codex hooks use Python's parent.  The serve owner later verifies the
+    PID's live ancestry and start identity against the exact holder ledger.
     """
     try:
-        pid = os.getppid()
+        declared = str(os.environ.get("STRAY_HOOK_DRIVER_PID") or "").strip()
+        pid = int(declared) if declared else os.getppid()
         return pid, os.getpgid(pid)
-    except (AttributeError, OSError):
+    except (AttributeError, OSError, TypeError, ValueError):
         return None, None
 
 

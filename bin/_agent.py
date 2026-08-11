@@ -42,6 +42,34 @@ import shutil
 import uuid
 from pathlib import Path
 
+
+# Background AI must never look like the interactive Driver of the Card which
+# happened to enqueue it.  Claude/Codex hooks are global, so an ephemeral
+# worker may still emit them; stripping the complete foreground identity is the
+# first safety boundary.  The serve-owned RuntimeIdentityGuard remains the
+# authoritative boundary if a future launch path forgets to sanitize.
+FOREGROUND_IDENTITY_ENV = frozenset({
+    "STRAY_CARD_ID", "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN",
+    "STRAY_GENERATION", "STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN",
+    "STRAY_RUNTIME_ID", "STRAY_RUNTIME_NONCE", "STRAY_HOLDER_ID",
+    "STRAY_HOOK_DRIVER_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+    "TMUX", "TMUX_PANE",
+})
+
+
+def background_worker_env(source=None) -> dict[str, str]:
+    """Return an environment which cannot authenticate as a foreground Card.
+
+    Keep cache/repository/model configuration, but remove every Card, Runtime,
+    holder and upstream-session identity.  This helper is deliberately public
+    so the few legacy worker launchers can converge on the same contract.
+    """
+    env = dict(os.environ if source is None else source)
+    for name in FOREGROUND_IDENTITY_ENV:
+        env.pop(name, None)
+    env["STRAY_BACKGROUND_WORKER"] = "1"
+    return env
+
 HOME = Path.home()
 
 # The seam's own view of where transcripts live. STRAY_PROJECTS_DIR override is
@@ -225,9 +253,9 @@ class ClaudeAgent(Agent):
             # Finished a turn, but the human hasn't necessarily come back to it.
             return "done_unread", None
         if event == "SessionStart":
-            return "idle", None
+            return "unknown", None
         if event == "SessionEnd":
-            return "ended", None
+            return "unknown", None
         if event == "Notification":
             nt = payload.get("notification_type") or ""
             if nt in CLAUDE_NEEDS_YOU_NOTIFICATIONS:
@@ -397,9 +425,9 @@ class CodexAgent(Agent):
         if event == "Stop":
             return "done_unread", None
         if event == "SessionStart":
-            return "idle", None
+            return "unknown", None
         if event == "SessionEnd":
-            return "ended", None
+            return "unknown", None
         if event == "PermissionRequest":
             return "needs_you", "等待你授权 / 输入"
         return None, None
@@ -505,8 +533,11 @@ def run_worker(agent: Agent, prompt: str, *, timeout: int, budget: str = "0.50",
                 agent.launcher()] + agent.headless_argv(
             model=agent.worker_model(), budget=budget,
             disallowed_tools="Bash Edit Write Read Glob Grep")
-        r = sp.run(argv, input=prompt, capture_output=True, text=True,
-                   timeout=timeout + 10)
+        r = sp.run(
+            argv, input=prompt, capture_output=True, text=True,
+            timeout=timeout + 10, env=background_worker_env(),
+            start_new_session=True,
+        )
         dur = _t.time() - t0
         if r.returncode != 0:
             return None, r.stderr or "", r.returncode, dur

@@ -21,8 +21,26 @@ def _load_hook():
     return module
 
 
-def _drain(tmp_path, store):
-    return _attention.drain(tmp_path, store)
+def _drain(tmp_path, store, **kwargs):
+    def resolve(envelope):
+        sid = str(envelope.get("sid") or "")
+        card_id = store.card_for_sid(sid)
+        if not card_id:
+            token = str(envelope.get("launch_token") or "")
+            card_id = store.card_for_token(token) if token else None
+        if not card_id:
+            return None
+        return {
+            "card_id": card_id,
+            "proof": "current_holder",
+            "holder_id": "holder::" + card_id,
+            "driver_pid": 42001,
+            "driver_started_at": "Mon Aug 11 10:00:00 2026",
+            "runtime_nonce": "nonce::" + card_id,
+        }
+    return _attention.drain(
+        tmp_path, store, identity_resolver=resolve, **kwargs,
+    )
 
 
 def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_path, monkeypatch):
@@ -48,7 +66,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     assert not (tmp_path / "live").exists()
     assert _drain(tmp_path, store)["applied"] == 1
     assert store.card_for_sid("sid-hook") == created["card_id"]
-    assert store.public_state(created["card_id"])["attention_phase"] == "not_started"
+    assert store.public_state(created["card_id"])["attention_phase"] == "needs_user"
 
     transcript = tmp_path / "hook-rollout.jsonl"
     transcript.write_text(json.dumps({
@@ -111,7 +129,7 @@ def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_pat
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
     assert len([
         event for event in store.events(created["card_id"], limit=20)
-        if event["type"] == "TurnStopped"
+        if event["type"] == "TurnCompleted"
     ]) == 2
 
     # Codex/Claude can repeat SessionStart while restoring the same session.
@@ -165,7 +183,7 @@ def test_claude_turns_use_transcript_metadata_when_turn_id_is_absent(tmp_path, m
     assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
     events = store.events(created["card_id"], limit=20)
     assert len([event for event in events if event["type"] == "TurnStarted"]) == 2
-    assert len([event for event in events if event["type"] == "TurnStopped"]) == 2
+    assert len([event for event in events if event["type"] == "TurnCompleted"]) == 2
 
 
 def test_codex_stop_waits_for_matching_task_complete_and_persists_transcript(
@@ -236,8 +254,8 @@ def test_fresh_codex_stop_is_deferred_without_blocking_the_hook(tmp_path):
         sid="sid-stop-settle", agent="codex", source="external",
         card_id=created["card_id"], event_id="bind-stop-settle",
     )
-    store.record_attention(
-        card_id=created["card_id"], sid="sid-stop-settle", phase="running",
+    store.apply_lifecycle(
+        created["card_id"], "LaunchRequested",
         event_id="start-stop-settle",
     )
     transcript = tmp_path / "settle.jsonl"
@@ -298,6 +316,39 @@ def test_malformed_attention_envelope_is_quarantined(tmp_path):
     assert json.loads(rejected.read_text())["rejection"]
 
 
+def test_late_hook_for_deleted_card_is_audited_without_runtime_revival(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="Deleted 卡", agent="codex", cwd="/repo",
+        idempotency_key="deleted-hook-card",
+    )
+    store.bind_session(
+        sid="sid-deleted", agent="codex", source="startup",
+        card_id=created["card_id"],
+        transcript_path=str(tmp_path / "rollout-deleted.jsonl"),
+        event_id="bind-deleted",
+    )
+    store.apply_lifecycle(
+        created["card_id"], "CardDeleted", event_id="delete-card",
+    )
+    _attention.enqueue(
+        tmp_path, sid="sid-deleted", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="late-deleted-hook", turn_id="late-turn",
+    )
+
+    result = _drain(tmp_path, store)
+
+    assert result["deduplicated"] == 1
+    card = store.card(created["card_id"])
+    assert card["deleted_at"]
+    assert card["runtimes"] == []
+    assert any(
+        event["type"] == "DeletedCardEventIgnored"
+        for event in store.events(created["card_id"])
+    )
+
+
 def test_deferred_unbound_fact_does_not_starve_new_bound_fact(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     created = store.create_card(
@@ -325,11 +376,11 @@ def test_deferred_unbound_fact_does_not_starve_new_bound_fact(tmp_path):
         event="UserPromptSubmit", status="running", event_id=bound_id,
     )
 
-    first = _attention.drain(tmp_path, store, limit=1)
+    first = _drain(tmp_path, store, limit=1)
     assert first["deferred"] == 1
     assert first["_deferred_files"]
 
-    second = _attention.drain(
+    second = _drain(
         tmp_path, store, limit=1,
         skip_files=set(first["_deferred_files"]),
     )

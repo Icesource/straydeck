@@ -2,7 +2,7 @@
 
 **Status**: Implemented and accepted for `main` after isolated validation on port 19876.
 **Date**: 2026-07-19
-**Depends on**: DD-048 的稳定 `card_id` / Session 链；不依赖 DD-048 的 SQLite 迁移完成
+**Depends on**: DD-059 的稳定 `card_id` / Conversation 链；不依赖 DD-059 的 schema 迁移完成
 
 ## 1. 问题
 
@@ -10,7 +10,7 @@
 文件系统视角：
 
 ```text
-DD-048-card-runtime-lifecycle.md
+DD-059-card-and-agent-lifecycle.md
 claude-stray-state-kernel · docs/design/...
 ```
 
@@ -45,13 +45,13 @@ AI 派生展示 ResourcePresentation
 
 | 模块 | 权威内容 | 禁止内容 |
 |---|---|---|
-| DD-048 Card Runtime | Card/Session/Attempt/Terminal/Workbench | 不读取文档内容，不生成资源标题 |
+| DD-059 Card Runtime | Card/Conversation/Runtime/Turn/Terminal/Workbench | 不读取文档内容，不生成资源标题 |
 | Resource Collector | identity、路径、URL、类型、来源证据、fingerprint | 不决定语义重要性 |
 | Resource Enricher | display title、summary、category、importance、confidence | 不修改路径、状态、归属 |
 | Resource Provider | Git/MR/Issue/部署的实时状态 | 不写 AI 文案 |
 | UI | 合并事实、AI 展示和用户覆盖 | 不从 DOM 反推资源事实 |
 
-DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切换 Session、重建 terminal
+DD-049 只消费 DD-059 提供的 `card_id` 和 Conversation 链。关闭 tab、切换 Conversation、重建 terminal
 不改变资源 identity；归档保留索引，删除卡只删除派生展示数据，不删除用户文件。
 
 ## 4. 数据模型
@@ -60,12 +60,12 @@ DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切�
 
 ```jsonc
 {
-  "identity": "file:/abs/worktree/docs/design/DD-048.md",
+  "identity": "file:/abs/worktree/docs/design/DD-059.md",
   "card_id": "card::...",
   "type": "file",
   "kind": "markdown",
-  "raw_title": "DD-048-card-runtime-lifecycle.md",
-  "locator": "state-kernel · docs/design/DD-048.md",
+  "raw_title": "DD-059-card-and-agent-lifecycle.md",
+  "locator": "state-kernel · docs/design/DD-059.md",
   "source": "session_edit",
   "evidence_session_ids": ["019f..."],
   "fingerprint": "sha256:size+mtime+content-prefix",
@@ -80,7 +80,7 @@ DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切�
 
 ```jsonc
 {
-  "identity": "file:/abs/.../DD-048.md",
+  "identity": "file:/abs/.../DD-059.md",
   "fingerprint": "...",
   "prompt_version": 1,
   "display_title": "卡片运行时状态模型与生命周期",
@@ -114,7 +114,7 @@ DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切�
 
 ```jsonc
 {
-  "identity": "file:/abs/.../DD-048.md",
+  "identity": "file:/abs/.../DD-059.md",
   "title": "卡片生命周期总设计",
   "pinned": true,
   "hidden": false
@@ -125,7 +125,7 @@ DD-049 只消费 DD-048 提供的 `card_id` 和 Session 链。关闭 tab、切�
 
 2026-07-30 起该覆盖由 SQLite schema v4 的 `resource_overrides` 以
 `card_id + resource_id` 为键持久化，并拥有自己的 revision。Reader 的
-`open/active/mode/ratio` 仍属于 DD-048 Workbench revision；两者不可混成一份浏览器
+`open/active/mode/ratio` 仍属于 DD-059 Workbench revision；两者不可混成一份浏览器
 快照。旧 `reader_state.json.hidden` 仅由 cache owner 保护的显式
 `control-plane.py import-reader` 离线迁移，运行时不再读取或写回该文件。
 
@@ -159,7 +159,7 @@ Codex 的 `apply_patch` 只能证明“编辑过”，不能覆盖“读取了�
 5. 分支提交：仓库名 + “分支提交”；
 6. 远程资源：已有 artifact title，否则类型 + ref id。
 
-这使 `DD-048-card-runtime-lifecycle.md` 首帧即可显示“DD-048: 卡片运行时状态模型、生命周期与用户流程”，
+这使 `DD-059-card-and-agent-lifecycle.md` 首帧即可显示“DD-059: 卡片运行时状态模型、生命周期与用户流程”，
 AI 只负责把它进一步压缩成适合 280px 右栏的标题与一句摘要。
 
 ## 7. 异步 enrichment
@@ -201,7 +201,7 @@ Codex 必须遵守同一 JSON 契约。
 
 ## 8. 缓存与失败
 
-第一阶段使用 `cache/resource-enrichment.json` 原子持久化；DD-048 SQLite 落地后迁入派生表。
+第一阶段使用 `cache/resource-enrichment.json` 原子持久化；DD-059 SQLite 落地后迁入派生表。
 
 状态：`pending | ready | error`。
 
@@ -280,7 +280,7 @@ LAN 下的本地 HTML/图片/PDF preview 必须在自身 URL 携带当前 `k` to
 - 同一 fingerprint 连续轮询 20 次只启动一个 AI 任务；
 - 文件内容变化只让该资源 stale，不让 reader tab 消失；
 - AI 返回不存在的 identity、虚构状态或超长标题时被拒绝；
-- worker 失败/CLI 缺失时保持机械降级，不影响 DD-048 生命周期；
+- worker 失败/CLI 缺失时保持机械降级，不影响 DD-059 生命周期；
 - 同一卡多个资料能稳定分成关键资料/参考资料/代码变更；
 - 切卡后旧 enrichment 完成不会把 UI 抢回旧卡；
 - Codex 与 Claude worker 都通过契约测试，真实 Docker 用 Codex 完成一次 enrichment。

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """DD-044 切片1 · 桌面壳「数据契约」端到端测试。
 
-桌面壳的菜单栏(Rust feed.rs + bands.rs)消费 serve 的三个端点:
-  /ping  /api/data  /api/live(+ /api/events SSE)。
+桌面壳的菜单栏(Rust feed.rs + bands.rs)以 `/api/data` 的 DD-059 CardView
+为唯一状态源；`/api/events` 只触发及时刷新。
 这个测试启一个**完全隔离**的真 serve(随机端口 + 临时 cache/projects + 隔离
 tmux socket + NO_BG,绝不碰生产 9876),seed 进 mock 卡 + live 记录,然后断言
 这些端点返回的形状/语义正是 bands.rs 解析所依赖的——把 Rust 单测(纯聚合)和
@@ -110,35 +110,36 @@ class DesktopFeedContract(unittest.TestCase):
         self.assertIn("DD-031 子卡合并闭环", names)
         self.assertGreaterEqual(len(names), 5)
 
-    def test_live_statuses_match_seed(self):
-        st, j = get(self.base + "/api/live")
+    def test_card_activity_matches_seed(self):
+        st, j = get(self.base + "/api/data")
         self.assertEqual(st, 200)
-        live = j.get("live", {})
-        self.assertEqual(live.get("sid-merge", {}).get("status"), "needs_you")
-        self.assertEqual(live.get("sid-cr", {}).get("status"), "needs_you")
-        self.assertEqual(live.get("sid-serve", {}).get("status"), "running")
-        self.assertEqual(live.get("sid-cache", {}).get("status"), "running")
+        cards = {
+            init.get("sessions", [None])[0]: init
+            for ws in (j.get("mindmap") or {}).get("workspaces", [])
+            for init in ws.get("initiatives", [])
+        }
+        self.assertEqual(cards["sid-merge"]["agent_activity"], "needs_user")
+        self.assertEqual(cards["sid-cr"]["agent_activity"], "needs_user")
+        self.assertEqual(cards["sid-serve"]["agent_activity"], "running")
+        self.assertEqual(cards["sid-cache"]["agent_activity"], "running")
 
     def test_band_counts_aggregate_to_expected(self):
-        """Replicate bands.rs's join in Python and assert the band counts for the
+        """Replicate bands.rs's CardView fold and assert the band counts for the
         seed_mock cards: 3 needs_you, 3 running, 2 idle (subcards are flat
         initiatives in the mindmap, so they count too). These numbers track
         dev/seed_mock.py — update both together if the seed set changes."""
         _, data = get(self.base + "/api/data")
-        _, livej = get(self.base + "/api/live")
-        live = livej.get("live", {})
         needs = running = idle = 0
         needs_titles = []
         for ws in (data.get("mindmap") or {}).get("workspaces", []):
             for init in ws.get("initiatives", []):
-                sids = init.get("sessions", [])
-                statuses = [live.get(s, {}).get("status") for s in sids]
-                if "needs_you" in statuses:
+                activity = init.get("agent_activity")
+                if activity in ("needs_user", "done_unread"):
                     needs += 1
                     needs_titles.append(init.get("name"))
-                elif "running" in statuses:
+                elif activity == "running":
                     running += 1
-                else:
+                elif activity == "idle":
                     idle += 1
         self.assertEqual(needs, 3, "seed_mock has 3 needs_you cards")
         self.assertEqual(running, 3)
@@ -147,7 +148,7 @@ class DesktopFeedContract(unittest.TestCase):
 
     def test_sse_emits_a_live_frame(self):
         """/api/events must stream a `data: <json>` frame whose payload is the
-        bare live_snapshot dict bands.rs parses with parse_live_payload."""
+        JSON invalidation frame; the native feed then refreshes `/api/data`."""
         req = urllib.request.Request(self.base + "/api/events",
                                      headers={"Accept": "text/event-stream"})
         with urllib.request.urlopen(req, timeout=8) as r:
@@ -160,8 +161,16 @@ class DesktopFeedContract(unittest.TestCase):
                     break
             self.assertIsNotNone(payload, "no SSE data frame within timeout")
             snap = json.loads(payload)
-            self.assertIn("sid-merge", snap)
-            self.assertEqual(snap["sid-merge"]["status"], "needs_you")
+            self.assertIsInstance(snap, dict)
+        _, data = get(self.base + "/api/data")
+        cards = [
+            init
+            for ws in (data.get("mindmap") or {}).get("workspaces", [])
+            for init in ws.get("initiatives", [])
+        ]
+        self.assertTrue(any(
+            init.get("agent_activity") == "needs_user" for init in cards
+        ))
 
 
 if __name__ == "__main__":

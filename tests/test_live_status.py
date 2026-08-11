@@ -79,7 +79,7 @@ def test_counts_codex_response_item_turns():
         assert abs(lt - (now - 7)) < 2
 
 
-def test_fresh_codex_turn_recovers_done_unread_after_a_missed_prompt_hook(monkeypatch):
+def test_live_read_does_not_override_done_unread_from_transcript_mtime(monkeypatch):
     now = time.time()
     status_since = _iso(now - 45)
     monkeypatch.setattr(serve._attention, "read_statuses", lambda *_args, **_kwargs: {
@@ -96,11 +96,11 @@ def test_fresh_codex_turn_recovers_done_unread_after_a_missed_prompt_hook(monkey
 
     snapshot = serve.live_snapshot({"codex-sid"})
 
-    assert snapshot["codex-sid"]["status"] == "running"
-    assert snapshot["codex-sid"]["_inferred"] == "jsonl-fresh"
+    assert snapshot["codex-sid"]["status"] == "done_unread"
+    assert "_inferred" not in snapshot["codex-sid"]
 
 
-def test_active_codex_task_outranks_done_and_transcript_silence(monkeypatch, tmp_path):
+def test_live_read_does_not_override_done_unread_from_rollout_tail(monkeypatch, tmp_path):
     now = time.time()
     status_since = _iso(now - 1800)
     transcript = tmp_path / "active-codex.jsonl"
@@ -130,8 +130,8 @@ def test_active_codex_task_outranks_done_and_transcript_silence(monkeypatch, tmp
 
     snapshot = serve.live_snapshot({"codex-sid"})
 
-    assert snapshot["codex-sid"]["status"] == "running"
-    assert snapshot["codex-sid"]["_inferred"] == "codex-task-active"
+    assert snapshot["codex-sid"]["status"] == "done_unread"
+    assert "_inferred" not in snapshot["codex-sid"]
 
     with transcript.open("a") as handle:
         handle.write(json.dumps({
@@ -230,7 +230,7 @@ def test_clear_sid_never_borrows_previous_session_rollout(monkeypatch, tmp_path)
     assert serve._session_jsonl_path("sid-after-clear") is None
 
 
-def test_current_sid_uses_same_card_terminal_for_pane_truth(monkeypatch, tmp_path):
+def test_live_read_does_not_override_running_from_pane_text(monkeypatch, tmp_path):
     now = time.time()
     status_since = _iso(now - 120)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
@@ -276,11 +276,11 @@ def test_current_sid_uses_same_card_terminal_for_pane_truth(monkeypatch, tmp_pat
     finally:
         serve._TERMINALS.pop("sid-old-route", None)
 
-    assert snapshot["sid-current"]["status"] == "needs_you"
-    assert snapshot["sid-current"]["_inferred"] == "pane-waiting"
+    assert snapshot["sid-current"]["status"] == "running"
+    assert "_inferred" not in snapshot["sid-current"]
 
 
-def test_dead_owned_holder_outranks_stale_codex_task_started(monkeypatch, tmp_path):
+def test_live_read_does_not_override_running_from_one_dead_holder_sample(monkeypatch, tmp_path):
     now = time.time()
     status_since = _iso(now - 3600)
     transcript = tmp_path / "stale-task.jsonl"
@@ -308,8 +308,8 @@ def test_dead_owned_holder_outranks_stale_codex_task_started(monkeypatch, tmp_pa
 
     snapshot = serve.live_snapshot({"sid-dead-holder"})
 
-    assert snapshot["sid-dead-holder"]["status"] == "idle"
-    assert snapshot["sid-dead-holder"]["_inferred"] == "holder-ended"
+    assert snapshot["sid-dead-holder"]["status"] == "running"
+    assert "_inferred" not in snapshot["sid-dead-holder"]
 
 
 def test_empty_or_missing():

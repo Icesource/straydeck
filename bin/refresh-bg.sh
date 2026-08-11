@@ -17,6 +17,11 @@ set -u
 # `|| true` + :- fallback keep the hook working even if the helper is missing.
 . "$(dirname "$0")/_repo-root.sh" 2>/dev/null || true
 REPO_ROOT="${STRAY_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+# Preserve the Agent process which invoked this shell.  The Python hook child
+# would otherwise see this wrapper as its parent and could only prove a shared
+# process group, which is also inherited by short-lived workers.
+STRAY_HOOK_DRIVER_PID="${STRAY_HOOK_DRIVER_PID:-$PPID}"
+export STRAY_HOOK_DRIVER_PID
 
 # Platform-aware log location.
 if [ "$(uname)" = "Darwin" ]; then
@@ -47,6 +52,16 @@ fi
 # Fork the actual work and detach so the hook returns immediately.
 (
   echo "[hook] $(date -Iseconds) refresh-bg fired (pid=$$, sid=${SID:-?})" >> "$LOG"
+
+  # The detached content pipeline may launch Claude/Codex workers.  It is not
+  # the foreground Card Driver and must not inherit the hook caller's identity
+  # or tmux process context.  Keep STRAY_CACHE_DIR/STRAY_REPO_ROOT, which are
+  # location configuration rather than ownership credentials.
+  unset STRAY_CARD_ID STRAY_ATTEMPT_ID STRAY_LAUNCH_TOKEN STRAY_GENERATION
+  unset STRAY_CREATED_TOKEN STRAY_CHAT_TOKEN STRAY_RUNTIME_ID
+  unset STRAY_RUNTIME_NONCE STRAY_HOLDER_ID STRAY_HOOK_DRIVER_PID
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID TMUX TMUX_PANE
+  export STRAY_BACKGROUND_WORKER=1
 
   if [ -n "$SID" ]; then
     bash "$REPO_ROOT/bin/pipeline-trigger.sh" --sid "$SID" >> "$LOG" 2>&1

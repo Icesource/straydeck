@@ -3,11 +3,11 @@
 **Status**: Accepted — in progress
 **Date**: 2026-07-22
 **Baseline**: current `main` (do not infer architecture from `v0.11.0`)
-**Depends on**: DD-044, DD-048, DD-049
+**Depends on**: DD-044, DD-059, DD-049
 
 ## 1. 决策
 
-暂停产品功能迭代，先恢复可持续修改 Stray 的能力。冻结期间只允许正确性修复、DD-048
+暂停产品功能迭代，先恢复可持续修改 Stray 的能力。冻结期间只允许正确性修复、DD-059
 状态迁移、既有职责模块化、测试/诊断/文档和安全工作。根目录 `AGENTS.md` 是跨 Agent
 的执行记忆，`docs/TESTING.md` 是测试事实源，`bin/check` 是统一仓库门禁。
 
@@ -36,7 +36,7 @@
 - JSONL 提取、AI 派生总结、机械装配的分层方向正确；
 - Agent 适配、工作面状态内核、资源 Collector/Enricher、Tauri 原生窗口层已有清晰雏形；
 - 大量回归测试记录了真实故障，不应因文件大或数量多被机械清理；
-- DD-048 已给出 Card/Attempt/Session/Turn/Terminal/Workbench 的目标模型。
+- DD-059 已给出 Card/Conversation/Runtime/Turn/Terminal/Workbench 的唯一目标模型。
 
 主要债务：
 
@@ -61,7 +61,7 @@
 
 完成条件：全量门禁绿色，任一 Agent 能用一个命令复现。
 
-### P1：控制面单一事实源（DD-048）
+### P1：控制面单一事实源（DD-059）
 
 - 实现 `control-plane.sqlite` schema 与只读 importer；
 - 对旧 JSON 做 shadow read/write 和不变量比对，先不切 UI；
@@ -80,10 +80,10 @@ Terminal 观测、Attention、revision Workbench 和诊断 API 已在隔离 `198
 “接口成功但 UI/主状态未变”和资源永久“正在整理”。生产已在 19876 用户验收后完成
 audited importer 与 authoritative cutover；切换目标是把旧源限定为兼容投影/回滚输入。
 真实 Claude E2E 因账号订阅不可用延后，adapter/Hook 契约继续作为默认门禁。2026-07-29
-的[旧运行时 writer 审计](DD-050-legacy-runtime-writer-audit.md) 进一步确认旧源仍存在
-启动反向导入、生命周期旧源优先和实际读源等未收口路径，并逐源记录 writer/reader、
-权威角色、漂移风险与按依赖排序的最小退役批次。旧 JSON writer 的最终退役仍属于 P1
-收尾，P1 后续以该清单验收；本阶段尚未整体关闭。
+的 writer 审计结论已吸收到 DD-059：旧源仍存在启动反向导入、生命周期旧源优先和实际读源
+等未收口路径。逐文件清单会随实现漂移，不再单独充当规范；实施 DD-059 时必须重新枚举全部
+writer/reader，并以其单一 reducer、禁止写路径和迁移顺序验收。旧 JSON writer 的最终退役
+仍属于 P1 收尾；本阶段尚未整体关闭。
 
 **2026-07-30 P1 writer 收尾进度**：前四批已完成。第一批退役 reverse import：普通
 serve 启动只

@@ -566,27 +566,13 @@ def call_agent(agent, prompt: str) -> tuple[dict | None, str, int, float]:
     macOS lacks `timeout(1)`; the perl alarm is the portable trick. A per-call
     budget cap (claude --max-budget-usd) guards pathological blowups; codex has
     no such flag (plan quota)."""
-    t_start = time.time()
-    try:
-        argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV",
-                str(CLAUDE_TIMEOUT_SECS), agent.launcher()] + agent.headless_argv(
-            model=agent.worker_model(), budget="0.50",
-            disallowed_tools="Bash Edit Write Read Glob Grep")
-        result = subprocess.run(
-            argv, input=prompt, capture_output=True, text=True,
-            timeout=CLAUDE_TIMEOUT_SECS + 10,
-        )
-        duration = time.time() - t_start
-        if result.returncode != 0:
-            return None, result.stderr or "", result.returncode, duration
-        text, env = agent.parse_result(result.stdout)
-        if env is None:
-            return None, result.stdout, 1, duration
-        return env, text, 0, duration
-    except subprocess.TimeoutExpired:
-        return None, "timeout", 124, time.time() - t_start
-    except Exception as e:
-        return None, str(e), 1, time.time() - t_start
+    # All background Agents share one launch boundary.  Besides removing a
+    # duplicate subprocess implementation, this guarantees the summarizer
+    # cannot inherit the foreground Card/Runtime identity which triggered it.
+    import _agent
+    return _agent.run_worker(
+        agent, prompt, timeout=CLAUDE_TIMEOUT_SECS, budget="0.50",
+    )
 
 
 # ---------- log cost --------------------------------------------------------

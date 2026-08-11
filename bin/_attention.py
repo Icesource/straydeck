@@ -318,20 +318,41 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 raise ValueError("missing sid, phase or event_id")
 
             card_id = store.card_for_sid(sid)
+            declared_card_id = str(envelope.get("card_id") or "")
+            resolved: dict[str, Any] = {}
+            if identity_resolver is not None:
+                resolved = identity_resolver(envelope) or {}
+                resolved_card_id = str(resolved.get("card_id") or "")
+                # Every event allowed to affect an existing Card must prove the
+                # exact current foreground Driver, not merely repeat a known
+                # SID or inherited STRAY_CARD_ID.  Unbound external histories
+                # may remain pending, but a claimed Card without proof is a
+                # terminal quarantine event rather than a retry candidate.
+                claimed_card_id = card_id or declared_card_id
+                if claimed_card_id and (
+                        resolved.get("proof") != "current_holder"
+                        or resolved_card_id != claimed_card_id):
+                    _reject(path, envelope, "hook is not from the current exact driver")
+                    result["rejected"] += 1
+                    continue
             bound_this_event = False
             if not card_id:
-                declared_card_id = str(envelope.get("card_id") or "")
-                resolved: dict[str, Any] = {}
-                if identity_resolver is not None and envelope.get("holder_pane"):
-                    resolved = identity_resolver(envelope) or {}
                 resolved_card_id = str(resolved.get("card_id") or "")
                 if (declared_card_id and resolved_card_id
                         and declared_card_id != resolved_card_id):
                     raise ValueError("hook Card identity disagrees with current holder")
-                candidate_card_id = resolved_card_id or declared_card_id
+                # Without a RuntimeIdentityGuard this function remains usable
+                # by isolated model tests and offline replay.  The live serve
+                # always supplies the guard, so declared environment identity
+                # is never sufficient there.
+                candidate_card_id = resolved_card_id or (
+                    declared_card_id if identity_resolver is None else ""
+                )
                 holder_proven = resolved.get("proof") == "current_holder"
                 if not candidate_card_id and event == "SessionStart" and token:
-                    candidate_card_id = store.card_for_token(token) or ""
+                    token_card = store.card_for_token(token) or ""
+                    if identity_resolver is None:
+                        candidate_card_id = token_card
                 if candidate_card_id:
                     state = store.public_state(candidate_card_id) or {}
                     card = state.get("card") or {}
@@ -353,6 +374,8 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     # foreground-holder proof from the serve owner. This also
                     # lets a missed SessionStart recover on UserPromptSubmit.
                     initial_token_bind = bool(
+                        identity_resolver is None
+                        and
                         event == "SessionStart" and not current_sid and token
                         and attempt.get("token") == token
                     )
@@ -388,6 +411,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                             expected_generation=expected_generation,
                             transcript_path=(str(envelope.get("transcript_path") or "")
                                              or None),
+                            started_at=str(envelope.get("observed_at") or _now()),
                             event_id=event_id + "::bind",
                         )
                         bound_this_event = True
@@ -421,11 +445,25 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                         expected_generation=int(current_card.get("generation") or 0),
                         transcript_path=(str(envelope.get("transcript_path") or "")
                                          or None),
+                        started_at=str(envelope.get("observed_at") or _now()),
                         event_id=event_id + "::bind",
                     )
 
             state = store.public_state(card_id) or {}
             card = state.get("card") or {}
+            if card.get("deleted_at"):
+                # The tombstone is already the final user-visible outcome.
+                # Keep one causal audit row, consume the late Hook, and never
+                # attempt to recreate a Runtime for a deleted Card.
+                store.apply_lifecycle(
+                    card_id, "SessionEnded",
+                    reason="late_hook:" + event,
+                    event_id=event_id + "::deleted",
+                    observed_at=str(envelope.get("observed_at") or _now()),
+                )
+                path.unlink(missing_ok=True)
+                result["deduplicated"] += 1
+                continue
             current_phase = state.get("attention_phase") or "unknown"
             transcript_path = str(envelope.get("transcript_path") or "")
             turn_id = str(envelope.get("turn_id") or "")
@@ -469,19 +507,28 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     path.unlink(missing_ok=True)
                     result["deduplicated"] += 1
                     continue
-            if event == "SessionStart":
-                # Opening/resuming is not an acknowledgement. /clear is
-                # different: upstream explicitly reset the context and minted
-                # a new Session, so the same Card becomes idle without carrying
-                # the historical Session's unread/blocked/running Attention.
-                if session_source == "clear":
-                    phase = "idle"
-                elif current_phase in ("not_started", "needs_user", "done_unread"):
-                    path.unlink(missing_ok=True)
-                    result["deduplicated"] += 1
-                    continue
-                if token and session_source != "clear":
-                    phase = "not_started"
+            runtime_id = None
+            if (identity_resolver is not None
+                    and resolved.get("proof") == "current_holder"):
+                holder_id = str(resolved.get("holder_id") or "")
+                driver_pid = int(resolved.get("driver_pid") or 0)
+                driver_started_at = str(resolved.get("driver_started_at") or "")
+                generation = int(card.get("generation") or 0)
+                runtime_nonce = str(resolved.get("runtime_nonce") or (
+                    f"{holder_id}:{driver_pid}:{driver_started_at}:{generation}"
+                ))
+                runtime = store.register_runtime(
+                    card_id=card_id,
+                    generation=generation,
+                    agent=str(envelope.get("agent") or "claude"),
+                    driver_pid=driver_pid,
+                    driver_started_at=driver_started_at,
+                    holder_id=holder_id,
+                    runtime_nonce=runtime_nonce,
+                    observed_at=str(envelope.get("observed_at") or _now()),
+                    event_id=event_id + "::runtime",
+                )
+                runtime_id = str(runtime.get("id") or "") or None
             changed_row = store.record_attention(
                 card_id=card_id,
                 sid=sid,
@@ -489,9 +536,12 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 reason=envelope.get("reason"),
                 generation=int(card.get("generation") or 0),
                 transcript_path=transcript_path or None,
+                runtime_id=runtime_id,
+                turn_id=turn_id or None,
                 event_id=event_id + "::attention",
                 observed_at=str(envelope.get("observed_at") or _now()),
             )
+            changed_row = bool(changed_row or bound_this_event)
             path.unlink(missing_ok=True)
             if changed_row:
                 result["applied"] += 1
@@ -525,7 +575,11 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
 
 def read_statuses(cache_dir: os.PathLike[str] | str,
                   sids: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
-    """Read Attention without creating or migrating the control-plane DB."""
+    """Compatibility-export DD-059 Card activity keyed by current raw SID.
+
+    New UI reads CardView directly. This endpoint remains for older clients,
+    but it is strictly a one-way projection and never re-reduces Session state.
+    """
     db = Path(cache_dir) / "control-plane.sqlite"
     if not db.is_file():
         return {}
@@ -541,19 +595,40 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         columns = {
             row[1] for row in con.execute("PRAGMA table_info(attention)").fetchall()
         }
+        card_columns = {
+            row[1] for row in con.execute("PRAGMA table_info(cards)").fetchall()
+        }
         since_expr = "a.phase_since" if "phase_since" in columns else "a.updated_at"
         observed_expr = "a.observed_at" if "observed_at" in columns else "a.updated_at"
         where = ""
         args: list[str] = []
+        sid_expr = (
+            "COALESCE(a.sid,c.current_session_id)"
+            if "agent_activity" in card_columns else "a.sid"
+        )
         if scoped:
-            where = " WHERE a.sid IN (" + ",".join("?" for _ in wanted) + ")"
+            where = " WHERE " + sid_expr + " IN (" + ",".join(
+                "?" for _ in wanted) + ")"
             args = wanted
-        rows = con.execute(
-            "SELECT a.sid,a.phase,a.reason,a.unread,a.updated_at,"
+        if "agent_activity" in card_columns:
+            where += (" AND " if where else " WHERE ") + (
+                "c.deleted_at IS NULL AND c.work_state='active' "
+                "AND c.agent_activity IS NOT NULL"
+            )
+        status_select = (
+            "c.agent_activity AS phase,c.activity_reason AS reason,"
+            "CASE WHEN c.agent_activity='done_unread' THEN 1 ELSE 0 END AS unread,"
+            "c.updated_at AS updated_at,c.activity_since AS phase_since,"
+            "c.updated_at AS observed_at,"
+            if "agent_activity" in card_columns else
+            "a.phase,a.reason,a.unread,a.updated_at,"
             f"{since_expr} AS phase_since,{observed_expr} AS observed_at,"
-            "s.agent,s.transcript_path,s.started_at,c.cwd "
-            "FROM attention a JOIN cards c ON c.id=a.card_id "
-            "LEFT JOIN sessions s ON s.sid=a.sid" + where,
+        )
+        rows = con.execute(
+            f"SELECT {sid_expr} AS sid," + status_select
+            + "s.agent,s.transcript_path,s.started_at,c.cwd "
+            + "FROM attention a JOIN cards c ON c.id=a.card_id "
+            + f"LEFT JOIN sessions s ON s.sid={sid_expr}" + where,
             args,
         ).fetchall()
     except (OSError, sqlite3.Error):

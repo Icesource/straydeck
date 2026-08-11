@@ -96,7 +96,9 @@ def test_session_start_carries_launch_token_for_serve_owned_binding(
     assert binds == [("sid-one", "/repo")]
     event = _pending(tmp_path)[0]
     assert event["event"] == "SessionStart"
-    assert event["phase"] == "idle"
+    # SessionStart is identity evidence only. It cannot manufacture a Card
+    # attention transition (and in particular can never create explicit idle).
+    assert event["phase"] == "unknown"
     assert event["launch_token"] == "created-one"
 
 
@@ -116,7 +118,7 @@ def test_clear_session_start_preserves_upstream_source(tmp_path, monkeypatch):
     event = _pending(tmp_path)[0]
     assert event["event"] == "SessionStart"
     assert event["session_source"] == "clear"
-    assert event["phase"] == "idle"
+    assert event["phase"] == "unknown"
 
 
 def test_hook_envelope_carries_stable_card_and_foreground_holder_identity(

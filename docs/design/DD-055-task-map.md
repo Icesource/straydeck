@@ -2,7 +2,7 @@
 
 **Status**: Accepted for production implementation; trigger/schema amendment accepted 2026-08-02; automation runner and share page remain follow-up slices
 **Date**: 2026-07-31（2026-08-02 更新资源总结流程与 Schema v2）
-**Depends on**: DD-048 Card/Session 树与稳定身份、DD-049 资源事实层、DD-050 模块边界
+**Depends on**: DD-059 Card/Conversation 树与稳定身份、DD-049 资源事实层、DD-050 模块边界
 **Prototype**: `desktop/design/task-map-workbench.html`
 
 ## 1. 问题

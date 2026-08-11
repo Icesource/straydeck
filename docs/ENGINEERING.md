@@ -28,7 +28,7 @@
 Stray 采用不同的信任模型。一次非平凡变更必须让维护者可以回答以下问题，而不需要先读懂
 所有实现语言：
 
-1. **改的是哪个领域概念？** Card、Session、Terminal、Workbench、Resource 还是原生窗口？
+1. **改的是哪个领域概念？** Card、Conversation、Runtime、Turn、Terminal、Workbench、Resource 还是原生窗口？
 2. **谁是这个状态的唯一所有者？** 是否又增加了一份 JSON、内存表或 DOM 真相？
 3. **哪些行为必须保持不变？** 不变量和非目标是什么？
 4. **哪些入口会受影响？** Opt1、Opt3、LAN、CLI、Hook、重启恢复是否走同一条命令？
@@ -42,7 +42,7 @@ Stray 采用不同的信任模型。一次非平凡变更必须让维护者可�
 
 ---
 
-## 2. DD-048 大重构复盘
+## 2. SQLite 控制面大重构复盘
 
 ### 2.1 实际规模
 
@@ -51,7 +51,7 @@ Stray 采用不同的信任模型。一次非平凡变更必须让维护者可�
 - 36 个文件；
 - 新增约 6457 行，删除约 217 行；
 - 两个早期 WIP 提交分别达到 3285 行和 2580 行；
-- 覆盖 Card、Launch Attempt、Session、Agent Turn、Terminal、Workbench、Resource；
+- 覆盖 Card、Launch Attempt、Conversation、Runtime、Turn、Terminal、Workbench、Resource；
 - 增加 SQLite 控制面、Docker 19876 隔离环境和五条真实 Codex E2E；
 - 最终默认门禁包含 470 个 Python、7 个 Node、68 个浏览器、20 个 Rust 单元和 1 个宿主测试。
 
@@ -143,7 +143,7 @@ writer 相互覆盖。
 ### 2.3 后来做得好的部分
 
 - 暂停功能迭代，接受 DD-050 技术债冻结，而不是继续堆叠产品功能；
-- 用 DD-048 把 Card、Attempt、Session、Turn、Terminal、Workbench 拆成正交状态轴；
+- 用 DD-059 把 Card、Conversation、Runtime、Turn、Terminal、Workbench 拆成正交状态轴；
 - 让 `control-plane.sqlite` 成为运行时唯一权威，旧 JSON 降为迁移输入或兼容投影；
 - 在 19876 使用独立 cache、HOME、端口和真实进程验收，不影响生产 9876；
 - 建立 `bin/check` 单一门禁，并明确每层测试能证明和不能证明什么；
@@ -165,7 +165,7 @@ writer 相互覆盖。
 
 | 问题 | 必须给出的答案 |
 |---|---|
-| 领域对象 | 这是 Card、Session、Terminal、Workbench 还是 Resource 的属性？ |
+| 领域对象 | 这是 Card、Conversation、Runtime、Turn、Terminal、Workbench 还是 Resource 的属性？ |
 | 身份 | 稳定 key 是 card id、sid、attempt id、generation 还是 resource id？ |
 | 唯一 owner | 哪个模块/表唯一写入？其他组件如何只读或投影？ |
 | 状态机 | 合法状态、转换、终态和失败态是什么？ |
@@ -435,7 +435,7 @@ writer 相互覆盖。
 ```
 
 断言整个过程中：WebSocket 不被控制面异常截断、真实 SID 不被降级成 launch failure、
-Card 最终只绑定一个 Session、迁移后 attempt 为 ready，且 audit 无冲突。
+Card 最终只选择一个 current Conversation、迁移后 attempt 为 ready，且 audit 无冲突。
 
 ### 6.4 测试失败分类
 

@@ -165,11 +165,13 @@ def test_bound_replacement_session_rekeys_the_same_card_terminal(tmp_path, monke
     )
     store.bind_session(
         sid="old-sid", agent="codex", launch_token="old-launch",
+        transcript_path="/tmp/rollout-stable.jsonl",
         event_id="bind-old",
     )
     store.bind_session(
         sid="new-sid", agent="codex", source="resume",
         card_id=created["card_id"], expected_generation=created["generation"],
+        transcript_path="/tmp/rollout-stable.jsonl",
         event_id="bind-new",
     )
     terminals = {
@@ -205,11 +207,13 @@ def test_bound_replacement_converges_duplicate_projection_for_same_holder(
     )
     store.bind_session(
         sid="old-sid", agent="codex", launch_token="duplicate-launch",
+        transcript_path="/tmp/rollout-duplicate.jsonl",
         event_id="bind-duplicate-old",
     )
     store.bind_session(
         sid="new-sid", agent="codex", source="resume",
         card_id=created["card_id"], expected_generation=created["generation"],
+        transcript_path="/tmp/rollout-duplicate.jsonl",
         event_id="bind-duplicate-new",
     )
     holder = {

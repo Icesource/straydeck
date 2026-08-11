@@ -1331,6 +1331,24 @@
   // ── 【临时诊断,定位完即删】用户 2026-07-09:中文 IME 下 Shift+标点要按两次。只记录、不改行为。
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
+    // DD-059: once a Card carries the authoritative two-level state, rendering
+    // is a pure projection.  Live SID telemetry, transcript age, panes and AI
+    // summaries must never synthesize another status machine.
+    if(init.deleted_at) return {band:'archived'};
+    if(init.work_state==='snoozed'){
+      const wt=Date.parse(init.snoozed_until||'');
+      return {band:'parked', parked_until:init.snoozed_until||null,
+              woke:!isNaN(wt)&&Date.now()>=wt,
+              since:init.snoozed_until||init.activity_since||init.last_activity_at};
+    }
+    if(init.work_state==='archived') return {band:'archived'};
+    if(init.work_state==='active'&&init.agent_activity){
+      const activity=String(init.agent_activity);
+      const band=activity==='needs_user'?'needs_you':activity;
+      return {band, reason:init.activity_reason||null,
+              since:init.activity_since||init.last_activity_at,
+              activity:activity==='running'?t('activity_running','AI 进行中'):null};
+    }
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
     // band. The band always comes from the canonical live→classify logic below — even
     // for a pending card — so a 准备中 card that's waiting on you reads 等你, one that's
@@ -1462,6 +1480,11 @@
       rows.push({ id:init.id, name:init.name, ws:w.name, status:init.status, level:init.level,
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
         work_state:init.work_state||'active', runtime_policy:init.runtime_policy||'active',
+        agent_activity:init.agent_activity||null,
+        activity_reason:init.activity_reason||null,
+        activity_since:init.activity_since||null,
+        current_conversation_id:init.current_conversation_id||null,
+        card_revision:init.card_revision||0,
         generation:init.generation,
         current_session_id:init.current_session_id||null,
         band:b.band, reason:b.reason, activity:b.activity, pct:b.pct,
@@ -1529,20 +1552,7 @@
         (r.parent_session_id&&bySid.get(r.parent_session_id));
       if(par&&par!==r) (par.children=par.children||[]).push(r);
     }
-    // 注意力归带:子卡的 needs_you / running 会上卷到平静的主卡。卡片族是
-    // 一个工作单元；主卡自己的状态留在 _own_band，展示 band 则表达这条工作线
-    // 当前是否需要用户、是否仍有 Agent 在工作。
-    for(const r of rows){ if(r.children&&r.children.length){
-      // 主卡自己最优先;hibernated/parked 是用户【主动挂起】，子卡不得把它唤醒
-      // (DD-038:挂起=请走整条线,否则点了挂起还在等你——和它自己的 band 矛盾)。
-      if(r.runtime_policy==='hibernated'||r.band==='running'||r.band==='needs_you'||r.band==='parked'||r.band==='archived') continue;
-      const cn=r.children.find(c=>c.band==='needs_you');
-      if(cn){ r._own_band=r.band; r.band='needs_you';
-        r.reason=cn.reason||t('reason_sub_needs','子卡等你确认'); continue; }
-      const cr=r.children.find(c=>c.band==='running');
-      if(cr){ r._own_band=r.band; r.band='running';
-        r.activity=t('activity_running','AI 进行中');
-        r.reason=LANG==='en'?`Sub-card “${cr.name}” is running`:`子卡「${cr.name}」进行中`; } } }
+    // 子卡只参与 family_attention 计数；父卡的 own band 永不被覆盖。
     return rows.filter(r=>!children.has(r));
   }
   // roll-up of a parent's children: counts by band for the parent's badge

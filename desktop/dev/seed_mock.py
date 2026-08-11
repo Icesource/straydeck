@@ -113,13 +113,16 @@ for sid, name, summ, prog, status, reason, parent in cards:
         event_id="mock-bind::" + sid,
         started_at=iso,
     )
-    store.record_attention(
-        card_id=created["card_id"],
-        sid=sid,
-        phase={"needs_you": "needs_user"}.get(status, status),
-        reason=reason,
-        generation=1,
-        event_id="mock-attention::" + sid,
+    event_type = {
+        "needs_you": "UserInputRequired",
+        "running": "LaunchRequested",
+        "idle": "CardIdled",
+    }[status]
+    store.apply_lifecycle(
+        created["card_id"], event_type,
+        reason=(reason or ("launching" if status == "running" else None)),
+        expected_generation=1,
+        event_id="mock-lifecycle::" + sid,
         observed_at=iso,
     )
     open(os.path.join(cache, "summaries", sid + ".md"), "w").write(

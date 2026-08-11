@@ -1,7 +1,9 @@
 # 架构
 
 > **注意**：30 秒概览、首用输入源与已知短板已于 2026-08-07 校准；后续部分仍保留
-> 一些历史 pipeline 细节。涉及运行时所有权时，以英文版、DD-048/051/052/057 为准。
+> 一些历史 pipeline 细节。Card 身份与生命周期只以
+> [DD-059](../design/DD-059-card-and-agent-lifecycle.md) 为准；窗口、性能和首用流程再分别参考
+> DD-051/052/057。
 
 英文版：[../ARCHITECTURE.md](../ARCHITECTURE.md)
 
@@ -57,12 +59,13 @@ Layer 1 只对真正变化过的 session 跑；Layer 2 不再做跨 session AI �
 
 ---
 
-## 2. 心智模型：三个核心概念
+## 2. 心智模型：核心概念
 
 | 概念 | 物理对应 | 谁创建 |
 |---|---|---|
-| **session** | 一个 jsonl 文件 = 一段 Claude Code / Codex 对话 | Agent 自动写 |
-| **initiative（Card）** | 稳定工作容器，可持有有序 Session 链 | 新卡由控制面创建；旧卡由装配/迁移生成 |
+| **Conversation** | 一段真实连续的 Agent 上下文，通常有一个 upstream thread/transcript | Agent adapter + 控制面 |
+| **Card** | 稳定用户工作容器，身份永不从 SID/transcript 派生 | 控制面 |
+| **Runtime / Turn** | 一次 Agent 运行实例 / 一次 prompt 到边界的执行 | Agent adapter + runtime reducer |
 | **workspace** | 一个仓库/目录 = Card 的容器 | 按 session cwd 机械归组 |
 
 例子：你在 `~/Code/hsf/ops-portal` 里有 5 个 session，分别做
@@ -72,7 +75,7 @@ Layer 1 只对真正变化过的 session 跑；Layer 2 不再做跨 session AI �
   - **initiative** `ops-portal-changeflow-cleanup`（5 个中的 3 个）
   - **initiative** `ops-portal-app-doc-version-no`（5 个中的 2 个）
 
-一个 initiative 横跨多个 cwd 也允许（如一个特性同时改前端+后端+
+一个 Card 横跨多个 Conversation 和 cwd 也允许（如一个特性同时改前端+后端+
 SKILL 文件）。AI 会选**最有归属感**的 cwd 当主 workspace，其他记
 到 `linked_cwds`。
 
@@ -564,7 +567,7 @@ stateDiagram-v2
 所有 mkdir 锁都有 stale-lock 清理（`find -mmin +N` 在获取前查），
 + `trap rmdir EXIT` 崩溃时释放。**不用 `flock(1)`**——它是
 util-linux 独占，stock macOS 没有（P14 上线踩过的雷，见
-[feedback_macos_portability](../../../.claude/projects/-Users-bby-Code-claude-stray/memory/feedback_macos_portability.md)）。
+`feedback_macos_portability`）。
 
 ---
 
@@ -603,8 +606,8 @@ util-linux 独占，stock macOS 没有（P14 上线踩过的雷，见
 
 ### 13.3 后台分析生命周期仍是粗粒度
 
-`stray --pause` / `stray --resume` 已提供全局分析开关，Card 运行时生命周期由
-DD-048 控制；定时静默时段和按功能预算仍未实现。
+`stray --pause` / `stray --resume` 已提供全局分析开关，Card 运行时生命周期只由
+DD-059 定义；定时静默时段和按功能预算仍未实现。
 
 ### 13.4 跨主机/多用户
 
@@ -626,9 +629,9 @@ DD-048 控制；定时静默时段和按功能预算仍未实现。
 5. **读 DD**：
    - [DD-002](design/DD-002-ai-pipeline-redesign.md) — 为什么是 3 层
    - [DD-003](design/DD-003-card-detail-and-artifacts.md) — 卡片细节 + artifact 提取
-   - [DD-004](../../design/DD-004-circuit-breaker-and-alarm.md) — 预算熔断器（提案）
-   - [DD-005](../../design/DD-005-lifecycle.md) — 生命周期 opt-in（提案）
-   - [DD-006](../../design/DD-006-card-derived-ai-features.md) — 周报 / AI Tips / 暖心提醒（提案）
-   - [DD-007](../../design/DD-007-agent-auto-runner.md) — 卡片级 AI 代理推进（提案）
+   - [DD-004](../design/DD-004-circuit-breaker-and-alarm.md) — 预算熔断器（提案）
+   - [DD-005](../design/DD-005-lifecycle.md) — 生命周期 opt-in（提案）
+   - [DD-006](../design/DD-006-card-derived-ai-features.md) — 周报 / AI Tips / 暖心提醒（提案）
+   - [DD-007](../design/DD-007-agent-auto-runner.md) — 卡片级 AI 代理推进（提案）
 
 想深挖某个组件？告诉我。

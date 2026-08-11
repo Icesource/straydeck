@@ -1230,19 +1230,11 @@ def _control_terminal_observed(identity: str, ent: dict, *,
             pid=ent.get("pid"), port=ent.get("port"),
             heartbeat_at=_control_plane._now(), event_id=event_id,
         )
-        # A newborn terminal's first real upstream WebSocket frame is the
-        # earliest trustworthy "the user can type now" boundary. Codex does
-        # not mint its SID until the first prompt, so conversation_phase may
-        # correctly remain `binding` here; attention is nevertheless
-        # `not_started`, not an indefinite generic startup state.
-        if (transport_phase == "interactive" and ent.get("new_card")
-                and state.get("attention_phase") == "unknown"):
-            store.record_attention(
-                card_id=card_id, sid=card.get("current_session_id"),
-                phase="not_started", generation=generation,
-                event_id=("terminal-ready-for-input::" + terminal_id
-                          + "::" + str(generation)),
-            )
+        # Terminal transport is not Card attention.  A blank Agent may be
+        # interactive before it has a persistent Conversation, but the Card
+        # already entered ``needs_user(first_prompt)`` through CardCreated.
+        # Keep this observer strictly on the terminal ledger; only the
+        # lifecycle reducer may write ``agent_activity``.
         return changed
 
     _control_best_effort(observe, context="terminal lifecycle observation")
@@ -1435,10 +1427,81 @@ def _control_reconcile_startup() -> dict:
 
     adapters = routes(lambda ent: _pid_alive(ent.get("pid")))
     holders = routes(_holder_session_alive)
-    return _control_best_effort(
+    reconciled = _control_best_effort(
         lambda: store.reconcile_runtime(adapters, live_holder_route_keys=holders),
         context="startup runtime reconciliation",
     ) or {"disconnected_terminals": 0, "failed_attempts": 0}
+    agent = _control_reconcile_agent_runtimes(force_holder_probe=True)
+    reconciled.update({
+        "agent_runtimes_observed": int(agent.get("observed") or 0),
+        "agent_runtimes_exited": int(agent.get("exited") or 0),
+    })
+    return reconciled
+
+
+def _agent_driver_process_starts() -> dict[int, str] | None:
+    """Read one exact PID/start-time snapshot; ``None`` means inconclusive."""
+    try:
+        proc = subprocess.run(
+            ["ps", "-axo", "pid=,lstart="],
+            capture_output=True, text=True, timeout=4,
+        )
+        if proc.returncode != 0:
+            return None
+        rows: dict[int, str] = {}
+        for raw in (proc.stdout or "").splitlines():
+            fields = raw.strip().split()
+            if len(fields) < 6:
+                continue
+            try:
+                rows[int(fields[0])] = " ".join(fields[1:6])
+            except ValueError:
+                continue
+        return rows
+    except Exception:
+        return None
+
+
+def _control_reconcile_agent_runtimes(*, force_holder_probe: bool = False) -> dict:
+    """Submit ``DriverExited`` only from exact process and holder evidence."""
+    store = _control_store()
+    if store is None:
+        return {"observed": 0, "exited": 0}
+    processes = _agent_driver_process_starts()
+    if processes is None:
+        return {"observed": 0, "exited": 0}
+    try:
+        live_holders = {
+            str(holder.get("id") or "")
+            for holder in store.terminal_holders(states=("active",))
+            if (
+                holder.get("id")
+                and (
+                    str(holder.get("holder_kind") or "") != "tmux"
+                    or str(holder.get("holder_namespace") or "")
+                    == _TMUX_SOCKET
+                )
+                and _holder_session_alive({
+                "holder": holder.get("holder_kind"),
+                "holder_namespace": holder.get("holder_namespace") or "",
+                "name": holder.get("holder_name"),
+                }, force=force_holder_probe)
+            )
+        }
+        runtimes = store.agent_runtimes(live_only=True)
+        live_runtime_ids = {
+            str(runtime["id"])
+            for runtime in runtimes
+            if (
+                str(runtime.get("holder_id") or "") in live_holders
+                and processes.get(int(runtime["driver_pid"]))
+                == str(runtime.get("driver_started_at") or "")
+            )
+        }
+        return store.reconcile_agent_runtimes(live_runtime_ids)
+    except Exception as error:
+        print(f"[serve] Agent Runtime reconciliation failed: {error}", file=sys.stderr)
+        return {"observed": 0, "exited": 0}
 
 
 _TMUX_SESS_CACHE = [0.0, frozenset()]   # (ts, names)
@@ -1889,6 +1952,43 @@ def _converge_hibernated_card_runtimes() -> dict:
             result["stopped"] += len(identities)
         else:
             result["failed"].append(card["id"])
+    return result
+
+
+def _reap_card_cleanup_jobs() -> dict:
+    """Retry exact runtime cleanup after Card tombstones are already visible."""
+    store = _control_store()
+    result = {"jobs": 0, "completed": 0, "failed": []}
+    if store is None:
+        return result
+    try:
+        jobs = store.cleanup_jobs(states=("pending", "failed"), limit=50)
+    except Exception:
+        return result
+    for job in jobs:
+        card_id = str(job.get("card_id") or "")
+        if not card_id:
+            continue
+        result["jobs"] += 1
+        try:
+            ok, identities = _stop_card_runtimes(
+                card_id, reason="card deletion cleanup retry",
+            )
+            store.record_cleanup_result(
+                card_id, ok=ok,
+                error=(None if ok else
+                       "exact runtime cleanup rejected: " + ",".join(identities)),
+            )
+        except Exception as error:
+            ok = False
+            try:
+                store.record_cleanup_result(card_id, ok=False, error=str(error))
+            except Exception:
+                pass
+        if ok:
+            result["completed"] += 1
+        else:
+            result["failed"].append(card_id)
     return result
 
 
@@ -2660,11 +2760,40 @@ def _attention_holder_identity_resolver(store):
 
     The hook records only cheap environment/syscall facts. The long-lived serve
     owner performs the tmux query once per drain and accepts a Card only when
-    ``pane + foreground pgid + current terminal_runtime + active holder row``
-    all agree. A stale STRAY_CREATED_TOKEN or a background process group cannot
-    replace a Card's current Session.
+    ``pane + exact live Driver ancestry + current terminal_runtime + active
+    holder row`` all agree. A stale token, inherited pane or shared process
+    group cannot replace a Card's current Conversation.
     """
     snapshot: dict[str, tuple[int, dict]] | None = None
+    processes: dict[int, tuple[int, str, str]] | None = None
+
+    def process_snapshot() -> dict[int, tuple[int, str, str]]:
+        """Return pid -> (ppid, start identity, executable) from one ps read."""
+        nonlocal processes
+        if processes is not None:
+            return processes
+        processes = {}
+        try:
+            proc = subprocess.run(
+                ["ps", "-axo", "pid=,ppid=,lstart=,comm="],
+                capture_output=True, text=True, timeout=4,
+            )
+            if proc.returncode != 0:
+                return processes
+            for raw in (proc.stdout or "").splitlines():
+                fields = raw.strip().split(None, 7)
+                if len(fields) < 8:
+                    continue
+                try:
+                    pid, ppid = int(fields[0]), int(fields[1])
+                except ValueError:
+                    continue
+                processes[pid] = (
+                    ppid, " ".join(fields[2:7]), fields[7],
+                )
+        except Exception:
+            pass
+        return processes
 
     def load() -> dict[str, tuple[int, dict]]:
         nonlocal snapshot
@@ -2711,6 +2840,8 @@ def _attention_holder_identity_resolver(store):
                 identity = {
                     "card_id": str(runtime["card_id"]),
                     "generation": int(runtime["generation"]),
+                    "holder_id": str(runtime.get("holder_id") or ""),
+                    "agent": str(runtime.get("agent") or ""),
                     "proof": "current_holder",
                 }
                 if name in by_name and by_name[name] != identity:
@@ -2737,13 +2868,36 @@ def _attention_holder_identity_resolver(store):
     def resolve(envelope: dict) -> dict | None:
         pane = str(envelope.get("holder_pane") or "")
         try:
-            driver_pgid = int(envelope.get("driver_pgid"))
+            driver_pid = int(envelope.get("driver_pid"))
         except (TypeError, ValueError):
             return None
         matched = load().get(pane)
-        if not matched or driver_pgid != matched[0]:
+        if not matched:
             return None
-        return dict(matched[1])
+        pane_pid, identity = matched
+        table = process_snapshot()
+        current = driver_pid
+        visited: set[int] = set()
+        while current and current not in visited and current in table:
+            if current == pane_pid:
+                break
+            visited.add(current)
+            current = table[current][0]
+        if current != pane_pid:
+            return None
+        row = table.get(driver_pid)
+        if not row:
+            return None
+        expected_agent = str(identity.get("agent") or "")
+        hook_agent = str(envelope.get("agent") or "")
+        if expected_agent and hook_agent and expected_agent != hook_agent:
+            return None
+        return {
+            **identity,
+            "driver_pid": driver_pid,
+            "driver_started_at": row[1],
+            "driver_command": row[2],
+        }
 
     return resolve
 
@@ -2855,124 +3009,21 @@ def _attention_inbox_loop(stop_event) -> None:
 
 
 def live_snapshot(sids=None) -> dict:
-    """SQLite Attention projection for the cockpit, keyed by session id.
+    """One-way DD-059 compatibility projection keyed by current raw SID.
 
-    A single background owner drains Hook envelopes into SQLite.  This read
-    path only applies pane/transcript presentation repair and never becomes a
-    competing persisted writer.
+    New clients consume CardView. This endpoint performs no lifecycle repair or
+    inference and exists only while older web/native clients are upgraded.
     """
-    import time
     if _attention is None:
         return {}
     out = _attention.read_statuses(CACHE_DIR, sids)
-    now = time.time()
-    presented: dict = {}
+    # DD-059: this legacy endpoint is a one-way compatibility export of the
+    # reducer projection. GET paths must not reinterpret rollout mtime, pane
+    # text, timeout, SessionEnd, or holder samples into another Card state.
     for sid, rec in out.items():
-        try:
-            observed = datetime.fromisoformat(
-                str(rec.get("observed_at") or rec.get("updated_at") or "")
-                .replace("Z", "+00:00")
-            ).timestamp()
-            age = now - observed
-        except (TypeError, ValueError):
-            age = 0
-        status = rec.get("status")
-        jp = rec.get("transcript_path") or _session_jsonl_path(sid)
-        if rec.get("transcript_path"):
-            rec = {**rec}
-            rec.pop("transcript_path", None)
-        codex_state = (
-            _attention.codex_task_state(jp)
-            if rec.get("agent") == "codex" and jp else None
-        )
-        # Codex writes the durable task boundary independently of Hook Stop.
-        # It repairs already-wrong projections after an upgrade and prevents a
-        # live resumed turn from oscillating through done/idle on quiet tools.
-        if codex_state == "running" and status in ("idle", "done_unread"):
-            rec = {**rec, "status": "running", "_inferred": "codex-task-active"}
-        elif codex_state == "complete" and status == "running":
-            rec = {**rec, "status": "done_unread", "_inferred": "codex-task-complete"}
-        elif codex_state == "aborted" and status == "running":
-            rec = {**rec, "status": "idle", "_inferred": "codex-turn-aborted"}
-        status = rec.get("status")
-        if status == "ended" and age > 3600:
-            continue
-        if status == "running":
-            jm = _last_turn_epoch(jp) if jp else 0   # last REAL turn, not file mtime
-            silent = (now - jm) if jm else None
-            terminal = _terminal_for_live_session(sid)
-            driver_alive = _terminal_driver_alive(terminal)
-            # Pane truth first (only for tmux we own; cheap, gated on quiet so an
-            # actively-streaming card skips the capture). It RESOLVES the ambiguity
-            # that silence alone can't: quiet+generating = long tool call (keep
-            # running); quiet+not-generating = blocked WAITING on you (needs_you —
-            # the user's "子卡等我确认却显示运行中" bug). Authoritative because not
-            # every wait fires a Notification.
-            gen = _holder_generating(sid) if (silent is None or silent > 20) else True
-            if driver_alive is False:
-                # A historical task_started is recovery evidence, not proof that
-                # an Agent still runs. Exact owned runtime death is stronger.
-                rec = {**rec, "status": "idle", "_inferred": "holder-ended"}
-            elif gen is False:
-                rec = {**rec, "status": "needs_you",
-                       "reason": rec.get("reason") or "等你输入 / 确认",
-                       "_inferred": "pane-waiting"}
-            elif codex_state == "running" and terminal is not None:
-                # An owned, live work surface plus a durable task boundary may
-                # represent a quiet long tool. Without owned runtime, the stale
-                # timeout below remains necessary for external/crashed sessions.
-                pass
-            elif gen is True and silent is not None and silent <= RUNNING_STALE_SECS:
-                pass  # confirmed generating (or recently active) → stays running
-            else:
-                # No pane truth (external session) or genuinely stale → the old net:
-                # Ctrl-C/crash fire no Stop/SessionEnd, so 'running' would sit forever.
-                if (silent is not None and silent > RUNNING_STALE_SECS) or \
-                   (silent is None and age > 6 * 3600):
-                    rec = {**rec, "status": "idle", "_inferred": "running-stale"}
-        # Transcript-mtime override: the event model has a gap — answering an
-        # elicit / approving a permission / a missed UserPromptSubmit doesn't fire
-        # a `running` event, so a session can stay stuck on needs_you / idle /
-        # the previous turn's done_unread while actually working. If the jsonl
-        # was written AFTER that event and the
-        # session is still "warm", it's actively working → show running.
-        #
-        # The freshness window MUST match RUNNING_STALE_SECS (the running→idle
-        # threshold): with a tighter window the two directions disagree and an
-        # active session flips to 等你 mid-turn whenever a single tool call
-        # (summarize/classify take 40–60s) exceeds it — the jsonl goes silent past
-        # the window and the stale needs_you/idle re-surfaces. Symmetric thresholds
-        # mean "actively working" reads the same regardless of the last event type.
-        st2 = rec.get("status")
-        if st2 in ("needs_you", "idle", "done_unread"):
-            if jp:
-                jm = _last_turn_epoch(jp)   # last REAL turn write, not file mtime
-                # (so /model, ai-title, snapshots, sub-agent writes don't fake "running")
-                try:
-                    ss_ep = datetime.fromisoformat(
-                        (rec.get("status_since") or "").replace("Z", "+00:00")).timestamp()
-                except Exception:
-                    ss_ep = 0
-                if jm > ss_ep + 5 and (now - jm) < RUNNING_STALE_SECS:
-                    # resumed after a missed UserPromptSubmit — BUT if we own the
-                    # tmux and its pane shows it's NOT generating, it resumed only
-                    # to block on you again (a 2nd question, no new Notification):
-                    # keep it as needs_you, don't fake running.
-                    g2 = _holder_generating(sid) if (now - jm) > 20 else True
-                    if g2 is False:
-                        rec = {**rec, "status": "needs_you",
-                               "reason": rec.get("reason") or "等你输入 / 确认",
-                               "_inferred": "pane-waiting"}
-                    else:
-                        rec = {**rec, "status": "running", "_inferred": "jsonl-fresh"}
-        # Running cards are the only background hot set. At most one async git
-        # refresh per sid per short TTL; cold/quiet cards keep the 120s policy.
         if rec.get("status") == "running":
             _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
-        presented[sid] = rec
-    return presented
-
-
+    return out
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
 
 
@@ -5068,7 +5119,7 @@ def _merge_pending_cards(mindmap: dict, archived_sids: set | None = None) -> int
             control_cards = store.cards(include_deleted=True)
             tomb.update(
                 str(card["id"]) for card in control_cards
-                if card.get("work_state") in {"archived", "deleting", "deleted"}
+                if card.get("work_state") == "archived" or card.get("deleted_at")
             )
         except Exception:
             control_cards = []
@@ -5095,7 +5146,7 @@ def _merge_pending_cards(mindmap: dict, archived_sids: set | None = None) -> int
     if store is not None:
         try:
             for card in control_cards:
-                if (card.get("work_state") != "deleted"
+                if (not card.get("deleted_at")
                         and card.get("attention_phase") == "not_started"):
                     ready_for_input.add(str(card["id"]))
         except Exception:
@@ -5269,18 +5320,29 @@ def _attach_control_lifecycle(mindmap) -> None:
             if card is None:
                 continue
             init["work_state"] = card.get("work_state") or "active"
+            init["snoozed_until"] = card.get("snoozed_until")
+            init["archived_at"] = card.get("archived_at")
+            init["deleted_at"] = card.get("deleted_at")
             init["runtime_policy"] = card.get("runtime_policy") or "active"
             init["generation"] = card.get("generation")
             init["current_session_id"] = card.get("current_session_id")
+            init["current_conversation_id"] = card.get("current_conversation_id")
+            init["card_revision"] = card.get("revision")
+            init["family_attention"] = card.get("family_attention") or {}
             # The control plane owns Card ancestry.  ``parent_session_id`` is a
             # compatibility projection whose referenced parent may already
             # have aged out of dashboard.json; consumers still need the stable
             # relation to keep that row classified as a sub-card.
             init["parent_id"] = card.get("parent_id")
-            init["attention_phase"] = card.get("attention_phase") or "unknown"
-            init["attention_reason"] = card.get("attention_reason")
-            init["attention_since"] = card.get("attention_since")
-            init["attention_unread"] = bool(card.get("unread"))
+            init["agent_activity"] = card.get("agent_activity")
+            init["activity_reason"] = card.get("activity_reason")
+            init["activity_since"] = card.get("activity_since")
+            # Temporary names consumed by old clients.  They are a one-way
+            # projection from Card, never a second reducer.
+            init["attention_phase"] = card.get("agent_activity")
+            init["attention_reason"] = card.get("activity_reason")
+            init["attention_since"] = card.get("activity_since")
+            init["attention_unread"] = card.get("agent_activity") == "done_unread"
 
 
 def _summary_section(body: str, *titles: str) -> str | None:
@@ -6763,6 +6825,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         try:
             store, root_state, root, cards, resources_by_card = (
                 _collect_delivery_map_family(requested))
+            resolver = getattr(store, "resolve_card_id", None)
+            requested_card_id = (
+                resolver(requested) if callable(resolver) else requested
+            ) or requested
             root_id = str(root_state["id"])
             resource_overrides = store.resource_overrides(root_id)
             dependency_overrides = store.resource_dependency_overrides(root_id)
@@ -6803,6 +6869,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         resource_overrides=resource_overrides,
                         dependency_overrides=dependency_overrides,
                     )
+            result = {**result, "requested_card_id": requested_card_id}
         except KeyError as error:
             return self._reply(404, {"error": str(error)})
         except RuntimeError as error:
@@ -8610,7 +8677,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 card = store.card(card_id) or {}
                 state = str(card.get("work_state") or "")
                 reason = (
-                    "card deletion" if state in {"deleting", "deleted"}
+                    "card deletion" if card.get("deleted_at")
                     else f"card {state} hibernation" if state
                     else reason
                 )
@@ -8625,6 +8692,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         )
 
     def _control_work_state(self, identity: str, state: str, *,
+                            snoozed_until: str | None = None,
                             close_workbench: bool | None = None,
                             expected_generation: int | None = None,
                             event_id: str | None = None):
@@ -8658,7 +8726,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return None
         try:
             return store.set_work_state(
-                resolved, state, close_workbench=close_workbench,
+                resolved, state, snoozed_until=snoozed_until,
+                close_workbench=close_workbench,
                 expected_generation=expected_generation,
                 event_id=event_id,
             )
@@ -8669,7 +8738,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as error:
             stale = (
                 _control_plane is not None
-                and isinstance(error, _control_plane.StaleGenerationError)
+                and isinstance(error, (_control_plane.StaleGenerationError,
+                                       _control_plane.StaleRevisionError))
             )
             invalid = (
                 _control_plane is not None
@@ -8680,6 +8750,40 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 ("stale_generation" if stale else
                  "invalid_transition" if invalid else
                  "control_plane_write_failed"),
+                str(error),
+            ) from error
+
+    def _control_activity(self, identity: str, event_type: str, *,
+                          expected_generation: int | None = None,
+                          event_id: str | None = None):
+        """Apply an explicit user attention command through DD-059 reducer."""
+        store = _control_store()
+        if store is None:
+            raise _LifecycleCommandError(
+                503, "control_plane_unavailable",
+                "authoritative control plane unavailable",
+            )
+        try:
+            resolved = store.resolve_card_id(identity)
+            if not resolved:
+                raise KeyError(identity)
+            return store.apply_lifecycle(
+                resolved, event_type,
+                expected_generation=expected_generation,
+                event_id=event_id,
+            )
+        except KeyError as error:
+            raise _LifecycleCommandError(
+                404, "card_not_found", f"no authoritative Card for {identity}",
+            ) from error
+        except Exception as error:
+            invalid = _control_plane is not None and isinstance(
+                error, (_control_plane.InvalidTransitionError,
+                        _control_plane.StaleGenerationError,
+                        _control_plane.StaleRevisionError))
+            raise _LifecycleCommandError(
+                409 if invalid else 503,
+                "invalid_transition" if invalid else "control_plane_write_failed",
                 str(error),
             ) from error
 
@@ -8777,28 +8881,28 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         base_event_id = lifecycle_args.pop("event_id", None)
         try:
             control_card = self._control_work_state(
-                iid, "deleting",
-                event_id=(base_event_id + "::deleting") if base_event_id else None,
+                iid, "deleted",
+                event_id=base_event_id,
                 **lifecycle_args,
             )
             card_id = (control_card or {}).get("id") or iid
             cleaned, terminal_identities = self._close_card_terminals(card_id)
-            if not cleaned:
-                return self._reply(409, {
-                    "error": "card_delete_cleanup_failed",
-                    "hint": "卡片已进入删除中，但终端身份发生变化；请重试删除。",
-                    "committed": True,
-                    "retryable": True,
-                    "card_id": card_id,
-                    "work_state": "deleting",
-                })
-            control_card = self._control_work_state(
-                card_id, "deleted",
-                event_id=(base_event_id + "::deleted") if base_event_id else None,
-                **lifecycle_args,
-            )
         except _LifecycleCommandError as error:
             return self._reply_lifecycle_error(error)
+        # DD-059 deletion is visible immediately. Physical process cleanup is
+        # a retryable job and cannot hold the Card in a fake ``deleting`` state.
+        if control_card:
+            try:
+                _control_store().record_cleanup_result(
+                    card_id, ok=cleaned,
+                    error=(None if cleaned else
+                           "exact runtime cleanup rejected: "
+                           + ",".join(terminal_identities)),
+                )
+            except Exception as error:
+                cleaned = False
+                print(f"[serve] cannot record Card cleanup result: {error}",
+                      file=sys.stderr)
         try:
             self._project_deleted_tombstone(iid, sessions, now)
             # DD-030: a deleted card must also leave the created-cards registry, else
@@ -8846,7 +8950,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, {
                 "ok": True,
                 "card_id": (control_card or {}).get("id") or iid,
-                "work_state": "deleted",
+                "deleted": True,
+                "work_state": None,
+                "deleted_at": (control_card or {}).get("deleted_at"),
+                "cleanup_pending": not cleaned,
                 "closed_terminals": terminal_identities,
             })
         except Exception as e:
@@ -8887,7 +8994,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         sessions = self._sessions_for_init_id(iid)
         try:
             control_card = self._control_work_state(
-                iid, "parked", **self._lifecycle_args(body, "park"),
+                iid, "snoozed", snoozed_until=wake_at,
+                **self._lifecycle_args(body, "park"),
             )
         except _LifecycleCommandError as error:
             return self._reply_lifecycle_error(error)
@@ -8895,7 +9003,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             stopped, identities = self._close_card_terminals(control_card["id"])
             if not stopped:
                 return self._reply_runtime_convergence_error(
-                    control_card, "parked", identities,
+                    control_card, "snoozed", identities,
                 )
         try:
             with _cache_lock("overrides"):
@@ -8920,10 +9028,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200, {
                 "ok": True,
                 "card_id": (control_card or {}).get("id") or iid,
-                "work_state": "parked",
+                "work_state": "snoozed",
             })
         except Exception as e:
-            return self._reply_projection_error(e, control_card, "parked")
+            return self._reply_projection_error(e, control_card, "snoozed")
 
     def _handle_unpark(self, body: dict):
         """解挂: drop the card's parked entry. Idempotent."""
@@ -8970,6 +9078,17 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         sessions = self._sessions_for_init_id(iid)
         try:
+            lifecycle_args = self._lifecycle_args(body, "idle")
+            control_card = self._control_activity(
+                iid, "CardIdled" if on else "CardReactivated",
+                **lifecycle_args,
+            )
+            if on:
+                stopped, identities = self._close_card_terminals(control_card["id"])
+                if not stopped:
+                    return self._reply_runtime_convergence_error(
+                        control_card, "idle", identities,
+                    )
             with _cache_lock("overrides"):
                 doc = _load_parked()
                 entries = [e for e in (doc.get("dimmed") or [])
@@ -8980,7 +9099,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 doc["dimmed"] = entries
                 doc["updated_at"] = now
                 _atomic_write_json(PARKED_JSON, doc)
-            return self._reply(200, {"ok": True, "dimmed": on})
+            return self._reply(200, {
+                "ok": True, "dimmed": on,
+                "card_id": control_card["id"],
+                "work_state": control_card["work_state"],
+                "agent_activity": control_card["agent_activity"],
+            })
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
         except Exception as e:
             return self._reply(500, {"error": str(e)})
 
@@ -9069,7 +9195,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {
             "ok": True,
             "card_id": (control_card or {}).get("id") or iid,
-            "work_state": "completed",
+            "work_state": "archived",
             "runtime_policy": "hibernated",
         })
 
@@ -10098,10 +10224,15 @@ def _terminal_reaper_loop(stop_event) -> None:
             _diagnose_duplicate_ttyds()
             retired = _reap_retired_terminal_adapters()
             dead = _reap_dead_terminals()
-            if retired or dead:
+            agent = _control_reconcile_agent_runtimes()
+            cleanup = _reap_card_cleanup_jobs()
+            if (retired or dead or agent.get("exited")
+                    or cleanup.get("completed") or cleanup.get("failed")):
                 print(
                     "[serve] terminal-reaper: "
-                    f"reaped {retired} superseded and {dead} dead/blank webterminal(s)",
+                    f"reaped {retired} superseded, {dead} dead/blank webterminal(s), "
+                    f"{int(agent.get('exited') or 0)} Agent Runtime(s), "
+                    f"{int(cleanup.get('completed') or 0)} delete cleanup job(s)",
                       file=sys.stderr)
         except Exception:
             pass
@@ -10320,6 +10451,12 @@ def serve(open_browser: bool = True, lan: bool = False):
             print(
                 "[serve] control plane: converged hibernated runtime "
                 + json.dumps(hibernated, ensure_ascii=False, sort_keys=True)
+            )
+        cleanup = _reap_card_cleanup_jobs()
+        if cleanup["jobs"]:
+            print(
+                "[serve] control plane: replayed delete cleanup "
+                + json.dumps(cleanup, ensure_ascii=False, sort_keys=True)
             )
         attention = _drain_attention_inbox(retry_deferred=True)
         if any(attention.get(key) for key in ("applied", "rejected", "deferred")):

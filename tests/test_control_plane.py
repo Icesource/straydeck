@@ -276,7 +276,7 @@ def test_v6_holder_migration_adds_empty_ledger_without_guessing_history(tmp_path
     assert store.terminal_holders() == []
 
 
-def test_v7_runtime_policy_migration_never_hibernates_legacy_completed_card(tmp_path):
+def test_v7_runtime_policy_migration_converges_archived_card(tmp_path):
     path = tmp_path / "control-plane.sqlite"
     store = Store(path)
     launch = store.create_card(
@@ -293,10 +293,9 @@ def test_v7_runtime_policy_migration_never_hibernates_legacy_completed_card(tmp_
     store.initialize(allow_migrate=True)
 
     card = store.card(launch["card_id"])
-    assert card["work_state"] == "completed"
-    # Old completed values may originate from AI-derived dashboard status.
-    # Migration must not turn those values into a destructive runtime command.
-    assert card["runtime_policy"] == "active"
+    assert card["work_state"] == "archived"
+    assert card["agent_activity"] is None
+    assert card["runtime_policy"] == "hibernated"
 
 
 def test_terminal_runtime_is_revisioned_and_rejects_stale_card_generation(store):
@@ -565,22 +564,22 @@ def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store)
     parked = store.set_work_state(
         card_id, "parked", event_id="command::park",
     )
-    assert parked["work_state"] == "parked"
+    assert parked["work_state"] == "snoozed"
     assert parked["runtime_policy"] == "hibernated"
     assert store.workbench()["open_card_ids"] == []
-    assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
+    assert [event["type"] for event in store.events(card_id)].count("CardSnoozed") == 1
 
     # Retrying the same command is a no-op and cannot duplicate the audit row.
     repeated = store.set_work_state(
         card_id, "parked", event_id="command::park",
     )
-    assert repeated["work_state"] == "parked"
-    assert [event["type"] for event in store.events(card_id)].count("CardParked") == 1
+    assert repeated["work_state"] == "snoozed"
+    assert [event["type"] for event in store.events(card_id)].count("CardSnoozed") == 1
 
     confirmed = store.set_work_state(
         card_id, "parked", event_id="command::park-while-parked",
     )
-    assert confirmed["work_state"] == "parked"
+    assert confirmed["work_state"] == "snoozed"
     store.set_work_state(card_id, "active", close_workbench=False)
     assert store.card(card_id)["work_state"] == "active"
     assert store.card(card_id)["runtime_policy"] == "active"
@@ -599,14 +598,15 @@ def test_card_work_state_is_transactional_idempotent_and_closes_workbench(store)
     )
     assert archived["work_state"] == "archived"
     assert store.events(card_id)[-1]["generation"] == 1
-    store.set_work_state(card_id, "deleting", event_id="command::delete-begin")
+    deleted = store.set_work_state(
+        card_id, "deleted", event_id="command::delete")
+    assert deleted["deleted_at"]
     with pytest.raises(InvalidTransitionError):
         store.set_work_state(card_id, "active", event_id="command::bad-cancel-delete")
-    store.set_work_state(card_id, "deleted", event_id="command::delete")
     replayed_begin = store.set_work_state(
         card_id, "deleting", event_id="command::delete-begin-retry",
     )
-    assert replayed_begin["work_state"] == "deleted"
+    assert replayed_begin["deleted_at"] == deleted["deleted_at"]
     with pytest.raises(InvalidTransitionError):
         store.set_work_state(card_id, "active", event_id="command::bad-restore")
     with pytest.raises(ValueError):
@@ -738,42 +738,33 @@ def test_duplicate_event_is_a_noop_and_does_not_duplicate_audit(store):
 
 def test_retried_old_attention_event_cannot_roll_projection_back(store):
     created = store.create_card(idempotency_key="create")
-    assert store.record_attention(
-        card_id=created["card_id"], sid=None, phase="idle",
-        event_id="hook::session-start",
-    ) is True
-    assert store.record_attention(
-        card_id=created["card_id"], sid=None, phase="done_unread",
-        event_id="hook::stop",
-    ) is True
+    store.apply_lifecycle(
+        created["card_id"], "CardIdled", event_id="user::idle")
+    store.apply_lifecycle(
+        created["card_id"], "CardReactivated", event_id="user::reactivate")
 
     # A retried callback is a complete no-op.  Checking event identity only
     # after the UPSERT would incorrectly leave the projection at ``idle``.
-    assert store.record_attention(
-        card_id=created["card_id"], sid=None, phase="idle",
-        event_id="hook::session-start",
-    ) is False
-    assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
+    replayed = store.apply_lifecycle(
+        created["card_id"], "CardIdled", event_id="user::idle")
+    assert replayed["agent_activity"] == "needs_user"
+    assert store.public_state(created["card_id"])["attention_phase"] == "needs_user"
 
 
-def test_late_distinct_attention_event_is_audited_without_rolling_back(store):
+def test_stale_user_revision_cannot_roll_projection_back(store):
     created = store.create_card(idempotency_key="create-causal")
-    assert store.record_attention(
-        card_id=created["card_id"], sid=None, phase="done_unread",
-        observed_at="2026-07-30T10:00:02.000000Z", event_id="new-stop",
-    ) is True
-    assert store.record_attention(
-        card_id=created["card_id"], sid=None, phase="running",
-        observed_at="2026-07-30T10:00:01.000000Z", event_id="late-prompt",
-    ) is False
-    card = store.card(created["card_id"])
-    assert card["attention"]["phase"] == "done_unread"
-    assert card["attention"]["phase_since"] == "2026-07-30T10:00:02.000000Z"
-    assert any(event["type"] == "StaleAttentionIgnored"
-               for event in store.events(created["card_id"]))
+    revision = store.card(created["card_id"])["revision"]
+    store.apply_lifecycle(
+        created["card_id"], "CardIdled", expected_revision=revision,
+        event_id="idle")
+    with pytest.raises(StaleRevisionError):
+        store.apply_lifecycle(
+            created["card_id"], "CardReactivated",
+            expected_revision=revision, event_id="late-reactivate")
+    assert store.card(created["card_id"])["agent_activity"] == "idle"
 
 
-def test_repeated_same_attention_phase_keeps_phase_since(store):
+def test_repeated_same_evidence_conflict_keeps_activity_since(store):
     created = store.create_card(idempotency_key="create-clock")
     store.record_attention(
         card_id=created["card_id"], sid=None, phase="running",
@@ -785,7 +776,7 @@ def test_repeated_same_attention_phase_keeps_phase_since(store):
     )
     attention = store.card(created["card_id"])["attention"]
     assert attention["phase_since"] == "2026-07-30T10:00:01.000000Z"
-    assert attention["observed_at"] == "2026-07-30T10:00:05.000000Z"
+    assert attention["observed_at"] == "2026-07-30T10:00:01.000000Z"
 
 
 def test_retried_old_terminal_event_cannot_replace_interactive_state(store):
@@ -836,7 +827,9 @@ def test_startup_reconciliation_fails_only_unbound_launches_without_runtime(stor
         holder_phase="alive", transport_phase="connecting",
     )
     bound = store.create_card(idempotency_key="bound", launch_token="bound-route")
-    store.bind_session(sid="bound-sid", agent="codex", launch_token="bound-route")
+    store.bind_session(
+        sid="bound-sid", agent="codex", launch_token="bound-route",
+        transcript_path="/tmp/rollout-bound-sid.jsonl")
     store.upsert_terminal(
         terminal_id="terminal::bound", card_id=bound["card_id"], generation=1,
         attempt_id=bound["attempt_id"], session_id="bound-sid", route_key="bound-route",
@@ -1089,7 +1082,9 @@ def test_card_identity_and_public_state_are_card_first(store):
         name="稳定身份", agent="codex", idempotency_key="create",
         launch_token="new-stable", open_tab=False,
     )
-    store.bind_session(sid="sid-stable", agent="codex", launch_token="new-stable")
+    store.bind_session(
+        sid="sid-stable", agent="codex", launch_token="new-stable",
+        transcript_path="/tmp/rollout-sid-stable.jsonl")
     store.upsert_terminal(
         terminal_id="terminal::stable", card_id=created["card_id"],
         attempt_id=created["attempt_id"], session_id="sid-stable", generation=1,
@@ -1305,7 +1300,7 @@ def test_workbench_terminal_projection_uses_current_session_or_attempt_token(sto
     }
 
 
-def test_legacy_done_status_maps_to_completed_work_state(tmp_path):
+def test_legacy_done_status_maps_to_archived_work_state(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     _write_json(cache / "dashboard.json", {"workspaces": [{
@@ -1314,7 +1309,7 @@ def test_legacy_done_status_maps_to_completed_work_state(tmp_path):
         }],
     }]})
     import_legacy(cache)
-    assert Store(cache / "control-plane.sqlite").card("card::done")["work_state"] == "completed"
+    assert Store(cache / "control-plane.sqlite").card("card::done")["work_state"] == "archived"
 
 
 def _write_json(path: Path, value):
@@ -1444,7 +1439,9 @@ def test_legacy_import_is_read_only_idempotent_and_preserves_relationships(tmp_p
     store = Store(cache / "control-plane.sqlite")
     main = store.card("card::stable")
     child = store.card("card::sid-child")
-    assert main["current_session_id"] == "sid-main"
+    assert main["current_session_id"] is None
+    assert main["current_conversation_id"] is None
+    assert main["sessions"][0]["sid"] == "sid-main"
     assert main["attention"]["phase"] == "needs_user"
     assert child["parent_id"] == "card::stable"
     assert child["worktree"] == "/repo/.claude/worktrees/child"
@@ -1522,11 +1519,16 @@ def test_import_repairs_false_failed_attempt_after_captured_codex_session(tmp_pa
     import_legacy(cache)
 
     repaired = store.card(cid)
-    assert repaired["current_session_id"] == "captured-codex-sid"
+    assert repaired["current_session_id"] is None
+    assert repaired["current_conversation_id"] is None
+    assert repaired["sessions"][0]["sid"] == "captured-codex-sid"
     assert repaired["attempts"][0]["phase"] == "ready"
     assert repaired["attempts"][0]["error_code"] is None
     assert repaired["attempts"][0]["error_detail"] is None
-    assert repaired["terminals"][0]["session_id"] == "captured-codex-sid"
+    assert any(
+        terminal["session_id"] == "captured-codex-sid"
+        for terminal in repaired["terminals"]
+    )
 
 
 def test_terminal_runtime_import_is_explicit_read_only_and_idempotent(tmp_path):
@@ -1617,8 +1619,20 @@ def test_import_does_not_bind_preminted_claude_sid_without_session_evidence(tmp_
     assert waiting["attempts"][0]["phase"] == "waiting_session"
     assert store.card_for_sid("preminted-claude-sid") is None
 
-    # A transcript-derived dashboard row is proof that SessionStart really
-    # happened. The next idempotent import binds the same stable Card.
+    # A dashboard row alone is still only a derived alias. A persistent
+    # transcript path is the proof that allows the same stable Card to bind a
+    # current Conversation on the next offline import.
+    _write_json(cache / "cards.json", {
+        card_id: {
+            "name": "尚未启动", "agent": "claude", "cwd": "/repo",
+            "sessions": [{
+                "sid": "preminted-claude-sid", "agent": "claude",
+                "from": "startup",
+                "transcript_path": "/tmp/preminted-claude-sid.jsonl",
+                "started_at": "2026-08-11T00:00:00Z",
+            }],
+        },
+    })
     _write_json(cache / "dashboard.json", {
         "workspaces": [{"cwd": "/repo", "initiatives": [{
             "id": card_id, "name": "尚未启动",
@@ -1658,7 +1672,8 @@ def test_import_reads_real_archive_and_deleted_document_shapes(tmp_path):
     assert result["imported"]["archived"] == 1
     assert store.card("card::archived")["work_state"] == "archived"
     assert store.card_for_sid("sid-archived") == "card::archived"
-    assert store.card("card::deleted")["work_state"] == "deleted"
+    assert store.card("card::deleted")["work_state"] == "archived"
+    assert store.card("card::deleted")["deleted_at"]
     assert {row["id"] for row in store.cards()} == {"card::archived"}
     assert {row["id"] for row in store.cards(include_deleted=True)} == {
         "card::archived", "card::deleted",

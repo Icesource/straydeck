@@ -379,6 +379,17 @@ function nowTime(){ const d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+
 // ===== triage: mirror of cockpit.html bandFor =====
 const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
 function bandFor(init){
+  if(init.deleted_at) return {band:'done'};
+  if(init.work_state==='snoozed'){
+    const wt=Date.parse(init.snoozed_until||'');
+    return {band:'parked',since:init.snoozed_until||init.activity_since,
+            woke:!isNaN(wt)&&Date.now()>=wt};
+  }
+  if(init.work_state==='archived') return {band:'done'};
+  if(init.work_state==='active'&&init.agent_activity){
+    return {band:init.agent_activity==='needs_user'?'needs_you':init.agent_activity,
+            reason:init.activity_reason||null,since:init.activity_since||null};
+  }
   if(init.sealed) return {band:'done'};
   const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;
   for(const s of sids){ const r=LIVE[s]; if(!r)continue;
@@ -426,23 +437,22 @@ function flatten(){
       rows.push({init,id:init.id,name:init.name,ws:w.name,
         cwd:(init.linked_cwds&&init.linked_cwds[0])||w.cwd||'',
         band:b.band,reason:b.reason,since:b.since||init.last_activity_at,
-        sessions:init.sessions||[],parent:init.parent_session_id||null});
+        sessions:init.sessions||[],parent_id:init.parent_id||null,
+        parent:init.parent_session_id||null});
     }
   }
   // nest sub-cards (mirror cockpit groupSubcards)
   const bySid=new Map();
+  const byId=new Map(rows.map(r=>[r.id,r]));
   for(const r of rows) for(const s of r.sessions) if(s&&!bySid.has(s)) bySid.set(s,r);
   const childIds=new Set();
   for(const r of rows){ const p=r.parent;
-    if(p&&bySid.has(p)&&bySid.get(p)!==r){ const par=bySid.get(p);
+    const par=(r.parent_id&&byId.get(r.parent_id))||(p&&bySid.get(p));
+    if(par&&par!==r){
       (par.children=par.children||[]).push(r); childIds.add(r.id); } }
-  // roll up: a child waiting on you lifts a quiet parent into 等你 (so it's not buried)
+  // Family counts are informational; a child never rewrites its parent's band.
   for(const r of rows){ if(r.children&&r.children.length){
     r.kids=r.children.reduce((a,c)=>{a[c.band]=(a[c.band]||0)+1;return a;},{});
-    // parked 也不被子卡的等你拽回(挂起=请走整条线,镜像 cockpit)
-    if(r.band!=='running'&&r.band!=='needs_you'&&r.band!=='parked'){
-      const cn=r.children.find(c=>c.band==='needs_you');
-      if(cn){ r._own=r.band; r.band='needs_you'; if(!r.reason) r.reason='子卡等你:'+(cn.reason||cn.name); } }
   }}
   const top=rows.filter(r=>!childIds.has(r.id));
   top.sort((a,b)=>(RANK[a.band]-RANK[b.band])||(Date.parse(a.since)-Date.parse(b.since)));

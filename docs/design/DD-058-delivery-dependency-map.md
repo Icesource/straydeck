@@ -2,7 +2,7 @@
 
 **Status**: Accepted and implemented on `worktree-resource-visual-redesign`
 **Date**: 2026-08-07
-**Depends on**: DD-048 Card/Session 生命周期、DD-049 资源事实与 Reader、DD-056 Summary Agent 组织边界
+**Depends on**: DD-059 Card/Conversation 生命周期、DD-049 资源事实与 Reader、DD-056 Summary Agent 组织边界
 **Supersedes**: DD-056 的单层资源列表投影；不恢复 DD-055 的阶段、Map Epoch、角色墙或独立 merge plan
 **Rejected prototype evidence**: `desktop/design/resource-dependency-workbench.html`
 **Implementation**: `bin/_resource_candidates.py`, `bin/_delivery_map.py`,

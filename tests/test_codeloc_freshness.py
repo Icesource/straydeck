@@ -33,11 +33,35 @@ def _bound_store(tmp_path, sid, phase="idle"):
         sid=sid, agent="codex", source="external", card_id=card["card_id"],
         event_id="bind-" + sid,
     )
-    store.record_attention(
-        card_id=card["card_id"], sid=sid, phase=phase,
-        event_id="initial-" + sid,
-    )
+    if phase == "running":
+        store.apply_lifecycle(
+            card["card_id"], "LaunchRequested",
+            event_id="initial-" + sid,
+        )
+    elif phase == "idle":
+        store.apply_lifecycle(
+            card["card_id"], "CardIdled",
+            event_id="initial-" + sid,
+        )
+    else:
+        store.record_attention(
+            card_id=card["card_id"], sid=sid, phase=phase,
+            event_id="initial-" + sid,
+        )
     return store, card
+
+
+def _exact_hook_resolver(card_id):
+    def factory(_store):
+        return lambda _envelope: {
+            "card_id": card_id,
+            "proof": "current_holder",
+            "holder_id": "holder::" + card_id,
+            "driver_pid": 42001,
+            "driver_started_at": "Mon Aug 11 10:00:00 2026",
+            "runtime_nonce": "nonce::" + card_id,
+        }
+    return factory
 
 
 def test_short_ttl_refreshes_only_requested_sid(monkeypatch):
@@ -94,7 +118,11 @@ def test_repo_signal_targets_only_cards_in_changed_repo(monkeypatch):
 def test_attention_inbox_owner_drain_signals_exact_sid(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    _bound_store(tmp_path, "hooked")
+    _store, card = _bound_store(tmp_path, "hooked")
+    monkeypatch.setattr(
+        serve, "_attention_holder_identity_resolver",
+        _exact_hook_resolver(card["card_id"]),
+    )
     _attention.enqueue(
         tmp_path, sid="hooked", agent="codex", event="UserPromptSubmit",
         status="running", event_id="hooked-prompt",
@@ -107,7 +135,11 @@ def test_queued_hook_is_not_lost_on_first_owner_tick_after_restart(
         tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    _bound_store(tmp_path, "fresh")
+    _store, card = _bound_store(tmp_path, "fresh")
+    monkeypatch.setattr(
+        serve, "_attention_holder_identity_resolver",
+        _exact_hook_resolver(card["card_id"]),
+    )
     _attention.enqueue(
         tmp_path, sid="fresh", agent="codex", event="UserPromptSubmit",
         status="running", event_id="fresh-prompt",

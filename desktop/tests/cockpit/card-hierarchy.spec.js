@@ -40,7 +40,7 @@ test('board counts only root Cards when an old parent is absent from the project
   expect(model.all).toContainEqual({ name: '历史待查看子卡', parent_id: 'retired-parent' });
 });
 
-test('board rolls a running sub-card up to its calm root Card', async ({ page }) => {
+test('board keeps root Attention independent from a running sub-card', async ({ page }) => {
   await page.addInitScript(() => {
     const initiatives = [
       { id: 'root', name: 'stray 长期主卡', sessions: ['root-sid'], attention_phase: 'done_unread' },
@@ -57,14 +57,13 @@ test('board rolls a running sub-card up to its calm root Card', async ({ page })
   await page.waitForFunction(() => typeof DATA !== 'undefined' && DATA.rows?.length === 1);
   const model = await page.evaluate(() => ({
     band: DATA.rows[0].band,
-    ownBand: DATA.rows[0]._own_band,
     reason: DATA.rows[0].reason,
     childBand: DATA.rows[0].children[0].band,
     counts: DATA.counts,
   }));
   expect(model).toMatchObject({
-    band: 'running', ownBand: 'done_unread', childBand: 'running',
-    counts: { running: 1 },
+    band: 'done_unread', childBand: 'running',
+    counts: { done_unread: 1 },
   });
-  expect(model.reason).toContain('状态修复子卡');
+  expect(model.reason || '').not.toContain('状态修复子卡');
 });

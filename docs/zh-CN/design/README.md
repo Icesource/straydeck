@@ -7,6 +7,10 @@
 
 ## 索引
 
+Card 身份、Conversation、运行状态、删除和子卡关系只有一份权威规范：
+[DD-059](../../design/DD-059-card-and-agent-lifecycle.md)。DD-059 写成后，定义过冲突生命周期
+模型的历史 DD 已删除。
+
 | ID | 标题 | 状态 |
 |---|---|---|
 | [DD-001](DD-001-two-pass-classification.md) | 两段式分类：用每 session AI 摘要替代硬压缩 | Superseded by DD-002 |
@@ -21,13 +25,7 @@
 | [DD-010](../../design/DD-010-tasks-additive-only.md) | Task 是 AI-additive-only / 用户才能删除(2026-05-18 数据丢失事故后) | 被 DD-011 取代 |
 | [DD-011](../../design/DD-011-task-model-final.md) | Task 模型最终版：三态 status(pending/done/cancelled)、删除归档目录、AI 可以基于证据取消任务 | Accepted |
 | [DD-012](../../design/DD-012-task-wording-stability.md) | Task 措辞稳定性(prompt 约束 id/title 复用) | Accepted |
-| [DD-013](../../design/DD-013-status-is-not-frozen.md) | Initiative 状态是机械派生的,不是粘滞 flag | Accepted |
-| [DD-014](../../design/DD-014-three-tier-work-items.md) | 三层工作项(thread / card / chip)+ hero 布局 | Accepted(V1)· Deferred(V2)· 主方向被 DD-015 取代 |
-| [DD-015](DD-015-attention-cockpit.md) | 注意力驾驶舱:实时会话遥测 + 可交互 web 终端 | **Proposed —— 最高优先级** |
-| [DD-016](../../design/DD-016-identity-model.md) | 稳定的 initiative 身份:session_id 原子 + 持久化成员集合;AI 做标注 | **Proposed —— 设计阶段**(DD-015 Stage 1 之后) |
 | [DD-017](../../design/DD-017-cr-watcher.md) | CR/MR 监视器:定时轮询评审状态→任务、新评论自动交给 AI 分诊 | **Proposed —— idea 阶段**(DD-007 的理想首个 POC) |
-| [DD-018](../../design/DD-018-session-interaction-model.md) | 会话交互模型:伴随式(观察/注入/跳转)vs 托管式(驾驶舱原生终端) | **Accepted**(伴随)· **Proposed**(托管,长期) |
-| [DD-048](../../design/DD-048-card-runtime-lifecycle.md) | 卡片运行时生命周期和用户流程 | **已实施，2026-07-24 切入生产** |
 | [DD-049](../../design/DD-049-card-resource-intelligence.md) | 卡片资源收集与异步 AI 呈现 | **已实施** |
 | [DD-050](../../design/DD-050-technical-debt-convergence.md) | 技术债收敛与功能冻结 | **Accepted，进行中** |
 | [DD-051](../../design/DD-051-macos-dual-desktop-hosts.md) | macOS 大看板与 Overlay 双进程激活域 | **隔离实现完成，真机验收待完成** |
@@ -38,6 +36,7 @@
 | [DD-056](../../design/DD-056-context-snapshot.md) | Summary Agent 的当前资源 ContextSnapshot | **Proposed** |
 | [DD-057](../../design/DD-057-day-zero-onboarding.md) | Day-zero 安装、近期会话同步与第一张卡引导 | **已实施** |
 | [DD-058](../../design/DD-058-delivery-dependency-map.md) | 以 MR 合并主线组织交付依赖与资源附件 | **功能分支已实现** |
+| [DD-059](../../design/DD-059-card-and-agent-lifecycle.md) | 唯一的 Card、Conversation、Runtime、Turn、Attention、删除与子卡生命周期模型 | **已实施** |
 
 ## 模板
 
@@ -86,5 +85,6 @@ token 成本、延迟、失败模式。诚实写明可能出什么问题。
 - **编号单调**。拒绝的 DD 不要回收编号
 - **状态向前推进**。DD 落地后改 Status 为 `Implemented`，加一行
   `commit: <sha>`。不要删除
-- **被拒绝的 DD 留着**。它是"为什么我们没做 X"的机构记忆
+- **被拒绝的 DD 通常保留**。只有用户明确要求合并规范、且替代文档列出被删集合并吸收
+  事故证据时，才允许删除一组互相冲突的规范（DD-059 是该例外）。
 - **长度是 smell**。比实现还长的 DD 通常想多了。目标 ≤ 500 行

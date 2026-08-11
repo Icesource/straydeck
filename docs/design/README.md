@@ -8,10 +8,9 @@ for when to write one.
 
 ## Index
 
-Visual companions for the runtime model:
-
-- [Card / Session identity map](../architecture-diagrams/card-session-identity-model.html)
-- [Card runtime state model](../architecture-diagrams/card-runtime-state-model.html)
+Card identity, conversations, runtime state, deletion and family semantics have
+one canonical specification: [DD-059](DD-059-card-and-agent-lifecycle.md). Historical DDs
+that defined competing lifecycle models were removed when DD-059 was written.
 
 | ID | Title | Status |
 |---|---|---|
@@ -27,13 +26,7 @@ Visual companions for the runtime model:
 | [DD-010](DD-010-tasks-additive-only.md) | Tasks are AI-additive-only, user-deletable-only (post-2026-05-18 data-loss incident) | Superseded by DD-011 |
 | [DD-011](DD-011-task-model-final.md) | Final task model: tri-state status (pending/done/cancelled), drop archive directory, AI may cancel with evidence | Accepted |
 | [DD-012](DD-012-task-wording-stability.md) | Task wording stability (prompt-enforced id/title reuse) | Accepted |
-| [DD-013](DD-013-status-is-not-frozen.md) | Initiative status is mechanically derived, not a sticky flag | Accepted |
-| [DD-014](DD-014-three-tier-work-items.md) | Three-tier work items (thread / card / chip) + hero layout | Accepted (V1) · Deferred (V2) · superseded as primary direction by DD-015 |
-| [DD-015](DD-015-attention-cockpit.md) | Attention cockpit: live session telemetry + interactive web terminal | **Proposed — top priority** |
-| [DD-016](DD-016-identity-model.md) | Stable initiative identity: session_id atom + persisted membership; AI as labeler | **Proposed — design-stage** (after DD-015 Stage 1) |
 | [DD-017](DD-017-cr-watcher.md) | CR/MR watcher: poll review state → tasks, auto-triage new comments to AI | **Proposed — idea-stage** (good first POC for DD-007) |
-| [DD-018](DD-018-session-interaction-model.md) | Session interaction: companion (observe/inject/jump) vs host (cockpit-native terminal) | **Accepted** (companion) · **Proposed** (host, long-term) |
-| [DD-048](DD-048-card-runtime-lifecycle.md) | Card runtime lifecycle and user flow | **Implemented — production cut over on 2026-07-24** |
 | [DD-049](DD-049-card-resource-intelligence.md) | Card resource collection and asynchronous AI-friendly presentation | **Implemented — accepted on isolated port 19876** |
 | [DD-050](DD-050-technical-debt-convergence.md) | Technical-debt convergence and feature freeze | **Accepted — in progress** |
 | [DD-051](DD-051-macos-dual-desktop-hosts.md) | Split the macOS board and overlay into independent activation domains | **Isolated implementation complete — unlocked macOS acceptance pending** |
@@ -44,6 +37,7 @@ Visual companions for the runtime model:
 | [DD-056](DD-056-context-snapshot.md) | Summary-Agent ContextSnapshot for the current resource context | **Proposed for prototype acceptance** |
 | [DD-057](DD-057-day-zero-onboarding.md) | Day-zero installation, recent-session sync and first-card bootstrap | **Implemented** |
 | [DD-058](DD-058-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Implemented on feature worktree** |
+| [DD-059](DD-059-card-and-agent-lifecycle.md) | The sole Card, Conversation, Runtime, Turn, Attention, deletion and family lifecycle model | **Implemented** |
 
 ## Template
 
@@ -96,8 +90,9 @@ thank present-you for this section.
 - **Numbers are monotone.** Don't recycle slots when a DD is rejected.
 - **Status moves forward.** When a DD lands, change Status to
   `Implemented` and add a `commit: <sha>` line. Don't delete the doc.
-- **Rejected DDs stay.** They're the institutional memory of "why we
-  didn't do X."
+- **Rejected DDs normally stay.** A user-approved consolidation may remove a
+  family of contradictory normative docs only when the replacement records the
+  exact removed set and absorbs the incident evidence (DD-059 is that exception).
 - **No line limit.** Length is not the smell — *speculation* is. A DD packed
   with measured evidence (real payloads, `file:line` citations, source enums)
   earns every line; one that's long because it argues with itself in the
