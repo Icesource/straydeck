@@ -73,7 +73,7 @@ test('resumed stable Card keeps dashboard status and an empty child rail', async
   });
 });
 
-test('root and child transcript aliases render one stable family tab', async ({ page }) => {
+test('root and child transcript aliases render stable Card tabs and one-hop family navigation', async ({ page }) => {
   await page.addInitScript(() => {
     const ok = body => Promise.resolve({
       ok: true, status: 200, json: () => Promise.resolve(body),
@@ -132,7 +132,7 @@ test('root and child transcript aliases render one stable family tab', async ({ 
     await loadData();
     await serverTerminalTabs();
     const modal = getTermModal();
-    const parentFrame = addTerm('parent-origin', 'about:blank', true);
+    const parentFrame = addTerm('parent-current', 'about:blank', true);
     const childFrame = addTerm('child-current', 'about:blank', true);
     parentFrame.dataset.ready = childFrame.dataset.ready = '1';
     WORKBENCH.dispatch({
@@ -154,11 +154,24 @@ test('root and child transcript aliases render one stable family tab', async ({ 
     parentOrigin: 'parent-current', parentCurrent: 'parent-current',
     childOrigin: 'parent-current', childCurrent: 'parent-current',
   });
-  await expect(page.locator('.ttab')).toHaveCount(1);
-  await expect(page.locator('.ttab')).toContainText('stray 长期主卡');
-  await expect(page.locator('.ttab')).not.toHaveClass(/closed/);
+  // Header tabs are open Card views (not one collapsed family tab) and retain
+  // their durable workbench order: parent, then child.
+  await expect(page.locator('.ttab')).toHaveCount(2);
+  await expect(page.locator('.ttab').nth(0)).toContainText('stray 长期主卡');
+  await expect(page.locator('.ttab').nth(1)).toContainText('机动卡');
+  await expect(page.locator('.ttab').nth(1)).toHaveClass(/sub/);
+  await expect(page.locator('.ttab.closed')).toHaveCount(0);
+  const tabKeys = await page.locator('.ttab').evaluateAll(tabs => tabs.map(t => t.dataset.cardId));
+  expect(tabKeys).toEqual(['card::parent-stable', 'card::child-stable']);
   await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toContainText('机动卡');
+
+  // From the current child, one click reaches the root and one click reaches
+  // the child again; no top-level tab selection is needed in between.
+  await page.locator('.termside .tside-h').click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'parent-current');
+  await page.locator('.termside .tside-item', { hasText: '机动卡' }).click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
 
   // A merge click is a child action, not a row activation. It must open the
   // in-page prompt and submit the stable Card's current Session, never the

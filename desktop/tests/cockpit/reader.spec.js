@@ -107,7 +107,7 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   });
 
   const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
-  await expect(page.locator('.termside .ws-kicker')).toHaveText('当前卡片家族');
+  await expect(page.locator('.termside .ws-kicker')).toHaveText('CARD FAMILY · 2 张');
   await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
   await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');

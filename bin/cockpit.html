@@ -117,27 +117,36 @@
     .tools .iconbtn,.tools .langseg{height:30px}
   }
   @media (max-width:1180px){ .clock{display:none} .hud{gap:11px} .hud .lbl{font-size:11.5px} }
+  @media (max-width:900px){
+    .topbar{gap:12px;padding:10px 16px;flex-wrap:wrap}
+    .brand{display:none}.sourcebtn{max-width:130px}.hud{margin-left:0;gap:8px}.hud .n{font-size:15px}.hud .lbl{font-size:10px}
+    .topbar .right{gap:6px}.newbtn{padding:7px 10px}.viewtog{position:static}.viewtog button{padding:5px 8px;font-size:11px}
+  }
   .mocktag{font-size:11px;color:var(--ink-faint);border:1px dashed var(--hair);border-radius:4px;padding:3px 8px;white-space:nowrap}
 
-  /* mindmap nav (全部 → 项目 → 任务) */
-  .minimap{max-width:1080px;margin:0 auto;padding:10px 24px 0}
+  /* Family Atlas: the same root-card → child-card graph used by Work Surface and Island. */
+  .minimap{max-width:1280px;margin:0 auto;padding:10px 24px 0}
   body[data-view="attention"] .minimap{display:none}
   .mind-head{font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--ink-faint);cursor:pointer;display:inline-flex;gap:7px;align-items:center;padding:4px 2px;user-select:none}
   .mind-head:hover{color:var(--ink-dim)} .mind-head .mh-chev{transition:transform .15s}
-  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind{display:none}
-  .mind{position:relative;display:flex;align-items:center;gap:56px;padding:12px 4px 8px;overflow-x:auto}
-  .mind-links{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0}
-  .mind-root{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);border:1px solid var(--hair);border-radius:9px;padding:9px 13px;background:var(--bg-row);flex:none}
-  .mind-root b{font-size:17px;color:var(--ink);font-weight:600}
-  .mind-branches{position:relative;z-index:1;display:flex;flex-direction:column;gap:9px}
-  .mbranch{display:flex;align-items:center;gap:16px}
-  .mnode{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hair);border-radius:8px;padding:7px 11px;background:var(--bg-row);cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
-  .mnode:hover{border-color:var(--ink-faint)} .mnode[data-urg="2"]{border-color:rgba(255,168,64,.4);background:var(--needs-bg)}
-  .mnode .mname{font-family:var(--mono);font-size:11.5px;color:var(--ink);max-width:150px;overflow:hidden;text-overflow:ellipsis}
-  .mnode .mc{font-size:10.5px;color:var(--ink-faint)}
-  .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:540px}
-  .mleaf{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--ink-dim);border:1px solid var(--hair-soft);border-radius:5px;padding:2px 8px;background:var(--bg);max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-  .mleaf:hover{border-color:var(--ink-faint);color:var(--ink)}
+  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .family-atlas{display:none}
+  .family-atlas{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;padding:10px 0 6px}
+  .atlas-summary{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:64px;padding:10px 13px;border:1px solid var(--hair);border-radius:10px;background:var(--bg-row);font-family:var(--mono);color:var(--ink-faint)}
+  .atlas-summary b{font-size:20px;line-height:1.15;color:var(--ink);font-weight:600}.atlas-summary small{font-size:9.5px;margin-top:3px}
+  .atlas-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .atlas-family{position:relative;min-width:0;padding:7px 8px 7px 12px;border:1px solid var(--hair-soft);border-radius:10px;background:color-mix(in srgb,var(--bg-row) 72%,transparent)}
+  .atlas-family::before{content:'';position:absolute;left:6px;top:14px;bottom:12px;width:1px;background:var(--connector)}
+  .atlas-family.current{border-color:color-mix(in srgb,var(--run) 48%,transparent);background:var(--run-bg)}
+  .atlas-root,.atlas-child{font:inherit;color:inherit}.atlas-root{position:relative;z-index:1;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:6px;width:100%;padding:2px 2px 5px;border:0;background:transparent;text-align:left;cursor:pointer}
+  .atlas-root:hover .mname{color:var(--run)}.atlas-root .mname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;color:var(--ink)}
+  .atlas-root .mc{font:9.5px var(--mono);color:var(--ink-faint)}
+  .atlas-ws{display:block;margin-left:20px;margin-top:-4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:9px var(--mono);color:var(--ink-faint)}
+  .atlas-children{display:flex;gap:5px;flex-wrap:wrap;margin:5px 0 0 15px;padding-left:7px}
+  .atlas-child{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:3px 7px;border:1px solid var(--hair-soft);border-radius:6px;background:var(--bg);font-size:10px;color:var(--ink-dim);cursor:pointer}
+  .atlas-child span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.atlas-child:hover{border-color:var(--run);color:var(--ink)}
+  .atlas-empty{margin-left:22px;font:9.5px var(--mono);color:var(--ink-faint)}
+  @media(max-width:1060px){.atlas-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:720px){.family-atlas{grid-template-columns:1fr}.atlas-summary{display:none}.atlas-grid{grid-template-columns:1fr}}
 
   /* animated status icons */
   .sic{display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none;vertical-align:middle}
@@ -150,7 +159,7 @@
   .idot{border-radius:50%;border:1.6px solid var(--idle);box-sizing:border-box}
 
   /* board */
-  .board{max-width:1080px;margin:0 auto;padding:8px 24px 80px}
+  .board{max-width:1280px;margin:0 auto;padding:8px 24px 80px}
 
   /* attention bands */
   .band{margin-top:18px}
@@ -183,8 +192,14 @@
   .tier-head .tx{white-space:nowrap}
   .tier-head::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
   .tier-head.side{opacity:.75}
+  .zone[data-tier="side"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-items:start}
+  .zone[data-tier="side"] .proj.current{grid-column:1/-1}
   .zone[data-tier="side"] .proj-head{padding:9px 12px}
   .zone[data-tier="side"] .pname{color:var(--ink-dim)}
+  .zone[data-tier="side"] .proj.collapsed .pstrip{display:none}
+  .zone[data-tier="side"] .proj.collapsed .proj-head{grid-template-columns:18px 14px 11px minmax(88px,1fr) auto auto}
+  .zone[data-tier="side"] .proj.current{border-color:color-mix(in srgb,var(--run) 34%,transparent)}
+  @media(max-width:860px){.zone[data-tier="side"]{grid-template-columns:1fr}.zone[data-tier="side"] .proj.current{grid-column:auto}}
 
   /* project stream line */
   .proj{margin-top:4px;border:1px solid transparent;border-radius:10px;background:transparent;transition:background .14s}
@@ -543,8 +558,9 @@
   body.surface-mode .tside-context .tside-h{margin:6px 0 0;padding:0;min-height:auto;box-shadow:none}
   body.surface-mode .tside-context .tside-h-n{font-size:14px;line-height:1.35;font-weight:650}
   body.surface-mode .tside-context .tside-h-sub{font-size:10.5px;font-family:var(--mono);margin-top:2px}
-  body.surface-mode .ws-side-status{display:flex;align-items:center;gap:7px;margin-top:9px;color:var(--run);font-size:10.5px;line-height:1.35}
-  body.surface-mode .ws-side-status::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--run);box-shadow:0 0 7px color-mix(in srgb,var(--run) 55%,transparent)}
+  body.surface-mode .ws-side-status{display:flex;align-items:center;gap:7px;margin-top:9px;color:var(--ink-dim);font-size:10.5px;line-height:1.35}
+  body.surface-mode .ws-side-status>.sic{flex:none}
+  body.surface-mode .ws-family-summary{margin-top:5px;font:9.5px/1.35 var(--mono);color:var(--ink-faint)}
   body.surface-mode .tside-children{display:block;padding:11px 8px 8px;overflow:auto;min-height:0}
   body.surface-mode .tside-sub-h{display:flex;align-items:center;gap:8px;margin:2px 6px 7px;text-shadow:none}
   body.surface-mode .tside-sub-h::after{content:'';height:1px;flex:1;background:rgba(255,255,255,.055)}
@@ -679,6 +695,7 @@
   .tside-item .ts-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
   .tside-item .ts-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tside-item .ts-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--ink-faint);opacity:.78}
+  .ts-current{flex:none;padding:1px 4px;border-radius:4px;background:var(--run-bg);font:8.5px var(--mono);color:var(--run)}
   .tside-item .ts-close{flex:none;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;color:var(--ink-faint);font-size:15px;line-height:1;opacity:.35;transition:opacity .12s,color .12s,background .12s}
   .tside-item:hover .ts-close{opacity:.75}
   .tside-item .ts-close:hover{opacity:1;color:var(--needs);background:var(--needs-bg)}
@@ -742,15 +759,13 @@
   .termtheme,.termhead>.btn,.termhead>.ttnew,.reader-count{flex:none}
   .ttab{font-size:11px;font-family:var(--mono);background:var(--bg-row);border:1px solid var(--hair);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--ink-dim);display:inline-flex;gap:6px;align-items:center}
   .ttab.on{border-color:var(--run);color:var(--ink)}
+  .ttab.sub .tt-l::before{content:'↳';margin-right:5px;color:var(--ink-faint)}
   .ttab b{color:var(--ink-faint);font-weight:600;cursor:pointer;font-size:12px;line-height:1}
   .ttab b:hover{color:var(--needs)}
-  /* 子卡状态小圆点(挂在所属卡片 tab 里,一眼扫到哪个子卡停了/等你) */
-  .ttab .ttd{display:inline-flex;align-items:center;margin-left:-2px;opacity:.92;cursor:pointer}
-  .ttab .ttd:hover{opacity:1;transform:scale(1.25)}
   .ttab .tt-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
   .ttab .sic{flex:none}
-  .ttab.closed{opacity:.62;border-style:dashed}   /* 一级卡片在册但终端未开 — 点开 */
-  /* 左侧会话族:一级卡片标题 + 二级(子卡)分组小标题 */
+  .ttab.closed{opacity:.62;border-style:dashed}
+  /* 左侧 Card family: root and every child remain one-hop peers. */
   .tside-h{display:flex;align-items:center;gap:6px}
   .tside-h .tside-h-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
   .tside-h .tside-h-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:11px;letter-spacing:.02em;text-transform:none;font-weight:600;transition:color .12s}
@@ -1745,7 +1760,7 @@
     mid_notstarted:'🆕 Not started · open the terminal and say the first line',
     mid_notstarted_title:'The agent is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
     tier_main:'Main', tier_side:'Side · personal / interests',
-    mind_head:'Map · projects → tasks',
+    mind_head:'Family Atlas · root → child',
     sub_exp:'Expand details', sub_term:'Open the sub-task terminal',
     sub_close:'Close sub-card (deletes its worktree + branch)', sd_aw:'Waiting on you',
     merge_dirty:'✎ uncommitted', merge_dirty_t:'worktree has uncommitted changes — closing loses them',
@@ -1765,7 +1780,7 @@
     tt_no_ttyd:'ttyd not installed: brew install ttyd',
     tt_open_fail:'Failed to open the terminal',
     rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
-    ts_subhead:'Sub-cards', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
+    ts_subhead:'Family members · one hop', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
     ts_add_t:'Start a new sub-card under this card (inherits its Agent in a separate worktree)',
     ts_creating:'creating…', ts_pending_t:'The sub-card is being created + summarized in the background; it shows up and becomes clickable shortly.',
     ts_root_here:'click — (you’re already on the main card)', ts_root_back:'click to jump back to the main card’s terminal',
@@ -2298,11 +2313,14 @@
   // PROJECT view (tiers + minimap + draggable + item strips)
   function projectAgg(){
     const act=DATA.rows.filter(r=>['needs_you','done_unread','running','idle'].includes(r.band));
+    const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
+    const activeRoot=activeSid?familyRootSid(activeSid):'';
     const byWs={};act.forEach(r=>(byWs[r.ws]=byWs[r.ws]||[]).push(r));
     return Object.keys(byWs).map(ws=>{const rows=byWs[ws].sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
       const n=k=>rows.filter(r=>r.band===k).length;
       const urg=rows.some(r=>r.band==='needs_you'||r.band==='done_unread')?2:(rows.some(r=>r.band==='running')?1:0);
-      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
+      const current=!!activeRoot&&rows.some(r=>familyRootSid(r.current_session_id||r.session||(r.sessions||[])[0]||'')===activeRoot);
+      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
   }
   function sortProjs(arr,tier){const ord=loadOrder(tier);
     if(ord)return arr.slice().sort((a,b)=>{const ia=ord.indexOf(a.ws),ib=ord.indexOf(b.ws);return (ia<0?999:ia)-(ib<0?999:ib)||b.urg-a.urg;});
@@ -2311,7 +2329,7 @@
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
     const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle');
     const strip=p.rows.slice(0,6).map(r=>`<span class="it" title="${esc(r.name)}">${statusIcon(r.band,10)}${esc(r.name)}</span>`).join('')+(p.rows.length>6?`<span class="it more">+${p.rows.length-6}</span>`:'');
-    return `<section class="proj${open?'':' collapsed'}" data-ws="${esc(p.ws)}" draggable="true">`+
+    return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
       `<div class="proj-head" data-urg="${p.urg}"><span class="dragh" title="拖拽调整优先级">⠿</span><span class="chev">▸</span>`+
       `${statusIcon(pcls,15)}<span class="pname">${esc(p.ws)}</span><span class="pcounts">${counts}</span>`+
       `<span class="pstrip">${strip}</span><span class="ptimer">${esc(p.rows[0].idle)}</span></div>`+
@@ -2321,27 +2339,36 @@
     const projs=projectAgg();
     const main=sortProjs(projs.filter(p=>p.tier==='main'),'main');
     const side=sortProjs(projs.filter(p=>p.tier==='side'),'side');
-    // mindmap nav (全部 → 项目 → 任务)
-    const branch=p=>{const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle');
-      const leaves=p.rows.slice(0,8).map(r=>`<span class="mleaf" data-ws="${esc(p.ws)}" title="${esc(r.name)}">${statusIcon(r.band,10)}${esc(r.name)}</span>`).join('');
-      return `<div class="mbranch"><div class="mnode" data-ws="${esc(p.ws)}" data-urg="${p.urg}">${statusIcon(pcls,13)}<span class="mname">${esc(p.ws)}</span><span class="mc">${p.rows.length}</span></div><div class="mleaves">${leaves}</div></div>`;};
+    // Family Atlas: every root owns its own status; children remain separately
+    // addressable nodes.  The current family is a focus lens, never a roll-up
+    // that overwrites the root Card's DD-059 attention state.
+    const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
+    const activeRoot=activeSid?familyRootSid(activeSid):'';
+    const cardBandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
+    const family=r=>{const rootSid=r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session||'';
+      const current=!!activeRoot&&familyRootSid(rootSid)===activeRoot;
+      const kids=(r.children||[]).map(c=>{const cs=c.current_session_id||c.session||(c.sessions||[])[0]||c.origin_session||'';
+        return `<button class="atlas-child" data-sid="${esc(cs)}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'')+' · '+cardBandText(c))}">${statusIcon(c.band,9)}<span>${esc(c.name||cs.slice(0,8))}</span></button>`;}).join('');
+      return `<article class="atlas-family${current?' current':''}" data-family-id="${esc(r.id||rootSid)}">`+
+        `<button class="atlas-root" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,11)}<span class="mname">${esc(r.name||rootSid.slice(0,8))}</span><span class="mc">${1+(r.children||[]).length}</span></button>`+
+        `<span class="atlas-ws">${esc(r.ws||'—')}</span>`+(kids?`<div class="atlas-children">${kids}</div>`:`<div class="atlas-empty">暂无子卡</div>`)+`</article>`;};
     mini.className='minimap';
-    mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-chev">▾</span></div>`+
-      `<div class="mind"><svg class="mind-links"></svg>`+
-      `<div class="mind-root"><span>全部</span><b>${active}</b></div>`+
-      `<div class="mind-branches">`+main.concat(side).map(branch).join('')+`</div></div>`;
+    const families=main.concat(side).flatMap(p=>p.rows);
+    mini.innerHTML=`<div class="mind-head">${t('mind_head','Family Atlas · 主卡 → 子卡')} <span class="mh-chev">▾</span></div>`+
+      `<div class="family-atlas"><div class="atlas-summary"><b>${families.length}</b><span>个 Card family</span><small>${families.reduce((n,r)=>n+(r.children||[]).length,0)} 张子卡</small></div>`+
+      `<div class="atlas-grid">${families.map(family).join('')}</div></div>`;
     // board
     let html='';
     const zone=(tier,label,arr)=>{
       if(!arr.length)return '';
-      let topOpen = tier==='main'; // expand top of 主线 only
+      let topOpen = tier==='main'; // mainline stays broad; a focused side workspace spans both columns
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
-        `<div class="zone" data-tier="${tier}">`+arr.map((p,i)=>streamLine(p, topOpen&&i===0)).join('')+`</div>`;
+        `<div class="zone" data-tier="${tier}">`+arr.map((p,i)=>streamLine(p,(topOpen&&i===0)||p.current)).join('')+`</div>`;
     };
     html+=zone('main',t('tier_main','主线'),main);
     html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
     html+=collapsedBand('done')+collapsedBand('paused');
-    board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
+    board.innerHTML=html;wire();bindDnD();}
 
   // wiring
   // DD-044 桌面壳:菜单栏 popover 点「等你」卡 → 壳设 location.hash='focus=<sid>' →
@@ -2466,10 +2493,10 @@
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
       const id=row.getAttribute('data-id');const willOpen=!row.classList.contains('open');row.classList.toggle('open');if(id){willOpen?OPEN.add(id):OPEN.delete(id);}}));
-    mini.querySelectorAll('.mnode,.mleaf').forEach(n=>n.addEventListener('click',()=>jumpTo(n.dataset.ws)));
+    mini.querySelectorAll('.atlas-root,.atlas-child').forEach(n=>n.addEventListener('click',e=>{const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     const mh=mini.querySelector('.mind-head');
-    if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}if(!c)requestAnimationFrame(drawMindLinks);});
-    try{if((localStorage.getItem('cockpit-mind')||'c')==='c')mini.classList.add('mclosed');}catch(e){}
+    if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}});
+    try{if((localStorage.getItem('cockpit-mind')||'o')==='c')mini.classList.add('mclosed');}catch(e){}
     if(location.hash.indexOf('open')>=0){const m=location.hash.match(/open=?(\d+)?/),rows=board.querySelectorAll('.row'),idx=m&&m[1]?parseInt(m[1]):0;if(rows[idx])rows[idx].classList.add('open');}
     // re-apply preserved UI state so a background refresh never collapses your view
     board.querySelectorAll('.proj').forEach(sec=>{const v=PCOLLAPSE[sec.dataset.ws];if(v==='o')sec.classList.remove('collapsed');else if(v==='c')sec.classList.add('collapsed');});
@@ -2492,18 +2519,6 @@
     return els.reduce((c,ch)=>{const b=ch.getBoundingClientRect(),o=y-b.top-b.height/2;return o<0&&o>c.offset?{offset:o,element:ch}:c;},{offset:-Infinity,element:null}).element;}
   function jumpTo(ws){const sec=board.querySelector('.proj[data-ws="'+(window.CSS&&CSS.escape?CSS.escape(ws):ws)+'"]');
     if(sec){sec.classList.remove('collapsed');sec.classList.add('flash');setTimeout(()=>sec.classList.remove('flash'),800);}}
-  function drawMindLinks(){
-    const mind=mini.querySelector('.mind');if(!mind||mini.classList.contains('mclosed'))return;
-    const svg=mind.querySelector('.mind-links');if(!svg)return;
-    const box=mind.getBoundingClientRect();
-    svg.setAttribute('viewBox','0 0 '+box.width+' '+box.height);
-    const pt=(el,side)=>{const r=el.getBoundingClientRect();return {x:(side==='r'?r.right:r.left)-box.left,y:r.top-box.top+r.height/2};};
-    const curve=(a,b)=>{const mx=(a.x+b.x)/2;return 'M'+a.x.toFixed(1)+','+a.y.toFixed(1)+' C'+mx.toFixed(1)+','+a.y.toFixed(1)+' '+mx.toFixed(1)+','+b.y.toFixed(1)+' '+b.x.toFixed(1)+','+b.y.toFixed(1);};
-    const root=mind.querySelector('.mind-root');const paths=[];
-    if(root)mind.querySelectorAll('.mbranch').forEach(br=>{const mn=br.querySelector('.mnode');if(mn)paths.push({d:curve(pt(root,'r'),pt(mn,'l')),u:mn.dataset.urg});});
-    svg.innerHTML=paths.map(p=>'<path d="'+p.d+'" fill="none" stroke="'+(p.u==='2'?'rgba(255,168,64,.35)':'var(--hair)')+'" stroke-width="1.5"/>').join('');
-  }
-  window.addEventListener('resize',()=>{if(document.body.dataset.view==='project')drawMindLinks();});
   function enter(e){ if(e&&e.stopPropagation)e.stopPropagation(); }  // legacy [→] in row: no-op (use detail buttons)
   // (zellij focus/newpane retired 2026-06-11 — the cockpit is fully web+webterminal
   //  now; 终端 ▸ (openTerminal) covers attach AND resume, single-driver gated.)
@@ -3921,8 +3936,8 @@
       // action. A keyboard-operable role row preserves the same UX without
       // nesting controls.
       const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();${click}}`;
-      return `<div class="tside-item${isSub?' sub':''}${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
-        statusIcon(r.band,11)+bodyHtml+(isSub?mergeBadge(r,true):'')+mrg+rename+reload+close+`</div>`; };
+      return `<div class="tside-item${isSub?' sub':''}${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" data-card-id="${esc(r.id||'')}" data-card-kind="${isSub?'child':'root'}" aria-current="${on?'true':'false'}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
+        statusIcon(r.band,11)+bodyHtml+(on?`<span class="ts-current">当前</span>`:'')+(isSub?mergeBadge(r,true):'')+mrg+rename+reload+close+`</div>`; };
     const rootSid=fam.root.current_session_id||fam.root.session||(fam.root.sessions||[])[0]||'';
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
@@ -3930,19 +3945,23 @@
     const now=Date.now();
     PENDING_SUB=PENDING_SUB.filter(p=>now-p.since<120000);                  // expire stale
     const myPending=PENDING_SUB.filter(p=>p.parent===rootSid && fam.kids.length<=p.baseKids);
-    // 交互优化: the 一级卡片 (parent) is the header tab; the LEFT panel is its 二级
-    // (sub-cards). Header line names the active family; the list below is subcards.
+    // The left rail is the family navigator.  It always exposes the root and all
+    // children; header tabs are independent open views, not a hierarchy switcher.
     const nSub=fam.kids.length+myPending.length;
     // 主卡标题也可点:点击切回/打开主卡自己的终端(和子卡行为一致)。
     const rootOn=rootSid===sid;
     const rootSub=(fam.root.subtitle||'').trim();
-    const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||t('ts_root_here','当前工作面');
-    let html=`<div class="tside-context"><div class="ws-kicker">${deliveryMapActive?'当前主卡':'当前卡片家族'}</div><button class="tside-h${rootOn&&!deliveryMapActive?' on':''}${rootSub?' two':''}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')"><span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}</span>`+
+    const rootBand=(BANDS.find(b=>b.key===fam.root.band)||{}).label||fam.root.band||'闲置';
+    const liveText=fam.root.reason||fam.root.subtitle||fam.root.next_step||rootBand;
+    const childNeeds=fam.kids.filter(c=>c.band==='needs_you'||c.band==='done_unread').length;
+    const childRunning=fam.kids.filter(c=>c.band==='running').length;
+    const familySummary=[childNeeds?`${childNeeds} 张子卡待处理`:'',childRunning?`${childRunning} 张子卡在跑`:''].filter(Boolean).join(' · ')||`${nSub} 张子卡`;
+    let html=`<div class="tside-context"><div class="ws-kicker">${deliveryMapActive?'当前主卡':`CARD FAMILY · ${1+nSub} 张`}</div><button class="tside-h${rootOn&&!deliveryMapActive?' on':''}${rootSub?' two':''}" data-card-id="${esc(fam.root.id||'')}" aria-current="${rootOn?'true':'false'}" title="${esc(fam.root.name||'')}${rootSub?' · '+esc(rootSub):''} · ${esc(rootOn?t('ts_root_here','点击(当前就在主卡)'):t('ts_root_back','点击切回主卡终端'))}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(fam.root.band,11)}<span class="tside-h-body"><span class="tside-h-n">${esc(fam.root.name||rootSid.slice(0,8))}${rootOn?' · 当前':''}</span>`+
       (rootSub?`<span class="tside-h-sub">${esc(rootSub)}</span>`:'')+`</span>`+
       (fam.root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(fam.root.id)}','${esc((fam.root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
-      `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${esc(liveText)}</div></div><div class="tside-children">`;
+      `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((fam.root.name||'').replace(/'/g,''))}')">↻</span></button><div class="ws-side-status">${statusIcon(fam.root.band,9)}<span>主卡自身 · ${esc(rootBand)}${liveText!==rootBand?' · '+esc(liveText):''}</span></div><div class="ws-family-summary">${esc(familySummary)}</div></div><div class="tside-children">`;
     if(window.StrayDeliveryMap&&fam.root.id)html+=StrayDeliveryMap.navHtml(fam.root.id);
-    html+=`<div class="tside-sub-h">${t('ts_subhead','二级 · 子卡')} ${nSub}</div>`;
+    html+=`<div class="tside-sub-h">${t('ts_subhead','家族成员 · 一跳切换')} ${nSub}</div>`;
     for(const c of fam.kids) html+=item(c,true);
     for(const p of myPending) html+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}">`+
       `<span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;
@@ -4098,10 +4117,8 @@
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
-    // 交互优化: the header lists 一级卡片 (families) ONLY — one tab per top-level
-    // card. Every open terminal maps to its family root; sub-cards (二级) live in
-    // the left 会话族 panel, never the header. The active family's root always
-    // shows, even when only one of its sub-cards is open.
+    // Header = durable open Card views in their stored order. Hierarchy belongs
+    // to the family rail, so selecting a child never requires selecting its root.
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     // Loading is global DOM but opening is per session. Once the requested
@@ -4199,37 +4216,44 @@
     applyWorkSurfaceInput(_wsInputGeneration||1);
   }
   window.restoreWorkSurfaceFocus=restoreWorkSurfaceFocus;
-  // Header tabs (one per 一级卡片 family). Split out of setActiveTerm so the data
-  // refresh loop can re-run it — otherwise the tab's status icon froze at whatever
-  // band it had when the terminal opened (e.g. stays 进行中 after the card已转「等你」).
+  // Header tabs mirror the revisioned workbench stream one Card per open view.
+  // Activating/reconnecting never changes their durable order (DD-059).
+  function terminalView(raw){const r=findRowForSid(raw),route=(r&&r.current_session_id)||raw;
+    const meta=TERMINAL_CARD_META.get(route)||TERMINAL_CARD_META.get(raw);
+    return {raw,route,r,key:(meta&&meta.card_id)||(r&&r.id)||raw};}
   function renderTermTabs(sid){
     const m=getTermModal(); if(!m) return;
     const tabsEl=m.querySelector('.termtabs'); if(!tabsEl) return;
     const frames=[...m.querySelectorAll('.termstack iframe')];
-    const openRoots=new Set(frames.map(f=>familyRootSid(f.dataset.sid)));
-    const activeRoot=familyRootSid(sid);
-    const roots=[], seen=new Set();
-    const pushRoot=rs=>{ if(rs&&!seen.has(rs)){ seen.add(rs); roots.push(rs); } };
-    for(const saved of WORKBENCH.tabs().sids) pushRoot(familyRootSid(saved));
-    for(const f of frames) pushRoot(familyRootSid(f.dataset.sid));
-    pushRoot(activeRoot);
-    tabsEl.innerHTML=roots.map(rs=>{
-      const r=findRowForSid(rs), nm=r&&r.name?r.name:'';
-      const rootOpen=openRoots.has(rs), on=rs===activeRoot;
+    const views=[],seen=new Set();
+    const push=raw=>{if(!raw)return;const v=terminalView(raw);if(seen.has(v.key))return;seen.add(v.key);views.push(v);};
+    for(const saved of WORKBENCH.tabs().sids)push(saved);
+    for(const f of frames)push(f.dataset.sid);
+    push(sid);
+    const openKeys=new Set(frames.map(f=>terminalView(f.dataset.sid).key));
+    const activeKey=terminalView(sid).key;
+    tabsEl.innerHTML=views.map(v=>{
+      const r=v.r,ts=v.route,nm=r&&r.name?r.name:'';
+      const isSub=!!(r&&(r.parent_id||r.parent_session_id)),isOpen=openKeys.has(v.key),on=v.key===activeKey;
       const icon=`<i class="tt-status ${esc((r&&r.band)||'idle')}"></i>`; // simple prototype-aligned family state dot
-      const lbl=rs===CHAT_SID?t('chat_tab_label','闲聊'):rs.indexOf('new-')===0?t('new_sess_label','🆕 新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):rs.slice(0,8));
-      // 子卡状态小圆点:每个子卡一个,颜色=真实 band(running 转圈 / needs_you 红 / …),
-      // 悬停看「名字 · 状态」,点它直接开那张子卡的终端 —— 子卡停了在 Header 一眼可见。
-      const dots=((r&&r.children)||[]).slice(0,8).map(c=>
-        `<i class="ttd tt-status ${esc(c.band||'idle')}" onclick="event.stopPropagation();openTerminal(event,'${esc(c.session||'')}')" title="${esc((c.name||'')+' · '+(c.band==='needs_you'?'等你':c.band==='running'?'进行中':c.band==='done_unread'?'待查看':c.band||''))}"></i>`).join('');
-      // focus the root terminal if it's open, else resume/open it
-      const click=rs===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(rs)}')`;
-      const ttl=rs===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||rs)+' · 一级卡片';
-      return `<span class="ttab${on?' on':''}${rootOpen?'':' closed'}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${dots}<b onclick="endTermFamily(event,'${esc(rs)}')" title="关闭这张卡片(及其已开的子卡终端)">×</b></span>`;
+      const lbl=ts===CHAT_SID?t('chat_tab_label','闲聊'):ts.indexOf('new-')===0?t('new_sess_label','新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):ts.slice(0,8));
+      const click=ts===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(ts)}')`;
+      const root=r&&isSub?termFamily(ts)?.root:null;
+      const ttl=ts===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||ts)+' · '+(isSub?`子卡 · ${(root&&root.name)||'Card family'}`:'主卡');
+      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span><b onclick="endTermCardView(event,'${esc(v.key)}')" title="关闭这一张 Card 视图">×</b></span>`;
     }).join('');
-    requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});});
+    requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(!on)return;const left=on.offsetLeft,right=left+on.offsetWidth;if(left<tabsEl.scrollLeft)tabsEl.scrollLeft=left;else if(right>tabsEl.scrollLeft+tabsEl.clientWidth)tabsEl.scrollLeft=right-tabsEl.clientWidth;});
   }
-  // close a whole 一级卡片 family: end every open terminal whose family root matches.
+  // A resumed Card can momentarily have old/new SID aliases in the DOM. They
+  // are one view, so × closes aliases of this stable Card only, never siblings.
+  function endTermCardView(e,cardKey){if(e)e.stopPropagation();
+    const m=document.getElementById('termModal');if(!m)return;
+    const candidates=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
+      .filter(s=>terminalView(s).key===cardKey);
+    candidates.forEach(s=>endTermOne(null,s));
+  }
+  // Legacy bulk-close helper retained for old callers; ordinary tab × closes
+  // exactly one view and never tears down sibling views in the Card family.
   function endTermFamily(e,rootSid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
     const sids=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
@@ -4353,8 +4377,7 @@
 
   // theme (昼/夜)
   function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('cockpit-theme',t)}catch(e){}
-    const b=document.getElementById('themetog');if(b)b.textContent=t==='light'?'☀':'☾';
-    if(document.body.dataset.view==='project')requestAnimationFrame(drawMindLinks);}
+    const b=document.getElementById('themetog');if(b)b.textContent=t==='light'?'☀':'☾';}
   (function(){const b=document.getElementById('themetog');if(b)b.addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='light'?'dark':'light'));
     let it='dark';try{it=localStorage.getItem('cockpit-theme')||'dark'}catch(e){}
     if(location.hash.indexOf('light')>=0)it='light'; setTheme(it);})();

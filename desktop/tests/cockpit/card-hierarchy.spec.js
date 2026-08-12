@@ -67,3 +67,45 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   });
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
+
+test('Family Atlas uses the same root-child nodes and side workspaces scan in two columns', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.addInitScript(() => {
+    localStorage.setItem('cockpit-view-mig', '1');
+    localStorage.setItem('cockpit-view', 'project');
+    const workspaces = Array.from({ length: 12 }, (_, i) => ({
+      name: `side-${i + 1}`,
+      initiatives: [{
+        id: `root-${i + 1}`, name: `工作家族 ${i + 1}`,
+        sessions: [`root-sid-${i + 1}`], attention_phase: i === 0 ? 'done_unread' : 'idle',
+      }, ...(i === 0 ? [{
+        id: 'child-1', name: '状态修复子卡', parent_id: 'root-1',
+        sessions: ['child-sid-1'], attention_phase: 'running',
+      }] : [])],
+    }));
+    const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.fetch = url => String(url).includes('/api/data')
+      ? ok({ mindmap: { workspaces }, archived: [], config: { lang: 'zh', main_workspaces: ['primary-mainline'] } })
+      : ok({ live: {}, terminals: [], sids: [], tabs: [] });
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => document.querySelectorAll('.atlas-family').length === 12);
+  await expect(page.locator('.atlas-family')).toHaveCount(12);
+  const firstFamily = page.locator('.atlas-family[data-family-id="root-1"]');
+  await expect(firstFamily.locator('.atlas-root')).toHaveAttribute('data-sid', 'root-sid-1');
+  await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('data-sid', 'child-sid-1');
+  await expect(firstFamily.locator('.atlas-root')).toHaveAttribute('title', /待查看/);
+  await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('title', /AI 在跑|running/);
+
+  const wide = await page.locator('.zone[data-tier="side"]').evaluate(zone => ({
+    columns: getComputedStyle(zone).gridTemplateColumns.split(' ').length,
+    tops: [...zone.querySelectorAll(':scope > .proj')].map(e => Math.round(e.getBoundingClientRect().top)),
+  }));
+  expect(wide.columns).toBe(2);
+  expect(new Set(wide.tops).size).toBeLessThanOrEqual(7);
+
+  await page.setViewportSize({ width: 820, height: 1000 });
+  expect(await page.locator('.zone[data-tier="side"]').evaluate(zone => getComputedStyle(zone).gridTemplateColumns.split(' ').length)).toBe(1);
+});
