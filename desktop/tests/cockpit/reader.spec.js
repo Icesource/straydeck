@@ -107,8 +107,8 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   });
 
   const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
-  await expect(page.locator('.termside .ws-kicker')).toHaveText('CARD NAVIGATOR');
-  await expect(page.locator('.termside .ws-nav-meta')).toContainText('1 个家族 · 2 张卡');
+  await expect(page.locator('.termside .ws-kicker')).toHaveText('CARD FAMILY');
+  await expect(page.locator('.termside .ws-nav-meta')).toContainText('2 张 · 当前 family');
   await expect(page.locator('.termside .family-nav-root')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
   await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');
@@ -201,7 +201,8 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);WORKBENCH.dispatch({type:'TABS_REPLACE',sids:Array.from({length:10},(_,i)=>`sid-${i+1}`),active:'sid-10'});setActiveTerm('sid-10'); });
   await page.waitForTimeout(50);
   const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
-  expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.width).toBe(0); expect(tabScroll.left).toBe(0);
+  expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.width).toBeGreaterThan(0);
+  expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);
   await page.evaluate(() => document.querySelector('.ttab')?.click());
   await expect.poll(() => page.locator('#termModal').getAttribute('data-sid')).toBe('sid-1');
   await page.mouse.move(0,0);

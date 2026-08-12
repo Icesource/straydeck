@@ -64,7 +64,7 @@ test('resumed stable Card keeps dashboard status and an empty child rail', async
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
   await expect(page.locator('.termside .family-nav-children')).toHaveCount(0);
   await expect(page.locator('.termside .tside-add')).toBeVisible();
-  await expect(page.locator('.termtabs')).toBeHidden();
+  await expect(page.locator('.termtabs')).toBeVisible();
   await expect(page.locator('.ttab.on > .tt-status')).toHaveClass(/done_unread/);
   const resolved = await page.evaluate(() => {
     const row = findRowForSid('sid-resumed');
@@ -175,49 +175,57 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     parentOrigin: 'parent-current', parentCurrent: 'parent-current',
     childOrigin: 'parent-current', childCurrent: 'parent-current',
   });
-  // The revisioned tab stream remains intact underneath for recovery and keeps
-  // its durable order, but the work surface no longer exposes it as navigation.
-  await expect(page.locator('.termtabs')).toBeHidden();
+  // The revisioned tab stream is the finite focus set and keeps its durable
+  // order. Family disclosure adds direct child access without replacing it.
+  await expect(page.locator('.termtabs')).toBeVisible();
   await expect(page.locator('.ttab')).toHaveCount(3);
   await expect(page.locator('.ttab').nth(0)).toContainText('stray 长期主卡');
   await expect(page.locator('.ttab').nth(1)).toContainText('机动卡');
   await expect(page.locator('.ttab').nth(1)).toHaveClass(/sub/);
+  await expect(page.locator('.ttab').nth(1).locator('.tt-family')).toBeVisible();
   await expect(page.locator('.ttab.closed')).toHaveCount(0);
   const tabKeys = await page.locator('.ttab').evaluateAll(tabs => tabs.map(t => t.dataset.cardId));
   expect(tabKeys).toEqual(['card::parent-stable', 'card::child-stable', 'card::other-child']);
-  await expect(page.locator('.termside .family-nav-group')).toHaveCount(2);
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
   await expect(page.locator('.termside .family-nav-root').filter({ hasText: 'stray 长期主卡' })).toBeVisible();
   await expect(page.locator('.termside .tside-item').filter({ hasText: '机动卡' })).toBeVisible();
-  await expect(page.locator('.termside .ws-nav-guide')).toContainText('不用先点父卡');
+  await expect(page.locator('.termside .ws-nav-guide')).toContainText('所有子卡');
   const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
+
+  // The disclosure on any focus tab opens its complete family without first
+  // activating the parent Card.
+  await page.locator('.ttab').nth(2).locator('.tt-family').evaluate(el => el.click());
+  await expect(page.locator('.tab-family-pop')).toContainText('发布与走查');
+  await expect(page.locator('.tab-family-pop')).toContainText('宽屏视觉验收');
+  await page.locator('.tab-family-pop button.child', { hasText: '宽屏视觉验收' }).click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'other-child-current');
+  await page.locator('.ttab', { hasText: '机动卡' }).evaluate(el => el.click());
 
   // From the current child, one click reaches the root and one click reaches
   // the child again; no top-level tab selection is needed in between.
-  await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .family-nav-root').click();
+  await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .family-nav-root').click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'parent-current');
-  await childRow.click();
+  await page.locator('.ttab', { hasText: '机动卡' }).evaluate(el => el.click());
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
-
-  // Another family's child is visible at the same time and is also one click
-  // away; selecting its root first is never part of the path.
-  const otherFamily = page.locator('.family-nav-group[data-family-id="card::other-parent"]');
-  await expect(otherFamily.locator('.family-nav-children')).toBeVisible();
-  await expect(otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' })).toBeVisible();
-  await expect(otherFamily.locator('.ts-merge')).toBeHidden();
-  await otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' }).click();
+  // Another open family's child is reached from its durable focus tab. Its
+  // family context then replaces the left rail without flooding the rail.
+  await page.locator('.ttab', { hasText: '宽屏视觉验收' }).evaluate(el => el.click());
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'other-child-current');
-  await expect(otherFamily).toHaveClass(/current/);
+  const otherFamily = page.locator('.family-nav-group[data-family-id="card::other-parent"]');
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
+  await expect(otherFamily).toBeVisible();
   await otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' }).hover();
   await expect(otherFamily.locator('.ts-merge')).toBeVisible();
 
-  await childRow.click();
+  await page.locator('.ttab', { hasText: '机动卡' }).evaluate(el => el.click());
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
 
   // A merge click is a child action, not a row activation. It must open the
   // in-page prompt and submit the stable Card's current Session, never the
   // historical transcript SID retained in sessions[0].
-  await childRow.hover();
-  await childRow.locator('.ts-merge').click();
+  const mergeChildRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
+  await mergeChildRow.hover();
+  await mergeChildRow.locator('.ts-merge').click();
   await expect(page.locator('#cfDlg')).toBeVisible();
   await page.locator('#cfDlg #cfIn').fill('main');
   await page.locator('#cfDlg #cfYes').click();

@@ -33,7 +33,7 @@ const snapshot = {
   ],
 };
 
-test('DD-060 triage keeps facts, judgment and five-Card focus set separate', async ({ page }) => {
+test('DD-060 is an invisible lens over lifecycle bands and the five-Card focus set', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(({ initiatives, snapshot }) => {
     localStorage.setItem('cockpit-view-mig', '1');
@@ -61,19 +61,24 @@ test('DD-060 triage keeps facts, judgment and five-Card focus set separate', asy
   }, { initiatives, snapshot });
 
   await page.goto(COCKPIT);
-  await page.waitForSelector('[data-triage-run="triage-browser-contract"]');
-  await expect(page.locator('.triage-now-list .triage-card')).toHaveCount(3);
-  await expect(page.locator('.triage-focus-card')).toHaveCount(5);
-  await expect(page.locator('[data-triage-card="focus-blocked"]')).toContainText('4 次查看未推进');
-  await expect(page.locator('[data-triage-card="focus-blocked"]')).toHaveAttribute('data-triage-lane', 'now');
-  await expect(page.locator('[data-focus-card="reading"]')).toHaveAttribute('data-triage-lane', 'later');
-  await expect(page.locator('[data-focus-card="reading"] .tf-suggest')).toHaveText('AI 建议移出');
-  await expect(page.locator('[data-triage-fold="later"]')).not.toHaveClass(/open/);
+  await page.waitForSelector('.band[data-band="needs_you"]');
+  await expect(page.locator('.triage-shell')).toHaveCount(0);
+  await expect(page.getByText('AI 判断')).toHaveCount(0);
+  await expect(page.getByText('聚焦台')).toHaveCount(0);
+  const visibleNeeds = page.locator('.band[data-band="needs_you"] > .rows > .family-board-item');
+  await expect(visibleNeeds).toHaveCount(1);
+  await expect(visibleNeeds.nth(0)).toContainText('真机阻塞卡');
+  await expect(page.locator('.band[data-band="needs_you"] .attention-tail-toggle')).toHaveText('另外 1 张');
+  await expect(page.locator('.band[data-band="needs_you"] .attention-tail-rows')).toBeHidden();
+  await page.locator('.band[data-band="needs_you"] .attention-tail-toggle').click();
+  await expect(page.locator('.band[data-band="needs_you"] .attention-tail-rows')).toContainText('阅读队列');
+  expect(await page.evaluate(() => findRowForSid('sid-root').children.map(card => card.name))).toContain('L2 方向选择');
+  await expect(page.locator('.row[data-id="focus-blocked"]')).toHaveAttribute('title', /4 次查看未推进/);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(900);
 
   // Opening is a navigation intent, not an immediate AI downgrade.
-  await page.locator('[data-triage-card="focus-blocked"]').click();
-  await expect(page.locator('[data-triage-card="focus-blocked"]')).toHaveAttribute('data-triage-lane', 'now');
+  await page.locator('.row[data-id="focus-blocked"]').click();
+  await expect(page.locator('.row[data-id="focus-blocked"]')).toHaveAttribute('data-attention-lane', 'now');
 
   await page.evaluate(async () => {
     await serverTerminalTabs();
@@ -86,14 +91,16 @@ test('DD-060 triage keeps facts, judgment and five-Card focus set separate', asy
     document.body.classList.add('surface-mode');
     const modal = getTermModal(); _revealTerm(modal); setActiveTerm('sid-blocked');
   });
-  await expect(page.locator('.termside .ws-nav-title')).toHaveText('聚焦台 · 5 / 5');
-  await expect(page.locator('.termside .family-nav-group')).toHaveCount(5);
+  await expect(page.locator('.termtabs')).toBeVisible();
+  await expect(page.locator('.ttab')).toHaveCount(5);
+  await expect(page.locator('.termside .ws-nav-title')).toHaveText('真机阻塞卡');
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
   await expect(page.locator('.termside .family-nav-group.current .fn-name')).toHaveText('真机阻塞卡');
-  // A focused child is visible under its family and remains one click away.
-  const child = page.locator('.termside .tside-item', { hasText: 'L2 方向选择' });
-  await expect(child).toBeVisible();
-  await child.click();
+  // The child's focus tab opens it directly; its rail then reveals the complete
+  // family without filling the current rail with unrelated focus Cards.
+  await page.locator('.ttab', { hasText: 'L2 方向选择' }).click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-child');
+  await expect(page.locator('.termside .tside-item', { hasText: 'L2 方向选择' })).toBeVisible();
   // Root own running survives the child selection.
   expect(await page.evaluate(() => findRowForSid('sid-root').band)).toBe('running');
 });

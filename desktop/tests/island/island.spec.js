@@ -132,26 +132,25 @@ test('L1 微型家族图:7张主卡有短名,下排用2个小点显示子卡状�
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
 });
 
-test('DD-060: L1 当前焦点、L2 下一件+5卡聚焦台、L3 同一分诊快照', async ({ page }) => {
+test('DD-060: L1 当前焦点、L2 工作面切换，继续展开直接进入看板', async ({ page }) => {
   await mount(page, { data: TRIAGE_DATA, live: LIVE });
 
   await expect(page.locator('#spectrum .triage-glance')).toContainText('DD-044');
-  await expect(page.locator('#spectrum .triage-glance')).toContainText('下一件 2');
-  await expect(page.locator('#l2list .triage-next .row')).toContainText('DD-044 桌面壳');
+  await expect(page.locator('#spectrum .triage-glance')).toContainText('等你 2');
+  await expect(page.locator('#l2title')).toContainText('工作面 · 5 张');
+  await expect(page.locator('#l2list .next-line')).toContainText('HSF E2E 仓库规范梳理');
   await expect(page.locator('#l2list .focus-switch')).toHaveCount(5);
   await expect(page.locator('#l2list .focus-switch.current')).toContainText('DD-044');
-  await expect(page.locator('#l2more')).toContainText('这一轮分诊');
+  await expect(page.locator('#l2more')).toContainText('打开看板');
+  await expect(page.locator('#l2list')).not.toContainText('现在');
+  await expect(page.locator('#l2list')).not.toContainText('保持');
+  await expect(page.locator('#l2list')).not.toContainText('稍后');
 
-  await page.evaluate(() => window.__island.setLevel(3));
-  await expect(page.locator('#l3all')).toHaveText('本轮注意力');
-  await expect(page.locator('#mind .it-now .row')).toHaveCount(2);
-  await expect(page.locator('#mind .it-focus .focus-switch')).toHaveCount(5);
-  await expect(page.locator('#mind .it-fold')).toContainText('保持 2');
-  await expect(page.locator('#mind .it-fold')).toContainText('稍后 2');
-
-  await page.locator('#mind .it-now .row', { hasText: 'DD-044 桌面壳' }).click();
-  const opened = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
-  expect(opened.find(c => c.args.sid === 's5a')).toBeTruthy();
+  await page.evaluate(() => window.__island.setLevel(2));
+  await page.locator('#l2more .l3link').click();
+  const opened = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
+  expect(opened.length).toBe(1);
+  expect(await page.evaluate(() => window.__island.getLevel())).toBe(1);
 });
 
 test('L1 主卡短名有可读基线,家族节点包住所有子卡状态点', async ({ page }) => {

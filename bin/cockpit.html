@@ -191,49 +191,17 @@
   .pcounts .gdone{color:var(--done)}
   .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
 
-  /* DD-060 prototype: one global triage snapshot, progressively disclosed.
-     Lifecycle color remains on the status icon; lane is expressed in words so
-     AI judgment never masquerades as another mechanical Card state. */
-  .triage-shell{max-width:1180px;margin:0 auto;padding-top:10px}
-  .triage-brief{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;margin:10px 0 14px;padding:15px 17px;border:1px solid var(--hair);border-radius:12px;background:var(--bg-row)}
-  .triage-kicker{font:9.5px/1.2 var(--mono);letter-spacing:.12em;color:var(--ink-faint);text-transform:uppercase}
-  .triage-summary{margin-top:6px;font-size:15px;line-height:1.5;color:var(--ink);font-weight:580}
-  .triage-guard{max-width:310px;padding-left:13px;border-left:2px solid var(--done);font-size:10.5px;line-height:1.5;color:var(--ink-dim)}
-  .triage-section{margin-top:13px}
-  .triage-section-head{display:flex;align-items:center;gap:9px;padding:5px 2px 8px}
-  .triage-section-head .triage-no{display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--needs-bg);color:var(--needs);font:650 10px var(--mono)}
-  .triage-section-head strong{font-size:12.5px;letter-spacing:.04em}
-  .triage-section-head small{font-size:10.5px;color:var(--ink-faint)}
-  .triage-section-head .rule{height:1px;flex:1;background:var(--hair-soft)}
-  .triage-now-list{display:flex;flex-direction:column;gap:5px}
-  .triage-card{appearance:none;width:100%;display:grid;grid-template-columns:22px minmax(210px,310px) minmax(0,1fr) auto;align-items:center;gap:13px;min-height:59px;padding:9px 13px;border:1px solid var(--hair-soft);border-radius:9px;background:var(--bg-row);color:inherit;text-align:left;font-family:var(--sans);cursor:pointer;transition:border-color .12s,background .12s,transform .12s}
-  .triage-card:hover{border-color:color-mix(in srgb,var(--needs) 48%,transparent);background:var(--bg-row-hover);transform:translateX(2px)}
-  .triage-card .tc-rank{font:600 10px var(--mono);color:var(--needs);text-align:center}
-  .triage-card .tc-main{min-width:0}.triage-card .tc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:620;color:var(--ink)}
-  .triage-card .tc-path{margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:9.5px/1.3 var(--mono);color:var(--ink-faint)}
-  .triage-card .tc-why{min-width:0;font-size:12px;line-height:1.45;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .triage-card .tc-why b{margin-right:6px;color:var(--needs);font:600 9px var(--mono);letter-spacing:.08em}
-  .triage-card .tc-action{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
-  .triage-card .tc-action em{font-style:normal;color:var(--run)}
-  .triage-focus{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
-  .triage-focus-card{appearance:none;position:relative;min-width:0;min-height:73px;padding:10px 10px 9px;border:1px solid var(--hair-soft);border-radius:9px;background:transparent;color:inherit;text-align:left;font-family:var(--sans);cursor:pointer}
-  .triage-focus-card:hover{background:var(--bg-row-hover);border-color:var(--hair)}
-  .triage-focus-card.current{border-color:color-mix(in srgb,var(--run) 55%,transparent);background:var(--run-bg);box-shadow:inset 2px 0 0 var(--run)}
-  .triage-focus-card .tf-top{display:flex;align-items:center;gap:7px;min-width:0}
-  .triage-focus-card .tf-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;color:var(--ink)}
-  .triage-focus-card .tf-meta{margin:6px 0 0 17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:9px var(--mono);color:var(--ink-faint)}
-  .triage-focus-card .tf-suggest{position:absolute;right:7px;bottom:7px;padding:1px 5px;border-radius:4px;background:var(--needs-bg);font:8.5px var(--mono);color:var(--needs)}
-  .triage-fold{margin-top:7px;border:1px solid var(--hair-soft);border-radius:9px;overflow:hidden}
-  .triage-fold-head{appearance:none;width:100%;display:grid;grid-template-columns:90px minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 13px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;font-family:var(--sans)}
-  .triage-fold-head:hover{background:var(--bg-row-hover)}
-  .triage-fold-head strong{font-size:11.5px;color:var(--ink-dim)}
-  .triage-fold-head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
-  .triage-fold-head i{font-style:normal;font:10px var(--mono);color:var(--ink-faint);transition:transform .12s}
-  .triage-fold.open .triage-fold-head i{transform:rotate(90deg)}
-  .triage-fold-body{display:none;padding:0 7px 7px}.triage-fold.open .triage-fold-body{display:block}
-  .triage-fold-body .triage-card{min-height:48px;background:transparent;grid-template-columns:22px minmax(210px,310px) minmax(0,1fr) auto}
-  @media(max-width:980px){.triage-focus{grid-template-columns:repeat(2,minmax(0,1fr))}.triage-card{grid-template-columns:22px minmax(170px,260px) minmax(0,1fr)}.triage-card .tc-action{display:none}.triage-brief{grid-template-columns:1fr}.triage-guard{max-width:none}}
-  @media(max-width:620px){.triage-focus{grid-template-columns:1fr}.triage-card{grid-template-columns:20px minmax(0,1fr)}.triage-card .tc-why{grid-column:2}.triage-fold-head{grid-template-columns:75px minmax(0,1fr) auto}}
+  /* DD-060 is an invisible attention lens.  The board keeps Stray's existing
+     lifecycle bands and row grammar; judgment only changes order and the quiet
+     fold boundary.  Reasons stay in the row title instead of becoming UI. */
+  .attention-tail{margin:3px 0 0;padding-left:47px}
+  .attention-tail-toggle{appearance:none;display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:6px 12px;border:0;border-top:1px solid var(--hair-soft);background:transparent;color:var(--ink-faint);font:10.5px var(--sans);text-align:left;cursor:pointer}
+  .attention-tail-toggle:hover{color:var(--ink-dim);background:linear-gradient(90deg,transparent,var(--bg-row-hover),transparent)}
+  .attention-tail-toggle::before{content:'›';font:12px var(--mono);transition:transform .14s}
+  .band.attention-tail-open .attention-tail-toggle::before{transform:rotate(90deg)}
+  .attention-tail-rows{display:none;opacity:.72}.band.attention-tail-open .attention-tail-rows{display:block}
+  .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
+  .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
   .tier-head{display:flex;align-items:center;gap:11px;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
@@ -569,8 +537,8 @@
      below switch both rails to `position:static` + `height:80vh` under
      1640/1700px; without these properties a laptop viewport lays the rails on
      top of the terminal even though the native host window is correctly sized. */
-  body.surface-mode .termside{position:fixed;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:var(--ws-side-w);height:var(--ws-work-h);max-height:none;margin:0;padding:0;gap:0;overflow:hidden}
-  body.surface-mode .termres{position:fixed;left:calc(50% + var(--ws-cluster-w)/2 - var(--ws-resource-w));right:auto;top:6.5vh;transform:none;width:var(--ws-resource-w);height:var(--ws-work-h);max-height:none;margin:0}
+  body.surface-mode .termside{position:fixed;z-index:72;left:calc(50% - var(--ws-cluster-w)/2);right:auto;top:6.5vh;transform:none;width:var(--ws-side-w);height:var(--ws-work-h);max-height:none;margin:0;padding:0;gap:0;overflow:hidden}
+  body.surface-mode .termres{position:fixed;z-index:72;left:calc(50% + var(--ws-cluster-w)/2 - var(--ws-resource-w));right:auto;top:6.5vh;transform:none;width:var(--ws-resource-w);height:var(--ws-work-h);max-height:none;margin:0}
   /* On a phone or a very narrow LAN browser the three-column equation would
      make the center width negative. Keep the same workbench component, collapse
      only its auxiliary rails, and give the terminal the usable viewport. */
@@ -578,9 +546,8 @@
     body.surface-mode .termbox{left:8px;top:4vh;width:calc(100vw - 16px);height:92vh}
     body.surface-mode .termside,body.surface-mode .termres{display:none}
   }
-  /* Left is now the work surface's one global Card navigator. The durable tab
-     stream still exists underneath for persistence/recovery, but it no longer
-     competes with the family graph as a second visible navigation system. */
+  /* The tab strip remains the user's deliberately small focus set. The left
+     rail is only the active Card's family context, never another inventory. */
   body.surface-mode .tside-item{background:none;border:0;border-radius:7px;backdrop-filter:none;
     box-shadow:inset 2px 0 0 color-mix(in srgb,var(--connector) 62%,transparent);
     min-height:30px;padding:5px 9px;transition:background .14s,box-shadow .15s,transform .15s cubic-bezier(.34,1.4,.64,1)}
@@ -629,9 +596,7 @@
   body.surface-mode .family-nav-children .tside-item .ts-sub{display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item .ts-sub{display:block}
-  /* DD-060: the rail is the finite Workbench focus set. A non-current family
-     shows only focused members; the current family unfolds its full context. */
-  body.surface-mode .family-nav-group:not(.current) .family-nav-children :is(.mbadge,.ts-merge,.ts-rename,.ts-reload,.ts-close){display:none}
+  body.surface-mode .family-nav-group:not(.current){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
   body.surface-mode .family-nav-actions .tside-add{height:27px;margin:0;box-shadow:none;font-size:10.5px}
@@ -711,20 +676,29 @@
   body.surface-mode .reader-rail-scroll .reschip.loc:hover .rc-copy,body.surface-mode .reader-rail-scroll .reschip.loc:focus-visible .rc-copy{opacity:1;color:var(--ink-dim)}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:rgba(216,217,225,.46);font-size:10.5px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:44px;box-sizing:border-box;padding:0 10px;align-items:center;gap:5px}
-  body.surface-mode .termtabs{display:none}
+  body.surface-mode .termtabs{display:flex;order:-2;flex:1 1 auto;padding:7px 8px 0;gap:3px;align-self:stretch}
   .surface-card-title{display:none}
-  body.surface-mode .surface-card-title{display:flex;align-items:center;gap:7px;min-width:0;flex:1;padding:0 5px;font-family:var(--sans)}
+  body.surface-mode .surface-card-title{display:none}
   body.surface-mode .surface-card-title .sct-family{min-width:0;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-faint);font-size:10.5px}
   body.surface-mode .surface-card-title .sct-sep{color:var(--hair)}
   body.surface-mode .surface-card-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:12px;font-weight:620}
   body.surface-mode .ttab{height:37px;min-width:150px;max-width:220px;box-sizing:border-box;border-radius:9px 9px 0 0;border-bottom:0;padding:0 10px;background:#1a1a20;font:500 11.5px/1 var(--sans);gap:7px}
-  body.surface-mode .ttab.on{height:40px;background:#1d1d24;border-color:var(--run);color:var(--ink)}
+  body.surface-mode .ttab.on{height:40px;background:#1d1d24;border-color:var(--run);color:var(--ink);box-shadow:inset 0 2px 0 color-mix(in srgb,var(--run) 58%,transparent)}
   body.surface-mode .ttab .tt-l{max-width:none;flex:1}
   body.surface-mode .ttab .tt-status{width:7px;height:7px;flex:none;border-radius:50%;background:#62626e}
   body.surface-mode .ttab .tt-status.running{width:9px;height:9px;box-sizing:border-box;background:transparent;border:1.5px solid color-mix(in srgb,var(--run) 28%,transparent);border-top-color:var(--run);animation:spin .85s linear infinite}
   body.surface-mode .ttab .tt-status.needs_you{background:var(--needs);box-shadow:0 0 7px color-mix(in srgb,var(--needs) 45%,transparent)}
   body.surface-mode .ttab .tt-status.done_unread,body.surface-mode .ttab .tt-status.done{background:var(--done)}
   body.surface-mode .ttab b{font-size:14px;font-weight:400;margin-left:auto}
+  body.surface-mode .ttab .tt-family{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;margin-left:auto;border-radius:4px;color:var(--ink-faint);font:10px var(--mono)}
+  body.surface-mode .ttab .tt-family:hover{background:rgba(255,255,255,.09);color:var(--ink)}
+  body.surface-mode .ttab .tt-family + b{margin-left:0}
+  .tab-family-pop{position:fixed;z-index:120;min-width:250px;max-width:330px;padding:6px;border:1px solid var(--hair);border-radius:9px;background:#1b1b21;box-shadow:0 18px 52px rgba(0,0,0,.58);color:var(--ink)}
+  .tab-family-pop .tfp-label{padding:5px 7px 6px;font:8.5px var(--mono);letter-spacing:.1em;color:var(--ink-faint)}
+  .tab-family-pop button{appearance:none;display:flex;align-items:center;gap:8px;width:100%;min-height:31px;padding:5px 7px;border:0;border-radius:6px;background:transparent;color:var(--ink-dim);font:11px var(--sans);text-align:left;cursor:pointer}
+  .tab-family-pop button:hover{background:rgba(255,255,255,.08);color:var(--ink)}
+  .tab-family-pop button.child{padding-left:22px}.tab-family-pop button.current{color:var(--run)}
+  .tab-family-pop button span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   body.surface-mode .termhead>.tsp{min-width:6px}
   body.surface-mode .reader-count{align-self:center;margin-left:auto;color:var(--doc,#d3a66f);font:10.5px var(--sans);white-space:nowrap}
   body.surface-mode .termtheme,body.surface-mode .termhead>.btn,body.surface-mode .termhead>.ttnew{align-self:center;margin-bottom:0}
@@ -2393,51 +2367,31 @@
     const look = SYNC.has_older ? `<button class="es-btn" onclick="extendWindow(30)">${t('es_look','载入更早(30 天)')}</button>` : '';
     return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button>${look}</div></div>`;
   }
-  function triageRows(){return DATA.allRows||DATA.rows||[];}
-  function triageRow(cardId){return triageRows().find(r=>r.id===cardId);}
   function triageItem(cardId){return TRIAGE&&Array.isArray(TRIAGE.items)?TRIAGE.items.find(item=>item.card_id===cardId):null;}
-  function triageRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
-  function triagePath(r){if(!r)return 'Card';const parent=r.parent_id&&triageRow(r.parent_id);return parent?`${parent.name} / ${r.name}`:(r.ws||'Card');}
-  function triageCardEl(item,index,compact){const r=triageRow(item.card_id);if(!r)return '';
-    const sid=triageRoute(r),mechanical=(BANDS.find(b=>b.key===r.band)||{}).label||r.band||'闲置';
-    return `<button class="triage-card${compact?' compact':''}" data-triage-card="${esc(item.card_id)}" data-triage-lane="${esc(item.lane)}" onclick="openTerminal(event,'${esc(sid)}')">`+
-      `<span class="tc-rank">${compact?'·':String(index+1).padStart(2,'0')}</span>`+
-      `<span class="tc-main"><span class="tc-name">${esc(r.name||item.card_id)}</span><span class="tc-path">${esc(triagePath(r))} · ${esc(mechanical)}</span></span>`+
-      `<span class="tc-why"><b>AI 判断</b>${esc(item.rationale||'保持当前层级')}</span>`+
-      `<span class="tc-action">${statusIcon(r.band,11)} <em>打开工作面 ›</em></span></button>`;}
-  function triageFocusEl(cardId){const r=triageRow(cardId),item=triageItem(cardId);if(!r)return '';
-    const activeSid=WORKBENCH.tabs().active||'',activeRow=activeSid&&findRowForSid(activeSid);
-    const activeId=(activeRow&&activeRow.id)||(TRIAGE&&TRIAGE.active_card_id)||'';
-    const remove=item&&item.focus_suggestion==='remove';
-    return `<button class="triage-focus-card${activeId===cardId?' current':''}" data-focus-card="${esc(cardId)}" data-triage-lane="${esc((item&&item.lane)||'keep')}" onclick="openTerminal(event,'${esc(triageRoute(r))}')">`+
-      `<span class="tf-top">${statusIcon(r.band,10)}<span class="tf-name">${esc(r.name)}</span></span>`+
-      `<span class="tf-meta">${esc((item&&item.lane)==='now'?'现在':(item&&item.lane)==='later'?'稍后':'保持')} · ${esc(r.parent_id?'子卡':r.ws||'主卡')}</span>`+
-      (remove?`<span class="tf-suggest">AI 建议移出</span>`:'')+`</button>`;}
-  function toggleTriageFold(button){button.closest('.triage-fold')?.classList.toggle('open');}
-  function renderTriageAttention(){
-    const items=(TRIAGE.items||[]).filter(item=>triageRow(item.card_id));
-    const byLane=lane=>items.filter(item=>item.lane===lane).sort((a,b)=>(a.rank||0)-(b.rank||0));
-    const now=byLane('now').slice(0,3),keep=byLane('keep'),later=byLane('later');
-    const focusIds=(WORKBENCH.tabs().sids||[]).map(sid=>findRowForSid(sid)?.id).filter(Boolean);
-    const focus=[...new Set(focusIds.length?focusIds:(TRIAGE.focus_card_ids||[]))].slice(0,5);
-    const fold=(lane,label,rows,hint)=>`<section class="triage-fold" data-triage-fold="${lane}"><button class="triage-fold-head" onclick="toggleTriageFold(this)"><strong>${label} · ${rows.length}</strong><span>${esc(hint)}</span><i>›</i></button><div class="triage-fold-body">${rows.map((item,index)=>triageCardEl(item,index,true)).join('')}</div></section>`;
-    mini.innerHTML='';
-    board.innerHTML=`<div class="triage-shell" data-triage-run="${esc(TRIAGE.run_id||'')}">`+
-      `<section class="triage-brief"><div><div class="triage-kicker">GLOBAL TRIAGE · ${TRIAGE.state==='stale'?'已过期':'刚刚更新'}</div><div class="triage-summary">${esc(TRIAGE.global_summary||'先处理真正阻塞你的事。')}</div></div>`+
-      `<div class="triage-guard">机械状态实时保留 · 已读不会自动降权<br>AI 只调节展示，不改变 Card 生命周期</div></section>`+
-      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">1</span><strong>现在</strong><small>最多 3 件 · 需要你真正介入</small><span class="rule"></span></div><div class="triage-now-list">${now.map(triageCardEl).join('')}</div></section>`+
-      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">2</span><strong>聚焦台</strong><small>${focus.length} / 5 · 由你决定的并发上限</small><span class="rule"></span></div><div class="triage-focus">${focus.map(triageFocusEl).join('')}</div></section>`+
-      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">3</span><strong>渐进收起</strong><small>可找回，不抢首屏</small><span class="rule"></span></div>${fold('keep','保持关注',keep,'后台运行、近期结果与下一轮事项')}${fold('later','稍后 / 库存',later,'没有消失；需要时从全部 Card 找回')}</section>`+
-      `</div>`;
+  function triageOrder(rows){
+    if(!TRIAGE||!Array.isArray(TRIAGE.items))return rows.slice().sort((x,y)=>y.idle_secs-x.idle_secs);
+    return rows.slice().sort((a,b)=>{const ai=triageItem(a.id),bi=triageItem(b.id);
+      const ar=ai&&ai.lane==='now'?0:ai&&ai.lane==='keep'?1:2,br=bi&&bi.lane==='now'?0:bi&&bi.lane==='keep'?1:2;
+      return ar-br||((ai&&ai.rank)||0)-((bi&&bi.rank)||0)||b.idle_secs-a.idle_secs;});
   }
+  function triageVisibleRows(rows){
+    if(!TRIAGE||!Array.isArray(TRIAGE.items))return {visible:rows,tail:[]};
+    const visible=[],tail=[];
+    for(const row of rows){const item=triageItem(row.id);(item&&item.lane==='later'?tail:visible).push(row);}
+    return {visible,tail};
+  }
+  function attentionRowEl(row){const item=triageItem(row.id),why=item&&item.rationale;
+    const html=rowEl(row),lane=item&&item.lane||'';
+    return html.replace(' data-band=',`${lane?` data-attention-lane="${esc(lane)}"`:''}${why?` title="${esc(why)}"`:''} data-band=`);}
+  function toggleAttentionTail(button){button.closest('.band')?.classList.toggle('attention-tail-open');}
 
   // ATTENTION view
   function renderAttention(){mini.innerHTML='';let html='';
     if(!DATA.rows.length){board.innerHTML=emptyStateHTML();return;}
-    if(TRIAGE&&Array.isArray(TRIAGE.items)){renderTriageAttention();return;}
-    BANDS.forEach(b=>{const rows=DATA.rows.filter(r=>r.band===b.key).sort((x,y)=>y.idle_secs-x.idle_secs);
+    BANDS.forEach(b=>{const rows=triageOrder(DATA.rows.filter(r=>r.band===b.key));
       if(!rows.length)return; if(b.collapse){html+=collapsedBand(b.key);return;}
-      html+=`<section class="band" data-band="${b.key}"><div class="band-head"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span><span class="rule"></span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;});
+      const lens=triageVisibleRows(rows),tail=lens.tail.length?`<div class="attention-tail"><button class="attention-tail-toggle" onclick="toggleAttentionTail(this)">另外 ${lens.tail.length} 张</button><div class="attention-tail-rows">${lens.tail.map(attentionRowEl).join('')}</div></div>`:'';
+      html+=`<section class="band" data-band="${b.key}"><div class="band-head"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span><span class="rule"></span></div><div class="rows">`+lens.visible.map(attentionRowEl).join('')+tail+`</div></section>`;});
     const cz=DATA.counts||{};
     if(!(cz.needs_you||cz.done_unread||cz.running)&&(cz.idle||0)>0)
       html+=`<div class="allidle">${t('all_idle','全部处于闲置 —— 若刚有活动却不见变化,跑一下 stray --diagnose 检查 hooks 是否接入')}</div>`;
@@ -4043,17 +3997,7 @@
     const currentFamilyKey=familyKey(currentFam.root);
     const allFamilies=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
     if(!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
-    const savedFocus=(WORKBENCH.tabs().sids||[]).map(value=>findRowForSid(value)?.id).filter(Boolean);
-    const focusIds=[...new Set(savedFocus.length?savedFocus:((TRIAGE&&TRIAGE.focus_card_ids)||[]))];
-    const focusSet=new Set(focusIds),focusIndex=new Map(focusIds.map((id,index)=>[id,index]));
-    const familyFocusRank=fam=>Math.min(
-      focusIndex.has(fam.root.id)?focusIndex.get(fam.root.id):999,
-      ...fam.kids.filter(k=>focusIndex.has(k.id)).map(k=>focusIndex.get(k.id))
-    );
-    const families=TRIAGE?allFamilies.filter(fam=>
-      familyKey(fam.root)===currentFamilyKey||focusSet.has(fam.root.id)||fam.kids.some(k=>focusSet.has(k.id))
-    ).map(fam=>familyKey(fam.root)===currentFamilyKey?fam:{...fam,kids:fam.kids.filter(k=>focusSet.has(k.id))})
-      .sort((a,b)=>familyFocusRank(a)-familyFocusRank(b)):allFamilies;
+    const families=allFamilies.filter(fam=>familyKey(fam.root)===currentFamilyKey);
     const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
@@ -4110,17 +4054,9 @@
       return h+`</section>`;
     };
     const inventoryCards=families.reduce((n,f)=>n+1+f.kids.length,0);
-    const totalCards=TRIAGE?(focusIds.length||inventoryCards):inventoryCards;
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
-    const nav=TRIAGE?{
-      kicker:'ATTENTION WORKBENCH',title:`聚焦台 · ${totalCards} / 5`,
-      meta:`${families.length} 个 family · 当前 family 展开`,
-      guide:'只放你正在并发的 Card；焦点子卡可一跳直达，不用先点父卡；全部库存留在看板 Atlas。',
-    }:{
-      kicker:'CARD NAVIGATOR',title:'全部 Card',meta:`${families.length} 个家族 · ${totalCards} 张卡`,
-      guide:'所有 family 已展开 · 直接点任一子卡，不用先点父卡',
-    };
-    let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${nav.title}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children"${TRIAGE?' data-focus-nav="true"':''}>`;
+    const nav={kicker:'CARD FAMILY',title:currentFam.root.name||'当前 Card',meta:`${inventoryCards} 张 · 当前 family`,guide:'父卡与所有子卡在这里直接切换；顶部 Tab 只保留你正在并发的工作。'};
+    let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children">`;
     html+=families.map(familyHtml).join('')+`</div>`;
     if(deliveryMapActive&&StrayDeliveryMap.sideFootHtml)html+=StrayDeliveryMap.sideFootHtml();
     side.innerHTML=html;
@@ -4273,8 +4209,8 @@
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
-    // Header = durable open Card views in their stored order. Hierarchy belongs
-    // to the family rail, so selecting a child never requires selecting its root.
+    // Header = the user's focus set in durable order. Family context stays in
+    // the left rail and each tab's small disclosure menu.
     renderTermTabs(sid);
     const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     // Loading is global DOM but opening is per session. Once the requested
@@ -4397,11 +4333,23 @@
       const icon=`<i class="tt-status ${esc((r&&r.band)||'idle')}"></i>`; // simple prototype-aligned family state dot
       const lbl=ts===CHAT_SID?t('chat_tab_label','闲聊'):ts.indexOf('new-')===0?t('new_sess_label','新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):ts.slice(0,8));
       const click=ts===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(ts)}')`;
-      const root=r&&isSub?termFamily(ts)?.root:null;
+      const fam=r&&termFamily(ts),root=fam&&fam.root,hasFamily=!!(fam&&(fam.kids||[]).length);
       const ttl=ts===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||ts)+' · '+(isSub?`子卡 · ${(root&&root.name)||'Card family'}`:'主卡');
-      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span><b onclick="endTermCardView(event,'${esc(v.key)}')" title="关闭这一张 Card 视图">×</b></span>`;
+      const family=(hasFamily||isSub)?`<i class="tt-family" onclick="openTabFamily(event,'${esc(ts)}')" title="直接切换这个 family">⌄</i>`:'';
+      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${family}<b onclick="endTermCardView(event,'${esc(v.key)}')" title="关闭这一张 Card 视图">×</b></span>`;
     }).join('');
     requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(!on)return;const left=on.offsetLeft,right=left+on.offsetWidth;if(left<tabsEl.scrollLeft)tabsEl.scrollLeft=left;else if(right>tabsEl.scrollLeft+tabsEl.clientWidth)tabsEl.scrollLeft=right-tabsEl.clientWidth;});
+  }
+  function closeTabFamily(){document.querySelector('.tab-family-pop')?.remove();}
+  function openTabFamily(e,sid){
+    e&&e.stopPropagation();closeTabFamily();const fam=termFamily(sid);if(!fam)return;
+    const active=document.getElementById('termModal')?.dataset.sid||'',route=r=>r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';
+    const pop=document.createElement('div');pop.className='tab-family-pop';
+    const node=(r,child)=>{const rs=route(r);return `<button class="${child?'child ':''}${rs===active?'current':''}" onclick="openTerminal(event,'${esc(rs)}');closeTabFamily()">${statusIcon(r.band,9)}<span>${esc(r.name||rs)}</span></button>`;};
+    pop.innerHTML=`<div class="tfp-label">${esc(fam.root.name||'CARD FAMILY')}</div>${node(fam.root,false)}${(fam.kids||[]).map(r=>node(r,true)).join('')}`;
+    document.body.appendChild(pop);const anchor=e.currentTarget.getBoundingClientRect(),box=pop.getBoundingClientRect();
+    pop.style.left=Math.max(8,Math.min(innerWidth-box.width-8,anchor.left))+'px';pop.style.top=Math.min(innerHeight-box.height-8,anchor.bottom+5)+'px';
+    setTimeout(()=>document.addEventListener('click',closeTabFamily,{once:true}),0);
   }
   // A resumed Card can momentarily have old/new SID aliases in the DOM. They
   // are one view, so × closes aliases of this stable Card only, never siblings.

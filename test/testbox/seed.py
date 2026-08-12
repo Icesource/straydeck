@@ -386,7 +386,7 @@ def seed() -> None:
         "default_agent": "codex",
         "main_workspaces": ["claude-stray", "desktop-shell", "control-plane"],
         "mock_scenario": True,
-        "mock_label": "隔离 MOCK · 全局 AI 分诊 / 5 Card 聚焦台",
+        "mock_label": "隔离 MOCK · 隐形注意力镜头 / 5 Card 工作面",
         "triage_snapshot": triage_snapshot(),
     }
     (CACHE / "config.json").write_text(
