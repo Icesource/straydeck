@@ -37,7 +37,8 @@ def test_unmerged_commit_is_ahead():
     open(os.path.join(wt, "a.txt"), "w").write("x\n")
     _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "work")
     ms = _worktree.merge_status(d, wt, br)
-    assert ms["ahead"] == 1 and ms["merged"] is False and ms["dirty"] is False, ms
+    assert ms["ahead"] == 1 and ms["local_ahead"] == 1, ms
+    assert ms["merged"] is False and ms["pushed"] is False and ms["dirty"] is False, ms
 
 
 def test_merged_after_main_ffs():
@@ -47,14 +48,36 @@ def test_merged_after_main_ffs():
     _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "work")
     _git(d, "merge", "--ff-only", br)          # land it onto main
     ms = _worktree.merge_status(d, wt, br)
-    assert ms["merged"] is True and ms["ahead"] == 0, ms
+    assert ms["merged"] is True and ms["ahead"] == 0 and ms["local_ahead"] == 0, ms
 
 
 def test_no_own_commits_is_merged():
     d = _setup()
     wt, br = _worktree_add(d, "c")             # branch at main, no commits of its own
     ms = _worktree.merge_status(d, wt, br)
-    assert ms["merged"] is True and ms["ahead"] == 0, ms
+    assert ms["merged"] is True and ms["ahead"] == 0 and ms["local_ahead"] == 0, ms
+
+
+def test_pushed_tip_is_delivered_but_not_merged_back():
+    d = _setup()
+    remote = os.path.realpath(tempfile.mkdtemp(prefix="ms-remote-"))
+    _git(remote, "init", "-q", "--bare")
+    _git(d, "remote", "add", "origin", remote)
+    wt, br = _worktree_add(d, "remote")
+    open(os.path.join(wt, "mr.txt"), "w").write("pushed\n")
+    _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "pushed")
+    _git(wt, "push", "-q", "origin", "HEAD:mr-source")
+    _worktree._MERGE_CACHE.clear()
+
+    pushed = _worktree.merge_status(d, wt, br)
+    assert pushed["pushed"] is True and pushed["ahead"] == 0, pushed
+    assert pushed["merged"] is False and pushed["local_ahead"] == 1, pushed
+
+    open(os.path.join(wt, "mr.txt"), "a").write("local only\n")
+    _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "local only")
+    local = _worktree.merge_status(d, wt, br)
+    assert local["pushed"] is False and local["merged"] is False, local
+    assert local["ahead"] == 1 and local["local_ahead"] == 2, local
 
 
 def test_dirty_worktree():

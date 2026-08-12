@@ -36,6 +36,24 @@ def install(serve_module) -> None:
 _TRUST_MARKERS = ("trust this folder", "Yes, I trust")
 
 
+def subcard_identity_prompt(*, parent_name: str, branch: str) -> str:
+    """Explain isolation without turning hierarchy into a Git permission.
+
+    A child Card is organizationally nested, but it is still a normal Agent
+    session.  The user's concrete request decides whether its commits are
+    merged back, pushed to an MR/source branch, or simply left for later.
+    """
+    return (
+        "【你是 claude-stray 的一张子卡】\n"
+        f"· 你跑在自己的 git worktree(分支 {branch})里;你的主卡是「{parent_name}」。\n"
+        "· 父子关系只用于任务组织,不限制代码必须合回主卡。只在当前 worktree 内改代码"
+        "并 commit,不要直接改写主卡 checkout 或其它工作区。\n"
+        "· 代码如何交付由用户的具体指令决定:用户让你推进 MR/远端分支或 push 时,按普通"
+        " Git 安全规则确认目标 remote/branch 后执行;不要自行猜测或推送 main。用户让你"
+        "合回主卡/落地时,留在当前分支并告诉用户可在 Stray 驾驶舱点「合并」完成闭环。"
+    )
+
+
 def landing_state(job):
     """DD-034 single-button flow: is this merge job ready to fast-forward the
     target to the sub branch? Pure git inspection (no Handler) so both the
@@ -371,22 +389,13 @@ class SubcardAPI:
         holder = "stray-" + term_key[:8]
         main_repo = cl0.get("main_repo") or cwd
         branch = branch or ("worktree-" + wt_name)
-        # 子卡身份注入:让被 spawn 的 child claude 从 t=0 就知道「我是一张子卡 / 我的
-        # 主卡是谁 / 落地是 stray 流程而非裸 git merge」。否则 child 只看得见一个
-        # worktree 分支,会把「合并到主卡」误解成 git merge 到 main,绕过 stray 记账
-        # (卡不关闭、worktree 泄漏)。仅普通子卡注入;DD-031 merge-agent 变体不注入。
+        # 子卡身份注入只描述组织关系和 worktree 隔离。父子关系不是 Git
+        # 交付权限：用户随后可以让它 push 一个明确远端分支，也可以走 Stray
+        # merge-back。仅普通子卡注入；DD-031 merge-agent 变体不注入。
         ident = ""
         if parent and base is None and on_capture is None:
             pname = self._card_name_for_sid(parent) or ("会话 " + parent[:8])
-            ident = (
-                "【你是 claude-stray 的一张子卡,不是一个独立任务】\n"
-                "· 你跑在自己的 git worktree(分支 " + branch + ")里;你的主卡是「" + pname + "」。\n"
-                "· 只在当前 worktree 内改代码并 commit,不要去碰主仓的主干或其它分支。\n"
-                "· 「落地 / 合并到主卡 / 收尾」在 stray 里是子卡落地流程,由用户在驾驶舱点"
-                "「合并」触发:stray 会让你 `git merge <主干>` 把主干并进来,再自动把主干"
-                "快进到你这个分支。你自己不要 git merge / push / checkout 到主干 —— 那会绕过"
-                " stray 记账。干完后留在本分支 commit,并告诉用户「可以落地了」即可。"
-            )
+            ident = subcard_identity_prompt(parent_name=pname, branch=branch)
         # Fork base = the branch the sub-card is born off (and later merges back to).
         # DD-031 merge-agent passes `base` explicitly. A NORMAL sub-card must fork off
         # the PARENT CARD's branch (cl0.branch), NOT main_repo's live HEAD: the main
@@ -654,8 +663,8 @@ class SubcardAPI:
                      now interrupts a turn in flight.
           - dirty:   the worktree has UNCOMMITTED changes (lost on remove).
           - unmerged: the branch has COMMITS not yet reachable from any other
-                     branch (lost on `branch -D`). This is the real danger the
-                     user cares about — committed work that never landed back.
+                     local or remote ref (lost on `branch -D`). This is the real
+                     danger — committed work that was neither merged nor pushed.
         A merely-attached embedded terminal is NOT a blocker: the card you're
         driving always has one, and closing just tears the terminal down (no
         data loss). (2026-06-11: idle terminal used to gate close → every card
@@ -682,22 +691,17 @@ class SubcardAPI:
                     reasons.append("worktree 有未提交的改动:" + "、".join(files) + more)
             except Exception:
                 pass
-        # unmerged: branch tip not contained in any OTHER branch → its commits
-        # would vanish on `branch -D`. `git branch --contains <tip>` lists every
-        # branch that already has this work; if only the branch itself shows up,
-        # nothing has absorbed it yet.
+        # Use the same local+remote reachability owner as the visible badge.
+        # A pushed MR/source-branch tip survives local deletion; a later
+        # local-only commit must make close unsafe again.
         if main_repo and branch:
             try:
-                tip = S._worktree._git(main_repo, "rev-parse", "--verify", "--quiet",
-                                       branch, timeout=10)
-                if tip:
-                    out = S._worktree._git(main_repo, "branch", "--format=%(refname:short)",
-                                           "--contains", tip, timeout=10) or ""
-                    others = [b.strip() for b in out.splitlines()
-                              if b.strip() and b.strip() != branch]
-                    if not others:
-                        unmerged = True
-                        reasons.append("分支有提交还没合并回任何其它分支(关闭会丢失)")
+                status = S._worktree.merge_status(
+                    main_repo, wt_path, branch, force=True)
+                if status and int(status.get("ahead") or 0) > 0:
+                    unmerged = True
+                    reasons.append(
+                        "分支有提交还没保存到任何其它本地/远端分支(关闭会丢失)")
             except Exception:
                 pass
         return {"live": live, "dirty": dirty, "unmerged": unmerged,

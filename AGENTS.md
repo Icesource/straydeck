@@ -39,6 +39,12 @@ the behavior on current `main`.
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- A Card's parent relation is task organization, not a Git delivery policy. A
+  sub-card remains a normal Agent session in an isolated worktree: an explicit
+  user instruction may either merge it back through Stray or push a confirmed
+  remote/source branch. Never infer or default to pushing main. Destructive close
+  treats commits reachable from another local or remote ref as durable and still
+  blocks later local-only commits.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline

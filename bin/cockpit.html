@@ -1608,7 +1608,7 @@
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
-  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
+  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.pushed,r.merge_status.ahead,r.merge_status.local_ahead,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
     return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
     // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
@@ -2156,8 +2156,10 @@
   function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
-    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) not yet merged into any other branch — closing loses them; merge first`:`有 ${m.ahead} 个提交还没合并回任何其它分支 — 关闭会丢失。先合并落地`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' unmerged':' 未合并')}</span>`;
-    return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;}
+    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' undelivered':' 未交付')}</span>`;
+    if(m.merged)return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;
+    if(m.pushed)return `<span class="mbadge merged${k}" title="${esc(LANG==='en'?'The current tip exists on a remote branch — safe to close':'当前提交已存在于远端分支 — 关闭安全')}">${compact?'↑':(LANG==='en'?'↑ pushed':'↑已推送')}</span>`;
+    return '';}
   function subRowsEl(ch){ if(!ch||!ch.length)return '';
     const rows=ch.slice().sort((a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
       const sid=esc(c.session||''); const prog=c.pending?(c.not_started?t('mid_notstarted','🆕 待开工 · 进终端说第一句'):t('mid_preparing','准备中…')):(c.progress?firstSent(c.progress):(c.reason||''));
@@ -2651,7 +2653,7 @@
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
     if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
-      sub:LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。',
+      sub:LANG==='en'?'This deletes its git worktree + local branch and removes it from the board.\nMake sure its work was merged or pushed; local-only changes are lost.':'会删除它的 git worktree + 本地分支，并从看板移除。\n请确保代码已合并或推送；仅存在于本地的改动会丢失。',
       ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
     _beginPendingDelete(id);
     await _closeSubcardReq(sid,id,false,lifecycleEvent('subcard-close',id||sid));
@@ -2693,11 +2695,11 @@
       }
       return `<span class="sr-merge busy" title="${esc(LANG==='en'?`the sub-card is merging ${mj.target_branch||'the target'} into itself; stray auto-lands it back — nothing for you to do`:`子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管`)}">${t('mj_merging','合并中…')}</span>`;
     }
-    // 已合并(没有任何未合并提交,ahead=0)→ 没东西可合,不渲染按钮;徽章
-    // ✓已合并 已表达状态。子卡再出新提交时 ahead>0,按钮自动回来。
+    // 已合并(local_ahead=0)→ 没东西可合,不渲染按钮。只 push 到远端并不
+    // 等于合回主卡，因此仍保留可选的「合并」按钮。
     // merge_status 缺失(非 worktree 子卡 / 取数失败)时保守显示按钮。
     const ms=c.merge_status;
-    if(ms && !(ms.ahead>0)) return '';
+    if(ms && !((ms.local_ahead??ms.ahead)>0)) return '';
     return `<button class="sr-merge" title="${esc(t('sub_merge_t','把这张子卡合并回主干:子卡先把目标合进来解冲突,stray 再自动 FF 回目标(一步到位,卡保留)'))}" onclick="event.stopPropagation();mergeSubcard(event,'${sid}','${esc((c.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</button>`;
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
@@ -3901,8 +3903,8 @@
           mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
               : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
               : `<span class="ts-merge" title="${esc(LANG==='en'?'the sub-card is merging; it auto-lands when done':'子卡合并中,完成后自动落地回去')}">${t('mj_merging','合并中…')}</span>`;
-        } else { const _ms=r.merge_status;   // already merged (ahead=0) → no button, like mergeOrLandBtn
-          mrg = (_ms && !(_ms.ahead>0)) ? ''
+        } else { const _ms=r.merge_status;   // already merged locally → no button, like mergeOrLandBtn
+          mrg = (_ms && !((_ms.local_ahead??_ms.ahead)>0)) ? ''
               : `<span class="ts-merge" title="${esc(LANG==='en'?'Merge this sub-card back to the trunk (auto-lands)':'合并这张子卡回主干(自动落地)')}" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</span>`; }
       }
       // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).

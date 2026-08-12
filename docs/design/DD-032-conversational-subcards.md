@@ -13,8 +13,8 @@ spawn/subtasks/send 三原语早已在 `stray` CLI 里,但「主会话懂得用�
 - 不扩展现有 stray SKILL(它的定位是「管理动作」,且 description 明确声明
   不做 agent 工作 —— 塞进去语义自相矛盾、触发变胖)。
 - 不走安装时注入用户 CLAUDE.md(永驻上下文吃 token、侵入性最强)。
-- 仓库内放 `skills/stray-subcards/SKILL.md`;`bin/install-skill.sh` 两个一起装
-  (`~/.claude/skills/stray/` + `~/.claude/skills/stray-subcards/`),
+- 仓库内放 `skills/stray-subcards/SKILL.md`;`bin/install-skill.sh` 安装完整
+  Stray skill 组(`stray` / `stray-subcard` / `stray-subcards` / `stray-progress`),
   uninstall 同步移除。
 
 ### Q2 触发与自主边界 = 显式触发 + 可提议,拆分须确认
@@ -32,6 +32,13 @@ spawn/subtasks/send 三原语早已在 `stray` CLI 里,但「主会话懂得用�
 - 理由:DD-031 刚落地,先让按钮路径经受真实使用;对话触发合并是个小 DD,
   验证后再补。「落地人类一闸」原则不被稀释。
 
+### 2026-08-12 澄清:Skill 不替子卡预选 Git 交付模式
+
+`stray-subcard` / `stray-subcards` 都只负责零配置创建普通子卡。父子关系不
+附带“禁止 push”能力限制。用户后续要求合回主卡时仍走驾驶舱;要求推进明确
+MR/远端分支时,子卡可按普通 Git 流程 push。Skill 不猜 remote/branch,也不
+默认允许 push main。
+
 ## 不变量(继承自产品哲学)
 - 子卡 = `stray spawn` 一种创建方式;内置 Task 工具/后台 agent 不是子卡,
   skill 里明文禁止替代。
@@ -39,7 +46,7 @@ spawn/subtasks/send 三原语早已在 `stray` CLI 里,但「主会话懂得用�
 
 ## 交付
 1. `skills/stray-subcards/SKILL.md`(触发词、三原语、六步工作流、反模式)。
-2. `bin/install-skill.sh` 装两个 skill;`bin/uninstall.sh` 移除两个。
+2. `bin/install-skill.sh` 安装完整 Stray skill 组;`bin/uninstall.sh` 对称移除。
 3. 本机安装生效;用户私人 CLAUDE.md 的旧指令块由用户在验证后自行删除
   (两者语义一致,共存无冲突)。
 

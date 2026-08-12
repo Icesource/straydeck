@@ -574,7 +574,7 @@ function detailHtml(r){
   return h+actionsHtml(r);
 }
 // at-a-glance merge state badge for the COLLAPSED row (mirrors desktop .mbadge).
-// 合并中/排队中/落地受阻 > ⎌N待合并(有未合并提交) > ✓已合并. '' when N/A.
+// 合并中/排队中/落地受阻 > ⎌N未交付 > ✓已合并 / ↑已推送. '' when N/A.
 function mergeBadge(r){
   const sid=(r.init.sessions||[])[0]||r.init.origin_session||'';
   const mj=(DATA.merge_jobs||[]).find(j=>j&&j.sub_sid===sid);
@@ -584,8 +584,9 @@ function mergeBadge(r){
     return `<span class="mb busy">合并中</span>`;
   }
   const ms=r.init.merge_status; if(!ms) return '';
-  if(ms.ahead>0) return `<span class="mb ahead">⎌${ms.ahead} 待合并${ms.dirty?' ✎':''}</span>`;
+  if(ms.ahead>0) return `<span class="mb ahead">⎌${ms.ahead} 未交付${ms.dirty?' ✎':''}</span>`;
   if(ms.merged) return `<span class="mb merged">✓ 已合并</span>`;
+  if(ms.pushed) return `<span class="mb merged">↑ 已推送</span>`;
   if(ms.dirty) return `<span class="mb ahead">✎ 未提交</span>`;
   return '';
 }
@@ -599,7 +600,7 @@ function mergeControl(r,sid){
     return `<span class="btn sm busy">合并中…</span>`;
   }
   const ms=r.init.merge_status;
-  if(ms && !(ms.ahead>0)) return '';   // nothing unmerged → no button
+  if(ms && !((ms.local_ahead??ms.ahead)>0)) return ''; // already merged locally
   return `<button class="btn sm go merge-sub" data-sid="${esc(sid)}" data-name="${esc(r.name||'')}">合并</button>`;
 }
 function actionsHtml(r){

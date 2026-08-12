@@ -20,9 +20,9 @@ description: |
 `stray spawn "<task>"` gives a sub-task its own **git worktree + branch +
 resumable Claude Code session + a card nested under the current card** on the
 stray dashboard (http://127.0.0.1:9876/). The user watches all of them there,
-opens any card's embedded terminal to drive it, and later **merges the branch
-back from the dashboard** (an AI merge-agent resolves conflicts; the user
-lands the fast-forward).
+opens any card's embedded terminal to drive it. Parent/child is task organization,
+not a Git delivery mode: the user may later merge a child back from the dashboard,
+or tell that child to push an explicit MR/source branch.
 
 This is the ONLY way to create a real sub-card. The built-in Task tool /
 background agents are stray-invisible — never present them as sub-cards.
@@ -48,14 +48,14 @@ background agents are stray-invisible — never present them as sub-cards.
    IMMEDIATELY in its own worktree; report the created card names back.
 4. **Write each task prompt self-contained**: the child session has no access
    to this conversation. Include file paths, acceptance criteria, and the
-   instruction to commit its work (un-committed work cannot be merged back).
+   instruction to commit its work. Do not add a blanket "never push" rule.
 5. **Progress on demand only.** When the user asks how the children are
    doing, run `stray subtasks` and summarize. No autonomous polling loops.
-6. **Merge closure happens in the cockpit, not here.** When children look
-   done, remind the user: open http://127.0.0.1:9876/ and click 合并 on the
-   sub-card (an AI merge-agent resolves conflicts, then 落地 fast-forwards
-   the parent branch and auto-closes the card). Do not run `git merge`
-   yourself and do not try to trigger the merge from this conversation.
+6. **The user's concrete instruction chooses delivery.** "合回主卡/落地" uses
+   the cockpit 合并 flow. "推进 MR/push 到某分支" lets the child use normal Git
+   after confirming the exact remote and source branch. Never guess a target or
+   push `main` by default. A pushed tip is safe to close locally; a later local-only
+   commit is not.
 
 ## Failure modes
 
