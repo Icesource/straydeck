@@ -321,7 +321,8 @@ test('L3 完整家族图不按颜色分带割裂,闲置主卡仍可直接进入'
 
 test('L1 → L2 → L3 是渐进披露而非直接跳到完整列表', async ({ page }) => {
   await mount(page);
-  await page.evaluate(() => window.__island.onHover({ inside: true, x: 2, y: 2 }));
+  await page.mouse.move(319, 419);
+  await page.mouse.move(8, 8);
   expect(await page.evaluate(() => window.__island.getLevel())).toBe(2);
   await page.evaluate(() => document.querySelector('#island').click());
   expect(await page.evaluate(() => window.__island.getLevel())).toBe(3);
