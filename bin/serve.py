@@ -73,6 +73,7 @@ COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real 
 WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
 DELIVERY_MAP_UI_FILE = REPO_ROOT / "bin" / "delivery-map-ui.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
+ISLAND_FILE = REPO_ROOT / "desktop" / "island" / "index.html"
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
 RENDER_TREE = REPO_ROOT / "bin" / "render-tree.py"
 PIPELINE_RUN = REPO_ROOT / "bin" / "pipeline-run.sh"
@@ -7371,6 +7372,17 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
+        if path == "/prototype/island":
+            # Browser access to the real Island DOM is an isolated visual-test
+            # affordance, never a production surface. The route exists only
+            # when test/testbox/seed.py has explicitly marked this cache mock.
+            try:
+                mock = bool(json.loads((CACHE_DIR / "config.json").read_text()).get("mock_scenario"))
+            except Exception:
+                mock = False
+            if not mock:
+                return self._reply(404, {"error": "island prototype is available only in an isolated mock cache"})
+            return self._serve_file(ISLAND_FILE, "text/html")
         if path == "/mindmap-tree.html":
             return self._serve_file(TREE_FILE, "text/html")
         if path == "/stray-companion.zip":

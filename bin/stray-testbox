@@ -148,6 +148,7 @@ docker create --name "$NAME" --network host \
   -e "STRAY_CONTROL_PLANE_AUTHORITATIVE=1" \
   -e "STRAY_CODEX_BYPASS_HOOK_TRUST=1" \
   -v "$CODE/bin:/app/bin:ro" \
+  -v "$CODE/desktop/island:/app/desktop/island:ro" \
   "$IMAGE" >/dev/null
 
 # --- 7. copy state + credentials before first process starts ------------------
@@ -193,6 +194,7 @@ echo "  code under test: $CODE/bin  (mounted read-only)"
 echo "                   • edit cockpit.html → just refresh the page"
 echo "                   • edit serve.py     → re-run stray-testbox"
 [ "$SEED" -eq 1 ] && echo "  cache: isolated 12-family mock scenario" || echo "  cache: isolated real empty state"
+[ "$SEED" -eq 1 ] && echo "  island L1–L3: http://localhost:$PORT/prototype/island"
 [ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credential files copied (runtime login/subscription not implied)" \
   || echo "  claude: no credentials (adapter/UI tests only)"
 [ -f "$HOME/.claude.json" ] && echo "          local onboarding/account state loaded"
