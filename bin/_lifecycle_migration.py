@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from _control_plane import Store, _canonical_upstream_id, _conversation_id, _now
+from _driver_identity import exact_runtime_nonce
 
 
 _UUID = (
@@ -572,9 +573,13 @@ def reconcile_conversation_evidence(
                 agent=proof["agent"], driver_pid=int(driver["driver_pid"]),
                 driver_started_at=str(driver["driver_started_at"]),
                 holder_id=str(driver["holder_id"]),
-                runtime_nonce=("migration:" + str(driver["holder_id"]) + ":" +
-                               str(driver["driver_pid"]) + ":" +
-                               str(driver["driver_started_at"])),
+                runtime_nonce=exact_runtime_nonce(
+                    generation=int(driver["generation"]),
+                    agent=proof["agent"],
+                    driver_pid=int(driver["driver_pid"]),
+                    driver_started_at=str(driver["driver_started_at"]),
+                    holder_id=str(driver["holder_id"]),
+                ),
                 conversation_id=conversation_id,
                 observed_at=str(driver.get("observed_at") or _now()),
                 event_id=("migration::dd059::runtime::" + card_id + "::" +

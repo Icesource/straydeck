@@ -94,6 +94,61 @@ def test_summarize_rollout_core_fields(tmp_path):
     assert s["is_automation"] is False
 
 
+def test_summarize_current_item_completed_messages_and_ignores_injected_context(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "session_meta", "timestamp": "2026-08-12T00:00:00Z",
+         "payload": {"id": "SID-CURRENT", "cwd": "/work"}},
+        # Current Codex persists injected repository context as a user-role
+        # response item. It is not a human turn and must not name the Card.
+        {"type": "response_item", "timestamp": "2026-08-12T00:00:01Z",
+         "payload": {"type": "message", "role": "user", "content": [
+             {"type": "input_text", "text": "# AGENTS.md instructions"}
+         ]}},
+        {"type": "event_msg", "timestamp": "2026-08-12T00:00:02Z",
+         "payload": {"type": "item_completed", "item": {
+             "type": "UserMessage", "content": [
+                 {"type": "text", "text": "修复嵌套泛型 Mock"}
+             ]}}},
+        {"type": "event_msg", "timestamp": "2026-08-12T00:00:03Z",
+         "payload": {"type": "item_completed", "item": {
+             "type": "AgentMessage", "phase": "final", "content": [
+                 {"type": "Text", "text": "已定位类型擦除边界。"}
+             ]}}},
+    ])
+
+    summary = cx.summarize_rollout(f)
+    assert summary["message_count"] == 2
+    assert summary["user_message_count"] == 1
+    assert summary["first_user_prompt"] == "修复嵌套泛型 Mock"
+    assert summary["last_assistant_summary"] == "已定位类型擦除边界。"
+    assert cx.turns_from_rollout(f) == [
+        ("user", "2026-08-12T00:00:02Z", "修复嵌套泛型 Mock"),
+        ("assistant", "2026-08-12T00:00:03Z", "已定位类型擦除边界。"),
+    ]
+
+
+def test_summarize_deduplicates_transition_rollout_with_both_message_events(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "event_msg", "timestamp": "2026-08-12T00:00:01.000Z",
+         "payload": {"type": "user_message", "message": "same prompt"}},
+        {"type": "event_msg", "timestamp": "2026-08-12T00:00:01.001Z",
+         "payload": {"type": "item_completed", "item": {
+             "type": "UserMessage", "content": [
+                 {"type": "text", "text": "same prompt"}
+             ]}}},
+        # The same words later are a legitimate second user turn.
+        {"type": "event_msg", "timestamp": "2026-08-12T00:10:00Z",
+         "payload": {"type": "item_completed", "item": {
+             "type": "UserMessage", "content": [
+                 {"type": "text", "text": "same prompt"}
+             ]}}},
+    ])
+
+    summary = cx.summarize_rollout(f)
+    assert summary["user_message_count"] == 2
+    assert summary["recent_user_prompts"] == ["same prompt", "same prompt"]
+
+
 def test_summarize_rollout_exec_apply_patch(tmp_path):
     f = _write_rollout(tmp_path, [{
         "type": "response_item", "payload": {
@@ -159,6 +214,7 @@ def test_process_codex_file_rebuilds_unchanged_legacy_summary_once(tmp_path, mon
     stat = rollout.stat()
     state = {str(rollout): {
         "mtime": stat.st_mtime, "size": stat.st_size, "offset": stat.st_size,
+        "summary_version": 2,
     }}
     sessions = tmp_path / "sessions"
     monkeypatch.setattr(extract_mod, "SESSIONS_DIR", sessions)

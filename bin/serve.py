@@ -2766,6 +2766,7 @@ def _attention_holder_identity_resolver(store):
     """
     snapshot: dict[str, tuple[int, dict]] | None = None
     processes: dict[int, tuple[int, str, str]] | None = None
+    runtimes: dict[str, dict] | None = None
 
     def procfs_process_snapshot() -> dict[int, tuple[int, str, str]]:
         """Linux fallback for minimal images that intentionally omit ``ps``."""
@@ -2826,6 +2827,26 @@ def _attention_holder_identity_resolver(store):
         if not processes:
             processes = procfs_process_snapshot()
         return processes
+
+    def live_runtime(card_id: str) -> dict | None:
+        """Return the sole ledger Runtime without manufacturing a new nonce.
+
+        DD-059 migration had to assign a nonce to Agent processes which were
+        already alive before the Runtime ledger existed.  A later Hook can
+        prove that same exact process from holder + PID + process start, but it
+        cannot rediscover the migration-assigned nonce from its environment.
+        Reuse the nonce only after every independently observable identity
+        field matches; a different process still falls through to the normal
+        one-live-Runtime conflict.
+        """
+        nonlocal runtimes
+        if runtimes is None:
+            runtimes = {
+                str(runtime.get("card_id") or ""): runtime
+                for runtime in store.agent_runtimes(live_only=True)
+                if runtime.get("card_id")
+            }
+        return runtimes.get(card_id)
 
     def load() -> dict[str, tuple[int, dict]]:
         nonlocal snapshot
@@ -2924,12 +2945,24 @@ def _attention_holder_identity_resolver(store):
         hook_agent = str(envelope.get("agent") or "")
         if expected_agent and hook_agent and expected_agent != hook_agent:
             return None
-        return {
+        resolved = {
             **identity,
             "driver_pid": driver_pid,
             "driver_started_at": row[1],
             "driver_command": row[2],
         }
+        existing = live_runtime(str(identity.get("card_id") or ""))
+        if existing and (
+                int(existing.get("generation") or -1)
+                == int(identity.get("generation") or -2)
+                and str(existing.get("agent") or "")
+                == str(identity.get("agent") or "")
+                and int(existing.get("driver_pid") or 0) == driver_pid
+                and str(existing.get("driver_started_at") or "") == row[1]
+                and str(existing.get("holder_id") or "")
+                == str(identity.get("holder_id") or "")):
+            resolved["runtime_nonce"] = str(existing.get("runtime_nonce") or "")
+        return resolved
 
     return resolve
 

@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 import _attention  # noqa: E402
 from _control_plane import Store  # noqa: E402
+from _driver_identity import exact_runtime_nonce  # noqa: E402
 import serve  # noqa: E402
 
 
@@ -460,6 +461,16 @@ def test_attention_holder_resolver_requires_current_ledger_and_exact_driver(
             "pid": 123, "port": 9000, "spawned_at": 1,
         },
     })
+    migrated_runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id=store.terminal_holders(states=("active",))[0]["id"],
+        # A pre-fix migration nonce deliberately differs from the unified
+        # formula; exact adoption keeps already-deployed ledgers compatible.
+        runtime_nonce="migration:holder:701:Mon Aug 11 10:00:01 2026",
+        event_id="migration-runtime",
+    )
     monkeypatch.setattr(serve.shutil, "which", lambda name: "/usr/bin/tmux")
     def run(argv, **_kwargs):
         if argv[0].endswith("tmux"):
@@ -482,8 +493,41 @@ def test_attention_holder_resolver_requires_current_ledger_and_exact_driver(
     assert identity["driver_pid"] == 701
     assert identity["driver_started_at"] == "Mon Aug 11 10:00:01 2026"
     assert identity["holder_id"]
+    assert identity["runtime_nonce"] == migrated_runtime["runtime_nonce"]
     assert resolve({"holder_pane": "%7", "driver_pid": 999}) is None
     assert resolve({"holder_pane": "%99", "driver_pid": 701}) is None
+
+    # The migration nonce is not present in the Hook payload. Exact holder +
+    # PID + process-start proof must adopt it instead of inventing a second
+    # Runtime identity and quarantining a valid TurnStarted.
+    _attention.enqueue(
+        tmp_path, sid="old-sid", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="post-migration-turn", turn_id="turn-after-migration",
+        holder_pane="%7", driver_pid=701,
+    )
+    result = _attention.drain(
+        tmp_path, store, identity_resolver=resolve,
+    )
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "running"
+    assert state["card"]["activity_runtime_id"] == migrated_runtime["id"]
+    assert state["card"]["activity_turn_id"] == "turn-after-migration"
+
+
+def test_new_hook_and_migration_runtime_nonce_share_one_formula():
+    expected = exact_runtime_nonce(
+        generation=2, agent="codex", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::one",
+    )
+    assert expected == exact_runtime_nonce(
+        generation=2, agent="CODEX", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::one",
+    )
+    assert expected.startswith("exact::")
 
 
 def test_attention_holder_resolver_uses_procfs_when_ps_is_missing(

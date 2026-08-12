@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from _driver_identity import exact_runtime_nonce
+
 
 INBOX_VERSION = 1
 UNRESOLVED_TTL_SECS = 24 * 60 * 60
@@ -542,9 +544,14 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 driver_pid = int(resolved.get("driver_pid") or 0)
                 driver_started_at = str(resolved.get("driver_started_at") or "")
                 generation = int(card.get("generation") or 0)
-                runtime_nonce = str(resolved.get("runtime_nonce") or (
-                    f"{holder_id}:{driver_pid}:{driver_started_at}:{generation}"
-                ))
+                runtime_nonce = str(resolved.get("runtime_nonce") or
+                                    exact_runtime_nonce(
+                                        generation=generation,
+                                        agent=str(envelope.get("agent") or "claude"),
+                                        driver_pid=driver_pid,
+                                        driver_started_at=driver_started_at,
+                                        holder_id=holder_id,
+                                    ))
                 runtime = store.register_runtime(
                     card_id=card_id,
                     generation=generation,

@@ -59,8 +59,9 @@ STATE_FILE = CACHE_DIR / "state.json"
 
 # Bump when the derived Codex SessionSummary gains a field that must be
 # backfilled even if an old rollout has not changed since the previous scan.
-# Version 2 adds image_generation_end.saved_path → sent_files.
-_CODEX_SUMMARY_VERSION = 2
+# Version 2 adds image_generation_end.saved_path → sent_files. Version 3 adds
+# Codex 0.147 item_completed UserMessage/AgentMessage conversation turns.
+_CODEX_SUMMARY_VERSION = 3
 
 
 @dataclass

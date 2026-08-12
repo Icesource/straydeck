@@ -65,6 +65,12 @@ the behavior on current `main`.
   Codex through the same direct-TUI contract: the current Card's exact live
   driver process and holder instance outrank a historical `task_started`; a
   dead exact driver must not remain `running`.
+- A migration-adopted live Driver cannot inherit the Runtime nonce which the
+  new ledger assigned after that process started. A later Hook may reuse that
+  persisted Runtime id/nonce only when generation, agent, driver PID, process
+  start identity and holder id all exactly match the sole live Runtime. Any
+  mismatch remains a second-Driver conflict; never synthesize another nonce
+  for an otherwise identical migrated process.
 - `/clear` is a Conversation boundary, not a Card/Driver/workbench/terminal
   boundary. Carry `SessionStart.source=clear`, create a new Conversation under
   the same stable Card, keep its generation/holder/route, reset current

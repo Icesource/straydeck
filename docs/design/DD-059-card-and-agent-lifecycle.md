@@ -307,6 +307,12 @@ Card/Turn 级 WaitSet 引用资源与 gate 即可，不需要重做资源关联�
 4. holder 实例仍属于该 Runtime；
 5. 上游若提供 subagent/ephemeral 标志，必须是主线程且非 ephemeral。
 
+迁移切换时可能先为已经运行的 Driver 补建 Runtime，此时 `runtime_nonce` 只存在于控制面账本，
+不可能追溯写回已启动进程的环境。后续 Hook 只有在 `generation + agent + driver_pid +
+driver_started_at + holder_id` 五项全部精确等于唯一 live Runtime 时，才允许沿用该 Runtime
+已经持久化的 id/nonce；任一字段不同仍按第二个 Driver 冲突隔离。nonce 是 Runtime 实例的
+防重放身份，不是要求历史进程凭空重建迁移 nonce 的挑战值。
+
 同 pane、PGID、cwd、`TMUX_PANE`、`STRAY_CARD_ID` 或 launch token 都不能单独或组合替代
 exact driver 证明。
 

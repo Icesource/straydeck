@@ -149,12 +149,81 @@ def _sid_from_filename(path: Path) -> str:
     return "-".join(parts[-5:]) if len(parts) >= 5 else path.stem
 
 
+def _message_text(content) -> str:
+    """Return visible text from a Codex message's content blocks.
+
+    Current rollouts use ``Text`` inside ``item_completed`` while persisted
+    response messages use ``input_text``/``output_text``.  Keep this helper
+    deliberately limited to message blocks; tool output is not conversation.
+    """
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if str(block.get("type") or "").lower() not in {
+                "text", "input_text", "output_text"}:
+            continue
+        text = (block.get("text") or "").strip()
+        if text:
+            parts.append(text)
+    return "\n".join(parts).strip()
+
+
+def _visible_message(row: dict, record_index: int) \
+        -> tuple[str, str, str, str, int] | None:
+    """Return one normalized visible event_msg message candidate."""
+    if row.get("type") != "event_msg":
+        return None
+    payload = row.get("payload") or {}
+    payload_type = payload.get("type")
+    role = {"user_message": "user", "agent_message": "assistant"}.get(
+        payload_type)
+    source = "legacy"
+    text = (payload.get("message") or "").strip() if role else ""
+    if payload_type == "item_completed":
+        item = payload.get("item") or {}
+        role = {"UserMessage": "user", "AgentMessage": "assistant"}.get(
+            item.get("type"))
+        source = "item"
+        text = _message_text(item.get("content")) if role else ""
+    if not role or not text:
+        return None
+    return role, str(row.get("timestamp") or ""), text, source, record_index
+
+
+def _transition_duplicate(
+    candidate: tuple[str, str, str, str, int],
+    previous: tuple[str, str, str, str, int] | None,
+) -> bool:
+    return bool(
+        previous
+        and previous[0] == candidate[0] and previous[2] == candidate[2]
+        and previous[3] != candidate[3]
+        and candidate[4] - previous[4] <= 3
+    )
+
+
 def turns_from_rollout(path) -> list[tuple[str, str, str]]:
-    """Ordered (role, timestamp, text) turns from a codex rollout, for the
-    Layer-1 summarizer. Uses the clean event_msg text channel (user_message /
-    agent_message) — no tool-result pseudo-turns to filter, unlike claude."""
+    """Ordered visible turns from old and current Codex rollout schemas.
+
+    Older Codex versions emitted ``event_msg.user_message/agent_message``.
+    Current versions emit ``event_msg.item_completed`` whose item is a
+    ``UserMessage`` or ``AgentMessage``.  ``response_item.message(role=user)``
+    is intentionally not a fallback: Codex also persists injected AGENTS and
+    environment context with that shape, so treating it as human input gives
+    cards bogus titles and progress.
+
+    A short-lived transition build may emit both event shapes.  De-duplicate
+    adjacent cross-channel copies while preserving a legitimately repeated
+    prompt later in the conversation.
+    """
     turns: list[tuple[str, str, str]] = []
-    for line in Path(path).open(errors="ignore"):
+    previous = None
+    for record_index, line in enumerate(Path(path).open(errors="ignore")):
         line = line.strip()
         if not line:
             continue
@@ -162,16 +231,11 @@ def turns_from_rollout(path) -> list[tuple[str, str, str]]:
             o = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if o.get("type") != "event_msg":
-            continue
-        p = o.get("payload") or {}
-        pt = p.get("type")
-        role = {"user_message": "user", "agent_message": "assistant"}.get(pt)
-        if not role:
-            continue
-        text = (p.get("message") or "").strip()
-        if text:
-            turns.append((role, o.get("timestamp", ""), text))
+        candidate = _visible_message(o, record_index)
+        if candidate:
+            if not _transition_duplicate(candidate, previous):
+                turns.append(candidate[:3])
+            previous = candidate
     return turns
 
 
@@ -185,7 +249,8 @@ def summarize_rollout(path) -> dict:
     edited: list[str] = []
     sent_files: list[dict] = []
 
-    for line in path.open(errors="ignore"):
+    previous_visible = None
+    for record_index, line in enumerate(path.open(errors="ignore")):
         line = line.strip()
         if not line:
             continue
@@ -198,6 +263,12 @@ def summarize_rollout(path) -> dict:
         ts = o.get("timestamp")
         if ts:
             last_activity = ts
+        visible = _visible_message(o, record_index)
+        if visible:
+            if not _transition_duplicate(visible, previous_visible):
+                target = user_prompts if visible[0] == "user" else agent_msgs
+                target.append(visible[2])
+            previous_visible = visible
 
         if t == "session_meta":
             session_id = p.get("id") or session_id
@@ -205,15 +276,7 @@ def summarize_rollout(path) -> dict:
             started_at = p.get("timestamp") or ts or started_at
         elif t == "event_msg":
             pt = p.get("type")
-            if pt == "user_message":
-                m = (p.get("message") or "").strip()
-                if m:
-                    user_prompts.append(m)
-            elif pt == "agent_message":
-                m = (p.get("message") or "").strip()
-                if m:
-                    agent_msgs.append(m)
-            elif pt == "image_generation_end":
+            if pt == "image_generation_end":
                 sent = _sent_file_from_image_event(p, ts)
                 if sent:
                     path_key = sent["paths"][0]

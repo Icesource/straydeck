@@ -24,6 +24,8 @@ RUNTIME_SOURCE_FILES = (
     "bin/serve.py",
     "bin/_runtime_identity.py",
     "bin/_control_plane.py",
+    "bin/_attention.py",
+    "bin/_driver_identity.py",
     "bin/_subcard_api.py",
     "bin/_terminal_supervisor.py",
     "bin/_session_recovery.py",
