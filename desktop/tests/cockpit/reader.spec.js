@@ -112,7 +112,9 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await expect(page.locator('.termside .family-nav-root')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
   await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');
-  await page.locator('.termside .tside-item', { hasText: '生产界面对齐' }).locator('.ts-rename').click();
+  const renamedChild = page.locator('.termside .tside-item', { hasText: '生产界面对齐' });
+  await renamedChild.hover();
+  await renamedChild.locator('.ts-rename').click();
   await page.locator('#rtName').fill('子卡标题已重命名');
   await page.locator('#rtGo').click();
   await expect.poll(() => page.evaluate(() => window.__ANCHOR_SAVES)).toEqual([{id:'card-child',anchor:'子卡标题已重命名'}]);

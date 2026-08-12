@@ -10,7 +10,7 @@
 #   stray-testbox                 # real empty state at port 19876
 #   stray-testbox --code <path>   # test a specific worktree
 #   stray-testbox --port 19877    # use a different port (default 19876)
-#   stray-testbox --seed          # opt into the legacy visual fixture
+#   stray-testbox --seed          # realistic 12-family visual fixture
 #   stray-testbox --rebuild       # force-rebuild the env image
 #   stray-testbox --stop          # stop & remove the test-box
 #
@@ -192,7 +192,7 @@ echo "  ✅ test-box up:  http://localhost:$PORT"
 echo "  code under test: $CODE/bin  (mounted read-only)"
 echo "                   • edit cockpit.html → just refresh the page"
 echo "                   • edit serve.py     → re-run stray-testbox"
-[ "$SEED" -eq 1 ] && echo "  cache: legacy visual fixture" || echo "  cache: isolated real empty state"
+[ "$SEED" -eq 1 ] && echo "  cache: isolated 12-family mock scenario" || echo "  cache: isolated real empty state"
 [ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credential files copied (runtime login/subscription not implied)" \
   || echo "  claude: no credentials (adapter/UI tests only)"
 [ -f "$HOME/.claude.json" ] && echo "          local onboarding/account state loaded"

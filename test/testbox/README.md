@@ -13,7 +13,7 @@ switching branches needs no rebuild.
 bash bin/stray-testbox                 # current worktree, real empty state, port 19876
 bash bin/stray-testbox --code <path>   # test a specific worktree
 bash bin/stray-testbox --port 19877    # choose another isolated port
-bash bin/stray-testbox --seed          # opt into the legacy visual fixture
+bash bin/stray-testbox --seed          # 12-family / 27-Card visual scenario
 bash bin/stray-testbox --rebuild       # refetch the claude binary + rebuild image
 bash bin/stray-testbox --stop          # stop & remove (nothing persists)
 ```

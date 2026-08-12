@@ -566,6 +566,7 @@
   body.surface-mode .ws-kicker{font:9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-faint)}
   body.surface-mode .ws-nav-title{margin-top:5px;font-size:15px;line-height:1.25;font-weight:650;color:var(--ink)}
   body.surface-mode .ws-nav-meta{margin-top:4px;font:9.5px/1.4 var(--mono);color:var(--ink-faint)}
+  body.surface-mode .ws-nav-guide{margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.055);font-size:10.5px;line-height:1.35;color:rgba(224,225,232,.68)}
   body.surface-mode .tside-context .tside-h{margin:6px 0 0;padding:0;min-height:auto;box-shadow:none}
   body.surface-mode .tside-context .tside-h-n{font-size:14px;line-height:1.35;font-weight:650}
   body.surface-mode .tside-context .tside-h-sub{font-size:10.5px;font-family:var(--mono);margin-top:2px}
@@ -591,6 +592,11 @@
   body.surface-mode .family-nav-children .tside-item .ts-sub{display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item .ts-sub{display:block}
+  /* Every family stays expanded.  Non-current families are navigation, not
+     miniature toolbars: reveal destructive/merge actions only after that Card
+     becomes current so 20+ Cards remain readable in one compact rail. */
+  body.surface-mode .family-nav-group:not(.current) .family-nav-children :is(.mbadge,.ts-merge,.ts-rename,.ts-reload,.ts-close){display:none}
+  body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
   body.surface-mode .family-nav-actions .tside-add{height:27px;margin:0;box-shadow:none;font-size:10.5px}
   body.surface-mode .family-nav-empty{padding:3px 6px 2px 27px;font:9.5px var(--mono);color:var(--ink-faint)}
@@ -1105,6 +1111,7 @@
       </div>
     </div>
     <div class="hud" id="hud"></div>
+    <span class="mocktag" id="mockTag" hidden></span>
     <div class="right">
       <button class="experiencebtn" id="experienceBtn" hidden>▶ 体验资源智能层</button>
       <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Agent 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
@@ -1726,6 +1733,8 @@
       LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
       SYNC=(d&&d.sync)||{}; WORKER_OK=!(d&&d.worker&&d.worker.ok===false);
       CFG=(d&&d.config)||{};
+      const mockTag=document.getElementById('mockTag');
+      if(mockTag){mockTag.hidden=!CFG.mock_scenario;mockTag.textContent=CFG.mock_label||'隔离 MOCK 数据';}
       const experienceBtn=document.getElementById('experienceBtn');
       if(experienceBtn)experienceBtn.hidden=!CFG.experience_mode;
       LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
@@ -4004,7 +4013,7 @@
     };
     const totalCards=families.reduce((n,f)=>n+1+f.kids.length,0);
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
-    let html=`<div class="tside-context"><div class="ws-kicker">CARD NAVIGATOR</div><div class="ws-nav-title">全部 Card</div><div class="ws-nav-meta">${families.length} 个家族 · ${totalCards} 张卡 · 主卡 / 子卡一跳直达</div></div><div class="tside-children">`;
+    let html=`<div class="tside-context"><div class="ws-kicker">CARD NAVIGATOR</div><div class="ws-nav-title">全部 Card</div><div class="ws-nav-meta">${families.length} 个家族 · ${totalCards} 张卡</div><div class="ws-nav-guide">所有 family 已展开 · 直接点任一子卡，不用先点父卡</div></div><div class="tside-children">`;
     html+=families.map(familyHtml).join('')+`</div>`;
     if(deliveryMapActive&&StrayDeliveryMap.sideFootHtml)html+=StrayDeliveryMap.sideFootHtml();
     side.innerHTML=html;

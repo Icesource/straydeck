@@ -188,23 +188,34 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(2);
   await expect(page.locator('.termside .family-nav-root').filter({ hasText: 'stray 长期主卡' })).toBeVisible();
   await expect(page.locator('.termside .tside-item').filter({ hasText: '机动卡' })).toBeVisible();
+  await expect(page.locator('.termside .ws-nav-guide')).toContainText('不用先点父卡');
+  const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
 
   // From the current child, one click reaches the root and one click reaches
   // the child again; no top-level tab selection is needed in between.
   await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .family-nav-root').click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'parent-current');
-  await page.locator('.termside .tside-item', { hasText: '机动卡' }).click();
+  await childRow.click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
 
   // Another family's child is visible at the same time and is also one click
   // away; selecting its root first is never part of the path.
-  await page.locator('.family-nav-group[data-family-id="card::other-parent"] .tside-item', { hasText: '宽屏视觉验收' }).click();
+  const otherFamily = page.locator('.family-nav-group[data-family-id="card::other-parent"]');
+  await expect(otherFamily.locator('.family-nav-children')).toBeVisible();
+  await expect(otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' })).toBeVisible();
+  await expect(otherFamily.locator('.ts-merge')).toBeHidden();
+  await otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' }).click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'other-child-current');
+  await expect(otherFamily).toHaveClass(/current/);
+  await otherFamily.locator('.tside-item', { hasText: '宽屏视觉验收' }).hover();
+  await expect(otherFamily.locator('.ts-merge')).toBeVisible();
+
+  await childRow.click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
 
   // A merge click is a child action, not a row activation. It must open the
   // in-page prompt and submit the stable Card's current Session, never the
   // historical transcript SID retained in sessions[0].
-  const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
   await childRow.hover();
   await childRow.locator('.ts-merge').click();
   await expect(page.locator('#cfDlg')).toBeVisible();
