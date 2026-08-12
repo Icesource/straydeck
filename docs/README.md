@@ -13,6 +13,7 @@ Chinese mirrors are [README.zh-CN.md](README.zh-CN.md) and
 | [GETTING_STARTED.md](GETTING_STARTED.md) | Verified source-first desktop setup, first run, service ownership, browser compatibility and uninstall flow |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system actually works: pipeline stages, cache file shapes, concurrency, invariants |
 | [TESTING.md](TESTING.md) | Canonical test gate, layer boundaries, quality and removal policy |
+| [PROTOTYPING.md](PROTOTYPING.md) | Product prototype modes, realistic fixtures, real-surface workflow and safeguards for radical redesigns |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Commit/PR conventions, doc conventions, when to write a design doc |
 | [RELEASE.md](RELEASE.md) | Branch model (`main` / `stable` / topic), SemVer rules, release checklist, hotfix path |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Decision trees for "card didn't update", "hook didn't fire", "AI gave wrong output" — backed by `stray --diagnose` |
@@ -27,4 +28,5 @@ Chinese mirrors are [README.zh-CN.md](README.zh-CN.md) and
 - New contributor → ../AGENTS.md → ARCHITECTURE.md → DD-050 → CONTRIBUTING.md
 - Debugging a stuck card → TROUBLESHOOTING.md
 - Changing code during the debt freeze → DD-050 → TESTING.md
+- Prototyping a product surface → PROTOTYPING.md → relevant DD → TESTING.md
 - Adding a feature (after the freeze) → ROADMAP.md → design/README.md (write a DD if non-trivial)

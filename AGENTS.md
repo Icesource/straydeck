@@ -210,6 +210,13 @@ the behavior on current `main`.
 - `bin/serve.py` and `bin/cockpit.html` are current hotspots, not destinations
   for more horizontal responsibility.  New stateful behavior needs an owned
   module; a surgical repair may stay local when extraction would increase risk.
+- Product UI prototypes follow `docs/PROTOTYPING.md`. Start from the real
+  product host, authoritative read model, commands and a realistic isolated
+  fixture; do not create a detached look-alike HTML. This is a fidelity rule,
+  not a conservatism rule: a structural prototype may replace the information
+  architecture, visual language, DOM/CSS or renderer, and a foundational
+  prototype may change contracts after an accepted DD. Preserve product facts,
+  not the accidental shape of the current implementation.
 - Prefer explicit commands/events and pure reducers over another timer, global
   variable, localStorage key or opportunistic retry.
 - Do not hide a feature inside a "cleanup" change. A repair must name the
