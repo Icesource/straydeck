@@ -94,6 +94,12 @@ The content pipeline and runtime control plane have different ownership:
 - `cache/control-plane.sqlite` owns runtime identity and transitions. Its current
   Session-shaped schema is migration debt; DD-059 splits Conversation, Runtime,
   Turn and external AgentAlias.
+- A Card's `parent_id` is task organization, not Git delivery authority. Sub-cards
+  persist an explicit `delivery_mode`: the default `merge_back` uses the cockpit
+  merge/land flow; an explicitly targeted `branch_owner` may push only its own
+  `HEAD` to the recorded remote source branch. See DD-025. Close safety treats a
+  commit reachable from another local or remote ref as durable, while later
+  local-only commits remain protected from worktree deletion.
 - legacy JSON files are migration inputs or compatibility projections in the
   P1 implementation; they must not become competing writers.
 - production `9876` uses the authoritative control plane after isolated

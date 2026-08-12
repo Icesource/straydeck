@@ -374,12 +374,14 @@
   .experiencebtn:disabled{opacity:.5;cursor:wait}
   /* new-session dialog */
   .nsdlg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
-  .nsbox{width:min(520px,92vw);background:var(--bg-elev);border:1px solid var(--hair);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.5);padding:22px 22px 18px}
+  .nsbox{width:min(520px,92vw);max-height:calc(100vh - 28px);overflow-y:auto;box-sizing:border-box;background:var(--bg-elev);border:1px solid var(--hair);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.5);padding:22px 22px 18px}
   .nsbox h3{margin:0 0 4px;font-size:15px;color:var(--ink)}
   .nsbox .nssub{font-size:12px;color:var(--ink-dim);margin-bottom:16px;line-height:1.5}
   .nsbox label{display:block;font-size:11px;font-family:var(--mono);letter-spacing:.05em;color:var(--ink-faint);text-transform:uppercase;margin:0 0 6px}
   .nsbox input[type=text]{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink)}
   .nsbox input[type=text]:focus{outline:none;border-color:var(--run)}
+  .nsbox select{width:100%;box-sizing:border-box;font-family:var(--sans);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink)}
+  .nsbox select:focus{outline:none;border-color:var(--run)}
   .nsbox .nstext{width:100%;box-sizing:border-box;font-family:var(--sans);font-size:13px;line-height:1.5;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);resize:vertical;min-height:62px}
   .nsbox .nstext:focus{outline:none;border-color:var(--run)}
   .nschips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
@@ -1514,6 +1516,9 @@
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
         resource_events:init.resource_events||[],   // DD-035 S4: status-transition events
         merge_status:init.merge_status||null,
+        delivery_mode:init.delivery_mode||'merge_back',
+        delivery_remote:init.delivery_remote||null,
+        delivery_branch:init.delivery_branch||null,
         tasks_total:tasksTotal, tasks_pending:tasksPending,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         // A blank Codex Card has no SID yet; its launch token remains the live
@@ -1610,7 +1615,7 @@
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),r.delivery_mode,r.delivery_remote,r.delivery_branch,
     // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
     // 重算出的「到点」高亮不会触发重渲染。parked_until 也带上,挂起/改时间即时反映。
     r.parked_until,r.woke,
@@ -1618,7 +1623,7 @@
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
+    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c),c.delivery_mode,c.delivery_remote,c.delivery_branch])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
   // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
   function updateChatBadge(){
@@ -2156,8 +2161,11 @@
   function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
-    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) not yet merged into any other branch — closing loses them; merge first`:`有 ${m.ahead} 个提交还没合并回任何其它分支 — 关闭会丢失。先合并落地`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' unmerged':' 未合并')}</span>`;
-    return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;}
+    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' unsaved':' 未交付')}</span>`;
+    const owner=c.delivery_mode==='branch_owner';
+    const safe=owner?(LANG==='en'?'✓ delivered':'✓已交付'):t('merge_merged','✓已合并');
+    const tip=owner?(LANG==='en'?'The current tip exists on another local/remote ref — safe to close':'当前提交已存在于其它本地/远端分支 — 关闭安全'):t('merge_merged_t','提交都已合并回主干 — 关闭安全');
+    return `<span class="mbadge merged${k}" title="${esc(tip)}">${compact?'✓':safe}</span>`;}
   function subRowsEl(ch){ if(!ch||!ch.length)return '';
     const rows=ch.slice().sort((a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
       const sid=esc(c.session||''); const prog=c.pending?(c.not_started?t('mid_notstarted','🆕 待开工 · 进终端说第一句'):t('mid_preparing','准备中…')):(c.progress?firstSent(c.progress):(c.reason||''));
@@ -2650,8 +2658,9 @@
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
+    const card=findRowForSid(sid)||{}; const owner=card.delivery_mode==='branch_owner';
     if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
-      sub:LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。',
+      sub:owner?(LANG==='en'?'This deletes its local worktree + branch. Make sure the latest commits were pushed to the assigned remote branch.':'会删除本地 worktree + 分支。请确认最新提交已推送到这张卡负责的远端分支。'):(LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主卡 —— 未合并的改动会丢失。'),
       ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
     _beginPendingDelete(id);
     await _closeSubcardReq(sid,id,false,lifecycleEvent('subcard-close',id||sid));
@@ -2680,6 +2689,10 @@
   // DD-034 单按钮:点「合并」= 子卡把目标合进自己 → stray 自动 FF 回目标。
   // 一个按钮按 job 状态变成状态文字(合并中…/排队中/落地受阻),无需第二次点。
   function mergeOrLandBtn(c,sid){
+    if(c.delivery_mode==='branch_owner'){
+      const target=[c.delivery_remote,c.delivery_branch].filter(Boolean).join('/');
+      return `<span class="sr-merge" title="${esc((LANG==='en'?'Independent delivery to ':'独立交付到 ')+target)}">${LANG==='en'?'MR branch':'独立分支'}</span>`;
+    }
     const mj=(MJOBS||[]).find(j=>j.sub_sid===sid);
     if(mj){
       if(mj.state==='queued') return `<span class="sr-merge busy" title="${esc(t('mj_queued_t','排队中 — 前面还有合并在进行(串行)'))}">${t('mj_queued','排队中…')}</span>`;
@@ -3896,7 +3909,10 @@
       const close=isSub?`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`:'';
       // DD-034 single button (same logic as the dashboard): merge / merging / queued / land-blocked
       let mrg='';
-      if(isSub){ const _mj=(MJOBS||[]).find(j=>j.sub_sid===s);
+      if(isSub&&r.delivery_mode==='branch_owner'){
+        const target=[r.delivery_remote,r.delivery_branch].filter(Boolean).join('/');
+        mrg=`<span class="ts-merge" title="${esc((LANG==='en'?'Independent delivery to ':'独立交付到 ')+target)}">${LANG==='en'?'MR branch':'独立分支'}</span>`;
+      } else if(isSub){ const _mj=(MJOBS||[]).find(j=>j.sub_sid===s);
         if(_mj){ const wb=(_mj.land||{}).wip_block;
           mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
               : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
@@ -4020,6 +4036,8 @@
     dlg.innerHTML=`<div class="nsbox"><h3>${t('sc_title','＋ 子卡')}</h3><div class="nssub">${LANG==='en'?`Start a sub-task under “${esc(pname)}” in its own worktree (inherits the parent card’s Agent; open it on the left to take over).`:`在「${esc(pname)}」下起一个独立 worktree 的子任务(继承主卡 Agent，可随时从左侧打开接管)。`}</div>`+
       `<label>${t('sc_task_label','任务(可留空)')}</label><textarea id="scTask" class="nstext" rows="3" placeholder="${esc(t('sc_task_ph','要这个子卡去做的事,例:把鉴权超时改成可配置并补测试。留空 = 起一张空白子卡,进终端说第一句即开工'))}" spellcheck="false"></textarea>`+
       `<label style="margin-top:13px">${t('sc_name_label','名字 · worktree 名(可留空自动命名)')}</label><input type="text" id="scName" placeholder="${esc(t('sc_name_ph','如 authz-timeout(留空则 task-xxxx)'))}" spellcheck="false">`+
+      `<label style="margin-top:13px">${LANG==='en'?'Delivery':'代码交付'}</label><select id="scDelivery"><option value="merge_back">${LANG==='en'?'Merge back to parent (default)':'合回主卡（默认）'}</option><option value="branch_owner">${LANG==='en'?'Own an MR / remote branch':'独立推进 MR / 远端分支'}</option></select>`+
+      `<div id="scDeliveryTarget" style="display:none;margin-top:10px"><div style="display:grid;grid-template-columns:110px 1fr;gap:8px"><input type="text" id="scRemote" value="origin" placeholder="origin" spellcheck="false"><input type="text" id="scBranch" placeholder="${esc(LANG==='en'?'MR source branch (required)':'MR 源分支（必填）')}" spellcheck="false"></div><div style="margin-top:6px;font-size:11px;color:var(--ink-faint);line-height:1.45">${LANG==='en'?'The child may only push HEAD to this exact remote branch; it will not merge back into the parent.':'子卡只获准把自己的 HEAD 推到这个精确远端分支，不再合回主卡。'}</div></div>`+
       `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">${LANG==='en'?'Tip: you can also just say “split into sub-cards: task A, task B” in this card’s session — the Agent lists a split and fans it out on your OK (stray-subcards skill).':'提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Agent 会列出拆分方案,确认后自动 fan out(stray-subcards skill)'}</div>`+
       `<div class="nsacts"><button class="btn" id="scCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="scGo">${t('sc_go','起子卡 ▸')}</button></div></div>`;
     document.body.appendChild(dlg);
@@ -4027,11 +4045,16 @@
     const close=()=>dlg.remove();
     dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
     dlg.querySelector('#scCancel').addEventListener('click',close);
+    const deliverySel=dlg.querySelector('#scDelivery'), deliveryTarget=dlg.querySelector('#scDeliveryTarget');
+    deliverySel.addEventListener('change',()=>{deliveryTarget.style.display=deliverySel.value==='branch_owner'?'block':'none';});
     const go=async()=>{ const task=ta.value.trim();   // 任务可空:起空白子卡,进终端说第一句即开工
-      const name=dlg.querySelector('#scName').value.trim(); close(); toast(task?t('sc_starting','正在起子卡…'):t('sc_starting_blank','正在起空白子卡…'));
+      const name=dlg.querySelector('#scName').value.trim(); const delivery_mode=deliverySel.value;
+      const delivery_remote=dlg.querySelector('#scRemote').value.trim(); const delivery_branch=dlg.querySelector('#scBranch').value.trim();
+      if(delivery_mode==='branch_owner'&&(!delivery_remote||!delivery_branch)){toast(LANG==='en'?'Remote and MR source branch are required':'请填写远端和 MR 源分支');return;}
+      close(); toast(task?t('sc_starting','正在起子卡…'):t('sc_starting_blank','正在起空白子卡…'));
       try{
         const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({parent:rootSid,cwd,worktree:true,name,prompt:task})});
+          body:JSON.stringify({parent:rootSid,cwd,worktree:true,name,prompt:task,delivery_mode,delivery_remote,delivery_branch})});
         const j=await r.json().catch(()=>({}));
         if(r.ok&&(j.ok||j.url)){
           // show a "创建中…" tab in the family the instant it's accepted (no pipeline-lag gap)

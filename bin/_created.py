@@ -9,7 +9,8 @@ DD-027's placeholder→real-card swap).
 
 Shape — keyed by the creation `token`, indexable by captured `sid`:
     {token: {sid, name, cwd, worktree_path, worktree_name, parent,
-             initial_task, created_at}}
+             initial_task, delivery_mode, delivery_remote, delivery_branch,
+             created_at}}
 
 Lifetime:
   - register() at creation (no sid yet).
@@ -77,6 +78,8 @@ def _atomic_dump(path, doc):
 
 def register(path, token, *, name="", cwd="", worktree_path=None,
              worktree_name=None, parent=None, initial_task="", base_branch=None,
+             delivery_mode="merge_back", delivery_remote=None,
+             delivery_branch=None,
              card_id=None, attempt_id=None, generation=None,
              _now=None):
     """Register a created card under `token`. Atomic + lost-update safe.
@@ -95,6 +98,12 @@ def register(path, token, *, name="", cwd="", worktree_path=None,
             "parent": parent or None,
             "initial_task": (initial_task or "").strip(),
             "base_branch": (base_branch or "").strip() or None,
+            # Version-neutral compatibility inbox for rolling upgrades. The
+            # authoritative copy lives on cards in control-plane SQLite; an
+            # older serve can ignore these additive fields safely.
+            "delivery_mode": (delivery_mode or "merge_back").strip(),
+            "delivery_remote": (delivery_remote or "").strip() or None,
+            "delivery_branch": (delivery_branch or "").strip() or None,
             # DD-048 shadow migration: stable control-plane identities. Legacy
             # readers ignore these additive fields; the importer uses them to
             # enrich the same card instead of minting card::<sid> later.
@@ -411,6 +420,9 @@ def _placeholder_card(token, ent, now, started=True):
         "last_activity_at": _iso(ent.get("created_at") or now),
         "code_location": cl,
         "parent_session_id": ent.get("parent"),
+        "delivery_mode": ent.get("delivery_mode") or "merge_back",
+        "delivery_remote": ent.get("delivery_remote"),
+        "delivery_branch": ent.get("delivery_branch"),
         "_pending": True,
         "_not_started": (not started) or None,
         # the spawned claude is sitting at Claude Code's folder-trust dialog —

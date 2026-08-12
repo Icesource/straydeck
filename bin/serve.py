@@ -5399,6 +5399,9 @@ def _attach_control_lifecycle(mindmap) -> None:
             # have aged out of dashboard.json; consumers still need the stable
             # relation to keep that row classified as a sub-card.
             init["parent_id"] = card.get("parent_id")
+            init["delivery_mode"] = card.get("delivery_mode") or "merge_back"
+            init["delivery_remote"] = card.get("delivery_remote")
+            init["delivery_branch"] = card.get("delivery_branch")
             init["agent_activity"] = card.get("agent_activity")
             init["activity_reason"] = card.get("activity_reason")
             init["activity_since"] = card.get("activity_since")
@@ -8369,7 +8372,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 requested_agent = _agent_for_sid(parent).name
             return self._reply(*self._spawn_subcard(
                 cwd, body.get("name") or "", parent, prompt,
-                agent_name=requested_agent))
+                agent_name=requested_agent,
+                delivery_mode=body.get("delivery_mode") or "merge_back",
+                delivery_remote=body.get("delivery_remote"),
+                delivery_branch=body.get("delivery_branch")))
         # Only the embedded-terminal path below needs ttyd — a sub-card spawn
         # (above) degrades gracefully without it, so don't gate it on ttyd.
         ttyd = shutil.which("ttyd")

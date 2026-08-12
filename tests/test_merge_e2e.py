@@ -167,12 +167,12 @@ class Harness:
             pass
 
     # ---- scenario primitives ----
-    def spawn_subcard(self, name, do_cmds):
+    def spawn_subcard(self, name, do_cmds, **delivery):
         """Fan out a scripted sub-card; returns its captured sid."""
         prompt = "task " + name + "\n" + "\n".join("DO:" + c for c in do_cmds)
         st, j = self.post("/api/new-session", {
             "cwd": self.repo, "worktree": True, "name": name,
-            "parent": "parent-e2e", "prompt": prompt})
+            "parent": "parent-e2e", "prompt": prompt, **delivery})
         assert st == 200 and j.get("ok"), (st, j)
         slug = j["worktree_name"]
         sid = {}
@@ -505,6 +505,35 @@ def test_close_blocks_on_unmerged_not_on_terminal(h):
     assert st == 200 and j.get("ok"), ("merged card must close freely", st, j)
     h._wait(lambda: not h.branch_exists("worktree-" + slug), 15,
             "close should have removed the merged branch")
+
+
+@_scenario("branch-owner")
+def test_branch_owner_pushes_exact_remote_target_and_closes_without_merge(h):
+    """An MR owner remains a child in the board but delivers independently.
+    The Agent gets the exact refspec, merge-back is rejected, and the pushed
+    remote tip makes destructive local close safe."""
+    remote = os.path.join(h.dir, "remote.git")
+    _git(h.repo, "init", "--bare", remote)
+    _git(h.repo, "remote", "add", "origin", remote)
+    sid, slug = h.spawn_subcard("owner", [
+        "echo mr > owner.txt", "git add -A && git commit -q -m owner",
+        "git push -q origin HEAD:feature/mr-owner",
+    ], delivery_mode="branch_owner", delivery_remote="origin",
+       delivery_branch="feature/mr-owner")
+    h._wait(lambda: _git(h.repo, "rev-parse", "refs/remotes/origin/feature/mr-owner")[0] == 0,
+            30, "branch-owner target was not pushed")
+    registry = json.load(open(os.path.join(h.cache, "created-cards.json")))
+    entry = next(value for value in registry.values() if value.get("sid") == sid)
+    assert entry["delivery_mode"] == "branch_owner"
+    assert entry["delivery_branch"] == "feature/mr-owner"
+
+    st, payload = h.post("/api/subcard-merge", {"sid": sid, "target": "main"})
+    assert st == 409 and payload.get("delivery_mode") == "branch_owner", (st, payload)
+    st, payload = h.post("/api/subcard-close", {"sid": sid})
+    assert st == 200 and payload.get("ok"), (st, payload)
+    h._wait(lambda: not h.branch_exists("worktree-" + slug), 15,
+            "pushed branch-owner worktree should close safely")
+    assert _git(h.repo, "--git-dir=" + remote, "show", "feature/mr-owner:owner.txt")[1] == "mr"
 
 
 @_scenario("wip-unrelated")

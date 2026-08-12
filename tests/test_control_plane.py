@@ -44,6 +44,33 @@ def test_schema_initializes_with_wal_and_one_default_workbench(store):
     assert store.audit()["ok"] is True
 
 
+def test_card_delivery_contract_is_authoritative_and_validated(store):
+    created = store.create_card(
+        name="MR owner", parent_id=None, idempotency_key="branch-owner",
+        delivery_mode="branch_owner", delivery_remote="origin",
+        delivery_branch="feature/hsf-heartbeat", open_tab=False,
+    )
+    card = store.card(created["card_id"])
+    assert card["delivery_mode"] == "branch_owner"
+    assert card["delivery_remote"] == "origin"
+    assert card["delivery_branch"] == "feature/hsf-heartbeat"
+
+    with pytest.raises(ValueError, match="requires delivery_remote"):
+        store.create_card(
+            idempotency_key="bad-owner", delivery_mode="branch_owner",
+            delivery_remote="origin", open_tab=False,
+        )
+
+    with store.connect() as con:
+        con.execute(
+            "UPDATE cards SET delivery_remote=NULL WHERE id=?",
+            (created["card_id"],),
+        )
+    assert {error["code"] for error in store.audit()["errors"]} == {
+        "invalid_delivery_contract",
+    }
+
+
 def test_repeated_read_operations_close_every_sqlite_connection(store, monkeypatch):
     """The stdlib connection context manager commits but does not close."""
     real_connect = control_plane.sqlite3.connect
@@ -1446,7 +1473,9 @@ def test_legacy_import_is_read_only_idempotent_and_preserves_relationships(tmp_p
                      "cwd": "/repo", "created_at": 10},
         "new-child": {"sid": "sid-child", "name": "子卡", "agent": "claude",
                       "cwd": "/repo", "worktree_path": "/repo/.claude/worktrees/child",
-                      "parent": "sid-main", "created_at": 20},
+                      "parent": "sid-main", "created_at": 20,
+                      "delivery_mode": "branch_owner", "delivery_remote": "origin",
+                      "delivery_branch": "feature/child"},
         "new-unbound": {"sid": None, "name": "仍在启动", "agent": "codex",
                         "cwd": "/repo", "created_at": 30},
     })
@@ -1486,6 +1515,9 @@ def test_legacy_import_is_read_only_idempotent_and_preserves_relationships(tmp_p
     assert main["attention"]["phase"] == "needs_user"
     assert child["parent_id"] == "card::stable"
     assert child["worktree"] == "/repo/.claude/worktrees/child"
+    assert child["delivery_mode"] == "branch_owner"
+    assert child["delivery_remote"] == "origin"
+    assert child["delivery_branch"] == "feature/child"
     unbound_id = store.card_for_token("new-unbound")
     assert unbound_id and store.card(unbound_id)["current_session_id"] is None
     assert store.card(unbound_id)["attempts"][0]["phase"] == "waiting_session"

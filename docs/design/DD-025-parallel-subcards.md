@@ -1,6 +1,6 @@
 # DD-025: Parallel sub-cards — human-orchestrated, conflict-aware triage
 
-**Status**: Proposed (design; informed by industry + Claude Code research)
+**Status**: Accepted & Implemented (core flow; delivery-policy extension 2026-08-12)
 **Author**: Claude (with user)
 **Date**: 2026-06-06
 **Lifecycle dependency**: DD-059 (stable Card relation and one current Runtime/driver).
@@ -109,6 +109,38 @@ The cockpit provides three things and *only* three:
 Attention bands (needs_you → running → idle → done) apply per sub-card; the parent
 shows a roll-up. Each sub-card is independently driveable (its own terminal) and
 message-able (`/api/send`).
+
+### 2026-08-12: parent/child is not a Git delivery policy
+
+Real use exposed an invalid coupling: every spawned child received an unconditional
+“never push; only merge back to the parent” Agent instruction. A child explicitly
+responsible for an existing MR therefore refused the ordinary source-branch push,
+even though independent sessions coordinated through PR/MR review were already one
+of this DD's motivating workflows.
+
+Each child Card now persists one explicit delivery contract in the DD-059 control
+plane:
+
+| Mode | Default | Agent Git authority | Cockpit closure |
+|---|---:|---|---|
+| `merge_back` | yes | commit only; no remote push | show the DD-034 merge/land action |
+| `branch_owner` | no, explicit opt-in | only `git push <remote> HEAD:<branch>` for the recorded target | no merge-back action; remote-contained commits are safe to close |
+
+The child still works on its isolated `worktree-*` branch in both modes. A branch
+owner does not check out or mutate the MR branch locally; the exact refspec advances
+the recorded remote source branch from the isolated worktree. This preserves parallel
+work and avoids branch checkout ownership collisions. Parent linkage remains solely
+an attention/organization relation.
+
+Safety rules:
+
+- never infer `branch_owner` from task prose, an MR number or an AI-generated resource;
+  the user/parent must explicitly name the remote and source branch at spawn;
+- the grant is exact, not blanket `git push` permission;
+- close safety considers both local and remote refs. A pushed tip survives local
+  worktree deletion, while a later local-only commit remains blocked;
+- the backend rejects DD-034 merge-back commands for a `branch_owner` Card, even if a
+  stale client still renders an old button.
 
 ### The red line (north star)
 

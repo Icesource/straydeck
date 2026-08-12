@@ -174,3 +174,117 @@ test('root and child transcript aliases render one stable family tab', async ({ 
     sid: 'child-current', target: 'main', force: false,
   });
 });
+
+test('branch-owner child shows its target and cannot enter merge-back flow', async ({ page }) => {
+  await page.addInitScript(() => {
+    const ok = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    const now = new Date().toISOString();
+    const parent = {
+      id: 'card::parent', name: '主卡', agent: 'codex', status: 'active',
+      sessions: ['parent'], current_session_id: 'parent',
+      attention_phase: 'idle', last_activity_at: now, artifacts: [],
+    };
+    const child = {
+      id: 'card::mr-child', name: 'MR 负责人', agent: 'codex', status: 'active',
+      sessions: ['mr-child'], current_session_id: 'mr-child', parent_id: 'card::parent',
+      delivery_mode: 'branch_owner', delivery_remote: 'origin',
+      delivery_branch: 'feature/hsf-heartbeat',
+      merge_status: { merged: true, ahead: 0, dirty: false },
+      attention_phase: 'idle', last_activity_at: now, artifacts: [],
+    };
+    window.__MERGE_CALLS = 0;
+    window.fetch = (url) => {
+      const value = String(url);
+      if (value.includes('/api/data')) return ok({
+        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent, child] }] },
+        archived: [], config: { lang: 'zh' },
+      });
+      if (value.includes('/api/terminal-tabs')) return ok({
+        sids: ['parent', 'mr-child'], active: 'mr-child', tabs: [{
+          sid: 'parent', kind: 'card', card_id: 'card::parent', name: '主卡',
+          agent: 'codex', parent_card_id: '', parent_sid: '', origin_sid: 'parent',
+        }, {
+          sid: 'mr-child', kind: 'card', card_id: 'card::mr-child', name: 'MR 负责人',
+          agent: 'codex', parent_card_id: 'card::parent', parent_sid: 'parent',
+          origin_sid: 'mr-child',
+        }],
+      });
+      if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      if (value.includes('/api/live')) return ok({ live: {} });
+      if (value.includes('/api/subcard-merge')) window.__MERGE_CALLS += 1;
+      return ok({});
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
+  await page.evaluate(async () => {
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
+    await loadData();
+    await serverTerminalTabs();
+    const modal = getTermModal();
+    const frame = addTerm('mr-child', 'about:blank', true);
+    frame.dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('mr-child');
+  });
+
+  const childRow = page.locator('.termside .tside-item', { hasText: 'MR 负责人' });
+  await expect(childRow).toContainText('独立分支');
+  await expect(childRow).toContainText('✓');
+  await expect(childRow.locator('.ts-merge')).not.toHaveText('合并');
+  await expect(page.locator('#cfDlg')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__MERGE_CALLS)).toBe(0);
+});
+
+test('spawn dialog sends an explicit branch-owner target', async ({ page }) => {
+  await page.addInitScript(() => {
+    const ok = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    const now = new Date().toISOString();
+    const parent = {
+      id: 'card::parent', name: '主卡', agent: 'codex', status: 'active',
+      sessions: ['parent'], current_session_id: 'parent',
+      code_location: { main_repo: '/repo', worktree: '/repo', branch: 'main' },
+      attention_phase: 'idle', last_activity_at: now, artifacts: [],
+    };
+    window.__SPAWN_BODY = null;
+    window.fetch = (url, options = {}) => {
+      const value = String(url);
+      if (value.includes('/api/data')) return ok({
+        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent] }] },
+        archived: [], config: { lang: 'zh' },
+      });
+      if (value.includes('/api/new-session')) {
+        window.__SPAWN_BODY = JSON.parse(options.body);
+        return ok({ ok: true, worktree_name: 'mr-owner', delivery_mode: 'branch_owner' });
+      }
+      if (value.includes('/api/terminal-tabs')) return ok({ sids: [], active: '', tabs: [] });
+      if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      if (value.includes('/api/live')) return ok({ live: {} });
+      return ok({});
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.spawnSubcardFromUI === 'function');
+  await page.evaluate(async () => { await loadData(); spawnSubcardFromUI(null, 'parent'); });
+  await page.locator('#scTask').fill('推进 MR');
+  await page.locator('#scName').fill('mr-owner');
+  await page.locator('#scDelivery').selectOption('branch_owner');
+  await expect(page.locator('#scDeliveryTarget')).toBeVisible();
+  await page.locator('#scBranch').fill('feature/hsf-heartbeat');
+  await page.locator('#scGo').click();
+  await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
+  expect(await page.evaluate(() => window.__SPAWN_BODY)).toMatchObject({
+    parent: 'parent', cwd: '/repo', worktree: true, name: 'mr-owner',
+    prompt: '推进 MR', delivery_mode: 'branch_owner',
+    delivery_remote: 'origin', delivery_branch: 'feature/hsf-heartbeat',
+  });
+});

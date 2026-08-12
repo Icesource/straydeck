@@ -33,8 +33,8 @@ from _card_lifecycle import (
 )
 
 
-SCHEMA_VERSION = 11
-LEGACY_IMPORT_VERSION = 4
+SCHEMA_VERSION = 12
+LEGACY_IMPORT_VERSION = 5
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
 CARD_PREFIX = "card::"
@@ -77,6 +77,7 @@ TERMINAL_HOLDER_STATES = frozenset({
 DEPENDENCY_OVERRIDE_DECISIONS = frozenset({
     "confirmed", "rejected", "cleared",
 })
+DELIVERY_MODES = frozenset({"merge_back", "branch_owner"})
 
 
 class ControlPlaneError(RuntimeError):
@@ -262,6 +263,11 @@ class Store:
                       cwd TEXT NOT NULL DEFAULT '',
                       parent_id TEXT REFERENCES cards(id),
                       worktree TEXT,
+                      delivery_mode TEXT NOT NULL DEFAULT 'merge_back' CHECK(
+                        delivery_mode IN ('merge_back','branch_owner')
+                      ),
+                      delivery_remote TEXT,
+                      delivery_branch TEXT,
                       work_state TEXT NOT NULL DEFAULT 'active' CHECK(
                         work_state IN ('active','snoozed','archived')
                       ),
@@ -1152,6 +1158,30 @@ class Store:
                         )
                 con.execute("PRAGMA user_version=11")
                 version = 11
+            if version < 12:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # A Card's place in the parent/child graph is organizational;
+                # it does not imply that Git work must always merge back into
+                # the parent branch. Persist the delivery contract so Agent
+                # identity, cockpit actions and destructive close checks read
+                # one authority instead of guessing from task prose.
+                columns = {
+                    row["name"] for row in con.execute("PRAGMA table_info(cards)")
+                }
+                additions = (
+                    ("delivery_mode", "TEXT NOT NULL DEFAULT 'merge_back'"),
+                    ("delivery_remote", "TEXT"),
+                    ("delivery_branch", "TEXT"),
+                )
+                for name, declaration in additions:
+                    if name not in columns:
+                        con.execute(
+                            f"ALTER TABLE cards ADD COLUMN {name} {declaration}")
+                con.execute("PRAGMA user_version=12")
+                version = 12
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1668,6 +1698,9 @@ class Store:
 
     def create_card(self, *, name: str = "", agent: str = "claude", cwd: str = "",
                     parent_id: str | None = None, worktree: str | None = None,
+                    delivery_mode: str = "merge_back",
+                    delivery_remote: str | None = None,
+                    delivery_branch: str | None = None,
                     idempotency_key: str, card_id: str | None = None,
                     launch_token: str | None = None, open_tab: bool = True,
                     created_at: str | None = None) -> dict[str, Any]:
@@ -1678,6 +1711,17 @@ class Store:
         """
         if not idempotency_key:
             raise ValueError("idempotency_key is required")
+        delivery_mode = str(delivery_mode or "merge_back").strip()
+        delivery_remote = str(delivery_remote or "").strip() or None
+        delivery_branch = str(delivery_branch or "").strip() or None
+        if delivery_mode not in DELIVERY_MODES:
+            raise ValueError(f"invalid delivery_mode: {delivery_mode}")
+        if delivery_mode == "branch_owner":
+            if not delivery_remote or not delivery_branch:
+                raise ValueError(
+                    "branch_owner requires delivery_remote and delivery_branch")
+        else:
+            delivery_remote = delivery_branch = None
         self.initialize()
         now = created_at or _now()
         with self.transaction() as con:
@@ -1697,11 +1741,13 @@ class Store:
             token = launch_token or "launch::" + str(uuid.uuid4())
             con.execute(
                 "INSERT INTO cards"
-                "(id,name,agent,cwd,parent_id,worktree,work_state,agent_activity,"
+                "(id,name,agent,cwd,parent_id,worktree,delivery_mode,delivery_remote,"
+                "delivery_branch,work_state,agent_activity,"
                 "activity_reason,activity_since,generation,legacy_token,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?, 'active','needs_user','first_prompt',?,1,?,?,?)",
+                "VALUES(?,?,?,?,?,?,?,?,?, 'active','needs_user','first_prompt',?,1,?,?,?)",
                 (cid, (name or "").strip(), agent or "claude", cwd or "", parent_id,
-                 worktree, now, token, now, now),
+                 worktree, delivery_mode, delivery_remote, delivery_branch,
+                 now, token, now, now),
             )
             con.execute(
                 "INSERT INTO launch_attempts"
@@ -1713,7 +1759,12 @@ class Store:
             if open_tab:
                 self._apply_workbench_locked(con, "default", "open", cid)
             self._event(con, "CardCreated", card_id=cid, attempt_id=attempt_id,
-                        generation=1, payload={"agent": agent or "claude", "cwd": cwd or ""})
+                        generation=1, payload={
+                            "agent": agent or "claude", "cwd": cwd or "",
+                            "delivery_mode": delivery_mode,
+                            "delivery_remote": delivery_remote,
+                            "delivery_branch": delivery_branch,
+                        })
             self._event(con, "LaunchQueued", card_id=cid, attempt_id=attempt_id, generation=1)
             return {"card_id": cid, "attempt_id": attempt_id, "generation": 1,
                     "token": token, "created": True}
@@ -3536,6 +3587,7 @@ class Store:
             }
         card_columns = (
             "id", "name", "agent", "cwd", "parent_id", "worktree",
+            "delivery_mode", "delivery_remote", "delivery_branch",
             "work_state", "snoozed_until", "archived_at", "agent_activity",
             "activity_reason", "activity_since", "current_conversation_id",
             "revision", "deleted_at", "current_session_id", "generation",
@@ -3718,6 +3770,18 @@ class Store:
         for cid, card in card_rows.items():
             if card.get("work_state") not in WORK_STATES:
                 raise ValueError(f"invalid work_state for {cid}")
+            delivery_mode = str(card.get("delivery_mode") or "merge_back")
+            if delivery_mode not in DELIVERY_MODES:
+                raise ValueError(f"invalid delivery_mode for {cid}")
+            card["delivery_mode"] = delivery_mode
+            if delivery_mode == "branch_owner":
+                if not str(card.get("delivery_remote") or "").strip() \
+                        or not str(card.get("delivery_branch") or "").strip():
+                    raise ValueError(
+                        f"branch_owner delivery target missing for {cid}")
+            else:
+                card["delivery_remote"] = None
+                card["delivery_branch"] = None
             if card.get("deleted_at") or card.get("work_state") != "active":
                 card["agent_activity"] = None
                 card["activity_reason"] = None
@@ -3860,6 +3924,7 @@ class Store:
 
         card_compare = (
             "id", "name", "agent", "cwd", "parent_id", "worktree",
+            "delivery_mode", "delivery_remote", "delivery_branch",
             "work_state", "snoozed_until", "archived_at", "agent_activity",
             "activity_reason", "activity_since", "current_conversation_id",
             "revision", "deleted_at", "runtime_policy", "current_session_id", "generation",
@@ -3994,31 +4059,38 @@ class Store:
             # Break parent/current-session cycles while the related rows land,
             # then restore the exact portable relationships below.
             for card in new_cards:
-                con.execute(
-                    "INSERT INTO cards"
-                    "(id,name,agent,cwd,parent_id,worktree,work_state,snoozed_until,"
-                    "archived_at,agent_activity,activity_reason,activity_since,"
-                    "current_conversation_id,revision,deleted_at,runtime_policy,current_session_id,"
-                    "current_attempt_id,generation,legacy_token,created_at,updated_at) "
-                    "VALUES(?,?,?,?,NULL,?,?,?,?,?,?,?, ?,?, ?,?,NULL,NULL,?,NULL,?,?)",
-                    (card["id"], str(card.get("name") or ""),
-                     str(card.get("agent") or "claude"), str(card.get("cwd") or ""),
-                     card.get("worktree"), card["work_state"],
-                     card.get("snoozed_until"), card.get("archived_at"),
-                     ((card.get("agent_activity") or "needs_user")
-                      if card["work_state"] == "active" else None),
-                     ((card.get("activity_reason") or "status_uncertain")
-                      if card["work_state"] == "active" else None),
-                     ((_iso(card.get("activity_since"))
-                       if card.get("activity_since") else _iso(card.get("updated_at")))
-                      if card["work_state"] == "active" else None),
-                     card.get("current_conversation_id"),
-                     max(1, int(card.get("revision") or 1)),
-                     card.get("deleted_at"),
-                     card["runtime_policy"],
-                     max(0, int(card.get("generation") or 0)),
-                     _iso(card.get("created_at")), _iso(card.get("updated_at"))),
+                fields = (
+                    "id", "name", "agent", "cwd", "parent_id", "worktree",
+                    "delivery_mode", "delivery_remote", "delivery_branch",
+                    "work_state", "snoozed_until", "archived_at",
+                    "agent_activity", "activity_reason", "activity_since",
+                    "current_conversation_id", "revision", "deleted_at",
+                    "runtime_policy", "current_session_id", "current_attempt_id",
+                    "generation", "legacy_token", "created_at", "updated_at",
                 )
+                values = (
+                    card["id"], str(card.get("name") or ""),
+                    str(card.get("agent") or "claude"), str(card.get("cwd") or ""),
+                    None, card.get("worktree"), card["delivery_mode"],
+                    card.get("delivery_remote"), card.get("delivery_branch"),
+                    card["work_state"], card.get("snoozed_until"),
+                    card.get("archived_at"),
+                    ((card.get("agent_activity") or "needs_user")
+                     if card["work_state"] == "active" else None),
+                    ((card.get("activity_reason") or "status_uncertain")
+                     if card["work_state"] == "active" else None),
+                    ((_iso(card.get("activity_since"))
+                      if card.get("activity_since") else _iso(card.get("updated_at")))
+                     if card["work_state"] == "active" else None),
+                    card.get("current_conversation_id"),
+                    max(1, int(card.get("revision") or 1)),
+                    card.get("deleted_at"), card["runtime_policy"], None, None,
+                    max(0, int(card.get("generation") or 0)), None,
+                    _iso(card.get("created_at")), _iso(card.get("updated_at")),
+                )
+                con.execute(
+                    "INSERT INTO cards(" + ",".join(fields) + ") VALUES(" +
+                    ",".join("?" for _ in fields) + ")", values)
                 counts["cards"] += 1
             for conversation in new_conversations:
                 con.execute(
@@ -4309,6 +4381,16 @@ class Store:
                 "('idle','running','needs_user','done_unread'))"
             ):
                 errors.append({"code": "invalid_card_state_sum_type", **dict(row)})
+            for row in con.execute(
+                "SELECT id,delivery_mode,delivery_remote,delivery_branch FROM cards "
+                "WHERE delivery_mode NOT IN ('merge_back','branch_owner') OR "
+                "(delivery_mode='merge_back' AND "
+                "(delivery_remote IS NOT NULL OR delivery_branch IS NOT NULL)) OR "
+                "(delivery_mode='branch_owner' AND "
+                "(delivery_remote IS NULL OR delivery_remote='' OR "
+                "delivery_branch IS NULL OR delivery_branch=''))"
+            ):
+                errors.append({"code": "invalid_delivery_contract", **dict(row)})
             for row in con.execute(
                 "SELECT c.id,c.activity_runtime_id,c.activity_turn_id "
                 "FROM cards c LEFT JOIN runtimes r ON r.id=c.activity_runtime_id "
@@ -4843,6 +4925,12 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             "cwd": ent.get("cwd") or spec.get("cwd") or "",
             "parent_legacy": ent.get("parent"),
             "worktree": ent.get("worktree_path") or spec.get("worktree"),
+            "delivery_mode": ent.get("delivery_mode") or spec.get("delivery_mode")
+                             or "merge_back",
+            "delivery_remote": ent.get("delivery_remote")
+                               or spec.get("delivery_remote"),
+            "delivery_branch": ent.get("delivery_branch")
+                               or spec.get("delivery_branch"),
             "created_at": spec.get("created_at") or _iso(ent.get("created_at")),
             "legacy_token": str(token),
         })
@@ -4894,17 +4982,24 @@ def import_legacy(cache_dir: os.PathLike[str] | str,
             )
             con.execute(
                 "INSERT INTO cards"
-                "(id,name,agent,cwd,parent_id,worktree,work_state,agent_activity,"
+                "(id,name,agent,cwd,parent_id,worktree,delivery_mode,delivery_remote,"
+                "delivery_branch,work_state,agent_activity,"
                 "activity_reason,activity_since,deleted_at,runtime_policy,generation,legacy_token,"
                 "created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "name=CASE WHEN cards.name='' THEN excluded.name ELSE cards.name END,"
                 "agent=excluded.agent,cwd=CASE WHEN cards.cwd='' THEN excluded.cwd ELSE cards.cwd END,"
                 "parent_id=COALESCE(cards.parent_id,excluded.parent_id),"
                 "worktree=COALESCE(cards.worktree,excluded.worktree),"
+                "delivery_mode=CASE WHEN cards.delivery_mode='merge_back' "
+                "THEN excluded.delivery_mode ELSE cards.delivery_mode END,"
+                "delivery_remote=COALESCE(cards.delivery_remote,excluded.delivery_remote),"
+                "delivery_branch=COALESCE(cards.delivery_branch,excluded.delivery_branch),"
                 "legacy_token=COALESCE(cards.legacy_token,excluded.legacy_token),updated_at=excluded.updated_at",
                 (cid, spec.get("name") or "", spec.get("agent") or "claude",
-                 spec.get("cwd") or "", None, spec.get("worktree"), work_state,
+                 spec.get("cwd") or "", None, spec.get("worktree"),
+                 spec.get("delivery_mode") or "merge_back",
+                 spec.get("delivery_remote"), spec.get("delivery_branch"), work_state,
                  activity, activity_reason, now if activity else None, deleted_at,
                  runtime_policy,
                  spec.get("legacy_token"), spec.get("created_at") or now, now),
