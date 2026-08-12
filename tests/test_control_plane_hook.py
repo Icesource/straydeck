@@ -46,6 +46,13 @@ def _drain(tmp_path, store, **kwargs):
 def test_codex_session_start_binds_card_and_later_turn_updates_attention(tmp_path, monkeypatch):
     monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
     monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    # The repository suite may itself run inside a Stray-owned Card.  This
+    # fixture exercises the legacy created-token binding path, so inherited
+    # exact Card identity must not outrank the token under test.
+    monkeypatch.delenv("STRAY_LAUNCH_TOKEN", raising=False)
+    monkeypatch.delenv("STRAY_CARD_ID", raising=False)
+    monkeypatch.delenv("STRAY_ATTEMPT_ID", raising=False)
+    monkeypatch.delenv("STRAY_GENERATION", raising=False)
     monkeypatch.setenv("STRAY_CREATED_TOKEN", "new-hook")
     (tmp_path / "created-cards.json").write_text(json.dumps({
         "new-hook": {"sid": None, "agent": "codex", "cwd": "/repo", "created_at": 1},

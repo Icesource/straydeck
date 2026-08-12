@@ -82,6 +82,10 @@ def test_retry_of_same_hook_replaces_one_pending_envelope(tmp_path, monkeypatch)
 def test_session_start_carries_launch_token_for_serve_owned_binding(
         tmp_path, monkeypatch):
     monkeypatch.setenv("STRAY_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("STRAY_LAUNCH_TOKEN", raising=False)
+    monkeypatch.delenv("STRAY_CARD_ID", raising=False)
+    monkeypatch.delenv("STRAY_ATTEMPT_ID", raising=False)
+    monkeypatch.delenv("STRAY_GENERATION", raising=False)
     monkeypatch.setenv("STRAY_CREATED_TOKEN", "created-one")
     mod = _load()
     binds = []
