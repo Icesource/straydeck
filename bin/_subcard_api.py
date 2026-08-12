@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -35,65 +34,6 @@ def install(serve_module) -> None:
 
 
 _TRUST_MARKERS = ("trust this folder", "Yes, I trust")
-_DELIVERY_MODES = frozenset({"merge_back", "branch_owner"})
-
-
-def normalize_delivery(mode: str | None, remote: str | None,
-                       branch: str | None) -> dict:
-    """Validate one explicit Card delivery contract.
-
-    Parent/child is an organizational relation. Git delivery defaults to the
-    historical merge-back flow, while branch-owner grants exactly one push
-    destination (`HEAD:<branch>`) instead of a blanket permission to mutate
-    arbitrary refs.
-    """
-    value = str(mode or "merge_back").strip().replace("-", "_")
-    if value not in _DELIVERY_MODES:
-        raise ValueError("delivery_mode must be merge_back or branch_owner")
-    target_remote = str(remote or "").strip()
-    target_branch = str(branch or "").strip()
-    if value == "branch_owner":
-        if not target_remote or not target_branch:
-            raise ValueError("独立推进分支需要填写远端和目标分支")
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", target_remote):
-            raise ValueError("远端名无效")
-        valid_branch = subprocess.run(
-            ["git", "check-ref-format", "--branch", target_branch],
-            capture_output=True, timeout=5,
-        ).returncode == 0
-        if not valid_branch:
-            raise ValueError("目标分支无效")
-    else:
-        target_remote = target_branch = ""
-    return {
-        "mode": value,
-        "remote": target_remote or None,
-        "branch": target_branch or None,
-    }
-
-
-def subcard_identity_prompt(*, parent_name: str, branch: str,
-                            delivery: dict) -> str:
-    """One identity prompt whose Git authority matches the persisted Card."""
-    intro = (
-        "【你是 claude-stray 的一张子卡】\n"
-        f"· 你跑在自己的 git worktree(分支 {branch})里;你的主卡是「{parent_name}」。\n"
-        "· 父子关系用于任务组织,不自动决定代码交付方式;只在当前 worktree 内改代码并 commit。\n"
-    )
-    if delivery["mode"] == "branch_owner":
-        remote = delivery["remote"]
-        target = delivery["branch"]
-        push_cmd = "git push " + shlex.quote(remote) + " HEAD:" + shlex.quote(target)
-        return intro + (
-            "· 这张子卡负责独立推进指定 MR/功能分支,不需要合回主卡。用户已授权的唯一"
-            f"远端写操作是 `{push_cmd}`;你可以在完成合理验证后直接"
-            "执行这条 push。不要 push 其它远端/分支,不要 checkout 或改写主卡/主干。"
-        )
-    return intro + (
-        "· 交付方式是合回主卡:由用户在驾驶舱点「合并」触发,Stray 会让你先"
-        " `git merge <目标分支>` 解冲突,再安全快进目标。你自己不要 push、不要"
-        " checkout 或直接改写主卡/主干;完成后留在本分支 commit 并告诉用户可以落地。"
-    )
 
 
 def landing_state(job):
@@ -373,8 +313,7 @@ class SubcardAPI:
 
     def _spawn_subcard(self, cwd: str, name: str, parent: str, prompt: str,
                        *, wt_name=None, branch=None, base=None, on_capture=None,
-                       agent_name=None, delivery_mode="merge_back",
-                       delivery_remote=None, delivery_branch=None):
+                       agent_name=None):
         """DD-025/045: fan out a sub-card with the parent/default Agent.
         DD-031: wt_name/branch/base let a MERGE-AGENT spawn on `merge-<slug>` off the
         target branch; on_capture(sid) fires when the child sid is captured (the
@@ -406,11 +345,6 @@ class SubcardAPI:
         # 用户进终端说的第一句话就是它的任务。卡照常注册为公民(待开工)。
         child_agent = S._agent.agent_for(
             agent_name or S._agent.default_agent_name(str(S.CACHE_DIR / "config.json")))
-        try:
-            delivery = normalize_delivery(
-                delivery_mode, delivery_remote, delivery_branch)
-        except ValueError as error:
-            return (400, {"error": str(error)})
         launcher = shutil.which(child_agent.cli)
         if not launcher:
             return (503, {"error": child_agent.cli + " not found",
@@ -437,17 +371,23 @@ class SubcardAPI:
         holder = "stray-" + term_key[:8]
         main_repo = cl0.get("main_repo") or cwd
         branch = branch or ("worktree-" + wt_name)
-        # 子卡身份注入:从 t=0 说明父子组织关系与精确交付权限。默认 merge-back
-        # 仍由 stray 记账;显式 branch-owner 只开放一个 HEAD:<remote branch> refspec。
-        # 仅普通子卡注入;DD-031 merge-agent 变体不注入。
+        # 子卡身份注入:让被 spawn 的 child claude 从 t=0 就知道「我是一张子卡 / 我的
+        # 主卡是谁 / 落地是 stray 流程而非裸 git merge」。否则 child 只看得见一个
+        # worktree 分支,会把「合并到主卡」误解成 git merge 到 main,绕过 stray 记账
+        # (卡不关闭、worktree 泄漏)。仅普通子卡注入;DD-031 merge-agent 变体不注入。
         ident = ""
         if parent and base is None and on_capture is None:
             pname = self._card_name_for_sid(parent) or ("会话 " + parent[:8])
-            ident = subcard_identity_prompt(
-                parent_name=pname, branch=branch, delivery=delivery,
+            ident = (
+                "【你是 claude-stray 的一张子卡,不是一个独立任务】\n"
+                "· 你跑在自己的 git worktree(分支 " + branch + ")里;你的主卡是「" + pname + "」。\n"
+                "· 只在当前 worktree 内改代码并 commit,不要去碰主仓的主干或其它分支。\n"
+                "· 「落地 / 合并到主卡 / 收尾」在 stray 里是子卡落地流程,由用户在驾驶舱点"
+                "「合并」触发:stray 会让你 `git merge <主干>` 把主干并进来,再自动把主干"
+                "快进到你这个分支。你自己不要 git merge / push / checkout 到主干 —— 那会绕过"
+                " stray 记账。干完后留在本分支 commit,并告诉用户「可以落地了」即可。"
             )
-        # Fork base = the branch the sub-card is born off. merge-back 卡稍后回到
-        # 这里;branch-owner 卡仍从这里获得工作上下文,但独立推到自己的目标分支。
+        # Fork base = the branch the sub-card is born off (and later merges back to).
         # DD-031 merge-agent passes `base` explicitly. A NORMAL sub-card must fork off
         # the PARENT CARD's branch (cl0.branch), NOT main_repo's live HEAD: the main
         # checkout often sits on develop/main while the parent works a CR/feature
@@ -484,9 +424,6 @@ class SubcardAPI:
                 lambda: control.create_card(
                     name=name, agent=child_agent.name, cwd=cwd,
                     parent_id=parent_card_id, worktree=wt_path,
-                    delivery_mode=delivery["mode"],
-                    delivery_remote=delivery["remote"],
-                    delivery_branch=delivery["branch"],
                     idempotency_key="subcard::" + token, launch_token=token,
                     open_tab=False,
                 ), context="create subcard")
@@ -518,9 +455,6 @@ class SubcardAPI:
                                     parent=attribution_parent or None,
                                     initial_task=prompt or "",
                                     base_branch=fork_base or None,
-                                    delivery_mode=delivery["mode"],
-                                    delivery_remote=delivery["remote"],
-                                    delivery_branch=delivery["branch"],
                                     **control_payload)
                 S._created.annotate(str(S.CREATED_JSON), token, agent=child_agent.name)
                 if child_sid:
@@ -703,10 +637,7 @@ class SubcardAPI:
         url = ("http://127.0.0.1:" + str(port) + "/") if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
                    "parent": attribution_parent, "url": url, "token": token,
-                   "sid": child_sid, "agent": child_agent.name,
-                   "delivery_mode": delivery["mode"],
-                   "delivery_remote": delivery["remote"],
-                   "delivery_branch": delivery["branch"], **control_payload}
+                   "sid": child_sid, "agent": child_agent.name, **control_payload}
         if child_agent.name == "claude" and not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")
@@ -723,8 +654,8 @@ class SubcardAPI:
                      now interrupts a turn in flight.
           - dirty:   the worktree has UNCOMMITTED changes (lost on remove).
           - unmerged: the branch has COMMITS not yet reachable from any other
-                     local or remote ref (lost on `branch -D`). This is the real
-                     danger — committed work that was neither merged nor pushed.
+                     branch (lost on `branch -D`). This is the real danger the
+                     user cares about — committed work that never landed back.
         A merely-attached embedded terminal is NOT a blocker: the card you're
         driving always has one, and closing just tears the terminal down (no
         data loss). (2026-06-11: idle terminal used to gate close → every card
@@ -751,17 +682,22 @@ class SubcardAPI:
                     reasons.append("worktree 有未提交的改动:" + "、".join(files) + more)
             except Exception:
                 pass
-        # Use the same local+remote reachability owner as the visible badge.
-        # A commit pushed to an MR/source branch survives local branch deletion;
-        # a later local-only commit still blocks close.
+        # unmerged: branch tip not contained in any OTHER branch → its commits
+        # would vanish on `branch -D`. `git branch --contains <tip>` lists every
+        # branch that already has this work; if only the branch itself shows up,
+        # nothing has absorbed it yet.
         if main_repo and branch:
             try:
-                status = S._worktree.merge_status(
-                    main_repo, wt_path, branch, force=True)
-                if status and int(status.get("ahead") or 0) > 0:
-                    unmerged = True
-                    reasons.append(
-                        "分支有提交还没保存到任何其它本地/远端分支(关闭会丢失)")
+                tip = S._worktree._git(main_repo, "rev-parse", "--verify", "--quiet",
+                                       branch, timeout=10)
+                if tip:
+                    out = S._worktree._git(main_repo, "branch", "--format=%(refname:short)",
+                                           "--contains", tip, timeout=10) or ""
+                    others = [b.strip() for b in out.splitlines()
+                              if b.strip() and b.strip() != branch]
+                    if not others:
+                        unmerged = True
+                        reasons.append("分支有提交还没合并回任何其它分支(关闭会丢失)")
             except Exception:
                 pass
         return {"live": live, "dirty": dirty, "unmerged": unmerged,
@@ -1103,20 +1039,10 @@ class SubcardAPI:
         force = bool(body.get("force"))
         if not sid:
             return self._reply(400, {"error": "sid required"})
-        identity = self._subcard_identity(sid)
-        delivery = identity.get("card") or self._created_entry_for_subcard(sid)
-        if delivery.get("delivery_mode") == "branch_owner":
-            remote = str(delivery.get("delivery_remote") or "origin")
-            branch = str(delivery.get("delivery_branch") or "")
-            return self._reply(409, {
-                "error": "这张子卡采用独立分支交付,不合回主卡",
-                "hint": "由子卡验证后执行 git push " + remote + " HEAD:" + branch,
-                "delivery_mode": "branch_owner",
-            })
         # Merge is a stable-Card command even though the compatibility API still
         # accepts a SID. Normalize before resolving the worktree, base branch,
         # queue key and live holder so a resumed Card never wakes an old Session.
-        sid = identity["current_sid"] or sid
+        sid = self._subcard_identity(sid)["current_sid"] or sid
         cwd = self._subcard_cwd(sid)
         cl = S._worktree.compute_code_location(cwd) if cwd else None
         if not cl or not cl.get("is_worktree"):

@@ -22,20 +22,6 @@ def test_register_capture_remove():
         assert _created.load(p) == {}
 
 
-def test_register_preserves_version_neutral_delivery_contract():
-    with tempfile.TemporaryDirectory() as d:
-        p = os.path.join(d, "created-cards.json")
-        _created.register(
-            p, "tok-owner", name="MR owner", cwd="/r",
-            delivery_mode="branch_owner", delivery_remote="origin",
-            delivery_branch="feature/mr", _now=100,
-        )
-        entry = _created.load(p)["tok-owner"]
-        assert entry["delivery_mode"] == "branch_owner"
-        assert entry["delivery_remote"] == "origin"
-        assert entry["delivery_branch"] == "feature/mr"
-
-
 def test_capture_sid_is_first_write_wins():
     """Inherited launch tokens must not let a later Codex worker steal a card."""
     with tempfile.TemporaryDirectory() as d:

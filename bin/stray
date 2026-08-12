@@ -18,32 +18,23 @@ REPO_ROOT="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/.." &
 # current card. Run BY the parent session (or you) — we provide the primitive; we
 # do NOT run an autonomous coordination loop.
 #   Usage: stray spawn "<task>" [--name <slug>] [--no-worktree]
-#          [--branch-owner <remote-branch>] [--remote <remote>]
 if [ "${1:-}" = "spawn" ]; then
   shift || true
-  SPAWN_NAME=""; SPAWN_TASK=""; SPAWN_WT=1; SPAWN_DELIVERY="merge_back"
-  SPAWN_REMOTE="origin"; SPAWN_BRANCH=""
+  SPAWN_NAME=""; SPAWN_TASK=""; SPAWN_WT=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) SPAWN_NAME="${2:-}"; shift 2 ;;
       --no-worktree) SPAWN_WT=0; shift ;;
-      --branch-owner) SPAWN_DELIVERY="branch_owner"; SPAWN_BRANCH="${2:-}"; shift 2 ;;
-      --remote) SPAWN_REMOTE="${2:-}"; shift 2 ;;
-      -h|--help) echo 'Usage: stray spawn "<task>" [--name <slug>] [--no-worktree] [--branch-owner <remote-branch>] [--remote <remote>]'; exit 0 ;;
+      -h|--help) echo 'Usage: stray spawn "<task>" [--name <slug>] [--no-worktree]'; exit 0 ;;
       *) SPAWN_TASK="${SPAWN_TASK:+$SPAWN_TASK }$1"; shift ;;
     esac
   done
   [ -n "$SPAWN_TASK" ] || { echo 'stray spawn: 需要任务,例:stray spawn "修鉴权超时"' >&2; exit 1; }
-  if [ "$SPAWN_DELIVERY" = "branch_owner" ] && [ -z "$SPAWN_BRANCH" ]; then
-    echo 'stray spawn: --branch-owner 需要 MR/远端分支名' >&2; exit 1
-  fi
-  python3 - "${STRAY_PORT:-9876}" "$(pwd)" "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${CODEX_THREAD_ID:-}}}" "$SPAWN_NAME" "$SPAWN_WT" "$SPAWN_DELIVERY" "$SPAWN_REMOTE" "$SPAWN_BRANCH" "$SPAWN_TASK" <<'PY'
+  python3 - "${STRAY_PORT:-9876}" "$(pwd)" "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${CODEX_THREAD_ID:-}}}" "$SPAWN_NAME" "$SPAWN_WT" "$SPAWN_TASK" <<'PY'
 import json, sys, urllib.request
-port, cwd, parent, name, wt, delivery, remote, branch, task = sys.argv[1:10]
+port, cwd, parent, name, wt, task = sys.argv[1:7]
 body = json.dumps({"cwd": cwd, "worktree": wt == "1", "name": name,
-                   "parent": parent, "prompt": task,
-                   "delivery_mode": delivery, "delivery_remote": remote,
-                   "delivery_branch": branch}).encode()
+                   "parent": parent, "prompt": task}).encode()
 try:
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/new-session",
                                  data=body, headers={"Content-Type": "application/json"})
@@ -53,10 +44,7 @@ except Exception as e:
 if not (j.get("ok") or j.get("url")):
     print("spawn 失败:", j.get("hint") or j.get("error") or j, file=sys.stderr); sys.exit(1)
 print(f"✓ 子卡已起({j.get('agent') or 'agent'}):{j.get('worktree_name') or '新会话'}")
-if j.get("delivery_mode") == "branch_owner":
-    print(f"  它在新 worktree 里独立推进 {j.get('delivery_remote')}/{j.get('delivery_branch')};可自行 push,不合回主卡。")
-else:
-    print("  它在新 worktree 里跑这个任务;随后作为子卡挂在当前卡下。")
+print("  它在新 worktree 里跑这个任务;随后作为子卡挂在当前卡下。")
 print("  可随时在驾驶舱打开它的终端继续驱动。")
 PY
   exit $?

@@ -126,26 +126,6 @@ _MERGE_CACHE: dict = {}   # worktree_path -> (tip, index_mtime, ts, result)
 _MERGE_TTL = 8.0          # wall-clock ceiling so UNCOMMITTED edits surface too
 
 
-def _other_refs(main_repo: str, branch: str, *, contains: str | None = None):
-    """Return durable refs other than the sub-card's own local branch.
-
-    A remote-tracking ref is just as important as a local merge target for the
-    destructive-close question: if it contains the commit, deleting the local
-    worktree/branch does not lose the work. Symbolic remote HEAD refs carry no
-    additional ownership and are excluded.
-    """
-    args = ["for-each-ref", "--format=%(refname)"]
-    if contains:
-        args.append("--contains=" + contains)
-    args += ["refs/heads", "refs/remotes"]
-    out = _git(main_repo, *args) or ""
-    own = "refs/heads/" + branch
-    return [
-        ref.strip() for ref in out.splitlines()
-        if ref.strip() and ref.strip() != own and not ref.strip().endswith("/HEAD")
-    ]
-
-
 def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
                  force: bool = False):
     """Is this sub-card branch's work already absorbed elsewhere, and is its
@@ -175,12 +155,14 @@ def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
     if (not force and cached and cached[0] == tip and cached[1] == idx_mtime
             and now - cached[2] < _MERGE_TTL):
         return cached[3]
-    others = _other_refs(main_repo, branch, contains=tip)
-    # Commits unique to this branch (unreachable from every other local OR
-    # remote ref). A branch-owner card pushed to origin/MR is therefore safe to
-    # close, while commits made after its last push remain visibly ahead.
-    refs = _other_refs(main_repo, branch)
-    ahead_out = _git(main_repo, "rev-list", "--count", tip, "--not", *refs)
+    contains = _git(main_repo, "branch", "--format=%(refname:short)",
+                    "--contains", tip) or ""
+    others = [b.strip() for b in contains.splitlines()
+              if b.strip() and b.strip() != branch]
+    # commits unique to this branch (unreachable from every other branch).
+    # NOTE: --exclude must precede the --branches it modifies (git pattern order).
+    ahead_out = _git(main_repo, "rev-list", "--count", tip,
+                     "--not", "--exclude=" + branch, "--branches")
     try:
         ahead = int((ahead_out or "0").strip() or "0")
     except ValueError:

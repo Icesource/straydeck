@@ -57,27 +57,6 @@ def test_no_own_commits_is_merged():
     assert ms["merged"] is True and ms["ahead"] == 0, ms
 
 
-def test_pushed_tip_is_safe_but_later_local_commit_is_not():
-    """An MR/source branch is a durable delivery target even when no other
-    local branch contains it. Closing is safe only through the pushed tip."""
-    d = _setup()
-    remote = os.path.realpath(tempfile.mkdtemp(prefix="ms-remote-"))
-    _git(remote, "init", "-q", "--bare")
-    _git(d, "remote", "add", "origin", remote)
-    wt, br = _worktree_add(d, "remote")
-    open(os.path.join(wt, "mr.txt"), "w").write("pushed\n")
-    _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "pushed")
-    _git(wt, "push", "-q", "origin", "HEAD:mr-source")
-    _worktree._MERGE_CACHE.clear()
-    pushed = _worktree.merge_status(d, wt, br)
-    assert pushed["merged"] is True and pushed["ahead"] == 0, pushed
-
-    open(os.path.join(wt, "mr.txt"), "a").write("local only\n")
-    _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "local only")
-    local = _worktree.merge_status(d, wt, br)
-    assert local["merged"] is False and local["ahead"] == 1, local
-
-
 def test_dirty_worktree():
     d = _setup()
     wt, br = _worktree_add(d, "e")

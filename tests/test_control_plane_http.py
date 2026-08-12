@@ -435,31 +435,6 @@ def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
     assert init["parent_id"] == parent["card_id"]
 
 
-def test_card_mindmap_projects_branch_owner_delivery(tmp_path, monkeypatch):
-    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
-    store = serve._control_store()
-    parent = store.create_card(
-        name="主卡", idempotency_key="parent-delivery",
-        launch_token="new-parent-delivery", open_tab=False,
-    )
-    child = store.create_card(
-        name="MR 子卡", parent_id=parent["card_id"],
-        idempotency_key="child-delivery", launch_token="new-child-delivery",
-        delivery_mode="branch_owner", delivery_remote="origin",
-        delivery_branch="feature/mr", open_tab=False,
-    )
-    mindmap = {"workspaces": [{"initiatives": [{
-        "id": child["card_id"], "sessions": [],
-    }]}]}
-
-    serve._attach_control_lifecycle(mindmap)
-
-    init = mindmap["workspaces"][0]["initiatives"][0]
-    assert init["delivery_mode"] == "branch_owner"
-    assert init["delivery_remote"] == "origin"
-    assert init["delivery_branch"] == "feature/mr"
-
-
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()

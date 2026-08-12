@@ -36,7 +36,6 @@ def test_subcard_inherits_codex_parent(monkeypatch, tmp_path):
     assert status == 200 and payload["agent"] == "codex"
     assert captured["agent_name"] == "codex"
     assert captured["parent"] == "parent-codex"
-    assert captured["delivery_mode"] == "merge_back"
 
 
 def test_subcard_explicit_agent_overrides_parent(monkeypatch, tmp_path):
@@ -49,22 +48,6 @@ def test_subcard_explicit_agent_overrides_parent(monkeypatch, tmp_path):
         "agent": "claude", "prompt": "compat",
     })
     assert status == 200 and payload["agent"] == "claude"
-
-
-def test_subcard_forwards_explicit_branch_owner_delivery(monkeypatch, tmp_path):
-    captured = {}
-    monkeypatch.setattr(serve, "_agent_for_sid",
-                        lambda _sid: SimpleNamespace(name="codex"))
-    h = _handler(serve, monkeypatch, captured)
-    status, _payload = h._handle_new_session({
-        "cwd": str(tmp_path), "worktree": True, "parent": "parent-codex",
-        "prompt": "own the MR", "delivery_mode": "branch_owner",
-        "delivery_remote": "origin", "delivery_branch": "feature/mr",
-    })
-    assert status == 200
-    assert captured["delivery_mode"] == "branch_owner"
-    assert captured["delivery_remote"] == "origin"
-    assert captured["delivery_branch"] == "feature/mr"
 
 
 def test_stray_cli_reads_codex_parent_id():

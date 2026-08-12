@@ -20,9 +20,9 @@ description: |
 `stray spawn "<task>"` gives a sub-task its own **git worktree + branch +
 resumable Claude Code session + a card nested under the current card** on the
 stray dashboard (http://127.0.0.1:9876/). The user watches all of them there,
-opens any card's embedded terminal to drive it, and chooses one explicit code
-delivery mode: merge back from the dashboard (default), or let a child that owns
-an MR/source branch push only that exact remote branch.
+opens any card's embedded terminal to drive it, and later **merges the branch
+back from the dashboard** (an AI merge-agent resolves conflicts; the user
+lands the fast-forward).
 
 This is the ONLY way to create a real sub-card. The built-in Task tool /
 background agents are stray-invisible — never present them as sub-cards.
@@ -31,8 +31,7 @@ background agents are stray-invisible — never present them as sub-cards.
 
 | Action | Command | Notes |
 |---|---|---|
-| Fan out one sub-task | `stray spawn "<task>" [--name <slug>]` | Default: merge back to the parent. One call per sub-task. |
-| Fan out an MR/source-branch owner | `stray spawn "<task>" --name <slug> --branch-owner <source-branch> [--remote origin]` | Explicit user authorization is required. The child may push only `HEAD` to that exact target and does not merge back. |
+| Fan out one sub-task | `stray spawn "<task>" [--name <slug>]` | One call per sub-task. Uses `$CLAUDE_CODE_SESSION_ID` as parent — run it via the Bash tool inside this session, from the repo directory the work belongs to. |
 | Pull progress digest | `stray subtasks` | Low-token JSON of this session's children (status/progress/blockers/next step). On demand only — never poll in a loop. |
 | Relay one message | `stray send <session_id> "<text>"` | Human-directed, one-shot nudge into a child's live terminal. |
 
@@ -52,11 +51,11 @@ background agents are stray-invisible — never present them as sub-cards.
    instruction to commit its work (un-committed work cannot be merged back).
 5. **Progress on demand only.** When the user asks how the children are
    doing, run `stray subtasks` and summarize. No autonomous polling loops.
-6. **Close according to the recorded delivery mode.** A normal child uses the
-   cockpit 合并 flow. A `--branch-owner` child validates and pushes its exact
-   target itself; it must not also be merged back. Never infer branch ownership
-   from task wording or an MR number — the user must explicitly choose it and
-   provide the source branch.
+6. **Merge closure happens in the cockpit, not here.** When children look
+   done, remind the user: open http://127.0.0.1:9876/ and click 合并 on the
+   sub-card (an AI merge-agent resolves conflicts, then 落地 fast-forwards
+   the parent branch and auto-closes the card). Do not run `git merge`
+   yourself and do not try to trigger the merge from this conversation.
 
 ## Failure modes
 
