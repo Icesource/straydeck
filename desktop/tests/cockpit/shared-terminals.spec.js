@@ -110,6 +110,42 @@ test('resumed cards use only the current session attention', async ({ page }) =>
   expect(band).toMatchObject({ band: 'running' });
 });
 
+test('newer revisioned SSE activity updates an authoritative Card immediately', async ({ page }) => {
+  await mount(page);
+  const bands = await page.evaluate(() => {
+    const init = {
+      id: 'card::main', work_state: 'active', agent_activity: 'needs_user',
+      activity_reason: 'next_step', card_revision: 7,
+      current_session_id: 'main-session', sessions: ['main-session'],
+    };
+    MINDMAP = {workspaces: [{name: 'stray', initiatives: [init]}]};
+    LIVE = {};
+    buildRows();
+    const before = DATA.allRows[0].band;
+    window.__ES.onmessage({data: JSON.stringify({ 'main-session': {
+      card_id: 'card::main', card_revision: 8, status: 'running',
+      status_since: '2026-08-12T06:14:43.495Z',
+    } })});
+    const fresh = DATA.allRows[0].band;
+    init.agent_activity = 'running';
+    init.card_revision = 9;
+    window.__ES.onmessage({data: JSON.stringify({ 'main-session': {
+      card_id: 'card::main', card_revision: 8, status: 'done_unread',
+      status_since: '2026-08-12T06:10:00.000Z',
+    } })});
+    const stale = DATA.allRows[0].band;
+    window.__ES.onmessage({data: JSON.stringify({ 'main-session': {
+      card_id: 'card::other', card_revision: 10, status: 'done_unread',
+      status_since: '2026-08-12T06:20:00.000Z',
+    } })});
+    const mismatched = DATA.allRows[0].band;
+    return {before, fresh, stale, mismatched};
+  });
+  expect(bands).toEqual({
+    before: 'needs_you', fresh: 'running', stale: 'running', mismatched: 'running',
+  });
+});
+
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
 async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
   await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {

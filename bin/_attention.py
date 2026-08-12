@@ -622,7 +622,11 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
     wanted = list(dict.fromkeys(str(sid) for sid in (sids or []) if sid))
     if scoped and not wanted:
         return {}
-    uri = "file:" + str(db.resolve()) + "?mode=ro"
+    # ``mode=rw`` refuses a missing control-plane file while still allowing
+    # SQLite to create transient WAL/SHM coordination sidecars.  ``mode=ro``
+    # can fail before those sidecars exist and make a healthy Card disappear
+    # from the live projection; query_only below remains the write guard.
+    uri = "file:" + str(db.resolve()) + "?mode=rw"
     try:
         con = sqlite3.connect(uri, uri=True, timeout=0.05)
         con.row_factory = sqlite3.Row
@@ -637,33 +641,38 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         observed_expr = "a.observed_at" if "observed_at" in columns else "a.updated_at"
         where = ""
         args: list[str] = []
-        sid_expr = (
-            "COALESCE(a.sid,c.current_session_id)"
-            if "agent_activity" in card_columns else "a.sid"
-        )
+        authoritative_cards = "agent_activity" in card_columns
+        sid_expr = "c.current_session_id" if authoritative_cards else "a.sid"
         if scoped:
             where = " WHERE " + sid_expr + " IN (" + ",".join(
                 "?" for _ in wanted) + ")"
             args = wanted
-        if "agent_activity" in card_columns:
+        if authoritative_cards:
             where += (" AND " if where else " WHERE ") + (
                 "c.deleted_at IS NULL AND c.work_state='active' "
-                "AND c.agent_activity IS NOT NULL"
+                "AND c.agent_activity IS NOT NULL "
+                "AND c.current_session_id IS NOT NULL"
             )
         status_select = (
             "c.agent_activity AS phase,c.activity_reason AS reason,"
             "CASE WHEN c.agent_activity='done_unread' THEN 1 ELSE 0 END AS unread,"
             "c.updated_at AS updated_at,c.activity_since AS phase_since,"
-            "c.updated_at AS observed_at,"
-            if "agent_activity" in card_columns else
+            "c.updated_at AS observed_at,c.revision AS card_revision,"
+            if authoritative_cards else
             "a.phase,a.reason,a.unread,a.updated_at,"
             f"{since_expr} AS phase_since,{observed_expr} AS observed_at,"
+            "NULL AS card_revision,"
+        )
+        from_sql = (
+            "FROM cards c LEFT JOIN sessions s ON s.sid=c.current_session_id "
+            if authoritative_cards else
+            "FROM attention a JOIN cards c ON c.id=a.card_id "
+            "LEFT JOIN sessions s ON s.sid=a.sid "
         )
         rows = con.execute(
-            f"SELECT {sid_expr} AS sid," + status_select
+            f"SELECT {sid_expr} AS sid,c.id AS card_id," + status_select
             + "s.agent,s.transcript_path,s.started_at,c.cwd "
-            + "FROM attention a JOIN cards c ON c.id=a.card_id "
-            + f"LEFT JOIN sessions s ON s.sid={sid_expr}" + where,
+            + from_sql + where,
             args,
         ).fetchall()
     except (OSError, sqlite3.Error):
@@ -680,6 +689,8 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
             continue
         out[sid] = {
             "session_id": sid,
+            "card_id": row["card_id"],
+            "card_revision": row["card_revision"],
             "agent": row["agent"] or "",
             "transcript_path": row["transcript_path"] or "",
             "cwd": row["cwd"] or "",

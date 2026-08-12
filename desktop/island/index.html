@@ -226,13 +226,31 @@
   // 卡的 band —— 忠实移植 cockpit 的 bandFor:band 多来自卡字段(awaiting_user /
   // resource_events / parked_until / dimmed / 7天陈旧 / status),不只是 live 状态。
   // (之前岛只看 live[session] → 真数据里多数卡 session 不在 live 或 band 来自字段 → 全 idle。)
+  function currentCardActivity(init, LIVE){
+    if(!init.id)return null;
+    let live=init.current_session_id?LIVE[init.current_session_id]:null;
+    if(live&&live.card_id!==init.id)live=null;
+    if(!live){
+      for(const row of Object.values(LIVE||{})){
+        if(row&&row.card_id===init.id){live=row;break;}
+      }
+    }
+    if(!live||live.card_id!==init.id||live.card_revision==null||init.card_revision==null)return null;
+    const liveRevision=Number(live.card_revision), cardRevision=Number(init.card_revision);
+    if(!Number.isFinite(liveRevision)||!Number.isFinite(cardRevision)||liveRevision<cardRevision)return null;
+    const activity=live.status==='needs_you'?'needs_user':String(live.status||'');
+    if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
+    return {activity,reason:live.reason||null};
+  }
   function bandForCard(init, LIVE){
     if(init.deleted_at) return {band:'archived'};
     if(init.work_state==='snoozed') return {band:'parked'};
     if(init.work_state==='archived') return {band:'archived'};
     if(init.work_state==='active'&&init.agent_activity){
-      return {band:{needs_user:'needs',done_unread:'review'}[init.agent_activity]||init.agent_activity,
-              reason:init.activity_reason||null};
+      const fresh=currentCardActivity(init,LIVE);
+      const activity=fresh?fresh.activity:init.agent_activity;
+      return {band:{needs_user:'needs',done_unread:'review'}[activity]||activity,
+              reason:fresh?fresh.reason:(init.activity_reason||null)};
     }
     if(init.sealed) return {band:'done'};
     // DD-048 lifecycle intent outranks stale transcript/live presentation.

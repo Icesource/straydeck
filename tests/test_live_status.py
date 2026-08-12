@@ -312,6 +312,25 @@ def test_live_read_does_not_override_running_from_one_dead_holder_sample(monkeyp
     assert "_inferred" not in snapshot["sid-dead-holder"]
 
 
+def test_live_projection_carries_card_identity_and_revision(monkeypatch, tmp_path):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="实时状态卡", agent="codex", cwd="/repo",
+        idempotency_key="revisioned-live", launch_token="revisioned-live",
+    )
+    store.bind_session(
+        sid="sid-live", agent="codex", launch_token="revisioned-live",
+        event_id="bind-revisioned-live",
+    )
+    card = store.card(created["card_id"])
+
+    snapshot = serve.live_snapshot({"sid-live"})
+
+    assert snapshot["sid-live"]["card_id"] == created["card_id"]
+    assert snapshot["sid-live"]["card_revision"] == card["revision"]
+
+
 def test_empty_or_missing():
     assert serve._last_turn_epoch("") == 0.0
     assert serve._last_turn_epoch("/no/such/file.jsonl") == 0.0

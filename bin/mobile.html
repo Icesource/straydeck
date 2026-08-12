@@ -378,6 +378,23 @@ function nowTime(){ const d=new Date(); return ('0'+d.getHours()).slice(-2)+':'+
 
 // ===== triage: mirror of cockpit.html bandFor =====
 const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
+function currentCardActivity(init){
+  if(!init.id)return null;
+  let live=init.current_session_id?LIVE[init.current_session_id]:null;
+  if(live&&live.card_id!==init.id)live=null;
+  if(!live){
+    for(const row of Object.values(LIVE||{})){
+      if(row&&row.card_id===init.id){live=row;break;}
+    }
+  }
+  if(!live||live.card_id!==init.id||live.card_revision==null||init.card_revision==null)return null;
+  const liveRevision=Number(live.card_revision), cardRevision=Number(init.card_revision);
+  if(!Number.isFinite(liveRevision)||!Number.isFinite(cardRevision)||liveRevision<cardRevision)return null;
+  const activity=live.status==='needs_you'?'needs_user':String(live.status||'');
+  if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
+  return {activity,reason:live.reason||null,
+          since:live.status_since||live.updated_at||null};
+}
 function bandFor(init){
   if(init.deleted_at) return {band:'done'};
   if(init.work_state==='snoozed'){
@@ -387,8 +404,11 @@ function bandFor(init){
   }
   if(init.work_state==='archived') return {band:'done'};
   if(init.work_state==='active'&&init.agent_activity){
-    return {band:init.agent_activity==='needs_user'?'needs_you':init.agent_activity,
-            reason:init.activity_reason||null,since:init.activity_since||null};
+    const fresh=currentCardActivity(init);
+    const activity=fresh?fresh.activity:init.agent_activity;
+    return {band:activity==='needs_user'?'needs_you':activity,
+            reason:fresh?fresh.reason:(init.activity_reason||null),
+            since:(fresh&&fresh.since)||init.activity_since||null};
   }
   if(init.sealed) return {band:'done'};
   const sids=init.sessions||[]; let run=false,need=false,dun=false,idle=false,since=null,reason=null;

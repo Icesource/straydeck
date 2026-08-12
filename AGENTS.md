@@ -96,6 +96,11 @@ the behavior on current `main`.
 - Persisted state has one owner.  Read models, caches, localStorage and DOM are
   never competing authorities.  Cross-boundary operations carry card id,
   revision/generation and causal intent so stale async work can be rejected.
+- Realtime Card activity is a lightweight projection of the same SQLite Card,
+  not another authority. SSE rows carry `card_id + card_revision`; a WebView
+  may overlay one on `/api/data` only when identity matches and its revision is
+  not older. The hot read projects `cards` directly and must not disappear
+  merely because a compatibility `attention` row has not been materialized.
 - One runtime cache directory has exactly one long-lived `serve.py` owner,
   regardless of HTTP port.  A second server with another in-memory terminal
   registry can kill the primary owner's ttyd adapters during its periodic

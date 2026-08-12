@@ -595,6 +595,12 @@ Runtime/Turn 账本重建的持久投影；snoozed/archived Card 的值固定为
 命令返回提交后的 `card_revision + snapshot_revision`；WebView 拒绝旧 revision，慢请求和多窗口
 不能回滚 UI。`dashboard.json` 只允许作为兼容导出，不再是在线 API 基表。
 
+实时 UI 允许把 `/api/events` 的轻量 Card activity 投影合并到较慢的 `/api/data` CardView，但
+这不是第二套状态源：实时行必须直接来自同一 `cards` 记录，并携带 `card_id + card_revision`。
+仅当身份相同且实时 revision 不小于页面中的 Card revision 时，WebView 才采用实时行；缺失或
+更旧的 revision 一律拒绝。实时读取不能依赖兼容 `attention` 行已经物化，否则新建 Card 会在
+两个投影的时间窗内漏掉状态事件，重新退化成等待整板轮询。
+
 ## 10. 恢复与诊断
 
 服务启动时：

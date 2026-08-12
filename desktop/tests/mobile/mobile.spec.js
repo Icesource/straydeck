@@ -65,6 +65,31 @@ function fixture(label = '') {
   };
 }
 
+test('移动端只采用不旧于整板快照的实时 Card revision', async ({ page }) => {
+  await serveMobile(page);
+  await page.goto(LOCAL);
+  await page.waitForFunction(() => typeof bandFor === 'function');
+  const bands = await page.evaluate(() => {
+    const init = {
+      id: 'card::mobile-live', work_state: 'active', agent_activity: 'needs_user',
+      activity_reason: 'next_step', card_revision: 7,
+      current_session_id: 'mobile-live-sid', sessions: ['mobile-live-sid'],
+    };
+    LIVE = { 'mobile-live-sid': {
+      card_id: 'card::mobile-live', card_revision: 8, status: 'running',
+      status_since: '2026-08-12T06:14:43.495Z',
+    } };
+    const fresh = bandFor(init).band;
+    LIVE = { 'mobile-live-sid': {
+      card_id: 'card::mobile-live', card_revision: 6, status: 'done_unread',
+      status_since: '2026-08-12T06:10:00.000Z',
+    } };
+    const stale = bandFor({...init, agent_activity: 'running'}).band;
+    return {fresh, stale};
+  });
+  expect(bands).toEqual({fresh: 'running', stale: 'running'});
+});
+
 async function serveMobile(page, options = {}) {
   const local = options.local || fixture();
   const remote = options.remote || fixture('Mac mini · ');

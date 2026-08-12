@@ -162,6 +162,10 @@ class DesktopFeedContract(unittest.TestCase):
             self.assertIsNotNone(payload, "no SSE data frame within timeout")
             snap = json.loads(payload)
             self.assertIsInstance(snap, dict)
+            self.assertTrue(snap)
+            for item in snap.values():
+                self.assertTrue(item.get("card_id"))
+                self.assertIsInstance(item.get("card_revision"), int)
         _, data = get(self.base + "/api/data")
         cards = [
             init

@@ -193,6 +193,24 @@ test('工作中的子卡只显示家族状态，不覆盖主卡待查看 band', 
   await expect(root.locator('.lnote2')).not.toContainText('状态修复子卡');
 });
 
+test('岛立即采用不旧于整板快照的 revisioned SSE 状态', async ({ page }) => {
+  const init = {
+    id: 'card::live', name: '实时状态卡', work_state: 'active',
+    agent_activity: 'needs_user', activity_reason: 'next_step', card_revision: 4,
+    current_session_id: 'live-sid', sessions: ['live-sid'],
+  };
+  await mount(page, {
+    data: { mindmap: { workspaces: [{ name: 'stray', initiatives: [init] }] } },
+    live: { 'live-sid': {
+      card_id: 'card::live', card_revision: 5, status: 'running',
+      status_since: '2026-08-12T06:14:43.495Z',
+    } },
+  });
+
+  expect(await page.locator('#spectrum .seg.running').count()).toBe(1);
+  expect(await page.locator('#spectrum .seg.needs').count()).toBe(0);
+});
+
 test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));

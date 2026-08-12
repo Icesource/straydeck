@@ -1329,6 +1329,27 @@
   function beginImeComposition(){_imeComposing=true;}
   function endImeComposition(){_imeComposing=false;drainWorkSurfaceInput();}
   // ── 【临时诊断,定位完即删】用户 2026-07-09:中文 IME 下 Shift+标点要按两次。只记录、不改行为。
+  // The SSE row is a small projection of the same SQLite Card, not another
+  // status authority.  A revision check makes it safe to combine with a
+  // slower /api/data response: newer live state wins, delayed old SSE cannot
+  // roll the Card backwards.
+  function currentCardActivity(init){
+    if(!init.id)return null;
+    let live=init.current_session_id?LIVE[init.current_session_id]:null;
+    if(live&&live.card_id!==init.id)live=null;
+    if(!live){
+      for(const row of Object.values(LIVE||{})){
+        if(row&&row.card_id===init.id){live=row;break;}
+      }
+    }
+    if(!live||live.card_id!==init.id||live.card_revision==null||init.card_revision==null)return null;
+    const liveRevision=Number(live.card_revision), cardRevision=Number(init.card_revision);
+    if(!Number.isFinite(liveRevision)||!Number.isFinite(cardRevision)||liveRevision<cardRevision)return null;
+    const activity=live.status==='needs_you'?'needs_user':String(live.status||'');
+    if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
+    return {activity,reason:live.reason||null,
+            since:live.status_since||live.updated_at||null};
+  }
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-059: once a Card carries the authoritative two-level state, rendering
@@ -1343,10 +1364,11 @@
     }
     if(init.work_state==='archived') return {band:'archived'};
     if(init.work_state==='active'&&init.agent_activity){
-      const activity=String(init.agent_activity);
+      const fresh=currentCardActivity(init);
+      const activity=fresh?fresh.activity:String(init.agent_activity);
       const band=activity==='needs_user'?'needs_you':activity;
-      return {band, reason:init.activity_reason||null,
-              since:init.activity_since||init.last_activity_at,
+      return {band, reason:fresh?fresh.reason:(init.activity_reason||null),
+              since:(fresh&&fresh.since)||init.activity_since||init.last_activity_at,
               activity:activity==='running'?t('activity_running','AI 进行中'):null};
     }
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
