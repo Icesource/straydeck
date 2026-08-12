@@ -81,6 +81,13 @@
   .head .rspin{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite;flex:none}
   @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+  /* DD-060 L1: one readable current focus + global next count. Mechanical
+     color stays on the dot; meaning no longer depends on decoding a spectrum. */
+  .triage-glance{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 4px;cursor:pointer;border-radius:7px}
+  .triage-glance:hover{background:rgba(255,255,255,.07)}
+  .triage-glance .tg-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--ink-faint)}
+  .triage-glance .tg-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:620;color:var(--ink)}
+  .triage-glance .tg-next{padding-left:8px;border-left:1px solid var(--hair);font:10px var(--mono);color:var(--needs)}
 
   /* L2 · focus lens: active families, with parent own-state and active children. */
   .L2{padding:10px 12px 11px}
@@ -112,6 +119,18 @@
   .focus-family .focus-child{padding-left:19px;position:relative}.focus-family .focus-child::before{content:'';position:absolute;left:8px;width:7px;height:1px;background:var(--hair)}
   .focus-family .row .nm{max-width:120px;font-size:12px}.focus-family .row .note{font-size:10.5px}
   .own-state{flex:none;font:9px var(--mono);color:var(--ink-faint)}
+  .triage-l2 #l2list{display:block}
+  .triage-l2 .triage-next{padding:3px;border:1px solid color-mix(in srgb,var(--needs) 30%,transparent);border-radius:10px;background:rgba(255,168,64,.045)}
+  .triage-l2 .triage-next .row{min-height:46px}
+  .triage-l2 .triage-next .note{color:var(--ink-dim)}
+  .focus-switch-label{margin:9px 5px 5px;font:8.5px var(--mono);letter-spacing:.1em;color:var(--ink-faint)}
+  .focus-switches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  .focus-switch{min-width:0;padding:7px 7px;border:1px solid var(--hair-soft);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}
+  .focus-switch.current{border-color:color-mix(in srgb,var(--run) 55%,transparent);background:rgba(86,211,182,.08);box-shadow:inset 2px 0 0 var(--run)}
+  .focus-switch:hover{background:rgba(255,255,255,.08)}
+  .focus-switch .fs-line{display:flex;align-items:center;gap:5px;min-width:0}
+  .focus-switch .fs-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink)}
+  .focus-switch .fs-lane{margin:4px 0 0 12px;font:8px var(--mono);color:var(--ink-faint)}
 
   /* L3 · the same complete Family Atlas as the board, compressed to two columns. */
   .L3{padding:13px 15px 14px}
@@ -201,6 +220,14 @@
   .family-card .leaf.top{border-bottom:.5px solid var(--hair-soft);border-radius:7px 7px 3px 3px}
   .family-card .leaf.sub{padding-left:27px}.family-card .leaf.sub::before{left:16px}
   .family-card .leaf.sub .ln{max-width:112px}.family-card .leaf .lnote{font-size:10px}.family-card .leaf .lt{display:none}
+  .island-triage{padding-top:3px}
+  .island-triage .it-head{display:flex;align-items:center;gap:8px;margin:7px 3px 4px;font:9px var(--mono);letter-spacing:.1em;color:var(--ink-faint)}
+  .island-triage .it-head::after{content:'';height:1px;flex:1;background:var(--hair-soft)}
+  .island-triage .it-now{display:flex;flex-direction:column;gap:2px}
+  .island-triage .it-now .row{border:1px solid var(--hair-soft);background:rgba(255,255,255,.025)}
+  .island-triage .it-focus{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  .island-triage .it-fold{display:flex;align-items:center;gap:10px;margin-top:5px;padding:8px 10px;border:1px solid var(--hair-soft);border-radius:8px;color:var(--ink-dim)}
+  .island-triage .it-fold strong{font-size:11px}.island-triage .it-fold span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--ink-faint)}
   .empty{padding:14px;text-align:center;color:var(--ink-faint);font-size:12px}
 </style>
 </head>
@@ -211,7 +238,7 @@
       <div class="head" id="head"></div>
     </div>
     <div class="layer L2">
-      <div class="ttl">焦点透镜 · 活跃家族 <span class="chips" id="l2chips"></span></div>
+      <div class="ttl" id="l2title">焦点透镜 · 活跃家族 <span class="chips" id="l2chips"></span></div>
       <div id="l2list"></div>
       <div class="more" id="l2more"></div>
     </div>
@@ -349,11 +376,17 @@
     // 注意力是一等公民、目录(工作区)是二等的 → 不按工作区分组,按分带排。
     const top = inits.filter(it=>!children.has(it) && !['done','paused','archived'].includes(it._band) && it.status!=='archived')
       .sort((a,b)=>(BAND_RANK[a._band]-BAND_RANK[b._band]));
-    return { top };
+    const snapshot=(data&&data.triage_snapshot)||(data&&data.config&&data.config.triage_snapshot)||null;
+    const byCardId=new Map(inits.filter(it=>it.id).map(it=>[it.id,it]));
+    const triage=snapshot&&Array.isArray(snapshot.items)?{
+      ...snapshot,
+      items:snapshot.items.map(item=>({...item,_card:byCardId.get(item.card_id)})).filter(item=>item._card),
+    }:null;
+    return { top, all:inits, byCardId, triage };
   }
 
   // ───────── 渲染 ─────────
-  let CARDS = { top:[], ws:[] };
+  let CARDS = { top:[], all:[], ws:[], byCardId:new Map(), triage:null };
   function counts(){ const c={needs:0,running:0,idle:0,done:0};
     for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
@@ -361,11 +394,20 @@
   function shortName(t){ const raw=String((t&&t.name)||'Card').trim();return raw.length>8?raw.slice(0,7)+'…':raw; }
   const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
   function familyBand(t){return mostBand([t._band,...(t._children||[]).map(c=>c._band)]);}
+  function triageLane(cardId){return CARDS.triage&&CARDS.triage.items.find(item=>item.card_id===cardId);}
+  function triageNow(){return CARDS.triage?CARDS.triage.items.filter(item=>item.lane==='now').sort((a,b)=>(a.rank||0)-(b.rank||0)).slice(0,3):[];}
+  function triageFocus(){if(!CARDS.triage)return[];return (CARDS.triage.focus_card_ids||[]).map(id=>CARDS.byCardId.get(id)).filter(Boolean).slice(0,5);}
+  function focusSwitchHTML(card){const item=triageLane(card.id),current=CARDS.triage.active_card_id===card.id;
+    return '<div class="focus-switch'+(current?' current':'')+'" data-sid="'+esc(sid0(card))+'"><div class="fs-line"><span class="seg '+card._band+'"></span><span class="fs-name">'+esc(card.name)+'</span></div><div class="fs-lane">'+esc(item&&item.lane==='now'?'现在':item&&item.lane==='later'?'稍后':'保持')+'</div></div>';}
+  function triageRowHTML(item){const card=item&&item._card;if(!card)return'';
+    return '<div class="row '+card._band+'" data-sid="'+esc(sid0(card))+'"><span class="dot"></span><span class="nm">'+esc(card.name)+'</span><span class="note">'+esc(item.rationale||card._reason||'')+'</span><span class="tm">'+esc(card._time)+'</span><button class="rdash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(card))+'">▦</button></div>';}
 
   let _prevBands = {};
   function render(){
     const c = counts();
     const island = document.getElementById('island');
+    const triage=CARDS.triage,now=triageNow(),focus=triageFocus();
+    island.classList.toggle('triage-l2',!!triage);
     island.classList.toggle('warm', c.needs>0);
     // 检测「刚变等你」的卡(余光实时跳变 → 段闪 + 岛 bump)
     const newlyNeeds = new Set();
@@ -374,7 +416,11 @@
       _prevBands[id]=it._band; }
     // L1 micro atlas: readable roots above their child-status branch. Parent
     // color is always the root Card's own DD-059 activity.
-    document.getElementById('spectrum').innerHTML = byBand().map(g =>
+    document.getElementById('spectrum').innerHTML = triage ? (()=>{
+      const current=CARDS.byCardId.get(triage.active_card_id)||focus[0]||(now[0]&&now[0]._card);
+      if(!current)return '<span style="color:var(--ink-faint);font-size:12px">无聚焦 Card</span>';
+      return '<span class="triage-glance" data-sid="'+esc(sid0(current))+'"><span class="seg '+current._band+'"></span><span><span class="tg-label">当前</span> <span class="tg-name">'+esc(shortName(current))+'</span></span><span class="tg-next">下一件 '+now.length+'</span></span>';
+    })() : byBand().map(g =>
       '<div class="ws-grp" title="'+g.label+'">'+
       g.tasks.map(t=>'<span class="radar-card" role="button" tabindex="0" data-sid="'+esc(sid0(t))+'" title="主卡 · '+esc(t.name)+' · '+esc(BAND_LABEL[t._band]||t._band)+'">'+
         '<span class="radar-main"><span class="seg '+t._band+(newlyNeeds.has(sid0(t))?' justneeds':'')+'"></span><span class="radar-name">'+esc(shortName(t))+'</span></span>'+
@@ -389,25 +435,31 @@
       (c.needs===0&&c.running===0?'<span class="quiet">·</span>':'');
     // 托盘计数以岛为准(岛的 band 是富规则 + 子卡上卷的顶层卡计数,和菜单栏对得上)。
     invoke('sync_tray', {needs:c.needs, running:c.running, idle:c.idle});
-    // L2 focus lens: include a family when root or child is active, while each
-    // node keeps its own status and next step.
+    // L2: with DD-060 show exactly one next item plus the five-Card focus set.
+    // Legacy data keeps the existing mechanical family lens as a safe fallback.
     const active = CARDS.top.filter(t=>subActive(t)||(t._children||[]).some(subActive))
       .sort((a,b)=>BAND_RANK[familyBand(a)]-BAND_RANK[familyBand(b)]);
+    const l2title=document.getElementById('l2title');
+    if(l2title)l2title.childNodes[0].nodeValue=triage?'下一件 · AI 分诊 ':'焦点透镜 · 活跃家族 ';
     document.getElementById('l2chips').innerHTML =
       (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 等你</span>':'')+(c.review>0?'<span class="chip v">✓ '+c.review+' 待查看</span>':'')+(c.running>0?'<span class="chip r">◐ '+c.running+' 在跑</span>':'');
-    document.getElementById('l2list').innerHTML = active.length ? active.slice(0,6).map(focusFamilyHTML).join('')
-      : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
-    document.getElementById('l2more').innerHTML =
-      (active.length>6?('+'+(active.length-6)+' 个活跃家族 · '):'')+'<span class="l3link">展开 Family Atlas ⌄</span>';
-    // L3 complete Family Atlas: same root → child graph as the board.
-    document.getElementById('l3all').textContent = 'Family Atlas · '+CARDS.top.length+' 个家族';
+    document.getElementById('l2list').innerHTML = triage
+      ? '<div class="triage-next">'+(now.length?triageRowHTML(now[0]):'<div class="empty">◠ 现在没有需要介入的事</div>')+'</div><div class="focus-switch-label">聚焦台 · '+focus.length+' / 5</div><div class="focus-switches">'+focus.map(focusSwitchHTML).join('')+'</div>'
+      : active.length ? active.slice(0,6).map(focusFamilyHTML).join('') : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
+    document.getElementById('l2more').innerHTML = triage
+      ? '<span class="l3link">展开这一轮分诊 ⌄</span>'
+      : (active.length>6?('+'+(active.length-6)+' 个活跃家族 · '):'')+'<span class="l3link">展开 Family Atlas ⌄</span>';
+    // L3 is the board's same triage projection, not a second complete inventory.
+    document.getElementById('l3all').textContent = triage?'本轮注意力':'Family Atlas · '+CARDS.top.length+' 个家族';
     document.getElementById('l3sum').innerHTML =
       '<b class="s-needs'+(c.needs?' on':'')+'">等你 '+c.needs+'</b>'+
       '<b class="s-review">待查看 '+(c.review||0)+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">在跑 '+c.running+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
-    document.getElementById('mind').innerHTML = CARDS.top.length ? '<div class="island-atlas">'+CARDS.top.map(t=>'<article class="family-card" data-family-band="'+familyBand(t)+'">'+leafHTML(t)+'</article>').join('')+'</div>'
-      : '<div class="empty">无活动卡</div>';
+    const keepCount=triage?triage.items.filter(item=>item.lane==='keep').length:0,laterCount=triage?triage.items.filter(item=>item.lane==='later').length:0;
+    document.getElementById('mind').innerHTML = triage
+      ? '<div class="island-triage"><div class="it-head">现在 · '+now.length+'</div><div class="it-now">'+now.map(triageRowHTML).join('')+'</div><div class="it-head">聚焦台 · '+focus.length+'/5</div><div class="it-focus">'+focus.map(focusSwitchHTML).join('')+'</div><div class="it-fold"><strong>保持 '+keepCount+'</strong><span>'+esc(triage.global_summary||'')+'</span><strong>稍后 '+laterCount+'</strong></div></div>'
+      : CARDS.top.length ? '<div class="island-atlas">'+CARDS.top.map(t=>'<article class="family-card" data-family-band="'+familyBand(t)+'">'+leafHTML(t)+'</article>').join('')+'</div>' : '<div class="empty">无活动卡</div>';
     bindRows();
   }
   function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'#8fc9a0',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
@@ -448,7 +500,7 @@
 
   function bindRows(){
     // 三视图闭环(反转):点卡 = 呼出工作面(主操作,直接进去干活);点 ▦ 小按钮 = 在大看板中定位这张卡。
-    document.querySelectorAll('.row,.leaf').forEach(r=>{
+    document.querySelectorAll('.row,.leaf,.focus-switch,.triage-glance').forEach(r=>{
       r.addEventListener('click', e=>{
         if(e.target.closest('.rdash')||e.target.closest('.ldash')) return;
         const sid=r.dataset.sid; if(!sid) return;

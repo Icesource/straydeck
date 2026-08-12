@@ -4,9 +4,10 @@
 Usage: seed.py <cache_dir> [lang]
 
 This is intentionally obvious mock data: 12 root Card families, 15 children,
-mixed Attention states and a durable Workbench order.  It exists to evaluate
-board density, cross-family one-hop navigation and parent/child state isolation;
-it never reads or writes the user's production cache.
+mixed Attention states, a five-Card focus set and one revisioned global triage
+snapshot.  It exists to evaluate attention scheduling, cross-family one-hop
+navigation and parent/child state isolation; it never reads or writes the
+user's production cache.
 """
 from __future__ import annotations
 
@@ -230,6 +231,113 @@ CARDS = [
 ]
 
 
+# Workbench is the user's deliberately small focus set, not a mirror of the
+# entire Card inventory.  It intentionally contains both roots and a child so
+# the work surface proves that either can be reached directly.
+FOCUS_CARD_IDS = [
+    "card::mock-macos",
+    "card::mock-lifecycle",
+    "card::mock-island-l2",
+    "card::mock-performance",
+    "card::mock-reading",
+]
+ACTIVE_CARD_ID = "card::mock-macos"
+
+
+def triage_snapshot() -> dict:
+    """Return a complete, deterministic DD-060 presentation fixture.
+
+    The two repeated-view examples are deliberate: repeated viewing is only an
+    evidence fact.  A real blocker keeps macOS in ``now``; the reading queue is
+    suggested for ``later`` only because the same observation is combined with
+    no deadline, dependency or progress.
+    """
+    now = {
+        "macos": (
+            0,
+            "重要但缺少真机环境；4 次查看未推进不是降权证据",
+            ["engagement.views_7d=4", "progress.blocker=real_macos"],
+        ),
+        "lifecycle": (
+            1,
+            "回归结果已经完成，查看后可释放两条后续工作",
+            ["lifecycle.agent_activity=done_unread", "progress.tests=green"],
+        ),
+        "island-l2": (
+            2,
+            "这个方向选择会阻塞灵动岛与看板的同构实现",
+            ["lifecycle.agent_activity=needs_user", "progress.blocks=island_l3"],
+        ),
+    }
+    keep = {
+        "unified-ux": "主卡自身闲置，但当前 family 仍有两条活跃子线",
+        "ux-surface": "实现已完成，等待同一轮原型走查",
+        "ux-board": "验证正在运行，不需要打断用户",
+        "ux-island": "仍在聚焦台；方向确认由更具体的 L2 子卡承接",
+        "lifecycle-stop": "样本边界重要，但不高于已完成结果的查看",
+        "lifecycle-cleanup": "后台矩阵正在收敛，保持观察即可",
+        "performance": "在聚焦台中持续推进，当前无需用户输入",
+        "performance-hook": "报告待看，但没有阻塞当前路径",
+        "island": "实现正在运行，等待 L2 决策后再提升",
+        "sqlite": "迁移已完成，仍在 24 小时观察窗内",
+        "sqlite-fd": "观测窗口的决策可在本轮重点之后处理",
+        "sse": "回归完成，保持本周内查看",
+    }
+    later = {
+        "reading": "7 天打开 5 次仍未推进，且没有 deadline 或依赖；建议移出聚焦台",
+        "game": "明确暂缓到周末，不占据工作日注意力",
+        "game-input": "兴趣实验在跑，但不打断当前主线",
+    }
+    items = []
+    for index, item in enumerate(CARDS):
+        slug = item["slug"]
+        if slug in now:
+            lane = "now"
+            rank, rationale, evidence = now[slug]
+            confidence = 0.91 - index * 0.001
+        elif slug in keep:
+            lane = "keep"
+            rank = sum(1 for candidate in items if candidate["lane"] == lane)
+            rationale = keep[slug]
+            evidence = [f"lifecycle.agent_activity={item['activity']}", "progress.recent=true"]
+            confidence = 0.82
+        else:
+            lane = "later"
+            rank = sum(1 for candidate in items if candidate["lane"] == lane)
+            rationale = later.get(slug, "当前没有阻塞、期限或聚焦台承诺，先保留在库存")
+            evidence = [f"lifecycle.agent_activity={item['activity']}", "focus.member=false"]
+            confidence = 0.76
+        focus_suggestion = None
+        if item["id"] in FOCUS_CARD_IDS:
+            focus_suggestion = "remove" if slug == "reading" else "keep"
+        items.append(
+            {
+                "card_id": item["id"],
+                "card_revision": 3,
+                "lane": lane,
+                "rank": rank,
+                "rationale": rationale,
+                "evidence_refs": evidence,
+                "confidence": round(confidence, 2),
+                "focus_suggestion": focus_suggestion,
+            }
+        )
+    return {
+        "run_id": "triage-mock-20260812-01",
+        "input_digest": "mock:12-families:27-cards:revision-7",
+        "memory_revision": 4,
+        "generated_at": iso(1),
+        "state": "current",
+        "global_summary": "先处理一个真实环境阻塞，再查看一份已完成结果；其余运行项不打断。",
+        # Fixture-only copy of the authoritative Workbench read model.  The UI
+        # still treats Workbench as owner; this makes all three static surfaces
+        # render the same five-Card focus set before a terminal sync finishes.
+        "focus_card_ids": FOCUS_CARD_IDS,
+        "active_card_id": ACTIVE_CARD_ID,
+        "items": items,
+    }
+
+
 def dashboard_row(item: dict) -> dict:
     tasks = [
         {"id": f"{item['slug']}::{index}", "title": title, "status": status}
@@ -278,7 +386,8 @@ def seed() -> None:
         "default_agent": "codex",
         "main_workspaces": ["claude-stray", "desktop-shell", "control-plane"],
         "mock_scenario": True,
-        "mock_label": "隔离 MOCK · 12 families / 27 Cards",
+        "mock_label": "隔离 MOCK · 全局 AI 分诊 / 5 Card 聚焦台",
+        "triage_snapshot": triage_snapshot(),
     }
     (CACHE / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -360,11 +469,11 @@ def seed() -> None:
                 ),
             )
 
-    # Keep every mock Card addressable, but start on a child whose root has a
-    # different own status.  This makes parent/child isolation immediately
-    # visible and lets another family's child be reached with one click.
-    order = [item["id"] for item in CARDS]
-    active = "card::mock-ux-island"
+    # All 27 Cards remain addressable through the board/Atlas. Workbench owns
+    # only the user's finite focus set and keeps its stable mixed root/child
+    # order across activation.
+    order = FOCUS_CARD_IDS
+    active = ACTIVE_CARD_ID
     store.replace_workbench(
         order,
         active,

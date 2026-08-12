@@ -191,20 +191,64 @@
   .pcounts .gdone{color:var(--done)}
   .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
 
+  /* DD-060 prototype: one global triage snapshot, progressively disclosed.
+     Lifecycle color remains on the status icon; lane is expressed in words so
+     AI judgment never masquerades as another mechanical Card state. */
+  .triage-shell{max-width:1180px;margin:0 auto;padding-top:10px}
+  .triage-brief{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;margin:10px 0 14px;padding:15px 17px;border:1px solid var(--hair);border-radius:12px;background:var(--bg-row)}
+  .triage-kicker{font:9.5px/1.2 var(--mono);letter-spacing:.12em;color:var(--ink-faint);text-transform:uppercase}
+  .triage-summary{margin-top:6px;font-size:15px;line-height:1.5;color:var(--ink);font-weight:580}
+  .triage-guard{max-width:310px;padding-left:13px;border-left:2px solid var(--done);font-size:10.5px;line-height:1.5;color:var(--ink-dim)}
+  .triage-section{margin-top:13px}
+  .triage-section-head{display:flex;align-items:center;gap:9px;padding:5px 2px 8px}
+  .triage-section-head .triage-no{display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--needs-bg);color:var(--needs);font:650 10px var(--mono)}
+  .triage-section-head strong{font-size:12.5px;letter-spacing:.04em}
+  .triage-section-head small{font-size:10.5px;color:var(--ink-faint)}
+  .triage-section-head .rule{height:1px;flex:1;background:var(--hair-soft)}
+  .triage-now-list{display:flex;flex-direction:column;gap:5px}
+  .triage-card{appearance:none;width:100%;display:grid;grid-template-columns:22px minmax(210px,310px) minmax(0,1fr) auto;align-items:center;gap:13px;min-height:59px;padding:9px 13px;border:1px solid var(--hair-soft);border-radius:9px;background:var(--bg-row);color:inherit;text-align:left;font-family:var(--sans);cursor:pointer;transition:border-color .12s,background .12s,transform .12s}
+  .triage-card:hover{border-color:color-mix(in srgb,var(--needs) 48%,transparent);background:var(--bg-row-hover);transform:translateX(2px)}
+  .triage-card .tc-rank{font:600 10px var(--mono);color:var(--needs);text-align:center}
+  .triage-card .tc-main{min-width:0}.triage-card .tc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:620;color:var(--ink)}
+  .triage-card .tc-path{margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:9.5px/1.3 var(--mono);color:var(--ink-faint)}
+  .triage-card .tc-why{min-width:0;font-size:12px;line-height:1.45;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .triage-card .tc-why b{margin-right:6px;color:var(--needs);font:600 9px var(--mono);letter-spacing:.08em}
+  .triage-card .tc-action{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
+  .triage-card .tc-action em{font-style:normal;color:var(--run)}
+  .triage-focus{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+  .triage-focus-card{appearance:none;position:relative;min-width:0;min-height:73px;padding:10px 10px 9px;border:1px solid var(--hair-soft);border-radius:9px;background:transparent;color:inherit;text-align:left;font-family:var(--sans);cursor:pointer}
+  .triage-focus-card:hover{background:var(--bg-row-hover);border-color:var(--hair)}
+  .triage-focus-card.current{border-color:color-mix(in srgb,var(--run) 55%,transparent);background:var(--run-bg);box-shadow:inset 2px 0 0 var(--run)}
+  .triage-focus-card .tf-top{display:flex;align-items:center;gap:7px;min-width:0}
+  .triage-focus-card .tf-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;color:var(--ink)}
+  .triage-focus-card .tf-meta{margin:6px 0 0 17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:9px var(--mono);color:var(--ink-faint)}
+  .triage-focus-card .tf-suggest{position:absolute;right:7px;bottom:7px;padding:1px 5px;border-radius:4px;background:var(--needs-bg);font:8.5px var(--mono);color:var(--needs)}
+  .triage-fold{margin-top:7px;border:1px solid var(--hair-soft);border-radius:9px;overflow:hidden}
+  .triage-fold-head{appearance:none;width:100%;display:grid;grid-template-columns:90px minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 13px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;font-family:var(--sans)}
+  .triage-fold-head:hover{background:var(--bg-row-hover)}
+  .triage-fold-head strong{font-size:11.5px;color:var(--ink-dim)}
+  .triage-fold-head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
+  .triage-fold-head i{font-style:normal;font:10px var(--mono);color:var(--ink-faint);transition:transform .12s}
+  .triage-fold.open .triage-fold-head i{transform:rotate(90deg)}
+  .triage-fold-body{display:none;padding:0 7px 7px}.triage-fold.open .triage-fold-body{display:block}
+  .triage-fold-body .triage-card{min-height:48px;background:transparent;grid-template-columns:22px minmax(210px,310px) minmax(0,1fr) auto}
+  @media(max-width:980px){.triage-focus{grid-template-columns:repeat(2,minmax(0,1fr))}.triage-card{grid-template-columns:22px minmax(170px,260px) minmax(0,1fr)}.triage-card .tc-action{display:none}.triage-brief{grid-template-columns:1fr}.triage-guard{max-width:none}}
+  @media(max-width:620px){.triage-focus{grid-template-columns:1fr}.triage-card{grid-template-columns:20px minmax(0,1fr)}.triage-card .tc-why{grid-column:2}.triage-fold-head{grid-template-columns:75px minmax(0,1fr) auto}}
+
   /* tiers */
   .tier-head{display:flex;align-items:center;gap:11px;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
     color:var(--ink-faint);text-transform:uppercase;margin:20px 8px 4px;user-select:none}
   .tier-head .tx{white-space:nowrap}
   .tier-head::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
   .tier-head.side{opacity:.75}
-  .zone[data-tier="side"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-items:start}
-  .zone[data-tier="side"] .proj.current{grid-column:1/-1}
+  .zone[data-tier="side"]{display:grid;grid-template-columns:1fr;gap:6px;align-items:start}
+  .zone[data-tier="side"] .proj.current{grid-column:auto}
   .zone[data-tier="side"] .proj-head{padding:9px 12px}
   .zone[data-tier="side"] .pname{color:var(--ink-dim)}
   .zone[data-tier="side"] .proj.collapsed .pstrip{display:none}
   .zone[data-tier="side"] .proj.collapsed .proj-head{grid-template-columns:18px 14px 11px minmax(88px,1fr) auto auto}
   .zone[data-tier="side"] .proj.current{border-color:color-mix(in srgb,var(--run) 34%,transparent)}
-  @media(max-width:860px){.zone[data-tier="side"]{grid-template-columns:1fr}.zone[data-tier="side"] .proj.current{grid-column:auto}}
+  @media(max-width:860px){.zone[data-tier="side"]{grid-template-columns:1fr}}
 
   /* project stream line */
   .proj{margin-top:4px;border:1px solid transparent;border-radius:10px;background:transparent;transition:background .14s}
@@ -242,15 +286,8 @@
   .proj:not(.collapsed) .rows .row{position:relative}
   .proj:not(.collapsed) .rows .row::before{content:'';position:absolute;left:-19px;top:50%;width:13px;height:1.5px;background:var(--connector)}
   .proj.collapsed .rows{display:none}
-  /* A main workspace often holds 11–14 roots. On a wide display a single
-     full-width list is needless vertical scrolling: pair compact Card families
-     into two scan columns while any expanded detail temporarily spans both. */
-  @media(min-width:1280px){
-    .zone[data-tier="main"] .proj:not(.collapsed) .rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;column-gap:22px}
-    .zone[data-tier="main"] .proj:not(.collapsed) .family-board-item{min-width:0}
-    .zone[data-tier="main"] .proj:not(.collapsed) .family-board-item:has(.row.open){grid-column:1/-1}
-    .zone[data-tier="main"] .row{grid-template-columns:14px minmax(150px,230px) 1fr 52px 30px}
-  }
+  /* Inventory is deliberately one scan column. Density comes from collapsing
+     non-current workspaces, not from asking the eye to zig-zag across columns. */
   @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(86,211,182,0)}50%{box-shadow:0 0 8px 1px rgba(86,211,182,.6)}}
 
   /* row */
@@ -592,9 +629,8 @@
   body.surface-mode .family-nav-children .tside-item .ts-sub{display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item .ts-sub{display:block}
-  /* Every family stays expanded.  Non-current families are navigation, not
-     miniature toolbars: reveal destructive/merge actions only after that Card
-     becomes current so 20+ Cards remain readable in one compact rail. */
+  /* DD-060: the rail is the finite Workbench focus set. A non-current family
+     shows only focused members; the current family unfolds its full context. */
   body.surface-mode .family-nav-group:not(.current) .family-nav-children :is(.mbadge,.ts-merge,.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
@@ -1356,6 +1392,7 @@
   let SYNC = {};            // first-sync health {state,reason,log_tail} from /api/data
   let RETRANS = null;       // card re-translation progress {running,done,total} — drives #syncbar, same as first-sync
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
+  let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1677,7 +1714,9 @@
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+(SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
+    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+
+      JSON.stringify(TRIAGE?[TRIAGE.run_id,TRIAGE.input_digest,TRIAGE.state,TRIAGE.memory_revision,TRIAGE.focus_card_ids]:null)+
+      (SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
   // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
   function updateChatBadge(){
@@ -1733,12 +1772,15 @@
       LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
       SYNC=(d&&d.sync)||{}; WORKER_OK=!(d&&d.worker&&d.worker.ok===false);
       CFG=(d&&d.config)||{};
+      TRIAGE=(d&&d.triage_snapshot)||CFG.triage_snapshot||null;
+      document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
       const mockTag=document.getElementById('mockTag');
       if(mockTag){mockTag.hidden=!CFG.mock_scenario;mockTag.textContent=CFG.mock_label||'隔离 MOCK 数据';}
       const experienceBtn=document.getElementById('experienceBtn');
       if(experienceBtn)experienceBtn.hidden=!CFG.experience_mode;
       LANG=((CFG.lang||'').toLowerCase().slice(0,2)==='en')?'en':'zh';
       document.documentElement.lang = (LANG==='en')?'en':'zh-CN';
+      applyChromeLang();
       LOADED=true; buildRows(); refreshUI(); applySyncBar(); setConn(true);
       if(document.getElementById('termModal')&&!document.hidden) syncOpenTerminals();
     }catch(e){ setConn(false); }})();
@@ -1905,6 +1947,12 @@
     const vt=document.getElementById('viewtog');
     if(vt){const m={project:['v_project','按项目','v_project_title','按项目 · 快捷键 1'],attention:['v_attention','按注意力','v_attention_title','按注意力 · 快捷键 2'],archive:['v_archive','归档','v_archive_title','归档 · 快捷键 3']};
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
+    if(TRIAGE&&LANG!=='en'){
+      const attention=vt&&vt.querySelector('button[data-v="attention"]');
+      if(attention){attention.textContent='AI 分诊';attention.title='全局 AI 分诊 · 快捷键 2';}
+      const project=vt&&vt.querySelector('button[data-v="project"]');
+      if(project){project.textContent='全部 Card';project.title='全量库存 / Atlas · 快捷键 1';}
+    }
   }
   const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
     {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'完成',collapse:true},
@@ -2345,9 +2393,48 @@
     const look = SYNC.has_older ? `<button class="es-btn" onclick="extendWindow(30)">${t('es_look','载入更早(30 天)')}</button>` : '';
     return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button>${look}</div></div>`;
   }
+  function triageRows(){return DATA.allRows||DATA.rows||[];}
+  function triageRow(cardId){return triageRows().find(r=>r.id===cardId);}
+  function triageItem(cardId){return TRIAGE&&Array.isArray(TRIAGE.items)?TRIAGE.items.find(item=>item.card_id===cardId):null;}
+  function triageRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
+  function triagePath(r){if(!r)return 'Card';const parent=r.parent_id&&triageRow(r.parent_id);return parent?`${parent.name} / ${r.name}`:(r.ws||'Card');}
+  function triageCardEl(item,index,compact){const r=triageRow(item.card_id);if(!r)return '';
+    const sid=triageRoute(r),mechanical=(BANDS.find(b=>b.key===r.band)||{}).label||r.band||'闲置';
+    return `<button class="triage-card${compact?' compact':''}" data-triage-card="${esc(item.card_id)}" data-triage-lane="${esc(item.lane)}" onclick="openTerminal(event,'${esc(sid)}')">`+
+      `<span class="tc-rank">${compact?'·':String(index+1).padStart(2,'0')}</span>`+
+      `<span class="tc-main"><span class="tc-name">${esc(r.name||item.card_id)}</span><span class="tc-path">${esc(triagePath(r))} · ${esc(mechanical)}</span></span>`+
+      `<span class="tc-why"><b>AI 判断</b>${esc(item.rationale||'保持当前层级')}</span>`+
+      `<span class="tc-action">${statusIcon(r.band,11)} <em>打开工作面 ›</em></span></button>`;}
+  function triageFocusEl(cardId){const r=triageRow(cardId),item=triageItem(cardId);if(!r)return '';
+    const activeSid=WORKBENCH.tabs().active||'',activeRow=activeSid&&findRowForSid(activeSid);
+    const activeId=(activeRow&&activeRow.id)||(TRIAGE&&TRIAGE.active_card_id)||'';
+    const remove=item&&item.focus_suggestion==='remove';
+    return `<button class="triage-focus-card${activeId===cardId?' current':''}" data-focus-card="${esc(cardId)}" data-triage-lane="${esc((item&&item.lane)||'keep')}" onclick="openTerminal(event,'${esc(triageRoute(r))}')">`+
+      `<span class="tf-top">${statusIcon(r.band,10)}<span class="tf-name">${esc(r.name)}</span></span>`+
+      `<span class="tf-meta">${esc((item&&item.lane)==='now'?'现在':(item&&item.lane)==='later'?'稍后':'保持')} · ${esc(r.parent_id?'子卡':r.ws||'主卡')}</span>`+
+      (remove?`<span class="tf-suggest">AI 建议移出</span>`:'')+`</button>`;}
+  function toggleTriageFold(button){button.closest('.triage-fold')?.classList.toggle('open');}
+  function renderTriageAttention(){
+    const items=(TRIAGE.items||[]).filter(item=>triageRow(item.card_id));
+    const byLane=lane=>items.filter(item=>item.lane===lane).sort((a,b)=>(a.rank||0)-(b.rank||0));
+    const now=byLane('now').slice(0,3),keep=byLane('keep'),later=byLane('later');
+    const focusIds=(WORKBENCH.tabs().sids||[]).map(sid=>findRowForSid(sid)?.id).filter(Boolean);
+    const focus=[...new Set(focusIds.length?focusIds:(TRIAGE.focus_card_ids||[]))].slice(0,5);
+    const fold=(lane,label,rows,hint)=>`<section class="triage-fold" data-triage-fold="${lane}"><button class="triage-fold-head" onclick="toggleTriageFold(this)"><strong>${label} · ${rows.length}</strong><span>${esc(hint)}</span><i>›</i></button><div class="triage-fold-body">${rows.map((item,index)=>triageCardEl(item,index,true)).join('')}</div></section>`;
+    mini.innerHTML='';
+    board.innerHTML=`<div class="triage-shell" data-triage-run="${esc(TRIAGE.run_id||'')}">`+
+      `<section class="triage-brief"><div><div class="triage-kicker">GLOBAL TRIAGE · ${TRIAGE.state==='stale'?'已过期':'刚刚更新'}</div><div class="triage-summary">${esc(TRIAGE.global_summary||'先处理真正阻塞你的事。')}</div></div>`+
+      `<div class="triage-guard">机械状态实时保留 · 已读不会自动降权<br>AI 只调节展示，不改变 Card 生命周期</div></section>`+
+      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">1</span><strong>现在</strong><small>最多 3 件 · 需要你真正介入</small><span class="rule"></span></div><div class="triage-now-list">${now.map(triageCardEl).join('')}</div></section>`+
+      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">2</span><strong>聚焦台</strong><small>${focus.length} / 5 · 由你决定的并发上限</small><span class="rule"></span></div><div class="triage-focus">${focus.map(triageFocusEl).join('')}</div></section>`+
+      `<section class="triage-section"><div class="triage-section-head"><span class="triage-no">3</span><strong>渐进收起</strong><small>可找回，不抢首屏</small><span class="rule"></span></div>${fold('keep','保持关注',keep,'后台运行、近期结果与下一轮事项')}${fold('later','稍后 / 库存',later,'没有消失；需要时从全部 Card 找回')}</section>`+
+      `</div>`;
+  }
+
   // ATTENTION view
   function renderAttention(){mini.innerHTML='';let html='';
     if(!DATA.rows.length){board.innerHTML=emptyStateHTML();return;}
+    if(TRIAGE&&Array.isArray(TRIAGE.items)){renderTriageAttention();return;}
     BANDS.forEach(b=>{const rows=DATA.rows.filter(r=>r.band===b.key).sort((x,y)=>y.idle_secs-x.idle_secs);
       if(!rows.length)return; if(b.collapse){html+=collapsedBand(b.key);return;}
       html+=`<section class="band" data-band="${b.key}"><div class="band-head"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span><span class="rule"></span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;});
@@ -2408,7 +2495,7 @@
     let html='';
     const zone=(tier,label,arr)=>{
       if(!arr.length)return '';
-      let topOpen = tier==='main'; // mainline stays broad; a focused side workspace spans both columns
+      let topOpen = false; // inventory stays quiet; only the current workspace opens
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
         `<div class="zone" data-tier="${tier}">`+arr.map((p,i)=>streamLine(p,(topOpen&&i===0)||p.current)).join('')+`</div>`;
     };
@@ -2543,7 +2630,7 @@
     mini.querySelectorAll('.atlas-root,.atlas-child').forEach(n=>n.addEventListener('click',e=>{const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     const mh=mini.querySelector('.mind-head');
     if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}});
-    try{if((localStorage.getItem('cockpit-mind')||'o')==='c')mini.classList.add('mclosed');}catch(e){}
+    try{if((localStorage.getItem('cockpit-mind')||(TRIAGE?'c':'o'))==='c')mini.classList.add('mclosed');}catch(e){}
     if(location.hash.indexOf('open')>=0){const m=location.hash.match(/open=?(\d+)?/),rows=board.querySelectorAll('.row'),idx=m&&m[1]?parseInt(m[1]):0;if(rows[idx])rows[idx].classList.add('open');}
     // re-apply preserved UI state so a background refresh never collapses your view
     board.querySelectorAll('.proj').forEach(sec=>{const v=PCOLLAPSE[sec.dataset.ws];if(v==='o')sec.classList.remove('collapsed');else if(v==='c')sec.classList.add('collapsed');});
@@ -3954,8 +4041,19 @@
     const familyKey=r=>r&&(r.id||familyRootSid(route(r)))||'';
     const activeRow=findRowForSid(sid),activeKey=activeRow&&(activeRow.id||route(activeRow))||sid;
     const currentFamilyKey=familyKey(currentFam.root);
-    const families=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
-    if(!families.some(f=>familyKey(f.root)===currentFamilyKey))families.unshift(currentFam);
+    const allFamilies=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
+    if(!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
+    const savedFocus=(WORKBENCH.tabs().sids||[]).map(value=>findRowForSid(value)?.id).filter(Boolean);
+    const focusIds=[...new Set(savedFocus.length?savedFocus:((TRIAGE&&TRIAGE.focus_card_ids)||[]))];
+    const focusSet=new Set(focusIds),focusIndex=new Map(focusIds.map((id,index)=>[id,index]));
+    const familyFocusRank=fam=>Math.min(
+      focusIndex.has(fam.root.id)?focusIndex.get(fam.root.id):999,
+      ...fam.kids.filter(k=>focusIndex.has(k.id)).map(k=>focusIndex.get(k.id))
+    );
+    const families=TRIAGE?allFamilies.filter(fam=>
+      familyKey(fam.root)===currentFamilyKey||focusSet.has(fam.root.id)||fam.kids.some(k=>focusSet.has(k.id))
+    ).map(fam=>familyKey(fam.root)===currentFamilyKey?fam:{...fam,kids:fam.kids.filter(k=>focusSet.has(k.id))})
+      .sort((a,b)=>familyFocusRank(a)-familyFocusRank(b)):allFamilies;
     const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
@@ -4011,9 +4109,18 @@
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
       return h+`</section>`;
     };
-    const totalCards=families.reduce((n,f)=>n+1+f.kids.length,0);
+    const inventoryCards=families.reduce((n,f)=>n+1+f.kids.length,0);
+    const totalCards=TRIAGE?(focusIds.length||inventoryCards):inventoryCards;
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
-    let html=`<div class="tside-context"><div class="ws-kicker">CARD NAVIGATOR</div><div class="ws-nav-title">全部 Card</div><div class="ws-nav-meta">${families.length} 个家族 · ${totalCards} 张卡</div><div class="ws-nav-guide">所有 family 已展开 · 直接点任一子卡，不用先点父卡</div></div><div class="tside-children">`;
+    const nav=TRIAGE?{
+      kicker:'ATTENTION WORKBENCH',title:`聚焦台 · ${totalCards} / 5`,
+      meta:`${families.length} 个 family · 当前 family 展开`,
+      guide:'只放你正在并发的 Card；焦点子卡可一跳直达，不用先点父卡；全部库存留在看板 Atlas。',
+    }:{
+      kicker:'CARD NAVIGATOR',title:'全部 Card',meta:`${families.length} 个家族 · ${totalCards} 张卡`,
+      guide:'所有 family 已展开 · 直接点任一子卡，不用先点父卡',
+    };
+    let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${nav.title}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children"${TRIAGE?' data-focus-nav="true"':''}>`;
     html+=families.map(familyHtml).join('')+`</div>`;
     if(deliveryMapActive&&StrayDeliveryMap.sideFootHtml)html+=StrayDeliveryMap.sideFootHtml();
     side.innerHTML=html;

@@ -38,6 +38,17 @@ def test_visual_seed_models_realistic_card_families_and_attention(tmp_path):
     assert {item["agent_activity"] for item in cards} == {
         "needs_user", "done_unread", "running", "idle",
     }
+    triage = config["triage_snapshot"]
+    assert triage["state"] == "current"
+    assert len(triage["items"]) == 27
+    assert {item["lane"] for item in triage["items"]} == {
+        "now", "keep", "later",
+    }
+    by_triage_id = {item["card_id"]: item for item in triage["items"]}
+    assert by_triage_id["card::mock-macos"]["lane"] == "now"
+    assert "4 次查看未推进不是降权证据" in by_triage_id["card::mock-macos"]["rationale"]
+    assert by_triage_id["card::mock-reading"]["lane"] == "later"
+    assert by_triage_id["card::mock-reading"]["focus_suggestion"] == "remove"
 
     parent = next(item for item in cards if item["id"] == "card::mock-unified-ux")
     child = next(item for item in cards if item["id"] == "card::mock-ux-island")
@@ -56,8 +67,14 @@ def test_visual_seed_models_realistic_card_families_and_attention(tmp_path):
     ).fetchone()
     assert len(rows) == 27
     assert sum(bool(row["parent_id"]) for row in rows) == 15
-    assert workbench["active_card_id"] == "card::mock-ux-island"
-    assert len(json.loads(workbench["open_card_ids"])) == 27
+    assert workbench["active_card_id"] == "card::mock-macos"
+    assert json.loads(workbench["open_card_ids"]) == [
+        "card::mock-macos",
+        "card::mock-lifecycle",
+        "card::mock-island-l2",
+        "card::mock-performance",
+        "card::mock-reading",
+    ]
 
 
 if __name__ == "__main__":

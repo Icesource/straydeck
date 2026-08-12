@@ -68,7 +68,7 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
 
-test('Family Atlas uses compact root-child routes and side workspaces scan in two columns', async ({ page }) => {
+test('Family Atlas uses compact root-child routes and inventory scans in one quiet column', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.addInitScript(() => {
     localStorage.setItem('cockpit-view-mig', '1');
@@ -113,14 +113,14 @@ test('Family Atlas uses compact root-child routes and side workspaces scan in tw
     columns: getComputedStyle(zone).gridTemplateColumns.split(' ').length,
     tops: [...zone.querySelectorAll(':scope > .proj')].map(e => Math.round(e.getBoundingClientRect().top)),
   }));
-  expect(wide.columns).toBe(2);
-  expect(new Set(wide.tops).size).toBeLessThanOrEqual(7);
+  expect(wide.columns).toBe(1);
+  expect(new Set(wide.tops).size).toBe(12);
 
   await page.setViewportSize({ width: 820, height: 1000 });
   expect(await page.locator('.zone[data-tier="side"]').evaluate(zone => getComputedStyle(zone).gridTemplateColumns.split(' ').length)).toBe(1);
 });
 
-test('a 12-family mainline pairs compact roots into scan columns without breaking details', async ({ page }) => {
+test('a 12-family mainline uses one scan column without breaking details', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.addInitScript(() => {
     localStorage.setItem('cockpit-view-mig', '1'); localStorage.setItem('cockpit-view', 'project');
@@ -136,12 +136,13 @@ test('a 12-family mainline pairs compact roots into scan columns without breakin
   });
   await page.goto(COCKPIT);
   await page.waitForFunction(() => document.querySelectorAll('.zone[data-tier="main"] .family-board-item').length === 12);
+  await page.locator('.zone[data-tier="main"] .proj-head').click();
   const layout = await page.locator('.zone[data-tier="main"] .rows').evaluate(rows => ({
     columns: getComputedStyle(rows).gridTemplateColumns.split(' ').length,
     distinctTops: new Set([...rows.querySelectorAll(':scope > .family-board-item')].map(e => Math.round(e.getBoundingClientRect().top))).size,
   }));
-  expect(layout.columns).toBe(2);
-  expect(layout.distinctTops).toBe(6);
+  expect(layout.columns).toBe(1);
+  expect(layout.distinctTops).toBe(12);
   const first = page.locator('.zone[data-tier="main"] .family-board-item').first();
   await first.locator('.row').click();
   await expect(first.locator('.detail')).toBeVisible();

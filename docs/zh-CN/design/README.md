@@ -37,6 +37,7 @@ Card 身份、Conversation、运行状态、删除和子卡关系只有一份权
 | [DD-057](../../design/DD-057-day-zero-onboarding.md) | Day-zero 安装、近期会话同步与第一张卡引导 | **已实施** |
 | [DD-058](../../design/DD-058-delivery-dependency-map.md) | 以 MR 合并主线组织交付依赖与资源附件 | **功能分支已实现** |
 | [DD-059](../../design/DD-059-card-and-agent-lifecycle.md) | 唯一的 Card、Conversation、Runtime、Turn、Attention、删除与子卡生命周期模型 | **已实施** |
+| [DD-060](../../design/DD-060-global-attention-triage.md) | 全局 AI 注意力分诊、revision 快照与有边界的持久记忆 | **提议，等待原型验证** |
 
 ## 模板
 

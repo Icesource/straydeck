@@ -43,6 +43,23 @@ const LIVE = {
   s7: { status: 'idle' },
 };
 
+const TRIAGE_DATA = {
+  ...DATA,
+  config: { triage_snapshot: {
+    run_id: 'triage-test-1', state: 'current',
+    global_summary: '先看一个完成结果，再处理一个真实阻塞。',
+    active_card_id: 'c5a', focus_card_ids: ['c5a', 'c1', 'c3', 'c6', 'c7'],
+    items: [
+      { card_id: 'c5a', lane: 'now', rank: 0, rationale: '子卡结果阻塞当前交付' },
+      { card_id: 'c1', lane: 'now', rank: 1, rationale: '需要你确认落地边界' },
+      { card_id: 'c3', lane: 'keep', rank: 0, rationale: 'AI 正在运行，不需要打断' },
+      { card_id: 'c6', lane: 'keep', rank: 1, rationale: '仍在聚焦台观察' },
+      { card_id: 'c7', lane: 'later', rank: 0, rationale: '近期无期限与依赖' },
+      { card_id: 'c2', lane: 'later', rank: 1, rationale: '本轮不处理' },
+    ],
+  } },
+};
+
 async function mount(page, { data = DATA, live = LIVE } = {}) {
   await page.addInitScript(({ data, live }) => {
     window.__MOCK_CALLS = [];
@@ -113,6 +130,28 @@ test('L1 微型家族图:7张主卡有短名,下排用2个小点显示子卡状�
   await expect(page.locator('#spectrum .radar-name').first()).not.toBeEmpty();
   // 注意力一等公民:按分带分组,不按目录 → 3 个分带组(needs/running/idle)
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
+});
+
+test('DD-060: L1 当前焦点、L2 下一件+5卡聚焦台、L3 同一分诊快照', async ({ page }) => {
+  await mount(page, { data: TRIAGE_DATA, live: LIVE });
+
+  await expect(page.locator('#spectrum .triage-glance')).toContainText('DD-044');
+  await expect(page.locator('#spectrum .triage-glance')).toContainText('下一件 2');
+  await expect(page.locator('#l2list .triage-next .row')).toContainText('DD-044 桌面壳');
+  await expect(page.locator('#l2list .focus-switch')).toHaveCount(5);
+  await expect(page.locator('#l2list .focus-switch.current')).toContainText('DD-044');
+  await expect(page.locator('#l2more')).toContainText('这一轮分诊');
+
+  await page.evaluate(() => window.__island.setLevel(3));
+  await expect(page.locator('#l3all')).toHaveText('本轮注意力');
+  await expect(page.locator('#mind .it-now .row')).toHaveCount(2);
+  await expect(page.locator('#mind .it-focus .focus-switch')).toHaveCount(5);
+  await expect(page.locator('#mind .it-fold')).toContainText('保持 2');
+  await expect(page.locator('#mind .it-fold')).toContainText('稍后 2');
+
+  await page.locator('#mind .it-now .row', { hasText: 'DD-044 桌面壳' }).click();
+  const opened = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
+  expect(opened.find(c => c.args.sid === 's5a')).toBeTruthy();
 });
 
 test('L1 主卡短名有可读基线,家族节点包住所有子卡状态点', async ({ page }) => {
