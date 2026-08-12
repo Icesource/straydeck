@@ -23,16 +23,16 @@
    现状 `sessions: 1, status: paused`，会话已就地还回并随 carry-forward 保留。
 
 2. **任务假设的安全网 `restore_lost_sessions()` 已不在代码里**。
-   它在 1775d20 加入，DD-033(72fe8c4「Layer-2 全面机械化，AI 路径与九道防御
+   它在 1775d20 加入；随后 Layer-2 全面机械化（72fe8c4），AI 路径与九道防御
    工序删除」)随旧 classify.py AI 路径一并删除。当前**无 sessions 掏空守卫**。
 
 3. **但裸奔无风险——掏空的元凶已结构性消除**。
    掏空 bug 的来源是旧 Layer-2 的 **AI 分类**会「忘记」把会话列进卡。
-   DD-033 后由 `_assemble.py` 机械装配，每卡硬编 `"sessions": [sid]`
+   机械化后由 `_assemble.py` 装配，每卡硬编 `"sessions": [sid]`
    (`bin/_assemble.py:257`)——确定性，非 AI 决策。没有 actor 再能掏空。
 
 ## 处置
 
 用户决定：**只交审计结论，不补守卫**(2026-06-15)。
-守卫防的是已被 DD-033 删除的 AI 路径，重新实现属冗余。
+守卫防的是已被删除的旧 AI 路径，重新实现属冗余。
 若未来重新引入任何 AI 改写 dashboard 的路径，需同步重建该守卫。

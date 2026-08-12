@@ -2,7 +2,8 @@
 
 **Status**: Design 定稿(grill 收敛 2026-06-21,实现中)
 **Author**: Claude (with user)
-**相关**: DD-018(webterminal 底座)、DD-040(多端 LAN)、外部 [Happy](https://github.com/slopus/happy)
+**相关**: [DD-059](DD-059-card-and-agent-lifecycle.md)（Runtime/Workbench）、
+DD-040（多端 LAN）、外部 [Happy](https://github.com/slopus/happy)
 
 ## Why / 定位
 多端的「驱动」交给 Happy(它一进程多客户端,手机/桌面无缝切、E2E、推送),

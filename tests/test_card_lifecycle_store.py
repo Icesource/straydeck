@@ -101,6 +101,43 @@ def test_late_turn_completion_cannot_overwrite_new_running_turn(store, tmp_path)
     assert card["activity_turn_id"] == "turn::new"
 
 
+def test_completion_recovers_turn_when_start_event_was_before_cutover(store, tmp_path):
+    card_id = make_card(store)
+    bind(store, card_id, "sid-cutover", tmp_path / "rollout-cutover.jsonl")
+    active_runtime = runtime(store, card_id)
+
+    store.apply_lifecycle(
+        card_id, "TurnCompleted", runtime_id=active_runtime["id"],
+        turn_id="turn::cutover", event_id="cutover::complete")
+
+    card = store.card(card_id)
+    recovered = card["turns"][-1]
+    assert (card["agent_activity"], card["activity_turn_id"]) == (
+        "done_unread", "turn::cutover")
+    assert recovered["id"] == "turn::cutover"
+    assert recovered["runtime_id"] == active_runtime["id"]
+    assert recovered["outcome"] == "completed"
+    assert store.audit()["ok"] is True
+
+
+def test_missing_old_completion_cannot_overwrite_current_running_turn(store, tmp_path):
+    card_id = make_card(store)
+    bind(store, card_id, "sid-current", tmp_path / "rollout-current.jsonl")
+    active_runtime = runtime(store, card_id)
+    store.apply_lifecycle(
+        card_id, "TurnStarted", runtime_id=active_runtime["id"],
+        turn_id="turn::current", event_id="current::start")
+
+    store.apply_lifecycle(
+        card_id, "TurnCompleted", runtime_id=active_runtime["id"],
+        turn_id="turn::missing-old", event_id="missing-old::complete")
+
+    card = store.card(card_id)
+    assert (card["agent_activity"], card["activity_turn_id"]) == (
+        "running", "turn::current")
+    assert {row["id"] for row in card["turns"]} == {"turn::current"}
+
+
 def test_session_end_and_legacy_idle_hook_cannot_create_idle(store):
     card_id = make_card(store)
     store.record_attention(

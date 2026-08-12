@@ -103,12 +103,12 @@ before it. **Do not remove without understanding what serve.py:1027 guards.**
 
 ### 3. `apply_initiative_links` + `initiative_links.json` + `load_initiative_links`
 
-**Claim:** pivot debris (DD-016 merges).
+**Claim:** pivot debris（早期 Card 合并模型）。
 
 **Reality: live durable-merge feature** with a write endpoint and re-apply on every run.
 
 ```
-bin/classify.py:51   LINKS_FILE = CACHE_DIR / "initiative_links.json"  # DD-016 durable merges
+bin/classify.py:51   LINKS_FILE = CACHE_DIR / "initiative_links.json"  # legacy durable merges
 bin/classify.py:615  def apply_initiative_links(mindmap) -> int
 bin/classify.py:2212 merged_n = apply_initiative_links(new_mm)         # main pipeline
 bin/serve.py:1404    # endpoint records a user-declared merge into initiative_links.json
@@ -139,7 +139,7 @@ Live in the main pipeline. Repairs truncated session ids — directly relevant t
 card=session identity model (a card's identity *is* its session id), so removing it
 would risk identity bugs.
 
-### 6. The `thread` level (DD-014 three-tier)
+### 6. The historical `thread` level
 
 **Claim:** thread hierarchy is pivot debris.
 

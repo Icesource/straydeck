@@ -3,7 +3,7 @@
 **Status**: Design 定稿(grill 收敛 2026-06-24,待实现)
 **Author**: Claude (with user)
 **相关**: DD-021/035(外部资源采集 + 实查)、DD-025/031(子卡 spawn + 合并闭环)、
-DD-020(注意力分带)、DD-018(webterminal)、resource-context.py(本卡资源喂 agent)
+[DD-059](DD-059-card-and-agent-lifecycle.md)（注意力/Workbench）、resource-context.py（本卡资源喂 Agent）
 
 ## Why / 价值
 

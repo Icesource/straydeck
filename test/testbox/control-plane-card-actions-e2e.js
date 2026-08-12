@@ -141,7 +141,7 @@ async function main() {
         ),
         'read parked state',
       );
-      return card?.parked_until === wakeAt && state.card?.work_state === 'parked';
+      return card?.snoozed_until === wakeAt && state.card?.work_state === 'snoozed';
     });
     console.log('phase: parked');
 
@@ -159,7 +159,7 @@ async function main() {
         ),
         'read active state',
       );
-      return card && !card.parked_until && state.card?.work_state === 'active';
+      return card && !card.snoozed_until && state.card?.work_state === 'active';
     });
     console.log('phase: active');
 
@@ -210,7 +210,7 @@ async function main() {
         'read deleted state',
       );
       return !cards(data).some(card => card.id === cardId) &&
-        state.card?.work_state === 'deleted';
+        Boolean(state.card?.deleted_at);
     });
 
     const audit = await json(

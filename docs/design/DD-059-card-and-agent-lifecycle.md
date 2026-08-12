@@ -761,6 +761,14 @@ WebView revision、父子卡和删除 E2E。只测 mock Store 或浏览器快照
 - 其他 DD 只能引用本文，不能增加新的卡片状态或 writer；
 - 历史证据放 Git history、fixture 或 issue，不复制第二套状态模型；
 - `AGENTS.md` 和架构文档只保留摘要与本文链接，冲突时以本文为准。
+- `tests/test_document_authority.py` 阻止其他现行文档重新引用已删除的生命周期 DD，
+  并确保版本化的工程入口只指向本文件这一份生命周期权威。
+
+迁移/上线边界允许首个可见事件是一个已有前台 Runtime 的 `TurnCompleted/TurnFailed`：
+当精确 Runtime、Card 当前指针和 upstream Turn id 一致时，Store 必须在同一事务中补建
+recovered Turn 再提交 activity；不能让 Card 指向不存在的 Turn。历史坏指针只可由
+`bin/control-plane.py migrate` 根据已提交 completion event + 精确 Runtime 证据修复，
+证据不全则报告 unresolved，禁止猜测。
 
 被本文吸收并删除的旧规范：
 

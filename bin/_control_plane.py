@@ -1330,15 +1330,58 @@ class Store:
                             runtime_id, turn_id, now,
                         ),
                     )
-            elif event_type in {"TurnCompleted", "TurnFailed"} and turn:
+            elif event_type in {"TurnCompleted", "TurnFailed"}:
                 outcome = "completed" if event_type == "TurnCompleted" else "failed"
-                con.execute(
-                    "UPDATE turns SET finished_at=COALESCE(finished_at,?),"
-                    "outcome=COALESCE(outcome,?) WHERE id=?",
-                    (now, outcome, turn_id),
-                )
-                if (projection.activity_turn_id != turn_id
-                        or (runtime_id and projection.activity_runtime_id != runtime_id)):
+                recovered_turn = False
+                # A deploy/schema cutover can happen after the foreground
+                # prompt began but before its UserPromptSubmit fact reached
+                # the new control plane.  The later completion still carries
+                # the exact current Runtime and upstream Turn id.  Recover the
+                # missing Turn ledger row atomically instead of letting the
+                # Card projection point at a Turn which does not exist.
+                #
+                # Do not recover over a different currently-running Turn: that
+                # is a genuinely late completion and must remain stale.
+                if (not turn and turn_id and runtime and not stale_pointer
+                        and not runtime["stopped_at"]):
+                    conflicting_pointer = (
+                        (projection.activity_turn_id
+                         and projection.activity_turn_id != turn_id)
+                        or (projection.activity_runtime_id
+                            and projection.activity_runtime_id != runtime_id)
+                    )
+                    if conflicting_pointer:
+                        stale_pointer = True
+                    else:
+                        con.execute(
+                            "INSERT INTO turns"
+                            "(id,card_id,conversation_id,runtime_id,"
+                            "upstream_turn_id,started_at,finished_at,outcome) "
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                            (
+                                turn_id, card_id,
+                                runtime["conversation_id"]
+                                or row["current_conversation_id"],
+                                runtime_id, turn_id, now, now, outcome,
+                            ),
+                        )
+                        turn = con.execute(
+                            "SELECT * FROM turns WHERE id=?", (turn_id,),
+                        ).fetchone()
+                        recovered_turn = True
+                if turn:
+                    con.execute(
+                        "UPDATE turns SET finished_at=COALESCE(finished_at,?),"
+                        "outcome=COALESCE(outcome,?) WHERE id=?",
+                        (now, outcome, turn_id),
+                    )
+                    if (not recovered_turn and not stale_pointer
+                            and (projection.activity_turn_id != turn_id
+                                 or (runtime_id
+                                     and projection.activity_runtime_id
+                                     != runtime_id))):
+                        stale_pointer = True
+                else:
                     stale_pointer = True
             elif event_type == "TurnAcknowledged" and turn:
                 con.execute(

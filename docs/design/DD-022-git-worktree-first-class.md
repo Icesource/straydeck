@@ -3,8 +3,8 @@
 **Status**: Proposed (design; not yet implemented)
 **Author**: Claude (with user)
 **Date**: 2026-06-06
-**Predecessors**: DD-018 (session interaction / single-driver), DD-021 (resources),
-project pivot "card = one session"
+**Dependencies**: DD-021（资源）与
+[DD-059](DD-059-card-and-agent-lifecycle.md)（稳定 Card、单前台 Runtime）
 
 ## Why (the user's words)
 
@@ -44,9 +44,8 @@ Two concrete problems today:
 
 **Key takeaway:** the worktree association must be **mechanical, from the session's
 cwd** (which the cockpit already reads from the jsonl) — never AI-extracted. And our
-existing single-driver invariant (DD-018) is the same hazard Claude Code documents,
-so we're philosophically aligned: extend it to "single driver per *worktree*", not
-just per session.
+existing single-Runtime invariant (DD-059) addresses the same hazard Claude Code
+documents; worktree sharing adds a separate cross-Card conflict warning.
 
 ## Proposal
 
@@ -89,8 +88,8 @@ for the new task instead of a bare `cd`.
   「这些任务在同一个 worktree，别并行对话修改」(they race files + the git index).
   Detection is mechanical (same resolved worktree root). This is the user's
   "显示关联 + 警示" ask.
-- Tie into the **single-driver gate** (DD-018): the gate already blocks a second
-  `resume` of a live session. Extend the *warning* (not a hard block) to "another
+- Tie into DD-059's **single foreground Runtime gate**: it already blocks a second
+  driver for one Card. Extend the *warning* (not a hard block) to "another
   live session is editing this worktree".
 - Optional **worktree column/lens**: list worktrees, each with its card(s), branch,
   and dir (one-click `cd`/open) — makes worktree usage "natural and clear".

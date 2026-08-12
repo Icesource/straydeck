@@ -31,6 +31,96 @@ _RESUME = {
 _BIRTH_SOURCES = frozenset({"startup", "clear", "fork", "external", "import"})
 
 
+def reconcile_activity_evidence(store: Store) -> dict[str, Any]:
+    """Repair Card activity pointers from already-committed causal events.
+
+    DD-059 was deployed while some foreground turns were already running.  A
+    completion Hook can therefore be the first event the new schema sees.  An
+    early implementation updated the Card projection but created a Turn row
+    only when the start event had previously arrived.  Repair only when the
+    event ledger, exact Runtime and Card pointers all agree; otherwise report
+    the row instead of guessing.
+    """
+    repaired: list[dict[str, str]] = []
+    unresolved: list[dict[str, str]] = []
+    with store.transaction() as con:
+        rows = con.execute(
+            "SELECT c.* FROM cards c "
+            "LEFT JOIN runtimes r ON r.id=c.activity_runtime_id "
+            "LEFT JOIN turns t ON t.id=c.activity_turn_id "
+            "WHERE (c.activity_runtime_id IS NOT NULL AND "
+            "(r.id IS NULL OR r.card_id!=c.id)) OR "
+            "(c.activity_turn_id IS NOT NULL AND "
+            "(t.id IS NULL OR t.card_id!=c.id))"
+        ).fetchall()
+        for card in rows:
+            card_id = str(card["id"])
+            runtime_id = str(card["activity_runtime_id"] or "")
+            turn_id = str(card["activity_turn_id"] or "")
+            runtime = con.execute(
+                "SELECT * FROM runtimes WHERE id=? AND card_id=? AND generation=?",
+                (runtime_id, card_id, int(card["generation"])),
+            ).fetchone()
+            existing_turn = con.execute(
+                "SELECT * FROM turns WHERE id=?", (turn_id,),
+            ).fetchone()
+            evidence = None
+            if runtime and not existing_turn:
+                for event in con.execute(
+                        "SELECT * FROM events WHERE card_id=? AND "
+                        "type IN ('TurnCompleted','TurnFailed') "
+                        "ORDER BY seq DESC", (card_id,)):
+                    try:
+                        payload = json.loads(event["payload_json"] or "{}")
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if (str(payload.get("runtime_id") or "") == runtime_id
+                            and str(payload.get("turn_id") or "") == turn_id):
+                        evidence = (event, payload)
+                        break
+            if not evidence:
+                unresolved.append({
+                    "card_id": card_id,
+                    "runtime_id": runtime_id,
+                    "turn_id": turn_id,
+                })
+                continue
+            event, _payload = evidence
+            outcome = "completed" if event["type"] == "TurnCompleted" else "failed"
+            con.execute(
+                "INSERT INTO turns"
+                "(id,card_id,conversation_id,runtime_id,upstream_turn_id,"
+                "started_at,finished_at,outcome) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    turn_id, card_id,
+                    runtime["conversation_id"] or card["current_conversation_id"],
+                    runtime_id, turn_id, event["created_at"],
+                    event["created_at"], outcome,
+                ),
+            )
+            store._event(
+                con, "MigrationTurnRecovered", card_id=card_id,
+                attempt_id=card["current_attempt_id"],
+                generation=int(card["generation"]),
+                payload={
+                    "runtime_id": runtime_id,
+                    "turn_id": turn_id,
+                    "source_event_id": event["event_id"],
+                },
+                event_id="migration::dd059::recovered-turn::" + turn_id,
+            )
+            repaired.append({
+                "card_id": card_id,
+                "runtime_id": runtime_id,
+                "turn_id": turn_id,
+            })
+    return {
+        "ok": not unresolved,
+        "repaired": repaired,
+        "unresolved": unresolved,
+    }
+
+
 def verified_transcript(path: os.PathLike[str] | str,
                         expected_agent: str | None = None) -> dict[str, str] | None:
     """Return physical Agent/SID proof, never an identity guessed from a path.
@@ -495,8 +585,10 @@ def reconcile_conversation_evidence(
         except Exception as error:  # reported; caller decides whether to cut over
             runtime_errors.append({"card_id": card_id, "error": str(error)})
 
+    activity = reconcile_activity_evidence(store)
+
     return {
-        "ok": not conflicts and not runtime_errors,
+        "ok": not conflicts and not runtime_errors and activity["ok"],
         "verified_conversations": len(evidence),
         "removed_invalid_conversations": removed_conversations,
         "rejected_paths": rejected_paths,
@@ -505,5 +597,6 @@ def reconcile_conversation_evidence(
         "registered_runtimes": registered,
         "adopted_runtimes": adopted,
         "runtime_errors": runtime_errors,
+        "activity_evidence": activity,
         "changed_cards": sorted(changed_cards),
     }

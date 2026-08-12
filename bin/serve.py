@@ -2767,6 +2767,37 @@ def _attention_holder_identity_resolver(store):
     snapshot: dict[str, tuple[int, dict]] | None = None
     processes: dict[int, tuple[int, str, str]] | None = None
 
+    def procfs_process_snapshot() -> dict[int, tuple[int, str, str]]:
+        """Linux fallback for minimal images that intentionally omit ``ps``."""
+        rows: dict[int, tuple[int, str, str]] = {}
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return rows
+        try:
+            entries = tuple(proc_root.iterdir())
+        except OSError:
+            return rows
+        for item in entries:
+            if not item.name.isdigit():
+                continue
+            try:
+                stat = (item / "stat").read_text()
+                tail = stat.rsplit(") ", 1)[1].split()
+                ppid = int(tail[1])
+                # Linux field 22 is process start time since boot.  The value
+                # is opaque but stable for this PID instance, which is exactly
+                # what the Runtime identity contract needs.
+                started_at = "procfs:" + tail[19]
+                argv = (item / "cmdline").read_bytes().split(b"\0")
+                executable = next(
+                    (value.decode(errors="replace") for value in argv if value),
+                    "",
+                )
+                rows[int(item.name)] = (ppid, started_at, executable)
+            except (OSError, ValueError, IndexError):
+                continue
+        return rows
+
     def process_snapshot() -> dict[int, tuple[int, str, str]]:
         """Return pid -> (ppid, start identity, executable) from one ps read."""
         nonlocal processes
@@ -2778,21 +2809,22 @@ def _attention_holder_identity_resolver(store):
                 ["ps", "-axo", "pid=,ppid=,lstart=,comm="],
                 capture_output=True, text=True, timeout=4,
             )
-            if proc.returncode != 0:
-                return processes
-            for raw in (proc.stdout or "").splitlines():
-                fields = raw.strip().split(None, 7)
-                if len(fields) < 8:
-                    continue
-                try:
-                    pid, ppid = int(fields[0]), int(fields[1])
-                except ValueError:
-                    continue
-                processes[pid] = (
-                    ppid, " ".join(fields[2:7]), fields[7],
-                )
+            if proc.returncode == 0:
+                for raw in (proc.stdout or "").splitlines():
+                    fields = raw.strip().split(None, 7)
+                    if len(fields) < 8:
+                        continue
+                    try:
+                        pid, ppid = int(fields[0]), int(fields[1])
+                    except ValueError:
+                        continue
+                    processes[pid] = (
+                        ppid, " ".join(fields[2:7]), fields[7],
+                    )
         except Exception:
             pass
+        if not processes:
+            processes = procfs_process_snapshot()
         return processes
 
     def load() -> dict[str, tuple[int, dict]]:
@@ -9293,6 +9325,23 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     return self._reply(200, {
                         "ok": True, "already_restored": True,
                         "card_id": card["id"], "work_state": "active",
+                    })
+                if card and card.get("work_state") == "archived":
+                    # DD-059 SQLite-native archive has no compatibility JSON
+                    # payload.  The durable Card is sufficient to restore;
+                    # legacy archive files are projection input, never an
+                    # authority or a prerequisite for this transition.
+                    try:
+                        restored = self._control_work_state(
+                            card["id"], "active", close_workbench=False,
+                            **self._lifecycle_args(body, "restore"),
+                        )
+                    except _LifecycleCommandError as error:
+                        return self._reply_lifecycle_error(error)
+                    return self._reply(200, {
+                        "ok": True,
+                        "card_id": (restored or {}).get("id") or card["id"],
+                        "work_state": "active",
                     })
                 return self._reply(404, {"error": "not archived", "id": iid})
             try:

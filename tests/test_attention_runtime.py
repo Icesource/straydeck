@@ -249,6 +249,42 @@ def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
     assert store.card_for_sid("new-sid") == created["card_id"]
 
 
+def test_exact_driver_promotes_compat_raw_sid_to_conversation(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="启动竞态卡", agent="codex", cwd="/repo",
+        idempotency_key="compat-raw-before-rollout", launch_token="compat-raw",
+    )
+    # Reproduce created-cards compatibility capture winning the race before
+    # Codex has made its rollout path visible.
+    store.bind_session(
+        sid="sid-compat-raw", agent="codex", source="startup",
+        launch_token="compat-raw", event_id="compat-raw-bind",
+    )
+    assert store.public_state(created["card_id"])["conversation_phase"] == "binding"
+    transcript = tmp_path / "rollout-sid-compat-raw.jsonl"
+    transcript.write_text("")
+    _attention.enqueue(
+        tmp_path, sid="sid-compat-raw", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="compat-raw-first-turn", transcript_path=str(transcript),
+        turn_id="turn-compat-raw", holder_pane="%7", driver_pgid=700,
+    )
+
+    result = _attention.drain(
+        tmp_path, store,
+        identity_resolver=_proof(created, sid="sid-compat-raw"),
+    )
+
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["conversation_phase"] == "bound"
+    assert state["card"]["current_conversation_id"]
+    assert state["card"]["runtimes"][-1]["conversation_id"] == (
+        state["card"]["current_conversation_id"]
+    )
+
+
 def test_existing_card_normalizes_upstream_startup_to_resume(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     created = store.create_card(
@@ -448,6 +484,68 @@ def test_attention_holder_resolver_requires_current_ledger_and_exact_driver(
     assert identity["holder_id"]
     assert resolve({"holder_pane": "%7", "driver_pid": 999}) is None
     assert resolve({"holder_pane": "%99", "driver_pid": 701}) is None
+
+
+def test_attention_holder_resolver_uses_procfs_when_ps_is_missing(
+        tmp_path, monkeypatch):
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="精简 Linux 卡", agent="codex", cwd="/repo",
+        idempotency_key="procfs-holder-card", launch_token="procfs-launch",
+    )
+    store.bind_session(
+        sid="procfs-sid", agent="codex", launch_token="procfs-launch",
+        event_id="bind-procfs-holder",
+    )
+    store.sync_terminal_runtime({
+        "procfs-sid": {
+            "route_key": "procfs-sid", "kind": "card",
+            "card_id": created["card_id"],
+            "generation": created["generation"],
+            "session_id": "procfs-sid", "holder": "tmux",
+            "holder_namespace": "stray", "name": "stray-procfs",
+            "agent": "codex", "pid": 123, "port": 9000,
+            "spawned_at": 1,
+        },
+    })
+    monkeypatch.setattr(serve.shutil, "which", lambda name: "/usr/bin/tmux")
+
+    def run(argv, **_kwargs):
+        if argv[0].endswith("tmux"):
+            return SimpleNamespace(
+                returncode=0,
+                stdout="%8\tstray-procfs\t800\n", stderr="",
+            )
+        raise FileNotFoundError("minimal image has no ps")
+
+    monkeypatch.setattr(serve.subprocess, "run", run)
+    real_path = serve.Path
+
+    class ProcPath:
+        def __new__(cls, value):
+            if value == "/proc":
+                return real_path(tmp_path / "proc")
+            return real_path(value)
+
+    proc_root = tmp_path / "proc"
+    for pid, ppid, started, executable in (
+        (800, 1, "100", "/bin/bash"),
+        (801, 800, "101", "/usr/bin/codex"),
+    ):
+        node = proc_root / str(pid)
+        node.mkdir(parents=True)
+        # Fields after comm begin at Linux stat field 3; starttime is field 22.
+        tail = ["S", str(ppid)] + ["0"] * 17 + [started]
+        (node / "stat").write_text(f"{pid} (driver) " + " ".join(tail))
+        (node / "cmdline").write_bytes(executable.encode() + b"\0")
+    monkeypatch.setattr(serve, "Path", ProcPath)
+
+    identity = serve._attention_holder_identity_resolver(store)({
+        "holder_pane": "%8", "driver_pid": 801, "agent": "codex",
+    })
+    assert identity["card_id"] == created["card_id"]
+    assert identity["driver_started_at"] == "procfs:101"
+    assert identity["driver_command"] == "/usr/bin/codex"
 
 
 def test_applied_attention_invalidates_live_cache_and_wakes_sse(tmp_path):

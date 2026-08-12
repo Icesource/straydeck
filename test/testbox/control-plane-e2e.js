@@ -380,7 +380,7 @@ async function main() {
         const liveHolders = (state.card?.holders || []).filter(holder =>
           ['reserved', 'active'].includes(holder.state),
         );
-        return state.card?.work_state === 'completed' &&
+        return state.card?.work_state === 'archived' &&
           state.card?.runtime_policy === 'hibernated' &&
           liveHolders.length === 0
           ? state
@@ -409,7 +409,7 @@ async function main() {
       if (
         opened.presentation !== 'history' ||
         opened.read_only !== true ||
-        opened.can_continue !== true ||
+        opened.can_continue !== false ||
         opened.url !== null ||
         opened.state.card.current_session_id !== currentSid
       ) {
@@ -442,18 +442,18 @@ async function main() {
       throw new Error(`send did not fail closed: ${JSON.stringify(blockedSend)}`);
     }
 
-    const resumed = await timed('continue card and resume original session once', async () => {
-      const continued = await json(
-        await context.request.post(`${base}/api/continue-card`, {
+    const resumed = await timed('restore card and resume original session once', async () => {
+      const restored = await json(
+        await context.request.post(`${base}/api/unarchive`, {
           data: {
             id: created.card_id,
-            event_id: `e2e::continue::${created.card_id}::${Date.now()}`,
+            event_id: `e2e::restore::${created.card_id}::${Date.now()}`,
           },
         }),
-        'continue card',
+        'restore card',
       );
-      if (continued.runtime_policy !== 'active') {
-        throw new Error(`continue did not reactivate card: ${JSON.stringify(continued)}`);
+      if (restored.work_state !== 'active') {
+        throw new Error(`restore did not reactivate card: ${JSON.stringify(restored)}`);
       }
       const openedTerminal = await json(
         await context.request.post(`${base}/api/terminal`, {

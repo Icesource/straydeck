@@ -3,12 +3,12 @@
 **Status**: In progress — principle settled 2026-06-05; slice ③a (install prompt) shipped
 **Author**: Claude (with user)
 **Date**: 2026-06-04 (principle settled 2026-06-05)
-**Predecessors**: DD-003 (card detail + artifacts), DD-015 (cockpit), DD-018
-(session interaction / embedded terminal), DD-020 (per-session attention model)
+**Dependencies**: DD-003（资源）、DD-049（当前资源模型）与
+[DD-059](DD-059-card-and-agent-lifecycle.md)（Card/Conversation/Workbench 作用域）
 
 ## Why (the user's words)
 
-The cockpit's differentiator is per-session AI support (DD-020). A big slice of
+The cockpit's differentiator is per-Card AI support. A big slice of
 that is **external resources**: a coding session creates an MR/ISSUE/CR, edits
 docs, etc. Hunting down those pages/files afterwards costs attention. If the
 cockpit **collects the resources a session produced and surfaces them right next
@@ -123,8 +123,9 @@ lives accrue as clickable tabs next to it — no hunting, no noise.
 - **Capture without the prompt**: the nudge improves capture but isn't required —
   extraction still scrapes any URL present. Rule 10 forbids synthesizing URLs;
   keep that (only collect what's verbatim in turns).
-- **Per-session scope**: resources hang off the session/card (DD-020: card =
-  session), shown next to that card's terminal.
+- **Per-Card scope**: resources belong to the stable Card and may use its
+  Conversation evidence; they are shown next to that Card's terminal. DD-059
+  owns this identity and workbench boundary.
 
 ## Slices / status
 

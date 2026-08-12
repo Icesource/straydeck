@@ -3,8 +3,8 @@
 **Status**: Proposed — idea-stage (needs API research + POC)
 **Author**: Claude (with user)
 **Date**: 2026-06-01
-**Predecessors**: DD-003 (artifacts: CR/MR/issue extraction), DD-007
-(card-driven AI auto-runner), DD-015 (attention cockpit: live signals)
+**Dependencies**: DD-003（资源提取）、DD-007（后台 Agent）与
+[DD-059](DD-059-card-and-agent-lifecycle.md)（当前 Card 注意力状态）
 
 > Trigger — user proposal 2026-06-01:
 > "部分任务上挂着 CR,我想做一个功能就是定时去遍历 CR,如果 CR 状态
@@ -30,7 +30,7 @@ Tasks already carry CR/MR links as artifacts (DD-003). Add a
 
 The pain it kills: **a reviewer comments on your CR, you're heads-down
 elsewhere, you never see it, the work silently stalls.** That stalled-
-on-unseen-feedback state is precisely the "搁置" the cockpit (DD-015)
+on-unseen-feedback state is precisely the attention problem Stray
 exists to surface.
 
 ## 2 — Why this is worth doing (and why now)
@@ -38,7 +38,7 @@ exists to surface.
 - **It closes a real stall loop.** "CR commented → invisible → stalled"
   is the single most common way active work goes cold. A CR with
   unread comments is a perfect first-class **"等你 / 可推进"** signal —
-  it feeds straight into DD-015's attention bands and `next_step`.
+  it feeds into DD-059's `needs_user` activity and `next_step`.
 - **It's BOUNDED, unlike DD-007.** DD-007 (full auto-drive) is hard
   because the trigger and stop-condition are open-ended. Here the
   trigger is crisp (*new comment on a tracked CR*) and the action is
@@ -46,8 +46,7 @@ exists to surface.
   the **best first POC for DD-007's "co-pilot mode"** (DD-007 §6 open
   question #4) — high value, low blast radius.
 - **The inputs already exist.** Artifacts (CR/MR + ref_id + url) are
-  already extracted and are the most stable signal we have (DD-015
-  §Identity: artifacts as the trustworthy spine).
+  already extracted and are the most stable signal we have.
 
 ## 3 — Sketch (not a spec)
 
@@ -78,7 +77,7 @@ scheduled (cron / launchd / loop skill / hook)  every N min
 | DD | Relationship |
 |---|---|
 | DD-003 | CR/MR artifacts are the **input** this watches. |
-| DD-015 | The **output** is a live attention signal: a CR state change or new-comment-ready becomes a cockpit `needs_you` row + `next_step`. "Stale CR with unread comments" is a first-class attention trigger. |
+| DD-059 | The **output** is a live attention signal: a CR state change or new-comment-ready becomes Card `needs_user` + `next_step`. "Stale CR with unread comments" is a first-class attention trigger. |
 | DD-007 | This is a **bounded, co-pilot-mode instance** of the auto-runner. Recommended as DD-007's first POC. Inherits DD-007's safety posture: human-approval gate before posting, audit log, identity prefix on any posted reply. |
 | DD-004 | AI calls per new comment must respect the budget circuit-breaker. |
 

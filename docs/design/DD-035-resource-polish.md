@@ -17,7 +17,7 @@
 根治的「驾驶舱用过期信号骗人」。
 
 **Predecessors**: DD-021(采集原则)、DD-026(URL 机械解析)、DD-017(CR watcher,idea 阶段)、
-DD-015/DD-020(注意力模型)、DD-033(机械装配:能用语法的不求 AI)
+[DD-059](DD-059-card-and-agent-lifecycle.md)（注意力模型）、机械装配原则（能用语法的不求 AI）
 
 ## 0 — 定位(用户的话)
 
@@ -40,7 +40,7 @@ Agent View 只认 GitHub PR 进不来。但它「还没打磨好」。本 DD 把
    `cd.example.com/unite/micro/cr/app/<appId>/<crId>`(Aone **变更单**,
    完全不同的东西)。同一资源 34600001 在同一张卡上同时以 `cr` 和 `deployment`
    两个类型出现 —— 去重键 (type, ref_id) 因 type 不同而漏掉。AI 决定 type,
-   但 type 其实**由 URL 语法唯一决定**(DD-033 原则:机械能定的不求 AI)。
+   但 type 其实**由 URL 语法唯一决定**（机械能定的不求 AI）。
 
 2. **状态陈旧(最痛)**。状态只来自会话文本,会话停了状态就冻结。实锤:
    - 变更单 34600001:缓存 `pending` → `a1 app cr get` 实查 **CLOSED**;

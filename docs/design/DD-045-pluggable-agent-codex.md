@@ -10,8 +10,8 @@ the user (codex interactive launch, real ~/.codex hook install) is deliberately
 deferred and flagged, not done unattended.
 **Author**: Claude (sub-card, with user)
 **Date**: 2026-07-09
-**Predecessors**: DD-016(session_id 是稳定原子)、DD-030(创建即公民 / sid 预铸)、
-DD-033(Layer-2 机械装配)、DD-035(Provider 适配器范式)、DD-015/DD-020(注意力分诊)
+**Dependencies**: [DD-059](DD-059-card-and-agent-lifecycle.md)（稳定 Card 与生命周期）、
+DD-035（Provider 适配器）
 
 > 本 DD **只做分析与设计**,不含任何实现。所有「本机实测」结论取自 `~/.codex/`
 > 遗留产物(codex `0.91.0`,29 个会话);所有「官方语义」结论取自 developers.openai.com
@@ -150,7 +150,7 @@ CLI flag 面、转录 jsonl 布局、hook 事件契约、TUI 屏幕文案。「�
 `summarize.py`(prompt=`prompts/summarize-session.md`)、`retranslate.py`、
 `_claude_suggest`、consolidate-tasks。**`--no-session-persistence` 是防自递归的核心**
 (`extract.py:117-125` 记载:2026-05-14 因缺它烧掉 $51)。
-`_assemble.py` 已无 AI(DD-033),`classify.py` 仅剩解析工具函数。
+`_assemble.py` 已无 AI，`classify.py` 仅剩解析工具函数。
 
 ### ④ live 状态 / hooks 层
 - 注册权威点 `install.sh:191-242`(写 `~/.claude/settings.json`):
@@ -483,33 +483,15 @@ codex 的 `--json` 流在 `turn.completed` 里给 `usage` token 统计,事后记
 
 > **⚠️ 本节已被 [DD-059](DD-059-card-and-agent-lifecycle.md) 取代。**
 > 下文的「pending id + 回填改名」方案保留作记录,但**不采纳**——它保留了
-> placeholder→real 的改名交接(DD-027 的 bug 引擎)。
+> placeholder→real 的改名交接（历史幽灵卡问题的来源）。
 > DD-059 的做法更彻底:**卡 id = `card::<uuid4>`,出生即定、永不改变**,agent 会话
 > 以有序 `sessions[]` 链绑定上去。于是「codex 不能预铸 sid」这条硬伤**从根上消失**——
 > 卡 id 本就与 agent 无关。**DD-059 是本 DD Phase 0 的前置。**
 
-stray 的公理:**卡 id = `card::<session_id>`**(`_assemble.py:251`),session_id 是稳定原子(DD-016)。
-好消息:**消费端从不校验 sid 格式**,全程当不透明字符串(仅 glob 文件名 + dict key);
-唯一假定 uuid 的是**铸造端**(`str(uuid.uuid4())` → `--session-id`,`serve.py:3261/3346`、
-`_subcard_api.py:247`)。
-
-而 codex **不能预铸 sid** —— 这直接冲击 DD-030「创建即公民」(卡在会话产生前就存在)。
-
-**方案:agent 命名空间 + 延迟绑定。**
-
-```
-卡 id:  card::<agent>:<agent_session_id>       # 例 card::codex:019bf97d-…
-        card::<sid>                             # claude 保持原样(零迁移,见 §5)
-```
-
-- 建卡时先铸一个 **stray 本地 id**(`pending::codex:<uuid4>`),卡立即出现在看板(DD-030 不破);
-- 启动 codex 时把该 pending id 通过环境变量(如 `STRAY_PENDING_CARD`)传给 holder;
-- **`SessionStart` hook 拿到真实 `.session_id` 后回填**,把 `pending::…` 改写成
-  `card::codex:<real_sid>`(复用 `_migrate_card_ids.py` 的既有改名机制);
-- 窗口期(启动 → 首个 SessionStart hook 落盘)卡处于 `starting` 态,不参与分带。
-
-**风险**:回填失败 = 幽灵卡(记忆 `project_card_lifecycle_fixes` 的老伤:卡消失/重复)。
-必须有墓碑与超时清理。这是 Phase 1 最需要设计评审的一块,**不是「加个 flag」**。
+历史方案曾尝试让 Card 使用 Agent session id，并在 Codex 首个 Hook 后把临时 Card
+改名为真实 SID。该方案会产生 placeholder→real 身份交接、幽灵卡和状态窗口，已经完整
+否决。现行实现只使用 DD-059 的稳定 `card::<uuid4>`，SID 只能成为 Conversation alias；
+本节不再保留旧伪代码，避免被误当成兼容实现。
 
 ---
 

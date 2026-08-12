@@ -806,6 +806,28 @@ def test_hibernated_card_is_history_only_until_explicit_continue(
     assert json.loads((tmp_path / "parked.json").read_text())["parked"] == []
 
 
+def test_sqlite_native_archived_card_restores_without_legacy_archive_file(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(
+        name="原生归档卡", idempotency_key="native-archive-restore",
+    )
+    store.set_work_state(created["card_id"], "archived")
+    assert not (tmp_path / "archive").exists()
+
+    status, restored = _handler()._handle_unarchive({
+        "id": created["card_id"], "event_id": "restore-native-archive",
+    })
+
+    assert status == 200
+    assert restored["work_state"] == "active"
+    card = store.card(created["card_id"])
+    assert card["work_state"] == "active"
+    assert card["runtime_policy"] == "active"
+
+
 def test_runtime_permissions_fail_closed_when_authority_is_unavailable(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)

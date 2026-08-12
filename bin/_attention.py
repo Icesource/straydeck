@@ -467,6 +467,34 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             current_phase = state.get("attention_phase") or "unknown"
             transcript_path = str(envelope.get("transcript_path") or "")
             turn_id = str(envelope.get("turn_id") or "")
+            # The compatibility created-card inbox can bind a Codex SID a few
+            # milliseconds before its rollout path is available.  Once the
+            # exact foreground Driver supplies that durable path, promote the
+            # already-current raw alias to a Conversation instead of merely
+            # copying the path onto the legacy Session row.  Without this
+            # convergence a successful turn remains forever in the UI's
+            # ``conversation_phase=binding`` state.
+            if (transcript_path
+                    and resolved.get("proof") == "current_holder"
+                    and str(card.get("current_session_id") or "") == sid
+                    and not card.get("current_conversation_id")):
+                existing_source = next((
+                    str(row.get("source") or "startup")
+                    for row in (card.get("sessions") or [])
+                    if str(row.get("sid") or "") == sid
+                ), session_source or "startup")
+                store.bind_session(
+                    sid=sid,
+                    agent=str(envelope.get("agent") or card.get("agent") or "claude"),
+                    source=existing_source,
+                    card_id=card_id,
+                    expected_generation=int(card.get("generation") or 0),
+                    transcript_path=transcript_path,
+                    started_at=str(envelope.get("observed_at") or _now()),
+                    event_id=event_id + "::conversation",
+                )
+                state = store.public_state(card_id) or state
+                card = state.get("card") or card
             if (str(envelope.get("agent") or "") == "codex"
                     and event == "Stop"):
                 remaining = CODEX_STOP_SETTLE_SECS - (

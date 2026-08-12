@@ -2,7 +2,8 @@
 
 **Status**: Design 定稿 2026-06-15(4 项取舍 grill 收敛,实现中)
 **Author**: Claude (with user)
-**相关**: DD-020(注意力模型 needs_you)、DD-015(驾驶舱 reframe)、CLAUDE.md(「本地 App 是低后悔未来」「多端近乎白送」)
+**相关**: [DD-059](DD-059-card-and-agent-lifecycle.md)（注意力模型）、
+DD-051（当前桌面宿主）、本 DD 的多端入口决策
 
 ## Why
 

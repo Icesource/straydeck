@@ -634,7 +634,7 @@ async function main() {
         }),
         'delete recovered card',
       );
-      if (response.work_state !== 'deleted') {
+      if (!response.deleted || !response.deleted_at || response.work_state !== null) {
         throw new Error(`card delete did not commit: ${JSON.stringify(response)}`);
       }
       return poll('deleted card runtime cleanup', async () => {
@@ -660,7 +660,7 @@ async function main() {
           entry => ['reserved', 'active'].includes(entry.state),
         );
         if (
-          state.card?.work_state !== 'deleted' ||
+          !state.card?.deleted_at ||
           runtimes.length ||
           liveAdapters.length ||
           liveHolders.length ||

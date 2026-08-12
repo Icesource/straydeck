@@ -10,6 +10,7 @@ sys.path.insert(0, str(REPO / "bin"))
 
 from _control_plane import Store  # noqa: E402
 from _lifecycle_migration import (  # noqa: E402
+    reconcile_activity_evidence,
     reconcile_conversation_evidence,
     verified_transcript,
 )
@@ -147,4 +148,49 @@ def test_reconcile_keeps_raw_route_but_binds_real_conversation_and_runtime(tmp_p
     with store.connect() as con:
         assert con.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM runtimes").fetchone()[0] == 1
+    assert store.audit()["ok"] is True
+
+
+def test_reconcile_repairs_pre_fix_completion_pointer_from_event_ledger(tmp_path):
+    store = Store(tmp_path / "cache" / "control-plane.sqlite")
+    created = store.create_card(
+        name="cutover", agent="codex", cwd="/repo",
+        idempotency_key="create-cutover",
+    )
+    card_id = created["card_id"]
+    runtime_row = store.register_runtime(
+        card_id=card_id, generation=1, agent="codex", driver_pid=4242,
+        driver_started_at="Tue Aug 11 12:00:00 2026",
+        holder_id="holder::cutover", runtime_nonce="nonce::cutover",
+        observed_at="2026-08-11T12:00:00Z",
+    )
+    turn_id = "turn::lost-start"
+    event_id = "legacy::completion-without-turn"
+    with store.transaction() as con:
+        con.execute(
+            "UPDATE cards SET agent_activity='done_unread',"
+            "activity_reason='completed',activity_since=?,"
+            "activity_runtime_id=?,activity_turn_id=? WHERE id=?",
+            ("2026-08-11T12:05:00Z", runtime_row["id"], turn_id, card_id),
+        )
+        store._event(
+            con, "TurnCompleted", card_id=card_id,
+            attempt_id=created["attempt_id"], generation=1,
+            payload={"runtime_id": runtime_row["id"], "turn_id": turn_id},
+            event_id=event_id, created_at="2026-08-11T12:05:00Z",
+        )
+    assert store.audit()["ok"] is False
+
+    result = reconcile_activity_evidence(store)
+
+    assert result == {
+        "ok": True,
+        "repaired": [{
+            "card_id": card_id,
+            "runtime_id": runtime_row["id"],
+            "turn_id": turn_id,
+        }],
+        "unresolved": [],
+    }
+    assert store.card(card_id)["turns"][-1]["outcome"] == "completed"
     assert store.audit()["ok"] is True

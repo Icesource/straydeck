@@ -3,14 +3,15 @@
 **Status**: Proposed (design; button already removed)
 **Author**: Claude (with user)
 **Date**: 2026-06-06
-**Predecessors**: DD-020 (per-session attention model; `/api/suggest`), DD-021 (resources)
+**Dependencies**: DD-021（资源）与
+[DD-059](DD-059-card-and-agent-lifecycle.md)（Card 注意力模型）
 
 ## Why (the user's words)
 
 > 下一句话按钮移除，我希望的下一句话功能是悬浮在 webterminal 右侧，不需要用户点击，
 > 而是在后台合适的时机根据用户当前的进展生成。
 
-The click-to-get-a-suggestion button (`建议下一句 ▸`, DD-020 B) is the wrong
+The historical click-to-get-a-suggestion button (`建议下一句 ▸`) is the wrong
 interaction: it makes the user *ask*. The cockpit's whole point is to reduce the cost
 of re-engaging with a session — so the suggested next message should be **ambient**:
 already there when you look, generated quietly in the background at the right moment.
@@ -34,7 +35,7 @@ suggestion would be fresh** — never mid-typing, never on every event:
   don't regenerate until the conversation advances. Cheap and avoids churn.
 - **Cost ceiling**: only for sessions the user is plausibly looking at (e.g. the open
   terminal's sid, and/or the top needs-you cards), not all sessions. Hard cap per
-  minute. Reuse the per-session-AI budget thinking from DD-020.
+  minute. Reuse the existing per-Card AI budget.
 
 ### Where it floats (open — real-estate conflict)
 
@@ -55,7 +56,7 @@ has no live pane, fall back to copy (existing behavior).
 
 - Appears quietly when ready (fade in); no spinner stealing attention.
 - Stale-guards: if the user typed something or the turn advanced, drop the suggestion.
-- Multiple suggestions (DD-020 produced a few): show the top one inline, the rest on
+- Multiple suggestions: show the top one inline, the rest on
   hover/expand — but keep it lightweight.
 - Respect the global pause (DD lifecycle): if the plugin's AI is paused, don't generate.
 

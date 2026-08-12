@@ -223,7 +223,7 @@ async function main() {
 
     const sessionBound = (bound.events || []).find(
       event =>
-        event.type === 'SessionBound' &&
+        event.type === 'ConversationBound' &&
         event.payload?.sid === bound.card.current_session_id,
     );
     if (!sessionBound) {

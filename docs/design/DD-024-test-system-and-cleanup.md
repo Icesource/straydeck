@@ -13,7 +13,7 @@
 The product form is now stable (card = one session; cockpit + ttyd; triage + handoff).
 Future work is small features and polish. That's exactly the moment to add a **safety
 net** so polish doesn't regress core behavior — and to **pay down debt** left by the
-pivots (DD-016 identity → card=session; the DD-021 resource-panel churn).
+pivots (the retired Card/session identity model; the DD-021 resource-panel churn).
 
 Today there is **no `tests/`**. Verification has been: the user hand-testing, and me
 running ad-hoc node/python snippets + headless-Chrome screenshots. That doesn't persist.

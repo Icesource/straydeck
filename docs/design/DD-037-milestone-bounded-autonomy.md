@@ -4,12 +4,12 @@
 The watchdog / auto-continue approach is **Rejected on review** (§Rejected).
 **Author**: Claude (with user)
 **Date**: 2026-06-15
-**Predecessors**: DD-020 (attention model + `/api/suggest`), DD-022 (worktree
-first-class), DD-005 (lifecycle / pause), DD-013/DD-020 (`_guard_done_status`)
+**Dependencies**: DD-022（worktree）、DD-005（后台分析启停）与
+[DD-059](DD-059-card-and-agent-lifecycle.md)（Card 注意力状态）
 
 ## Problem
 
-The cockpit reframe (DD-015) raised *concurrency*: many cards, honestly
+The attention cockpit raised *concurrency*: many cards, honestly
 surfaced and ranked by attention. It worked — and exposed the next problem,
 in the user's words (2026-06-12): **"并发高了人反而更累。"**呈现本身不减负。
 
@@ -161,7 +161,7 @@ When CC stops, **the existing Layer-1 + attention bands already triage it**
 (progress summary, `needs_you`/`done_unread`). No new watchdog. v1 only *adds
 display*: show the milestone goal + done-criteria checklist on the card so the
 return reads against the contract. The "real fork" return is exactly where
-DD-020's option/recommendation framing earns its keep — for the few that reach
+The existing option/recommendation framing earns its keep — for the few that reach
 the human.
 
 ### 5. Setting / clearing a milestone
@@ -243,9 +243,9 @@ self-discipline is insufficient and a *non-driving* classifier would help.
 
 ## Alternatives considered
 
-- **Decision pre-digestion on the card / ambient next-sentence (DD-020 #2 /
+- **Decision pre-digestion on the card / ambient next-sentence (
   DD-023)** — optimize *re-entry* into a session; don't touch interaction
-  frequency. DD-020 framing retained only for the "real fork" return.
+  frequency. That framing is retained only for the "real fork" return.
 - **Batch triage queue** — clusters returns at a self-chosen moment; user said it
   still doesn't save them (same volume). Out.
 - **Load-awareness / park nudges** — a different fatigue axis (standing WIP);

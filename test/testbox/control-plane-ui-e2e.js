@@ -196,7 +196,8 @@ async function main() {
     const oldTurnCount = turnStarts(oldReady);
     if (
       oldReady.conversation_phase !== 'binding' ||
-      oldReady.attention_phase !== 'not_started' ||
+      oldReady.attention_phase !== 'needs_user' ||
+      oldReady.card?.activity_reason !== 'first_prompt' ||
       oldTurnCount !== 0
     ) {
       throw new Error(`old sentinel was not blank: ${JSON.stringify(oldReady)}`);
@@ -209,7 +210,10 @@ async function main() {
     const oldProjection = (boardBeforePrompt.mindmap?.workspaces || [])
       .flatMap(workspace => workspace.initiatives || [])
       .find(card => card.id === old.card_id);
-    if (!oldProjection?._not_started) {
+    if (
+      oldProjection?.agent_activity !== 'needs_user' ||
+      oldProjection?.activity_reason !== 'first_prompt'
+    ) {
       throw new Error(
         `interactive blank card was not projected as waiting for first prompt: ` +
         JSON.stringify(oldProjection),

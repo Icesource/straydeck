@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and migrate Stray's DD-048 control plane.
+"""Inspect, audit and migrate Stray's DD-059 control plane.
 
 The command is deliberately offline-friendly and never mutates legacy JSON.
 It is useful both for a disposable Docker testbox and for diagnosing a real
