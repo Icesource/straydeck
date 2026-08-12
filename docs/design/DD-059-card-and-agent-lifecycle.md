@@ -275,6 +275,9 @@ Card B → Terminal B + Left Wing B + External Resources B
 ```
 
 - `External Resources A` 只展示明确关联到 Card A 的资源，不继承父卡、子卡或兄弟卡资源；
+- Agent 明确交给用户的本地文件/生成图片也按稳定 `card_id` 归属，并聚合这张 Card 的全部
+  Conversation；resume、compact 或 `/clear` 更换 raw SID 不得让既有产出从卡片消失。提取缓存可以
+  继续按 Session 保存，但 raw SID 只用于证明来源和限制文件读取白名单，不能成为 UI 资源 owner；
 - 主卡没有直接资源时显示空态，可提示“子卡另有 N 项资源”，但不能把它们混入本卡列表；
 - 同一 MR 明确关联 Card A 和 Card B 时，可以同时出现在两张卡的右翼；
 - 资源列表、当前类型、选中项、展开项和滚动位置均以 `card_id` 为 key 保存；

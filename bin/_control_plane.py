@@ -4198,6 +4198,28 @@ class Store:
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
             return row["card_id"] if row else None
 
+    def card_session_ids(self, identity: str) -> tuple[str, list[str]] | None:
+        """Resolve a Card/Session alias and return only its ordered Session ids.
+
+        Generated-file polling is a hot presentation read.  It must join the
+        Card's extracted per-Session evidence, but it does not need attempts,
+        Runtimes, Turns, terminals or Attention from :meth:`card`.
+        """
+        card_id = self.resolve_card_id(identity)
+        if not card_id:
+            return None
+        with self.connection() as con:
+            exists = con.execute(
+                "SELECT 1 FROM cards WHERE id=? AND deleted_at IS NULL", (card_id,),
+            ).fetchone()
+            if not exists:
+                return None
+            rows = con.execute(
+                "SELECT sid FROM sessions WHERE card_id=? ORDER BY ordinal,sid",
+                (card_id,),
+            ).fetchall()
+        return card_id, [str(row["sid"]) for row in rows]
+
     def session_card_map(self) -> dict[str, str]:
         """Return every Session alias mapped to its stable Card identity."""
         self.initialize()
