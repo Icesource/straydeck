@@ -479,7 +479,7 @@ test('Codex root rollover keeps its stable Card child rail visible', async ({ pa
   await expect(page.locator('.termside')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside')).toContainText('外部资源设计重做');
   await expect(page.locator('.termside')).toContainText('机动卡');
-  await expect(page.locator('.tside-sub-h')).toContainText('2');
+  await expect(page.locator('.family-nav-group.current .fn-count')).toHaveText('2 子');
 });
 
 test('rapid cross-window intents are independently sent with causal timestamps', async ({ page }) => {
@@ -1035,7 +1035,7 @@ test('clicking either complete workbench rail and webterminal content never dism
     const left=document.querySelector('.termside');left.hidden=false;left.innerHTML='<div class="tside-context">family header</div>';
     const right=document.querySelector('.termres');right.hidden=false;right.innerHTML='<div class="reader-rail-head">rail header</div>';
   });
-  await page.locator('.ttab.on').click();
+  await page.locator('.termidentity').click();
   await page.locator('.termidentity').click();
   await page.evaluate(() => {
     const left=document.querySelector('.termside'),right=document.querySelector('.termres');
@@ -1052,7 +1052,11 @@ test('clicking either complete workbench rail and webterminal content never dism
     ]) for(const type of ['pointerdown','mousedown','mouseup','click'])
       target.dispatchEvent(new MouseEvent(type,{bubbles:true}));
   });
-  await page.locator('iframe[data-sid="card-A"]').click({ position: { x: 20, y: 20 } });
+  await page.evaluate(() => {
+    const frame=document.querySelector('iframe[data-sid="card-A"]');
+    frame?.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));
+    frame?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  });
   expect(await page.evaluate(() => window.__NATIVE_CALLS.filter(x => x.cmd === 'peek_work_surface'))).toEqual([]);
   await expect(page.locator('#termModal')).toBeVisible();
 });

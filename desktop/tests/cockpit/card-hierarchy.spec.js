@@ -68,8 +68,8 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
 
-test('Family Atlas uses the same root-child nodes and side workspaces scan in two columns', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
+test('Family Atlas uses compact root-child routes and side workspaces scan in two columns', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1200 });
   await page.addInitScript(() => {
     localStorage.setItem('cockpit-view-mig', '1');
     localStorage.setItem('cockpit-view', 'project');
@@ -98,6 +98,16 @@ test('Family Atlas uses the same root-child nodes and side workspaces scan in tw
   await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('data-sid', 'child-sid-1');
   await expect(firstFamily.locator('.atlas-root')).toHaveAttribute('title', /待查看/);
   await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('title', /AI 在跑|running/);
+  await expect(firstFamily).toHaveClass(/has-children/);
+
+  const atlas = await page.locator('.family-atlas').evaluate(el => ({
+    height: Math.round(el.getBoundingClientRect().height),
+    columns: getComputedStyle(el.querySelector('.atlas-grid')).gridTemplateColumns.split(' ').length,
+    tallest: Math.max(...[...el.querySelectorAll('.atlas-family')].map(f => f.getBoundingClientRect().height)),
+  }));
+  expect(atlas.columns).toBe(2);
+  expect(atlas.height).toBeLessThan(360);
+  expect(atlas.tallest).toBeLessThan(60);
 
   const wide = await page.locator('.zone[data-tier="side"]').evaluate(zone => ({
     columns: getComputedStyle(zone).gridTemplateColumns.split(' ').length,
@@ -108,4 +118,32 @@ test('Family Atlas uses the same root-child nodes and side workspaces scan in tw
 
   await page.setViewportSize({ width: 820, height: 1000 });
   expect(await page.locator('.zone[data-tier="side"]').evaluate(zone => getComputedStyle(zone).gridTemplateColumns.split(' ').length)).toBe(1);
+});
+
+test('a 12-family mainline pairs compact roots into scan columns without breaking details', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1200 });
+  await page.addInitScript(() => {
+    localStorage.setItem('cockpit-view-mig', '1'); localStorage.setItem('cockpit-view', 'project');
+    const initiatives = Array.from({ length: 12 }, (_, i) => ({
+      id: `root-${i}`, name: `主卡 ${i + 1}`, sessions: [`sid-${i}`],
+      attention_phase: i === 0 ? 'done_unread' : 'idle',
+    }));
+    const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.fetch = url => String(url).includes('/api/data')
+      ? ok({ mindmap: { workspaces: [{ name: 'mainline', initiatives }] }, archived: [], config: { lang: 'zh' } })
+      : ok({ live: {}, terminals: [], sids: [], tabs: [] });
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => document.querySelectorAll('.zone[data-tier="main"] .family-board-item').length === 12);
+  const layout = await page.locator('.zone[data-tier="main"] .rows').evaluate(rows => ({
+    columns: getComputedStyle(rows).gridTemplateColumns.split(' ').length,
+    distinctTops: new Set([...rows.querySelectorAll(':scope > .family-board-item')].map(e => Math.round(e.getBoundingClientRect().top))).size,
+  }));
+  expect(layout.columns).toBe(2);
+  expect(layout.distinctTops).toBe(6);
+  const first = page.locator('.zone[data-tier="main"] .family-board-item').first();
+  await first.locator('.row').click();
+  await expect(first.locator('.detail')).toBeVisible();
+  expect(await first.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBeGreaterThan(1000);
 });

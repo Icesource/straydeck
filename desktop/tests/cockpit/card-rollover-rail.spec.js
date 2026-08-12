@@ -61,8 +61,10 @@ test('resumed stable Card keeps dashboard status and an empty child rail', async
 
   await expect(page.locator('.termside')).toBeVisible();
   await expect(page.locator('.termside .tside-h')).toContainText('引擎与手感原型确认');
-  await expect(page.locator('.termside .tside-empty')).toHaveText('还没有子卡');
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
+  await expect(page.locator('.termside .family-nav-children')).toHaveCount(0);
   await expect(page.locator('.termside .tside-add')).toBeVisible();
+  await expect(page.locator('.termtabs')).toBeHidden();
   await expect(page.locator('.ttab.on > .tt-status')).toHaveClass(/done_unread/);
   const resolved = await page.evaluate(() => {
     const row = findRowForSid('sid-resumed');
@@ -94,6 +96,17 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
       attention_phase: 'done_unread', last_activity_at: new Date().toISOString(),
       artifacts: [],
     };
+    const otherParent = {
+      id: 'card::other-parent', name: '发布与走查', agent: 'claude',
+      status: 'active', sessions: ['other-parent'], current_session_id: 'other-parent-current',
+      attention_phase: 'idle', last_activity_at: new Date().toISOString(), artifacts: [],
+    };
+    const otherChild = {
+      id: 'card::other-child', name: '宽屏视觉验收', agent: 'claude',
+      status: 'active', sessions: ['other-child'], current_session_id: 'other-child-current',
+      parent_id: 'card::other-parent', parent_session_id: 'other-parent',
+      attention_phase: 'running', last_activity_at: new Date().toISOString(), artifacts: [],
+    };
     const tabs = [{
       sid: 'parent-current', kind: 'card', card_id: 'card::parent-stable',
       name: 'stray 长期主卡', agent: 'codex', parent_card_id: '',
@@ -102,16 +115,23 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
       sid: 'child-current', kind: 'card', card_id: 'card::child-stable',
       name: '机动卡', agent: 'codex', parent_card_id: 'card::parent-stable',
       parent_sid: 'parent-current', origin_sid: 'child-origin',
+    }, {
+      sid: 'other-child-current', kind: 'card', card_id: 'card::other-child',
+      name: '宽屏视觉验收', agent: 'claude', parent_card_id: 'card::other-parent',
+      parent_sid: 'other-parent-current', origin_sid: 'other-child',
     }];
     window.__MERGE_BODIES = [];
     window.fetch = (url, options) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
-        mindmap: { workspaces: [{ name: 'stray', initiatives: [parent, child] }] },
+        mindmap: { workspaces: [
+          { name: 'stray', initiatives: [parent, child] },
+          { name: 'release', initiatives: [otherParent, otherChild] },
+        ] },
         archived: [], config: { lang: 'zh' },
       });
       if (value.includes('/api/terminal-tabs')) return ok({
-        sids: ['parent-current', 'child-current'], active: 'child-current', tabs,
+        sids: ['parent-current', 'child-current', 'other-child-current'], active: 'child-current', tabs,
       });
       if (value.includes('/api/terminals')) return ok({ terminals: [] });
       if (value.includes('/api/live')) return ok({ live: {} });
@@ -134,10 +154,11 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     const modal = getTermModal();
     const parentFrame = addTerm('parent-current', 'about:blank', true);
     const childFrame = addTerm('child-current', 'about:blank', true);
-    parentFrame.dataset.ready = childFrame.dataset.ready = '1';
+    const otherChildFrame = addTerm('other-child-current', 'about:blank', true);
+    parentFrame.dataset.ready = childFrame.dataset.ready = otherChildFrame.dataset.ready = '1';
     WORKBENCH.dispatch({
       type: 'TABS_REPLACE',
-      sids: ['parent-origin', 'parent-current', 'child-current'],
+      sids: ['parent-origin', 'parent-current', 'child-current', 'other-child-current'],
       active: 'child-current',
     });
     _revealTerm(modal);
@@ -154,24 +175,31 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     parentOrigin: 'parent-current', parentCurrent: 'parent-current',
     childOrigin: 'parent-current', childCurrent: 'parent-current',
   });
-  // Header tabs are open Card views (not one collapsed family tab) and retain
-  // their durable workbench order: parent, then child.
-  await expect(page.locator('.ttab')).toHaveCount(2);
+  // The revisioned tab stream remains intact underneath for recovery and keeps
+  // its durable order, but the work surface no longer exposes it as navigation.
+  await expect(page.locator('.termtabs')).toBeHidden();
+  await expect(page.locator('.ttab')).toHaveCount(3);
   await expect(page.locator('.ttab').nth(0)).toContainText('stray 长期主卡');
   await expect(page.locator('.ttab').nth(1)).toContainText('机动卡');
   await expect(page.locator('.ttab').nth(1)).toHaveClass(/sub/);
   await expect(page.locator('.ttab.closed')).toHaveCount(0);
   const tabKeys = await page.locator('.ttab').evaluateAll(tabs => tabs.map(t => t.dataset.cardId));
-  expect(tabKeys).toEqual(['card::parent-stable', 'card::child-stable']);
-  await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
-  await expect(page.locator('.termside .tside-item')).toContainText('机动卡');
+  expect(tabKeys).toEqual(['card::parent-stable', 'card::child-stable', 'card::other-child']);
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(2);
+  await expect(page.locator('.termside .family-nav-root').filter({ hasText: 'stray 长期主卡' })).toBeVisible();
+  await expect(page.locator('.termside .tside-item').filter({ hasText: '机动卡' })).toBeVisible();
 
   // From the current child, one click reaches the root and one click reaches
   // the child again; no top-level tab selection is needed in between.
-  await page.locator('.termside .tside-h').click();
+  await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .family-nav-root').click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'parent-current');
   await page.locator('.termside .tside-item', { hasText: '机动卡' }).click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'child-current');
+
+  // Another family's child is visible at the same time and is also one click
+  // away; selecting its root first is never part of the path.
+  await page.locator('.family-nav-group[data-family-id="card::other-parent"] .tside-item', { hasText: '宽屏视觉验收' }).click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'other-child-current');
 
   // A merge click is a child action, not a row activation. It must open the
   // in-page prompt and submit the stable Card's current Session, never the

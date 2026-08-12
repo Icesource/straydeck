@@ -107,8 +107,9 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   });
 
   const resource = page.locator('.termres .reader-res', { hasText: 'Agent 双路线设计' });
-  await expect(page.locator('.termside .ws-kicker')).toHaveText('CARD FAMILY · 2 张');
-  await expect(page.locator('.termside .tside-h')).toContainText('stray 长期主卡');
+  await expect(page.locator('.termside .ws-kicker')).toHaveText('CARD NAVIGATOR');
+  await expect(page.locator('.termside .ws-nav-meta')).toContainText('1 个家族 · 2 张卡');
+  await expect(page.locator('.termside .family-nav-root')).toContainText('stray 长期主卡');
   await expect(page.locator('.termside .tside-item')).toHaveCount(1);
   await expect(page.locator('.termside .tside-item')).toContainText('生产界面对齐');
   await page.locator('.termside .tside-item', { hasText: '生产界面对齐' }).locator('.ts-rename').click();
@@ -116,7 +117,7 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await page.locator('#rtGo').click();
   await expect.poll(() => page.evaluate(() => window.__ANCHOR_SAVES)).toEqual([{id:'card-child',anchor:'子卡标题已重命名'}]);
   await expect(page.locator('.termside .tside-item')).toContainText('子卡标题已重命名');
-  await expect(page.locator('.termside .tside-children')).not.toContainText('stray 长期主卡');
+  await expect(page.locator('.termside .family-nav-children')).not.toContainText('stray 长期主卡');
   await expect(page.locator('.termidentity')).toContainText('webterminal · stray 长期主卡');
   await expect(page.locator('.termidentity .term-agent')).toHaveText('codex · connected');
   const sameTabAnimation = await page.evaluate(() => { const f=document.querySelector('.termstack iframe[data-sid="sid-1"]');f.style.animation='none';setActiveTerm('sid-1');return f.style.animation; });
@@ -180,8 +181,8 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await expect(page.locator('.reader-rail-head .rail-sub')).toHaveText('按对象类型分组 · 点击在中央展开');
   await page.waitForTimeout(700); // include the resource rail's delayed entrance animation
   const geometry = await page.evaluate(() => { const box=s=>document.querySelector(s).getBoundingClientRect();const l=box('.termside'),c=box('.termbox'),r=box('.termres');return {left:Math.round(l.width),center:Math.round(c.width),right:Math.round(r.width),leftGap:Math.round(c.left-l.right),rightGap:Math.round(r.left-c.right),railCenterGap:Math.round((r.top+r.bottom-c.top-c.bottom)/2),railBottomOver:Math.round(r.bottom-c.bottom)}; });
-  expect(geometry.left).toBe(320); expect(geometry.right).toBe(302);
-  expect(geometry.center).toBeGreaterThanOrEqual(1200);
+  expect(geometry.left).toBe(344); expect(geometry.right).toBe(302);
+  expect(geometry.center).toBeGreaterThanOrEqual(1170);
   expect(geometry.leftGap).toBe(8); expect(geometry.rightGap).toBe(8);
   expect(Math.abs(geometry.railCenterGap)).toBeLessThanOrEqual(1); expect(Math.abs(geometry.railBottomOver)).toBeLessThanOrEqual(1);
   const resourceStyle=await resource.locator('.rc-l').evaluate(el=>({font:getComputedStyle(el).fontSize,whiteSpace:getComputedStyle(el).whiteSpace,lineHeight:getComputedStyle(el).lineHeight}));
@@ -198,9 +199,10 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
   await page.evaluate(() => { for(let i=2;i<=10;i++)addTerm(`sid-${i}`,'about:blank',true);WORKBENCH.dispatch({type:'TABS_REPLACE',sids:Array.from({length:10},(_,i)=>`sid-${i+1}`),active:'sid-10'});setActiveTerm('sid-10'); });
   await page.waitForTimeout(50);
   const tabScroll = await page.locator('.termtabs').evaluate(el => ({left:el.scrollLeft,width:el.clientWidth,full:el.scrollWidth,wrap:getComputedStyle(el).flexWrap}));
-  expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.full).toBeGreaterThan(tabScroll.width); expect(tabScroll.left).toBeGreaterThan(0);
-  await page.locator('.ttab').first().click();
+  expect(tabScroll.wrap).toBe('nowrap'); expect(tabScroll.width).toBe(0); expect(tabScroll.left).toBe(0);
+  await page.evaluate(() => document.querySelector('.ttab')?.click());
   await expect.poll(() => page.locator('#termModal').getAttribute('data-sid')).toBe('sid-1');
+  await page.mouse.move(0,0);
   const scrollbar = await page.locator('.reader-rail-scroll').evaluate(el => ({width:getComputedStyle(el,'::-webkit-scrollbar').width,rest:getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor}));
   expect(scrollbar.width).toBe('6px'); expect(scrollbar.rest).toBe('rgba(0, 0, 0, 0)');
   await page.locator('.reader-rail-scroll').hover();
