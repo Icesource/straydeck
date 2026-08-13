@@ -141,27 +141,22 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
   // AI structure is visible at L1: the overview is a relationship map, not a
   // flat Card directory whose only useful information is hidden behind click.
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '其他任务']);
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mrelation-note')).toContainText('验证');
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mrelation-note')).toContainText('子卡状态不会覆盖父卡');
-  // The map does not silently privilege the first/current project. Every
-  // project starts at the same density until the user asks for its context.
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head b')).toHaveText(['工作线', '其他']);
+  await expect(page.locator('.mrelation-note,.mind-inspector,.mind-jump')).toHaveCount(0);
+  // Hover/focus changes one shared lens; it never expands a branch or moves
+  // sibling projects around.
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   await expect(page.locator('.mleaf-context')).toHaveCount(0);
-  await expect(page.locator('.mnode[data-ws="claude-stray"]')).toHaveAttribute('aria-expanded','false');
-  await page.locator('.mnode[data-ws="claude-stray"]').click();
-  await expect(page.locator('.mbranch[data-ws="claude-stray"]')).toHaveClass(/focused/);
-  await expect(page.locator('.mnode[data-ws="claude-stray"]')).toHaveAttribute('aria-expanded','true');
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mind-jump')).toHaveText('↓ 看板');
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '其他任务']);
-  await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-context')).toContainText('重构三个表面的共同信息架构');
+  await expect(page.locator('.mind-lens')).toContainText('不改变地图布局');
+  await page.locator('.mbranch[data-ws="claude-stray"] .mline-head').first().hover();
+  await expect(page.locator('.mind-lens')).toContainText('统一注意力驾驶舱');
+  await expect(page.locator('.mind-lens')).toContainText('子卡状态不会覆盖父卡');
   await page.locator('.mfamily-leaf[data-family-id="family-reading"]').hover();
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mind-inspector')).toContainText('等待选择三篇');
-  await page.locator('.mnode[data-ws="claude-stray"]').click();
+  await expect(page.locator('.mind-lens')).toContainText('等待选择三篇');
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   await page.locator('.mnode[data-ws="desktop-shell"]').click();
-  await expect(page.locator('.mbranch[data-ws="desktop-shell"]')).toHaveClass(/focused/);
-  await expect(page.locator('.mbranch.focused')).toHaveCount(1);
+  await expect(page.locator('.proj[data-ws="desktop-shell"]')).not.toHaveClass(/collapsed/);
+  await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   // The mindmap remains the compact project/family overview.
   await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定、轻量的 macOS 工作入口');
   await expect(page.locator('.mnode .sic')).toHaveCount(0);

@@ -135,7 +135,7 @@
   .mind-sort:hover{border-color:var(--run);color:var(--run);background:var(--run-bg)}
   .mind-sort.busy{border-color:var(--run);color:var(--run);pointer-events:none}
   .mind-rev{font:8.5px var(--mono);color:var(--ink-faint)}
-  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind{display:none}
+  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind,.minimap.mclosed .mind-lens{display:none}
   .mind{position:relative;display:flex;align-items:center;gap:56px;padding:12px 4px 8px;overflow-x:auto}
   .mind-links{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0}
   .mind-root{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);border:1px solid var(--hair);border-radius:9px;padding:9px 13px;background:var(--bg-row);flex:none}
@@ -145,32 +145,21 @@
   .mnode{appearance:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px;min-width:142px;border:0;border-bottom:1px solid var(--hair-soft);border-radius:0;padding:5px 3px 6px 8px;background:transparent;color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
   .mnode:hover{border-color:var(--ink-faint)}
   .mnode-copy{display:flex;min-width:0;flex-direction:column}.mnode .mname{font:11.5px var(--mono);color:var(--ink);max-width:150px;overflow:hidden;text-overflow:ellipsis}
-  .mnode .mgoal{font-size:8.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode-meta{display:flex;align-items:center;gap:6px}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
-  .mnode-state{font:8px var(--sans);color:var(--ink-faint)}
-  .mnode:hover .mnode-state,.mbranch.focused .mnode-state{color:var(--run)}
-  .mind-jump{appearance:none;flex:none;margin-left:-10px;padding:3px 6px;border:1px solid var(--hair-soft);border-radius:5px;background:transparent;color:var(--ink-faint);font:8.5px var(--sans);cursor:pointer;white-space:nowrap}
-  .mind-jump:hover{border-color:var(--run);color:var(--run);background:var(--run-bg)}
+  .mnode .mgoal{font-size:8.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
   .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:620px}
   .mleaves.mstructured{flex-direction:column;gap:5px;max-width:680px}
   .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
   .mleaf{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:160px;padding:2px 7px;border:0;background:transparent;color:var(--ink-dim);font:10.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;min-width:0;flex-direction:column}.mleaf-name,.mleaf-context{overflow:hidden;text-overflow:ellipsis}
-  .mleaf-context{display:none;font-size:8.5px;color:var(--ink-faint)}
+  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;min-width:0;flex-direction:column}.mleaf-name{overflow:hidden;text-overflow:ellipsis}
   .mleaf-kids{display:flex;align-items:center;gap:3px;padding:0 5px 0 2px;border-left:1px solid var(--hair-soft)}
   .mchild-dot{appearance:none;display:flex;align-items:center;justify-content:center;width:13px;height:19px;padding:0;border:0;background:transparent;cursor:pointer;opacity:.88}.mchild-dot:hover{opacity:1;transform:scale(1.15)}
-  .mbranch.focused{align-items:flex-start;padding:4px 0 6px}.mbranch.focused .mnode{border-bottom-color:color-mix(in srgb,var(--run) 35%,var(--hair-soft))}
-  .mbranch.focused .mleaves{gap:7px;max-width:680px}
   .mline{display:flex;align-items:flex-start;gap:8px;min-width:0}
-  .mline-head{flex:none;width:88px;padding-top:6px;font:8px var(--mono);letter-spacing:.05em;color:var(--run);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mline-head{flex:none;width:112px;padding-top:3px;display:flex;flex-direction:column;gap:1px;white-space:nowrap;overflow:hidden;cursor:default}
+  .mline-head b{font:7.5px var(--mono);font-weight:500;letter-spacing:.06em;color:var(--run)}.mline-head span{font-size:8.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis}
   .mline-leaves{display:flex;gap:5px;flex-wrap:wrap;min-width:0}
-  .mrelation-note{display:flex;align-items:baseline;gap:7px;max-width:570px;margin-left:96px;padding:1px 0 2px;color:var(--ink-faint);font-size:8.5px;white-space:nowrap;overflow:hidden}
-  .mrelation-note b{flex:none;color:var(--run);font:7.5px var(--mono);font-weight:500;letter-spacing:.05em}.mrelation-note span{overflow:hidden;text-overflow:ellipsis}
-  .mrelation-note[data-rel-type="blocks"] b{color:var(--needs)}
-  .mbranch.focused .mfamily-leaf{background:var(--bg-row)}
-  .mbranch.focused .mleaf{max-width:230px;min-height:31px;padding-block:3px}
-  .mbranch.focused .mleaf-context{display:block;max-width:185px}
-  .mind-inspector{display:flex;align-items:baseline;gap:7px;max-width:590px;margin-left:96px;padding-top:2px;font-size:9px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
-  .mind-inspector b{flex:none;font:8px var(--mono);letter-spacing:.05em;color:var(--run);font-weight:500}.mind-inspector span{overflow:hidden;text-overflow:ellipsis}
+  .mind-lens{display:grid;grid-template-columns:auto minmax(110px,180px) minmax(0,1fr) auto;align-items:center;gap:10px;min-height:34px;margin:2px 4px 0;padding:0 8px;border-top:1px solid var(--hair-soft);color:var(--ink-faint);transition:border-color .12s,background .12s}
+  .mind-lens.active{border-top-color:color-mix(in srgb,var(--run) 38%,var(--hair-soft));background:color-mix(in srgb,var(--run-bg) 34%,transparent)}
+  .mind-lens-kind{font:7.5px var(--mono);letter-spacing:.07em;color:var(--run);white-space:nowrap}.mind-lens-title{font-size:10px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mind-lens-copy{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mind-lens-meta{font:8px var(--mono);white-space:nowrap;color:var(--ink-faint)}
   @media(max-width:900px){.minimap,.board{padding-inline:16px}.mind{gap:30px}.mleaves{max-width:430px}}
 
   /* animated status icons */
@@ -1407,7 +1396,6 @@
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
   let WORKMAP = null;       // DD-060 project → optional goal → Card family explanation
-  let MIND_FOCUS_WS = null; // progressive map disclosure: at most one rich project branch
   let MIND_REORGANIZING = false;
   let MIND_REORGANIZE_FROM = null;
   let WORKER_OK = true;     // is the configured background-AI worker available?
@@ -2546,28 +2534,25 @@
     const activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||'';
     const cardBandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
     const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
-    // The overview starts at one equal density.  Rich detail is an explicit
-    // user choice, never an unexplained preference for the first/current item.
-    const focusWs=MIND_FOCUS_WS&&projectSequence.some(p=>p.ws===MIND_FOCUS_WS)?MIND_FOCUS_WS:null;
     const familyContext=(p,r)=>{for(const goal of p.map&&Array.isArray(p.map.goals)?p.map.goals:[]){const member=(goal.members||[]).find(item=>item.family_id===r.id);if(member&&member.role)return member.role;}const a=workMapFamilyAssessment(r.id);return a&&a.contribution||'';};
     const familyDiagnosis=r=>{const a=workMapFamilyAssessment(r.id);return a&&a.diagnosis&&a.diagnosis.text||r.reason||r.progress||'暂无新的处境判断';};
-    const relationNote=rel=>{const labels={depends_on:'依赖',blocks:'阻塞',validates:'验证',continues:'延续',overlaps:'边界'},full=String(rel&&rel.text||''),parts=full.split(/[，；。]/).map(s=>s.trim()).filter(Boolean),cue=parts.find(s=>/(不应|分开|独立|阻塞|依赖|等待|验证|覆盖|延续)/.test(s))||parts[0]||full;return `<div class="mrelation-note" data-rel-type="${esc(rel&&rel.type||'relation')}" title="${esc(full)}"><b>${esc(labels[rel&&rel.type]||'关系')}</b><span>${esc(cue.replace(/^(但|而|因此|同时)\s*/,''))}</span></div>`;};
-    const family=(p,r,rich)=>{const rootSid=cardRoute(r);
+    const lensAttrs=(kind,title,copy,meta='')=>` data-lens-kind="${esc(kind)}" data-lens-title="${esc(title||'')}" data-lens-copy="${esc(copy||'')}" data-lens-meta="${esc(meta||'')}"`;
+    const family=(p,r)=>{const rootSid=cardRoute(r);
       const current=!!activeFamilyId&&r.id===activeFamilyId;
-      const kids=orderedChildren(r).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
-      const context=rich?familyContext(p,r):'',diagnosis=familyDiagnosis(r);
-      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}" data-band-label="${esc(cardBandText(r))}" data-diagnosis="${esc(diagnosis)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r)+(diagnosis?' · '+diagnosis:''))}">${statusIcon(r.band,9)}<span class="mleaf-text"><span class="mleaf-name">${esc(r.name||rootSid.slice(0,8))}</span>${context?`<span class="mleaf-context">${esc(context)}</span>`:''}</span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
-    const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||'')),focused=p.ws===focusWs,structured=grouped.threads.length>0;
-      let leaves=p.rows.map(r=>family(p,r,focused)).join(''),inspector='';
-      if(structured){const parts=[];grouped.threads.forEach(thread=>{const note=thread.relations&&thread.relations.length?relationNote(thread.relations[0]):'';parts.push({rank:Math.min(...thread.rows.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head" title="${esc(thread.goal.title||'工作线')}">工作线 · ${esc(thread.goal.title||'共同目标')}</span><div class="mline-leaves">${thread.rows.map(r=>family(p,r,focused)).join('')}</div></div>${note}`});});if(grouped.independent.length)parts.push({rank:Math.min(...grouped.independent.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head">其他任务</span><div class="mline-leaves">${grouped.independent.map(r=>family(p,r,focused)).join('')}</div></div>`});leaves=parts.sort((a,b)=>a.rank-b.rank).map(part=>part.html).join('');}
-      if(focused){const first=p.rows[0];if(first)inspector=`<div class="mind-inspector"><b>${esc(cardBandText(first))}</b><span>${esc(familyDiagnosis(first))}</span></div>`;}
-      return `<div class="mbranch${focused?' focused':''}" data-ws="${esc(p.ws)}"><button class="mnode" data-ws="${esc(p.ws)}" aria-expanded="${focused?'true':'false'}" title="${focused?'收起项目详情':'展开项目详情'}"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mnode-meta"><span class="mc">${p.rows.length}</span><span class="mnode-state">${focused?'▾ 收起':'▸ 展开'}</span></span></button>${focused?`<button class="mind-jump" data-ws="${esc(p.ws)}" title="定位到下方看板中的 ${esc(p.ws)}">↓ 看板</button>`:''}<div class="mleaves${structured?' mstructured':''}">${leaves}${inspector}</div></div>`;};
+      const children=orderedChildren(r),kids=children.map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}"${lensAttrs('子卡',c.name||'子卡',c.reason||c.progress||'暂无进展摘要',cardBandText(c))} title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
+      const diagnosis=familyDiagnosis(r),meta=cardBandText(r)+(children.length?` · ${children.length} 子卡`:'');
+      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}"${lensAttrs('CARD',r.name||rootSid.slice(0,8),diagnosis,meta)} title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span class="mleaf-text"><span class="mleaf-name">${esc(r.name||rootSid.slice(0,8))}</span></span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
+    const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||'')),structured=grouped.threads.length>0;
+      let leaves=p.rows.map(r=>family(p,r)).join('');
+      if(structured){const parts=[];grouped.threads.forEach(thread=>{const relation=thread.relations&&thread.relations[0],copy=relation&&relation.text||thread.goal.assessment||thread.goal.outcome||'';parts.push({rank:Math.min(...thread.rows.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head"${lensAttrs('工作线',thread.goal.title||'共同目标',copy,`${thread.rows.length} 项`)}><b>工作线</b><span>${esc(thread.goal.title||'共同目标')}</span></span><div class="mline-leaves">${thread.rows.map(r=>family(p,r)).join('')}</div></div>`});});if(grouped.independent.length)parts.push({rank:Math.min(...grouped.independent.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head"${lensAttrs('分组','其他任务','这些 Card 暂无可靠的共同目标或依赖关系',`${grouped.independent.length} 项`)}><b>其他</b><span>独立 Card</span></span><div class="mline-leaves">${grouped.independent.map(r=>family(p,r)).join('')}</div></div>`});leaves=parts.sort((a,b)=>a.rank-b.rank).map(part=>part.html).join('');}
+      return `<div class="mbranch" data-ws="${esc(p.ws)}"><button class="mnode" data-ws="${esc(p.ws)}"${lensAttrs('项目',p.ws,p.map&&p.map.summary||goal,`${p.rows.length} 主卡`)} title="定位到下方看板"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves${structured?' mstructured':''}">${leaves}</div></div>`;};
     mini.className='minimap';
     const families=projectSequence.flatMap(p=>p.rows);
     const childCount=families.reduce((n,r)=>n+(r.children||[]).length,0);
     const orderRev=workMapOrdering().revision||WORKMAP&&WORKMAP.memory_revision||'';
     mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span>${WORKMAP?`<button class="mind-sort${MIND_REORGANIZING?' busy':''}" title="触发一次全局 AI 重新梳理：项目关系、工作线与稳定顺序">${MIND_REORGANIZING?'◌ 梳理中…':'↻ AI 重新梳理'}</button>${orderRev?`<span class="mind-rev">r${esc(orderRev)}</span>`:''}`:''}<span class="mh-chev">▾</span></div>`+
-      `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${projectSequence.map(branch).join('')}</div></div>`;
+      `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${projectSequence.map(branch).join('')}</div></div>`+
+      `<div class="mind-lens"><span class="mind-lens-kind">信息透镜</span><span class="mind-lens-title">指向一项工作</span><span class="mind-lens-copy">查看它在全局结构中的处境与关系，不改变地图布局</span><span class="mind-lens-meta"></span></div>`;
     // board
     let html='';
     const zone=(tier,label,arr)=>{
@@ -2703,10 +2688,10 @@
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
       const id=row.getAttribute('data-id');const willOpen=!row.classList.contains('open');row.classList.toggle('open');if(id){willOpen?OPEN.add(id):OPEN.delete(id);}}));
-    mini.querySelectorAll('.mnode').forEach(n=>n.addEventListener('click',()=>{MIND_FOCUS_WS=MIND_FOCUS_WS===n.dataset.ws?null:n.dataset.ws;renderProject();}));
-    mini.querySelectorAll('.mind-jump').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();jumpTo(n.dataset.ws);}));
+    mini.querySelectorAll('.mnode').forEach(n=>n.addEventListener('click',()=>jumpTo(n.dataset.ws)));
     mini.querySelectorAll('.mleaf,.mchild-dot').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
-    mini.querySelectorAll('.mbranch.focused .mfamily-leaf').forEach(leaf=>{const inspect=leaf.closest('.mleaves')?.querySelector('.mind-inspector'),show=()=>{if(!inspect)return;const b=inspect.querySelector('b'),s=inspect.querySelector('span');if(b)b.textContent=leaf.dataset.bandLabel||'';if(s)s.textContent=leaf.dataset.diagnosis||'';};leaf.addEventListener('mouseenter',show);leaf.addEventListener('focusin',show);});
+    const lens=mini.querySelector('.mind-lens'),resetLens=()=>{if(!lens)return;lens.classList.remove('active');lens.querySelector('.mind-lens-kind').textContent='信息透镜';lens.querySelector('.mind-lens-title').textContent='指向一项工作';lens.querySelector('.mind-lens-copy').textContent='查看它在全局结构中的处境与关系，不改变地图布局';lens.querySelector('.mind-lens-meta').textContent='';};
+    mini.querySelectorAll('[data-lens-kind]').forEach(item=>{const show=()=>{if(!lens)return;lens.classList.add('active');lens.querySelector('.mind-lens-kind').textContent=item.dataset.lensKind||'';lens.querySelector('.mind-lens-title').textContent=item.dataset.lensTitle||'';lens.querySelector('.mind-lens-copy').textContent=item.dataset.lensCopy||'';lens.querySelector('.mind-lens-meta').textContent=item.dataset.lensMeta||'';};item.addEventListener('mouseenter',show);item.addEventListener('focusin',show);item.addEventListener('mouseleave',resetLens);item.addEventListener('focusout',resetLens);});
     const mh=mini.querySelector('.mind-head');
     if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}if(!c)requestAnimationFrame(drawMindLinks);});
     const sortBtn=mini.querySelector('.mind-sort');
