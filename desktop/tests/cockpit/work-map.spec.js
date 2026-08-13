@@ -81,15 +81,17 @@ test.beforeEach(async ({ page }) => {
       { sid: 'sid-reading', kind: 'card', card_id: 'family-reading', name: '阅读队列', parent_card_id: '', parent_sid: '', origin_sid: 'sid-reading' },
       { sid: 'sid-ime', kind: 'card', card_id: 'child-ime', name: '中文组合输入回归', parent_card_id: 'family-shell', parent_sid: 'sid-shell', origin_sid: 'sid-ime' },
     ];
-    window.fetch = url => {
+    window.__workMapRefreshes = 0;
+    window.fetch = (url, options = {}) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'claude-stray', initiatives }, { name: 'desktop-shell', initiatives: shellInitiatives }] }, archived: [],
-        config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'], work_map_snapshot: snapshot },
+        config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'], work_map_snapshot: { ...snapshot, ordering: { ...snapshot.ordering, revision: snapshot.ordering.revision + window.__workMapRefreshes } } },
       });
       if (value.includes('/api/terminal-tabs')) return ok({ sids: tabs.map(t => t.sid), active: 'sid-ux', tabs });
       if (value.includes('/api/live')) return ok({ live: {} });
       if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      if (value.includes('/api/refresh') && options.method === 'POST') { window.__workMapRefreshes++; return ok({ ok: true }); }
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
@@ -137,6 +139,14 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-direct-cards .row[data-id="family-shell"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
+  await expect(page.locator('.mbranch[data-ws="claude-stray"]')).toHaveClass(/focused/);
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '独立任务']);
+  await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-context')).toContainText('重构三个表面的共同信息架构');
+  await page.locator('.mfamily-leaf[data-family-id="family-reading"]').hover();
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mind-inspector')).toContainText('等待选择三篇');
+  await page.locator('.mnode[data-ws="desktop-shell"]').click();
+  await expect(page.locator('.mbranch[data-ws="desktop-shell"]')).toHaveClass(/focused/);
+  await expect(page.locator('.mbranch.focused')).toHaveCount(1);
   // The mindmap remains the compact project/family overview.
   await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定、轻量的 macOS 工作入口');
   await expect(page.locator('.mnode .sic')).toHaveCount(0);
@@ -171,7 +181,7 @@ test('one stable AI order drives projects, families, children and the mindmap', 
 
   const project=page.locator('.proj[data-ws="claude-stray"]');
   const boardFamilies=await project.locator('.row[data-id] .name .t').allTextContents();
-  const mindFamilies=await page.locator('.mnode[data-ws="claude-stray"] + .mleaves .mleaf').evaluateAll(nodes=>nodes.map(node=>node.querySelector(':scope > span:last-child').textContent));
+  const mindFamilies=await page.locator('.mbranch[data-ws="claude-stray"] .mleaf').evaluateAll(nodes=>nodes.map(node=>node.querySelector('.mleaf-name').textContent));
   expect(boardFamilies).toEqual(['DD-059 生命周期', '统一 Card 导航', '阅读队列']);
   expect(mindFamilies).toEqual(boardFamilies);
 
@@ -185,14 +195,19 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   ],['ranked'],item=>item.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(item=>item.id));
   expect(omittedAreStable).toEqual(['ranked','new-running','new-needs']);
 
-  // Main/side classification remains user-owned. The compact control clears
-  // manual order overrides inside both tiers without moving projects across it.
+  // Main/side classification remains user-owned. Reorganize starts a real AI
+  // pipeline run and clears manual order overrides without moving tiers.
   await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray']));localStorage.setItem('cockpit-order-side',JSON.stringify(['desktop-shell']));renderProject();});
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
   await page.locator('.mind-sort').click();
+  await expect(page.locator('.mind-sort')).toHaveText('◌ 梳理中…');
+  await page.evaluate(()=>loadData());
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
   await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('claude-stray');
   expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([null,null]);
+  expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(1);
+  await expect(page.locator('.mind-sort')).toHaveText('↻ AI 重新梳理');
+  await expect(page.locator('.mind-rev')).toHaveText('r5');
 });
 
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {

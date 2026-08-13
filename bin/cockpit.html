@@ -133,6 +133,8 @@
   .mind-head:hover{color:var(--ink-dim)} .mind-head .mh-chev{transition:transform .15s}
   .mind-sort{appearance:none;margin-left:3px;padding:2px 7px;border:1px solid var(--hair-soft);border-radius:5px;background:transparent;color:var(--ink-faint);font:9.5px var(--sans);letter-spacing:0;cursor:pointer}
   .mind-sort:hover{border-color:var(--run);color:var(--run);background:var(--run-bg)}
+  .mind-sort.busy{border-color:var(--run);color:var(--run);pointer-events:none}
+  .mind-rev{font:8.5px var(--mono);color:var(--ink-faint)}
   .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind{display:none}
   .mind{position:relative;display:flex;align-items:center;gap:56px;padding:12px 4px 8px;overflow-x:auto}
   .mind-links{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0}
@@ -147,9 +149,20 @@
   .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:560px}
   .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
   .mleaf{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:160px;padding:2px 7px;border:0;background:transparent;color:var(--ink-dim);font:10.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-  .mleaf:hover{color:var(--ink)}.mleaf>span:last-child{overflow:hidden;text-overflow:ellipsis}
+  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;min-width:0;flex-direction:column}.mleaf-name,.mleaf-context{overflow:hidden;text-overflow:ellipsis}
+  .mleaf-context{display:none;font-size:8.5px;color:var(--ink-faint)}
   .mleaf-kids{display:flex;align-items:center;gap:3px;padding:0 5px 0 2px;border-left:1px solid var(--hair-soft)}
   .mchild-dot{appearance:none;display:flex;align-items:center;justify-content:center;width:13px;height:19px;padding:0;border:0;background:transparent;cursor:pointer;opacity:.88}.mchild-dot:hover{opacity:1;transform:scale(1.15)}
+  .mbranch.focused{align-items:flex-start;padding:4px 0 6px}.mbranch.focused .mnode{border-bottom-color:color-mix(in srgb,var(--run) 35%,var(--hair-soft))}
+  .mbranch.focused .mleaves{display:flex;flex-direction:column;gap:7px;max-width:610px}
+  .mbranch.focused .mline{display:flex;align-items:flex-start;gap:8px;min-width:0}
+  .mline-head{flex:none;width:88px;padding-top:6px;font:8px var(--mono);letter-spacing:.05em;color:var(--run);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mline-leaves{display:flex;gap:5px;flex-wrap:wrap;min-width:0}
+  .mbranch.focused .mfamily-leaf{background:var(--bg-row)}
+  .mbranch.focused .mleaf{max-width:230px;min-height:31px;padding-block:3px}
+  .mbranch.focused .mleaf-context{display:block;max-width:185px}
+  .mind-inspector{display:flex;align-items:baseline;gap:7px;max-width:590px;margin-left:96px;padding-top:2px;font-size:9px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
+  .mind-inspector b{flex:none;font:8px var(--mono);letter-spacing:.05em;color:var(--run);font-weight:500}.mind-inspector span{overflow:hidden;text-overflow:ellipsis}
   @media(max-width:900px){.minimap,.board{padding-inline:16px}.mind{gap:30px}.mleaves{max-width:430px}}
 
   /* animated status icons */
@@ -1386,6 +1399,9 @@
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
   let WORKMAP = null;       // DD-060 project → optional goal → Card family explanation
+  let MIND_FOCUS_WS = null; // progressive map disclosure: at most one rich project branch
+  let MIND_REORGANIZING = false;
+  let MIND_REORGANIZE_FROM = null;
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1768,6 +1784,7 @@
       CFG=(d&&d.config)||{};
       TRIAGE=(d&&d.triage_snapshot)||CFG.triage_snapshot||null;
       WORKMAP=(d&&d.work_map_snapshot)||CFG.work_map_snapshot||null;
+      if(MIND_REORGANIZING&&MIND_REORGANIZE_FROM&&workMapSnapshotToken()!==MIND_REORGANIZE_FROM){MIND_REORGANIZING=false;MIND_REORGANIZE_FROM=null;}
       document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
       document.body.classList.toggle('workmap-enabled',!!(WORKMAP&&Array.isArray(WORKMAP.projects)));
       // DD-060 enriches the primary project view. Migrate once to that view
@@ -2435,7 +2452,9 @@
   // PROJECT view (tiers + minimap + draggable + item strips)
   function cardRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
   function workMapProject(ws){return WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.find(p=>p.project_key===ws)||null:null;}
+  function workMapFamilyAssessment(id){return WORKMAP&&Array.isArray(WORKMAP.family_assessments)?WORKMAP.family_assessments.find(item=>item.family_id===id)||null:null;}
   function workMapOrdering(){return WORKMAP&&WORKMAP.ordering&&typeof WORKMAP.ordering==='object'?WORKMAP.ordering:{};}
+  function workMapSnapshotToken(){return WORKMAP?[WORKMAP.run_id||'',workMapOrdering().revision||WORKMAP.memory_revision||''].join(':'):'';}
   function workMapOrderIds(bucket,key){const value=workMapOrdering()[bucket];return value&&Array.isArray(value[key])?value[key]:[];}
   // Ordering is a revisioned Work Map judgment, not a live Attention sort.
   // Listed identities lead; missing/new identities retain their deterministic
@@ -2518,21 +2537,27 @@
     const activeRow=findRowForSid(activeSid)||(WORKMAP&&WORKMAP.active_card_id?(DATA.allRows||[]).find(r=>r.id===WORKMAP.active_card_id):null);
     const activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||'';
     const cardBandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
-    const family=r=>{const rootSid=cardRoute(r);
+    const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
+    const focusWs=MIND_FOCUS_WS&&projectSequence.some(p=>p.ws===MIND_FOCUS_WS)?MIND_FOCUS_WS:defaultWs;
+    const familyContext=(p,r)=>{for(const goal of p.map&&Array.isArray(p.map.goals)?p.map.goals:[]){const member=(goal.members||[]).find(item=>item.family_id===r.id);if(member&&member.role)return member.role;}const a=workMapFamilyAssessment(r.id);return a&&a.contribution||'';};
+    const familyDiagnosis=r=>{const a=workMapFamilyAssessment(r.id);return a&&a.diagnosis&&a.diagnosis.text||r.reason||r.progress||'暂无新的处境判断';};
+    const family=(p,r,rich)=>{const rootSid=cardRoute(r);
       const current=!!activeFamilyId&&r.id===activeFamilyId;
       const kids=orderedChildren(r).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
-      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name||rootSid.slice(0,8))}</span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
-    const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||''));
-      return `<div class="mbranch"><button class="mnode" data-ws="${esc(p.ws)}"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${p.rows.map(family).join('')}</div></div>`;};
+      const context=rich?familyContext(p,r):'',diagnosis=familyDiagnosis(r);
+      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}" data-band-label="${esc(cardBandText(r))}" data-diagnosis="${esc(diagnosis)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r)+(diagnosis?' · '+diagnosis:''))}">${statusIcon(r.band,9)}<span class="mleaf-text"><span class="mleaf-name">${esc(r.name||rootSid.slice(0,8))}</span>${context?`<span class="mleaf-context">${esc(context)}</span>`:''}</span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
+    const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||'')),focused=p.ws===focusWs;
+      let leaves=p.rows.map(r=>family(p,r,false)).join(''),inspector='';
+      if(focused){const parts=[];grouped.threads.forEach(thread=>parts.push({rank:Math.min(...thread.rows.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head" title="${esc(thread.goal.title||'工作线')}">工作线 · ${esc(thread.goal.title||'共同目标')}</span><div class="mline-leaves">${thread.rows.map(r=>family(p,r,true)).join('')}</div></div>`}));grouped.independent.forEach(r=>parts.push({rank:p.rows.indexOf(r),html:`<div class="mline"><span class="mline-head">独立任务</span><div class="mline-leaves">${family(p,r,true)}</div></div>`}));leaves=parts.sort((a,b)=>a.rank-b.rank).map(part=>part.html).join('');const first=p.rows[0];if(first)inspector=`<div class="mind-inspector"><b>${esc(cardBandText(first))}</b><span>${esc(familyDiagnosis(first))}</span></div>`;}
+      return `<div class="mbranch${focused?' focused':''}" data-ws="${esc(p.ws)}"><button class="mnode" data-ws="${esc(p.ws)}" title="${focused?'定位到下面看板':'展开这个项目的工作关系'}"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${leaves}${inspector}</div></div>`;};
     mini.className='minimap';
     const families=projectSequence.flatMap(p=>p.rows);
     const childCount=families.reduce((n,r)=>n+(r.children||[]).length,0);
     const orderRev=workMapOrdering().revision||WORKMAP&&WORKMAP.memory_revision||'';
-    mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span>${WORKMAP?`<button class="mind-sort" title="应用本次低频梳理快照的稳定顺序；Card 状态变化不会触发重排">↻ AI 顺序${orderRev?` r${esc(orderRev)}`:''}</button>`:''}<span class="mh-chev">▾</span></div>`+
+    mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span>${WORKMAP?`<button class="mind-sort${MIND_REORGANIZING?' busy':''}" title="触发一次全局 AI 重新梳理：项目关系、工作线与稳定顺序">${MIND_REORGANIZING?'◌ 梳理中…':'↻ AI 重新梳理'}</button>${orderRev?`<span class="mind-rev">r${esc(orderRev)}</span>`:''}`:''}<span class="mh-chev">▾</span></div>`+
       `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${projectSequence.map(branch).join('')}</div></div>`;
     // board
     let html='';
-    const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
     const zone=(tier,label,arr)=>{
       if(!arr.length)return '';
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
@@ -2666,12 +2691,13 @@
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
       const id=row.getAttribute('data-id');const willOpen=!row.classList.contains('open');row.classList.toggle('open');if(id){willOpen?OPEN.add(id):OPEN.delete(id);}}));
-    mini.querySelectorAll('.mnode').forEach(n=>n.addEventListener('click',()=>jumpTo(n.dataset.ws)));
+    mini.querySelectorAll('.mnode').forEach(n=>n.addEventListener('click',()=>{const focused=n.closest('.mbranch')?.classList.contains('focused');if(focused)jumpTo(n.dataset.ws);else{MIND_FOCUS_WS=n.dataset.ws;renderProject();}}));
     mini.querySelectorAll('.mleaf,.mchild-dot').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
+    mini.querySelectorAll('.mbranch.focused .mfamily-leaf').forEach(leaf=>{const inspect=leaf.closest('.mleaves')?.querySelector('.mind-inspector'),show=()=>{if(!inspect)return;const b=inspect.querySelector('b'),s=inspect.querySelector('span');if(b)b.textContent=leaf.dataset.bandLabel||'';if(s)s.textContent=leaf.dataset.diagnosis||'';};leaf.addEventListener('mouseenter',show);leaf.addEventListener('focusin',show);});
     const mh=mini.querySelector('.mind-head');
     if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}if(!c)requestAnimationFrame(drawMindLinks);});
     const sortBtn=mini.querySelector('.mind-sort');
-    if(sortBtn)sortBtn.addEventListener('click',e=>{e.stopPropagation();try{localStorage.removeItem('cockpit-order-workmap');localStorage.removeItem('cockpit-order-main');localStorage.removeItem('cockpit-order-side')}catch(_){}toast('已采用当前 AI 梳理快照的稳定顺序');renderProject();});
+    if(sortBtn)sortBtn.addEventListener('click',async e=>{e.stopPropagation();if(MIND_REORGANIZING)return;MIND_REORGANIZING=true;MIND_REORGANIZE_FROM=workMapSnapshotToken();renderProject();try{const r=await fetch(ORIGIN+'/api/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:'work_map',reason:'user_reorganize'})});if(!r.ok&&r.status!==202)throw new Error('refresh '+r.status);try{localStorage.removeItem('cockpit-order-workmap');localStorage.removeItem('cockpit-order-main');localStorage.removeItem('cockpit-order-side')}catch(_){}toast('AI 已开始重新梳理；完成后脑图与看板会一起换序');let waited=0;const poll=setInterval(async()=>{waited+=2500;await loadData();if(!MIND_REORGANIZING||waited>=120000){clearInterval(poll);if(MIND_REORGANIZING){MIND_REORGANIZING=false;MIND_REORGANIZE_FROM=null;renderProject();}}},2500);}catch(_){MIND_REORGANIZING=false;MIND_REORGANIZE_FROM=null;toast('重新梳理失败(服务未启动?)');renderProject();}});
     try{if((localStorage.getItem('cockpit-mind')||((TRIAGE&&!WORKMAP)?'c':'o'))==='c')mini.classList.add('mclosed');}catch(e){}
     if(location.hash.indexOf('open')>=0){const m=location.hash.match(/open=?(\d+)?/),rows=board.querySelectorAll('.row'),idx=m&&m[1]?parseInt(m[1]):0;if(rows[idx])rows[idx].classList.add('open');}
     // re-apply preserved UI state so a background refresh never collapses your view
