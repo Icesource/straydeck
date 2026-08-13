@@ -90,14 +90,25 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj')).toHaveCount(2);
   await expect(page.locator('.proj:not(.collapsed)')).toHaveCount(1);
   await expect(page.locator('.proj:not(.collapsed)')).toHaveAttribute('data-ws', 'claude-stray');
-  await expect(page.locator('.proj[data-ws="claude-stray"] .pgoal')).toHaveText('统一注意力驾驶舱');
-  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('沿同一脉络理解全局');
-  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('生命周期边界正在验证');
-  const contextLabels=await page.locator('.proj[data-ws="claude-stray"] .proj-context').evaluate(el => ({
-    goal: getComputedStyle(el.querySelector('.proj-context-goal'), '::before').content,
-    thread: getComputedStyle(el.querySelector('.proj-context-assessment'), '::before').content,
-  }));
-  expect(contextLabels).toEqual({ goal: '"目标"', thread: '"脉络"' });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await expect(project.locator('.proj-head .pkind')).toHaveText('项目');
+  await expect(project.locator('.proj-head .pname')).toHaveText('claude-stray');
+  await expect(project.locator('.proj-head .psummary')).toHaveText('统一、可靠的注意力驾驶舱');
+  // A project is a section, not an aggregate Card: no attention icon, state
+  // background or fake last-activity timer belongs in its header.
+  await expect(project.locator('.proj-head > .sic,.proj-head > .ptimer')).toHaveCount(0);
+  await expect(project.locator('.proj-head')).not.toHaveAttribute('data-urg');
+
+  // This is the visible value of global AI: shared families are organized into
+  // a named work line with one joint assessment and their proven relation.
+  const thread=project.locator('.work-thread[data-goal-id="goal-cockpit"]');
+  await expect(thread.locator('.work-thread-title')).toHaveText('统一注意力驾驶舱');
+  await expect(thread.locator('.work-thread-copy')).toContainText('沿同一脉络理解全局');
+  await expect(thread.locator('.work-thread-assessment')).toContainText('生命周期边界正在验证');
+  await expect(thread.locator('.work-thread-relations')).toContainText('生命周期边界验证子卡状态不会覆盖父卡');
+  await expect(thread.locator('.row[data-id="family-ux"]')).toHaveCount(1);
+  await expect(thread.locator('.row[data-id="family-life"]')).toHaveCount(1);
+  await expect(project.locator('.work-independent .row[data-id="family-reading"]')).toHaveCount(1);
   // The Card row remains owned by the existing per-card triage summary. The
   // global Work Map must not replace it with another family-level paraphrase.
   const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
@@ -106,9 +117,12 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
   // A single-family goal remains data for continuity, not a second summary
   // block in the project UI.
-  await expect(page.locator('.proj[data-ws="desktop-shell"] .proj-context')).toHaveCount(0);
+  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
-  await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定的原生工作入口');
+  await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
+  // A single-family goal does not masquerade as an AI-organized work line.
+  await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定、轻量的 macOS 工作入口');
+  await expect(page.locator('.mnode .sic')).toHaveCount(0);
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
 
   // Parent own activity stays idle even though a child is running.

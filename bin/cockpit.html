@@ -138,8 +138,8 @@
   .mind-root b{font-size:17px;color:var(--ink);font-weight:600}
   .mind-branches{position:relative;z-index:1;display:flex;flex-direction:column;gap:9px}
   .mbranch{display:flex;align-items:center;gap:16px}
-  .mnode{appearance:none;display:grid;grid-template-columns:13px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:142px;border:1px solid var(--hair);border-radius:8px;padding:6px 10px;background:var(--bg-row);color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
-  .mnode:hover{border-color:var(--ink-faint)} .mnode[data-urg="2"]{border-color:rgba(255,168,64,.4);background:var(--needs-bg)}
+  .mnode{appearance:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px;min-width:142px;border:0;border-bottom:1px solid var(--hair-soft);border-radius:0;padding:5px 3px 6px 8px;background:transparent;color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
+  .mnode:hover{border-color:var(--ink-faint)}
   .mnode-copy{display:flex;min-width:0;flex-direction:column}.mnode .mname{font:11.5px var(--mono);color:var(--ink);max-width:150px;overflow:hidden;text-overflow:ellipsis}
   .mnode .mgoal{font-size:8.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
   .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:560px}
@@ -152,7 +152,7 @@
 
   /* animated status icons */
   .sic{display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none;vertical-align:middle}
-  .row>.sic,.proj-head>.sic{justify-self:center}
+  .row>.sic{justify-self:center}
   .spin{animation:spin .9s linear infinite;transform-origin:center}
   @keyframes spin{to{transform:rotate(360deg)}}
   .ndot .core{position:absolute;inset:26%;border-radius:50%;background:var(--needs);box-shadow:0 0 6px 1px var(--needs-glow)}
@@ -199,17 +199,23 @@
   .attention-tail-rows{display:none;opacity:.72}.band.attention-tail-open .attention-tail-rows{display:block}
   .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
 
-  /* DD-060 is integrated into the native project view. AI supplies one quiet
-     explanation for the current project; it does not introduce another page,
-     state color, card grammar or nesting level. */
-  .proj-context{display:grid;grid-template-columns:minmax(170px,230px) minmax(0,1fr);gap:14px;margin:0 16px 5px 61px;padding:7px 10px;border-top:1px solid var(--hair-soft);color:var(--ink-faint)}
-  .proj-context-goal,.proj-context-assessment{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px}
-  .proj-context-goal::before,.proj-context-assessment::before{flex:none;font:8px var(--mono);letter-spacing:.05em;color:var(--run)}
-  .proj-context-goal::before{content:'目标'}.proj-context-assessment::before{content:'脉络'}
-  .proj-context-goal b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-weight:600}
-  .proj-context-assessment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .proj.collapsed .proj-context{display:none}
-  @media(max-width:700px){.proj-context{grid-template-columns:1fr;margin-left:34px}.proj-context-assessment{display:none}}
+  /* A Work Map earns its place by changing structure, not by writing a second
+     Card summary. Shared goals become visible work lines; independent Cards
+     remain direct siblings. Neither adds another click level. */
+  .work-thread{margin:12px 0 16px}
+  .work-thread-head{display:grid;grid-template-columns:auto minmax(140px,220px) minmax(0,1fr) auto;align-items:baseline;gap:9px;margin:0 12px 5px 46px;padding:0 0 7px;border-bottom:1px solid color-mix(in srgb,var(--run) 24%,var(--hair-soft))}
+  .work-thread-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--run);white-space:nowrap}
+  .work-thread-title{font-size:12px;color:var(--ink);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .work-thread-copy{font-size:10.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .work-thread-count{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}
+  .work-thread-assessment{margin:0 12px 4px 46px;font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
+  .work-thread-relations{display:flex;align-items:baseline;gap:8px;margin:5px 12px 0 65px;font-size:10px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
+  .work-thread-relations b{flex:none;font:8px var(--mono);letter-spacing:.06em;color:var(--run);font-weight:500}
+  .work-thread-relations span{overflow:hidden;text-overflow:ellipsis}
+  .work-independent{margin:15px 0 4px}
+  .work-independent-head{display:flex;align-items:center;gap:9px;margin:0 12px 5px 46px;font:9px var(--mono);letter-spacing:.07em;color:var(--ink-faint)}
+  .work-independent-head::after{content:'';height:1px;flex:1;background:var(--hair-soft)}
+  @media(max-width:700px){.work-thread-head{grid-template-columns:auto minmax(0,1fr) auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:34px}.work-thread-relations{margin-left:52px}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
@@ -220,30 +226,26 @@
   .tier-head.side{opacity:.75}
   .zone[data-tier="side"]{display:grid;grid-template-columns:1fr;gap:6px;align-items:start}
   .zone[data-tier="side"] .proj.current{grid-column:auto}
-  .zone[data-tier="side"] .proj-head{padding:9px 12px}
+  .zone[data-tier="side"] .proj-head{padding-top:9px}
   .zone[data-tier="side"] .pname{color:var(--ink-dim)}
   .zone[data-tier="side"] .proj.collapsed .pstrip{display:none}
-  .zone[data-tier="side"] .proj.collapsed .proj-head{grid-template-columns:18px 14px 11px minmax(88px,1fr) auto auto}
-  .zone[data-tier="side"] .proj.current{border-color:color-mix(in srgb,var(--run) 34%,transparent)}
+  .zone[data-tier="side"] .proj.collapsed .proj-head{grid-template-columns:18px 14px 42px minmax(88px,1fr) auto}
   @media(max-width:860px){.zone[data-tier="side"]{grid-template-columns:1fr}}
 
   /* project stream line */
-  .proj{margin-top:4px;border:1px solid transparent;border-radius:10px;background:transparent;transition:background .14s}
+  .proj{margin-top:8px;background:transparent}
   .proj.dragging{opacity:.45}
   .proj.flash{outline:1px solid var(--needs-edge);outline-offset:-1px}
-  .proj-head{display:grid;grid-template-columns:18px 14px 11px minmax(110px,190px) auto 1fr auto;
-    align-items:center;gap:11px;padding:12px 12px;border-radius:9px;cursor:pointer;transition:background .12s;min-height:46px}
-  .proj-head:hover{background:var(--bg-row-hover)}
+  .proj-head{display:grid;grid-template-columns:18px 14px 42px minmax(140px,250px) auto 1fr;
+    align-items:center;gap:10px;padding:10px 4px 8px;border-bottom:1px solid var(--hair-soft);cursor:pointer;transition:border-color .12s;min-height:42px}
+  .proj-head:hover{border-bottom-color:var(--ink-faint)}
   .dragh{justify-self:center;color:var(--hair);font-size:13px;cursor:grab;line-height:1}
   .proj-head:hover .dragh{color:var(--ink-faint)}
   .proj-head .chev{font-size:11px;color:var(--ink-faint);justify-self:center;transition:transform .15s}
   .proj:not(.collapsed) .proj-head .chev{transform:rotate(90deg)}
-  .pdot{width:9px;height:9px;border-radius:50%;justify-self:center}
-  .pdot.needs_you{background:var(--needs);box-shadow:0 0 6px 0 rgba(255,168,64,.4)}
-  .pdot.running{background:var(--run);animation:pulse 1.9s ease-in-out infinite}
-  .pdot.idle{background:transparent;border:1.5px solid var(--idle)}
+  .pkind{font:8.5px var(--mono);letter-spacing:.09em;color:var(--ink-faint);white-space:nowrap}
   .pnamecopy{display:flex;min-width:0;flex-direction:column;gap:1px}.pname{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .pgoal{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:var(--ink-faint)}
+  .psummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:var(--ink-faint)}
   .pcounts{font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
   .pcounts .amb{color:var(--needs)} .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
   .pstrip{display:flex;gap:6px;justify-self:end;flex-wrap:wrap;justify-content:flex-end;align-items:center;max-height:46px;overflow:hidden}
@@ -253,13 +255,9 @@
   .it:hover{color:var(--ink)}.it>span:last-child{overflow:hidden;text-overflow:ellipsis}
   .it-kids{display:flex;align-items:center;gap:2px;padding:0 4px 0 2px;border-left:1px solid var(--hair-soft)}
   .it.more{color:var(--ink-faint);border-style:dashed}
-  .ptimer{font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);justify-self:end;white-space:nowrap}
-  .proj-head[data-urg="2"]{box-shadow:inset 3px 0 0 var(--needs-edge);background:var(--needs-bg);border-radius:10px}
-  .proj-head[data-urg="2"] .ptimer{color:var(--needs)}
-  .proj-head[data-urg="2"]:hover{background:rgba(255,168,64,.1)}
-  /* 展开:不是白框,而是一层极淡的区域底 + 主次连接线,凸显「正在看的这组」 */
-  .proj:not(.collapsed){background:var(--proj-open);border-radius:11px;margin:11px 0;padding-bottom:7px}
-  .proj:not(.collapsed) .proj-head{border-radius:11px 11px 0 0}
+  /* Projects are sections, never aggregate Cards. Card shape and state colour
+     begin below this boundary. */
+  .proj:not(.collapsed){margin:18px 0 22px}
   .proj:not(.collapsed) .pstrip{display:none}
   /* 子任务挂在一条从父项目引下的 stream line 上,横向小枝连接每条 */
   .proj .rows{padding:3px 12px 2px 14px}
@@ -2448,28 +2446,48 @@
       const n=k=>rows.filter(r=>r.band===k).length;
       const urg=rows.some(r=>r.band==='needs_you'||r.band==='done_unread')?2:(rows.some(r=>r.band==='running')?1:0);
       const current=!!activeFamilyId&&rows.some(r=>r.id===activeFamilyId);
-      const map=workMapProject(ws),goals=map&&Array.isArray(map.goals)?map.goals:[];
-      const goal=goals.find(g=>(g.members||[]).some(m=>m.family_id===activeFamilyId))||goals.find(g=>(g.members||[]).some(m=>rows.some(r=>r.id===m.family_id)))||null;
+      const map=workMapProject(ws);
       const mapIndex=WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.findIndex(x=>x.project_key===ws):-1;
-      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,map,goal,mapIndex,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
+      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,map,mapIndex,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
   }
   function sortProjs(arr,tier){const ord=loadOrder(tier);
     if(ord)return arr.slice().sort((a,b)=>{const ia=ord.indexOf(a.ws),ib=ord.indexOf(b.ws);return (ia<0?999:ia)-(ib<0?999:ib)||b.urg-a.urg;});
     return arr.slice().sort((a,b)=>(b.current?1:0)-(a.current?1:0)||(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);}
+  function workThreadGroups(p){
+    const rowsById=new Map(p.rows.map(r=>[r.id,r])),claimed=new Set(),threads=[];
+    const goals=p.map&&Array.isArray(p.map.goals)?p.map.goals:[];
+    goals.forEach(goal=>{const members=(goal.members||[]).map(m=>rowsById.get(m.family_id)).filter(r=>r&&!claimed.has(r.id));
+      // A one-family "goal" is only continuity data. It does not earn another
+      // visible hierarchy or an AI-looking summary block.
+      if(members.length<2)return;
+      members.forEach(r=>claimed.add(r.id));
+      const ids=new Set(members.map(r=>r.id));
+      const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>ids.has(rel.from_family_id)&&ids.has(rel.to_family_id)):[];
+      threads.push({goal,rows:members,relations});
+    });
+    return {threads,independent:p.rows.filter(r=>!claimed.has(r.id))};
+  }
+  function projectRowsEl(p){
+    const grouped=workThreadGroups(p);
+    if(!grouped.threads.length)return p.rows.map(rowEl).join('');
+    const threads=grouped.threads.map(group=>{const goal=group.goal;
+      const relations=group.relations.slice(0,2).map(rel=>`<div class="work-thread-relations"><b>关系</b><span>${esc(rel.text||'')}</span></div>`).join('');
+      return `<section class="work-thread" data-goal-id="${esc(goal.goal_id||'')}"><div class="work-thread-head"><span class="work-thread-label">工作线</span><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span><span class="work-thread-copy">${esc(goal.outcome||'')}</span><span class="work-thread-count">${group.rows.length} 项</span></div>`+
+        (goal.assessment?`<div class="work-thread-assessment">${esc(goal.assessment)}</div>`:'')+
+        `<div class="work-thread-cards">${group.rows.map(rowEl).join('')}</div>${relations}</section>`;
+    }).join('');
+    const independent=grouped.independent.length?`<section class="work-independent"><div class="work-independent-head">独立任务 · ${grouped.independent.length}</div>${grouped.independent.map(rowEl).join('')}</section>`:'';
+    return threads+independent;
+  }
   function streamLine(p,open){
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
-    const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle');
     const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
     const strip=p.rows.slice(0,5).map(r=>{const sid=cardRoute(r),kids=(r.children||[]).slice(0,4).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+bandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
       return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>5?`<span class="it more">+${p.rows.length-5}</span>`:'');
-    const goalTitle=p.goal&&p.goal.title||p.map&&p.map.summary||'';
-    const sharedGoal=p.goal&&(p.goal.members||[]).length>1?p.goal:null;
-    const context=sharedGoal?`<div class="proj-context" data-goal-id="${esc(sharedGoal.goal_id||'')}"><span class="proj-context-goal"><b>${esc(sharedGoal.outcome||sharedGoal.title||'')}</b></span><span class="proj-context-assessment">${esc(sharedGoal.assessment||'')}</span></div>`:'';
     return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
-      `<div class="proj-head" data-urg="${p.urg}"><span class="dragh" title="拖拽调整优先级">⠿</span><span class="chev">▸</span>`+
-      `${statusIcon(pcls,15)}<span class="pnamecopy"><span class="pname">${esc(p.ws)}</span>${goalTitle?`<span class="pgoal">${esc(goalTitle)}</span>`:''}</span><span class="pcounts">${counts}</span>`+
-      `<span class="pstrip">${strip}</span><span class="ptimer">${esc(p.rows[0].idle)}</span></div>`+
-      `${context}<div class="rows">`+p.rows.map(rowEl).join('')+`</div></section>`;}
+      `<div class="proj-head"><span class="dragh" title="拖拽调整项目顺序">⠿</span><span class="chev">▸</span><span class="pkind">项目</span>`+
+      `<span class="pnamecopy"><span class="pname">${esc(p.ws)}</span>${p.map&&p.map.summary?`<span class="psummary">${esc(p.map.summary)}</span>`:''}</span><span class="pcounts">${counts}</span>`+
+      `<span class="pstrip">${strip}</span></div><div class="rows">${projectRowsEl(p)}</div></section>`;}
   function renderProject(){
     if(!DATA.rows.length){mini.innerHTML='';board.innerHTML=emptyStateHTML();return;}
     const projs=projectAgg();
@@ -2485,8 +2503,8 @@
       const current=!!activeFamilyId&&r.id===activeFamilyId;
       const kids=(r.children||[]).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
       return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name||rootSid.slice(0,8))}</span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
-    const branch=p=>{const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle'),goal=p.goal&&p.goal.title||p.map&&p.map.summary||'';
-      return `<div class="mbranch"><button class="mnode" data-ws="${esc(p.ws)}" data-urg="${p.urg}">${statusIcon(pcls,11)}<span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${p.rows.map(family).join('')}</div></div>`;};
+    const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||''));
+      return `<div class="mbranch"><button class="mnode" data-ws="${esc(p.ws)}"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${p.rows.map(family).join('')}</div></div>`;};
     mini.className='minimap';
     const families=main.concat(side).flatMap(p=>p.rows);
     const childCount=families.reduce((n,r)=>n+(r.children||[]).length,0);
