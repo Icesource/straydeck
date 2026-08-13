@@ -62,7 +62,8 @@ const TRIAGE_DATA = {
 
 const WORK_MAP_DATA = {
   ...DATA,
-  config: { work_map_snapshot: {
+  config: {},
+  work_map_snapshot: {
     run_id: 'work-map-test-1', state: 'current', memory_revision: 2,
     active_card_id: 'c5a', focus_card_ids: ['c5a', 'c1', 'c3', 'c6', 'c7'],
     projects: [{ project_key: 'claude-stray', summary: '可靠、连贯的注意力驾驶舱',
@@ -78,7 +79,7 @@ const WORK_MAP_DATA = {
       diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待全屏 Space 真机验收。' } }],
     relations: [{ from_family_id: 'c5', to_family_id: 'c1', type: 'blocks',
       text: '真机窗口验收约束下一步展开行为。' }],
-  } },
+  },
 };
 
 async function mount(page, { data = DATA, live = LIVE } = {}) {

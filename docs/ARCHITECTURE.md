@@ -186,6 +186,7 @@ claude-stray/
 │   ├── _resource_candidates.py   # Mechanical ResourceFact dedupe/evidence candidates
 │   ├── _delivery_map.py          # DD-058 delivery structure, validation and live projection
 │   ├── _delivery_map_pipeline.py # Family signals, coalescing and one quiet fallback
+│   ├── _work_map.py              # DD-060 manual global organization + full-candidate validator
 │   ├── delivery-map-ui.js        # One dependency model projected into center and right rail
 │   ├── _updates.py               # Incremental card update feed
 │   ├── _cost_alarm.py            # Cost/rate alarm: snapshot(), warn/halt levels (DD-004 base)
@@ -208,6 +209,7 @@ claude-stray/
 ├── prompts/
 │   ├── summarize-session.md      # Layer 1 prompt (per-session digest)
 │   ├── build-delivery-map.md     # DD-058 family-level delivery structure prompt
+│   ├── build-work-map.md         # DD-060 bounded global Card-family organization prompt
 │   └── (classify-cross-session.md retired — Layer 2 has no AI)
 │
 ├── commands/                     # /stray and /stray-refresh slash command templates
@@ -314,6 +316,13 @@ overlapping extractors. Per-session summaries may emit a small
 stable root Card and dispatches the separate family-level Builder asynchronously.
 `_resource_candidates.py` supplies only deduplicated ResourceFact candidates;
 it does not know deliveries, dependencies, merge waves or UI placement.
+
+DD-060's Work Map is a separate, explicitly triggered derived projection.
+`_work_map.py` mechanically joins Card families, summaries, bounded resource facts and
+Workbench evidence, calls one tool-less background worker, validates complete project/family/
+child ID coverage, and atomically replaces `cache/work-map.json`.  The previous successful
+snapshot is its only phase-one memory.  Reads, hooks and Card lifecycle commands never invoke
+this AI, and a stale/invalid candidate cannot change DD-059 state or the user-owned Workbench.
 
 Hooks are not polled as a competing source of truth. The serve owner commits
 their evidence to `control-plane.sqlite`; the displayed current-turn state also

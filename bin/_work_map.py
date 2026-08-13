@@ -1,0 +1,508 @@
+"""DD-060 global Work Map derived projection.
+
+Card identity, hierarchy and lifecycle stay in DD-059's SQLite control plane.
+This module receives the already joined board projection, builds one bounded
+family-level AI input, validates the complete candidate, then atomically saves
+one disposable snapshot.  The previous successful snapshot is the only memory
+in the first implementation: it keeps labels, goals and order stable without
+introducing a second state machine or a hidden long-running conversation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+
+SCHEMA_VERSION = 1
+PROMPT_VERSION = 1
+MAX_PROMPT_CHARS = 96 * 1024
+DIAGNOSIS_KINDS = frozenset({
+    "advancing", "blocked", "awaiting_decision", "quiet", "wrapping_up",
+    "uncertain",
+})
+RELATION_TYPES = frozenset({
+    "depends_on", "blocks", "validates", "continues", "overlaps",
+})
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _clean(value, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def _json_object(raw: str) -> dict:
+    value = str(raw or "").strip()
+    if value.startswith("```"):
+        value = re.sub(r"^```(?:json)?\s*|\s*```$", "", value, flags=re.I)
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}", value)
+        if not match:
+            raise ValueError("worker returned no JSON object")
+        parsed = json.loads(match.group(0))
+    if not isinstance(parsed, dict):
+        raise ValueError("worker result must be a JSON object")
+    return parsed
+
+
+def _revision_digest(projects: list[dict]) -> str:
+    """Digest semantic facts, but not volatile Workbench navigation.
+
+    DD-059's ``card_revision`` protects identity/lifecycle freshness, while a
+    summary or resource can change without a lifecycle command.  Hash both.
+    Opening another tab during a long AI call is merely engagement evidence
+    and must not make an otherwise valid result stale.
+    """
+    facts = []
+    for project in projects:
+        families = []
+        for family in project["families"]:
+            cards = []
+            for card in family["cards"]:
+                cards.append({
+                    key: value for key, value in card.items()
+                    if key not in {"in_workbench", "is_current"}
+                })
+            families.append({"family_id": family["family_id"], "cards": cards})
+        facts.append({"project_key": project["project_key"], "families": families})
+    encoded = json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def build_input(mindmap: dict | None, *, workbench: dict | None = None,
+                previous: dict | None = None) -> dict:
+    """Build deterministic family facts from the canonical /api/data model."""
+    workbench = workbench if isinstance(workbench, dict) else {}
+    active_card_id = str(workbench.get("active_card_id") or "") or None
+    open_card_ids = {
+        str(card_id) for card_id in workbench.get("open_card_ids") or [] if card_id
+    }
+    projects = []
+    seen_cards: set[str] = set()
+    for workspace in (mindmap or {}).get("workspaces") or []:
+        project_key = _clean(workspace.get("name"), 160)
+        if not project_key:
+            continue
+        raw_cards = [card for card in workspace.get("initiatives") or []
+                     if isinstance(card, dict) and card.get("id")
+                     and not card.get("deleted_at")
+                     and card.get("work_state") != "archived"]
+        # Never promote an orphaned child into a new family.  A missing or
+        # archived parent is a fact-quality issue, not permission for the AI
+        # layer to reinterpret Card hierarchy.
+        roots = [card for card in raw_cards if not card.get("parent_id")]
+        families = []
+        for root in roots:
+            root_id = str(root["id"])
+            cards = []
+            queue = [root]
+            family_seen = set()
+            while queue:
+                card = queue.pop(0)
+                card_id = str(card["id"])
+                if card_id in family_seen or card_id in seen_cards:
+                    continue
+                family_seen.add(card_id)
+                seen_cards.add(card_id)
+                resources = []
+                for artifact in (card.get("artifacts") or [])[:8]:
+                    if not isinstance(artifact, dict):
+                        continue
+                    resource = {
+                        "resource_id": _clean(
+                            artifact.get("resource_id") or artifact.get("id"), 180),
+                        "type": _clean(
+                            artifact.get("canonical_type") or artifact.get("type"), 50),
+                        "title": _clean(artifact.get("title") or artifact.get("name"), 180),
+                        "status": _clean(artifact.get("status"), 80),
+                        "summary": _clean(
+                            artifact.get("summary") or artifact.get("description"), 240),
+                    }
+                    if any(resource.values()):
+                        resources.append(resource)
+                cards.append({
+                    "card_id": card_id,
+                    "parent_card_id": str(card.get("parent_id") or "") or None,
+                    "name": _clean(card.get("name"), 100),
+                    "card_revision": int(card.get("card_revision") or 0),
+                    "work_state": str(card.get("work_state") or "active"),
+                    "agent_activity": str(card.get("agent_activity") or "") or None,
+                    "activity_reason": _clean(card.get("activity_reason"), 180),
+                    "progress": _clean(
+                        card.get("progress") or card.get("summary")
+                        or card.get("subtitle"), 420),
+                    "next_step": _clean(card.get("next_step"), 220),
+                    "blockers": [_clean(item, 180) for item in
+                                 (card.get("blockers") or [])[:4] if _clean(item, 180)],
+                    "resources": resources,
+                    "last_activity_at": str(card.get("last_activity_at") or ""),
+                    "in_workbench": card_id in open_card_ids,
+                    "is_current": card_id == active_card_id,
+                })
+                queue.extend(child for child in raw_cards
+                             if str(child.get("parent_id") or "") == card_id)
+            if cards:
+                families.append({"family_id": root_id, "cards": cards})
+        if families:
+            projects.append({"project_key": project_key, "families": families})
+    result = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_from": "canonical-card-projection",
+        "active_card_id": active_card_id,
+        "projects": projects,
+        "previous_snapshot": previous if (
+            isinstance(previous, dict)
+            and previous.get("schema_version") == SCHEMA_VERSION
+        ) else None,
+    }
+    result["input_digest"] = _revision_digest(projects)
+    return result
+
+
+def _goal_id(project_key: str, title: str, member_ids: list[str]) -> str:
+    raw = project_key + "\0" + title + "\0" + "\0".join(sorted(member_ids))
+    return "goal::" + hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def _previous_goal_id(previous: dict | None, project_key: str,
+                      title: str, member_ids: list[str]) -> str | None:
+    wanted = set(member_ids)
+    for project in (previous or {}).get("projects") or []:
+        if str(project.get("project_key") or "") != project_key:
+            continue
+        scored = []
+        for goal in project.get("goals") or []:
+            old_members = {str(item.get("family_id") or "")
+                           for item in goal.get("members") or []}
+            overlap = len(wanted & old_members)
+            scored.append((
+                int(_clean(goal.get("title"), 70) == title), overlap,
+                str(goal.get("goal_id") or ""),
+            ))
+        scored.sort(reverse=True)
+        if scored and (scored[0][0] or scored[0][1]) and scored[0][2]:
+            return scored[0][2]
+    return None
+
+
+def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
+                       ordering_revision: int = 1) -> dict:
+    """Reject any candidate that loses/moves a family or Card identity."""
+    value = _json_object(raw)
+    source_projects = source.get("projects") or []
+    expected_projects = [str(project["project_key"]) for project in source_projects]
+    expected_families = {
+        str(project["project_key"]): [str(family["family_id"])
+                                      for family in project["families"]]
+        for project in source_projects
+    }
+    source_child_ids = {
+        str(family["family_id"]): [str(card["card_id"])
+                                   for card in family["cards"][1:]]
+        for project in source_projects for family in project["families"]
+    }
+    candidate_projects = value.get("projects")
+    if not isinstance(candidate_projects, list):
+        raise ValueError("projects must be a list")
+    by_project: dict[str, dict] = {}
+    for project in candidate_projects:
+        if not isinstance(project, dict):
+            raise ValueError("project must be an object")
+        key = str(project.get("project_key") or "")
+        if key not in expected_families or key in by_project:
+            raise ValueError("candidate changed project identity")
+        by_project[key] = project
+    if set(by_project) != set(expected_projects):
+        raise ValueError("candidate must cover every project")
+
+    projects = []
+    assessments = []
+    ordered_by_project = {}
+    all_family_ids = {item for values in expected_families.values() for item in values}
+    for project_key in expected_projects:
+        candidate = by_project[project_key]
+        order = [str(item) for item in candidate.get("family_order") or []]
+        if len(order) != len(set(order)) or set(order) != set(expected_families[project_key]):
+            raise ValueError("family_order must cover one project exactly")
+        ordered_by_project[project_key] = order
+        assigned = set()
+        goals = []
+        for raw_goal in candidate.get("goals") or []:
+            if not isinstance(raw_goal, dict):
+                continue
+            title = _clean(raw_goal.get("title"), 70)
+            outcome = _clean(raw_goal.get("outcome"), 220)
+            assessment = _clean(raw_goal.get("assessment"), 260)
+            members = []
+            member_ids = []
+            for raw_member in raw_goal.get("members") or []:
+                family_id = str((raw_member or {}).get("family_id") or "")
+                if (family_id not in order or family_id in assigned
+                        or family_id in member_ids):
+                    raise ValueError("goal member is outside its project")
+                member_ids.append(family_id)
+                members.append({
+                    "family_id": family_id,
+                    "role": _clean((raw_member or {}).get("role"), 180),
+                })
+            # A one-family wrapper adds hierarchy without compressing anything.
+            if not title or not outcome or len(member_ids) < 2:
+                continue
+            if any(not member["role"] for member in members):
+                raise ValueError("every goal member needs a concrete role")
+            assigned.update(member_ids)
+            goal_id = _previous_goal_id(previous, project_key, title, member_ids)
+            goals.append({
+                "goal_id": goal_id or _goal_id(project_key, title, member_ids),
+                "title": title, "outcome": outcome,
+                "assessment": assessment, "members": members,
+            })
+        independent = [str(item) for item in candidate.get("independent_family_ids") or []]
+        if (len(independent) != len(set(independent))
+                or set(independent) != set(order) - assigned):
+            raise ValueError("independent families must cover every ungrouped family")
+        summary = _clean(candidate.get("summary"), 180)
+        if not summary:
+            raise ValueError("project summary is required")
+        projects.append({
+            "project_key": project_key,
+            "display_name": _clean(candidate.get("display_name"), 60),
+            "summary": summary,
+            "goals": goals, "independent_family_ids": independent,
+        })
+
+        seen_subjects = set()
+        raw_assessments = candidate.get("family_assessments") or []
+        if (not isinstance(raw_assessments, list)
+                or len(raw_assessments) != len(order)):
+            raise ValueError("every family needs exactly one assessment")
+        project_assessments = {
+            str(item.get("family_id") or ""): item
+            for item in raw_assessments
+            if isinstance(item, dict)
+        }
+        if set(project_assessments) != set(order):
+            raise ValueError("every family needs one assessment")
+        previous_assessments = {
+            str(item.get("family_id") or ""): item
+            for item in (previous or {}).get("family_assessments") or []
+            if isinstance(item, dict)
+        }
+        for family_id in order:
+            item = project_assessments[family_id]
+            prior = previous_assessments.get(family_id) or {}
+            # Identity anchors remain stable across ordinary re-runs.  The AI
+            # may refresh the action phrase; renaming the subject needs a later
+            # explicit correction command rather than a noisy global shuffle.
+            subject = (_clean(prior.get("subject_label"), 18)
+                       or _clean(item.get("subject_label"), 18))
+            action = _clean(item.get("action_phrase"), 32)
+            child_order = [str(card_id) for card_id in item.get("child_order") or []]
+            if (len(child_order) != len(set(child_order))
+                    or set(child_order) != set(source_child_ids[family_id])):
+                raise ValueError("child_order must cover one family exactly")
+            diagnosis = item.get("diagnosis") if isinstance(item.get("diagnosis"), dict) else {}
+            kind = str(diagnosis.get("kind") or "uncertain")
+            if kind not in DIAGNOSIS_KINDS:
+                kind = "uncertain"
+            if not subject or not action or subject in seen_subjects:
+                raise ValueError("family labels must be non-empty and distinct per project")
+            seen_subjects.add(subject)
+            assessments.append({
+                "family_id": family_id,
+                "subject_label": subject,
+                "action_phrase": action,
+                "child_order": child_order,
+                "contribution": _clean(item.get("contribution"), 180),
+                "diagnosis": {
+                    "kind": kind,
+                    "text": _clean(diagnosis.get("text"), 260),
+                    "confidence": max(0.0, min(1.0, float(diagnosis.get("confidence") or 0))),
+                },
+            })
+
+    relations = []
+    seen_relations = set()
+    for item in value.get("relations") or []:
+        if not isinstance(item, dict) or len(relations) >= 40:
+            continue
+        start = str(item.get("from_family_id") or "")
+        end = str(item.get("to_family_id") or "")
+        kind = str(item.get("type") or "")
+        key = (start, end, kind)
+        if (start not in all_family_ids or end not in all_family_ids
+                or start == end or kind not in RELATION_TYPES or key in seen_relations):
+            continue
+        # The first implementation keeps project boundaries hard.
+        owner = {family_id: project for project, ids in expected_families.items()
+                 for family_id in ids}
+        if owner[start] != owner[end]:
+            continue
+        text = _clean(item.get("text"), 220)
+        if not text:
+            continue
+        relations.append({
+            "from_family_id": start, "to_family_id": end,
+            "type": kind, "text": text,
+            "confidence": max(0.0, min(1.0, float(item.get("confidence") or 0))),
+        })
+        seen_relations.add(key)
+
+    project_order = [str(item) for item in value.get("project_order") or []]
+    if len(project_order) != len(set(project_order)) or set(project_order) != set(expected_projects):
+        raise ValueError("project_order must cover every project exactly")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "prompt_version": PROMPT_VERSION,
+        "run_id": "work-map::" + str(uuid.uuid4()),
+        "input_digest": source["input_digest"],
+        "generated_at": _utc_now(),
+        "state": "current",
+        "memory_revision": int((previous or {}).get("memory_revision") or 0) + 1,
+        "active_card_id": source.get("active_card_id"),
+        "ordering": {
+            "revision": max(1, int(ordering_revision)),
+            "generated_at": _utc_now(),
+            "project_keys": project_order,
+            "family_ids_by_project": ordered_by_project,
+            "child_ids_by_family": {
+                item["family_id"]: item["child_order"] for item in assessments
+            },
+        },
+        "projects": projects,
+        "family_assessments": assessments,
+        "relations": relations,
+        "portfolio_suggestions": [],
+    }
+
+
+class StaleWorkMapInput(RuntimeError):
+    pass
+
+
+class WorkMapService:
+    def __init__(self, cache_dir: str | Path, *, enabled: bool = True,
+                 runner: Callable | None = None, worker_factory: Callable | None = None):
+        self.path = Path(cache_dir) / "work-map.json"
+        self.status_path = Path(cache_dir) / "work-map-status.json"
+        self.enabled = enabled
+        self._runner = runner
+        self._worker_factory = worker_factory
+        self._lock = threading.Lock()
+        self._pending = False
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-map-ai")
+
+    def load(self) -> dict | None:
+        try:
+            value = json.loads(self.path.read_text())
+            return value if isinstance(value, dict) and value.get("schema_version") == SCHEMA_VERSION else None
+        except Exception:
+            return None
+
+    def status(self) -> dict:
+        try:
+            value = json.loads(self.status_path.read_text())
+            return value if isinstance(value, dict) else {"state": "idle"}
+        except Exception:
+            return {"state": "idle"}
+
+    @staticmethod
+    def _atomic_write(path: Path, value: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+        os.replace(temporary, path)
+
+    def _set_status(self, state: str, **extra) -> None:
+        self._atomic_write(self.status_path, {"state": state, "updated_at": _utc_now(), **extra})
+
+    @staticmethod
+    def _prompt(source: dict) -> str:
+        instructions = (Path(__file__).resolve().parent.parent
+                        / "prompts" / "build-work-map.md").read_text(encoding="utf-8")
+        encoded = json.dumps(source, ensure_ascii=False)
+        if len(instructions) + len(encoded) > MAX_PROMPT_CHARS:
+            raise ValueError("work map input is too large")
+        return instructions + "\n\n<work-map-input>\n" + encoded + "\n</work-map-input>\n"
+
+    def refresh(self, mindmap: dict | None, *, workbench: dict | None = None,
+                latest_source: Callable[[], dict] | None = None) -> bool:
+        if not self.enabled:
+            return False
+        previous = self.load()
+        source = build_input(mindmap, workbench=workbench, previous=previous)
+        if not source["projects"]:
+            raise ValueError("no active Card families to organize")
+        with self._lock:
+            if self._pending:
+                return False
+            self._pending = True
+        self._set_status("running", input_digest=source["input_digest"])
+        self._executor.submit(self._run, source, previous, latest_source)
+        return True
+
+    def _call_worker(self, prompt: str):
+        if self._runner is not None:
+            return self._runner(prompt)
+        import _agent
+        agent = self._worker_factory() if self._worker_factory else _agent.default_worker()
+        envelope, text, rc, duration = _agent.run_worker(
+            agent, prompt, timeout=180, budget="0.45")
+        try:
+            from _cost_log import log_cost
+            log_cost(layer="work-map", envelope=envelope, duration_s=duration,
+                     model=agent.worker_model(), ok=rc == 0)
+        except Exception:
+            pass
+        return text, rc
+
+    def _run(self, source: dict, previous: dict | None,
+             latest_source: Callable[[], dict] | None) -> None:
+        try:
+            raw, rc = self._call_worker(self._prompt(source))
+            if rc != 0:
+                raise RuntimeError(str(raw or f"worker exited {rc}")[:300])
+            latest_revision = int(((previous or {}).get("ordering") or {}).get("revision") or 0) + 1
+            snapshot = validate_candidate(str(raw or ""), source, previous=previous,
+                                          ordering_revision=latest_revision)
+            if latest_source is not None:
+                current = latest_source()
+                if current.get("input_digest") != source.get("input_digest"):
+                    raise StaleWorkMapInput(
+                        "Card facts changed while AI was organizing; previous snapshot retained")
+            self._atomic_write(self.path, snapshot)
+            self._set_status("idle", run_id=snapshot["run_id"],
+                             input_digest=snapshot["input_digest"])
+        except StaleWorkMapInput as exc:
+            self._set_status("stale", error=_clean(exc, 300),
+                             input_digest=source.get("input_digest"))
+        except Exception as exc:
+            self._set_status("error", error=_clean(exc, 300))
+        finally:
+            with self._lock:
+                self._pending = False
+
+    def wait_for_idle(self, timeout: float = 5) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self._lock:
+                if not self._pending:
+                    return True
+            time.sleep(0.01)
+        return False
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)

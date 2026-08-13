@@ -1,0 +1,191 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+import _work_map as work_map
+
+
+def mindmap(progress="正在收口导航结构。"):
+    def card(card_id, name, *, parent_id=None, revision=1, artifacts=None):
+        value = {
+            "id": card_id, "name": name, "card_revision": revision,
+            "work_state": "active", "agent_activity": "idle",
+            "progress": progress, "artifacts": artifacts or [],
+        }
+        if parent_id:
+            value["parent_id"] = parent_id
+        return value
+
+    return {"workspaces": [{
+        "name": "stray",
+        "initiatives": [
+            card("family-a", "导航重构", artifacts=[{
+                "id": "doc-a", "type": "file", "title": "DD-060",
+                "summary": "工作脉络设计",
+            }]),
+            card("child-a", "工作面直达", parent_id="family-a"),
+            card("family-b", "生命周期回归"),
+        ],
+    }, {
+        "name": "desktop",
+        "initiatives": [card("family-c", "灵动岛压缩")],
+    }]}
+
+
+def candidate():
+    return {
+        "project_order": ["stray", "desktop"],
+        "projects": [{
+            "project_key": "stray", "display_name": "Stray 注意力驾驶舱",
+            "summary": "统一导航与事实边界。",
+            "family_order": ["family-a", "family-b"],
+            "goals": [{
+                "title": "可靠导航", "outcome": "导航便捷且不破坏生命周期。",
+                "assessment": "正在共同收口。",
+                "members": [
+                    {"family_id": "family-a", "role": "提供交互入口"},
+                    {"family_id": "family-b", "role": "守住事实边界"},
+                ],
+            }],
+            "independent_family_ids": [],
+            "family_assessments": [{
+                "family_id": "family-a", "subject_label": "Stray 导航",
+                "action_phrase": "收口工作面直达", "child_order": ["child-a"],
+                "contribution": "统一入口", "diagnosis": {
+                    "kind": "advancing", "text": "原型已确认。", "confidence": .9,
+                },
+            }, {
+                "family_id": "family-b", "subject_label": "生命周期",
+                "action_phrase": "验证父子状态隔离", "child_order": [],
+                "contribution": "保护事实", "diagnosis": {
+                    "kind": "wrapping_up", "text": "回归接近收口。", "confidence": .8,
+                },
+            }],
+        }, {
+            "project_key": "desktop", "display_name": "桌面入口",
+            "summary": "压缩当前工作脉络。",
+            "family_order": ["family-c"], "goals": [],
+            "independent_family_ids": ["family-c"],
+            "family_assessments": [{
+                "family_id": "family-c", "subject_label": "灵动岛",
+                "action_phrase": "投影当前脉络", "child_order": [],
+                "contribution": "余光入口", "diagnosis": {
+                    "kind": "quiet", "text": "等待后续验收。", "confidence": .7,
+                },
+            }],
+        }],
+        "relations": [{
+            "from_family_id": "family-b", "to_family_id": "family-a",
+            "type": "validates", "text": "生命周期回归验证导航。", "confidence": .9,
+        }],
+    }
+
+
+def test_input_keeps_card_families_and_resource_facts_intact():
+    source = work_map.build_input(
+        mindmap(),
+        workbench={"open_card_ids": ["child-a"], "active_card_id": "child-a"},
+    )
+
+    assert [project["project_key"] for project in source["projects"]] == ["stray", "desktop"]
+    family = source["projects"][0]["families"][0]
+    assert family["family_id"] == "family-a"
+    assert [card["card_id"] for card in family["cards"]] == ["family-a", "child-a"]
+    assert family["cards"][0]["resources"][0]["title"] == "DD-060"
+    assert family["cards"][1]["is_current"] is True
+
+    changed = work_map.build_input(mindmap("摘要事实已变化。"))
+    navigation_only = work_map.build_input(
+        mindmap(), workbench={"active_card_id": "family-b"})
+    assert changed["input_digest"] != source["input_digest"]
+    assert navigation_only["input_digest"] == source["input_digest"]
+
+
+def test_input_never_promotes_an_orphan_child_to_a_family():
+    value = mindmap()
+    value["workspaces"][0]["initiatives"] = [{
+        "id": "orphan", "parent_id": "archived-parent", "name": "子卡",
+        "work_state": "active", "card_revision": 2,
+    }]
+
+    source = work_map.build_input(value)
+
+    assert [project["project_key"] for project in source["projects"]] == ["desktop"]
+    assert all(
+        family["family_id"] != "orphan"
+        for project in source["projects"] for family in project["families"]
+    )
+
+
+def test_validator_owns_all_three_ordering_levels_and_stable_subjects():
+    source = work_map.build_input(mindmap())
+    previous = {
+        "schema_version": 1, "memory_revision": 4,
+        "family_assessments": [{
+            "family_id": "family-a", "subject_label": "既有导航标签",
+        }],
+        "projects": [], "ordering": {"revision": 3},
+    }
+    snapshot = work_map.validate_candidate(
+        json.dumps(candidate(), ensure_ascii=False), source,
+        previous=previous, ordering_revision=4,
+    )
+
+    assert snapshot["ordering"]["project_keys"] == ["stray", "desktop"]
+    assert snapshot["projects"][0]["display_name"] == "Stray 注意力驾驶舱"
+    assert snapshot["ordering"]["family_ids_by_project"]["stray"] == ["family-a", "family-b"]
+    assert snapshot["ordering"]["child_ids_by_family"]["family-a"] == ["child-a"]
+    assert snapshot["memory_revision"] == 5
+    assert snapshot["family_assessments"][0]["subject_label"] == "既有导航标签"
+
+
+@pytest.mark.parametrize("mutation, message", [
+    (lambda value: value["projects"][0].update(family_order=["family-a"]), "family_order"),
+    (lambda value: value["projects"][0]["family_assessments"][0].update(child_order=[]), "child_order"),
+])
+def test_validator_rejects_partial_identity_coverage(mutation, message):
+    value = candidate()
+    mutation(value)
+    with pytest.raises(ValueError, match=message):
+        work_map.validate_candidate(json.dumps(value), work_map.build_input(mindmap()))
+
+
+def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_path):
+    seen = {}
+
+    def runner(prompt):
+        payload = json.loads(prompt.split("<work-map-input>\n", 1)[1]
+                             .split("\n</work-map-input>", 1)[0])
+        seen.update(payload)
+        return json.dumps(candidate(), ensure_ascii=False), 0
+
+    service = work_map.WorkMapService(tmp_path, runner=runner)
+    try:
+        assert service.refresh(mindmap()) is True
+        assert service.refresh(mindmap()) is False
+        assert service.wait_for_idle()
+        assert service.load()["state"] == "current"
+        assert service.status()["state"] == "idle"
+        assert seen["previous_snapshot"] is None
+    finally:
+        service.close()
+
+
+def test_stale_or_failed_run_retains_last_good_snapshot(tmp_path):
+    old = {"schema_version": 1, "run_id": "old", "ordering": {"revision": 1}}
+    (tmp_path / "work-map.json").write_text(json.dumps(old))
+    service = work_map.WorkMapService(
+        tmp_path, runner=lambda _prompt: (json.dumps(candidate()), 0))
+    try:
+        changed = work_map.build_input(mindmap("AI 运行期间的新进展。"))
+        assert service.refresh(mindmap(), latest_source=lambda: changed)
+        assert service.wait_for_idle()
+        assert service.load()["run_id"] == "old"
+        assert service.status()["state"] == "stale"
+    finally:
+        service.close()

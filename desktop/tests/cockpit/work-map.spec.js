@@ -42,7 +42,7 @@ const snapshot = {
     },
   },
   projects: [{
-    project_key: 'claude-stray', summary: '统一、可靠的注意力驾驶舱',
+    project_key: 'claude-stray', display_name: 'Stray 注意力驾驶舱', summary: '统一、可靠的注意力驾驶舱',
     goals: [{ goal_id: 'goal-cockpit', title: '统一注意力驾驶舱',
       outcome: '沿同一脉络理解全局并进入当前 Card',
       assessment: '交互结构已经收束；生命周期边界正在验证三个表面不会漂移。',
@@ -52,7 +52,7 @@ const snapshot = {
       ] }],
     independent_family_ids: ['family-reading'],
   }, {
-    project_key: 'desktop-shell', summary: '稳定、轻量的 macOS 工作入口',
+    project_key: 'desktop-shell', display_name: '桌面原生入口', summary: '稳定、轻量的 macOS 工作入口',
     goals: [{ goal_id: 'goal-shell', title: '稳定的原生工作入口',
       outcome: '工作面与中文输入在真实 Space 中保持可用',
       assessment: '浏览器契约已绿，当前等待真机候选窗验收。',
@@ -86,7 +86,9 @@ test.beforeEach(async ({ page }) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'claude-stray', initiatives }, { name: 'desktop-shell', initiatives: shellInitiatives }] }, archived: [],
-        config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'], work_map_snapshot: { ...snapshot, ordering: { ...snapshot.ordering, revision: snapshot.ordering.revision + window.__workMapRefreshes } } },
+        config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'] },
+        work_map_snapshot: { ...snapshot, ordering: { ...snapshot.ordering, revision: snapshot.ordering.revision + window.__workMapRefreshes } },
+        work_map_status: { state: 'idle' },
       });
       if (value.includes('/api/terminal-tabs')) return ok({ sids: tabs.map(t => t.sid), active: 'sid-ux', tabs });
       if (value.includes('/api/live')) return ok({ live: {} });
@@ -109,7 +111,7 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj:not(.collapsed)')).toHaveAttribute('data-ws', 'claude-stray');
   const project=page.locator('.proj[data-ws="claude-stray"]');
   await expect(project.locator('.proj-head .pkind')).toHaveText('项目');
-  await expect(project.locator('.proj-head .pname')).toHaveText('claude-stray');
+  await expect(project.locator('.proj-head .pname')).toHaveText('Stray 注意力驾驶舱');
   await expect(project.locator('.proj-head .psummary')).toHaveText('统一、可靠的注意力驾驶舱');
   // A project is a section, not an aggregate Card: no attention icon, state
   // background or fake last-activity timer belongs in its header.
@@ -146,17 +148,15 @@ test('Work Map enriches the native project view instead of replacing its grammar
   // flat Card directory whose only useful information is hidden behind click.
   await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head b')).toHaveText(['工作线', '其他']);
   await expect(page.locator('.mrelation-note,.mind-inspector,.mind-jump')).toHaveCount(0);
-  // Hover/focus changes one shared lens; it never expands a branch or moves
-  // sibling projects around.
+  // The map keeps one stable density. Exact Card identity and the longer
+  // diagnosis remain available as a native tooltip without another panel.
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   await expect(page.locator('.mleaf-context')).toHaveCount(0);
-  await expect(page.locator('.mind-lens')).toContainText('不改变地图布局');
-  await page.locator('.mbranch[data-ws="claude-stray"] .mline-head').first().hover();
-  await expect(page.locator('.mind-lens')).toContainText('统一注意力驾驶舱');
-  await expect(page.locator('.mind-lens')).toContainText('子卡状态不会覆盖父卡');
-  await page.locator('.mfamily-leaf[data-family-id="family-reading"]').hover();
-  await expect(page.locator('.mind-lens-title')).toHaveText('阅读队列');
-  await expect(page.locator('.mind-lens')).toContainText('等待选择三篇');
+  await expect(page.locator('.mind-lens,[data-lens-kind]')).toHaveCount(0);
+  await expect(page.locator('.mfamily-leaf[data-family-id="family-reading"] .mleaf'))
+    .toHaveAttribute('title', /阅读队列.*挑选本周精读.*等待选择三篇/);
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head').first())
+    .toHaveAttribute('title', /子卡状态不会覆盖父卡/);
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   await page.locator('.mnode[data-ws="desktop-shell"]').click();
   await expect(page.locator('.proj[data-ws="desktop-shell"]')).not.toHaveClass(/collapsed/);
@@ -185,10 +185,10 @@ test('Work Map enriches the native project view instead of replacing its grammar
 });
 
 test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {
-  const projectOrder=await page.locator('.proj .pname').allTextContents();
+  const projectOrder=await page.locator('.proj').evaluateAll(nodes=>nodes.map(node=>node.dataset.ws));
   const mindProjectOrder=await page.locator('.mbranch .mname').allTextContents();
   expect(projectOrder).toEqual(['claude-stray', 'desktop-shell']);
-  expect(mindProjectOrder).toEqual(projectOrder);
+  expect(mindProjectOrder).toEqual(['Stray 注意力驾驶舱', '桌面原生入口']);
   await expect(page.locator('.tier-head')).toHaveText(['主线', '支线 · 个人 / 兴趣']);
   await expect(page.locator('.zone[data-tier="main"] .proj')).toHaveAttribute('data-ws', 'claude-stray');
   await expect(page.locator('.zone[data-tier="side"] .proj')).toHaveAttribute('data-ws', 'desktop-shell');
@@ -220,7 +220,7 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   await expect(page.locator('.mind-sort')).toHaveText('◌ 梳理中…');
   await page.evaluate(()=>loadData());
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
-  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('claude-stray');
+  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('Stray 注意力驾驶舱');
   expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([null,null]);
   expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(1);
   await expect(page.locator('.mind-sort')).toHaveText('↻ AI 重新梳理');

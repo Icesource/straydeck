@@ -1,6 +1,6 @@
 # DD-060：全局工作脉络整理与持久记忆
 
-- **Status**：Proposed — 核心模型已修订，正在用现有 Stray UI 验证
+- **Status**：Accepted — 前端原型已确认，第一阶段实现以最小快照闭环为准
 - **Date**：2026-08-13
 - **Depends on**：DD-059 Card 生命周期、DD-002 摘要管线、DD-047 Workbench
 - **Supersedes**：DD-006 §4.2 一次性 “What's next” 建议，以及本 DD 早期的 `now / keep / later` 分诊模型
@@ -116,14 +116,13 @@ WorkMapSnapshot {
 
   projects[] {
     project_key
+    display_name                // AI 可读名；不改变 project_key 归属
     summary
     goals[] {
       goal_id                   // 服务端稳定 ID；新候选由 GoalMatcher 分配
       title
       outcome
       assessment              // 一句话说明当前整体处境
-      confidence
-      evidence_refs[]
 
       members[] {
         family_id
@@ -142,7 +141,6 @@ WorkMapSnapshot {
       kind                     // advancing | blocked | awaiting_decision |
                                // quiet | wrapping_up | uncertain
       text
-      evidence_refs[]
       confidence
     }
   }
@@ -151,12 +149,10 @@ WorkMapSnapshot {
     from_family_id, to_family_id
     type                       // depends_on | blocks | validates |
                                // continues | overlaps
-    text, evidence_refs[], confidence
+    text, confidence
   }
 
-  portfolio_suggestions[] {    // 跨项目，仅建议
-    title, project_keys[], family_ids[], rationale, confidence
-  }
+  portfolio_suggestions[]       // 第一阶段固定为空；跨项目组合留待后续
 }
 ```
 
@@ -164,6 +160,7 @@ WorkMapSnapshot {
 
 - 一次 run 原子替换整份快照，不逐 family 拼补；
 - `ordering` 必须只引用快照内已有的稳定 ID，并覆盖当前可见项目、family 与子卡；缺项视为候选不完整；
+- `display_name` 只改善目录型 `project_key` 的阅读表达，不参与身份、归属或命令路由；
 - Card 的机械状态、一次打开或一次新消息只能改变事实和颜色，不能在两次 ordering revision 之间移动位置；
 - 工作线顺序取其第一个 family 的顺序，因此目标摘要、family 和子卡不会形成三套互相冲突的排名；
 - 模型只能复用输入中已有的 `goal_id`；新目标候选不携带稳定 ID，由 GoalMatcher 匹配或分配；
@@ -174,6 +171,11 @@ WorkMapSnapshot {
 - 关系只连接 family，不连接子卡，也不取代 Card hierarchy。
 
 ### 3.3 WorkMapMemory：有边界的结构记忆
+
+`WorkMapMemory` 是需要用户结构纠正后才值得引入的扩展模型，不属于第一阶段存储。第一阶段直接把
+上一份校验成功的 `WorkMapSnapshot` 作为下一轮 `prior_structure`：它已经足够保持目标身份、
+`subject_label` 与低频顺序稳定，也避免在没有编辑入口时提前维护另一张表和过期协议。用户结构
+纠正落地时再按下述模型增加显式记忆；不得为了“未来可能有用”预建一个隐藏状态系统。
 
 ```text
 WorkMapMemory {
@@ -202,7 +204,7 @@ DD-059 Card / family / lifecycle ─┐
 Card 与 family 进展摘要 ─────────┤
 资源、依赖、deadline、gate ──────┤
 Workbench 与用户交互事实 ────────┼─> FamilyInputBuilder
-当前 WorkMapMemory ───────────────┘         │
+上一份成功 WorkMapSnapshot ───────┘         │
                                             ▼
                                     Global Work Map AI
                                             │ candidate JSON
@@ -216,13 +218,13 @@ Workbench 与用户交互事实 ────────┼─> FamilyInputBuild
                            ▼                ▼                ▼
                          主看板           工作面           灵动岛
 
-用户纠正结构或确认处置
-  ├─ 结构纠正 → WorkMapMemory → 下一轮重新梳理
-  └─ 生命周期处置 → DD-059 命令 → 下一轮重新梳理
+用户点击“AI 重新梳理” ─────────────> 新一轮候选
+用户生命周期处置 → DD-059 命令 ───> 只改变事实；下次显式梳理读取新事实
 ```
 
-AI 调用不发生在 Hook、读 API 或页面渲染路径。Serve owner 写 durable dirty marker，同一时间最多
-一个 run；运行期间又有变化时合并补跑一轮。
+AI 调用不发生在 Hook、读 API 或页面渲染路径。第一阶段只有显式的 `POST /api/refresh`
+`scope=work_map` 会启动 run，同一时间最多一个；运行期间事实变化则整份候选作废，保留上一快照，
+由用户再次触发。这里有意不引入 dirty marker、自动补跑或隐藏 Conversation。
 
 ## 5. 状态流转
 
@@ -235,16 +237,16 @@ AI 调用不发生在 Hook、读 API 或页面渲染路径。Serve owner 写 dur
 
 Agent 或用户产生有效进展
   → DD-059 / 摘要 / 资源事实更新
-  → work map dirty
-  → 下一轮重新判断目标进展与关系
+  → 不自动改顺序
+  → 下次“AI 重新梳理”读取新事实
 
 AI 判断“疑似暂停”或“受阻”
   → 只更新 WorkMapSnapshot.diagnosis
   → 用户确认后才可执行 Idle / Snooze / Archive
 
-用户纠正“不是暂停，是缺少真机环境”
-  → 写 diagnosis_correction Memory
-  → 下一轮保留真实阻塞解释
+未来若加入用户结构纠正
+  → 另行实现显式 WorkMapMemory 命令
+  → 第一阶段没有隐藏的可写记忆
 ```
 
 多次打开未推进只是证据之一。它必须与 blocker、依赖、近期目标和对话进展结合，不能单独推出
@@ -301,9 +303,8 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 - 脑图初始不自动展开任何项目，所有项目保持相同信息密度；Workbench 当前 Card 不能隐式制造“第一个项目更重要”的视觉偏好；
 - 目标只作为工作线标题出现；脑图仅给工作线提示，不成为必须点击的目录，因此从项目到子卡最多一次点击；
 - 脑图仍负责全局空间记忆，但 family 叶子旁始终显示子卡机械状态点，父卡和子卡都可直接进入；
-- 脑图采用稳定地图加单一信息透镜：地图常驻显示全部项目、真实工作线、family 名称、父卡 own 状态与子卡机械状态点，任何悬停或点击都不能改变节点位置和密度；
-- 脑图 family 节点单行显示弱化的 `subject_label`、分隔符和突出的 `action_phrase`，而不是 Card 名；精确 Card 名、完整诊断和子卡数量进入共享透镜，兼顾一眼可懂与身份可追溯；
-- 工作线、项目、family 或子卡获得悬停 / 键盘焦点时，只更新脑图下方同一个共享透镜：工作线显示整体处境与关键关系，Card 显示机械状态与当前诊断；AI 解释不得散落在图中，也不得逐 Card 常驻复制进展摘要；
+- 脑图是稳定地图：常驻显示全部项目、真实工作线、双字段 family 短语、父卡 own 状态与子卡机械状态点，任何悬停或点击都不能改变节点位置和密度；
+- family 节点单行显示弱化的 `subject_label`、分隔符和突出的 `action_phrase`，而不是 Card 名；精确 Card 名与完整诊断保留在原生 tooltip 和下方 Card 行，不再增加共享信息透镜；
 - 项目节点点击只定位到下方看板；Card 与子卡入口始终一击进入，脑图没有原地展开模式；
 - 展开项目沿用既有主卡行与嵌套子卡行；Card 行继续显示既有卡片分诊摘要，全局 AI 不替换、不复述；
 - 只有多个 family 的真实聚合才形成“工作线”；独立 family 和单卡项目直接显示 Card，不为形式统一制造低信息量的“任务线”说明；
@@ -350,25 +351,22 @@ prompt injection 不能执行命令。
 
 ## 8. 触发、成本与失败
 
-- family 成员、生命周期、摘要、资源关系、Workbench 或用户纠正变化时标记 dirty；
-- 变化合并到短 quiet window，每次只运行一个全局整理；
+- 第一阶段由用户点击“AI 重新梳理”显式触发；同一时间只运行一个整理，变化期间旧快照继续可读；
 - 输入按 family 压缩，不发送所有 Conversation 全文；
-- 第一阶段只包含 active、到期 snoozed 和最近 30 天有变化的 family；
-- run 记录 input/output、model、prompt version、token/cost、失败与 Validator 原因；
+- 第一阶段输入全部非归档、未删除的 Card family；只有用户显式重新梳理时产生 AI 成本，暂不增加时间窗过滤规则；
+- 快照记录 input digest / prompt version / revision，统一成本账本记录模型、token 与 cost；失败写有界状态并保留上一份成功快照；
 - AI 不可用时保留旧快照并标记 stale，事实视图与 DD-059 完整可用。
 
-不可避免的复杂度集中在三处：目标身份连续性、关系证据校验、用户纠正优先级。它们分别由
-GoalMatcher、Validator 和 MemoryStore 承担，不泄漏进 DD-059 reducer。
+第一阶段不可避免的复杂度只有目标身份连续性和候选完整性校验：前者由上一快照匹配，后者由
+Validator 整份拒绝。显式 MemoryStore、自动 dirty 调度和自动处置在出现真实需求前不实现。
 
 ## 9. 实施顺序
 
-1. **Family 事实层**：实现确定性的 `FamilyWorkInput` 和多 family / 多项目 fixture；
-2. **影子整理**：存储 runs、snapshots、memories，只审计，不影响 UI；
-3. **主看板原型**：在既有脑图与单列项目视图内嵌目标 / 诊断，只默认展开当前项目；
-4. **结构纠正**：目标改名、family 移动、关系确认/否认和诊断纠正；
-5. **统一表面**：工作面使用唯一 family 导航，灵动岛显示当前脉络切片；
-6. **跨项目组合**：只实现建议与用户确认，不自动建立战略层；
-7. **自动处置另立 DD**：长期验证后，才讨论明确授权的低风险命令。
+1. **Family 事实层**：确定性构造 `FamilyWorkInput`，包含稳定 ID、revision、摘要、资源事实与 Workbench 证据；
+2. **手动整理闭环**：无工具 AI → 完整性 Validator → 原子写 `cache/work-map.json`；状态只写有界的 `cache/work-map-status.json`；
+3. **统一表面**：`GET /api/data` 输出同一快照，主看板、工作面与灵动岛只做密度不同的投影；
+4. **失败与新鲜度**：结果非法、AI 失败或输入 digest 已变化时拒绝提交，继续显示上一份成功快照；
+5. **未来能力另行落地**：结构纠正、跨项目组合确认、自动 dirty 调度和自动处置只有出现真实需求后再扩展。
 
 ## 10. 验收
 
@@ -377,7 +375,7 @@ GoalMatcher、Validator 和 MemoryStore 承担，不泄漏进 DD-059 reducer。
 - 独立 family 可以直接挂在项目下，不会被强行包装成 AI 目标；
 - “主动暂缓、外部阻塞、等待决策、长期无推进”得到不同且有证据的诊断；
 - AI 诊断不能修改 DD-059 状态，用户确认后才执行处置；
-- 用户纠正目标、成员或关系后，后续 run 读取显式记忆且不反复犯错；
+- 相同事实重新梳理时沿用上一份快照的目标身份与 `subject_label`，不会无故改名或抖动；
 - 主看板沿用脑图 + 单列项目的原生语法，不出现重复 Atlas、双列卡墙、目标套娃或关系蜘蛛网；项目看起来是章节而不是大号 Card；
 - 典型 11–14 个 family 时，只有当前项目展开，其他项目保持一行且仍露出父子状态；
 - 全局 AI 至少通过“共同目标 → 工作线分组 → 共同处境 / 关系”改变一次可见的信息组织；若没有可靠共同目标则保持独立任务，不输出装饰性 AI 文案；

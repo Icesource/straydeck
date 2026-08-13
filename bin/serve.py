@@ -492,6 +492,19 @@ except Exception as _delivery_map_pipeline_error:
     )
     _DELIVERY_MAP_COORDINATOR = None
 
+try:
+    import _work_map
+    _WORK_MAP = _work_map.WorkMapService(
+        CACHE_DIR,
+        enabled=(not _NO_BG and os.environ.get("STRAY_WORK_MAP_AI", "1") != "0"),
+        # Global organization follows the configured background worker and is
+        # never attributed to whichever Card happened to request it.
+        worker_factory=lambda: _background_worker(),
+    )
+except Exception as _work_map_error:
+    print(f"[serve] work map unavailable: {_work_map_error}", file=sys.stderr)
+    _WORK_MAP = None
+
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
 # (an interrupted turn leaves the session alive and waiting). Above typical
@@ -6636,6 +6649,18 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
+        # DD-060 is one disposable, validated derived snapshot.  Keep it out
+        # of config.json so test/demo seed data cannot become a competing
+        # production writer; the old config field remains a browser-only
+        # compatibility fallback during rollout.
+        try:
+            data["work_map_snapshot"] = _WORK_MAP.load() if _WORK_MAP else None
+            data["work_map_status"] = _WORK_MAP.status() if _WORK_MAP else {
+                "state": "unavailable",
+            }
+        except Exception as e:
+            data["work_map_snapshot"] = None
+            data["work_map_status"] = {"state": "error", "error": str(e)}
         # DD-045: which agents are available + the default (for the 新建任务 selector)
         try: data["agents"] = _agent_state()
         except Exception: data["agents"] = {"available": ["claude"], "default": "claude"}
@@ -9535,6 +9560,52 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         Sweeps any dirty sessions through Layer 1 and forces Layer 2 to
         run — manual-refresh semantics: the user clicked the button, they
         want a fresh classification."""
+        if body.get("scope") == "work_map":
+            if _WORK_MAP is None or not _WORK_MAP.enabled:
+                return self._reply(503, {"error": "work map AI unavailable"})
+            try:
+                def load_facts():
+                    mindmap = None
+                    try:
+                        mindmap = json.loads(DASHBOARD_JSON.read_text())
+                    except Exception:
+                        pass
+                    mindmap = _canonical_card_mindmap(mindmap)
+                    _attach_control_lifecycle(mindmap)
+                    _freshen_progress_from_summaries(mindmap)
+                    # Manual organization is allowed to spend more than the
+                    # hot read path so it sees the same bounded resource facts
+                    # the Card UI already exposes.  These remain evidence, not
+                    # an ownership or command channel.
+                    _attach_resource_urls(mindmap)
+                    _attach_resource_identity(mindmap)
+                    _attach_resource_status(mindmap)
+                    store = _control_store()
+                    return mindmap, (store.workbench() if store is not None else {})
+
+                mindmap, workbench = load_facts()
+                def latest_source():
+                    current_mindmap, current_workbench = load_facts()
+                    return _work_map.build_input(
+                        current_mindmap,
+                        workbench=current_workbench,
+                        previous=_WORK_MAP.load(),
+                    )
+
+                scheduled = _WORK_MAP.refresh(
+                    mindmap,
+                    workbench=workbench,
+                    latest_source=latest_source,
+                )
+                return self._reply(202, {
+                    "ok": True, "scheduled": scheduled,
+                    "note": ("work map started in background" if scheduled
+                             else "work map already running"),
+                })
+            except ValueError as e:
+                return self._reply(409, {"error": str(e)})
+            except Exception as e:
+                return self._reply(500, {"error": str(e)})
         if not PIPELINE_RUN.exists():
             return self._reply(503, {"error": "pipeline-run.sh missing"})
         argv = ["bash", str(PIPELINE_RUN), "--all-dirty", "--force-classify"]
@@ -10739,6 +10810,8 @@ def serve(open_browser: bool = True, lan: bool = False):
             httpd.serve_forever()
         finally:
             stop_scheduler.set()
+            if _WORK_MAP is not None:
+                _WORK_MAP.close()
             httpd.server_close()
             print("[serve] stopped")
         return 0

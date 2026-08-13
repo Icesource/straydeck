@@ -247,6 +247,34 @@ ACTIVE_CARD_ID = "card::mock-macos"
 def work_map_snapshot() -> dict:
     """Return a complete, deterministic DD-060 Work Map fixture."""
 
+    subject_labels = {
+        "unified-ux": "Stray 导航", "lifecycle": "生命周期", "performance": "工作面性能",
+        "macos": "中文输入", "island": "灵动岛", "multi-mac": "多机控制",
+        "companion": "浏览器联动", "sse": "SSE 热读", "sqlite": "SQLite 控制面",
+        "weekly": "完成区", "reading": "资料队列", "game": "手感原型",
+    }
+    action_phrases = {
+        "unified-ux": "验证全局工作脉络", "lifecycle": "收口状态事实边界",
+        "performance": "守住首帧热路径", "macos": "验收全屏候选窗",
+        "island": "确认渐进信息密度", "multi-mac": "保持控制面隔离",
+        "companion": "稳定跨端命令通道", "sse": "覆盖跨视图新鲜度",
+        "sqlite": "观察连接平台期", "weekly": "维持周度归档节奏",
+        "reading": "选择本周精读材料", "game": "暂缓到周末验证",
+    }
+    child_orders = {
+        "card::mock-unified-ux": ["card::mock-ux-island", "card::mock-ux-surface", "card::mock-ux-board"],
+        "card::mock-lifecycle": ["card::mock-lifecycle-stop", "card::mock-lifecycle-cleanup"],
+        "card::mock-performance": ["card::mock-performance-hook", "card::mock-performance-xterm"],
+        "card::mock-macos": ["card::mock-macos-ime", "card::mock-macos-focus"],
+        "card::mock-island": ["card::mock-island-l2", "card::mock-island-l3"],
+        "card::mock-multi-mac": [], "card::mock-companion": [],
+        "card::mock-sse": ["card::mock-sse-overlay"],
+        "card::mock-sqlite": ["card::mock-sqlite-fd"],
+        "card::mock-weekly": ["card::mock-weekly-archive"],
+        "card::mock-reading": [],
+        "card::mock-game": ["card::mock-game-input"],
+    }
+
     family_diagnoses = {
         "unified-ux": ("advancing", "信息架构已收束，正在用真实前端验证三表面同构。"),
         "lifecycle": ("wrapping_up", "核心回归已绿，剩余样本边界与清理矩阵待收口。"),
@@ -266,6 +294,9 @@ def work_map_snapshot() -> dict:
         assessments.append(
             {
                 "family_id": f"card::mock-{slug}",
+                "subject_label": subject_labels[slug],
+                "action_phrase": action_phrases[slug],
+                "child_order": child_orders[f"card::mock-{slug}"],
                 "contribution": {
                     "unified-ux": "定义并验证统一的 Card 导航与注意力表达",
                     "lifecycle": "提供不可被 AI 越权的 Card 事实边界",
@@ -289,6 +320,8 @@ def work_map_snapshot() -> dict:
             }
         )
     return {
+        "schema_version": 1,
+        "prompt_version": 1,
         "run_id": "work-map-mock-20260813-01",
         "input_digest": "mock:12-families:27-cards:revision-8",
         "memory_revision": 5,
@@ -317,32 +350,12 @@ def work_map_snapshot() -> dict:
                 "个人效率": ["card::mock-reading", "card::mock-weekly"],
                 "兴趣实验": ["card::mock-game"],
             },
-            "child_ids_by_family": {
-                "card::mock-unified-ux": [
-                    "card::mock-ux-island", "card::mock-ux-surface",
-                    "card::mock-ux-board",
-                ],
-                "card::mock-lifecycle": [
-                    "card::mock-lifecycle-stop", "card::mock-lifecycle-cleanup",
-                ],
-                "card::mock-performance": [
-                    "card::mock-performance-hook", "card::mock-performance-xterm",
-                ],
-                "card::mock-macos": [
-                    "card::mock-macos-ime", "card::mock-macos-focus",
-                ],
-                "card::mock-island": [
-                    "card::mock-island-l2", "card::mock-island-l3",
-                ],
-                "card::mock-sse": ["card::mock-sse-overlay"],
-                "card::mock-sqlite": ["card::mock-sqlite-fd"],
-                "card::mock-weekly": ["card::mock-weekly-archive"],
-                "card::mock-game": ["card::mock-game-input"],
-            },
+            "child_ids_by_family": child_orders,
         },
         "projects": [
             {
                 "project_key": "claude-stray",
+                "display_name": "Stray 注意力驾驶舱",
                 "summary": "让 Stray 成为可靠、连贯的注意力驾驶舱。",
                 "goals": [
                     {
@@ -363,6 +376,7 @@ def work_map_snapshot() -> dict:
             },
             {
                 "project_key": "desktop-shell",
+                "display_name": "桌面原生入口",
                 "summary": "让桌面入口在真实 macOS 场景中稳定、轻量。",
                 "goals": [
                     {
@@ -382,6 +396,7 @@ def work_map_snapshot() -> dict:
             },
             {
                 "project_key": "control-plane",
+                "display_name": "权威控制面",
                 "summary": "用 revisioned SQLite 控制面承载唯一事实。",
                 "goals": [
                     {
@@ -401,12 +416,14 @@ def work_map_snapshot() -> dict:
             },
             {
                 "project_key": "个人效率",
+                "display_name": "个人效率",
                 "summary": "维护个人输入与完成节奏。",
                 "goals": [],
                 "independent_family_ids": ["card::mock-weekly", "card::mock-reading"],
             },
             {
                 "project_key": "兴趣实验",
+                "display_name": "兴趣实验",
                 "summary": "与主线解耦的交互探索。",
                 "goals": [],
                 "independent_family_ids": ["card::mock-game"],
@@ -513,10 +530,12 @@ def seed() -> None:
         "main_workspaces": ["claude-stray", "desktop-shell", "control-plane"],
         "mock_scenario": True,
         "mock_label": "隔离 MOCK · 12 个 family / 全局工作脉络 / 5 Card 工作面",
-        "work_map_snapshot": work_map_snapshot(),
     }
     (CACHE / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (CACHE / "work-map.json").write_text(
+        json.dumps(work_map_snapshot(), ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
     by_workspace: dict[str, list[dict]] = {}

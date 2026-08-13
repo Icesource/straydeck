@@ -152,6 +152,8 @@ def seed() -> None:
 
     analysis = json.loads(ANALYSIS_PATH.read_text(encoding="utf-8"))
     work_map = analysis["work_map_snapshot"]
+    work_map.setdefault("schema_version", 1)
+    work_map.setdefault("prompt_version", 1)
     project_assignments = analysis.get("project_assignments", {})
     cards, meta_by_card, source_open_ids, source_active_id, source_generated_at = read_source()
     cards = selected_cards(cards)
@@ -198,10 +200,12 @@ def seed() -> None:
                 "command authority",
             ],
         },
-        "work_map_snapshot": work_map,
     }
     (TARGET / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (TARGET / "work-map.json").write_text(
+        json.dumps(work_map, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
     rows_by_project: dict[str, list[dict]] = defaultdict(list)

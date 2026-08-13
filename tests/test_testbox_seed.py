@@ -19,6 +19,7 @@ def test_visual_seed_models_realistic_card_families_and_attention(tmp_path):
     )
 
     config = json.loads((tmp_path / "config.json").read_text())
+    work_map = json.loads((tmp_path / "work-map.json").read_text())
     dashboard = json.loads((tmp_path / "dashboard.json").read_text())
     cards = [
         item
@@ -29,6 +30,13 @@ def test_visual_seed_models_realistic_card_families_and_attention(tmp_path):
     children = [item for item in cards if item.get("parent_id")]
 
     assert config["mock_scenario"] is True
+    assert "work_map_snapshot" not in config
+    assert work_map["schema_version"] == 1
+    assert len(work_map["family_assessments"]) == 12
+    assert all(
+        assessment["subject_label"] and assessment["action_phrase"]
+        for assessment in work_map["family_assessments"]
+    )
     assert config["main_workspaces"] == [
         "claude-stray", "desktop-shell", "control-plane",
     ]
@@ -38,18 +46,6 @@ def test_visual_seed_models_realistic_card_families_and_attention(tmp_path):
     assert {item["agent_activity"] for item in cards} == {
         "needs_user", "done_unread", "running", "idle",
     }
-    triage = config["triage_snapshot"]
-    assert triage["state"] == "current"
-    assert len(triage["items"]) == 27
-    assert {item["lane"] for item in triage["items"]} == {
-        "now", "keep", "later",
-    }
-    by_triage_id = {item["card_id"]: item for item in triage["items"]}
-    assert by_triage_id["card::mock-macos"]["lane"] == "now"
-    assert "4 次查看未推进不是降权证据" in by_triage_id["card::mock-macos"]["rationale"]
-    assert by_triage_id["card::mock-reading"]["lane"] == "later"
-    assert by_triage_id["card::mock-reading"]["focus_suggestion"] == "remove"
-
     parent = next(item for item in cards if item["id"] == "card::mock-unified-ux")
     child = next(item for item in cards if item["id"] == "card::mock-ux-island")
     assert parent["agent_activity"] == "idle"

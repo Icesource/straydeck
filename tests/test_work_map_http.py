@@ -1,0 +1,66 @@
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+os.environ.setdefault("STRAY_NO_BG", "1")
+_spec = importlib.util.spec_from_file_location(
+    "serve_work_map_http", REPO / "bin" / "serve.py",
+)
+serve = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(serve)
+
+
+def handler():
+    value = object.__new__(serve.Handler)
+    value._reply = lambda status, payload: (status, payload)
+    return value
+
+
+def test_manual_refresh_is_the_only_work_map_command_and_is_non_blocking(
+        monkeypatch, tmp_path):
+    dashboard = {"workspaces": [{
+        "name": "stray", "initiatives": [{"id": "family-a", "name": "A"}],
+    }]}
+    dashboard_path = tmp_path / "dashboard.json"
+    dashboard_path.write_text(json.dumps(dashboard))
+    captured = {}
+
+    class Maps:
+        enabled = True
+
+        def load(self):
+            return None
+
+        def refresh(self, mindmap, **kwargs):
+            captured["mindmap"] = mindmap
+            captured.update(kwargs)
+            return True
+
+    class Store:
+        def workbench(self):
+            return {"active_card_id": "family-a", "open_card_ids": ["family-a"]}
+
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", dashboard_path)
+    monkeypatch.setattr(serve, "_WORK_MAP", Maps())
+    monkeypatch.setattr(serve, "_control_store", lambda: Store())
+    monkeypatch.setattr(serve, "_canonical_card_mindmap", lambda value: value)
+    for name in (
+        "_attach_control_lifecycle", "_freshen_progress_from_summaries",
+        "_attach_resource_urls", "_attach_resource_identity", "_attach_resource_status",
+    ):
+        monkeypatch.setattr(serve, name, lambda _value: None)
+
+    status, payload = handler()._handle_refresh({"scope": "work_map"})
+
+    assert status == 202
+    assert payload == {
+        "ok": True, "scheduled": True, "note": "work map started in background",
+    }
+    assert captured["workbench"]["active_card_id"] == "family-a"
+    latest = captured["latest_source"]()
+    assert latest["projects"][0]["families"][0]["family_id"] == "family-a"

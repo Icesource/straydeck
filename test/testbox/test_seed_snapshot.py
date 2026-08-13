@@ -19,9 +19,11 @@ def test_snapshot_seed_sanitizes_runtime_and_preserves_visible_card_contract(tmp
         check=True,
     )
     config = json.loads((source / "config.json").read_text(encoding="utf-8"))
-    focus_card_ids = config["work_map_snapshot"]["focus_card_ids"]
-    active_card_id = config["work_map_snapshot"]["active_card_id"]
-    ordering = config["work_map_snapshot"]["ordering"]
+    source_work_map = json.loads(
+        (source / "work-map.json").read_text(encoding="utf-8"))
+    focus_card_ids = source_work_map["focus_card_ids"]
+    active_card_id = source_work_map["active_card_id"]
+    ordering = source_work_map["ordering"]
     assert ordering["project_keys"] == [
         "claude-stray",
         "desktop-shell",
@@ -36,7 +38,7 @@ def test_snapshot_seed_sanitizes_runtime_and_preserves_visible_card_contract(tmp
         "snapshot_label": "sanitized test",
         "main_projects": ["claude-stray"],
         "project_assignments": {},
-        "work_map_snapshot": config["work_map_snapshot"],
+        "work_map_snapshot": source_work_map,
     }
     analysis_path = tmp_path / "analysis.json"
     analysis_path.write_text(json.dumps(analysis), encoding="utf-8")
@@ -53,9 +55,11 @@ def test_snapshot_seed_sanitizes_runtime_and_preserves_visible_card_contract(tmp
     assert "12 families / 27 Cards / 5 Workbench Cards" in completed.stdout
     target_config = json.loads((target / "config.json").read_text(encoding="utf-8"))
     assert target_config["visual_snapshot"]["sanitized"] is True
-    assert target_config["work_map_snapshot"]["focus_card_ids"] == focus_card_ids
-    assert target_config["work_map_snapshot"]["active_card_id"] == active_card_id
-    assert target_config["work_map_snapshot"]["ordering"] == ordering
+    assert "work_map_snapshot" not in target_config
+    target_work_map = json.loads((target / "work-map.json").read_text(encoding="utf-8"))
+    assert target_work_map["focus_card_ids"] == focus_card_ids
+    assert target_work_map["active_card_id"] == active_card_id
+    assert target_work_map["ordering"] == ordering
 
     connection = sqlite3.connect(target / "control-plane.sqlite")
     try:
