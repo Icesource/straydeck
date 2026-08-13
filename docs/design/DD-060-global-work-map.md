@@ -107,6 +107,13 @@ InputBuilder 先机械合并 family，再调用 AI。模型永远不会收到一
 WorkMapSnapshot {
   run_id, input_digest, memory_revision, generated_at
 
+  ordering {                    // 同一份低频、稳定的全局展示顺序
+    revision, generated_at
+    project_keys[]
+    family_ids_by_project { project_key: family_id[] }
+    child_ids_by_family { family_id: card_id[] }
+  }
+
   projects[] {
     project_key
     summary
@@ -154,6 +161,9 @@ WorkMapSnapshot {
 约束：
 
 - 一次 run 原子替换整份快照，不逐 family 拼补；
+- `ordering` 必须只引用快照内已有的稳定 ID，并覆盖当前可见项目、family 与子卡；缺项视为候选不完整；
+- Card 的机械状态、一次打开或一次新消息只能改变事实和颜色，不能在两次 ordering revision 之间移动位置；
+- 工作线顺序取其第一个 family 的顺序，因此目标摘要、family 和子卡不会形成三套互相冲突的排名；
 - 模型只能复用输入中已有的 `goal_id`；新目标候选不携带稳定 ID，由 GoalMatcher 匹配或分配；
 - `role / diagnosis / relation` 必须引用事实证据；每个 active family 恰有一份 assessment；assessment 只服务结构推理、记忆与审计，不能直接替换 Card 分诊摘要；
 - 不需要聚类的 family 进入 `independent`，禁止为了版面整齐硬编目标或关系；
@@ -247,6 +257,12 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 
 若关键 family 中任一 Card revision 已变化，整份迟到结果拒绝提交，不能把旧诊断贴到新工作上。
 
+排序不跟随每次事实变化重算。系统低频生成完整候选并递增 `ordering.revision`；用户也可以显式请求
+一次重新梳理。新 revision 原子替换后，主看板与脑图一起换序，不能逐行跳动。用户拖拽的项目顺序
+是显式覆盖，优先于 AI；“AI 顺序”按钮只清除这份展示覆盖并采用当前快照，不伪造新的 AI run。
+新出现但尚未进入快照的身份稳定追加，不能继续按实时状态互换位置。主线 / 支线归属与 Workbench tab
+顺序仍由用户拥有，完全不读 `ordering`；项目 AI 只在各自分区内排序。
+
 ### 5.3 目标连续性
 
 - 上一份目标仍被新证据支持：复用 `goal_id`；
@@ -283,7 +299,8 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 - 脑图仍负责全局空间记忆，但 family 叶子旁始终显示子卡机械状态点，父卡和子卡都可直接进入；
 - 展开项目沿用既有主卡行与嵌套子卡行；Card 行继续显示既有卡片分诊摘要，全局 AI 不替换、不复述；
 - 只有目标实际包含两个以上 family 时才形成工作线；单 family 目标留在数据层，不制造重复说明或额外层级；
-- 用户拖拽排序高于 AI 项目顺序，Workbench 当前项目高于二者的默认展开；
+- 用户拖拽排序高于 AI 项目顺序；Workbench 当前项目只决定默认展开，不改变项目排名；
+- 项目、工作线、family 与子卡读取同一 `ordering`；脑图直接复用主看板排好序的数据，不另算一次；
 - 颜色只编码 Card 机械状态（橙色等你、青色运行、绿色待查看）和带文字的弱提示，AI 不生成无解释的综合色阶；
 - 关系只在展开详情或诊断短句中按需解释，避免默认绘制蜘蛛网；
 - 另保留严格的“按状态”事实视图；AI 离线时退回 `项目 → family`，不显示空白或旧结论冒充事实。
@@ -359,6 +376,7 @@ GoalMatcher、Validator 和 MemoryStore 承担，不泄漏进 DD-059 reducer。
 - 工作面任一父卡或子卡都能一次点击进入，Workbench 顺序和成员仍由用户拥有；
 - AI 离线时 `项目 → family` 与“按状态”事实视图完整可用；
 - 主看板、工作面和灵动岛对同一 family 使用同一目标、角色和关系；Card 进展只复用既有分诊摘要，不由各表面或全局 AI 重算。
+- 项目、family、子卡与脑图顺序来自同一低频 ordering revision；状态变化不触发跳位，用户显式覆盖仍优先；
 
 ## 11. 被否决的方案
 

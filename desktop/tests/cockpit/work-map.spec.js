@@ -28,6 +28,19 @@ const shellInitiatives = [
 const snapshot = {
   run_id: 'work-map-browser-contract', state: 'current', memory_revision: 3,
   active_card_id: 'family-ux', focus_card_ids: ['family-ux', 'child-stop', 'family-reading'],
+  ordering: {
+    revision: 4, generated_at: now,
+    project_keys: ['desktop-shell', 'claude-stray'],
+    family_ids_by_project: {
+      'claude-stray': ['family-life', 'family-ux', 'family-reading'],
+      'desktop-shell': ['family-shell'],
+    },
+    child_ids_by_family: {
+      'family-ux': ['child-island', 'child-board'],
+      'family-life': ['child-stop'],
+      'family-shell': ['child-ime'],
+    },
+  },
   projects: [{
     project_key: 'claude-stray', summary: '统一、可靠的注意力驾驶舱',
     goals: [{ goal_id: 'goal-cockpit', title: '统一注意力驾驶舱',
@@ -125,9 +138,51 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.mnode .sic')).toHaveCount(0);
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
 
+  // The shared work-line explanation is the parent context. Families sit one
+  // visual step deeper instead of making the explanation look like a child.
+  const indentation=await thread.evaluate(el=>{
+    const head=el.querySelector('.work-thread-head').getBoundingClientRect();
+    const cards=el.querySelector('.work-thread-cards').getBoundingClientRect();
+    const row=el.querySelector('.work-thread-cards .row').getBoundingClientRect();
+    return {head:Math.round(head.left),cards:Math.round(cards.left),row:Math.round(row.left)};
+  });
+  expect(indentation.cards).toBeGreaterThan(indentation.head+20);
+  expect(indentation.row).toBeGreaterThan(indentation.head+20);
+
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
     .toEqual({ root: 'idle', child: 'running' });
+});
+
+test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {
+  const projectOrder=await page.locator('.proj .pname').allTextContents();
+  const mindProjectOrder=await page.locator('.mbranch .mname').allTextContents();
+  expect(projectOrder).toEqual(['desktop-shell', 'claude-stray']);
+  expect(mindProjectOrder).toEqual(projectOrder);
+
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const boardFamilies=await project.locator('.row[data-id] .name .t').allTextContents();
+  const mindFamilies=await page.locator('.mnode[data-ws="claude-stray"] + .mleaves .mleaf').evaluateAll(nodes=>nodes.map(node=>node.querySelector(':scope > span:last-child').textContent));
+  expect(boardFamilies).toEqual(['DD-059 生命周期', '统一 Card 导航', '阅读队列']);
+  expect(mindFamilies).toEqual(boardFamilies);
+
+  const childOrder=await project.locator('.row[data-id="family-ux"] ~ .subcards .subrow').evaluateAll(nodes=>nodes.map(node=>node.dataset.cardId));
+  const mindChildOrder=await page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot').evaluateAll(nodes=>nodes.map(node=>node.dataset.cardId));
+  expect(childOrder).toEqual(['child-island', 'child-board']);
+  expect(mindChildOrder).toEqual(childOrder);
+
+  const omittedAreStable=await page.evaluate(()=>orderedCards([
+    {id:'ranked',band:'idle'}, {id:'new-running',band:'running'}, {id:'new-needs',band:'needs_you'},
+  ],['ranked'],item=>item.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(item=>item.id));
+  expect(omittedAreStable).toEqual(['ranked','new-running','new-needs']);
+
+  // Manual project layout remains the user's override. The compact control
+  // explicitly returns both board and mindmap to the current AI snapshot.
+  await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray','desktop-shell']));renderProject();});
+  await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
+  await page.locator('.mind-sort').click();
+  await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','desktop-shell');
+  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('desktop-shell');
 });
 
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {

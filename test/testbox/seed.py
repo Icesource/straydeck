@@ -294,6 +294,52 @@ def work_map_snapshot() -> dict:
         "memory_revision": 5,
         "generated_at": iso(1),
         "state": "current",
+        # One low-frequency judgment owns every global ordering surface. Card
+        # activity may recolor a row between runs, but cannot move it. The
+        # Workbench keeps its separate durable user-owned tab order.
+        "ordering": {
+            "revision": 1,
+            "generated_at": iso(1),
+            "project_keys": [
+                "claude-stray", "desktop-shell", "control-plane",
+                "个人效率", "兴趣实验",
+            ],
+            "family_ids_by_project": {
+                "claude-stray": [
+                    "card::mock-unified-ux", "card::mock-lifecycle",
+                    "card::mock-performance",
+                ],
+                "desktop-shell": [
+                    "card::mock-macos", "card::mock-island",
+                    "card::mock-multi-mac", "card::mock-companion",
+                ],
+                "control-plane": ["card::mock-sse", "card::mock-sqlite"],
+                "个人效率": ["card::mock-reading", "card::mock-weekly"],
+                "兴趣实验": ["card::mock-game"],
+            },
+            "child_ids_by_family": {
+                "card::mock-unified-ux": [
+                    "card::mock-ux-island", "card::mock-ux-surface",
+                    "card::mock-ux-board",
+                ],
+                "card::mock-lifecycle": [
+                    "card::mock-lifecycle-stop", "card::mock-lifecycle-cleanup",
+                ],
+                "card::mock-performance": [
+                    "card::mock-performance-hook", "card::mock-performance-xterm",
+                ],
+                "card::mock-macos": [
+                    "card::mock-macos-ime", "card::mock-macos-focus",
+                ],
+                "card::mock-island": [
+                    "card::mock-island-l2", "card::mock-island-l3",
+                ],
+                "card::mock-sse": ["card::mock-sse-overlay"],
+                "card::mock-sqlite": ["card::mock-sqlite-fd"],
+                "card::mock-weekly": ["card::mock-weekly-archive"],
+                "card::mock-game": ["card::mock-game-input"],
+            },
+        },
         "projects": [
             {
                 "project_key": "claude-stray",

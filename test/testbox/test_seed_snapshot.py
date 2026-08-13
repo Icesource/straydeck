@@ -21,6 +21,16 @@ def test_snapshot_seed_sanitizes_runtime_and_preserves_visible_card_contract(tmp
     config = json.loads((source / "config.json").read_text(encoding="utf-8"))
     focus_card_ids = config["work_map_snapshot"]["focus_card_ids"]
     active_card_id = config["work_map_snapshot"]["active_card_id"]
+    ordering = config["work_map_snapshot"]["ordering"]
+    assert ordering["project_keys"] == [
+        "claude-stray",
+        "desktop-shell",
+        "control-plane",
+        "个人效率",
+        "兴趣实验",
+    ]
+    assert ordering["family_ids_by_project"]["claude-stray"][0] == "card::mock-unified-ux"
+    assert ordering["child_ids_by_family"]["card::mock-unified-ux"][0] == "card::mock-ux-island"
 
     analysis = {
         "snapshot_label": "sanitized test",
@@ -45,6 +55,7 @@ def test_snapshot_seed_sanitizes_runtime_and_preserves_visible_card_contract(tmp
     assert target_config["visual_snapshot"]["sanitized"] is True
     assert target_config["work_map_snapshot"]["focus_card_ids"] == focus_card_ids
     assert target_config["work_map_snapshot"]["active_card_id"] == active_card_id
+    assert target_config["work_map_snapshot"]["ordering"] == ordering
 
     connection = sqlite3.connect(target / "control-plane.sqlite")
     try:
