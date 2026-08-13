@@ -159,6 +159,8 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   const mindProjectOrder=await page.locator('.mbranch .mname').allTextContents();
   expect(projectOrder).toEqual(['desktop-shell', 'claude-stray']);
   expect(mindProjectOrder).toEqual(projectOrder);
+  await expect(page.locator('.tier-head')).toHaveText('工作脉络');
+  await expect(page.locator('.zone[data-tier="workmap"]')).toHaveCount(1);
 
   const project=page.locator('.proj[data-ws="claude-stray"]');
   const boardFamilies=await project.locator('.row[data-id] .name .t').allTextContents();
@@ -178,7 +180,7 @@ test('one stable AI order drives projects, families, children and the mindmap', 
 
   // Manual project layout remains the user's override. The compact control
   // explicitly returns both board and mindmap to the current AI snapshot.
-  await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray','desktop-shell']));renderProject();});
+  await page.evaluate(()=>{localStorage.setItem('cockpit-order-workmap',JSON.stringify(['claude-stray','desktop-shell']));renderProject();});
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
   await page.locator('.mind-sort').click();
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','desktop-shell');

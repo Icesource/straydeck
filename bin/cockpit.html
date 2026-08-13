@@ -2471,7 +2471,7 @@
       return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,map,mapIndex,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
   }
   function sortProjs(arr,tier){const ord=loadOrder(tier);
-    if(ord)return arr.slice().sort((a,b)=>{const ia=ord.indexOf(a.ws),ib=ord.indexOf(b.ws);return (ia<0?999:ia)-(ib<0?999:ib)||b.urg-a.urg;});
+    if(ord)return orderedCards(arr,ord,p=>p.ws,(a,b)=>b.urg-a.urg);
     const ai=workMapOrdering().project_keys;
     if(Array.isArray(ai)&&ai.length)return orderedCards(arr,ai,p=>p.ws,(a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
     if(WORKMAP&&Array.isArray(WORKMAP.projects))return arr.slice().sort((a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
@@ -2516,6 +2516,11 @@
     const projs=projectAgg();
     const main=sortProjs(projs.filter(p=>p.tier==='main'),'main');
     const side=sortProjs(projs.filter(p=>p.tier==='side'),'side');
+    // A Work Map is already the global project lens. Re-splitting that order
+    // by the legacy main/side preference would permanently place every side
+    // project behind every main project, even when the AI snapshot ranked it
+    // second. Keep main/side as the no-snapshot factual fallback only.
+    const projectSequence=WORKMAP?sortProjs(projs,'workmap'):main.concat(side);
     // The native project mindmap stays the global overview.  Goal captions are
     // explanatory; every root and child remains a separately addressable Card.
     const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
@@ -2529,11 +2534,11 @@
     const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||''));
       return `<div class="mbranch"><button class="mnode" data-ws="${esc(p.ws)}"><span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${p.rows.map(family).join('')}</div></div>`;};
     mini.className='minimap';
-    const families=main.concat(side).flatMap(p=>p.rows);
+    const families=projectSequence.flatMap(p=>p.rows);
     const childCount=families.reduce((n,r)=>n+(r.children||[]).length,0);
     const orderRev=workMapOrdering().revision||WORKMAP&&WORKMAP.memory_revision||'';
     mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span>${WORKMAP?`<button class="mind-sort" title="应用本次低频梳理快照的稳定顺序；Card 状态变化不会触发重排">↻ AI 顺序${orderRev?` r${esc(orderRev)}`:''}</button>`:''}<span class="mh-chev">▾</span></div>`+
-      `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${main.concat(side).map(branch).join('')}</div></div>`;
+      `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${projectSequence.map(branch).join('')}</div></div>`;
     // board
     let html='';
     const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
@@ -2542,8 +2547,8 @@
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
         `<div class="zone" data-tier="${tier}">`+arr.map(p=>streamLine(p,p.ws===defaultWs)).join('')+`</div>`;
     };
-    html+=zone('main',t('tier_main','主线'),main);
-    html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
+    if(WORKMAP)html+=zone('workmap','工作脉络',projectSequence);
+    else{html+=zone('main',t('tier_main','主线'),main);html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);}
     html+=collapsedBand('done')+collapsedBand('paused');
     board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
 
@@ -2676,7 +2681,7 @@
     const mh=mini.querySelector('.mind-head');
     if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}if(!c)requestAnimationFrame(drawMindLinks);});
     const sortBtn=mini.querySelector('.mind-sort');
-    if(sortBtn)sortBtn.addEventListener('click',e=>{e.stopPropagation();try{localStorage.removeItem('cockpit-order-main');localStorage.removeItem('cockpit-order-side')}catch(_){}toast('已采用当前 AI 梳理快照的稳定顺序');renderProject();});
+    if(sortBtn)sortBtn.addEventListener('click',e=>{e.stopPropagation();try{localStorage.removeItem('cockpit-order-workmap');localStorage.removeItem('cockpit-order-main');localStorage.removeItem('cockpit-order-side')}catch(_){}toast('已采用当前 AI 梳理快照的稳定顺序');renderProject();});
     try{if((localStorage.getItem('cockpit-mind')||((TRIAGE&&!WORKMAP)?'c':'o'))==='c')mini.classList.add('mclosed');}catch(e){}
     if(location.hash.indexOf('open')>=0){const m=location.hash.match(/open=?(\d+)?/),rows=board.querySelectorAll('.row'),idx=m&&m[1]?parseInt(m[1]):0;if(rows[idx])rows[idx].classList.add('open');}
     // re-apply preserved UI state so a background refresh never collapses your view
