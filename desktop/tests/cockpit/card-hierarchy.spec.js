@@ -141,7 +141,9 @@ test('a 12-family mainline uses one scan column without breaking details', async
   await expect(page.locator('.zone[data-tier="main"] .proj')).not.toHaveClass(/collapsed/);
   const layout = await page.locator('.zone[data-tier="main"] .rows').evaluate(rows => ({
     columns: getComputedStyle(rows).gridTemplateColumns.split(' ').length,
-    distinctTops: new Set([...rows.querySelectorAll(':scope > .family-board-item')].map(e => Math.round(e.getBoundingClientRect().top))).size,
+    // DD-060 may wrap a direct family in one semantic div. Count the actual
+    // family rows, not only the pre-Work-Map direct-child DOM shape.
+    distinctTops: new Set([...rows.querySelectorAll('.family-board-item')].map(e => Math.round(e.getBoundingClientRect().top))).size,
   }));
   expect(layout.columns).toBe(1);
   expect(layout.distinctTops).toBe(12);
