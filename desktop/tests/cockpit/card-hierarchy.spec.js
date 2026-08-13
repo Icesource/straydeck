@@ -68,7 +68,7 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
 
-test('Family Atlas uses compact root-child routes and inventory scans in one quiet column', async ({ page }) => {
+test('project mindmap keeps native spatial overview and exposes child state directly', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.addInitScript(() => {
     localStorage.setItem('cockpit-view-mig', '1');
@@ -91,23 +91,23 @@ test('Family Atlas uses compact root-child routes and inventory scans in one qui
   });
 
   await page.goto(COCKPIT);
-  await page.waitForFunction(() => document.querySelectorAll('.atlas-family').length === 12);
-  await expect(page.locator('.atlas-family')).toHaveCount(12);
-  const firstFamily = page.locator('.atlas-family[data-family-id="root-1"]');
-  await expect(firstFamily.locator('.atlas-root')).toHaveAttribute('data-sid', 'root-sid-1');
-  await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('data-sid', 'child-sid-1');
-  await expect(firstFamily.locator('.atlas-root')).toHaveAttribute('title', /待查看/);
-  await expect(firstFamily.locator('.atlas-child')).toHaveAttribute('title', /AI 在跑|running/);
-  await expect(firstFamily).toHaveClass(/has-children/);
+  await page.waitForFunction(() => document.querySelectorAll('.mfamily-leaf').length === 12);
+  await expect(page.locator('.mbranch')).toHaveCount(12);
+  await expect(page.locator('.mfamily-leaf')).toHaveCount(12);
+  const firstFamily = page.locator('.mfamily-leaf[data-family-id="root-1"]');
+  await expect(firstFamily.locator('.mleaf')).toHaveAttribute('data-sid', 'root-sid-1');
+  await expect(firstFamily.locator('.mchild-dot')).toHaveAttribute('data-sid', 'child-sid-1');
+  await expect(firstFamily.locator('.mleaf')).toHaveAttribute('title', /待查看/);
+  await expect(firstFamily.locator('.mchild-dot')).toHaveAttribute('title', /AI 在跑|running/);
 
-  const atlas = await page.locator('.family-atlas').evaluate(el => ({
+  const map = await page.locator('.mind').evaluate(el => ({
     height: Math.round(el.getBoundingClientRect().height),
-    columns: getComputedStyle(el.querySelector('.atlas-grid')).gridTemplateColumns.split(' ').length,
-    tallest: Math.max(...[...el.querySelectorAll('.atlas-family')].map(f => f.getBoundingClientRect().height)),
+    branches: el.querySelectorAll('.mbranch').length,
+    tallest: Math.max(...[...el.querySelectorAll('.mbranch')].map(f => f.getBoundingClientRect().height)),
   }));
-  expect(atlas.columns).toBe(2);
-  expect(atlas.height).toBeLessThan(360);
-  expect(atlas.tallest).toBeLessThan(60);
+  expect(map.branches).toBe(12);
+  expect(map.height).toBeLessThan(650);
+  expect(map.tallest).toBeLessThan(60);
 
   const wide = await page.locator('.zone[data-tier="side"]').evaluate(zone => ({
     columns: getComputedStyle(zone).gridTemplateColumns.split(' ').length,
@@ -136,7 +136,9 @@ test('a 12-family mainline uses one scan column without breaking details', async
   });
   await page.goto(COCKPIT);
   await page.waitForFunction(() => document.querySelectorAll('.zone[data-tier="main"] .family-board-item').length === 12);
-  await page.locator('.zone[data-tier="main"] .proj-head').click();
+  // With no Workbench active Card, the first mainline is the one quiet default
+  // expansion.  Do not click its header and accidentally close that context.
+  await expect(page.locator('.zone[data-tier="main"] .proj')).not.toHaveClass(/collapsed/);
   const layout = await page.locator('.zone[data-tier="main"] .rows').evaluate(rows => ({
     columns: getComputedStyle(rows).gridTemplateColumns.split(' ').length,
     distinctTops: new Set([...rows.querySelectorAll(':scope > .family-board-item')].map(e => Math.round(e.getBoundingClientRect().top))).size,
@@ -146,5 +148,7 @@ test('a 12-family mainline uses one scan column without breaking details', async
   const first = page.locator('.zone[data-tier="main"] .family-board-item').first();
   await first.locator('.row').click();
   await expect(first.locator('.detail')).toBeVisible();
-  expect(await first.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBeGreaterThan(1000);
+  const itemWidth=await first.evaluate(el => Math.round(el.getBoundingClientRect().width));
+  expect(itemWidth).toBeGreaterThan(900);
+  expect(itemWidth).toBeLessThan(1080);
 });

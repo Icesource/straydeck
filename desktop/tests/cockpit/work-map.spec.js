@@ -18,6 +18,12 @@ const initiatives = [
   { id: 'family-reading', name: '阅读队列', work_state: 'active', agent_activity: 'needs_user',
     activity_reason: '选择三篇精读', current_session_id: 'sid-reading', sessions: ['sid-reading'], last_activity_at: now },
 ];
+const shellInitiatives = [
+  { id: 'family-shell', name: '稳定的原生工作入口', work_state: 'active', agent_activity: 'idle',
+    activity_reason: '等待真机验证', current_session_id: 'sid-shell', sessions: ['sid-shell'], last_activity_at: now },
+  { id: 'child-ime', parent_id: 'family-shell', name: '中文组合输入回归', work_state: 'active', agent_activity: 'running',
+    activity_reason: '正在验证候选窗位置', current_session_id: 'sid-ime', sessions: ['sid-ime'], last_activity_at: now },
+];
 
 const snapshot = {
   run_id: 'work-map-browser-contract', state: 'current', memory_revision: 3,
@@ -33,11 +39,19 @@ const snapshot = {
       assessment: '控制面已完成，保留最后一项缺失样本确认。',
       members: [{ family_id: 'family-life', role: '守住 Card 身份与父子状态边界' }] }],
     independent_family_ids: ['family-reading'],
+  }, {
+    project_key: 'desktop-shell', summary: '稳定、轻量的 macOS 工作入口',
+    goals: [{ goal_id: 'goal-shell', title: '稳定的原生工作入口',
+      outcome: '工作面与中文输入在真实 Space 中保持可用',
+      assessment: '浏览器契约已绿，当前等待真机候选窗验收。',
+      members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' }] }],
+    independent_family_ids: [],
   }],
   family_assessments: [
     { family_id: 'family-ux', contribution: '统一交互', diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
     { family_id: 'family-life', contribution: '事实边界', diagnosis: { kind: 'wrapping_up', text: '核心回归已绿，等待最终查看。' } },
     { family_id: 'family-reading', contribution: '资料输入', diagnosis: { kind: 'awaiting_decision', text: '多次打开不代表价值下降；仍需选择精读材料。' } },
+    { family_id: 'family-shell', contribution: '真机入口', diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待真机候选窗验收。' } },
   ],
   relations: [{ from_family_id: 'family-life', to_family_id: 'family-ux', type: 'validates', text: '生命周期边界验证子卡状态不会覆盖父卡。' }],
   portfolio_suggestions: [],
@@ -45,7 +59,7 @@ const snapshot = {
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(({ initiatives, snapshot }) => {
+  await page.addInitScript(({ initiatives, shellInitiatives, snapshot }) => {
     localStorage.setItem('cockpit-view-mig', '1');
     localStorage.removeItem('cockpit-workmap-view-mig');
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
@@ -53,11 +67,12 @@ test.beforeEach(async ({ page }) => {
       { sid: 'sid-ux', kind: 'card', card_id: 'family-ux', name: '统一 Card 导航', parent_card_id: '', parent_sid: '', origin_sid: 'sid-ux' },
       { sid: 'sid-stop', kind: 'card', card_id: 'child-stop', name: 'Stop 因果边界', parent_card_id: 'family-life', parent_sid: 'sid-life', origin_sid: 'sid-stop' },
       { sid: 'sid-reading', kind: 'card', card_id: 'family-reading', name: '阅读队列', parent_card_id: '', parent_sid: '', origin_sid: 'sid-reading' },
+      { sid: 'sid-ime', kind: 'card', card_id: 'child-ime', name: '中文组合输入回归', parent_card_id: 'family-shell', parent_sid: 'sid-shell', origin_sid: 'sid-ime' },
     ];
     window.fetch = url => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
-        mindmap: { workspaces: [{ name: 'claude-stray', initiatives }] }, archived: [],
+        mindmap: { workspaces: [{ name: 'claude-stray', initiatives }, { name: 'desktop-shell', initiatives: shellInitiatives }] }, archived: [],
         config: { lang: 'zh', mock_scenario: true, work_map_snapshot: snapshot },
       });
       if (value.includes('/api/terminal-tabs')) return ok({ sids: tabs.map(t => t.sid), active: 'sid-ux', tabs });
@@ -66,49 +81,39 @@ test.beforeEach(async ({ page }) => {
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
-  }, { initiatives, snapshot });
+  }, { initiatives, shellInitiatives, snapshot });
   await page.goto(COCKPIT);
-  await page.waitForSelector('.wm-overview');
+  await page.waitForSelector('.mind');
 });
 
-test('Work Map is a single hierarchy of project, optional goal and Card family', async ({ page }) => {
+test('Work Map enriches the native project view instead of replacing its grammar', async ({ page }) => {
   await expect(page.locator('#viewtog button[data-v="project"]')).toHaveText('工作脉络');
-  await expect(page.locator('.atlas-grid')).toHaveCount(0);
-  await expect(page.locator('.wm-project')).toHaveCount(1);
-  await expect(page.locator('.wm-goal')).toHaveCount(2);
-  await expect(page.locator('.wm-family')).toHaveCount(3);
-  await expect(page.locator('.wm-independent-label')).toHaveText('独立任务 · 不强行套目标');
-  await expect(page.locator('.wm-goal[data-goal-id="goal-cockpit"]')).toContainText('统一注意力驾驶舱');
-  await expect(page.locator('.wm-goal[data-goal-id="goal-cockpit"]')).toContainText('结构已收束');
-  await expect(page.locator('.wm-family[data-family-id="family-ux"]')).toContainText('重构三个表面的共同信息架构');
-  await expect(page.locator('.wm-relation')).toContainText('子卡状态不会覆盖父卡');
+  await expect(page.locator('.wm-overview,.wm-project,.atlas-grid')).toHaveCount(0);
+  await expect(page.locator('.mind-branches .mbranch')).toHaveCount(2);
+  await expect(page.locator('.proj')).toHaveCount(2);
+  await expect(page.locator('.proj:not(.collapsed)')).toHaveCount(1);
+  await expect(page.locator('.proj:not(.collapsed)')).toHaveAttribute('data-ws', 'claude-stray');
+  await expect(page.locator('.proj[data-ws="claude-stray"] .pgoal')).toHaveText('统一注意力驾驶舱');
+  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('沿同一脉络理解全局');
+  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('结构已收束');
+  await expect(page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"] .map-diagnosis')).toContainText('真实前端验证');
+  await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
+  await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定的原生工作入口');
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
-  expect(await page.locator('.wm-project').evaluate(el => getComputedStyle(el).columnCount)).toBe('auto');
-
-  // Goals explain the hierarchy but never hide navigation. Every family and
-  // every child status is visible before opening any progress detail.
-  await expect(page.locator('.wm-goal-body')).toHaveCount(2);
-  for (const body of await page.locator('.wm-goal-body').all()) await expect(body).toBeVisible();
-  await expect(page.locator('.wm-goal-chev')).toHaveCount(0);
-  const ux = page.locator('.wm-family[data-family-id="family-ux"]');
-  await expect(ux.locator('.wm-family-detail')).toBeHidden();
-  await expect(ux.locator('.wm-child-chip')).toHaveCount(2);
-  await expect(ux.locator('.wm-child-chip[data-card-id="child-board"]')).toContainText('AI 在跑');
-  await expect(ux.locator('.wm-child-chip[data-card-id="child-island"]')).toContainText('等你');
-  await expect(ux.locator('.wm-diag-pill')).toHaveText('推进');
 
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
     .toEqual({ root: 'idle', child: 'running' });
-  await ux.locator('.wm-family-toggle').click();
-  await expect(ux.locator('.wm-family-detail')).toBeVisible();
 });
 
-test('a collapsed family still opens any child in one click', async ({ page }) => {
-  const family = page.locator('.wm-family[data-family-id="family-ux"]');
-  await expect(family.locator('.wm-family-detail')).toBeHidden();
-  await family.locator('.wm-child-chip[data-card-id="child-island"]').click();
-  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-island');
+test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {
+  const project = page.locator('.proj[data-ws="desktop-shell"]');
+  await expect(project).toHaveClass(/collapsed/);
+  const child = project.locator('.pstrip .mchild-dot[data-card-id="child-ime"]');
+  await expect(child).toBeVisible();
+  await expect(child).toHaveAttribute('title', /AI 在跑|running/);
+  await child.click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-ime');
 });
 
 test('work surface has one visible navigator and reaches another family child in one click', async ({ page }) => {
@@ -133,14 +138,15 @@ test('work surface has one visible navigator and reaches another family child in
   expect(await page.evaluate(() => findRowForSid('sid-life').band)).toBe('done_unread');
 });
 
-test('single-column work map remains scannable at laptop and wide widths', async ({ page }) => {
-  for (const width of [1280, 1440, 1728, 2560]) {
+test('native board width and one-column rhythm remain stable across window sizes', async ({ page }) => {
+  for (const width of [820, 1280, 1440, 1728, 2560]) {
     await page.setViewportSize({ width, height: 900 });
-    const geometry = await page.locator('.wm-project').evaluate(el => {
-      const project = el.getBoundingClientRect(), goal = el.querySelector('.wm-goal').getBoundingClientRect();
-      return { projectWidth: Math.round(project.width), goalWidth: Math.round(goal.width), display: getComputedStyle(el).display };
+    const geometry = await page.locator('.board').evaluate(el => {
+      const board = el.getBoundingClientRect(), project = el.querySelector('.proj').getBoundingClientRect();
+      return { boardWidth: Math.round(board.width), projectWidth: Math.round(project.width), columns: getComputedStyle(el.querySelector('.zone')).gridTemplateColumns.split(' ').length };
     });
-    expect(geometry.goalWidth).toBeGreaterThan(geometry.projectWidth * .9);
-    expect(geometry.display).not.toBe('grid');
+    expect(geometry.boardWidth).toBeLessThanOrEqual(1080);
+    expect(geometry.projectWidth).toBeGreaterThan(geometry.boardWidth * .9);
+    expect(geometry.columns).toBe(1);
   }
 });

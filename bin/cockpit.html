@@ -124,34 +124,31 @@
   }
   .mocktag{font-size:11px;color:var(--ink-faint);border:1px dashed var(--hair);border-radius:4px;padding:3px 8px;white-space:nowrap}
 
-  /* Family Atlas: the same root-card → child-card graph used by Work Surface and Island.
-     It is a compact route map, not a grid of dashboard cards: empty families must
-     consume one scan line instead of manufacturing a large empty box. */
-  .minimap{max-width:1600px;margin:0 auto;padding:12px 32px 0}
+  /* Project mindmap: preserve Stray's familiar global overview. DD-060 adds a
+     quiet goal caption and child status dots; it does not replace the map with
+     a second inventory. */
+  .minimap{max-width:1080px;margin:0 auto;padding:10px 24px 0}
   body[data-view="attention"] .minimap{display:none}
-  .mind-head{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:var(--ink-faint);cursor:pointer;display:flex;gap:8px;align-items:center;padding:4px 2px 8px;border-bottom:1px solid var(--hair-soft);user-select:none}
-  .mind-head .mh-title{color:var(--ink-dim);font-weight:650}.mind-head .mh-meta{letter-spacing:0;color:var(--ink-faint)}
-  .mind-head .mh-rule{height:1px;flex:1;background:var(--hair-soft)}
+  .mind-head{font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--ink-faint);cursor:pointer;display:inline-flex;gap:7px;align-items:center;padding:4px 2px;user-select:none}
   .mind-head:hover{color:var(--ink-dim)} .mind-head .mh-chev{transition:transform .15s}
-  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .family-atlas{display:none}
-  .family-atlas{padding:5px 0 8px}
-  .atlas-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}
-  .atlas-family{display:grid;grid-template-columns:minmax(150px,42%) 22px minmax(0,1fr);align-items:center;min-width:0;min-height:43px;padding:4px 0;border-bottom:1px solid var(--hair-soft)}
-  .atlas-family:nth-last-child(-n+2){border-bottom-color:transparent}
-  .atlas-root,.atlas-child{font:inherit;color:inherit}.atlas-root{position:relative;z-index:1;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:7px;width:100%;min-height:35px;padding:4px 8px;border:0;border-radius:6px;background:transparent;text-align:left;cursor:pointer;transition:background .12s}
-  .atlas-family.current .atlas-root{background:var(--run-bg);box-shadow:inset 2px 0 0 color-mix(in srgb,var(--run) 72%,transparent)}
-  .atlas-root:hover{background:var(--bg-row-hover)}.atlas-root:hover .mname{color:var(--run)}
-  .atlas-root-copy{display:flex;min-width:0;flex-direction:column;gap:1px}.atlas-root .mname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;color:var(--ink)}
-  .atlas-root .mc{font:9px var(--mono);color:var(--ink-faint)}
-  .atlas-ws{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:8.5px var(--mono);color:var(--ink-faint)}
-  .atlas-link{position:relative;height:1px;background:var(--connector)}
-  .atlas-link::after{content:'';position:absolute;right:-2px;top:-2px;width:5px;height:5px;border-radius:50%;background:var(--connector)}
-  .atlas-children{display:flex;gap:5px;flex-wrap:wrap;align-items:center;padding-left:7px}
-  .atlas-child{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:3px 7px;border:1px solid var(--hair-soft);border-radius:5px;background:transparent;font-size:10px;color:var(--ink-dim);cursor:pointer}
-  .atlas-child span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.atlas-child:hover{border-color:var(--run);color:var(--ink)}
-  .atlas-family:not(.has-children) .atlas-root{grid-column:1 / 3}.atlas-family:not(.has-children) .atlas-link,.atlas-family:not(.has-children) .atlas-children{display:none}
-  @media(max-width:900px){.minimap{padding-inline:16px}.atlas-grid{grid-template-columns:1fr}.atlas-family:nth-last-child(-n+2){border-bottom-color:var(--hair-soft)}.atlas-family:last-child{border-bottom-color:transparent}}
-  @media(max-width:620px){.atlas-family{grid-template-columns:minmax(124px,46%) 18px minmax(0,1fr)}.mind-head .mh-meta{display:none}}
+  .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind{display:none}
+  .mind{position:relative;display:flex;align-items:center;gap:56px;padding:12px 4px 8px;overflow-x:auto}
+  .mind-links{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0}
+  .mind-root{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);border:1px solid var(--hair);border-radius:9px;padding:9px 13px;background:var(--bg-row);flex:none}
+  .mind-root b{font-size:17px;color:var(--ink);font-weight:600}
+  .mind-branches{position:relative;z-index:1;display:flex;flex-direction:column;gap:9px}
+  .mbranch{display:flex;align-items:center;gap:16px}
+  .mnode{appearance:none;display:grid;grid-template-columns:13px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:142px;border:1px solid var(--hair);border-radius:8px;padding:6px 10px;background:var(--bg-row);color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
+  .mnode:hover{border-color:var(--ink-faint)} .mnode[data-urg="2"]{border-color:rgba(255,168,64,.4);background:var(--needs-bg)}
+  .mnode-copy{display:flex;min-width:0;flex-direction:column}.mnode .mname{font:11.5px var(--mono);color:var(--ink);max-width:150px;overflow:hidden;text-overflow:ellipsis}
+  .mnode .mgoal{font-size:8.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
+  .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:560px}
+  .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
+  .mleaf{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:160px;padding:2px 7px;border:0;background:transparent;color:var(--ink-dim);font:10.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+  .mleaf:hover{color:var(--ink)}.mleaf>span:last-child{overflow:hidden;text-overflow:ellipsis}
+  .mleaf-kids{display:flex;align-items:center;gap:3px;padding:0 5px 0 2px;border-left:1px solid var(--hair-soft)}
+  .mchild-dot{appearance:none;display:flex;align-items:center;justify-content:center;width:13px;height:19px;padding:0;border:0;background:transparent;cursor:pointer;opacity:.88}.mchild-dot:hover{opacity:1;transform:scale(1.15)}
+  @media(max-width:900px){.minimap,.board{padding-inline:16px}.mind{gap:30px}.mleaves{max-width:430px}}
 
   /* animated status icons */
   .sic{display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none;vertical-align:middle}
@@ -164,7 +161,7 @@
   .idot{border-radius:50%;border:1.6px solid var(--idle);box-sizing:border-box}
 
   /* board */
-  .board{max-width:1600px;margin:0 auto;padding:8px 32px 80px}
+  .board{max-width:1080px;margin:0 auto;padding:8px 24px 80px}
 
   /* attention bands */
   .band{margin-top:18px}
@@ -202,62 +199,16 @@
   .attention-tail-rows{display:none;opacity:.72}.band.attention-tail-open .attention-tail-rows{display:block}
   .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
 
-  /* DD-060 Work Map prototype: one calm hierarchy, not an atlas plus a second
-     inventory. AI adds goals, roles and relations; Card state remains DD-059. */
-  .board.workmap-board{max-width:1320px;padding-top:18px}
-  .wm-overview{display:flex;align-items:flex-end;gap:14px;margin:0 0 18px;padding:0 4px 13px;border-bottom:1px solid var(--hair-soft)}
-  .wm-overview-copy{min-width:0}.wm-eyebrow{font:9px var(--mono);letter-spacing:.12em;color:var(--run)}
-  .wm-overview h2{margin:4px 0 0;font-size:18px;font-weight:650;letter-spacing:.01em;color:var(--ink)}
-  .wm-overview-meta{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--ink-faint);font:10px var(--mono);white-space:nowrap}
-  .wm-fact-key{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border:1px solid var(--hair-soft);border-radius:999px}
-  .wm-project{margin:0 0 24px}
-  .wm-project-head{display:grid;grid-template-columns:minmax(180px,28%) minmax(0,1fr) auto;align-items:baseline;gap:18px;padding:0 5px 8px;border-bottom:1px solid var(--hair)}
-  .wm-project-name{font:600 13px var(--mono);color:var(--ink)}.wm-project-summary{font-size:11.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .wm-project-count{font:10px var(--mono);color:var(--ink-faint)}
-  .wm-goal{position:relative;margin:5px 0 0;border-left:1px solid var(--hair-soft)}
-  .wm-goal.current{border-left-color:color-mix(in srgb,var(--run) 72%,transparent)}
-  .wm-goal-head{display:grid;grid-template-columns:minmax(210px,31%) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:54px;padding:7px 10px;background:transparent;color:inherit;text-align:left}
-  .wm-goal.current>.wm-goal-head{background:linear-gradient(90deg,color-mix(in srgb,var(--run) 7%,transparent),transparent 76%)}
-  .wm-goal-title{display:flex;min-width:0;flex-direction:column;gap:3px}.wm-goal-title b{font-size:13px;font-weight:630;color:var(--ink)}
-  .wm-goal-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
-  .wm-goal-assessment{min-width:0;font-size:11.5px;line-height:1.45;color:var(--ink-dim)}
-  .wm-goal-tag{padding:2px 7px;border:1px solid var(--hair-soft);border-radius:999px;font:9px var(--mono);color:var(--ink-faint);white-space:nowrap}
-  .wm-goal-body{padding:0 10px 5px 25px}
-  .wm-family{position:relative;border-top:1px solid var(--hair-soft)}.wm-family:first-child{border-top:0}
-  .wm-family.current{margin:2px 0;border:1px solid color-mix(in srgb,var(--run) 25%,transparent);border-radius:8px;background:color-mix(in srgb,var(--run) 4%,transparent)}
-  .wm-family[data-diagnosis="blocked"],.wm-family[data-diagnosis="awaiting_decision"]{background:linear-gradient(90deg,var(--needs-bg),transparent 68%)}
-  .wm-family-head{display:grid;grid-template-columns:18px minmax(205px,28%) minmax(150px,24%) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:43px;padding:5px 8px;color:inherit;text-align:left}
-  .wm-family-toggle{appearance:none;display:flex;align-items:center;justify-content:center;width:18px;height:24px;padding:0;border:0;background:transparent;color:var(--ink-faint);cursor:pointer}
-  .wm-family-toggle:hover{color:var(--ink)}
-  .wm-family-root{appearance:none;min-width:0;display:flex;align-items:center;gap:7px;padding:3px 0;border:0;background:transparent;font:600 12.5px var(--sans);color:var(--ink);text-align:left;cursor:pointer}
-  .wm-family-root span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wm-family-root:hover span:last-child{color:var(--run)}
-  .wm-family-role{font-size:10.5px;color:var(--ink-dim);line-height:1.35}
-  .wm-family-diagnosis{min-width:0;display:flex;align-items:center;gap:7px;font-size:11px;color:var(--ink-dim)}
-  .wm-family-diagnosis-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .wm-diag-pill{flex:none;padding:1px 5px;border:1px solid var(--hair);border-radius:999px;font:8.5px var(--mono);color:var(--ink-faint);background:var(--bg-row)}
-  .wm-family[data-diagnosis="blocked"] .wm-diag-pill,.wm-family[data-diagnosis="awaiting_decision"] .wm-diag-pill{border-color:color-mix(in srgb,var(--needs) 40%,transparent);color:var(--needs);background:var(--needs-bg)}
-  .wm-family[data-diagnosis="advancing"] .wm-diag-pill{border-color:color-mix(in srgb,var(--run) 38%,transparent);color:var(--run);background:var(--run-bg)}
-  .wm-family[data-diagnosis="wrapping_up"] .wm-diag-pill{border-color:color-mix(in srgb,var(--done) 38%,transparent);color:var(--done);background:color-mix(in srgb,var(--done) 9%,transparent)}
-  .wm-family-mech{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}.wm-family-mech i{font-style:normal}
-  .wm-family-mech .wm-band-needs_you{color:var(--needs)}.wm-family-mech .wm-band-running{color:var(--run)}.wm-family-mech .wm-band-done_unread,.wm-family-mech .wm-band-done{color:var(--done)}
-  .wm-family-chev{font:10px var(--mono);transition:transform .15s}.wm-family:not(.open) .wm-family-chev{transform:rotate(-90deg)}
-  .wm-child-strip{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:-1px 8px 6px 36px}
-  .wm-child-chip{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:270px;padding:3px 7px;border:1px solid var(--hair-soft);border-radius:5px;background:transparent;color:var(--ink-dim);font:10px var(--sans);cursor:pointer}
-  .wm-child-chip>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wm-child-chip em{font:8.5px var(--mono);font-style:normal;color:var(--ink-faint)}
-  .wm-child-chip:hover{border-color:var(--run);color:var(--ink)}.wm-child-chip.current{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--run) 30%,transparent)}
-  .wm-child-chip.wm-band-needs_you{border-color:color-mix(in srgb,var(--needs) 35%,var(--hair-soft));background:var(--needs-bg)}.wm-child-chip.wm-band-needs_you em{color:var(--needs)}
-  .wm-child-chip.wm-band-running{border-color:color-mix(in srgb,var(--run) 34%,var(--hair-soft));background:var(--run-bg)}.wm-child-chip.wm-band-running em{color:var(--run)}
-  .wm-child-chip.wm-band-done_unread,.wm-child-chip.wm-band-done{border-color:color-mix(in srgb,var(--done) 32%,var(--hair-soft));background:color-mix(in srgb,var(--done) 7%,transparent)}.wm-child-chip.wm-band-done_unread em,.wm-child-chip.wm-band-done em{color:var(--done)}
-  .wm-family-detail{display:none;margin:0 8px 8px 36px;padding:5px 7px;border:1px solid var(--hair-soft);border-radius:7px;background:rgba(12,12,16,.2)}.wm-family.open .wm-family-detail{display:block}
-  .wm-card-link{appearance:none;display:grid;grid-template-columns:15px minmax(190px,28%) minmax(0,1fr) auto;align-items:center;gap:9px;width:100%;min-height:32px;padding:4px 7px;border:0;border-radius:5px;background:transparent;color:inherit;text-align:left;cursor:pointer}
-  .wm-card-link:hover{background:var(--bg-row-hover)}.wm-card-link.child{padding-left:18px}.wm-card-kind{font:8.5px var(--mono);color:var(--ink-faint)}
-  .wm-card-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--ink-dim)}.wm-card-link.current .wm-card-name{color:var(--run)}
-  .wm-card-progress{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}.wm-card-time{font:9.5px var(--mono);color:var(--ink-faint)}
-  .wm-relation{display:flex;align-items:center;gap:7px;margin:0 8px 7px 43px;color:var(--ink-faint);font-size:10.5px}.wm-relation i{font-style:normal;color:var(--run)}
-  .wm-independent{margin:7px 0 0 35px}.wm-independent-label{padding:7px 8px 3px;font:9px var(--mono);letter-spacing:.08em;color:var(--ink-faint)}
-  .wm-portfolio{margin:6px 0 24px;padding:9px 12px;border-top:1px dashed var(--hair);color:var(--ink-faint);font-size:10.5px}.wm-portfolio b{color:var(--ink-dim);font-weight:550}
-  @media(max-width:980px){.board.workmap-board{padding-inline:16px}.wm-goal-head{grid-template-columns:minmax(180px,38%) minmax(0,1fr)}.wm-goal-tag{display:none}.wm-family-head{grid-template-columns:18px minmax(180px,38%) minmax(0,1fr) auto}.wm-family-role{display:none}.wm-project-head{grid-template-columns:minmax(150px,34%) minmax(0,1fr) auto}}
-  @media(max-width:700px){.wm-overview-meta,.wm-project-summary,.wm-family-diagnosis,.wm-card-progress{display:none}.wm-family-head{grid-template-columns:18px minmax(0,1fr) auto}.wm-card-link{grid-template-columns:15px minmax(0,1fr) auto}.wm-goal-head{grid-template-columns:minmax(0,1fr)}.wm-goal-assessment{display:none}.wm-goal-body{padding-left:8px}.wm-child-strip{margin-left:34px}.wm-family-detail{margin-left:20px}}
+  /* DD-060 is integrated into the native project view. AI supplies one quiet
+     explanation for the current project; it does not introduce another page,
+     state color, card grammar or nesting level. */
+  .proj-context{display:grid;grid-template-columns:minmax(170px,230px) minmax(0,1fr);gap:14px;margin:0 16px 5px 61px;padding:7px 10px;border-top:1px solid var(--hair-soft);color:var(--ink-faint)}
+  .proj-context-goal{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px}.proj-context-goal::before{content:'AI';font:8px var(--mono);letter-spacing:.05em;color:var(--run)}
+  .proj-context-goal b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-weight:600}
+  .proj-context-assessment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+  .proj.collapsed .proj-context{display:none}
+  .map-diagnosis::before{content:'AI';flex:none;font:8px var(--mono);letter-spacing:.04em;color:var(--run)}
+  @media(max-width:700px){.proj-context{grid-template-columns:1fr;margin-left:34px}.proj-context-assessment{display:none}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
@@ -279,7 +230,7 @@
   .proj{margin-top:4px;border:1px solid transparent;border-radius:10px;background:transparent;transition:background .14s}
   .proj.dragging{opacity:.45}
   .proj.flash{outline:1px solid var(--needs-edge);outline-offset:-1px}
-  .proj-head{display:grid;grid-template-columns:18px 14px 11px minmax(96px,168px) auto 1fr auto;
+  .proj-head{display:grid;grid-template-columns:18px 14px 11px minmax(110px,190px) auto 1fr auto;
     align-items:center;gap:11px;padding:12px 12px;border-radius:9px;cursor:pointer;transition:background .12s;min-height:46px}
   .proj-head:hover{background:var(--bg-row-hover)}
   .dragh{justify-self:center;color:var(--hair);font-size:13px;cursor:grab;line-height:1}
@@ -290,12 +241,16 @@
   .pdot.needs_you{background:var(--needs);box-shadow:0 0 6px 0 rgba(255,168,64,.4)}
   .pdot.running{background:var(--run);animation:pulse 1.9s ease-in-out infinite}
   .pdot.idle{background:transparent;border:1.5px solid var(--idle)}
-  .pname{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pnamecopy{display:flex;min-width:0;flex-direction:column;gap:1px}.pname{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pgoal{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:var(--ink-faint)}
   .pcounts{font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
   .pcounts .amb{color:var(--needs)} .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
   .pstrip{display:flex;gap:6px;justify-self:end;flex-wrap:wrap;justify-content:flex-end;align-items:center;max-height:46px;overflow:hidden}
-  .it{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid var(--hair);border-radius:5px;
-    font-size:11px;color:var(--ink-dim);max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--bg-row)}
+  .it-family{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair);border-radius:5px;background:var(--bg-row);overflow:hidden}
+  .it{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:140px;padding:3px 8px;border:0;background:transparent;
+    font:11px var(--sans);color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+  .it:hover{color:var(--ink)}.it>span:last-child{overflow:hidden;text-overflow:ellipsis}
+  .it-kids{display:flex;align-items:center;gap:2px;padding:0 4px 0 2px;border-left:1px solid var(--hair-soft)}
   .it.more{color:var(--ink-faint);border-style:dashed}
   .ptimer{font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);justify-self:end;white-space:nowrap}
   .proj-head[data-urg="2"]{box-shadow:inset 3px 0 0 var(--needs-edge);background:var(--needs-bg);border-radius:10px}
@@ -1433,7 +1388,6 @@
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
   let WORKMAP = null;       // DD-060 project → optional goal → Card family explanation
-  const WM_FAMILY_OPEN = new Set();
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1717,7 +1671,7 @@
   // roll-up of a parent's children: counts by band for the parent's badge
   function subRollup(ch){const c={total:ch.length,needs:0,done:0,running:0};
     for(const r of ch){ if(r.band==='needs_you')c.needs++; else if(r.band==='done'||r.band==='done_unread')c.done++; else if(r.band==='running')c.running++; } return c;}
-  function renderCurrent(){ const v=document.body.dataset.view; if(v!=='project')board.classList.remove('workmap-board'); if(v==='archive')return renderArchive(); v==='attention'?renderAttention():renderProject(); }
+  function renderCurrent(){ const v=document.body.dataset.view; if(v==='archive')return renderArchive(); v==='attention'?renderAttention():renderProject(); }
   // 归档周视图:已完成/归档的工作按 ISO 周分组,每周一句话小结
   async function renderArchive(){
     mini.innerHTML='';
@@ -1818,8 +1772,8 @@
       WORKMAP=(d&&d.work_map_snapshot)||CFG.work_map_snapshot||null;
       document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
       document.body.classList.toggle('workmap-enabled',!!(WORKMAP&&Array.isArray(WORKMAP.projects)));
-      // DD-060 changes the product's primary spatial model. Migrate once to
-      // Work Map while preserving every explicit view choice afterwards.
+      // DD-060 enriches the primary project view. Migrate once to that view
+      // while preserving every explicit view choice afterwards.
       if(WORKMAP&&Array.isArray(WORKMAP.projects))try{
         if(!localStorage.getItem('cockpit-workmap-view-mig')){
           localStorage.setItem('cockpit-workmap-view-mig','1');localStorage.setItem('cockpit-view','project');
@@ -1900,7 +1854,7 @@
     mid_notstarted:'🆕 Not started · open the terminal and say the first line',
     mid_notstarted_title:'The agent is ready and waiting on your first message; click ▸ at the end of the row to open the terminal.',
     tier_main:'Main', tier_side:'Side · personal / interests',
-    mind_head:'Family Atlas · root → child',
+    mind_head:'Project map · project → family → child',
     sub_exp:'Expand details', sub_term:'Open the sub-task terminal',
     sub_close:'Close sub-card (deletes its worktree + branch)', sd_aw:'Waiting on you',
     merge_dirty:'✎ uncommitted', merge_dirty_t:'worktree has uncommitted changes — closing loses them',
@@ -2359,9 +2313,13 @@
     // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
+    const assessment=document.body.dataset.view==='project'?workMapAssessment(r.id):null;
+    const mappedMid=assessment&&assessment.diagnosis&&assessment.diagnosis.text
+      ? `<div class="mid map-diagnosis" title="${esc(assessment.diagnosis.text)}"><span class="rtext">${esc(assessment.diagnosis.text)}</span></div>`
+      : midCell(r);
     return `<div class="family-board-item"><div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
       `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${seal}${roll}</div></div>`+
-      midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children)+`</div>`;}
+      mappedMid+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children)+`</div>`;}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
     // DD-038: 即便折叠,也让「到点」的挂起卡在带头露出 —— 这样你不展开也知道有卡醒了。
@@ -2481,110 +2439,74 @@
     board.innerHTML=html;wire();}
 
   // PROJECT view (tiers + minimap + draggable + item strips)
+  function cardRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
+  function workMapProject(ws){return WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.find(p=>p.project_key===ws)||null:null;}
+  function workMapAssessment(familyId){return WORKMAP&&Array.isArray(WORKMAP.family_assessments)?WORKMAP.family_assessments.find(a=>a.family_id===familyId)||null:null;}
   function projectAgg(){
     const act=DATA.rows.filter(r=>['needs_you','done_unread','running','idle'].includes(r.band));
     const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
-    const activeRoot=activeSid?familyRootSid(activeSid):'';
+    const activeRow=findRowForSid(activeSid)||(WORKMAP&&WORKMAP.active_card_id?(DATA.allRows||[]).find(r=>r.id===WORKMAP.active_card_id):null);
+    const activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||'';
     const byWs={};act.forEach(r=>(byWs[r.ws]=byWs[r.ws]||[]).push(r));
     return Object.keys(byWs).map(ws=>{const rows=byWs[ws].sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
       const n=k=>rows.filter(r=>r.band===k).length;
       const urg=rows.some(r=>r.band==='needs_you'||r.band==='done_unread')?2:(rows.some(r=>r.band==='running')?1:0);
-      const current=!!activeRoot&&rows.some(r=>familyRootSid(r.current_session_id||r.session||(r.sessions||[])[0]||'')===activeRoot);
-      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
+      const current=!!activeFamilyId&&rows.some(r=>r.id===activeFamilyId);
+      const map=workMapProject(ws),goals=map&&Array.isArray(map.goals)?map.goals:[];
+      const goal=goals.find(g=>(g.members||[]).some(m=>m.family_id===activeFamilyId))||goals.find(g=>(g.members||[]).some(m=>rows.some(r=>r.id===m.family_id)))||null;
+      const mapIndex=WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.findIndex(x=>x.project_key===ws):-1;
+      return {ws,rows,tier:tierOf(ws),needs:n('needs_you'),dun:n('done_unread'),run:n('running'),idleN:n('idle'),urg,current,map,goal,mapIndex,recency:Math.min.apply(null,rows.map(r=>r.idle_secs))};});
   }
   function sortProjs(arr,tier){const ord=loadOrder(tier);
     if(ord)return arr.slice().sort((a,b)=>{const ia=ord.indexOf(a.ws),ib=ord.indexOf(b.ws);return (ia<0?999:ia)-(ib<0?999:ib)||b.urg-a.urg;});
-    return arr.slice().sort((a,b)=>b.urg-a.urg||a.recency-b.recency);}
+    return arr.slice().sort((a,b)=>(b.current?1:0)-(a.current?1:0)||(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);}
   function streamLine(p,open){
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
     const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle');
-    const strip=p.rows.slice(0,6).map(r=>`<span class="it" title="${esc(r.name)}">${statusIcon(r.band,10)}${esc(r.name)}</span>`).join('')+(p.rows.length>6?`<span class="it more">+${p.rows.length-6}</span>`:'');
+    const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
+    const strip=p.rows.slice(0,5).map(r=>{const sid=cardRoute(r),kids=(r.children||[]).slice(0,4).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+bandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
+      return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>5?`<span class="it more">+${p.rows.length-5}</span>`:'');
+    const goalTitle=p.goal&&p.goal.title||p.map&&p.map.summary||'';
+    const context=p.goal?`<div class="proj-context" data-goal-id="${esc(p.goal.goal_id||'')}"><span class="proj-context-goal"><b>${esc(p.goal.outcome||p.goal.title||'')}</b></span><span class="proj-context-assessment">${esc(p.goal.assessment||'')}</span></div>`:'';
     return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
       `<div class="proj-head" data-urg="${p.urg}"><span class="dragh" title="拖拽调整优先级">⠿</span><span class="chev">▸</span>`+
-      `${statusIcon(pcls,15)}<span class="pname">${esc(p.ws)}</span><span class="pcounts">${counts}</span>`+
+      `${statusIcon(pcls,15)}<span class="pnamecopy"><span class="pname">${esc(p.ws)}</span>${goalTitle?`<span class="pgoal">${esc(goalTitle)}</span>`:''}</span><span class="pcounts">${counts}</span>`+
       `<span class="pstrip">${strip}</span><span class="ptimer">${esc(p.rows[0].idle)}</span></div>`+
-      `<div class="rows">`+p.rows.map(rowEl).join('')+`</div></section>`;}
-  function toggleWorkMapFamily(familyId){
-    WM_FAMILY_OPEN.has(familyId)?WM_FAMILY_OPEN.delete(familyId):WM_FAMILY_OPEN.add(familyId);renderProject();
-  }
-  function renderWorkMap(){
-    if(!WORKMAP||!Array.isArray(WORKMAP.projects))return false;
-    const roots=new Map((DATA.rows||[]).map(r=>[r.id,r]));
-    const assessments=new Map((WORKMAP.family_assessments||[]).map(a=>[a.family_id,a]));
-    const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
-    const activeRow=findRowForSid(activeSid),activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||WORKMAP.active_card_id||'';
-    const route=r=>r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';
-    const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
-    const relationByFrom=new Map();
-    for(const rel of WORKMAP.relations||[]){const list=relationByFrom.get(rel.from_family_id)||[];list.push(rel);relationByFrom.set(rel.from_family_id,list);}
-    const familyHtml=(familyId,role,independent=false)=>{
-      const root=roots.get(familyId);if(!root)return '';
-      const a=assessments.get(familyId)||{},diagnosis=a.diagnosis||{},kids=root.children||[];
-      const current=familyId===activeFamilyId,open=WM_FAMILY_OPEN.has(familyId),rs=route(root);
-      const activeKids=kids.filter(k=>['needs_you','done_unread','running'].includes(k.band));
-      const mechanical=`主卡 <i class="wm-band-${esc(root.band)}">${esc(bandText(root))}</i>${kids.length?' · '+kids.length+' 子':''}${activeKids.length?' · '+activeKids.length+' 活跃':''}`;
-      const diagnosisLabels={advancing:'推进',blocked:'受阻',awaiting_decision:'等决策',wrapping_up:'收尾',quiet:'平静',uncertain:'待确认'};
-      const card=(r,child)=>{const sid=route(r),on=(r.id&&activeRow&&r.id===activeRow.id)||sid===activeSid;
-        return `<button class="wm-card-link${child?' child':''}${on?' current':''}" data-card-id="${esc(r.id||'')}" data-sid="${esc(sid)}" onclick="openTerminal(event,'${esc(sid)}')">${statusIcon(r.band,9)}<span class="wm-card-name">${esc(r.name||sid)}</span><span class="wm-card-progress">${esc(r.reason||r.progress||r.subtitle||'')}</span><span class="wm-card-time">${esc(r.idle||'')}</span></button>`;};
-      const childChip=r=>{const sid=route(r),on=(r.id&&activeRow&&r.id===activeRow.id)||sid===activeSid;
-        return `<button class="wm-child-chip wm-band-${esc(r.band)}${on?' current':''}" data-card-id="${esc(r.id||'')}" data-sid="${esc(sid)}" title="${esc((r.name||sid)+' · '+bandText(r)+' · '+(r.reason||r.progress||''))}" onclick="openTerminal(event,'${esc(sid)}')">${statusIcon(r.band,8)}<span>${esc(r.name||sid)}</span><em>${esc(bandText(r))}</em></button>`;};
-      const relations=(relationByFrom.get(familyId)||[]).map(rel=>`<div class="wm-relation"><i>${rel.type==='blocks'?'阻塞 →':rel.type==='validates'?'验证 →':'关联 →'}</i><span>${esc(rel.text)}</span></div>`).join('');
-      return `<article class="wm-family${current?' current':''}${open?' open':''}" data-family-id="${esc(familyId)}" data-diagnosis="${esc(diagnosis.kind||'uncertain')}">`+
-        `<div class="wm-family-head"><button class="wm-family-toggle" aria-label="${open?'收起':'展开'}进展详情" onclick="toggleWorkMapFamily('${esc(familyId)}')"><span class="wm-family-chev">▾</span></button><button class="wm-family-root" data-sid="${esc(rs)}" onclick="openTerminal(event,'${esc(rs)}')">${statusIcon(root.band,10)}<span>${esc(root.name||familyId)}</span></button><span class="wm-family-role">${esc(role||(independent?'独立任务':a.contribution||''))}</span><span class="wm-family-diagnosis"><span class="wm-diag-pill">${esc(diagnosisLabels[diagnosis.kind]||'待确认')}</span><span class="wm-family-diagnosis-text">${esc(diagnosis.text||a.contribution||'')}</span></span><span class="wm-family-mech">${mechanical}</span></div>`+
-        (kids.length?`<div class="wm-child-strip" aria-label="${esc((root.name||familyId)+' 的子卡快捷入口')}">${kids.map(childChip).join('')}</div>`:'')+
-        `<div class="wm-family-detail">${card(root,false)}${kids.map(k=>card(k,true)).join('')}</div>${relations}</article>`;};
-    const projectHtml=project=>{
-      const goals=project.goals||[],independent=project.independent_family_ids||[];
-      const familyCount=goals.reduce((n,g)=>n+(g.members||[]).length,0)+independent.length;
-      const goalHtml=goals.map(goal=>{const current=(goal.members||[]).some(m=>m.family_id===activeFamilyId);
-        return `<section class="wm-goal${current?' current':''}" data-goal-id="${esc(goal.goal_id)}"><header class="wm-goal-head"><span class="wm-goal-title"><b>${esc(goal.title)}</b><span>${esc(goal.outcome||'')}</span></span><span class="wm-goal-assessment">${esc(goal.assessment||'')}</span><span class="wm-goal-tag">${(goal.members||[]).length} 项完整任务</span></header><div class="wm-goal-body">${(goal.members||[]).map(m=>familyHtml(m.family_id,m.role)).join('')}</div></section>`;}).join('');
-      const independentHtml=independent.length?`<div class="wm-independent"><div class="wm-independent-label">独立任务 · 不强行套目标</div>${independent.map(id=>familyHtml(id,'独立推进',true)).join('')}</div>`:'';
-      return `<section class="wm-project" data-project="${esc(project.project_key)}"><header class="wm-project-head"><span class="wm-project-name">${esc(project.project_key)}</span><span class="wm-project-summary">${esc(project.summary||'')}</span><span class="wm-project-count">${familyCount} 项</span></header>${goalHtml}${independentHtml}</section>`;};
-    const familyTotal=(DATA.rows||[]).length,cardTotal=familyTotal+(DATA.rows||[]).reduce((n,r)=>n+(r.children||[]).length,0);
-    const suggestion=(WORKMAP.portfolio_suggestions||[])[0];
-    mini.innerHTML='';board.classList.add('workmap-board');
-    board.innerHTML=`<header class="wm-overview"><div class="wm-overview-copy"><span class="wm-eyebrow">WORK MAP · AI 梳理，不改状态</span><h2>从项目目标看正在发生的工作</h2></div><div class="wm-overview-meta"><span class="wm-fact-key">${familyTotal} 项完整任务</span><span>${cardTotal} 张 Card · 记忆 r${esc(WORKMAP.memory_revision||0)}</span></div></header>`+
-      (WORKMAP.projects||[]).map(projectHtml).join('')+(suggestion?`<div class="wm-portfolio"><b>更大脉络建议 · ${esc(suggestion.title)}</b>　${esc(suggestion.rationale)}</div>`:'');
-    return true;
-  }
+      `${context}<div class="rows">`+p.rows.map(rowEl).join('')+`</div></section>`;}
   function renderProject(){
     if(!DATA.rows.length){mini.innerHTML='';board.innerHTML=emptyStateHTML();return;}
-    if(renderWorkMap())return;
-    board.classList.remove('workmap-board');
     const projs=projectAgg();
     const main=sortProjs(projs.filter(p=>p.tier==='main'),'main');
     const side=sortProjs(projs.filter(p=>p.tier==='side'),'side');
-    // Family Atlas: every root owns its own status; children remain separately
-    // addressable nodes.  The current family is a focus lens, never a roll-up
-    // that overwrites the root Card's DD-059 attention state.
+    // The native project mindmap stays the global overview.  Goal captions are
+    // explanatory; every root and child remains a separately addressable Card.
     const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
-    const activeRoot=activeSid?familyRootSid(activeSid):'';
+    const activeRow=findRowForSid(activeSid)||(WORKMAP&&WORKMAP.active_card_id?(DATA.allRows||[]).find(r=>r.id===WORKMAP.active_card_id):null);
+    const activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||'';
     const cardBandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
-    const family=r=>{const rootSid=r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session||'';
-      const current=!!activeRoot&&familyRootSid(rootSid)===activeRoot;
-      const kids=(r.children||[]).map(c=>{const cs=c.current_session_id||c.session||(c.sessions||[])[0]||c.origin_session||'';
-        return `<button class="atlas-child" data-sid="${esc(cs)}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'')+' · '+cardBandText(c))}">${statusIcon(c.band,9)}<span>${esc(c.name||cs.slice(0,8))}</span></button>`;}).join('');
-      const n=(r.children||[]).length;
-      return `<article class="atlas-family${current?' current':''}${kids?' has-children':''}" data-family-id="${esc(r.id||rootSid)}">`+
-        `<button class="atlas-root" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,11)}<span class="atlas-root-copy"><span class="mname">${esc(r.name||rootSid.slice(0,8))}</span><span class="atlas-ws">${esc(r.ws||'—')} · ${esc(cardBandText(r))}</span></span><span class="mc">${n?n+' 子':'主'}</span></button>`+
-        `<span class="atlas-link"></span>`+(kids?`<div class="atlas-children">${kids}</div>`:'')+`</article>`;};
+    const family=r=>{const rootSid=cardRoute(r);
+      const current=!!activeFamilyId&&r.id===activeFamilyId;
+      const kids=(r.children||[]).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
+      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name||rootSid.slice(0,8))}</span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
+    const branch=p=>{const pcls=p.urg===2?'needs_you':(p.urg===1?'running':'idle'),goal=p.goal&&p.goal.title||p.map&&p.map.summary||'';
+      return `<div class="mbranch"><button class="mnode" data-ws="${esc(p.ws)}" data-urg="${p.urg}">${statusIcon(pcls,11)}<span class="mnode-copy"><span class="mname">${esc(p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves">${p.rows.map(family).join('')}</div></div>`;};
     mini.className='minimap';
     const families=main.concat(side).flatMap(p=>p.rows);
     const childCount=families.reduce((n,r)=>n+(r.children||[]).length,0);
-    mini.innerHTML=`<div class="mind-head"><span class="mh-title">工作全景</span><span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span><span class="mh-rule"></span><span class="mh-chev">▾</span></div>`+
-      `<div class="family-atlas"><div class="atlas-grid">${families.map(family).join('')}</div></div>`;
+    mini.innerHTML=`<div class="mind-head">${t('mind_head','脑图总览 · 项目 → 任务')} <span class="mh-meta">${families.length} 主卡 · ${childCount} 子卡</span><span class="mh-chev">▾</span></div>`+
+      `<div class="mind"><svg class="mind-links"></svg><div class="mind-root"><span>全部</span><b>${families.length}</b></div><div class="mind-branches">${main.concat(side).map(branch).join('')}</div></div>`;
     // board
     let html='';
+    const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
     const zone=(tier,label,arr)=>{
       if(!arr.length)return '';
-      let topOpen = false; // inventory stays quiet; only the current workspace opens
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
-        `<div class="zone" data-tier="${tier}">`+arr.map((p,i)=>streamLine(p,(topOpen&&i===0)||p.current)).join('')+`</div>`;
+        `<div class="zone" data-tier="${tier}">`+arr.map(p=>streamLine(p,p.ws===defaultWs)).join('')+`</div>`;
     };
     html+=zone('main',t('tier_main','主线'),main);
     html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
     html+=collapsedBand('done')+collapsedBand('paused');
-    board.innerHTML=html;wire();bindDnD();}
+    board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
 
   // wiring
   // DD-044 桌面壳:菜单栏 popover 点「等你」卡 → 壳设 location.hash='focus=<sid>' →
@@ -2702,17 +2624,19 @@
   (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
     board.querySelectorAll('.band-head.clickable').forEach(h=>h.addEventListener('click',()=>h.closest('.band').classList.toggle('collapsed')));
-    board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
+    board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh,.pstrip button'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
+    board.querySelectorAll('.pstrip button[data-sid]').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     board.querySelectorAll('.subrow').forEach(sr=>sr.addEventListener('click',e=>{if(e.target.closest('.sr-go')||e.target.closest('.sr-exp'))return;const s=sr.getAttribute('data-sid');if(s)openTerminal(e,s);}));
     board.querySelectorAll('.row').forEach(row=>row.addEventListener('click',e=>{if(e.target.closest('a'))return;if(e.target.closest('.go')){e.stopPropagation();const sid=row.getAttribute('data-sid');if(sid)openTerminal(e,sid);else toast('该工作没有关联会话');return;}
       // if you've selected text in this row (e.g. framing the card name to copy),
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
       const id=row.getAttribute('data-id');const willOpen=!row.classList.contains('open');row.classList.toggle('open');if(id){willOpen?OPEN.add(id):OPEN.delete(id);}}));
-    mini.querySelectorAll('.atlas-root,.atlas-child').forEach(n=>n.addEventListener('click',e=>{const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
+    mini.querySelectorAll('.mnode').forEach(n=>n.addEventListener('click',()=>jumpTo(n.dataset.ws)));
+    mini.querySelectorAll('.mleaf,.mchild-dot').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     const mh=mini.querySelector('.mind-head');
-    if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}});
-    try{if((localStorage.getItem('cockpit-mind')||(TRIAGE?'c':'o'))==='c')mini.classList.add('mclosed');}catch(e){}
+    if(mh)mh.addEventListener('click',()=>{const c=mini.classList.toggle('mclosed');try{localStorage.setItem('cockpit-mind',c?'c':'o')}catch(e){}if(!c)requestAnimationFrame(drawMindLinks);});
+    try{if((localStorage.getItem('cockpit-mind')||((TRIAGE&&!WORKMAP)?'c':'o'))==='c')mini.classList.add('mclosed');}catch(e){}
     if(location.hash.indexOf('open')>=0){const m=location.hash.match(/open=?(\d+)?/),rows=board.querySelectorAll('.row'),idx=m&&m[1]?parseInt(m[1]):0;if(rows[idx])rows[idx].classList.add('open');}
     // re-apply preserved UI state so a background refresh never collapses your view
     board.querySelectorAll('.proj').forEach(sec=>{const v=PCOLLAPSE[sec.dataset.ws];if(v==='o')sec.classList.remove('collapsed');else if(v==='c')sec.classList.add('collapsed');});
@@ -2735,6 +2659,17 @@
     return els.reduce((c,ch)=>{const b=ch.getBoundingClientRect(),o=y-b.top-b.height/2;return o<0&&o>c.offset?{offset:o,element:ch}:c;},{offset:-Infinity,element:null}).element;}
   function jumpTo(ws){const sec=board.querySelector('.proj[data-ws="'+(window.CSS&&CSS.escape?CSS.escape(ws):ws)+'"]');
     if(sec){sec.classList.remove('collapsed');sec.classList.add('flash');setTimeout(()=>sec.classList.remove('flash'),800);}}
+  function drawMindLinks(){
+    const mind=mini.querySelector('.mind');if(!mind||mini.classList.contains('mclosed'))return;
+    const svg=mind.querySelector('.mind-links');if(!svg)return;
+    const box=mind.getBoundingClientRect();svg.setAttribute('viewBox','0 0 '+box.width+' '+box.height);
+    const pt=(el,side)=>{const r=el.getBoundingClientRect();return {x:(side==='r'?r.right:r.left)-box.left,y:r.top-box.top+r.height/2};};
+    const curve=(a,b)=>{const mx=(a.x+b.x)/2;return 'M'+a.x.toFixed(1)+','+a.y.toFixed(1)+' C'+mx.toFixed(1)+','+a.y.toFixed(1)+' '+mx.toFixed(1)+','+b.y.toFixed(1)+' '+b.x.toFixed(1)+','+b.y.toFixed(1);};
+    const root=mind.querySelector('.mind-root'),paths=[];
+    if(root)mind.querySelectorAll('.mbranch').forEach(br=>{const node=br.querySelector('.mnode');if(node)paths.push({d:curve(pt(root,'r'),pt(node,'l')),urg:node.dataset.urg});});
+    svg.innerHTML=paths.map(p=>'<path d="'+p.d+'" fill="none" stroke="'+(p.urg==='2'?'rgba(255,168,64,.35)':'var(--hair)')+'" stroke-width="1.5"/>').join('');
+  }
+  window.addEventListener('resize',()=>{if(document.body.dataset.view==='project')drawMindLinks();});
   function enter(e){ if(e&&e.stopPropagation)e.stopPropagation(); }  // legacy [→] in row: no-op (use detail buttons)
   // (zellij focus/newpane retired 2026-06-11 — the cockpit is fully web+webterminal
   //  now; 终端 ▸ (openTerminal) covers attach AND resume, single-driver gated.)
