@@ -38,7 +38,7 @@ that defined competing lifecycle models were removed when DD-059 was written.
 | [DD-057](DD-057-day-zero-onboarding.md) | Day-zero installation, recent-session sync and first-card bootstrap | **Implemented** |
 | [DD-058](DD-058-delivery-dependency-map.md) | Delivery dependency map with an MR merge spine and scoped resource attachments | **Implemented on feature worktree** |
 | [DD-059](DD-059-card-and-agent-lifecycle.md) | The sole Card, Conversation, Runtime, Turn, Attention, deletion and family lifecycle model | **Implemented** |
-| [DD-060](DD-060-global-attention-triage.md) | Global AI attention triage with revisioned snapshots and bounded persistent memory | **Proposed for prototype validation** |
+| [DD-060](DD-060-global-work-map.md) | AI-organized project goals, Card-family relations, progress diagnosis and bounded persistent memory | **Proposed for prototype validation** |
 
 ## Template
 

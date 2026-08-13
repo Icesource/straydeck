@@ -8,7 +8,7 @@ Trigger: user proposal 2026-05-15 — "这些卡片是重要的数据源, 我想
 AI Tips, 还有一些 AI 定期生成推送的暖心的话语"
 
 > **2026-08-12 amendment**：§4.2 的一次性 “What's next” 建议已由
-> [DD-060](DD-060-global-attention-triage.md) 的全局分诊快照与持久记忆取代。
+> [DD-060](DD-060-global-work-map.md) 的全局工作脉络快照与持久记忆取代。
 > 本文的周报、Tips 与 wellness 派生功能仍保持独立提案状态。
 
 ## 1 — Problem
