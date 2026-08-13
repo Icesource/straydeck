@@ -139,6 +139,11 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-direct-cards .row[data-id="family-shell"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
+  // AI structure is visible at L1: the overview is a relationship map, not a
+  // flat Card directory whose only useful information is hidden behind click.
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '其他任务']);
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mrelation-note')).toContainText('验证');
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mrelation-note')).toContainText('子卡状态不会覆盖父卡');
   // The map does not silently privilege the first/current project. Every
   // project starts at the same density until the user asks for its context.
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
@@ -148,7 +153,7 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.mbranch[data-ws="claude-stray"]')).toHaveClass(/focused/);
   await expect(page.locator('.mnode[data-ws="claude-stray"]')).toHaveAttribute('aria-expanded','true');
   await expect(page.locator('.mbranch[data-ws="claude-stray"] .mind-jump')).toHaveText('↓ 看板');
-  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '独立任务']);
+  await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head')).toContainText(['工作线', '其他任务']);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-context')).toContainText('重构三个表面的共同信息架构');
   await page.locator('.mfamily-leaf[data-family-id="family-reading"]').hover();
   await expect(page.locator('.mbranch[data-ws="claude-stray"] .mind-inspector')).toContainText('等待选择三篇');
