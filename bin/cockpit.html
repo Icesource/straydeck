@@ -203,11 +203,12 @@
      explanation for the current project; it does not introduce another page,
      state color, card grammar or nesting level. */
   .proj-context{display:grid;grid-template-columns:minmax(170px,230px) minmax(0,1fr);gap:14px;margin:0 16px 5px 61px;padding:7px 10px;border-top:1px solid var(--hair-soft);color:var(--ink-faint)}
-  .proj-context-goal{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px}.proj-context-goal::before{content:'AI';font:8px var(--mono);letter-spacing:.05em;color:var(--run)}
+  .proj-context-goal,.proj-context-assessment{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px}
+  .proj-context-goal::before,.proj-context-assessment::before{flex:none;font:8px var(--mono);letter-spacing:.05em;color:var(--run)}
+  .proj-context-goal::before{content:'目标'}.proj-context-assessment::before{content:'脉络'}
   .proj-context-goal b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim);font-weight:600}
-  .proj-context-assessment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+  .proj-context-assessment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .proj.collapsed .proj-context{display:none}
-  .map-diagnosis::before{content:'AI';flex:none;font:8px var(--mono);letter-spacing:.04em;color:var(--run)}
   @media(max-width:700px){.proj-context{grid-template-columns:1fr;margin-left:34px}.proj-context-assessment{display:none}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
@@ -2313,13 +2314,9 @@
     // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
-    const assessment=document.body.dataset.view==='project'?workMapAssessment(r.id):null;
-    const mappedMid=assessment&&assessment.diagnosis&&assessment.diagnosis.text
-      ? `<div class="mid map-diagnosis" title="${esc(assessment.diagnosis.text)}"><span class="rtext">${esc(assessment.diagnosis.text)}</span></div>`
-      : midCell(r);
     return `<div class="family-board-item"><div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
       `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${seal}${roll}</div></div>`+
-      mappedMid+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children)+`</div>`;}
+      midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children)+`</div>`;}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
     // DD-038: 即便折叠,也让「到点」的挂起卡在带头露出 —— 这样你不展开也知道有卡醒了。
@@ -2441,7 +2438,6 @@
   // PROJECT view (tiers + minimap + draggable + item strips)
   function cardRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
   function workMapProject(ws){return WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.find(p=>p.project_key===ws)||null:null;}
-  function workMapAssessment(familyId){return WORKMAP&&Array.isArray(WORKMAP.family_assessments)?WORKMAP.family_assessments.find(a=>a.family_id===familyId)||null:null;}
   function projectAgg(){
     const act=DATA.rows.filter(r=>['needs_you','done_unread','running','idle'].includes(r.band));
     const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
@@ -2467,7 +2463,8 @@
     const strip=p.rows.slice(0,5).map(r=>{const sid=cardRoute(r),kids=(r.children||[]).slice(0,4).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+bandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
       return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>5?`<span class="it more">+${p.rows.length-5}</span>`:'');
     const goalTitle=p.goal&&p.goal.title||p.map&&p.map.summary||'';
-    const context=p.goal?`<div class="proj-context" data-goal-id="${esc(p.goal.goal_id||'')}"><span class="proj-context-goal"><b>${esc(p.goal.outcome||p.goal.title||'')}</b></span><span class="proj-context-assessment">${esc(p.goal.assessment||'')}</span></div>`:'';
+    const sharedGoal=p.goal&&(p.goal.members||[]).length>1?p.goal:null;
+    const context=sharedGoal?`<div class="proj-context" data-goal-id="${esc(sharedGoal.goal_id||'')}"><span class="proj-context-goal"><b>${esc(sharedGoal.outcome||sharedGoal.title||'')}</b></span><span class="proj-context-assessment">${esc(sharedGoal.assessment||'')}</span></div>`:'';
     return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
       `<div class="proj-head" data-urg="${p.urg}"><span class="dragh" title="拖拽调整优先级">⠿</span><span class="chev">▸</span>`+
       `${statusIcon(pcls,15)}<span class="pnamecopy"><span class="pname">${esc(p.ws)}</span>${goalTitle?`<span class="pgoal">${esc(goalTitle)}</span>`:''}</span><span class="pcounts">${counts}</span>`+

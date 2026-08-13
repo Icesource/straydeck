@@ -69,7 +69,10 @@ const WORK_MAP_DATA = {
       goals: [{ goal_id: 'goal-desktop', title: '稳定的原生工作入口',
         outcome: '工作面和灵动岛在真实 macOS 场景可用',
         assessment: '当前被真机验收阻塞',
-        members: [{ family_id: 'c5', role: '负责桌面入口与三表面语义一致' }] }],
+        members: [
+          { family_id: 'c5', role: '负责桌面入口与三表面语义一致' },
+          { family_id: 'c1', role: '约束 Card 生命周期与状态隔离' },
+        ] }],
       independent_family_ids: [] }],
     family_assessments: [{ family_id: 'c5', contribution: '桌面入口',
       diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待全屏 Space 真机验收。' } }],
@@ -160,7 +163,8 @@ test('DD-060: L1 当前 Card、L2 当前脉络切片，继续展开直接进入�
   await expect(page.locator('#l2list .context-slice')).toContainText('稳定的原生工作入口');
   await expect(page.locator('#l2list .context-slice')).toContainText('DD-044 桌面壳');
   await expect(page.locator('#l2list .ctx-role')).toContainText('负责桌面入口与三表面语义一致');
-  await expect(page.locator('#l2list .ctx-diagnosis')).toContainText('等待全屏 Space 真机验收');
+  await expect(page.locator('#l2list .ctx-thread')).toContainText('当前被真机验收阻塞');
+  await expect(page.locator('#l2list .ctx-diagnosis')).toHaveCount(0);
   await expect(page.locator('#l2list .ctx-relation')).toContainText('约束下一步展开行为');
   await expect(page.locator('#l2list .focus-switch')).toHaveCount(0);
   await expect(page.locator('#l2more')).toContainText('查看完整工作脉络');

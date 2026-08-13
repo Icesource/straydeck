@@ -32,12 +32,11 @@ const snapshot = {
     project_key: 'claude-stray', summary: '统一、可靠的注意力驾驶舱',
     goals: [{ goal_id: 'goal-cockpit', title: '统一注意力驾驶舱',
       outcome: '沿同一脉络理解全局并进入当前 Card',
-      assessment: '结构已收束；当前验证看板、工作面与岛的渐进密度。',
-      members: [{ family_id: 'family-ux', role: '重构三个表面的共同信息架构' }] },
-    { goal_id: 'goal-lifecycle', title: '可靠的生命周期边界',
-      outcome: '所有表面读取同一份 Card 事实',
-      assessment: '控制面已完成，保留最后一项缺失样本确认。',
-      members: [{ family_id: 'family-life', role: '守住 Card 身份与父子状态边界' }] }],
+      assessment: '交互结构已经收束；生命周期边界正在验证三个表面不会漂移。',
+      members: [
+        { family_id: 'family-ux', role: '重构三个表面的共同信息架构' },
+        { family_id: 'family-life', role: '守住 Card 身份与父子状态边界' },
+      ] }],
     independent_family_ids: ['family-reading'],
   }, {
     project_key: 'desktop-shell', summary: '稳定、轻量的 macOS 工作入口',
@@ -47,12 +46,10 @@ const snapshot = {
       members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' }] }],
     independent_family_ids: [],
   }],
-  family_assessments: [
-    { family_id: 'family-ux', contribution: '统一交互', diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
-    { family_id: 'family-life', contribution: '事实边界', diagnosis: { kind: 'wrapping_up', text: '核心回归已绿，等待最终查看。' } },
-    { family_id: 'family-reading', contribution: '资料输入', diagnosis: { kind: 'awaiting_decision', text: '多次打开不代表价值下降；仍需选择精读材料。' } },
-    { family_id: 'family-shell', contribution: '真机入口', diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待真机候选窗验收。' } },
-  ],
+  // A global run may retain a family assessment for reasoning/audit, but the
+  // board must never render it over the owning Card triage summary.
+  family_assessments: [{ family_id: 'family-ux', contribution: '统一交互',
+    diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } }],
   relations: [{ from_family_id: 'family-life', to_family_id: 'family-ux', type: 'validates', text: '生命周期边界验证子卡状态不会覆盖父卡。' }],
   portfolio_suggestions: [],
 };
@@ -95,8 +92,21 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj:not(.collapsed)')).toHaveAttribute('data-ws', 'claude-stray');
   await expect(page.locator('.proj[data-ws="claude-stray"] .pgoal')).toHaveText('统一注意力驾驶舱');
   await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('沿同一脉络理解全局');
-  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('结构已收束');
-  await expect(page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"] .map-diagnosis')).toContainText('真实前端验证');
+  await expect(page.locator('.proj[data-ws="claude-stray"] .proj-context')).toContainText('生命周期边界正在验证');
+  const contextLabels=await page.locator('.proj[data-ws="claude-stray"] .proj-context').evaluate(el => ({
+    goal: getComputedStyle(el.querySelector('.proj-context-goal'), '::before').content,
+    thread: getComputedStyle(el.querySelector('.proj-context-assessment'), '::before').content,
+  }));
+  expect(contextLabels).toEqual({ goal: '"目标"', thread: '"脉络"' });
+  // The Card row remains owned by the existing per-card triage summary. The
+  // global Work Map must not replace it with another family-level paraphrase.
+  const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
+  await expect(familyRow.locator('.mid')).toContainText('子卡进行中 · 主卡闲置');
+  await expect(familyRow.locator('.mid')).not.toContainText('真实前端验证三表面同构');
+  await expect(page.locator('.map-diagnosis')).toHaveCount(0);
+  // A single-family goal remains data for continuity, not a second summary
+  // block in the project UI.
+  await expect(page.locator('.proj[data-ws="desktop-shell"] .proj-context')).toHaveCount(0);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定的原生工作入口');
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);

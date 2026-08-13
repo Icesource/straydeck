@@ -34,12 +34,16 @@ AI 回答四个问题：
 
 | 层 | 回答的问题 | Owner |
 |---|---|---|
-| **事实** | Card、family、项目和生命周期发生了什么？ | DD-059、摘要与资源事实 |
-| **梳理** | 这些 family 如何共同构成目标，关系和卡点是什么？ | 全局 Work Map AI 快照 |
+| **事实** | Card、family、项目和生命周期发生了什么？ | DD-059、卡片分诊摘要与资源事实 |
+| **梳理** | 两个以上 family 如何共同构成目标，跨 family 的关系和卡点是什么？ | 全局 Work Map AI 快照 |
 | **处置** | 是否继续、挂起、归档、调整 Workbench？ | 用户命令 |
 
 AI 可以组织、解释和建议；不能改 `parent_card_id`、`work_state`、`agent_activity`、Workbench、
 Runtime 或 Turn。
+
+卡片分诊 AI 已经拥有“这张 Card / family 当前进展、下一步和卡点”的表达权。全局 Work Map AI
+不得在 Card 行再次生成同义诊断；它只有在综合两个以上 family、解释共同目标或跨 family 关系时，
+才产生新增的 UI 信息。单 family 的 assessment 可以作为内部推理与审计证据，但不直接展示。
 
 ## 2. 边界
 
@@ -122,7 +126,7 @@ WorkMapSnapshot {
     independent_family_ids[]    // 不需要目标层的完整独立任务
   }
 
-  family_assessments[] {
+  family_assessments[] {       // 内部推理 / 审计，不直接替换 Card 分诊 UI
     family_id
     contribution               // 已贡献或正在交付什么
     diagnosis {
@@ -151,7 +155,7 @@ WorkMapSnapshot {
 
 - 一次 run 原子替换整份快照，不逐 family 拼补；
 - 模型只能复用输入中已有的 `goal_id`；新目标候选不携带稳定 ID，由 GoalMatcher 匹配或分配；
-- `role / diagnosis / relation` 必须引用事实证据；每个 active family 恰有一份 assessment；
+- `role / diagnosis / relation` 必须引用事实证据；每个 active family 恰有一份 assessment；assessment 只服务结构推理、记忆与审计，不能直接替换 Card 分诊摘要；
 - 不需要聚类的 family 进入 `independent`，禁止为了版面整齐硬编目标或关系；
 - 关系只连接 family，不连接子卡，也不取代 Card hierarchy。
 
@@ -262,7 +266,7 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 
 主线
   当前项目 · 项目目标 / AI 一句话处境
-    主卡 · AI 诊断 · 父卡 own activity
+    主卡 · 现有卡片分诊摘要 · 父卡 own activity
       子卡…
   其他项目 · 一行机械状态摘要（可直接进入任意父卡 / 子卡）
 
@@ -270,11 +274,12 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
   同一套项目行，默认折叠
 ```
 
-- 项目仍是稳定位置；AI 快照只补充目标说明、当前处境和无显式用户排序时的项目次序；
+- 项目仍是稳定位置；AI 快照只补充跨 family 的目标脉络、关系和无显式用户排序时的项目次序；
 - 默认只展开 Workbench 当前 Card 所在项目；没有当前 Card 时展开主线第一项，其他项目维持一行；
 - 目标只在项目标题和展开区出现一次，不成为必须点击的目录，因此从项目到子卡最多一次点击；
 - 脑图仍负责全局空间记忆，但 family 叶子旁始终显示子卡机械状态点，父卡和子卡都可直接进入；
-- 展开项目沿用既有主卡行与嵌套子卡行；AI 诊断只替换该行的说明句，不改变 Card 名称、颜色和状态；
+- 展开项目沿用既有主卡行与嵌套子卡行；Card 行继续显示既有卡片分诊摘要，全局 AI 不替换、不复述；
+- 只有目标实际包含两个以上 family 时，项目层才显示“目标 / 脉络”综合；单 family 目标留在数据层，不制造重复说明；
 - 用户拖拽排序高于 AI 项目顺序，Workbench 当前项目高于二者的默认展开；
 - 颜色只编码 Card 机械状态（橙色等你、青色运行、绿色待查看）和带文字的弱提示，AI 不生成无解释的综合色阶；
 - 关系只在展开详情或诊断短句中按需解释，避免默认绘制蜘蛛网；
@@ -293,7 +298,7 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 ### 6.3 灵动岛：当前脉络切片
 
 - **L1**：当前 Card + DD-059 机械状态与数量；
-- **L2**：`项目目标 → family → 当前 Card` 路径、family 角色，以及最近的一条阻塞/依赖；
+- **L2**：`项目目标 → family → 当前 Card` 路径、family 角色，以及共同目标脉络或最近的一条跨 family 关系；不复述当前 Card 的分诊摘要；
 - 继续展开直接进入主看板对应目标，不在岛内复制完整树或关系图。
 
 三个表面消费同一个 `WorkMapSnapshot`，只能改变信息密度，不能各自重算目标、关系或诊断。
@@ -346,9 +351,10 @@ GoalMatcher、Validator 和 MemoryStore 承担，不泄漏进 DD-059 reducer。
 - 用户纠正目标、成员或关系后，后续 run 读取显式记忆且不反复犯错；
 - 主看板沿用脑图 + 单列项目的原生语法，不出现重复 Atlas、双列卡墙、目标套娃或关系蜘蛛网；
 - 典型 11–14 个 family 时，只有当前项目展开，其他项目保持一行且仍露出父子状态；
+- Card 行只显示卡片分诊 AI 摘要，全局 AI 只显示跨 family 的目标、脉络和关系，不复述同一进展；
 - 工作面任一父卡或子卡都能一次点击进入，Workbench 顺序和成员仍由用户拥有；
 - AI 离线时 `项目 → family` 与“按状态”事实视图完整可用；
-- 主看板、工作面和灵动岛对同一 family 使用同一目标、角色、关系和诊断。
+- 主看板、工作面和灵动岛对同一 family 使用同一目标、角色和关系；Card 进展只复用既有分诊摘要，不由各表面或全局 AI 重算。
 
 ## 11. 被否决的方案
 

@@ -141,8 +141,8 @@
   .ctx-card-copy small{font:9px var(--mono);color:var(--ink-faint)}
   .ctx-role{margin:9px 0 0;padding:8px 9px;border-top:1px solid var(--hair-soft);font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
   .ctx-role b{color:var(--ink-faint);font:8.5px var(--mono);letter-spacing:.06em;margin-right:7px}
-  .ctx-diagnosis{display:flex;gap:8px;margin-top:7px;padding:7px 9px;border-radius:7px;background:rgba(255,180,84,.07);font-size:10.5px;line-height:1.45;color:var(--needs-edge)}
-  .ctx-diagnosis b{flex:none;font:8.5px var(--mono);letter-spacing:.06em;color:var(--needs)}
+  .ctx-thread{display:flex;gap:8px;margin-top:7px;padding:7px 9px;border-radius:7px;background:rgba(86,211,182,.055);font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
+  .ctx-thread b{flex:none;font:8.5px var(--mono);letter-spacing:.06em;color:var(--run)}
   .ctx-relation{margin:7px 9px 1px;padding-left:13px;position:relative;font-size:10px;line-height:1.4;color:var(--ink-faint)}
   .ctx-relation::before{content:'↳';position:absolute;left:0;color:var(--run)}
   .workmap-door{padding:22px 16px;text-align:center;color:var(--ink-dim);font-size:11.5px;line-height:1.55}
@@ -421,17 +421,17 @@
       if(context)break;
       if((project.independent_family_ids||[]).includes(familyId)){context={project,goal:null,member:null};break;}
     }
-    const assessment=(wm.family_assessments||[]).find(a=>a.family_id===familyId)||{};
     const relation=(wm.relations||[]).find(rel=>rel.from_family_id===familyId||rel.to_family_id===familyId)||null;
-    return {current,root,context,assessment,relation};
+    return {current,root,context,relation};
   }
   function workMapSliceHTML(slice){
-    const {current,root,context,assessment,relation}=slice,goal=context&&context.goal,diagnosis=assessment.diagnosis||{};
+    const {current,root,context,relation}=slice,goal=context&&context.goal;
     const path=(context?context.project.project_key:'项目')+'　›　'+(goal?goal.title:(root.name||'独立任务'));
+    const sharedGoal=goal&&(goal.members||[]).length>1;
     return '<article class="context-slice" data-sid="'+esc(sid0(current))+'">'+
       '<div class="ctx-path"><span>'+esc(path)+'</span></div><div class="ctx-card"><span class="seg '+current._band+'"></span><span class="ctx-card-copy"><strong>'+esc(current.name)+'</strong><small>'+esc(root===current?'主卡':'子卡 · '+root.name)+'</small></span></div>'+
-      '<div class="ctx-role"><b>在目标中</b>'+esc((context&&context.member&&context.member.role)||assessment.contribution||'独立推进')+'</div>'+
-      '<div class="ctx-diagnosis"><b>当前处境</b><span>'+esc(diagnosis.text||current._reason||'暂无新的结构判断')+'</span></div>'+
+      '<div class="ctx-role"><b>在目标中</b>'+esc((context&&context.member&&context.member.role)||'独立任务')+'</div>'+
+      (sharedGoal&&goal.assessment?'<div class="ctx-thread"><b>共同脉络</b><span>'+esc(goal.assessment)+'</span></div>':'')+
       (relation?'<div class="ctx-relation">'+esc(relation.text)+'</div>':'')+'</article>';
   }
 
