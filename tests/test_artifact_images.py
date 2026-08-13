@@ -31,6 +31,38 @@ def test_session_allowlist_cache_invalidates_with_metadata_revision(tmp_path):
     )
 
 
+def test_live_sent_files_aggregates_session_aliases_and_keeps_source_scope(tmp_path):
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    durable = tmp_path / "durable.png"
+    current = tmp_path / "current.png"
+    missing = tmp_path / "gone.png"
+    durable.write_bytes(b"durable")
+    current.write_bytes(b"current")
+    (sessions / "sid-durable.json").write_text(json.dumps({
+        "sent_files": [{
+            "caption": "older Conversation",
+            "paths": [str(durable), str(missing)],
+        }],
+    }))
+    (sessions / "sid-current.json").write_text(json.dumps({
+        "sent_files": [
+            {"caption": "duplicate", "paths": [str(durable)]},
+            {"caption": "new Conversation", "paths": [str(current)]},
+        ],
+    }))
+
+    got = images.live_sent_files(
+        sessions, ["sid-durable", "sid-current", "sid-current"]
+    )
+
+    assert [(row["source_sid"], row["caption"], row["paths"]) for row in got] == [
+        ("sid-durable", "older Conversation", [str(durable)]),
+        ("sid-current", "new Conversation", [str(current)]),
+    ]
+    assert got[0]["revisions"][str(durable)] == images.file_revision(durable)
+
+
 def test_thumbnail_is_derived_once_per_original_revision(tmp_path):
     source = tmp_path / "large.png"
     source.write_bytes(b"large-image-revision-one")

@@ -60,6 +60,55 @@ def session_artifact_paths(meta_path: os.PathLike[str] | str) -> frozenset[str]:
     return _session_paths_for_revision(str(meta.resolve()), stat.st_mtime_ns, stat.st_size)
 
 
+def live_sent_files(
+    session_dir: os.PathLike[str] | str,
+    session_ids: list[str] | tuple[str, ...],
+) -> list[dict]:
+    """Collect one Card's live SendUserFile evidence across Session aliases.
+
+    DD-059 makes the Card the stable work identity while resume and ``/clear``
+    can rotate the raw Session id.  Extraction remains deliberately
+    per-Session, so this read model joins those small metadata files without
+    changing their ownership.  Every returned entry keeps ``source_sid``: the
+    artifact endpoint can therefore enforce the exact originating Session's
+    allowlist instead of widening access to every file owned by the Card.
+    """
+    directory = Path(session_dir)
+    live: list[dict] = []
+    seen_paths: set[str] = set()
+    for sid in dict.fromkeys(str(value) for value in session_ids if value):
+        try:
+            metadata = json.loads((directory / f"{sid}.json").read_text())
+            entries = metadata.get("sent_files") or [] if isinstance(metadata, dict) else []
+        except (OSError, ValueError, TypeError):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            paths = []
+            revisions = {}
+            for raw_path in entry.get("paths") or []:
+                if not isinstance(raw_path, str) or not raw_path.strip():
+                    continue
+                real_path = os.path.realpath(raw_path)
+                if real_path in seen_paths or not os.path.isfile(real_path):
+                    continue
+                revision = file_revision(real_path)
+                if revision is None:
+                    continue
+                seen_paths.add(real_path)
+                paths.append(raw_path)
+                revisions[raw_path] = revision
+            if paths:
+                live.append({
+                    **entry,
+                    "paths": paths,
+                    "revisions": revisions,
+                    "source_sid": sid,
+                })
+    return live
+
+
 def _render_with_sips(source: Path, target: Path, max_edge: int) -> bool:
     sips = shutil.which("sips")
     if not sips:
