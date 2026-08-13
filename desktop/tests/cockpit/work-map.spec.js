@@ -27,10 +27,11 @@ const snapshot = {
     goals: [{ goal_id: 'goal-cockpit', title: '统一注意力驾驶舱',
       outcome: '沿同一脉络理解全局并进入当前 Card',
       assessment: '结构已收束；当前验证看板、工作面与岛的渐进密度。',
-      members: [
-        { family_id: 'family-ux', role: '重构三个表面的共同信息架构' },
-        { family_id: 'family-life', role: '守住 Card 身份与父子状态边界' },
-      ] }],
+      members: [{ family_id: 'family-ux', role: '重构三个表面的共同信息架构' }] },
+    { goal_id: 'goal-lifecycle', title: '可靠的生命周期边界',
+      outcome: '所有表面读取同一份 Card 事实',
+      assessment: '控制面已完成，保留最后一项缺失样本确认。',
+      members: [{ family_id: 'family-life', role: '守住 Card 身份与父子状态边界' }] }],
     independent_family_ids: ['family-reading'],
   }],
   family_assessments: [
@@ -74,21 +75,40 @@ test('Work Map is a single hierarchy of project, optional goal and Card family',
   await expect(page.locator('#viewtog button[data-v="project"]')).toHaveText('工作脉络');
   await expect(page.locator('.atlas-grid')).toHaveCount(0);
   await expect(page.locator('.wm-project')).toHaveCount(1);
-  await expect(page.locator('.wm-goal')).toHaveCount(1);
+  await expect(page.locator('.wm-goal')).toHaveCount(2);
   await expect(page.locator('.wm-family')).toHaveCount(3);
   await expect(page.locator('.wm-independent-label')).toHaveText('独立任务 · 不强行套目标');
-  await expect(page.locator('.wm-goal')).toContainText('统一注意力驾驶舱');
-  await expect(page.locator('.wm-goal')).toContainText('结构已收束');
+  await expect(page.locator('.wm-goal[data-goal-id="goal-cockpit"]')).toContainText('统一注意力驾驶舱');
+  await expect(page.locator('.wm-goal[data-goal-id="goal-cockpit"]')).toContainText('结构已收束');
   await expect(page.locator('.wm-family[data-family-id="family-ux"]')).toContainText('重构三个表面的共同信息架构');
   await expect(page.locator('.wm-relation')).toContainText('子卡状态不会覆盖父卡');
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
   expect(await page.locator('.wm-project').evaluate(el => getComputedStyle(el).columnCount)).toBe('auto');
 
+  // Goals explain the hierarchy but never hide navigation. Every family and
+  // every child status is visible before opening any progress detail.
+  await expect(page.locator('.wm-goal-body')).toHaveCount(2);
+  for (const body of await page.locator('.wm-goal-body').all()) await expect(body).toBeVisible();
+  await expect(page.locator('.wm-goal-chev')).toHaveCount(0);
+  const ux = page.locator('.wm-family[data-family-id="family-ux"]');
+  await expect(ux.locator('.wm-family-detail')).toBeHidden();
+  await expect(ux.locator('.wm-child-chip')).toHaveCount(2);
+  await expect(ux.locator('.wm-child-chip[data-card-id="child-board"]')).toContainText('AI 在跑');
+  await expect(ux.locator('.wm-child-chip[data-card-id="child-island"]')).toContainText('等你');
+  await expect(ux.locator('.wm-diag-pill')).toHaveText('推进');
+
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
     .toEqual({ root: 'idle', child: 'running' });
-  await page.locator('.wm-family[data-family-id="family-ux"] .wm-family-head').click();
-  await expect(page.locator('.wm-family[data-family-id="family-ux"] .wm-family-detail')).toBeHidden();
+  await ux.locator('.wm-family-toggle').click();
+  await expect(ux.locator('.wm-family-detail')).toBeVisible();
+});
+
+test('a collapsed family still opens any child in one click', async ({ page }) => {
+  const family = page.locator('.wm-family[data-family-id="family-ux"]');
+  await expect(family.locator('.wm-family-detail')).toBeHidden();
+  await family.locator('.wm-child-chip[data-card-id="child-island"]').click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-island');
 });
 
 test('work surface has one visible navigator and reaches another family child in one click', async ({ page }) => {
