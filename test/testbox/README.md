@@ -14,6 +14,8 @@ bash bin/stray-testbox                 # current worktree, real empty state, por
 bash bin/stray-testbox --code <path>   # test a specific worktree
 bash bin/stray-testbox --port 19877    # choose another isolated port
 bash bin/stray-testbox --seed          # 12-family / 27-Card visual scenario
+bash bin/stray-testbox --snapshot /path/to/cache --work-map /tmp/analysis.json
+                                        # sanitized real-data visual scenario
 bash bin/stray-testbox --rebuild       # refetch the claude binary + rebuild image
 bash bin/stray-testbox --stop          # stop & remove (nothing persists)
 ```
@@ -21,6 +23,14 @@ bash bin/stray-testbox --stop          # stop & remove (nothing persists)
 Then open `http://localhost:<port>`. Code is mounted **read-only**:
 - edit `cockpit.html` → just refresh the page (no-store hot reload),
 - edit `serve.py` → re-run `stray-testbox`.
+
+`--snapshot` is for high-fidelity prototype review against real scale. It reads
+the source cache without changing it, then rebuilds a separate fixture with
+only stable Card identity/hierarchy, mechanical activity, existing Card
+summaries, Workbench order, and the supplied DD-060 Work Map. Runtime/Turn,
+terminal ownership, transcripts, resources, and command authority are never
+copied. The analysis file may remap Card families to logical projects; it must
+stay outside Git when it contains user data.
 
 ## Requirements
 

@@ -11,6 +11,8 @@
 #   stray-testbox --code <path>   # test a specific worktree
 #   stray-testbox --port 19877    # use a different port (default 19876)
 #   stray-testbox --seed          # realistic 12-family visual fixture
+#   stray-testbox --snapshot <cache> --work-map <json>
+#                                 # sanitized real-data visual fixture
 #   stray-testbox --rebuild       # force-rebuild the env image
 #   stray-testbox --stop          # stop & remove the test-box
 #
@@ -29,6 +31,8 @@ TESTBOX="$SELF_REPO/test/testbox"
 CODE=""
 PORT=19876
 SEED=0
+SNAPSHOT_CACHE=""
+WORK_MAP=""
 REBUILD=0
 STOP=0
 NAME="stray-testbox"
@@ -40,12 +44,19 @@ while [ $# -gt 0 ]; do
     --port) PORT="$2"; shift 2 ;;
     --no-seed) SEED=0; shift ;;
     --seed) SEED=1; shift ;;
+    --snapshot) SNAPSHOT_CACHE="$2"; SEED=2; shift 2 ;;
+    --work-map) WORK_MAP="$2"; shift 2 ;;
     --rebuild) REBUILD=1; shift ;;
     --stop) STOP=1; shift ;;
     -h|--help) sed -n '2,22p' "$SELF"; exit 0 ;;
     *) echo "stray-testbox: unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+if [ "$SEED" -eq 2 ]; then
+  [ -d "$SNAPSHOT_CACHE" ] || { echo "stray-testbox: snapshot cache not found: $SNAPSHOT_CACHE" >&2; exit 2; }
+  [ -f "$WORK_MAP" ] || { echo "stray-testbox: --snapshot requires --work-map <analysis.json>" >&2; exit 2; }
+fi
 
 if [ "$STOP" -eq 1 ]; then
   if docker rm -f "$NAME" >/dev/null 2>&1; then
@@ -106,6 +117,8 @@ fi
 CACHE="$(mktemp -d -t stray-testbox-cache)"
 if [ "$SEED" -eq 1 ]; then
   python3 "$TESTBOX/seed.py" "$CACHE" >/dev/null
+elif [ "$SEED" -eq 2 ]; then
+  python3 "$TESTBOX/seed_snapshot.py" "$SNAPSHOT_CACHE" "$CACHE" "$WORK_MAP" >/dev/null
 else
   # Keep all cards/history isolated, but mirror the host's selected Agent so a
   # real test-box does not silently fall back to Claude when production uses
@@ -193,8 +206,14 @@ echo "  ✅ test-box up:  http://localhost:$PORT"
 echo "  code under test: $CODE/bin  (mounted read-only)"
 echo "                   • edit cockpit.html → just refresh the page"
 echo "                   • edit serve.py     → re-run stray-testbox"
-[ "$SEED" -eq 1 ] && echo "  cache: isolated 12-family mock scenario" || echo "  cache: isolated real empty state"
-[ "$SEED" -eq 1 ] && echo "  island L1–L3: http://localhost:$PORT/prototype/island"
+if [ "$SEED" -eq 1 ]; then
+  echo "  cache: isolated 12-family mock scenario"
+elif [ "$SEED" -eq 2 ]; then
+  echo "  cache: isolated sanitized visual snapshot (no Runtime/terminal/transcript/resources)"
+else
+  echo "  cache: isolated real empty state"
+fi
+[ "$SEED" -ne 0 ] && echo "  island L1–L3: http://localhost:$PORT/prototype/island"
 [ "$HAVE_CREDS" -eq 1 ] && echo "  claude: credential files copied (runtime login/subscription not implied)" \
   || echo "  claude: no credentials (adapter/UI tests only)"
 [ -f "$HOME/.claude.json" ] && echo "          local onboarding/account state loaded"
