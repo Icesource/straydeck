@@ -4889,8 +4889,14 @@ def _codeloc_refresh_async(sid: str) -> None:
             ms = None
             if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
                 try:
+                    target = ""
+                    if _created is not None:
+                        target = _created.base_branch_for(
+                            _created.load(str(CREATED_JSON)), sid=sid,
+                            worktree=cl.get("worktree") or "")
                     ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
-                                                cl["branch"], force=True) or None
+                                                cl["branch"], target_branch=target,
+                                                force=True) or None
                 except Exception:
                     ms = None
             _CODELOC_CACHE[sid] = (time.time(), cl, ms)

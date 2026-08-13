@@ -67,3 +67,52 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   });
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
+
+test('sub-card Git badge distinguishes delivered refs from the recorded merge target', async ({ page }) => {
+  await page.addInitScript(() => {
+    const initiatives = [
+      { id: 'root', name: '主卡', sessions: ['root-sid'], attention_phase: 'idle' },
+      { id: 'pushed', name: '已推送子卡', parent_id: 'root', sessions: ['pushed-sid'],
+        attention_phase: 'idle', merge_status: {
+          dirty: false, ahead: 0, local_ahead: 1, target_ahead: 1,
+          target_branch: 'feature/parent', target_exists: true,
+          merged: false, pushed: true, delivered: true,
+        } },
+      { id: 'other-local', name: '进入其它分支', parent_id: 'root', sessions: ['other-sid'],
+        attention_phase: 'idle', merge_status: {
+          dirty: false, ahead: 0, local_ahead: 0, target_ahead: 1,
+          target_branch: 'feature/parent', target_exists: true,
+          merged: false, pushed: false, delivered: true,
+        } },
+      { id: 'merged', name: '已合回目标', parent_id: 'root', sessions: ['merged-sid'],
+        attention_phase: 'idle', merge_status: {
+          dirty: false, ahead: 0, local_ahead: 0, target_ahead: 0,
+          target_branch: 'feature/parent', target_exists: true,
+          merged: true, pushed: false, delivered: true,
+        } },
+    ];
+    const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.fetch = url => String(url).includes('/api/data')
+      ? ok({ mindmap: { workspaces: [{ name: 'git-status', initiatives }] }, archived: [], config: { lang: 'zh' } })
+      : ok({ live: {}, terminals: [] });
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof DATA !== 'undefined' && DATA.rows?.length === 1);
+  const rows = page.locator('.subrow');
+  await expect(rows).toHaveCount(3);
+
+  const pushed = rows.filter({ hasText: '已推送子卡' });
+  await expect(pushed.locator('.mbadge')).toHaveText('↑已推送');
+  await expect(pushed.locator('.sr-merge')).toHaveText('合并');
+
+  const other = rows.filter({ hasText: '进入其它分支' });
+  await expect(other.locator('.mbadge')).toHaveText('↗其它分支');
+  await expect(other.locator('.sr-merge')).toHaveText('合并');
+
+  const merged = rows.filter({ hasText: '已合回目标' });
+  await expect(merged.locator('.mbadge')).toHaveText('✓已合并');
+  await expect(merged.locator('.mbadge')).toHaveAttribute('title', /feature\/parent/);
+  await expect(merged.locator('.sr-merge')).toHaveCount(0);
+});

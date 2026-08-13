@@ -99,7 +99,9 @@ The content pipeline and runtime control plane have different ownership:
   instruction may merge it back through the cockpit or push a confirmed
   MR/source branch. No persisted delivery mode is needed. Close safety treats a
   commit reachable from another local or remote ref as durable, while later
-  local-only commits remain protected from worktree deletion. See DD-025.
+  local-only commits remain protected from worktree deletion. “Merged” is narrower:
+  only containment by the recorded fork/merge-back target qualifies; another local
+  branch or remote ref means delivered, not merged back. See DD-025.
 - legacy JSON files are migration inputs or compatibility projections in the
   P1 implementation; they must not become competing writers.
 - production `9876` uses the authoritative control plane after isolated

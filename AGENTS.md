@@ -44,7 +44,8 @@ the behavior on current `main`.
   user instruction may either merge it back through Stray or push a confirmed
   remote/source branch. Never infer or default to pushing main. Destructive close
   treats commits reachable from another local or remote ref as durable and still
-  blocks later local-only commits.
+  blocks later local-only commits. Only containment by the recorded fork/merge-back
+  target may be presented as “merged”; another local or remote ref is merely delivered.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline

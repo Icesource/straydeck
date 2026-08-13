@@ -1608,7 +1608,7 @@
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
-  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.pushed,r.merge_status.ahead,r.merge_status.local_ahead,r.merge_status.dirty]:0;
+  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.pushed,r.merge_status.delivered,r.merge_status.ahead,r.merge_status.local_ahead,r.merge_status.target_ahead,r.merge_status.target_branch,r.merge_status.target_exists,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
     return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
     // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
@@ -2149,16 +2149,17 @@
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
   // Row click → terminal; the ⌄ button expands a detail panel (full progress /
   // next-step / resources) so a sub-card isn't a second-class one-liner.
-  // DD-034: a sub-card's merge state relative to the trunk — the same signal the
-  // close-guard uses, surfaced up front so you see at a glance what's safe to close.
+  // DD-034: keep three independent facts visible: worktree dirt, local-only
+  // delivery risk, and exact containment by the recorded merge-back target.
   // compact=true → icon-only (for the dense webterminal side-list); full text
   // (for the roomier dashboard sub-row). Same tooltip either way.
   function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
     if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' undelivered':' 未交付')}</span>`;
-    if(m.merged)return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;
+    if(m.merged)return `<span class="mbadge merged${k}" title="${esc(m.target_branch?(LANG==='en'?`The current tip is contained by ${m.target_branch}`:`当前提交已进入目标分支 ${m.target_branch}`):t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;
     if(m.pushed)return `<span class="mbadge merged${k}" title="${esc(LANG==='en'?'The current tip exists on a remote branch — safe to close':'当前提交已存在于远端分支 — 关闭安全')}">${compact?'↑':(LANG==='en'?'↑ pushed':'↑已推送')}</span>`;
+    if(m.delivered)return `<span class="mbadge merged${k}" title="${esc(LANG==='en'?'The current tip exists on another local branch, but not the recorded target':'当前提交已进入其它本地分支，但尚未进入记录的目标分支')}">${compact?'↗':(LANG==='en'?'↗ other branch':'↗其它分支')}</span>`;
     return '';}
   function subRowsEl(ch){ if(!ch||!ch.length)return '';
     const rows=ch.slice().sort((a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
@@ -2695,11 +2696,12 @@
       }
       return `<span class="sr-merge busy" title="${esc(LANG==='en'?`the sub-card is merging ${mj.target_branch||'the target'} into itself; stray auto-lands it back — nothing for you to do`:`子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管`)}">${t('mj_merging','合并中…')}</span>`;
     }
-    // 已合并(local_ahead=0)→ 没东西可合,不渲染按钮。只 push 到远端并不
-    // 等于合回主卡，因此仍保留可选的「合并」按钮。
+    // 精确目标已包含子卡 tip(target_ahead=0)→ 没东西可合。只 push 到远端或
+    // 合进其它本地分支都不等于合回记录的目标，因此仍保留「合并」按钮。
     // merge_status 缺失(非 worktree 子卡 / 取数失败)时保守显示按钮。
     const ms=c.merge_status;
-    if(ms && !((ms.local_ahead??ms.ahead)>0)) return '';
+    const mergeAhead=ms?(ms.target_branch?ms.target_ahead:(ms.local_ahead??ms.ahead)):null;
+    if(ms && mergeAhead===0) return '';
     return `<button class="sr-merge" title="${esc(t('sub_merge_t','把这张子卡合并回主干:子卡先把目标合进来解冲突,stray 再自动 FF 回目标(一步到位,卡保留)'))}" onclick="event.stopPropagation();mergeSubcard(event,'${sid}','${esc((c.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</button>`;
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
@@ -3903,8 +3905,9 @@
           mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
               : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
               : `<span class="ts-merge" title="${esc(LANG==='en'?'the sub-card is merging; it auto-lands when done':'子卡合并中,完成后自动落地回去')}">${t('mj_merging','合并中…')}</span>`;
-        } else { const _ms=r.merge_status;   // already merged locally → no button, like mergeOrLandBtn
-          mrg = (_ms && !((_ms.local_ahead??_ms.ahead)>0)) ? ''
+        } else { const _ms=r.merge_status;   // exact target already contains tip → no button
+          const _ma=_ms?(_ms.target_branch?_ms.target_ahead:(_ms.local_ahead??_ms.ahead)):null;
+          mrg = (_ms && _ma===0) ? ''
               : `<span class="ts-merge" title="${esc(LANG==='en'?'Merge this sub-card back to the trunk (auto-lands)':'合并这张子卡回主干(自动落地)')}" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</span>`; }
       }
       // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).

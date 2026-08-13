@@ -38,6 +38,19 @@ def test_by_sid_and_registered_sids():
     assert _created.by_sid(doc)["s1"]["parent"] == "P"
 
 
+def test_base_branch_prefers_sid_then_falls_back_to_stable_worktree():
+    doc = {
+        "a": {"sid": "old-codex-sid", "worktree_path": "/repo/w/a",
+              "base_branch": "feature/parent"},
+        "b": {"sid": "exact", "worktree_path": "/repo/w/b",
+              "base_branch": "main"},
+    }
+    assert _created.base_branch_for(doc, sid="exact", worktree="/repo/w/a") == "main"
+    assert _created.base_branch_for(
+        doc, sid="new-codex-sid", worktree="/repo/w/a") == "feature/parent"
+    assert _created.base_branch_for(doc, sid="missing", worktree="/repo/w/z") == ""
+
+
 def test_link_sets_parent_on_card():
     doc = {"t1": {"sid": "child", "parent": "parent-A"}}
     mm = {"workspaces": [{"initiatives": [

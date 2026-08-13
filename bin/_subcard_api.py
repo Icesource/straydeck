@@ -697,7 +697,8 @@ class SubcardAPI:
         if main_repo and branch:
             try:
                 status = S._worktree.merge_status(
-                    main_repo, wt_path, branch, force=True)
+                    main_repo, wt_path, branch,
+                    target_branch=self._recorded_base_branch(sid), force=True)
                 if status and int(status.get("ahead") or 0) > 0:
                     unmerged = True
                     reasons.append(

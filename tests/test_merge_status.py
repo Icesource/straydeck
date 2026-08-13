@@ -1,5 +1,5 @@
-"""_worktree.merge_status: a sub-card branch's merge state relative to the
-trunk (drives the live 已合并/未合并/未提交 badge + the close-guard).
+"""_worktree.merge_status: a sub-card's exact merge-back and delivery facts
+(drives the live 已合并/已推送/未交付/未提交 badge + the close-guard).
 Run: python3 tests/test_merge_status.py
 """
 import os
@@ -47,15 +47,39 @@ def test_merged_after_main_ffs():
     open(os.path.join(wt, "b.txt"), "w").write("x\n")
     _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "work")
     _git(d, "merge", "--ff-only", br)          # land it onto main
-    ms = _worktree.merge_status(d, wt, br)
+    ms = _worktree.merge_status(d, wt, br, target_branch="main")
     assert ms["merged"] is True and ms["ahead"] == 0 and ms["local_ahead"] == 0, ms
+    assert ms["target_ahead"] == 0 and ms["target_branch"] == "main", ms
 
 
 def test_no_own_commits_is_merged():
     d = _setup()
     wt, br = _worktree_add(d, "c")             # branch at main, no commits of its own
-    ms = _worktree.merge_status(d, wt, br)
+    ms = _worktree.merge_status(d, wt, br, target_branch="main")
     assert ms["merged"] is True and ms["ahead"] == 0 and ms["local_ahead"] == 0, ms
+    assert ms["target_ahead"] == 0, ms
+
+
+def test_other_local_branch_does_not_count_as_recorded_target_merge():
+    d = _setup()
+    wt, br = _worktree_add(d, "exact")
+    open(os.path.join(wt, "exact.txt"), "w").write("work\n")
+    _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "work")
+    _git(d, "branch", "release-copy", br)       # durable elsewhere, not in main
+    _worktree._MERGE_CACHE.clear()
+
+    ms = _worktree.merge_status(d, wt, br, target_branch="main")
+    assert ms["ahead"] == 0 and ms["local_ahead"] == 0, ms
+    assert ms["target_ahead"] == 1 and ms["merged"] is False, ms
+    assert ms["delivered"] is True and ms["pushed"] is False, ms
+
+
+def test_missing_recorded_target_never_claims_merged():
+    d = _setup()
+    wt, br = _worktree_add(d, "gone-target")
+    ms = _worktree.merge_status(d, wt, br, target_branch="deleted-parent")
+    assert ms["target_exists"] is False and ms["target_ahead"] is None, ms
+    assert ms["merged"] is False, ms
 
 
 def test_pushed_tip_is_delivered_but_not_merged_back():
@@ -69,13 +93,15 @@ def test_pushed_tip_is_delivered_but_not_merged_back():
     _git(wt, "push", "-q", "origin", "HEAD:mr-source")
     _worktree._MERGE_CACHE.clear()
 
-    pushed = _worktree.merge_status(d, wt, br)
+    pushed = _worktree.merge_status(d, wt, br, target_branch="main")
     assert pushed["pushed"] is True and pushed["ahead"] == 0, pushed
+    assert pushed["delivered"] is True, pushed
     assert pushed["merged"] is False and pushed["local_ahead"] == 1, pushed
+    assert pushed["target_ahead"] == 1, pushed
 
     open(os.path.join(wt, "mr.txt"), "a").write("local only\n")
     _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "local only")
-    local = _worktree.merge_status(d, wt, br)
+    local = _worktree.merge_status(d, wt, br, target_branch="main")
     assert local["pushed"] is False and local["merged"] is False, local
     assert local["ahead"] == 1 and local["local_ahead"] == 2, local
 
@@ -98,6 +124,15 @@ def test_cache_keyed_on_tip_and_mtime():
     _git(wt, "add", "-A"); _git(wt, "commit", "-q", "-m", "more")  # tip moves
     c = _worktree.merge_status(d, wt, br)
     assert c is not a and c["ahead"] == 1, (a, c)
+
+
+def test_cache_is_separate_per_recorded_target():
+    d = _setup()
+    wt, br = _worktree_add(d, "targets")
+    main = _worktree.merge_status(d, wt, br, target_branch="main")
+    missing = _worktree.merge_status(d, wt, br, target_branch="missing")
+    assert main is not missing
+    assert main["merged"] is True and missing["merged"] is False
 
 
 def test_ttl_refreshes_uncommitted_edit():

@@ -122,7 +122,7 @@ def create_linked_worktree(main_repo: str, path: str, branch: str, timeout=20):
         return False, str(exc), False
 
 
-_MERGE_CACHE: dict = {}   # worktree_path -> (tip, index_mtime, ts, result)
+_MERGE_CACHE: dict = {}   # (worktree_path, target_branch) -> (tip, index_mtime, ts, result)
 _MERGE_TTL = 8.0          # wall-clock ceiling so UNCOMMITTED edits surface too
 
 
@@ -155,18 +155,24 @@ def _ahead_of_refs(main_repo: str, tip: str, refs: list[str]) -> int:
         return 0
 
 
-def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
+def merge_status(main_repo: str, worktree: str, branch: str,
+                 target_branch: str | None = None, _now=time.time,
                  force: bool = False):
     """Describe merge state separately from durable delivery and worktree dirt.
 
-    Returns {merged, pushed, ahead, local_ahead, dirty} or None.
-      - merged: the tip is contained in another LOCAL branch, or there are no
-        commits unique to this branch relative to local branches.
+    Returns {merged, pushed, delivered, ahead, local_ahead, target_ahead,
+    target_branch, dirty} or None.
+      - merged: the tip is contained in the recorded merge-back target. Legacy
+        cards without a target retain the old any-other-local-branch fallback.
       - pushed: the tip is contained in a remote-tracking ref.
+      - delivered: the tip is contained in any other local/remote ref. More
+        specific merged/pushed facts take display precedence.
       - ahead: commits unreachable from every other local/remote ref (what
         destructive close would lose).
       - local_ahead: commits not in another local branch (what merge-back can
-        still land, even when the same tip has already been pushed).
+        still preserve under the legacy model).
+      - target_ahead: commits in the child but not its recorded target; this is
+        the exact merge-button/merged-state fact. None for legacy/missing refs.
       - dirty:  uncommitted changes in the worktree (lost on `worktree remove`).
     Cache invalidates on tip move (a commit), on .git mtime change, OR after
     _MERGE_TTL seconds — the last is essential: UNCOMMITTED edits move neither
@@ -183,7 +189,9 @@ def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
     except OSError:
         idx_mtime = 0.0
     now = _now()
-    cached = _MERGE_CACHE.get(worktree)
+    target_branch = (target_branch or "").strip()
+    cache_key = (worktree, target_branch)
+    cached = _MERGE_CACHE.get(cache_key)
     if (not force and cached and cached[0] == tip and cached[1] == idx_mtime
             and now - cached[2] < _MERGE_TTL):
         return cached[3]
@@ -197,16 +205,29 @@ def merge_status(main_repo: str, worktree: str, branch: str, _now=time.time,
         main_repo, branch, remote_roots, contains=tip)
     local_ahead = _ahead_of_refs(main_repo, tip, local_refs)
     ahead = _ahead_of_refs(main_repo, tip, local_refs + remote_refs)
+    target_ref = "refs/heads/" + target_branch if target_branch else ""
+    target_exists = bool(
+        target_ref
+        and _git(main_repo, "rev-parse", "--verify", "--quiet", target_ref)
+    )
+    target_ahead = (_ahead_of_refs(main_repo, tip, [target_ref])
+                    if target_exists else None)
     # 含未跟踪文件(不要 -uno):未保存的变更也是变更 —— worktree remove 同样会
     # 丢掉它们,且必须和关闭守卫(同样数 ??)用同一把尺子,否则出现「徽章
     # ✓已合并、点 × 却拦未提交」的自相矛盾(真实案例:一个 fftest 未跟踪目录)。
     dirty = bool((_git(worktree, "status", "--porcelain") or "").strip())
     result = {
-        "merged": bool(local_contains) or local_ahead == 0,
+        "merged": (target_ahead == 0 if target_exists
+                   else (bool(local_contains) or local_ahead == 0)
+                   if not target_branch else False),
         "pushed": bool(remote_contains),
+        "delivered": bool(local_contains or remote_contains),
         "ahead": ahead,
         "local_ahead": local_ahead,
+        "target_ahead": target_ahead,
+        "target_branch": target_branch or None,
+        "target_exists": target_exists if target_branch else None,
         "dirty": dirty,
     }
-    _MERGE_CACHE[worktree] = (tip, idx_mtime, now, result)
+    _MERGE_CACHE[cache_key] = (tip, idx_mtime, now, result)
     return result

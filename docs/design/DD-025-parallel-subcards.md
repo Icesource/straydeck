@@ -126,11 +126,14 @@ concrete instruction selects the closure at the time it is needed:
 - “推进 MR / push 到分支” uses ordinary Git after confirming the exact remote and
   source branch. The child must not guess a target or default to pushing `main`.
 
-The UI tracks facts rather than modes. A tip contained by another local branch is
-“已合并”; a tip contained by a remote-tracking ref is “已推送”. Either is durable
-enough for local worktree deletion, while a later local-only commit becomes “未交付”
-and blocks close again. A remote push does not falsely hide the optional merge-back
-action because merge state and close safety are separate projections.
+The UI tracks facts rather than modes. The recorded fork/merge-back branch is the
+only authority for “已合并”; a tip contained by a remote-tracking ref is “已推送”.
+Reachability from any other local or remote ref is durable enough for local worktree
+deletion, while a later local-only commit becomes “未交付” and blocks close again.
+These projections deliberately stay separate: pushing, or merging into an unrelated
+local branch (shown as “其它分支”), does not falsely hide the optional merge-back action for the recorded
+target. Legacy cards that predate target recording retain the broad local-ref fallback
+until the user explicitly chooses a merge target.
 
 ### The red line (north star)
 
