@@ -61,9 +61,9 @@ const snapshot = {
   }],
   // Global assessments remain reasoning/audit data. An independent Card does
   // not get another visible AI explanation above its own triage summary.
-  family_assessments: [{ family_id: 'family-ux', contribution: '统一交互',
+  family_assessments: [{ family_id: 'family-ux', work_phrase: '统一三表面导航', contribution: '统一交互',
     diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
-  { family_id: 'family-reading', contribution: '建立每周精读输入节奏',
+  { family_id: 'family-reading', work_phrase: '挑选本周精读', contribution: '建立每周精读输入节奏',
     diagnosis: { kind: 'waiting', text: '本周候选材料已经收齐，等待选择三篇。' } }],
   relations: [{ from_family_id: 'family-life', to_family_id: 'family-ux', type: 'validates', text: '生命周期边界验证子卡状态不会覆盖父卡。' }],
   portfolio_suggestions: [],
@@ -138,6 +138,8 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-direct-cards .row[data-id="family-shell"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
+  await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-name')).toHaveText('统一三表面导航');
+  await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-name')).not.toHaveText('统一 Card 导航');
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
   // AI structure is visible at L1: the overview is a relationship map, not a
   // flat Card directory whose only useful information is hidden behind click.
@@ -152,6 +154,7 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.mind-lens')).toContainText('统一注意力驾驶舱');
   await expect(page.locator('.mind-lens')).toContainText('子卡状态不会覆盖父卡');
   await page.locator('.mfamily-leaf[data-family-id="family-reading"]').hover();
+  await expect(page.locator('.mind-lens-title')).toHaveText('阅读队列');
   await expect(page.locator('.mind-lens')).toContainText('等待选择三篇');
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   await page.locator('.mnode[data-ws="desktop-shell"]').click();
@@ -191,9 +194,12 @@ test('one stable AI order drives projects, families, children and the mindmap', 
 
   const project=page.locator('.proj[data-ws="claude-stray"]');
   const boardFamilies=await project.locator('.row[data-id] .name .t').allTextContents();
-  const mindFamilies=await page.locator('.mbranch[data-ws="claude-stray"] .mleaf').evaluateAll(nodes=>nodes.map(node=>node.querySelector('.mleaf-name').textContent));
+  const boardFamilyIds=await project.locator('.row[data-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.id));
+  const mindFamilyIds=await page.locator('.mbranch[data-ws="claude-stray"] .mfamily-leaf').evaluateAll(nodes=>nodes.map(node=>node.dataset.familyId));
   expect(boardFamilies).toEqual(['DD-059 生命周期', '统一 Card 导航', '阅读队列']);
-  expect(mindFamilies).toEqual(boardFamilies);
+  // The same stable Card ids drive both surfaces even though the board keeps
+  // precise Card names while the map uses globally-disambiguated work phrases.
+  expect(mindFamilyIds).toEqual(boardFamilyIds);
 
   const childOrder=await project.locator('.row[data-id="family-ux"] ~ .subcards .subrow').evaluateAll(nodes=>nodes.map(node=>node.dataset.cardId));
   const mindChildOrder=await page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot').evaluateAll(nodes=>nodes.map(node=>node.dataset.cardId));

@@ -150,7 +150,7 @@
   .mleaves.mstructured{flex-direction:column;gap:5px;max-width:680px}
   .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
   .mleaf{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:160px;padding:2px 7px;border:0;background:transparent;color:var(--ink-dim);font:10.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;min-width:0;flex-direction:column}.mleaf-name{overflow:hidden;text-overflow:ellipsis}
+  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;min-width:0;flex-direction:column}.mleaf-name{overflow:hidden;text-overflow:ellipsis;letter-spacing:.01em}
   .mleaf-kids{display:flex;align-items:center;gap:3px;padding:0 5px 0 2px;border-left:1px solid var(--hair-soft)}
   .mchild-dot{appearance:none;display:flex;align-items:center;justify-content:center;width:13px;height:19px;padding:0;border:0;background:transparent;cursor:pointer;opacity:.88}.mchild-dot:hover{opacity:1;transform:scale(1.15)}
   .mline{display:flex;align-items:flex-start;gap:8px;min-width:0}
@@ -2536,12 +2536,15 @@
     const defaultWs=(projs.find(p=>p.current)||main[0]||side[0]||{}).ws;
     const familyContext=(p,r)=>{for(const goal of p.map&&Array.isArray(p.map.goals)?p.map.goals:[]){const member=(goal.members||[]).find(item=>item.family_id===r.id);if(member&&member.role)return member.role;}const a=workMapFamilyAssessment(r.id);return a&&a.contribution||'';};
     const familyDiagnosis=r=>{const a=workMapFamilyAssessment(r.id);return a&&a.diagnosis&&a.diagnosis.text||r.reason||r.progress||'暂无新的处境判断';};
+    // The map uses a globally disambiguated work phrase, not the Card title or
+    // a frontend-truncated summary. Missing/old snapshots safely retain names.
+    const familyPhrase=r=>{const a=workMapFamilyAssessment(r.id),value=a&&String(a.work_phrase||'').trim();return value||r.name||cardRoute(r).slice(0,8);};
     const lensAttrs=(kind,title,copy,meta='')=>` data-lens-kind="${esc(kind)}" data-lens-title="${esc(title||'')}" data-lens-copy="${esc(copy||'')}" data-lens-meta="${esc(meta||'')}"`;
     const family=(p,r)=>{const rootSid=cardRoute(r);
       const current=!!activeFamilyId&&r.id===activeFamilyId;
       const children=orderedChildren(r),kids=children.map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}"${lensAttrs('子卡',c.name||'子卡',c.reason||c.progress||'暂无进展摘要',cardBandText(c))} title="${esc((c.name||'子卡')+' · '+cardBandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
-      const diagnosis=familyDiagnosis(r),meta=cardBandText(r)+(children.length?` · ${children.length} 子卡`:'');
-      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}"${lensAttrs('CARD',r.name||rootSid.slice(0,8),diagnosis,meta)} title="${esc((r.name||'')+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span class="mleaf-text"><span class="mleaf-name">${esc(r.name||rootSid.slice(0,8))}</span></span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
+      const diagnosis=familyDiagnosis(r),meta=cardBandText(r)+(children.length?` · ${children.length} 子卡`:''),phrase=familyPhrase(r),cardName=r.name||rootSid.slice(0,8);
+      return `<span class="mfamily-leaf${current?' current':''}" data-family-id="${esc(r.id||rootSid)}"><button class="mleaf" data-sid="${esc(rootSid)}" data-card-id="${esc(r.id||'')}"${lensAttrs('CARD',cardName,diagnosis,meta)} title="${esc(cardName+' · '+phrase+' · '+cardBandText(r))}">${statusIcon(r.band,9)}<span class="mleaf-text"><span class="mleaf-name">${esc(phrase)}</span></span></button>${kids?`<span class="mleaf-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;};
     const branch=p=>{const grouped=workThreadGroups(p),goal=grouped.threads.length===1?grouped.threads[0].goal.title:(grouped.threads.length?`${grouped.threads.length} 条工作线`:(p.map&&p.map.summary||'')),structured=grouped.threads.length>0;
       let leaves=p.rows.map(r=>family(p,r)).join('');
       if(structured){const parts=[];grouped.threads.forEach(thread=>{const relation=thread.relations&&thread.relations[0],copy=relation&&relation.text||thread.goal.assessment||thread.goal.outcome||'';parts.push({rank:Math.min(...thread.rows.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head"${lensAttrs('工作线',thread.goal.title||'共同目标',copy,`${thread.rows.length} 项`)}><b>工作线</b><span>${esc(thread.goal.title||'共同目标')}</span></span><div class="mline-leaves">${thread.rows.map(r=>family(p,r)).join('')}</div></div>`});});if(grouped.independent.length)parts.push({rank:Math.min(...grouped.independent.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head"${lensAttrs('分组','其他任务','这些 Card 暂无可靠的共同目标或依赖关系',`${grouped.independent.length} 项`)}><b>其他</b><span>独立 Card</span></span><div class="mline-leaves">${grouped.independent.map(r=>family(p,r)).join('')}</div></div>`});leaves=parts.sort((a,b)=>a.rank-b.rank).map(part=>part.html).join('');}

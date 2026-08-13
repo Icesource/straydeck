@@ -135,6 +135,7 @@ WorkMapSnapshot {
 
   family_assessments[] {       // 内部推理 / 审计，不直接替换 Card 分诊 UI
     family_id
+    work_phrase                // 脑图用稳定工作短语；动宾结构、同项目可区分
     contribution               // 已贡献或正在交付什么
     diagnosis {
       kind                     // advancing | blocked | awaiting_decision |
@@ -166,6 +167,7 @@ WorkMapSnapshot {
 - 工作线顺序取其第一个 family 的顺序，因此目标摘要、family 和子卡不会形成三套互相冲突的排名；
 - 模型只能复用输入中已有的 `goal_id`；新目标候选不携带稳定 ID，由 GoalMatcher 匹配或分配；
 - `role / diagnosis / relation` 必须引用事实证据；每个 active family 恰有一份 assessment；assessment 只服务结构推理、记忆与审计，不能直接替换 Card 分诊摘要；
+- `work_phrase` 由全局梳理 AI 根据单卡分诊事实生成，中文通常 6–10 字，优先使用“动作 + 对象”，不得机械截断 Card 名或进展摘要，不重复机械状态；同一项目内必须可区分，只有新的 Work Map 快照或用户触发“AI 重新梳理”才可改变；旧快照缺失时 UI 回退到稳定 Card 名；
 - 不需要聚类的 family 进入 `independent`，禁止为了版面整齐硬编目标或关系；
 - 关系只连接 family，不连接子卡，也不取代 Card hierarchy。
 
@@ -298,6 +300,7 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 - 目标只作为工作线标题出现；脑图仅给工作线提示，不成为必须点击的目录，因此从项目到子卡最多一次点击；
 - 脑图仍负责全局空间记忆，但 family 叶子旁始终显示子卡机械状态点，父卡和子卡都可直接进入；
 - 脑图采用稳定地图加单一信息透镜：地图常驻显示全部项目、真实工作线、family 名称、父卡 own 状态与子卡机械状态点，任何悬停或点击都不能改变节点位置和密度；
+- 脑图 family 节点优先显示 `work_phrase` 而不是 Card 名；精确 Card 名、完整诊断和子卡数量进入共享透镜，兼顾一眼可懂与身份可追溯；
 - 工作线、项目、family 或子卡获得悬停 / 键盘焦点时，只更新脑图下方同一个共享透镜：工作线显示整体处境与关键关系，Card 显示机械状态与当前诊断；AI 解释不得散落在图中，也不得逐 Card 常驻复制进展摘要；
 - 项目节点点击只定位到下方看板；Card 与子卡入口始终一击进入，脑图没有原地展开模式；
 - 展开项目沿用既有主卡行与嵌套子卡行；Card 行继续显示既有卡片分诊摘要，全局 AI 不替换、不复述；
