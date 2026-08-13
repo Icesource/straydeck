@@ -60,6 +60,24 @@ const TRIAGE_DATA = {
   } },
 };
 
+const WORK_MAP_DATA = {
+  ...DATA,
+  config: { work_map_snapshot: {
+    run_id: 'work-map-test-1', state: 'current', memory_revision: 2,
+    active_card_id: 'c5a', focus_card_ids: ['c5a', 'c1', 'c3', 'c6', 'c7'],
+    projects: [{ project_key: 'claude-stray', summary: '可靠、连贯的注意力驾驶舱',
+      goals: [{ goal_id: 'goal-desktop', title: '稳定的原生工作入口',
+        outcome: '工作面和灵动岛在真实 macOS 场景可用',
+        assessment: '当前被真机验收阻塞',
+        members: [{ family_id: 'c5', role: '负责桌面入口与三表面语义一致' }] }],
+      independent_family_ids: [] }],
+    family_assessments: [{ family_id: 'c5', contribution: '桌面入口',
+      diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待全屏 Space 真机验收。' } }],
+    relations: [{ from_family_id: 'c5', to_family_id: 'c1', type: 'blocks',
+      text: '真机窗口验收约束下一步展开行为。' }],
+  } },
+};
+
 async function mount(page, { data = DATA, live = LIVE } = {}) {
   await page.addInitScript(({ data, live }) => {
     window.__MOCK_CALLS = [];
@@ -132,19 +150,25 @@ test('L1 微型家族图:7张主卡有短名,下排用2个小点显示子卡状�
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
 });
 
-test('DD-060: L1 当前焦点、L2 工作面切换，继续展开直接进入看板', async ({ page }) => {
-  await mount(page, { data: TRIAGE_DATA, live: LIVE });
+test('DD-060: L1 当前 Card、L2 当前脉络切片，继续展开直接进入看板', async ({ page }) => {
+  await mount(page, { data: WORK_MAP_DATA, live: LIVE });
 
   await expect(page.locator('#spectrum .triage-glance')).toContainText('DD-044');
   await expect(page.locator('#spectrum .triage-glance')).toContainText('等你 2');
-  await expect(page.locator('#l2title')).toContainText('工作面 · 5 张');
-  await expect(page.locator('#l2list .next-line')).toContainText('HSF E2E 仓库规范梳理');
-  await expect(page.locator('#l2list .focus-switch')).toHaveCount(5);
-  await expect(page.locator('#l2list .focus-switch.current')).toContainText('DD-044');
-  await expect(page.locator('#l2more')).toContainText('打开看板');
-  await expect(page.locator('#l2list')).not.toContainText('现在');
-  await expect(page.locator('#l2list')).not.toContainText('保持');
-  await expect(page.locator('#l2list')).not.toContainText('稍后');
+  await expect(page.locator('#l2title')).toContainText('当前工作脉络');
+  await expect(page.locator('#l2list .context-slice')).toContainText('claude-stray');
+  await expect(page.locator('#l2list .context-slice')).toContainText('稳定的原生工作入口');
+  await expect(page.locator('#l2list .context-slice')).toContainText('DD-044 桌面壳');
+  await expect(page.locator('#l2list .ctx-role')).toContainText('负责桌面入口与三表面语义一致');
+  await expect(page.locator('#l2list .ctx-diagnosis')).toContainText('等待全屏 Space 真机验收');
+  await expect(page.locator('#l2list .ctx-relation')).toContainText('约束下一步展开行为');
+  await expect(page.locator('#l2list .focus-switch')).toHaveCount(0);
+  await expect(page.locator('#l2more')).toContainText('查看完整工作脉络');
+
+  await page.evaluate(() => window.__island.setLevel(2));
+  await page.locator('#l2list .context-slice').click();
+  const workSurface = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
+  expect(workSurface.find(c => c.args.sid === 's5a')).toBeTruthy();
 
   await page.evaluate(() => window.__island.setLevel(2));
   await page.locator('#l2more .l3link').click();

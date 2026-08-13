@@ -4,10 +4,10 @@
 Usage: seed.py <cache_dir> [lang]
 
 This is intentionally obvious mock data: 12 root Card families, 15 children,
-mixed Attention states, a five-Card focus set and one revisioned global triage
-snapshot.  It exists to evaluate attention scheduling, cross-family one-hop
-navigation and parent/child state isolation; it never reads or writes the
-user's production cache.
+mixed Attention states, a five-Card focus set and one revisioned global Work
+Map snapshot.  It exists to evaluate structural sensemaking, cross-family
+one-hop navigation and parent/child state isolation; it never reads or writes
+the user's production cache.
 """
 from __future__ import annotations
 
@@ -244,97 +244,177 @@ FOCUS_CARD_IDS = [
 ACTIVE_CARD_ID = "card::mock-macos"
 
 
-def triage_snapshot() -> dict:
-    """Return a complete, deterministic DD-060 presentation fixture.
+def work_map_snapshot() -> dict:
+    """Return a complete, deterministic DD-060 Work Map fixture."""
 
-    The two repeated-view examples are deliberate: repeated viewing is only an
-    evidence fact.  A real blocker keeps macOS in ``now``; the reading queue is
-    suggested for ``later`` only because the same observation is combined with
-    no deadline, dependency or progress.
-    """
-    now = {
-        "macos": (
-            0,
-            "重要但缺少真机环境；4 次查看未推进不是降权证据",
-            ["engagement.views_7d=4", "progress.blocker=real_macos"],
-        ),
-        "lifecycle": (
-            1,
-            "回归结果已经完成，查看后可释放两条后续工作",
-            ["lifecycle.agent_activity=done_unread", "progress.tests=green"],
-        ),
-        "island-l2": (
-            2,
-            "这个方向选择会阻塞灵动岛与看板的同构实现",
-            ["lifecycle.agent_activity=needs_user", "progress.blocks=island_l3"],
-        ),
+    family_diagnoses = {
+        "unified-ux": ("advancing", "信息架构已收束，正在用真实前端验证三表面同构。"),
+        "lifecycle": ("wrapping_up", "核心回归已绿，剩余样本边界与清理矩阵待收口。"),
+        "performance": ("advancing", "高频热路径在预算内，继续观察工作面首帧。"),
+        "macos": ("blocked", "浏览器契约已绿；受全屏 Space 真机候选窗验收阻塞。"),
+        "island": ("awaiting_decision", "等待确认 L2 的当前脉络密度，再推进展开行为。"),
+        "multi-mac": ("quiet", "局域网路径稳定，目前没有新的推进需求。"),
+        "companion": ("quiet", "跨端命令通道稳定，暂时保持独立任务。"),
+        "sse": ("wrapping_up", "revision 新鲜度门禁已覆盖，等待查看最终结果。"),
+        "sqlite": ("awaiting_decision", "迁移已完成，等待确认 24 小时连接平台期。"),
+        "weekly": ("quiet", "本周规则稳定，按周维护即可。"),
+        "reading": ("awaiting_decision", "需要选择三篇本周精读材料；多次打开本身不降低价值。"),
+        "game": ("quiet", "用户明确暂缓到周末，子卡实验可后台继续。"),
     }
-    keep = {
-        "unified-ux": "主卡自身闲置，但当前 family 仍有两条活跃子线",
-        "ux-surface": "实现已完成，等待同一轮原型走查",
-        "ux-board": "验证正在运行，不需要打断用户",
-        "ux-island": "仍在聚焦台；方向确认由更具体的 L2 子卡承接",
-        "lifecycle-stop": "样本边界重要，但不高于已完成结果的查看",
-        "lifecycle-cleanup": "后台矩阵正在收敛，保持观察即可",
-        "performance": "在聚焦台中持续推进，当前无需用户输入",
-        "performance-hook": "报告待看，但没有阻塞当前路径",
-        "island": "实现正在运行，等待 L2 决策后再提升",
-        "sqlite": "迁移已完成，仍在 24 小时观察窗内",
-        "sqlite-fd": "观测窗口的决策可在本轮重点之后处理",
-        "sse": "回归完成，保持本周内查看",
-    }
-    later = {
-        "reading": "7 天打开 5 次仍未推进，且没有 deadline 或依赖；建议移出聚焦台",
-        "game": "明确暂缓到周末，不占据工作日注意力",
-        "game-input": "兴趣实验在跑，但不打断当前主线",
-    }
-    items = []
-    for index, item in enumerate(CARDS):
-        slug = item["slug"]
-        if slug in now:
-            lane = "now"
-            rank, rationale, evidence = now[slug]
-            confidence = 0.91 - index * 0.001
-        elif slug in keep:
-            lane = "keep"
-            rank = sum(1 for candidate in items if candidate["lane"] == lane)
-            rationale = keep[slug]
-            evidence = [f"lifecycle.agent_activity={item['activity']}", "progress.recent=true"]
-            confidence = 0.82
-        else:
-            lane = "later"
-            rank = sum(1 for candidate in items if candidate["lane"] == lane)
-            rationale = later.get(slug, "当前没有阻塞、期限或聚焦台承诺，先保留在库存")
-            evidence = [f"lifecycle.agent_activity={item['activity']}", "focus.member=false"]
-            confidence = 0.76
-        focus_suggestion = None
-        if item["id"] in FOCUS_CARD_IDS:
-            focus_suggestion = "remove" if slug == "reading" else "keep"
-        items.append(
+    assessments = []
+    for slug, (kind, text) in family_diagnoses.items():
+        assessments.append(
             {
-                "card_id": item["id"],
-                "card_revision": 3,
-                "lane": lane,
-                "rank": rank,
-                "rationale": rationale,
-                "evidence_refs": evidence,
-                "confidence": round(confidence, 2),
-                "focus_suggestion": focus_suggestion,
+                "family_id": f"card::mock-{slug}",
+                "contribution": {
+                    "unified-ux": "定义并验证统一的 Card 导航与注意力表达",
+                    "lifecycle": "提供不可被 AI 越权的 Card 事实边界",
+                    "performance": "保证日常切换不会被工具延迟打断",
+                    "macos": "验证桌面工作面的真实输入与焦点体验",
+                    "island": "把当前工作脉络压缩到常驻入口",
+                    "multi-mac": "保持多控制面数据边界清楚",
+                    "companion": "打通桌面与浏览器的有限命令联动",
+                    "sse": "保证各 WebView 只接受更新的 Card 事实",
+                    "sqlite": "收敛唯一权威控制面",
+                    "weekly": "维护完成区与周节奏",
+                    "reading": "维护个人资料输入",
+                    "game": "探索独立的兴趣交互原型",
+                }[slug],
+                "diagnosis": {
+                    "kind": kind,
+                    "text": text,
+                    "evidence_refs": [f"family::{slug}.progress", f"family::{slug}.lifecycle"],
+                    "confidence": 0.86,
+                },
             }
         )
     return {
-        "run_id": "triage-mock-20260812-01",
-        "input_digest": "mock:12-families:27-cards:revision-7",
-        "memory_revision": 4,
+        "run_id": "work-map-mock-20260813-01",
+        "input_digest": "mock:12-families:27-cards:revision-8",
+        "memory_revision": 5,
         "generated_at": iso(1),
         "state": "current",
-        "global_summary": "先处理一个真实环境阻塞，再查看一份已完成结果；其余运行项不打断。",
+        "projects": [
+            {
+                "project_key": "claude-stray",
+                "summary": "让 Stray 成为可靠、连贯的注意力驾驶舱。",
+                "goals": [
+                    {
+                        "goal_id": "goal::coherent-attention-cockpit",
+                        "title": "统一注意力驾驶舱",
+                        "outcome": "用户能沿同一工作脉络理解全局、切换当前 Card，并在余光中知道卡点。",
+                        "assessment": "结构模型已成形；当前要验证单列工作脉络、唯一工作面导航与岛的渐进压缩。",
+                        "confidence": 0.93,
+                        "evidence_refs": ["dd::060", "prototype::three-surfaces"],
+                        "members": [
+                            {"family_id": "card::mock-unified-ux", "role": "重构三个表面的共同信息架构"},
+                            {"family_id": "card::mock-lifecycle", "role": "守住 Card 身份与父子状态边界"},
+                            {"family_id": "card::mock-performance", "role": "保证频繁切换与热读足够即时"},
+                        ],
+                    }
+                ],
+                "independent_family_ids": [],
+            },
+            {
+                "project_key": "desktop-shell",
+                "summary": "让桌面入口在真实 macOS 场景中稳定、轻量。",
+                "goals": [
+                    {
+                        "goal_id": "goal::native-work-surface",
+                        "title": "稳定的原生工作入口",
+                        "outcome": "工作面、灵动岛和中文输入在真实多 Space 环境中保持可用。",
+                        "assessment": "浏览器交互已可验证；当前被真机候选窗验收和 L2 信息密度决策卡住。",
+                        "confidence": 0.91,
+                        "evidence_refs": ["dd::044", "dd::051", "dd::052"],
+                        "members": [
+                            {"family_id": "card::mock-macos", "role": "负责真机焦点与中文 IME 验收"},
+                            {"family_id": "card::mock-island", "role": "把当前脉络压缩成常驻入口"},
+                        ],
+                    }
+                ],
+                "independent_family_ids": ["card::mock-multi-mac", "card::mock-companion"],
+            },
+            {
+                "project_key": "control-plane",
+                "summary": "用 revisioned SQLite 控制面承载唯一事实。",
+                "goals": [
+                    {
+                        "goal_id": "goal::authoritative-control-plane",
+                        "title": "完成权威控制面收口",
+                        "outcome": "所有界面读取同一份可拒绝陈旧覆盖的 Card 事实。",
+                        "assessment": "迁移和新鲜度门禁已完成，处于最终查看与观察窗。",
+                        "confidence": 0.95,
+                        "evidence_refs": ["dd::059", "sse::revision-gate"],
+                        "members": [
+                            {"family_id": "card::mock-sse", "role": "验证跨 WebView 的 revision 新鲜度"},
+                            {"family_id": "card::mock-sqlite", "role": "收敛存储、连接与迁移边界"},
+                        ],
+                    }
+                ],
+                "independent_family_ids": [],
+            },
+            {
+                "project_key": "个人效率",
+                "summary": "维护个人输入与完成节奏。",
+                "goals": [],
+                "independent_family_ids": ["card::mock-weekly", "card::mock-reading"],
+            },
+            {
+                "project_key": "兴趣实验",
+                "summary": "与主线解耦的交互探索。",
+                "goals": [],
+                "independent_family_ids": ["card::mock-game"],
+            },
+        ],
+        "family_assessments": assessments,
+        "relations": [
+            {
+                "from_family_id": "card::mock-lifecycle",
+                "to_family_id": "card::mock-unified-ux",
+                "type": "validates",
+                "text": "生命周期边界验证导航不会把子卡状态覆盖到父卡。",
+                "evidence_refs": ["test::parent-own-activity"],
+                "confidence": 0.94,
+            },
+            {
+                "from_family_id": "card::mock-performance",
+                "to_family_id": "card::mock-unified-ux",
+                "type": "validates",
+                "text": "工作面首帧预算决定统一导航能否高频使用。",
+                "evidence_refs": ["dd::052"],
+                "confidence": 0.9,
+            },
+            {
+                "from_family_id": "card::mock-macos",
+                "to_family_id": "card::mock-island",
+                "type": "blocks",
+                "text": "真机窗口与 IME 验收约束灵动岛的展开和回焦行为。",
+                "evidence_refs": ["native::full-screen-space"],
+                "confidence": 0.92,
+            },
+            {
+                "from_family_id": "card::mock-sse",
+                "to_family_id": "card::mock-sqlite",
+                "type": "validates",
+                "text": "revision 覆盖回归验证 SQLite 热读不会被旧事件回滚。",
+                "evidence_refs": ["test::revision-overlay"],
+                "confidence": 0.96,
+            },
+        ],
+        "portfolio_suggestions": [
+            {
+                "title": "跨端 Stray 体验一致性",
+                "project_keys": ["claude-stray", "desktop-shell"],
+                "family_ids": ["card::mock-unified-ux", "card::mock-macos", "card::mock-island"],
+                "rationale": "三个 family 共同决定从主看板到桌面入口的认知连续性；建议由用户确认是否建立外层组合。",
+                "confidence": 0.8,
+            }
+        ],
         # Fixture-only copy of the authoritative Workbench read model.  The UI
-        # still treats Workbench as owner; this makes all three static surfaces
-        # render the same five-Card focus set before a terminal sync finishes.
+        # still treats Workbench as owner; this makes the static surfaces render
+        # the same five-Card focus set before a terminal sync finishes.
         "focus_card_ids": FOCUS_CARD_IDS,
         "active_card_id": ACTIVE_CARD_ID,
-        "items": items,
     }
 
 
@@ -386,8 +466,8 @@ def seed() -> None:
         "default_agent": "codex",
         "main_workspaces": ["claude-stray", "desktop-shell", "control-plane"],
         "mock_scenario": True,
-        "mock_label": "隔离 MOCK · 隐形注意力镜头 / 5 Card 工作面",
-        "triage_snapshot": triage_snapshot(),
+        "mock_label": "隔离 MOCK · 12 个 family / 全局工作脉络 / 5 Card 工作面",
+        "work_map_snapshot": work_map_snapshot(),
     }
     (CACHE / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -469,7 +549,7 @@ def seed() -> None:
                 ),
             )
 
-    # All 27 Cards remain addressable through the board/Atlas. Workbench owns
+    # All 27 Cards remain addressable through the board/Work Map. Workbench owns
     # only the user's finite focus set and keeps its stable mixed root/child
     # order across activation.
     order = FOCUS_CARD_IDS

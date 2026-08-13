@@ -201,6 +201,47 @@
   .band.attention-tail-open .attention-tail-toggle::before{transform:rotate(90deg)}
   .attention-tail-rows{display:none;opacity:.72}.band.attention-tail-open .attention-tail-rows{display:block}
   .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
+
+  /* DD-060 Work Map prototype: one calm hierarchy, not an atlas plus a second
+     inventory. AI adds goals, roles and relations; Card state remains DD-059. */
+  .board.workmap-board{max-width:1320px;padding-top:18px}
+  .wm-overview{display:flex;align-items:flex-end;gap:14px;margin:0 0 18px;padding:0 4px 13px;border-bottom:1px solid var(--hair-soft)}
+  .wm-overview-copy{min-width:0}.wm-eyebrow{font:9px var(--mono);letter-spacing:.12em;color:var(--run)}
+  .wm-overview h2{margin:4px 0 0;font-size:18px;font-weight:650;letter-spacing:.01em;color:var(--ink)}
+  .wm-overview-meta{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--ink-faint);font:10px var(--mono);white-space:nowrap}
+  .wm-fact-key{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border:1px solid var(--hair-soft);border-radius:999px}
+  .wm-project{margin:0 0 24px}
+  .wm-project-head{display:grid;grid-template-columns:minmax(180px,28%) minmax(0,1fr) auto;align-items:baseline;gap:18px;padding:0 5px 8px;border-bottom:1px solid var(--hair)}
+  .wm-project-name{font:600 13px var(--mono);color:var(--ink)}.wm-project-summary{font-size:11.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wm-project-count{font:10px var(--mono);color:var(--ink-faint)}
+  .wm-goal{position:relative;margin:5px 0 0;border-left:1px solid var(--hair-soft)}
+  .wm-goal.current{border-left-color:color-mix(in srgb,var(--run) 62%,transparent)}
+  .wm-goal-head{appearance:none;display:grid;grid-template-columns:16px minmax(210px,31%) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:54px;padding:7px 10px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+  .wm-goal-head:hover{background:linear-gradient(90deg,rgba(255,255,255,.025),transparent)}
+  .wm-goal-chev{font:10px var(--mono);color:var(--ink-faint);transition:transform .15s}.wm-goal:not(.open) .wm-goal-chev{transform:rotate(-90deg)}
+  .wm-goal-title{display:flex;min-width:0;flex-direction:column;gap:3px}.wm-goal-title b{font-size:13px;font-weight:630;color:var(--ink)}
+  .wm-goal-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
+  .wm-goal-assessment{min-width:0;font-size:11.5px;line-height:1.45;color:var(--ink-dim)}
+  .wm-goal-tag{padding:2px 7px;border:1px solid var(--hair-soft);border-radius:999px;font:9px var(--mono);color:var(--ink-faint);white-space:nowrap}
+  .wm-goal:not(.open) .wm-goal-body{display:none}.wm-goal-body{padding:0 10px 5px 35px}
+  .wm-family{position:relative;border-top:1px solid var(--hair-soft)}.wm-family:first-child{border-top:0}
+  .wm-family.current{margin:2px 0;border:1px solid color-mix(in srgb,var(--run) 25%,transparent);border-radius:8px;background:color-mix(in srgb,var(--run) 4%,transparent)}
+  .wm-family-head{appearance:none;display:grid;grid-template-columns:18px minmax(205px,28%) minmax(150px,24%) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+  .wm-family-head:hover{background:rgba(255,255,255,.025)}.wm-family-name{min-width:0;display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:var(--ink)}
+  .wm-family-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wm-family-role{font-size:10.5px;color:var(--ink-faint);line-height:1.35}
+  .wm-family-diagnosis{min-width:0;font-size:11px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wm-family[data-diagnosis="blocked"] .wm-family-diagnosis,.wm-family[data-diagnosis="awaiting_decision"] .wm-family-diagnosis{color:var(--needs)}
+  .wm-family-mech{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}.wm-family-chev{font:10px var(--mono);color:var(--ink-faint);transition:transform .15s}.wm-family:not(.open) .wm-family-chev{transform:rotate(-90deg)}
+  .wm-family-detail{display:none;margin:0 8px 8px 36px;padding:5px 7px;border:1px solid var(--hair-soft);border-radius:7px;background:rgba(12,12,16,.2)}.wm-family.open .wm-family-detail{display:block}
+  .wm-card-link{appearance:none;display:grid;grid-template-columns:15px minmax(190px,28%) minmax(0,1fr) auto;align-items:center;gap:9px;width:100%;min-height:32px;padding:4px 7px;border:0;border-radius:5px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+  .wm-card-link:hover{background:var(--bg-row-hover)}.wm-card-link.child{padding-left:18px}.wm-card-kind{font:8.5px var(--mono);color:var(--ink-faint)}
+  .wm-card-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--ink-dim)}.wm-card-link.current .wm-card-name{color:var(--run)}
+  .wm-card-progress{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}.wm-card-time{font:9.5px var(--mono);color:var(--ink-faint)}
+  .wm-relation{display:flex;align-items:center;gap:7px;margin:0 8px 7px 43px;color:var(--ink-faint);font-size:10.5px}.wm-relation i{font-style:normal;color:var(--run)}
+  .wm-independent{margin:7px 0 0 35px}.wm-independent-label{padding:7px 8px 3px;font:9px var(--mono);letter-spacing:.08em;color:var(--ink-faint)}
+  .wm-portfolio{margin:6px 0 24px;padding:9px 12px;border-top:1px dashed var(--hair);color:var(--ink-faint);font-size:10.5px}.wm-portfolio b{color:var(--ink-dim);font-weight:550}
+  @media(max-width:980px){.board.workmap-board{padding-inline:16px}.wm-goal-head{grid-template-columns:16px minmax(180px,38%) minmax(0,1fr)}.wm-goal-tag{display:none}.wm-family-head{grid-template-columns:18px minmax(180px,38%) minmax(0,1fr) auto}.wm-family-role{display:none}.wm-project-head{grid-template-columns:minmax(150px,34%) minmax(0,1fr) auto}}
+  @media(max-width:700px){.wm-overview-meta,.wm-project-summary,.wm-family-diagnosis,.wm-card-progress{display:none}.wm-family-head{grid-template-columns:18px minmax(0,1fr) auto}.wm-card-link{grid-template-columns:15px minmax(0,1fr) auto}.wm-goal-head{grid-template-columns:16px minmax(0,1fr)}.wm-goal-assessment{display:none}.wm-goal-body{padding-left:16px}.wm-family-detail{margin-left:20px}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
@@ -546,8 +587,8 @@
     body.surface-mode .termbox{left:8px;top:4vh;width:calc(100vw - 16px);height:92vh}
     body.surface-mode .termside,body.surface-mode .termres{display:none}
   }
-  /* The tab strip remains the user's deliberately small focus set. The left
-     rail is only the active Card's family context, never another inventory. */
+  /* The left rail is the user's deliberately small focus set, grouped by
+     family. It exposes one-hop context without turning into full inventory. */
   body.surface-mode .tside-item{background:none;border:0;border-radius:7px;backdrop-filter:none;
     box-shadow:inset 2px 0 0 color-mix(in srgb,var(--connector) 62%,transparent);
     min-height:30px;padding:5px 9px;transition:background .14s,box-shadow .15s,transform .15s cubic-bezier(.34,1.4,.64,1)}
@@ -556,6 +597,8 @@
   body.surface-mode .tside-item.on{background:color-mix(in srgb,var(--run) 13%,transparent);
     box-shadow:inset 2.5px 0 0 var(--run)}
   body.surface-mode .tside-item .ts-name{color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.5)}
+  body.surface-mode .ts-focused{flex:none;padding:1px 4px;border-radius:4px;border:1px solid rgba(255,255,255,.08);font:8px var(--mono);color:var(--ink-faint)}
+  body.surface-mode .focus-member:not(.on){box-shadow:inset 2px 0 0 color-mix(in srgb,var(--run) 34%,transparent)}
   body.surface-mode .tside-item .ts-sub{color:var(--ink-dim);opacity:.95}
   body.surface-mode .tside-sub-h{color:var(--ink-dim)}
   body.surface-mode .reschip{background:none;border-radius:7px;
@@ -596,7 +639,11 @@
   body.surface-mode .family-nav-children .tside-item .ts-sub{display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item .ts-sub{display:block}
-  body.surface-mode .family-nav-group:not(.current){display:none}
+  body.surface-mode .family-nav-group:not(.current){display:block;opacity:.7}
+  body.surface-mode .family-nav-group:not(.current):hover{opacity:1}
+  body.surface-mode .family-nav-group:not(.current) .family-nav-children{display:block}
+  body.surface-mode .family-nav-group:not(.current) .tside-item{min-height:31px;padding-block:4px}
+  body.surface-mode .family-nav-group:not(.current) :is(.ts-rename,.ts-reload,.ts-close,.ts-merge,.mbadge){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
   body.surface-mode .family-nav-actions .tside-add{height:27px;margin:0;box-shadow:none;font-size:10.5px}
@@ -676,9 +723,11 @@
   body.surface-mode .reader-rail-scroll .reschip.loc:hover .rc-copy,body.surface-mode .reader-rail-scroll .reschip.loc:focus-visible .rc-copy{opacity:1;color:var(--ink-dim)}
   body.surface-mode .reader-rail-foot{display:block;margin-top:auto;padding:10px 12px;border-top:1px solid rgba(255,255,255,.055);color:rgba(216,217,225,.46);font-size:10.5px;line-height:1.5;background:rgba(20,20,25,.28)}
   body.surface-mode .termhead{height:44px;box-sizing:border-box;padding:0 10px;align-items:center;gap:5px}
-  body.surface-mode .termtabs{display:flex;order:-2;flex:1 1 auto;padding:7px 8px 0;gap:3px;align-self:stretch}
+  /* One visible Card navigator lives in the left rail. The durable Workbench
+     tabs stay rendered for state/order ownership but do not compete here. */
+  body.surface-mode .termtabs{display:none}
   .surface-card-title{display:none}
-  body.surface-mode .surface-card-title{display:none}
+  body.surface-mode .surface-card-title{display:flex;order:-2;flex:1 1 auto;align-items:center;gap:7px;padding:0 8px;min-width:0}
   body.surface-mode .surface-card-title .sct-family{min-width:0;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-faint);font-size:10.5px}
   body.surface-mode .surface-card-title .sct-sep{color:var(--hair)}
   body.surface-mode .surface-card-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:12px;font-weight:620}
@@ -1367,6 +1416,8 @@
   let RETRANS = null;       // card re-translation progress {running,done,total} — drives #syncbar, same as first-sync
   let CFG = {};             // cache/config.json passthrough (lang, main_workspaces …)
   let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
+  let WORKMAP = null;       // DD-060 project → optional goal → Card family explanation
+  const WM_GOAL_OPEN = new Set(), WM_FAMILY_OPEN = new Set(); let WM_DEFAULTS_SET=false;
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1650,7 +1701,7 @@
   // roll-up of a parent's children: counts by band for the parent's badge
   function subRollup(ch){const c={total:ch.length,needs:0,done:0,running:0};
     for(const r of ch){ if(r.band==='needs_you')c.needs++; else if(r.band==='done'||r.band==='done_unread')c.done++; else if(r.band==='running')c.running++; } return c;}
-  function renderCurrent(){ const v=document.body.dataset.view; if(v==='archive')return renderArchive(); v==='attention'?renderAttention():renderProject(); }
+  function renderCurrent(){ const v=document.body.dataset.view; if(v!=='project')board.classList.remove('workmap-board'); if(v==='archive')return renderArchive(); v==='attention'?renderAttention():renderProject(); }
   // 归档周视图:已完成/归档的工作按 ISO 周分组,每周一句话小结
   async function renderArchive(){
     mini.innerHTML='';
@@ -1689,6 +1740,7 @@
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
     (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+
+      JSON.stringify(WORKMAP?[WORKMAP.run_id,WORKMAP.input_digest,WORKMAP.state,WORKMAP.memory_revision,WORKMAP.active_card_id]:null)+
       JSON.stringify(TRIAGE?[TRIAGE.run_id,TRIAGE.input_digest,TRIAGE.state,TRIAGE.memory_revision,TRIAGE.focus_card_ids]:null)+
       (SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
@@ -1747,7 +1799,17 @@
       SYNC=(d&&d.sync)||{}; WORKER_OK=!(d&&d.worker&&d.worker.ok===false);
       CFG=(d&&d.config)||{};
       TRIAGE=(d&&d.triage_snapshot)||CFG.triage_snapshot||null;
+      WORKMAP=(d&&d.work_map_snapshot)||CFG.work_map_snapshot||null;
       document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
+      document.body.classList.toggle('workmap-enabled',!!(WORKMAP&&Array.isArray(WORKMAP.projects)));
+      // DD-060 changes the product's primary spatial model. Migrate once to
+      // Work Map while preserving every explicit view choice afterwards.
+      if(WORKMAP&&Array.isArray(WORKMAP.projects))try{
+        if(!localStorage.getItem('cockpit-workmap-view-mig')){
+          localStorage.setItem('cockpit-workmap-view-mig','1');localStorage.setItem('cockpit-view','project');
+          document.body.dataset.view='project';document.querySelectorAll('#viewtog button').forEach(b=>b.classList.toggle('on',b.dataset.v==='project'));
+        }
+      }catch(_){}
       const mockTag=document.getElementById('mockTag');
       if(mockTag){mockTag.hidden=!CFG.mock_scenario;mockTag.textContent=CFG.mock_label||'隔离 MOCK 数据';}
       const experienceBtn=document.getElementById('experienceBtn');
@@ -1921,7 +1983,12 @@
     const vt=document.getElementById('viewtog');
     if(vt){const m={project:['v_project','按项目','v_project_title','按项目 · 快捷键 1'],attention:['v_attention','按注意力','v_attention_title','按注意力 · 快捷键 2'],archive:['v_archive','归档','v_archive_title','归档 · 快捷键 3']};
       vt.querySelectorAll('button[data-v]').forEach(b=>{const e=m[b.dataset.v]; if(e){b.textContent=t(e[0],e[1]); b.title=t(e[2],e[3]);}});}
-    if(TRIAGE&&LANG!=='en'){
+    if(WORKMAP&&LANG!=='en'){
+      const attention=vt&&vt.querySelector('button[data-v="attention"]');
+      if(attention){attention.textContent='按状态';attention.title='严格按 DD-059 机械状态查看 · 快捷键 2';}
+      const project=vt&&vt.querySelector('button[data-v="project"]');
+      if(project){project.textContent='工作脉络';project.title='项目 → 目标 → Card family · 快捷键 1';}
+    } else if(TRIAGE&&LANG!=='en'){
       const attention=vt&&vt.querySelector('button[data-v="attention"]');
       if(attention){attention.textContent='AI 分诊';attention.title='全局 AI 分诊 · 快捷键 2';}
       const project=vt&&vt.querySelector('button[data-v="project"]');
@@ -2421,8 +2488,61 @@
       `${statusIcon(pcls,15)}<span class="pname">${esc(p.ws)}</span><span class="pcounts">${counts}</span>`+
       `<span class="pstrip">${strip}</span><span class="ptimer">${esc(p.rows[0].idle)}</span></div>`+
       `<div class="rows">`+p.rows.map(rowEl).join('')+`</div></section>`;}
+  function toggleWorkMapGoal(goalId){
+    WM_GOAL_OPEN.has(goalId)?WM_GOAL_OPEN.delete(goalId):WM_GOAL_OPEN.add(goalId);renderProject();
+  }
+  function toggleWorkMapFamily(familyId){
+    WM_FAMILY_OPEN.has(familyId)?WM_FAMILY_OPEN.delete(familyId):WM_FAMILY_OPEN.add(familyId);renderProject();
+  }
+  function renderWorkMap(){
+    if(!WORKMAP||!Array.isArray(WORKMAP.projects))return false;
+    const roots=new Map((DATA.rows||[]).map(r=>[r.id,r]));
+    const assessments=new Map((WORKMAP.family_assessments||[]).map(a=>[a.family_id,a]));
+    const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
+    const activeRow=findRowForSid(activeSid),activeFamilyId=activeRow&&(activeRow.parent_id||activeRow.id)||WORKMAP.active_card_id||'';
+    const goalEntries=[];
+    for(const project of WORKMAP.projects||[])for(const goal of project.goals||[])goalEntries.push({project,goal});
+    if(!WM_DEFAULTS_SET){
+      const current=goalEntries.find(entry=>(entry.goal.members||[]).some(m=>m.family_id===activeFamilyId));
+      if(goalEntries[0])WM_GOAL_OPEN.add(goalEntries[0].goal.goal_id);
+      if(current)WM_GOAL_OPEN.add(current.goal.goal_id);
+      if(activeFamilyId)WM_FAMILY_OPEN.add(activeFamilyId);
+      WM_DEFAULTS_SET=true;
+    }
+    const route=r=>r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';
+    const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
+    const relationByFrom=new Map();
+    for(const rel of WORKMAP.relations||[]){const list=relationByFrom.get(rel.from_family_id)||[];list.push(rel);relationByFrom.set(rel.from_family_id,list);}
+    const familyHtml=(familyId,role,independent=false)=>{
+      const root=roots.get(familyId);if(!root)return '';
+      const a=assessments.get(familyId)||{},diagnosis=a.diagnosis||{},kids=root.children||[];
+      const current=familyId===activeFamilyId,open=WM_FAMILY_OPEN.has(familyId),rs=route(root);
+      const activeKids=kids.filter(k=>['needs_you','done_unread','running'].includes(k.band));
+      const mechanical=`主卡 ${bandText(root)} · ${kids.length?kids.length+' 子':''}${activeKids.length?' · '+activeKids.length+' 活跃':''}`.replace(/ · $/,'');
+      const card=(r,child)=>{const sid=route(r),on=(r.id&&activeRow&&r.id===activeRow.id)||sid===activeSid;
+        return `<button class="wm-card-link${child?' child':''}${on?' current':''}" data-card-id="${esc(r.id||'')}" data-sid="${esc(sid)}" onclick="openTerminal(event,'${esc(sid)}')">${statusIcon(r.band,9)}<span class="wm-card-name">${esc(r.name||sid)}</span><span class="wm-card-progress">${esc(r.reason||r.progress||r.subtitle||'')}</span><span class="wm-card-time">${esc(r.idle||'')}</span></button>`;};
+      const relations=(relationByFrom.get(familyId)||[]).map(rel=>`<div class="wm-relation"><i>${rel.type==='blocks'?'阻塞 →':rel.type==='validates'?'验证 →':'关联 →'}</i><span>${esc(rel.text)}</span></div>`).join('');
+      return `<article class="wm-family${current?' current':''}${open?' open':''}" data-family-id="${esc(familyId)}" data-diagnosis="${esc(diagnosis.kind||'uncertain')}">`+
+        `<button class="wm-family-head" onclick="toggleWorkMapFamily('${esc(familyId)}')"><span class="wm-family-chev">▾</span><span class="wm-family-name">${statusIcon(root.band,10)}<span>${esc(root.name||familyId)}</span></span><span class="wm-family-role">${esc(role||(independent?'独立任务':a.contribution||''))}</span><span class="wm-family-diagnosis">${esc(diagnosis.text||a.contribution||'')}</span><span class="wm-family-mech">${esc(mechanical)}</span></button>`+
+        `<div class="wm-family-detail">${card(root,false)}${kids.map(k=>card(k,true)).join('')}</div>${relations}</article>`;};
+    const projectHtml=project=>{
+      const goals=project.goals||[],independent=project.independent_family_ids||[];
+      const familyCount=goals.reduce((n,g)=>n+(g.members||[]).length,0)+independent.length;
+      const goalHtml=goals.map(goal=>{const current=(goal.members||[]).some(m=>m.family_id===activeFamilyId),open=WM_GOAL_OPEN.has(goal.goal_id);
+        return `<section class="wm-goal${current?' current':''}${open?' open':''}" data-goal-id="${esc(goal.goal_id)}"><button class="wm-goal-head" onclick="toggleWorkMapGoal('${esc(goal.goal_id)}')"><span class="wm-goal-chev">▾</span><span class="wm-goal-title"><b>${esc(goal.title)}</b><span>${esc(goal.outcome||'')}</span></span><span class="wm-goal-assessment">${esc(goal.assessment||'')}</span><span class="wm-goal-tag">${(goal.members||[]).length} 项完整任务</span></button><div class="wm-goal-body">${(goal.members||[]).map(m=>familyHtml(m.family_id,m.role)).join('')}</div></section>`;}).join('');
+      const independentHtml=independent.length?`<div class="wm-independent"><div class="wm-independent-label">独立任务 · 不强行套目标</div>${independent.map(id=>familyHtml(id,'独立推进',true)).join('')}</div>`:'';
+      return `<section class="wm-project" data-project="${esc(project.project_key)}"><header class="wm-project-head"><span class="wm-project-name">${esc(project.project_key)}</span><span class="wm-project-summary">${esc(project.summary||'')}</span><span class="wm-project-count">${familyCount} 项</span></header>${goalHtml}${independentHtml}</section>`;};
+    const familyTotal=(DATA.rows||[]).length,cardTotal=familyTotal+(DATA.rows||[]).reduce((n,r)=>n+(r.children||[]).length,0);
+    const suggestion=(WORKMAP.portfolio_suggestions||[])[0];
+    mini.innerHTML='';board.classList.add('workmap-board');
+    board.innerHTML=`<header class="wm-overview"><div class="wm-overview-copy"><span class="wm-eyebrow">WORK MAP · AI 梳理，不改状态</span><h2>从项目目标看正在发生的工作</h2></div><div class="wm-overview-meta"><span class="wm-fact-key">${familyTotal} 项完整任务</span><span>${cardTotal} 张 Card · 记忆 r${esc(WORKMAP.memory_revision||0)}</span></div></header>`+
+      (WORKMAP.projects||[]).map(projectHtml).join('')+(suggestion?`<div class="wm-portfolio"><b>更大脉络建议 · ${esc(suggestion.title)}</b>　${esc(suggestion.rationale)}</div>`:'');
+    return true;
+  }
   function renderProject(){
     if(!DATA.rows.length){mini.innerHTML='';board.innerHTML=emptyStateHTML();return;}
+    if(renderWorkMap())return;
+    board.classList.remove('workmap-board');
     const projs=projectAgg();
     const main=sortProjs(projs.filter(p=>p.tier==='main'),'main');
     const side=sortProjs(projs.filter(p=>p.tier==='side'),'side');
@@ -3985,6 +4105,14 @@
     if(!root) return null;
     return {root, kids:root.children||[]};
   }
+  function workMapFamilyContext(familyId){
+    if(!WORKMAP||!Array.isArray(WORKMAP.projects))return null;
+    for(const project of WORKMAP.projects){
+      for(const goal of project.goals||[]){const member=(goal.members||[]).find(m=>m.family_id===familyId);if(member)return {project,goal,member};}
+      if((project.independent_family_ids||[]).includes(familyId))return {project,goal:null,member:null};
+    }
+    return null;
+  }
   function renderTermSide(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const side=m.querySelector('.termside'); if(!side)return;
@@ -3997,7 +4125,13 @@
     const currentFamilyKey=familyKey(currentFam.root);
     const allFamilies=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
     if(!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
-    const families=allFamilies.filter(fam=>familyKey(fam.root)===currentFamilyKey);
+    // The Workbench remains the user's finite focus set. Show every represented
+    // family in durable tab order, then all of that family's parent/children as
+    // one-hop destinations. No parent-first reveal and no full inventory dump.
+    const focusSids=WORKBENCH.tabs().sids||[],focusKeys=new Set(),familyOrder=[];
+    for(const focusSid of focusSids){const row=findRowForSid(focusSid);if(!row)continue;focusKeys.add(row.id||route(row));const fam=termFamily(focusSid);if(!fam)continue;const key=familyKey(fam.root);if(!familyOrder.includes(key))familyOrder.push(key);}
+    if(!familyOrder.includes(currentFamilyKey))familyOrder.push(currentFamilyKey);
+    const families=familyOrder.map(key=>allFamilies.find(fam=>familyKey(fam.root)===key)).filter(Boolean);
     const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
@@ -4029,8 +4163,9 @@
       // action. A keyboard-operable role row preserves the same UX without
       // nesting controls.
       const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();${click}}`;
-      return `<div class="tside-item sub${on&&!deliveryMapActive?' on':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" data-card-id="${esc(r.id||'')}" data-card-kind="child" aria-current="${on?'true':'false'}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
-        statusIcon(r.band,10)+bodyHtml+(on?`<span class="ts-current">当前</span>`:'')+mergeBadge(r,true)+mrg+rename+reload+close+`</div>`; };
+      const focused=focusKeys.has(r.id||s);
+      return `<div class="tside-item sub${on&&!deliveryMapActive?' on':''}${focused?' focus-member':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" data-card-id="${esc(r.id||'')}" data-card-kind="child" aria-current="${on?'true':'false'}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
+        statusIcon(r.band,10)+bodyHtml+(on?`<span class="ts-current">当前</span>`:(focused?`<span class="ts-focused">工作中</span>`:''))+mergeBadge(r,true)+mrg+rename+reload+close+`</div>`; };
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
     // pending tab the instant you hit 起子卡, so there's no "where did it go" gap.
@@ -4038,7 +4173,7 @@
     PENDING_SUB=PENDING_SUB.filter(p=>now-p.since<120000);                  // expire stale
     const familyHtml=fam=>{
       const root=fam.root,rootSid=route(root),inCurrentFamily=familyKey(root)===currentFamilyKey;
-      const rootOn=(root.id&&root.id===activeKey)||rootSid===sid;
+      const rootOn=(root.id&&root.id===activeKey)||rootSid===sid,rootFocused=focusKeys.has(root.id||rootSid);
       const rootBand=(BANDS.find(b=>b.key===root.band)||{}).label||root.band||'闲置';
       const rootLive=root.reason||root.subtitle||root.next_step||'';
       const myPending=PENDING_SUB.filter(p=>p.parent===rootSid&&fam.kids.length<=p.baseKids);
@@ -4046,16 +4181,16 @@
       const rootActions=inCurrentFamily?((root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(root.id)}','${esc((root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
         `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'';
       const meta=inCurrentFamily?`主卡自身 · ${rootBand}${rootLive&&rootLive!==rootBand?' · '+rootLive:''}`:`${root.ws||'—'} · ${rootBand}`;
-      let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><button class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span><span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</button>`;
+      let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><button class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':(rootFocused?'<span class="ts-focused">工作中</span>':'')}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</button>`;
       if(inCurrentFamily&&window.StrayDeliveryMap&&root.id)h+=StrayDeliveryMap.navHtml(root.id);
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
         for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
       return h+`</section>`;
     };
-    const inventoryCards=families.reduce((n,f)=>n+1+f.kids.length,0);
+    const inventoryCards=families.reduce((n,f)=>n+1+f.kids.length,0),context=workMapFamilyContext(currentFamilyKey);
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
-    const nav={kicker:'CARD FAMILY',title:currentFam.root.name||'当前 Card',meta:`${inventoryCards} 张 · 当前 family`,guide:'父卡与所有子卡在这里直接切换；顶部 Tab 只保留你正在并发的工作。'};
+    const nav={kicker:'CURRENT WORKSET',title:context&&context.goal?context.goal.title:'当前工作集',meta:`${focusKeys.size} / 5 张工作 Card · ${families.length} 个 family`,guide:context&&context.goal?`${context.project.project_key} · ${context.member.role}`:'按 family 保留上下文；任一父卡或子卡都可一跳进入。'};
     let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children">`;
     html+=families.map(familyHtml).join('')+`</div>`;
     if(deliveryMapActive&&StrayDeliveryMap.sideFootHtml)html+=StrayDeliveryMap.sideFootHtml();
