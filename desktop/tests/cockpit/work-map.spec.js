@@ -59,8 +59,8 @@ const snapshot = {
       members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' }] }],
     independent_family_ids: [],
   }],
-  // Global assessments explain the task line above a Card. They never replace
-  // the Card row's own triage summary.
+  // Global assessments remain reasoning/audit data. An independent Card does
+  // not get another visible AI explanation above its own triage summary.
   family_assessments: [{ family_id: 'family-ux', contribution: '统一交互',
     diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
   { family_id: 'family-reading', contribution: '建立每周精读输入节奏',
@@ -123,20 +123,18 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(thread.locator('.work-thread-relations')).toContainText('生命周期边界验证子卡状态不会覆盖父卡');
   await expect(thread.locator('.row[data-id="family-ux"]')).toHaveCount(1);
   await expect(thread.locator('.row[data-id="family-life"]')).toHaveCount(1);
-  const single=project.locator('.work-thread[data-workline-kind="single"][data-family-id="family-reading"]');
-  await expect(single.locator('.work-thread-label')).toHaveText('任务线');
-  await expect(single.locator('.work-thread-title')).toHaveText('建立每周精读输入节奏');
-  await expect(single.locator('.work-thread-copy')).toContainText('等待选择三篇');
-  await expect(single.locator('.row[data-id="family-reading"]')).toHaveCount(1);
+  const direct=project.locator('.work-direct-cards[data-family-id="family-reading"]');
+  await expect(direct.locator('.row[data-id="family-reading"]')).toHaveCount(1);
+  await expect(project.getByText('建立每周精读输入节奏')).toHaveCount(0);
   // The Card row remains owned by the existing per-card triage summary. The
   // global Work Map must not replace it with another family-level paraphrase.
   const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
   await expect(familyRow.locator('.mid')).toContainText('子卡进行中 · 主卡闲置');
   await expect(familyRow.locator('.mid')).not.toContainText('真实前端验证三表面同构');
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
-  // A one-family project gets the same compact line → Card rhythm without
-  // inventing another clickable hierarchy node.
-  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread[data-workline-kind="single"]')).toHaveCount(1);
+  // A one-family project remains one direct Card, without a ceremonial line.
+  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
+  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-direct-cards .row[data-id="family-shell"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
   // The mindmap remains the compact project/family overview.
@@ -154,7 +152,7 @@ test('Work Map enriches the native project view instead of replacing its grammar
   });
   expect(indentation.cards).toBeGreaterThan(indentation.head+20);
   expect(indentation.row).toBeGreaterThan(indentation.head+20);
-  const familyLefts=await project.locator('.work-thread-cards > .family-board-item > .row').evaluateAll(rows=>rows.map(row=>Math.round(row.getBoundingClientRect().left)));
+  const familyLefts=await project.locator('.work-thread-cards > .family-board-item > .row,.work-direct-cards > .family-board-item > .row').evaluateAll(rows=>rows.map(row=>Math.round(row.getBoundingClientRect().left)));
   expect(new Set(familyLefts).size).toBe(1);
 
   // Parent own activity stays idle even though a child is running.
