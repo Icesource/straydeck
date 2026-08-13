@@ -59,10 +59,12 @@ const snapshot = {
       members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' }] }],
     independent_family_ids: [],
   }],
-  // A global run may retain a family assessment for reasoning/audit, but the
-  // board must never render it over the owning Card triage summary.
+  // Global assessments explain the task line above a Card. They never replace
+  // the Card row's own triage summary.
   family_assessments: [{ family_id: 'family-ux', contribution: '统一交互',
-    diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } }],
+    diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
+  { family_id: 'family-reading', contribution: '建立每周精读输入节奏',
+    diagnosis: { kind: 'waiting', text: '本周候选材料已经收齐，等待选择三篇。' } }],
   relations: [{ from_family_id: 'family-life', to_family_id: 'family-ux', type: 'validates', text: '生命周期边界验证子卡状态不会覆盖父卡。' }],
   portfolio_suggestions: [],
 };
@@ -83,7 +85,7 @@ test.beforeEach(async ({ page }) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'claude-stray', initiatives }, { name: 'desktop-shell', initiatives: shellInitiatives }] }, archived: [],
-        config: { lang: 'zh', mock_scenario: true, work_map_snapshot: snapshot },
+        config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'], work_map_snapshot: snapshot },
       });
       if (value.includes('/api/terminal-tabs')) return ok({ sids: tabs.map(t => t.sid), active: 'sid-ux', tabs });
       if (value.includes('/api/live')) return ok({ live: {} });
@@ -121,19 +123,23 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(thread.locator('.work-thread-relations')).toContainText('生命周期边界验证子卡状态不会覆盖父卡');
   await expect(thread.locator('.row[data-id="family-ux"]')).toHaveCount(1);
   await expect(thread.locator('.row[data-id="family-life"]')).toHaveCount(1);
-  await expect(project.locator('.work-independent .row[data-id="family-reading"]')).toHaveCount(1);
+  const single=project.locator('.work-thread[data-workline-kind="single"][data-family-id="family-reading"]');
+  await expect(single.locator('.work-thread-label')).toHaveText('任务线');
+  await expect(single.locator('.work-thread-title')).toHaveText('建立每周精读输入节奏');
+  await expect(single.locator('.work-thread-copy')).toContainText('等待选择三篇');
+  await expect(single.locator('.row[data-id="family-reading"]')).toHaveCount(1);
   // The Card row remains owned by the existing per-card triage summary. The
   // global Work Map must not replace it with another family-level paraphrase.
   const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
   await expect(familyRow.locator('.mid')).toContainText('子卡进行中 · 主卡闲置');
   await expect(familyRow.locator('.mid')).not.toContainText('真实前端验证三表面同构');
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
-  // A single-family goal remains data for continuity, not a second summary
-  // block in the project UI.
-  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
+  // A one-family project gets the same compact line → Card rhythm without
+  // inventing another clickable hierarchy node.
+  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread[data-workline-kind="single"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mnode[data-ws="claude-stray"] .mgoal')).toHaveText('统一注意力驾驶舱');
-  // A single-family goal does not masquerade as an AI-organized work line.
+  // The mindmap remains the compact project/family overview.
   await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定、轻量的 macOS 工作入口');
   await expect(page.locator('.mnode .sic')).toHaveCount(0);
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
@@ -148,6 +154,8 @@ test('Work Map enriches the native project view instead of replacing its grammar
   });
   expect(indentation.cards).toBeGreaterThan(indentation.head+20);
   expect(indentation.row).toBeGreaterThan(indentation.head+20);
+  const familyLefts=await project.locator('.work-thread-cards > .family-board-item > .row').evaluateAll(rows=>rows.map(row=>Math.round(row.getBoundingClientRect().left)));
+  expect(new Set(familyLefts).size).toBe(1);
 
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
@@ -157,10 +165,11 @@ test('Work Map enriches the native project view instead of replacing its grammar
 test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {
   const projectOrder=await page.locator('.proj .pname').allTextContents();
   const mindProjectOrder=await page.locator('.mbranch .mname').allTextContents();
-  expect(projectOrder).toEqual(['desktop-shell', 'claude-stray']);
+  expect(projectOrder).toEqual(['claude-stray', 'desktop-shell']);
   expect(mindProjectOrder).toEqual(projectOrder);
-  await expect(page.locator('.tier-head')).toHaveText('工作脉络');
-  await expect(page.locator('.zone[data-tier="workmap"]')).toHaveCount(1);
+  await expect(page.locator('.tier-head')).toHaveText(['主线', '支线 · 个人 / 兴趣']);
+  await expect(page.locator('.zone[data-tier="main"] .proj')).toHaveAttribute('data-ws', 'claude-stray');
+  await expect(page.locator('.zone[data-tier="side"] .proj')).toHaveAttribute('data-ws', 'desktop-shell');
 
   const project=page.locator('.proj[data-ws="claude-stray"]');
   const boardFamilies=await project.locator('.row[data-id] .name .t').allTextContents();
@@ -178,13 +187,14 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   ],['ranked'],item=>item.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(item=>item.id));
   expect(omittedAreStable).toEqual(['ranked','new-running','new-needs']);
 
-  // Manual project layout remains the user's override. The compact control
-  // explicitly returns both board and mindmap to the current AI snapshot.
-  await page.evaluate(()=>{localStorage.setItem('cockpit-order-workmap',JSON.stringify(['claude-stray','desktop-shell']));renderProject();});
+  // Main/side classification remains user-owned. The compact control clears
+  // manual order overrides inside both tiers without moving projects across it.
+  await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray']));localStorage.setItem('cockpit-order-side',JSON.stringify(['desktop-shell']));renderProject();});
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
   await page.locator('.mind-sort').click();
-  await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','desktop-shell');
-  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('desktop-shell');
+  await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
+  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('claude-stray');
+  expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([null,null]);
 });
 
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {

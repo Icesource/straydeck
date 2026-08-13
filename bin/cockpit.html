@@ -202,23 +202,23 @@
   .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
 
   /* A Work Map earns its place by changing structure, not by writing a second
-     Card summary. Shared goals become visible work lines; independent Cards
-     remain direct siblings. Neither adds another click level. */
+     Card summary. Every family sits at the same depth under a compact work-line
+     explanation; a one-family line is presentation context, not a new entity
+     or click level. */
   .work-thread{margin:12px 0 16px}
+  .work-thread[data-workline-kind="single"]{margin-top:10px;margin-bottom:13px}
   .work-thread-head{display:grid;grid-template-columns:auto minmax(140px,220px) minmax(0,1fr) auto;align-items:baseline;gap:9px;margin:0 12px 5px 4px;padding:0 0 7px;border-bottom:1px solid color-mix(in srgb,var(--run) 24%,var(--hair-soft))}
+  .work-thread[data-workline-kind="single"] .work-thread-head{border-bottom-color:var(--hair-soft)}
   .work-thread-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--run);white-space:nowrap}
   .work-thread-title{font-size:12px;color:var(--ink);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .work-thread-copy{font-size:10.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .work-thread-count{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}
   .work-thread-assessment{margin:0 12px 4px 4px;font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
-  .work-thread-cards,.work-independent-cards{margin:8px 0 0 28px;padding-left:17px;border-left:1px solid color-mix(in srgb,var(--run) 18%,var(--connector))}
+  .work-thread-cards{margin:8px 0 0 28px;padding-left:17px;border-left:1px solid color-mix(in srgb,var(--run) 18%,var(--connector))}
   .work-thread-relations{display:flex;align-items:baseline;gap:8px;margin:5px 12px 0 45px;font-size:10px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
   .work-thread-relations b{flex:none;font:8px var(--mono);letter-spacing:.06em;color:var(--run);font-weight:500}
   .work-thread-relations span{overflow:hidden;text-overflow:ellipsis}
-  .work-independent{margin:15px 0 4px}
-  .work-independent-head{display:flex;align-items:center;gap:9px;margin:0 12px 5px 4px;font:9px var(--mono);letter-spacing:.07em;color:var(--ink-faint)}
-  .work-independent-head::after{content:'';height:1px;flex:1;background:var(--hair-soft)}
-  @media(max-width:700px){.work-thread-head{grid-template-columns:auto minmax(0,1fr) auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:4px}.work-thread-cards,.work-independent-cards{margin-left:18px;padding-left:12px}.work-thread-relations{margin-left:31px}}
+  @media(max-width:700px){.work-thread-head{grid-template-columns:auto minmax(0,1fr) auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:4px}.work-thread-cards{margin-left:18px;padding-left:12px}.work-thread-relations{margin-left:31px}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
@@ -231,8 +231,6 @@
   .zone[data-tier="side"] .proj.current{grid-column:auto}
   .zone[data-tier="side"] .proj-head{padding-top:9px}
   .zone[data-tier="side"] .pname{color:var(--ink-dim)}
-  .zone[data-tier="side"] .proj.collapsed .pstrip{display:none}
-  .zone[data-tier="side"] .proj.collapsed .proj-head{grid-template-columns:18px 14px 42px minmax(88px,1fr) auto}
   @media(max-width:860px){.zone[data-tier="side"]{grid-template-columns:1fr}}
 
   /* project stream line */
@@ -2439,6 +2437,7 @@
   // PROJECT view (tiers + minimap + draggable + item strips)
   function cardRoute(r){return r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';}
   function workMapProject(ws){return WORKMAP&&Array.isArray(WORKMAP.projects)?WORKMAP.projects.find(p=>p.project_key===ws)||null:null;}
+  function workMapFamilyAssessment(id){return WORKMAP&&Array.isArray(WORKMAP.family_assessments)?WORKMAP.family_assessments.find(item=>item.family_id===id)||null:null;}
   function workMapOrdering(){return WORKMAP&&WORKMAP.ordering&&typeof WORKMAP.ordering==='object'?WORKMAP.ordering:{};}
   function workMapOrderIds(bucket,key){const value=workMapOrdering()[bucket];return value&&Array.isArray(value[key])?value[key]:[];}
   // Ordering is a revisioned Work Map judgment, not a live Attention sort.
@@ -2477,29 +2476,30 @@
     if(WORKMAP&&Array.isArray(WORKMAP.projects))return arr.slice().sort((a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
     return arr.slice().sort((a,b)=>(b.current?1:0)-(a.current?1:0)||b.urg-a.urg||a.recency-b.recency);}
   function workThreadGroups(p){
-    const claimed=new Set(),threads=[];
+    const claimed=new Set(),threads=[],singleGoals=new Map();
     const goals=p.map&&Array.isArray(p.map.goals)?p.map.goals:[];
     goals.forEach(goal=>{const memberIds=new Set((goal.members||[]).map(m=>m.family_id));const members=p.rows.filter(r=>memberIds.has(r.id)&&!claimed.has(r.id));
-      // A one-family "goal" is only continuity data. It does not earn another
-      // visible hierarchy or an AI-looking summary block.
-      if(members.length<2)return;
+      // A one-family goal remains continuity data rather than a new hierarchy
+      // node, but may supply the compact task-line explanation above its Card.
+      if(members.length<2){if(members.length===1)singleGoals.set(members[0].id,goal);return;}
       members.forEach(r=>claimed.add(r.id));
       const ids=new Set(members.map(r=>r.id));
       const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>ids.has(rel.from_family_id)&&ids.has(rel.to_family_id)):[];
       threads.push({goal,rows:members,relations});
     });
-    return {threads,independent:p.rows.filter(r=>!claimed.has(r.id))};
+    return {threads,independent:p.rows.filter(r=>!claimed.has(r.id)).map(row=>({row,goal:singleGoals.get(row.id)||null}))};
   }
+  function singleWorkLine(row,goal){const assessment=workMapFamilyAssessment(row.id),contribution=(assessment&&assessment.contribution||'').trim(),diagnosis=assessment&&assessment.diagnosis&&assessment.diagnosis.text||'';
+    const vague=!contribution||['尚无法判断','尚未开始'].includes(contribution);
+    return {goal_id:goal&&goal.goal_id||'',title:goal&&goal.title||(vague?`补齐「${row.name||'这项任务'}」的推进上下文`:contribution),outcome:goal&&goal.outcome||diagnosis||row.activity_reason||row.progress||'',assessment:goal&&goal.assessment||''};}
+  function workThreadEl(group,p,kind){const goal=group.goal,relations=group.relations.slice(0,2).map(rel=>`<div class="work-thread-relations"><b>关系</b><span>${esc(rel.text||'')}</span></div>`).join('');
+    return {rank:Math.min(...group.rows.map(r=>p.rows.indexOf(r))),html:`<section class="work-thread" data-workline-kind="${kind}"${goal.goal_id?` data-goal-id="${esc(goal.goal_id)}"`:''}${kind==='single'?` data-family-id="${esc(group.rows[0].id||'')}"`:''}><div class="work-thread-head"><span class="work-thread-label">${kind==='single'?'任务线':'工作线'}</span><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span><span class="work-thread-copy">${esc(goal.outcome||'')}</span><span class="work-thread-count">${group.rows.length} 项</span></div>`+
+      (goal.assessment?`<div class="work-thread-assessment">${esc(goal.assessment)}</div>`:'')+
+      `<div class="work-thread-cards">${group.rows.map(rowEl).join('')}</div>${relations}</section>`};}
   function projectRowsEl(p){
     const grouped=workThreadGroups(p);
-    if(!grouped.threads.length)return p.rows.map(rowEl).join('');
-    const blocks=grouped.threads.map(group=>{const goal=group.goal;
-      const relations=group.relations.slice(0,2).map(rel=>`<div class="work-thread-relations"><b>关系</b><span>${esc(rel.text||'')}</span></div>`).join('');
-      return {rank:Math.min(...group.rows.map(r=>p.rows.indexOf(r))),html:`<section class="work-thread" data-goal-id="${esc(goal.goal_id||'')}"><div class="work-thread-head"><span class="work-thread-label">工作线</span><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span><span class="work-thread-copy">${esc(goal.outcome||'')}</span><span class="work-thread-count">${group.rows.length} 项</span></div>`+
-        (goal.assessment?`<div class="work-thread-assessment">${esc(goal.assessment)}</div>`:'')+
-        `<div class="work-thread-cards">${group.rows.map(rowEl).join('')}</div>${relations}</section>`};
-    });
-    if(grouped.independent.length)blocks.push({rank:Math.min(...grouped.independent.map(r=>p.rows.indexOf(r))),html:`<section class="work-independent"><div class="work-independent-head">独立任务 · ${grouped.independent.length}</div><div class="work-independent-cards">${grouped.independent.map(rowEl).join('')}</div></section>`});
+    const blocks=grouped.threads.map(group=>workThreadEl(group,p,'shared'));
+    grouped.independent.forEach(item=>blocks.push(workThreadEl({goal:singleWorkLine(item.row,item.goal),rows:[item.row],relations:[]},p,'single')));
     return blocks.sort((a,b)=>a.rank-b.rank).map(block=>block.html).join('');
   }
   function streamLine(p,open){
@@ -2516,11 +2516,9 @@
     const projs=projectAgg();
     const main=sortProjs(projs.filter(p=>p.tier==='main'),'main');
     const side=sortProjs(projs.filter(p=>p.tier==='side'),'side');
-    // A Work Map is already the global project lens. Re-splitting that order
-    // by the legacy main/side preference would permanently place every side
-    // project behind every main project, even when the AI snapshot ranked it
-    // second. Keep main/side as the no-snapshot factual fallback only.
-    const projectSequence=WORKMAP?sortProjs(projs,'workmap'):main.concat(side);
+    // Main/side remain user-owned attention tiers. AI ordering is applied
+    // inside each tier; the mindmap consumes the same resulting sequence.
+    const projectSequence=main.concat(side);
     // The native project mindmap stays the global overview.  Goal captions are
     // explanatory; every root and child remains a separately addressable Card.
     const activeSid=WORKBENCH.tabs().active||document.getElementById('termModal')?.dataset.sid||'';
@@ -2547,8 +2545,7 @@
       return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
         `<div class="zone" data-tier="${tier}">`+arr.map(p=>streamLine(p,p.ws===defaultWs)).join('')+`</div>`;
     };
-    if(WORKMAP)html+=zone('workmap','工作脉络',projectSequence);
-    else{html+=zone('main',t('tier_main','主线'),main);html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);}
+    html+=zone('main',t('tier_main','主线'),main);html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
     html+=collapsedBand('done')+collapsedBand('paused');
     board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
 
