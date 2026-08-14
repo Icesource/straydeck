@@ -4229,6 +4229,34 @@ class Store:
                 for row in con.execute("SELECT sid,card_id FROM sessions")
             }
 
+    def deleted_card_aliases(self) -> set[str]:
+        """Return every compatibility identity owned by a deleted Card.
+
+        Read models use this small projection to suppress stale derived rows
+        without loading deleted Cards into the live family-count projection.
+        """
+        self.initialize()
+        aliases: set[str] = set()
+        with self.connection() as con:
+            rows = con.execute(
+                "SELECT c.id,c.current_session_id,c.legacy_token,s.sid "
+                "FROM cards c LEFT JOIN sessions s ON s.card_id=c.id "
+                "WHERE c.deleted_at IS NOT NULL"
+            ).fetchall()
+        for row in rows:
+            card_id = str(row["id"] or "")
+            current_sid = str(row["current_session_id"] or "")
+            token = str(row["legacy_token"] or "")
+            sid = str(row["sid"] or "")
+            if card_id:
+                aliases.add(card_id)
+            if token:
+                aliases.update({token, f"pending::{token}"})
+            for session_id in (current_sid, sid):
+                if session_id:
+                    aliases.update({session_id, f"card::{session_id}"})
+        return aliases
+
     def session_transcript_candidates(self, sid: str) -> list[dict[str, Any]]:
         """Resolve one SID to the ordered transcript aliases of its Card.
 
