@@ -4909,8 +4909,14 @@ def _codeloc_refresh_async(sid: str) -> None:
             ms = None
             if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
                 try:
+                    target = ""
+                    if _created is not None:
+                        target = _created.base_branch_for(
+                            _created.load(str(CREATED_JSON)), sid=sid,
+                            worktree=cl.get("worktree") or "")
                     ms = _worktree.merge_status(cl["main_repo"], cl["worktree"],
-                                                cl["branch"], force=True) or None
+                                                cl["branch"], target_branch=target,
+                                                force=True) or None
                 except Exception:
                     ms = None
             _CODELOC_CACHE[sid] = (time.time(), cl, ms)
@@ -6540,10 +6546,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {"live": _ui_live_snapshot()})
 
     def _handle_sent_files(self):
-        """DD-040: files a session handed the user via SendUserFile (extract.py
-        stamps them into the session summary). The terminal can't render images,
-        so the cockpit shows them. Read straight from cache/sessions/<sid>.json —
-        no need to thread through the classify pipeline.
+        """DD-040/DD-059: files a Card handed the user via SendUserFile.
+
+        Extraction stamps evidence into ``cache/sessions/<sid>.json``.  A raw
+        Session id is only an alias, though: resume and /clear keep the stable
+        Card while moving the terminal to another sid.  Card requests therefore
+        aggregate every authoritative Session alias; old sid-only clients are
+        resolved to their Card when possible and remain exact-session fallbacks
+        for resident chat or other unbound conversations.
 
         No retention by design: these are the user's own temp files. The original
         path IS the source of truth — entries whose files no longer exist are
@@ -6552,24 +6562,43 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from urllib.parse import parse_qs as _pqs
         qs = _pqs(urlparse(self.path).query)
         sid = (qs.get("sid") or [""])[0]
+        requested_card_id = (qs.get("card_id") or qs.get("card") or [""])[0]
         if not sid or "/" in sid or ".." in sid:
-            return self._reply(400, {"error": "bad sid"})
-        meta = CACHE_DIR / "sessions" / f"{sid}.json"
-        try:
-            sent = json.loads(meta.read_text()).get("sent_files") or []
-        except Exception:
-            sent = []
-        live = []
-        for e in sent:
-            paths = [p for p in (e.get("paths") or [])
-                     if isinstance(p, str) and os.path.exists(p)]
-            if paths:
-                revisions = {
-                    p: revision for p in paths
-                    if (revision := _artifact_images.file_revision(p)) is not None
-                }
-                live.append({**e, "paths": paths, "revisions": revisions})
-        return self._reply(200, {"sent_files": live})
+            if not requested_card_id:
+                return self._reply(400, {"error": "bad sid"})
+            sid = ""
+
+        card_id = ""
+        session_ids: list[str] = []
+        store = _control_store()
+        if requested_card_id:
+            try:
+                resolved = store.card_session_ids(requested_card_id) if store else None
+            except Exception:
+                resolved = None
+            if not resolved:
+                return self._reply(404, {"error": "card not found"})
+            card_id, session_ids = resolved
+        elif sid and store:
+            # Compatibility clients still send only the current runtime SID.
+            # Resolve it at the server boundary so a resumed Card cannot lose
+            # the images attached to its durable Conversation.
+            try:
+                resolved = store.card_session_ids(sid)
+            except Exception:
+                resolved = None
+            if resolved:
+                card_id, session_ids = resolved
+        if not session_ids and sid:
+            session_ids = [sid]
+
+        live = _artifact_images.live_sent_files(
+            CACHE_DIR / "sessions", session_ids,
+        )
+        return self._reply(200, {
+            "card_id": card_id or None,
+            "sent_files": live,
+        })
 
     def _artifact_allowlist(self) -> set:
         """Every file path the agent explicitly handed the user via SendUserFile,

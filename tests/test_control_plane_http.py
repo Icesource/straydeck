@@ -22,6 +22,94 @@ def _handler():
     return value
 
 
+def test_sent_files_follow_stable_card_across_runtime_session_aliases(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    old_image = tmp_path / "old.png"
+    new_image = tmp_path / "new.png"
+    old_image.write_bytes(b"old")
+    new_image.write_bytes(b"new")
+    store = serve._control_store()
+    created = store.create_card(
+        agent="codex", idempotency_key="images", launch_token="image-token",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-conversation", agent="codex", launch_token="image-token",
+        transcript_path=str(tmp_path / "rollout-sid-conversation.jsonl"),
+    )
+    store.bind_session(
+        sid="sid-runtime", agent="codex", card_id=created["card_id"],
+        source="resume",
+    )
+    (sessions / "sid-conversation.json").write_text(json.dumps({
+        "sent_files": [{"caption": "durable", "paths": [str(old_image)]}],
+    }))
+    (sessions / "sid-runtime.json").write_text(json.dumps({
+        "sent_files": [{"caption": "current", "paths": [str(new_image)]}],
+    }))
+    h = _handler()
+
+    h.path = "/api/sent-files?card_id=" + created["card_id"]
+    status, payload = h._handle_sent_files()
+
+    assert status == 200
+    assert payload["card_id"] == created["card_id"]
+    assert [(row["source_sid"], row["paths"]) for row in payload["sent_files"]] == [
+        ("sid-conversation", [str(old_image)]),
+        ("sid-runtime", [str(new_image)]),
+    ]
+
+    # Old cockpit clients provide only the current raw SID. The server must
+    # still resolve it to the stable Card instead of returning an empty strip.
+    h.path = "/api/sent-files?sid=sid-runtime"
+    status, compatibility = h._handle_sent_files()
+    assert status == 200
+    assert compatibility["card_id"] == created["card_id"]
+    assert len(compatibility["sent_files"]) == 2
+
+
+def test_sent_file_poll_uses_the_minimal_card_session_projection(
+        tmp_path, monkeypatch):
+    image = tmp_path / "image.png"
+    image.write_bytes(b"image")
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    (sessions / "sid-image.json").write_text(json.dumps({
+        "sent_files": [{"paths": [str(image)]}],
+    }))
+
+    class MinimalStore:
+        def card_session_ids(self, identity):
+            assert identity == "card::image"
+            return "card::image", ["sid-image"]
+
+        def card(self, _card_id):
+            raise AssertionError("hot sent-file reads must not load the full Card ledger")
+
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "_control_store", lambda: MinimalStore())
+    h = _handler()
+    h.path = "/api/sent-files?card_id=card::image"
+
+    status, payload = h._handle_sent_files()
+
+    assert status == 200
+    assert payload["card_id"] == "card::image"
+    assert payload["sent_files"][0]["source_sid"] == "sid-image"
+
+
+def test_cockpit_requests_card_images_and_serves_each_from_its_source_sid():
+    cockpit = (REPO / "bin" / "cockpit.html").read_text()
+
+    assert "query.set('card_id',meta.card_id)" in cockpit
+    assert "sourceSid:e.source_sid||sid" in cockpit
+    assert "artifactUrl(s.p,s.sourceSid,s.revision,true)" in cockpit
+
+
 def _bind_running(store, created, sid: str, *, token: str | None = None,
                   transcript: str | None = None,
                   observed_at: str | None = None):

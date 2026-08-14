@@ -44,7 +44,8 @@ board or Option-1 for the work surface.
 - Sorts Claude Code and Codex sessions by who is waiting on you.
 - Summarizes progress and collects related files, commits, MRs and issues.
 - Reopens each session in its card with an embedded terminal.
-- Splits work into isolated git-worktree sub-cards and merges them back.
+- Splits work into isolated git-worktree sub-cards; merge them back or let them
+  push an explicit MR/source branch when you ask.
 - Provides a global Mac work surface, board, attention island and desktop pet.
 
 `tmux` and `ttyd` are optional but required for embedded terminals and

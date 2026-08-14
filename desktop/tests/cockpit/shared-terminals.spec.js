@@ -1093,25 +1093,29 @@ test('generated-image filmstrip uses stable cached thumbnails and loads original
     });
   });
   await mount(page, {
-    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
-    activeSeed: 'card-A',
+    serverTerms: [{ sid: 'runtime-sid', url: 'about:blank#A' }],
+    activeSeed: 'runtime-sid',
   });
   await page.evaluate(() => {
     const baseFetch = window.fetch;
+    TERMINAL_CARD_META.set('runtime-sid',{card_id:'card::stable'});
     window.fetch = (url, options) => String(url).includes('/api/sent-files?')
-      ? Promise.resolve({ ok: true, json: () => Promise.resolve({ sent_files: [{
+      ? (window.__SENT_FILES_URL=String(url),Promise.resolve({ ok: true, json: () => Promise.resolve({ card_id:'card::stable', sent_files: [{
           caption: 'generated',
+          source_sid: 'durable-conversation-sid',
           paths: ['/tmp/one.png', '/tmp/two.png'],
           revisions: { '/tmp/one.png': 'rev-one', '/tmp/two.png': 'rev-two' },
-        }] }) })
+        }] }) }))
       : baseFetch(url, options);
     const modal = getTermModal();
-    modal.dataset.sid = 'card-A';
-    renderTermShots('card-A', true);
+    modal.dataset.sid = 'runtime-sid';
+    renderTermShots('runtime-sid', true);
   });
 
   const shots = page.locator('.termshots .ts-shot');
   await expect(shots).toHaveCount(2);
+  expect(await page.evaluate(() => window.__SENT_FILES_URL)).toContain('card_id=card%3A%3Astable');
+  await expect(page.locator('.termshots .ts-lbl')).toContainText('本卡产出');
   const pending = await shots.evaluateAll(nodes => nodes.map(node => ({
     width: node.getBoundingClientRect().width,
     ready: node.classList.contains('ready'),
@@ -1119,7 +1123,7 @@ test('generated-image filmstrip uses stable cached thumbnails and loads original
   })));
   expect(pending.map(item => item.width)).toEqual([92, 92]);
   expect(pending.every(item => !item.ready)).toBe(true);
-  expect(pending[0].src).toContain('sid=card-A');
+  expect(pending[0].src).toContain('sid=durable-conversation-sid');
   expect(pending[0].src).toContain('v=rev-one');
   expect(pending[0].src).toContain('thumb=1');
 
@@ -1128,7 +1132,7 @@ test('generated-image filmstrip uses stable cached thumbnails and loads original
   await expect.poll(() => shots.evaluateAll(nodes => nodes.filter(node => node.classList.contains('ready')).length)).toBe(2);
   await shots.first().click();
   const original = await page.locator('.shotbox img').getAttribute('src');
-  expect(original).toContain('sid=card-A');
+  expect(original).toContain('sid=durable-conversation-sid');
   expect(original).toContain('v=rev-one');
   expect(original).not.toContain('thumb=1');
 });

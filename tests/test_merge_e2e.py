@@ -507,6 +507,29 @@ def test_close_blocks_on_unmerged_not_on_terminal(h):
             "close should have removed the merged branch")
 
 
+@_scenario("pushed-child")
+def test_pushed_child_closes_without_a_delivery_mode(h):
+    """A normal child may push when asked; remote reachability makes local
+    destructive close safe without changing Card type or merge policy."""
+    remote = os.path.join(h.dir, "remote.git")
+    _git(h.repo, "init", "--bare", remote)
+    _git(h.repo, "remote", "add", "origin", remote)
+    sid, slug = h.spawn_subcard("pushed", [
+        "echo mr > pushed.txt", "git add -A && git commit -q -m pushed",
+        "git push -q origin HEAD:feature/pushed-child",
+    ])
+    h._wait(lambda: _git(
+        h.repo, "rev-parse", "refs/remotes/origin/feature/pushed-child")[0] == 0,
+        30, "normal child did not push its requested remote branch")
+
+    st, payload = h.post("/api/subcard-close", {"sid": sid})
+    assert st == 200 and payload.get("ok"), (st, payload)
+    h._wait(lambda: not h.branch_exists("worktree-" + slug), 15,
+            "pushed child worktree should close safely")
+    assert _git(h.repo, "--git-dir=" + remote,
+                "show", "feature/pushed-child:pushed.txt")[1] == "mr"
+
+
 @_scenario("wip-unrelated")
 def test_unrelated_main_wip_does_not_block(h):
     """精确 WIP(实测驱动):主卡有【不相关文件】的未提交改动时,FF 照样成功并

@@ -39,6 +39,13 @@ the behavior on current `main`.
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- A Card's parent relation is task organization, not a Git delivery policy. A
+  sub-card remains a normal Agent session in an isolated worktree: an explicit
+  user instruction may either merge it back through Stray or push a confirmed
+  remote/source branch. Never infer or default to pushing main. Destructive close
+  treats commits reachable from another local or remote ref as durable and still
+  blocks later local-only commits. Only containment by the recorded fork/merge-back
+  target may be presented as “merged”; another local or remote ref is merely delivered.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
@@ -173,6 +180,10 @@ the behavior on current `main`.
   retryable error.  Never leave a non-200/timeout rendered as “正在整理”.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
+- Agent-produced local files and generated images belong to the stable Card and
+  remain visible across its Conversation boundaries. Extraction may stay
+  Session-scoped, but UI reads aggregate by `card_id`; a raw SID only scopes the
+  exact artifact allowlist and must not become the resource owner.
 
 ## macOS window and IME invariants
 

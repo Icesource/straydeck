@@ -229,3 +229,110 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     sid: 'child-current', target: 'main', force: false,
   });
 });
+
+test('a pushed child is safe to close but still offers optional merge-back', async ({ page }) => {
+  await page.addInitScript(() => {
+    const ok = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    const now = new Date().toISOString();
+    const parent = {
+      id: 'card::parent', name: '主卡', agent: 'codex', status: 'active',
+      sessions: ['parent'], current_session_id: 'parent',
+      attention_phase: 'idle', last_activity_at: now, artifacts: [],
+    };
+    const child = {
+      id: 'card::pushed', name: '已推送 MR 子卡', agent: 'codex', status: 'active',
+      sessions: ['pushed'], current_session_id: 'pushed', parent_id: 'card::parent',
+      merge_status: {
+        merged: false, pushed: true, ahead: 0, local_ahead: 1, dirty: false,
+      },
+      attention_phase: 'idle', last_activity_at: now, artifacts: [],
+    };
+    window.fetch = (url) => {
+      const value = String(url);
+      if (value.includes('/api/data')) return ok({
+        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent, child] }] },
+        archived: [], config: { lang: 'zh' },
+      });
+      if (value.includes('/api/terminal-tabs')) return ok({
+        sids: ['parent', 'pushed'], active: 'pushed', tabs: [{
+          sid: 'parent', kind: 'card', card_id: 'card::parent', name: '主卡',
+          agent: 'codex', parent_card_id: '', parent_sid: '', origin_sid: 'parent',
+        }, {
+          sid: 'pushed', kind: 'card', card_id: 'card::pushed', name: '已推送 MR 子卡',
+          agent: 'codex', parent_card_id: 'card::parent', parent_sid: 'parent',
+          origin_sid: 'pushed',
+        }],
+      });
+      if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      if (value.includes('/api/live')) return ok({ live: {} });
+      return ok({});
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.setActiveTerm === 'function');
+  await page.evaluate(async () => {
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
+    await loadData();
+    await serverTerminalTabs();
+    const modal = getTermModal();
+    const frame = addTerm('pushed', 'about:blank', true);
+    frame.dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('pushed');
+  });
+
+  const childRow = page.locator('.termside .tside-item', { hasText: '已推送 MR 子卡' });
+  await expect(childRow.locator('.mbadge')).toHaveText('↑');
+  await expect(childRow.locator('.ts-merge')).toHaveText('合并');
+});
+
+test('spawn dialog stays zero-config and sends no delivery mode', async ({ page }) => {
+  await page.addInitScript(() => {
+    const ok = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    const parent = {
+      id: 'card::parent', name: '主卡', agent: 'codex', status: 'active',
+      sessions: ['parent'], current_session_id: 'parent',
+      code_location: { main_repo: '/repo', worktree: '/repo', branch: 'main' },
+      attention_phase: 'idle', last_activity_at: new Date().toISOString(), artifacts: [],
+    };
+    window.__SPAWN_BODY = null;
+    window.fetch = (url, options = {}) => {
+      const value = String(url);
+      if (value.includes('/api/data')) return ok({
+        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent] }] },
+        archived: [], config: { lang: 'zh' },
+      });
+      if (value.includes('/api/new-session')) {
+        window.__SPAWN_BODY = JSON.parse(options.body);
+        return ok({ ok: true, worktree_name: 'plain-child' });
+      }
+      if (value.includes('/api/terminal-tabs')) return ok({ sids: [], active: '', tabs: [] });
+      if (value.includes('/api/terminals')) return ok({ terminals: [] });
+      if (value.includes('/api/live')) return ok({ live: {} });
+      return ok({});
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof window.spawnSubcardFromUI === 'function');
+  await page.evaluate(async () => { await loadData(); spawnSubcardFromUI(null, 'parent'); });
+  await expect(page.locator('#scDelivery')).toHaveCount(0);
+  await page.locator('#scTask').fill('推进 MR');
+  await page.locator('#scName').fill('plain-child');
+  await page.locator('#scGo').click();
+  await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
+  const body = await page.evaluate(() => window.__SPAWN_BODY);
+  expect(body).toMatchObject({
+    parent: 'parent', cwd: '/repo', worktree: true,
+    name: 'plain-child', prompt: '推进 MR',
+  });
+  expect(body).not.toHaveProperty('delivery_mode');
+});

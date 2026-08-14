@@ -974,7 +974,7 @@
   .reschip.loc .rc-l{font-family:var(--mono);font-size:10.5px;color:var(--ink-dim)}
   .reschip.loc .rc-copy{justify-self:end;font-size:11px;color:var(--ink-faint);opacity:.5}
   .reschip.loc:hover .rc-copy{opacity:1;color:var(--ink-dim)}
-  /* DD-040: 本会话产出的本地图片(SendUserFile)。终端渲染不了图,这条 filmstrip
+  /* DD-040/DD-059: 本卡(或无 Card 闲聊会话)产出的本地图片。终端渲染不了图,这条 filmstrip
      贴在终端下沿,把"这个会话生成了什么"端到眼前。点缩略图 → 全屏 lightbox。 */
   .termshots{flex:none;display:flex;align-items:center;gap:7px;overflow-x:auto;overflow-y:hidden;
     padding:6px 9px;border-top:1px solid var(--hair-soft);background:color-mix(in srgb,var(--bg) 55%,transparent);
@@ -1712,7 +1712,7 @@
   // Signature of what's actually rendered (excludes the volatile idle timer),
   // so the 8s poll / SSE only re-render when something really changed — and
   // your expanded cards don't collapse under you.
-  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
+  function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.pushed,r.merge_status.delivered,r.merge_status.ahead,r.merge_status.local_ahead,r.merge_status.target_ahead,r.merge_status.target_branch,r.merge_status.target_exists,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
     return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.scan_line,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
     // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
@@ -1942,7 +1942,8 @@
     btn_terminal:'Terminal ▸', btn_resume_src:'Back to source session', btn_history:'View chat',
     btn_archive:'Archive', btn_delete:'Delete',
     sec_codeloc:'Code locations',
-    tr_active:'Needs you', tr_done:'Done', shots_label:'📷 produced this session',
+    tr_active:'Needs you', tr_done:'Done', shots_card_label:'📷 produced by this card',
+    shots_session_label:'📷 produced this session',
     conn_lost:'⚠ Lost contact with serve — card status may be stale. Auto-recovers when serve restarts.',
     chat_label:'Chat', chat_title:'Chat · a persistent session that never becomes a card (context kept)',
     chat_running:'Chat · running', chat_unread:'Chat · new activity',
@@ -2302,15 +2303,18 @@
   // DD-025: a parent's sub-cards rendered as compact rows nested under it.
   // Row click → terminal; the ⌄ button expands a detail panel (full progress /
   // next-step / resources) so a sub-card isn't a second-class one-liner.
-  // DD-034: a sub-card's merge state relative to the trunk — the same signal the
-  // close-guard uses, surfaced up front so you see at a glance what's safe to close.
+  // DD-034: keep three independent facts visible: worktree dirt, local-only
+  // delivery risk, and exact containment by the recorded merge-back target.
   // compact=true → icon-only (for the dense webterminal side-list); full text
   // (for the roomier dashboard sub-row). Same tooltip either way.
   function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
-    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) not yet merged into any other branch — closing loses them; merge first`:`有 ${m.ahead} 个提交还没合并回任何其它分支 — 关闭会丢失。先合并落地`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' unmerged':' 未合并')}</span>`;
-    return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;}
+    if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' undelivered':' 未交付')}</span>`;
+    if(m.merged)return `<span class="mbadge merged${k}" title="${esc(m.target_branch?(LANG==='en'?`The current tip is contained by ${m.target_branch}`:`当前提交已进入目标分支 ${m.target_branch}`):t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;
+    if(m.pushed)return `<span class="mbadge merged${k}" title="${esc(LANG==='en'?'The current tip exists on a remote branch — safe to close':'当前提交已存在于远端分支 — 关闭安全')}">${compact?'↑':(LANG==='en'?'↑ pushed':'↑已推送')}</span>`;
+    if(m.delivered)return `<span class="mbadge merged${k}" title="${esc(LANG==='en'?'The current tip exists on another local branch, but not the recorded target':'当前提交已进入其它本地分支，但尚未进入记录的目标分支')}">${compact?'↗':(LANG==='en'?'↗ other branch':'↗其它分支')}</span>`;
+    return '';}
   function subRowsEl(ch,familyId){ if(!ch||!ch.length)return '';
     const rows=orderedCards(ch,workMapOrderIds('child_ids_by_family',familyId),c=>c.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
       const sid=esc(c.session||'');
@@ -2904,7 +2908,7 @@
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
     if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
-      sub:LANG==='en'?'This deletes its git worktree + branch (worktree-…) and removes it from the board.\nMake sure the sub-card’s work is merged back to the trunk — unmerged changes are lost.':'会删除它的 git worktree + 分支(worktree-…),并从看板移除。\n请确保该子卡的工作已经合并回主干 —— 未合并的改动会丢失。',
+      sub:LANG==='en'?'This deletes its git worktree + local branch and removes it from the board.\nMake sure its work was merged or pushed; local-only changes are lost.':'会删除它的 git worktree + 本地分支，并从看板移除。\n请确保代码已合并或推送；仅存在于本地的改动会丢失。',
       ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
     _beginPendingDelete(id);
     await _closeSubcardReq(sid,id,false,lifecycleEvent('subcard-close',id||sid));
@@ -2946,11 +2950,12 @@
       }
       return `<span class="sr-merge busy" title="${esc(LANG==='en'?`the sub-card is merging ${mj.target_branch||'the target'} into itself; stray auto-lands it back — nothing for you to do`:`子卡正把 ${esc(mj.target_branch||'目标')} 合并进自己;合完 stray 会自动落地回去,你不用管`)}">${t('mj_merging','合并中…')}</span>`;
     }
-    // 已合并(没有任何未合并提交,ahead=0)→ 没东西可合,不渲染按钮;徽章
-    // ✓已合并 已表达状态。子卡再出新提交时 ahead>0,按钮自动回来。
+    // 精确目标已包含子卡 tip(target_ahead=0)→ 没东西可合。只 push 到远端或
+    // 合进其它本地分支都不等于合回记录的目标，因此仍保留「合并」按钮。
     // merge_status 缺失(非 worktree 子卡 / 取数失败)时保守显示按钮。
     const ms=c.merge_status;
-    if(ms && !(ms.ahead>0)) return '';
+    const mergeAhead=ms?(ms.target_branch?ms.target_ahead:(ms.local_ahead??ms.ahead)):null;
+    if(ms && mergeAhead===0) return '';
     return `<button class="sr-merge" title="${esc(t('sub_merge_t','把这张子卡合并回主干:子卡先把目标合进来解冲突,stray 再自动 FF 回目标(一步到位,卡保留)'))}" onclick="event.stopPropagation();mergeSubcard(event,'${sid}','${esc((c.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</button>`;
   }
   // DD-034: start a merge — the sub-card merges the target into itself; stray auto-lands.
@@ -4069,7 +4074,7 @@
   function refreshActiveReader(card,resources,previous){const s=readerState(card),cur=previous&&previous[s.active],next=(resources||[]).find(x=>x.id===s.active);if(!cur||!next)return;if(next.mtime&&next.mtime!==cur.mtime){const f=READER_FRAMES.get(next.id);if(f){f.src=f.src;f.dataset.used=Date.now();}showReaderResource(next.id,true,true);toast('资料已自动更新');}}
   armReaderPoll(READER_POLL_PENDING_MS);
   window.addEventListener('resize',()=>requestAnimationFrame(positionNativeResource));
-  // DD-040: 终端没法显示图,这里把会话 SendUserFile 出去的本地图片捞回来,
+  // DD-040/DD-059: 终端没法显示图,这里按稳定 Card 聚合 SendUserFile 的本地图片,
   // 贴成终端下沿的 filmstrip。首帧只请求修订缓存的派生缩略图；点开才读原图。
   const SHOT_IMG_RE=/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
   const artifactUrl=(p,sid,revision,thumbnail)=>{const q=new URLSearchParams({p});if(sid)q.set('sid',sid);if(revision)q.set('v',revision);if(thumbnail)q.set('thumb','1');return ORIGIN+'/api/artifact?'+q.toString();};
@@ -4084,20 +4089,23 @@
   function renderTermShots(sid, forceEnd){
     const m=document.getElementById('termModal');if(!m)return;
     const strip=m.querySelector('.termshots');if(!strip)return;
-    fetch(ORIGIN+'/api/sent-files?sid='+encodeURIComponent(sid)).then(r=>r.json()).then(d=>{
+    const meta=TERMINAL_CARD_META.get(sid),query=new URLSearchParams();
+    if(meta&&meta.card_id)query.set('card_id',meta.card_id);else query.set('sid',sid);
+    fetch(ORIGIN+'/api/sent-files?'+query.toString()).then(r=>r.json()).then(d=>{
       if(m.dataset.sid!==sid)return;                 // raced to another tab → drop
       const shots=[];
       for(const e of ((d&&d.sent_files)||[]))
-        for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||'',revision:(e.revisions||{})[p]||''});
+        for(const p of (e.paths||[])) if(SHOT_IMG_RE.test(p)) shots.push({p,cap:e.caption||'',sourceSid:e.source_sid||sid,revision:(e.revisions||{})[p]||''});
       if(!shots.length){strip.hidden=true;strip.innerHTML='';return;}
       strip.hidden=false;
-      strip.innerHTML=`<span class="ts-lbl">${t('shots_label','📷 本会话产出')} · ${shots.length}</span>`+shots.map(s=>
-        `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" data-sid="${esc(sid)}" data-revision="${esc(s.revision)}" title="${esc(s.cap)}" `+
-        `onclick="openShot(this.dataset.p,this.dataset.cap,this.dataset.sid,this.dataset.revision)"><img loading="lazy" decoding="async" fetchpriority="low" onload="shotReady(this)" onerror="shotGone(this)" src="${esc(artifactUrl(s.p,sid,s.revision,true))}">`+
+      const label=d.card_id?t('shots_card_label','📷 本卡产出'):t('shots_session_label','📷 本会话产出');
+      strip.innerHTML=`<span class="ts-lbl">${label} · ${shots.length}</span>`+shots.map(s=>
+        `<button class="ts-shot" data-p="${esc(s.p)}" data-cap="${esc(s.cap)}" data-sid="${esc(s.sourceSid)}" data-revision="${esc(s.revision)}" title="${esc(s.cap)}" `+
+        `onclick="openShot(this.dataset.p,this.dataset.cap,this.dataset.sid,this.dataset.revision)"><img loading="lazy" decoding="async" fetchpriority="low" onload="shotReady(this)" onerror="shotGone(this)" src="${esc(artifactUrl(s.p,s.sourceSid,s.revision,true))}">`+
         (s.cap?`<span class="ts-cap">${esc(s.cap)}</span>`:'')+`</button>`).join('');
       // 打开/切换会话(forceEnd)→ 一定滚到最右(最新);刷新 tick → 只在图片集变化时
       // 滚(保住手动滚的位置)。缩略位宽度固定，首帧即可准确定位到最新图片。
-      const sig=sid+'|'+shots.map(s=>s.p).join(',');
+      const sig=(d.card_id||sid)+'|'+shots.map(s=>s.sourceSid+':'+s.p).join(',');
       if(forceEnd || strip.dataset.sig!==sig){
         strip.dataset.sig=sig;
         const toEnd=()=>{ if(m.dataset.sid===sid) strip.scrollLeft=strip.scrollWidth; };
@@ -4174,8 +4182,9 @@
         mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
             : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
             : `<span class="ts-merge" title="${esc(LANG==='en'?'the sub-card is merging; it auto-lands when done':'子卡合并中,完成后自动落地回去')}">${t('mj_merging','合并中…')}</span>`;
-      } else { const _ms=r.merge_status;   // already merged (ahead=0) → no button, like mergeOrLandBtn
-        mrg = (_ms && !(_ms.ahead>0)) ? ''
+      } else { const _ms=r.merge_status;   // exact target already contains tip → no button
+        const _ma=_ms?(_ms.target_branch?_ms.target_ahead:(_ms.local_ahead??_ms.ahead)):null;
+        mrg = (_ms && _ma===0) ? ''
             : `<span class="ts-merge" title="${esc(LANG==='en'?'Merge this sub-card back to the trunk (auto-lands)':'合并这张子卡回主干(自动落地)')}" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</span>`; }
       // DD-037: two lines — 主标题 (name, 稳定) over 副标题 (live title, 当前焦点).
       const subt=(r.subtitle||'').trim();

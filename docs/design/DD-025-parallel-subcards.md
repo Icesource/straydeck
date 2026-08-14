@@ -1,6 +1,6 @@
 # DD-025: Parallel sub-cards — human-orchestrated, conflict-aware triage
 
-**Status**: Proposed (design; informed by industry + Claude Code research)
+**Status**: Accepted & Implemented (core flow; delivery-policy clarification 2026-08-12)
 **Author**: Claude (with user)
 **Date**: 2026-06-06
 **Lifecycle dependency**: DD-059 (stable Card relation and one current Runtime/driver).
@@ -109,6 +109,31 @@ The cockpit provides three things and *only* three:
 Attention bands (needs_you → running → idle → done) apply per sub-card; the parent
 shows a roll-up. Each sub-card is independently driveable (its own terminal) and
 message-able (`/api/send`).
+
+### 2026-08-12: parent/child is not a Git delivery policy
+
+Real use exposed an invalid coupling: every spawned child received an unconditional
+“never push; only merge back to the parent” instruction. A child responsible for an
+existing MR therefore refused an ordinary source-branch push. We briefly modeled
+`merge_back` and `branch_owner` as persisted Card modes, then rejected that design:
+it made both the Skill and “＋子卡” creation flow ask users to predict a later Git
+decision that belongs in the task conversation.
+
+A sub-card is now simply a normal Agent session in an isolated worktree. The user's
+concrete instruction selects the closure at the time it is needed:
+
+- “合回主卡 / 落地” uses the existing DD-031 cockpit merge flow;
+- “推进 MR / push 到分支” uses ordinary Git after confirming the exact remote and
+  source branch. The child must not guess a target or default to pushing `main`.
+
+The UI tracks facts rather than modes. The recorded fork/merge-back branch is the
+only authority for “已合并”; a tip contained by a remote-tracking ref is “已推送”.
+Reachability from any other local or remote ref is durable enough for local worktree
+deletion, while a later local-only commit becomes “未交付” and blocks close again.
+These projections deliberately stay separate: pushing, or merging into an unrelated
+local branch (shown as “其它分支”), does not falsely hide the optional merge-back action for the recorded
+target. Legacy cards that predate target recording retain the broad local-ref fallback
+until the user explicitly chooses a merge target.
 
 ### The red line (north star)
 

@@ -90,6 +90,34 @@ test('移动端只采用不旧于整板快照的实时 Card revision', async ({ 
   expect(bands).toEqual({fresh: 'running', stale: 'running'});
 });
 
+test('移动端子卡只有进入记录目标后才隐藏合并按钮', async ({ page }) => {
+  await serveMobile(page);
+  await page.goto(LOCAL);
+  await page.waitForFunction(() => typeof mergeControl === 'function');
+  const result = await page.evaluate(() => {
+    const row = mergeStatus => ({
+      name: '子卡', init: { sessions: ['child'], merge_status: mergeStatus },
+    });
+    return {
+      pushed: mergeControl(row({
+        pushed: true, merged: false, ahead: 0, local_ahead: 1,
+        target_ahead: 1, target_branch: 'feature/parent', delivered: true,
+      }), 'child'),
+      otherLocal: mergeControl(row({
+        pushed: false, merged: false, ahead: 0, local_ahead: 0,
+        target_ahead: 1, target_branch: 'feature/parent', delivered: true,
+      }), 'child'),
+      merged: mergeControl(row({
+        pushed: false, merged: true, ahead: 0, local_ahead: 0,
+        target_ahead: 0, target_branch: 'feature/parent', delivered: true,
+      }), 'child'),
+    };
+  });
+  expect(result.pushed).toContain('合并');
+  expect(result.otherLocal).toContain('合并');
+  expect(result.merged).toBe('');
+});
+
 async function serveMobile(page, options = {}) {
   const local = options.local || fixture();
   const remote = options.remote || fixture('Mac mini · ');

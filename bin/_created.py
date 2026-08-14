@@ -220,6 +220,29 @@ def registered_sids(doc):
     return set(by_sid(doc).keys())
 
 
+def base_branch_for(doc, *, sid="", worktree=""):
+    """Return the recorded merge-back target for one created sub-card.
+
+    Prefer the captured Session id, then fall back to the synchronously
+    recorded worktree path.  The latter is required for Codex cards whose
+    current rollout/SID can change while the stable Card and worktree stay the
+    same.  Empty means the card predates ``base_branch`` recording, so callers
+    must use their explicit legacy fallback rather than guess a target.
+    """
+    sid = str(sid or "")
+    real_worktree = os.path.realpath(worktree) if worktree else ""
+    worktree_match = None
+    for ent in (doc or {}).values():
+        if not isinstance(ent, dict):
+            continue
+        if sid and str(ent.get("sid") or "") == sid:
+            return str(ent.get("base_branch") or "").strip()
+        path = ent.get("worktree_path")
+        if real_worktree and path and os.path.realpath(path) == real_worktree:
+            worktree_match = ent
+    return str((worktree_match or {}).get("base_branch") or "").strip()
+
+
 def root_parent(by_sid_map, parent_sid):
     """Walk the parent chain in `by_sid_map` ({sid: entry}) up to the root — the
     first ancestor with no recorded parent, or one not in the map (the organic

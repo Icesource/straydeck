@@ -77,7 +77,7 @@ for cli in stray mindmap; do
 done
 
 # 3. SKILL directories
-for skill_name in stray stray-subcards; do
+for skill_name in stray stray-subcard stray-subcards stray-progress; do
   SKILL_DIR="$HOME_DIR/.claude/skills/$skill_name"
   if [ -d "$SKILL_DIR" ]; then
     rm -rf "$SKILL_DIR"
