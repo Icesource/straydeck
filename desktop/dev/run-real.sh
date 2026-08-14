@@ -88,7 +88,7 @@ if _srv_up; then
   echo "→ 发现已有 9876 serve：复用它，不创建第二个 owner"
   case "$(_srv_stale)" in
     1) echo "  · serve   : 进程早于当前 bin/*.py → 安全重启…"
-       "$_STRAY" restart >/dev/null 2>&1 || {
+       "$_STRAY" restart --serve-only >/dev/null 2>&1 || {
          echo "✗ serve   : 已有服务不是可重启的 Stray 托管实例。" >&2
          echo "  先停掉占用 9876 的旧进程，再重试 stray desktop。" >&2
          exit 1

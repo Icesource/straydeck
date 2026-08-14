@@ -91,17 +91,19 @@ After the first card appears:
 
 ## 4. Update, restart and verify
 
-After updating the checkout, restart the source entry point:
+After updating the checkout, perform one complete restart:
 
 ```bash
 cd ~/.claude-stray
 git pull --ff-only origin main
-stray desktop
+stray restart
 ```
 
-No app reinstall is needed. Every `stray desktop` builds the current checkout;
-Rust/AppKit edits apply after quitting the old process and running it again,
-while HTML is read directly from the current files by the service.
+No app reinstall is needed. `stray restart` first smoke-tests the current serve
+and builds the current checkout's desktop binary, then replaces the sole serve
+owner, Overlay and Board. It preserves running Agents, tmux holders, ttyd
+adapters and SQLite Card/Workbench state; the new serve adopts the existing
+terminal chain from durable ownership records.
 
 Run the read-only ownership audit with:
 

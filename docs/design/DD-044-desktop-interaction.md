@@ -199,7 +199,7 @@
 
 **诊断顺序（从 OS 向 DOM 下钻，不得反过来）**:
 1. 先查 WindowServer onscreen 窗口：冷启动后只能看到灵动岛，scrim/工作面不得可见。
-2. 再查桌面壳是否为当前真正运行的新二进制；`stray restart` 只重启 9876 serve，**不等于重启 Tauri 桌面壳**。
+2. 再查桌面壳是否为当前真正运行的新二进制；`stray restart` 会先验证候选 serve 与桌面二进制，再依次替换 9876 serve、Overlay 和 Board。它保留 Agent、tmux holder 与 ttyd adapter，由新 serve 按持久化所有权重新收养。
 3. 然后看 `work_surface_focus_diagnostics`：activation policy、app active、key window、first responder、input context。
 4. 最后才看 iframe/xterm textarea 的 DOM focus。`activeElement` 正常不能证明 macOS 候选窗正常。
 

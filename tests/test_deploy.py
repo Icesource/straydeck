@@ -14,6 +14,7 @@ import importlib.util
 import plistlib
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +59,41 @@ class TestPreflight(unittest.TestCase):
     def test_smoke_uses_private_socket_not_prod(self):
         self.assertNotEqual(self.mod.SMOKE_TMUX_SOCKET, self.mod.PROD_TMUX_SOCKET)
         self.assertEqual(self.mod.PROD_TMUX_SOCKET, "stray")
+
+    def test_complete_restart_replaces_serve_before_desktop(self):
+        events = []
+        with (
+            mock.patch.object(
+                self.mod, "build_desktop_candidate",
+                side_effect=lambda: (events.append("build") or (True, "ready")),
+            ),
+            mock.patch.object(
+                self.mod, "cmd_serve_restart",
+                side_effect=lambda: (events.append("serve") or 0),
+            ),
+            mock.patch.object(
+                self.mod, "restart_desktop",
+                side_effect=lambda: (events.append("desktop") or (True, "ready")),
+            ),
+        ):
+            self.assertEqual(self.mod.cmd_restart(), 0)
+        self.assertEqual(events, ["build", "serve", "desktop"])
+
+    def test_failed_serve_keeps_current_desktop(self):
+        with (
+            mock.patch.object(
+                self.mod, "build_desktop_candidate", return_value=(True, "ready"),
+            ),
+            mock.patch.object(self.mod, "cmd_serve_restart", return_value=1),
+            mock.patch.object(self.mod, "restart_desktop") as restart_desktop,
+        ):
+            self.assertEqual(self.mod.cmd_restart(), 1)
+        restart_desktop.assert_not_called()
+
+    def test_serve_only_is_reserved_for_desktop_runner(self):
+        with mock.patch.object(self.mod, "cmd_serve_restart", return_value=7) as restart:
+            self.assertEqual(self.mod.main(["--serve-only"]), 7)
+        restart.assert_called_once_with()
 
 
 class TestPlist(unittest.TestCase):

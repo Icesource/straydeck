@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Hardened (re)start for the production stray serve — so a code iteration can
-NEVER take down the LAN service.
+"""Hardened restart for the complete production Stray runtime.
 
 The problem: serve.py is the LAN dashboard (phone talks to :9876). Iterating on
 it used to mean `kill` + relaunch in place — a syntax error, a bad import, or a
@@ -19,7 +18,13 @@ Two guarantees, layered:
     real instance. A broken edit is caught against a throwaway port; the running
     :9876 is never killed until the replacement is proven to boot.
 
-Subcommands:  restart (default) · install · uninstall · status
+The default restart also rebuilds and replaces the macOS Overlay + Board views.
+It intentionally preserves Agent, tmux and ttyd processes; the restarted serve
+adopts those durable runtime routes from the control plane. ``--serve-only`` is
+reserved for the desktop runner when it needs to refresh a stale serve without
+recursively restarting itself.
+
+Subcommands: restart (default) · --serve-only · install · uninstall · status
 """
 from __future__ import annotations
 
@@ -41,6 +46,8 @@ BIN_DIR = Path(__file__).resolve().parent
 if str(BIN_DIR) not in sys.path:
     sys.path.insert(0, str(BIN_DIR))
 from _runtime_identity import source_identity
+from _desktop_restart import build_candidate as build_desktop_candidate
+from _desktop_restart import restart as restart_desktop
 
 SERVE = REPO / "bin" / "serve.py"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -283,7 +290,7 @@ def _wait_release(port: int = 9876, timeout: float = 45.0) -> bool:
 
 # ---------------------------------------------------------------- command ----
 
-def cmd_restart() -> int:
+def cmd_serve_restart() -> int:
     print("· pre-flight: py_compile bin/*.py …")
     ok, err = compile_all()
     if not ok:
@@ -312,6 +319,28 @@ def cmd_restart() -> int:
           f"{LOG_DIR/'serve.err.log'}(launchd KeepAlive 会持续重试)",
           file=sys.stderr)
     return 1
+
+
+def cmd_restart() -> int:
+    print("· pre-flight: cargo build macOS Overlay + Board …")
+    ok, detail = build_desktop_candidate()
+    if not ok:
+        print(f"✗ 桌面候选构建失败，当前运行实例未动:\n  {detail}", file=sys.stderr)
+        return 1
+    print(f"  ✓ {detail}")
+
+    if cmd_serve_restart() != 0:
+        print("✗ serve 未完成替换，桌面端保持原状。", file=sys.stderr)
+        return 1
+
+    print("· serve 已就绪 → 重启桌面 Overlay + Board …")
+    ok, detail = restart_desktop()
+    if not ok:
+        print(f"✗ 桌面端重启失败:\n  {detail}", file=sys.stderr)
+        return 1
+    print(f"✓ {detail}")
+    print("  保留: Agent、tmux holder、ttyd adapter、Card/Workbench 状态。")
+    return 0
 
 
 def cmd_install() -> int:
@@ -356,6 +385,8 @@ def main(argv: list[str]) -> int:
         return 0 if ok else 1
     if cmd in ("--status", "status"):
         return cmd_status()
+    if cmd in ("--serve-only", "serve-only"):
+        return cmd_serve_restart()
     return cmd_restart()
 
 

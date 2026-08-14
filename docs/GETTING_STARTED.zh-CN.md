@@ -81,16 +81,18 @@ Code 或 Codex 对话。
 
 ## 4. 更新、重启和健康检查
 
-源码更新后直接重启源码入口：
+源码更新后执行完整重启：
 
 ```bash
 cd ~/.claude-stray
 git pull --ff-only origin main
-stray desktop
+stray restart
 ```
 
-无需重新安装 App。每次 `stray desktop` 都会构建当前 checkout；Rust / AppKit 改动在
-退出旧进程并重跑后生效，HTML 在服务读取时直接使用磁盘上的当前版本。
+无需重新安装 App。`stray restart` 会先隔离验证当前 serve、构建当前 checkout 的桌面
+二进制，再替换唯一 serve owner、Overlay 和 Board。正在工作的 Agent、tmux holder、ttyd
+adapter 以及 SQLite 中的 Card/Workbench 状态都不会重启或清空；新 serve 会按持久化所有权
+重新收养现有终端链。
 
 运行只读审计：
 

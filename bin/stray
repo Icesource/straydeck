@@ -96,15 +96,15 @@ PY
 fi
 
 # --- Subcommand: restart / doctor -------------------------------------------
-# Hardened (re)start for the production serve so iterating on stray's own code
-# can NEVER take down the LAN service. `restart` py_compiles + boots an ISOLATED
-# candidate (random port + private tmux socket) and waits for /ping BEFORE it
-# kickstarts the launchd-supervised production instance — a broken edit is caught
-# against a throwaway port and :9876 is left untouched. See bin/_deploy.py.
-#   stray restart            preflight + restart supervised prod
+# Hardened complete restart: preflight the serve and desktop candidates, replace
+# the one production serve owner, then replace the macOS Overlay + Board views.
+# Agent, tmux and ttyd stay alive and are re-adopted from the control plane.
+#   stray restart            preflight + restart serve + Overlay + Board
 #   stray restart --install  install the launchd KeepAlive agent (one-time)
 #   stray restart --status   show supervisor + /ping health
 #   stray restart --uninstall
+# `--serve-only` is an internal escape hatch used by run-real.sh to avoid a
+# recursive desktop restart while that same desktop is starting.
 # `stray doctor` is a read-only inventory of every serve/desktop/ttyd owner,
 # cache lease, loaded release and recent destructive lifecycle event.
 if [ "${1:-}" = "restart" ]; then
@@ -330,7 +330,8 @@ Common commands:
                                     discards local changes / resets to the tag.
   stray check-updates               Show whether a newer tag is available.
   stray refresh                     Refresh the cache (calls Claude) then render.
-  stray restart                     Restart the supervised server (after a serve.py change).
+  stray restart                     Rebuild and restart serve + macOS Overlay + Board;
+                                    preserve Agent, tmux, ttyd and Card state.
   stray stop                        Full local shutdown.
 Also: open · tree · diagnose · cost · status · pause · resume · weekly-report ·
 next-steps · tips · wellness  (each has a matching --flag below).
