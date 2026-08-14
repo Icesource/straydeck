@@ -303,6 +303,7 @@ test('work surface has one visible navigator and reaches another family child in
   await expect(page.locator('.termside')).not.toContainText('工作中');
   await expect(page.locator('.termside .delivery-nav')).toHaveCount(0);
   await expect(page.locator('.termside .ts-workset-remove')).toHaveCount(3);
+  await expect(page.locator('.termside .family-nav-children .ts-workset-remove')).toHaveCount(0);
   await expect(page.locator('.family-nav-group[data-family-id="family-life"] .family-nav-root')).toContainText('DD-059 生命周期');
   const target = page.locator('.family-nav-group[data-family-id="family-life"] .tside-item', { hasText: 'Stop 因果边界' });
   await expect(target).toBeVisible();
@@ -338,4 +339,11 @@ test('native board width and one-column rhythm remain stable across window sizes
     expect(geometry.projectWidth).toBeGreaterThan(geometry.boardWidth * .9);
     expect(geometry.columns).toBe(1);
   }
+  const compactStrip=await page.locator('.proj[data-ws="claude-stray"] .pstrip').evaluate(el=>({
+    wrap:getComputedStyle(el).flexWrap,
+    families:el.querySelectorAll('.it-family').length,
+    remainder:el.querySelector('.it.more')?.textContent,
+    clipped:el.scrollHeight>el.clientHeight,
+  }));
+  expect(compactStrip).toEqual({wrap:'nowrap',families:2,remainder:'+1',clipped:false});
 });

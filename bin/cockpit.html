@@ -264,13 +264,13 @@
   .psummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
   .pcounts{font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
   .pcounts .amb{color:var(--needs)} .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
-  .pstrip{display:flex;gap:6px;justify-self:end;flex-wrap:wrap;justify-content:flex-end;align-items:center;max-height:46px;overflow:hidden}
+  .pstrip{display:flex;width:100%;min-width:0;gap:6px;justify-self:end;flex-wrap:nowrap;justify-content:flex-end;align-items:center;overflow:hidden}
   .it-family{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair);border-radius:5px;background:var(--bg-row);overflow:hidden}
   .it{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:140px;padding:3px 8px;border:0;background:transparent;
     font:11px var(--sans);color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
   .it:hover{color:var(--ink)}.it>span:last-child{overflow:hidden;text-overflow:ellipsis}
   .it-kids{display:flex;align-items:center;gap:2px;padding:0 4px 0 2px;border-left:1px solid var(--hair-soft)}
-  .it.more{color:var(--ink-faint);border-style:dashed}
+  .it.more{flex:none;max-width:none;padding-inline:5px;color:var(--ink-faint);border:1px dashed var(--hair);border-radius:5px}
   /* Projects are sections, never aggregate Cards. Card shape and state colour
      begin below this boundary. */
   .proj:not(.collapsed){margin:18px 0 22px}
@@ -2553,8 +2553,10 @@
   function streamLine(p,open){
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
     const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
-    const strip=p.rows.slice(0,5).map(r=>{const sid=cardRoute(r),kids=orderedChildren(r).slice(0,4).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+bandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
-      return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>5?`<span class="it more">+${p.rows.length-5}</span>`:'');
+    // A collapsed project is a summary, not another inventory. Keep one
+    // stable scan line: the first two AI-ordered families plus a remainder.
+    const strip=p.rows.slice(0,2).map(r=>{const sid=cardRoute(r),kids=orderedChildren(r).slice(0,4).map(c=>`<button class="mchild-dot" data-sid="${esc(cardRoute(c))}" data-card-id="${esc(c.id||'')}" title="${esc((c.name||'子卡')+' · '+bandText(c))}">${statusIcon(c.band,7)}</button>`).join('');
+      return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>2?`<span class="it more" title="展开查看其余 ${p.rows.length-2} 个 family">+${p.rows.length-2}</span>`:'');
     return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
       `<div class="proj-head"><span class="dragh" title="拖拽调整项目顺序">⠿</span><span class="chev">▸</span><span class="pkind">项目</span>`+
       `<span class="pnamecopy"><span class="pname">${esc(p.map&&p.map.display_name||p.ws)}</span>${p.map&&p.map.summary?`<span class="psummary">${esc(p.map.summary)}</span>`:''}</span><span class="pcounts">${counts}</span>`+
@@ -4225,7 +4227,7 @@
     const families=familyOrder.map(key=>allFamilies.find(fam=>familyKey(fam.root)===key)).filter(Boolean);
     const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
-    const worksetRemove=(focused,s,name)=>focused&&s?`<span class="ts-workset-remove" role="button" tabindex="0" title="移出工作集；保留 Card、对话与 Agent" aria-label="将 ${esc(name||'这张卡')} 移出工作集" onclick="event.stopPropagation();removeFromWorkset(event,'${esc(s)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();removeFromWorkset(event,'${esc(s)}')}">移出</span>`:'';
+    const worksetRemove=(s,name)=>s?`<span class="ts-workset-remove" role="button" tabindex="0" title="将整个 family 移出工作集；保留 Card、对话与 Agent" aria-label="将 ${esc(name||'这个 family')} 移出工作集" onclick="event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')}">移出</span>`:'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
       const on=(r.id&&r.id===activeKey)||s===sid;
       const close=`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`;
@@ -4258,7 +4260,7 @@
       const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();${click}}`;
       const focused=focusKeys.has(r.id||s);
       return `<div class="tside-item sub${on&&!deliveryMapActive?' on':''}${focused?' focus-member':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" data-card-id="${esc(r.id||'')}" data-card-kind="child" aria-current="${on?'true':'false'}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
-        statusIcon(r.band,10)+bodyHtml+(on?`<span class="ts-current">当前</span>`:'')+mergeBadge(r,true)+worksetRemove(focused,s,r.name)+mrg+rename+reload+close+`</div>`; };
+        statusIcon(r.band,10)+bodyHtml+(on?`<span class="ts-current">当前</span>`:'')+mergeBadge(r,true)+mrg+rename+reload+close+`</div>`; };
     // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
     // (worktree → -p turn → summarize → classify) before it's a real card. Show a
     // pending tab the instant you hit 起子卡, so there's no "where did it go" gap.
@@ -4271,7 +4273,7 @@
       const rootLive=root.reason||root.subtitle||root.next_step||'';
       const myPending=PENDING_SUB.filter(p=>p.parent===rootSid&&fam.kids.length<=p.baseKids);
       const nSub=fam.kids.length+myPending.length;
-      const rootActions=worksetRemove(rootFocused,rootSid,root.name)+(inCurrentFamily?((root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(root.id)}','${esc((root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
+      const rootActions=worksetRemove(rootSid,root.name)+(inCurrentFamily?((root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(root.id)}','${esc((root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
         `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'');
       const meta=inCurrentFamily?`主卡自身 · ${rootBand}${rootLive&&rootLive!==rootBand?' · '+rootLive:''}`:`${root.ws||'—'} · ${rootBand}`;
       const rootKey=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal(event,'${esc(rootSid)}')}`;
@@ -4646,9 +4648,9 @@
     }catch(err){ toast(t('tt_close_fail','终端关闭失败')+': '+((err&&err.message)||err)); }
     finally{ _closingTerms.delete(sid); await syncOpenTerminals(); }
   }
-  async function removeFromWorkset(e,sid){
+  function removeFamilyFromWorkset(e,rootSid){
     if(e){e.preventDefault();e.stopPropagation();}
-    await endTermOne(null,sid);
+    endTermFamily(null,rootSid);
   }
   // Explicit transcript re-sync. Unlike × (which only closes the ttyd view and
   // keeps the live holder), this restarts Stray's Agent holder so Codex/Claude
