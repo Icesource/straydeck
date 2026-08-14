@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import classify as c
 import _resources  # DD-035 S1: canonical type/identity from URL grammar
@@ -276,7 +277,9 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     # this sid → build under that id. Otherwise the id is the deterministic
     # card::<sid> (every existing card, and any wild/un-registered session).
     # With an empty registry this is byte-for-byte the old behavior.
-    cid = (sid_to_card or {}).get(sid) or ("card::" + sid)
+    cid = ((sid_to_card or {}).get(sid)
+           or (created_ent or {}).get("card_id")
+           or ("card::" + sid))
     # hidden_artifacts overrides may be keyed by the prior (pre-migration)
     # id or by the canonical card::<sid> — honor both.
     hidden = set(hidden_by_init.get(cid) or set())
@@ -517,6 +520,55 @@ def assemble(all_summaries: list, prior: dict | None, created_map: dict,
 # ---------- I/O wrapper (the only impure part) -------------------------------
 
 
+def initial_name_updates(mindmap: dict, created_map: dict) -> list[dict]:
+    """Return one-shot Layer-1 title finalizations for stable created Cards."""
+    updates = []
+    for workspace in mindmap.get("workspaces") or []:
+        for card in workspace.get("initiatives") or []:
+            sessions = card.get("sessions") or []
+            entry = created_map.get(str(sessions[0])) if sessions else None
+            title = str(card.get("anchor_auto") or "").strip()
+            card_id = str((entry or {}).get("card_id") or "")
+            if (not entry or not card_id or not card.get("anchor_frozen")
+                    or not title):
+                continue
+            updates.append({
+                "card_id": card_id,
+                "expected_name": str(entry.get("creation_name") or "").strip(),
+                "name": title[:60],
+            })
+    return updates
+
+
+def _commit_initial_name_updates(mindmap: dict, created_map: dict) -> int:
+    """Commit initial names only when the canonical control plane exists."""
+    database = c.CACHE_DIR / "control-plane.sqlite"
+    if not database.exists():
+        return 0
+    import _control_plane
+    store = _control_plane.Store(database)
+    try:
+        store.initialize()
+    except Exception as exc:
+        print(f"[assemble] warning: initial Card names deferred: {exc}",
+              file=sys.stderr)
+        return 0
+    changed = 0
+    for update in initial_name_updates(mindmap, created_map):
+        event_id = "initial-name::" + update["card_id"]
+        try:
+            if store.finalize_initial_name(**update, event_id=event_id):
+                changed += 1
+        except KeyError:
+            # A compatibility registry entry can outlive its deleted SQLite
+            # Card. Naming is enrichment; it must never block Layer 2.
+            continue
+        except Exception as exc:
+            print(f"[assemble] warning: initial Card name deferred for "
+                  f"{update['card_id']}: {exc}", file=sys.stderr)
+    return changed
+
+
 def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     """Assemble from the real cache and write dashboard.json (or
     output_path). Mirrors classify.main()'s I/O contract so the CLI shell
@@ -562,7 +614,8 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
         except Exception:
             pass
 
-    new_mm = assemble(all_summaries, prior, c.load_created_cards_map(),
+    created_map = c.load_created_cards_map()
+    new_mm = assemble(all_summaries, prior, created_map,
                       deleted_ids, archived_ids, tomb_sids,
                       c.load_hidden_artifacts(), c.now_utc_iso(),
                       anchor_overrides=c.load_anchor_overrides(),
@@ -573,6 +626,10 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     n_cards = sum(len(w["initiatives"]) for w in new_mm["workspaces"])
     print(f"[assemble] {len(all_summaries)} summaries → {n_cards} cards in "
           f"{len(new_mm['workspaces'])} workspaces (mechanical, no AI)")
+    if is_canonical:
+        renamed = _commit_initial_name_updates(new_mm, created_map)
+        if renamed:
+            print(f"[assemble] finalized {renamed} initial Card name(s)")
     c.atomic_write_json(output_path, new_mm)
     print(f"[assemble] wrote {output_path}")
     c.emit_diff(prior, new_mm)

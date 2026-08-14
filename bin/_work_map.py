@@ -224,6 +224,214 @@ def _previous_goal_id(previous: dict | None, project_key: str,
     return None
 
 
+def _confidence(value) -> float:
+    try:
+        return max(0.0, min(1.0, float(value or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _known_order(values, expected: list[str], *fallbacks) -> list[str]:
+    """Keep an AI order where it is valid, then close its coverage mechanically."""
+    allowed = set(expected)
+    result = []
+    for source in (values, *fallbacks, expected):
+        for item in source or []:
+            key = str(item or "")
+            if key in allowed and key not in result:
+                result.append(key)
+    return result
+
+
+def normalize_candidate(raw: str, source: dict, *, previous: dict | None = None) -> dict:
+    """Repair coverage at the authoritative identity boundary.
+
+    The worker owns labels, diagnoses and proposed order.  It does not own
+    project/family/Card membership.  A large real snapshot occasionally makes
+    the model omit one project, truncate one order list, or mention a family in
+    the neighbouring project's goal.  Rejecting the whole answer leaves the UI
+    permanently stale even though those mistakes are mechanically decidable.
+
+    This pass keeps every valid semantic proposal, drops impossible membership,
+    and appends omitted authoritative identities (preferring the last committed
+    order).  ``validate_candidate`` remains strict and proves the normalized
+    result before it can be committed.
+    """
+    value = _json_object(raw)
+    source_projects = source.get("projects") or []
+    expected_projects = [str(project["project_key"]) for project in source_projects]
+    source_by_project = {
+        str(project["project_key"]): project for project in source_projects
+    }
+    candidate_projects = value.get("projects")
+    if not isinstance(candidate_projects, list):
+        raise ValueError("projects must be a list")
+    by_project = {}
+    for project in candidate_projects:
+        if not isinstance(project, dict):
+            continue
+        key = str(project.get("project_key") or "")
+        if key in source_by_project and key not in by_project:
+            by_project[key] = project
+    if expected_projects and not by_project:
+        raise ValueError("candidate contained no known project")
+
+    previous_projects = {
+        str(project.get("project_key") or ""): project
+        for project in (previous or {}).get("projects") or []
+        if isinstance(project, dict)
+    }
+    previous_ordering = (previous or {}).get("ordering") or {}
+    previous_family_order = previous_ordering.get("family_ids_by_project") or {}
+    previous_assessments = {
+        str(item.get("family_id") or ""): item
+        for item in (previous or {}).get("family_assessments") or []
+        if isinstance(item, dict)
+    }
+
+    normalized_projects = []
+    for project_key in expected_projects:
+        source_project = source_by_project[project_key]
+        candidate = by_project.get(project_key) or {}
+        prior_project = previous_projects.get(project_key) or {}
+        families = source_project.get("families") or []
+        expected_family_ids = [str(family["family_id"]) for family in families]
+        family_by_id = {str(family["family_id"]): family for family in families}
+        family_order = _known_order(
+            candidate.get("family_order"), expected_family_ids,
+            previous_family_order.get(project_key),
+        )
+
+        candidate_assessments = {
+            str(item.get("family_id") or ""): item
+            for item in candidate.get("family_assessments") or []
+            if isinstance(item, dict)
+            and str(item.get("family_id") or "") in family_by_id
+        }
+        assessments = []
+        seen_subjects = set()
+        for family_id in family_order:
+            item = candidate_assessments.get(family_id) or {}
+            prior = previous_assessments.get(family_id) or {}
+            family = family_by_id[family_id]
+            cards = family.get("cards") or []
+            root = cards[0] if cards else {}
+            expected_children = [str(card["card_id"]) for card in cards[1:]]
+            child_order = _known_order(
+                item.get("child_order"), expected_children, prior.get("child_order"),
+            )
+
+            subject_candidates = (
+                _clean(prior.get("subject_label"), 18),
+                _clean(item.get("subject_label"), 18),
+                _clean(root.get("name"), 18),
+                "任务",
+            )
+            subject = next((text for text in subject_candidates
+                            if text and text not in seen_subjects), "")
+            if not subject:
+                suffix = family_id[-4:] or str(len(seen_subjects) + 1)
+                base = _clean(root.get("name"), 12) or "任务"
+                subject = _clean(f"{base} {suffix}", 18)
+                counter = 2
+                while subject in seen_subjects:
+                    subject = _clean(f"{base} {suffix}-{counter}", 18)
+                    counter += 1
+            seen_subjects.add(subject)
+
+            action = (_clean(item.get("action_phrase"), 32)
+                      or _clean(prior.get("action_phrase"), 32)
+                      or _clean(root.get("next_step"), 32)
+                      or _clean(root.get("progress"), 32)
+                      or _clean(root.get("activity_reason"), 32)
+                      or _clean(root.get("name"), 32)
+                      or "梳理当前工作")
+            diagnosis = item.get("diagnosis") if isinstance(
+                item.get("diagnosis"), dict) else {}
+            prior_diagnosis = prior.get("diagnosis") if isinstance(
+                prior.get("diagnosis"), dict) else {}
+            kind = str(diagnosis.get("kind") or prior_diagnosis.get("kind")
+                       or "uncertain")
+            if kind not in DIAGNOSIS_KINDS:
+                kind = "uncertain"
+            assessments.append({
+                "family_id": family_id,
+                "subject_label": subject,
+                "action_phrase": action,
+                "child_order": child_order,
+                "contribution": (_clean(item.get("contribution"), 180)
+                                 or _clean(prior.get("contribution"), 180)),
+                "diagnosis": {
+                    "kind": kind,
+                    "text": (_clean(diagnosis.get("text"), 260)
+                             or _clean(prior_diagnosis.get("text"), 260)
+                             or _clean(root.get("progress"), 260)),
+                    "confidence": _confidence(
+                        diagnosis.get("confidence", prior_diagnosis.get("confidence"))),
+                },
+            })
+
+        raw_goals = candidate.get("goals")
+        if not isinstance(raw_goals, list) and not candidate:
+            raw_goals = prior_project.get("goals") or []
+        goals = []
+        assigned = set()
+        for goal in raw_goals or []:
+            if not isinstance(goal, dict):
+                continue
+            members = []
+            for member in goal.get("members") or []:
+                if not isinstance(member, dict):
+                    continue
+                family_id = str(member.get("family_id") or "")
+                role = _clean(member.get("role"), 180)
+                if (family_id not in family_by_id or family_id in assigned
+                        or any(item["family_id"] == family_id for item in members)
+                        or not role):
+                    continue
+                members.append({"family_id": family_id, "role": role})
+            title = _clean(goal.get("title"), 70)
+            outcome = _clean(goal.get("outcome"), 220)
+            if len(members) < 2 or not title or not outcome:
+                continue
+            assigned.update(member["family_id"] for member in members)
+            goals.append({
+                "title": title,
+                "outcome": outcome,
+                "assessment": _clean(goal.get("assessment"), 260),
+                "members": members,
+            })
+
+        display_name = (_clean(candidate.get("display_name"), 60)
+                        or _clean(prior_project.get("display_name"), 60)
+                        or _clean(project_key, 60))
+        summary = (_clean(candidate.get("summary"), 180)
+                   or _clean(prior_project.get("summary"), 180)
+                   or _clean(f"{display_name} 的当前工作。", 180))
+        normalized_projects.append({
+            "project_key": project_key,
+            "display_name": display_name,
+            "summary": summary,
+            "family_order": family_order,
+            "goals": goals,
+            "independent_family_ids": [
+                family_id for family_id in family_order if family_id not in assigned
+            ],
+            "family_assessments": assessments,
+        })
+
+    project_order = _known_order(
+        value.get("project_order"), expected_projects,
+        previous_ordering.get("project_keys"),
+    )
+    return {
+        "project_order": project_order,
+        "projects": normalized_projects,
+        "relations": value.get("relations") if isinstance(
+            value.get("relations"), list) else [],
+    }
+
+
 def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
                        ordering_revision: int = 1) -> dict:
     """Reject any candidate that loses/moves a family or Card identity."""
@@ -356,7 +564,7 @@ def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
                 "diagnosis": {
                     "kind": kind,
                     "text": _clean(diagnosis.get("text"), 260),
-                    "confidence": max(0.0, min(1.0, float(diagnosis.get("confidence") or 0))),
+                    "confidence": _confidence(diagnosis.get("confidence")),
                 },
             })
 
@@ -383,7 +591,7 @@ def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
         relations.append({
             "from_family_id": start, "to_family_id": end,
             "type": kind, "text": text,
-            "confidence": max(0.0, min(1.0, float(item.get("confidence") or 0))),
+            "confidence": _confidence(item.get("confidence")),
         })
         seen_relations.add(key)
 
@@ -638,7 +846,9 @@ class WorkMapService:
             if rc != 0:
                 raise RuntimeError(str(raw or f"worker exited {rc}")[:300])
             latest_revision = int(((previous or {}).get("ordering") or {}).get("revision") or 0) + 1
-            snapshot = validate_candidate(str(raw or ""), source, previous=previous,
+            normalized = normalize_candidate(str(raw or ""), source, previous=previous)
+            snapshot = validate_candidate(json.dumps(normalized, ensure_ascii=False), source,
+                                          previous=previous,
                                           ordering_revision=latest_revision)
             if latest_source is not None:
                 current = latest_source()

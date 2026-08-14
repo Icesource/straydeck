@@ -44,6 +44,38 @@ def test_schema_initializes_with_wal_and_one_default_workbench(store):
     assert store.audit()["ok"] is True
 
 
+def test_first_real_title_finalizes_only_the_creation_placeholder(store):
+    created = store.create_card(
+        name="hsfops-openapi-v2", idempotency_key="initial-name")
+    card_id = created["card_id"]
+    before = store.card(card_id)
+
+    assert store.finalize_initial_name(
+        card_id, expected_name="hsfops-openapi-v2",
+        name="HSF OpenAPI v2 启动", event_id="initial-name::card",
+    ) is True
+    renamed = store.card(card_id)
+    assert renamed["name"] == "HSF OpenAPI v2 启动"
+    assert renamed["revision"] == before["revision"] + 1
+    assert [event["type"] for event in store.events(card_id)].count(
+        "CardInitialNameFinalized") == 1
+
+    # Later summaries and retries cannot keep auto-renaming the stable Card.
+    assert store.finalize_initial_name(
+        card_id, expected_name="hsfops-openapi-v2",
+        name="另一个 AI 标题", event_id="initial-name::another",
+    ) is False
+    assert store.card(card_id)["name"] == "HSF OpenAPI v2 启动"
+
+
+def test_initial_title_never_overwrites_a_user_changed_name(store):
+    created = store.create_card(name="用户命名", idempotency_key="user-name")
+    assert store.finalize_initial_name(
+        created["card_id"], expected_name="创建占位名", name="AI 标题",
+    ) is False
+    assert store.card(created["card_id"])["name"] == "用户命名"
+
+
 def test_repeated_read_operations_close_every_sqlite_connection(store, monkeypatch):
     """The stdlib connection context manager commits but does not close."""
     real_connect = control_plane.sqlite3.connect

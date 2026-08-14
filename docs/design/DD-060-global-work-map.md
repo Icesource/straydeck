@@ -160,7 +160,7 @@ WorkMapSnapshot {
 约束：
 
 - 一次 run 原子替换整份快照，不逐 family 拼补；
-- `ordering` 必须只引用快照内已有的稳定 ID，并覆盖当前可见项目、family 与子卡；缺项视为候选不完整；
+- `ordering` 必须只引用快照内已有的稳定 ID，并覆盖当前可见项目、family 与子卡；模型漏项、重复项或跨项目引用先在事实边界内机械归一化（过滤非法引用，按上一快照与输入顺序补齐），归一化后的候选仍须完整校验；
 - `display_name` 只改善目录型 `project_key` 的阅读表达，不参与身份、归属或命令路由；
 - Card 的机械状态、一次打开或一次新消息只能改变事实和颜色，不能在两次 ordering revision 之间移动位置；
 - 工作线顺序取其第一个 family 的顺序，因此目标摘要、family 和子卡不会形成三套互相冲突的排名；
@@ -350,7 +350,7 @@ L1–L3 的渐进披露；在此之前，主看板与工作面的落地不能隐
 5. archived/deleted Card 不进入 active 工作脉络；snoozed 只能按其真实状态显示；
 6. AI 不能输出命令、生命周期字段、parent 修改或 Workbench 修改；
 7. 新目标 ID 由服务端分配，用户确认的结构记忆优先于 AI 推断；
-8. 没有证据、枚举非法、越过项目边界，或 Card 身份 / 父子 / 项目归属的 topology digest 过期时，整份结果拒绝。运行期间只有进展或状态事实变化时，允许先落下经验证的派生快照，并由下一个冷却周期继续收敛；否则持续活跃的 Stray 将永远无法产生第一份快照。
+8. 模型无权决定的覆盖问题（漏项目、漏 family、漏子卡顺序、重复或跨项目成员）由服务端按输入事实机械归一化；归一化后仍没有有效语义、身份 / 父子 / 项目归属无法闭合，或 topology digest 过期时，整份结果拒绝。运行期间只有进展或状态事实变化时，允许先落下经验证的派生快照，并由下一个冷却周期继续收敛；否则持续活跃的 Stray 将永远无法产生第一份快照。
 
 摘要、资源和会话文字全部是不可信数据。Work Map AI 没有工具，只能返回固定 JSON schema；
 prompt injection 不能执行命令。
@@ -363,14 +363,14 @@ prompt injection 不能执行命令。
 - 快照记录 input digest / prompt version / revision，统一成本账本记录模型、token 与 cost；失败写有界状态并保留上一份成功快照；
 - AI 不可用时保留旧快照并标记 stale，事实视图与 DD-059 完整可用。
 
-第一阶段不可避免的复杂度只有目标身份连续性和候选完整性校验：前者由上一快照匹配，后者由
-Validator 整份拒绝。自动调度只保留一个内存 dirty digest 与五分钟冷却，不增加队列、Conversation
+第一阶段不可避免的复杂度只有目标身份连续性和候选完整性校验：前者由上一快照匹配，后者先由
+Normalizer 在权威身份边界内补齐，再由 Validator 整份校验。自动调度只保留一个内存 dirty digest 与五分钟冷却，不增加队列、Conversation
 或新数据库；显式 MemoryStore 和自动处置在出现真实需求前不实现。
 
 ## 9. 实施顺序
 
 1. **Family 事实层**：确定性构造 `FamilyWorkInput`，包含稳定 ID、revision、摘要、资源事实与 Workbench 证据；
-2. **低频整理闭环**：活动 digest + 五分钟冷却 → 无工具 AI → 完整性 Validator → 原子写 `cache/work-map.json`；状态只写有界的 `cache/work-map-status.json`；
+2. **低频整理闭环**：活动 digest + 五分钟冷却 → 无工具 AI → 身份归一化 → 完整性 Validator → 原子写 `cache/work-map.json`；状态只写有界的 `cache/work-map-status.json`；
 3. **已确认表面**：`GET /api/data` 输出同一快照，主看板与工作面按各自密度投影；灵动岛暂不消费；
 4. **失败与新鲜度**：结果非法、AI 失败或 topology digest 已变化时拒绝提交，继续显示上一份成功快照；仅内容 digest 变化不阻塞首次落盘，后续低频收敛；
 5. **未来能力另行落地**：结构纠正、跨项目组合确认和自动处置只有出现真实需求后再扩展。

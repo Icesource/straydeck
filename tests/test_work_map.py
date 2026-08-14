@@ -261,6 +261,55 @@ def test_validator_rejects_partial_identity_coverage(mutation, message):
         work_map.validate_candidate(json.dumps(value), work_map.build_input(mindmap()))
 
 
+def test_runtime_normalizer_repairs_coverage_without_moving_identity():
+    source = work_map.build_input(mindmap())
+    value = candidate()
+    # Reproduce the three production failures: an omitted project, a truncated
+    # family order, and a goal member borrowed from another project.
+    value["projects"] = value["projects"][:1]
+    stray = value["projects"][0]
+    stray["family_order"] = ["family-a"]
+    stray["goals"][0]["members"].append({
+        "family_id": "family-c", "role": "错误的跨项目成员",
+    })
+    stray["family_assessments"][0]["child_order"] = []
+    value["project_order"] = ["stray"]
+
+    repaired = work_map.normalize_candidate(
+        json.dumps(value, ensure_ascii=False), source)
+    snapshot = work_map.validate_candidate(
+        json.dumps(repaired, ensure_ascii=False), source)
+
+    assert snapshot["ordering"]["project_keys"] == ["stray", "desktop"]
+    assert snapshot["ordering"]["family_ids_by_project"]["stray"] == [
+        "family-a", "family-b",
+    ]
+    assert snapshot["ordering"]["child_ids_by_family"]["family-a"] == ["child-a"]
+    assert snapshot["projects"][0]["goals"][0]["members"] == [
+        {"family_id": "family-a", "role": "提供交互入口"},
+        {"family_id": "family-b", "role": "守住事实边界"},
+    ]
+    assert snapshot["projects"][1]["independent_family_ids"] == ["family-c"]
+    assert {item["family_id"] for item in snapshot["family_assessments"]} == {
+        "family-a", "family-b", "family-c",
+    }
+
+
+def test_service_commits_structurally_repaired_candidate(tmp_path):
+    value = candidate()
+    value["projects"].pop()
+    value["project_order"] = ["stray"]
+    service = work_map.WorkMapService(
+        tmp_path, runner=lambda _prompt: (json.dumps(value), 0))
+    try:
+        assert service.refresh(mindmap()) is True
+        assert service.wait_for_idle()
+        assert service.status()["state"] == "idle"
+        assert service.load()["ordering"]["project_keys"] == ["stray", "desktop"]
+    finally:
+        service.close()
+
+
 def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_path):
     seen = {}
 

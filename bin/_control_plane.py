@@ -1718,6 +1718,44 @@ class Store:
             return {"card_id": cid, "attempt_id": attempt_id, "generation": 1,
                     "token": token, "created": True}
 
+    def finalize_initial_name(self, card_id: str, *, expected_name: str,
+                              name: str, event_id: str | None = None,
+                              observed_at: str | None = None) -> bool:
+        """Replace only the creation placeholder with the first real title.
+
+        Layer 1 owns the initial semantic title, while SQLite owns the stable
+        Card name rendered by every surface.  The compare-and-set is the
+        boundary between them: a later AI pass can never rename a Card, and a
+        user or command that already changed the creation name always wins.
+        """
+        title = str(name or "").strip()[:60]
+        expected = str(expected_name or "").strip()
+        if not title or title == expected:
+            return False
+        self.initialize()
+        now = _iso(observed_at) if observed_at is not None else _now()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            row = con.execute(
+                "SELECT name,deleted_at,generation FROM cards WHERE id=?", (card_id,),
+            ).fetchone()
+            if not row:
+                raise KeyError(card_id)
+            if row["deleted_at"] or str(row["name"] or "") != expected:
+                return False
+            con.execute(
+                "UPDATE cards SET name=?,revision=revision+1,updated_at=? WHERE id=?",
+                (title, now, card_id),
+            )
+            self._event(
+                con, "CardInitialNameFinalized", card_id=card_id,
+                generation=int(row["generation"]),
+                payload={"from": expected, "to": title}, event_id=event_id,
+                created_at=now,
+            )
+            return True
+
     def retry_launch(self, card_id: str, expected_generation: int, *,
                      idempotency_key: str, launch_token: str | None = None) -> dict[str, Any]:
         if not idempotency_key:

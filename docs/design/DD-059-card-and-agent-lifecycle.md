@@ -167,7 +167,9 @@ active，snoozed/archived/deleted Card 为 hibernated），后续兼容清理完
 
 - `work_state`：仅用户命令；时间到期不能修改；
 - `agent_activity`：仅 `LifecycleReducer`；
-- `name/parent_card_id`：仅明确的卡片编辑/子卡命令；
+- `name`：创建命令写入占位名；首份有效 Layer-1 标题可以通过一次
+  `CardInitialNameFinalized(expected_name)` 原子命令精化，只有当前名称仍等于创建占位名时成功；
+  此后仅明确的卡片编辑命令可改；`parent_card_id` 仅子卡命令可写；
 - `deleted_at`：仅 Delete 命令，写入后不可清除。
 
 数据库必须有层级约束：

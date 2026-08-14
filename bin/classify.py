@@ -701,7 +701,11 @@ def load_created_cards_map() -> dict:
         doc = json.loads((CACHE_DIR / "created-cards.json").read_text())
         for sid, ent in _created.by_sid(doc).items():
             out.setdefault(sid, {"parent": ent.get("parent"),
-                                 "slug": ent.get("worktree_name") or ent.get("name") or ""})
+                                 "slug": ent.get("worktree_name") or ent.get("name") or "",
+                                 "card_id": ent.get("card_id"),
+                                 # Exact placeholder persisted by create_card;
+                                 # unlike slug this may intentionally be empty.
+                                 "creation_name": ent.get("name") or ""})
     except Exception:
         pass
     return out

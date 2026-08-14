@@ -14,6 +14,7 @@ from pathlib import Path
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "bin"))
 import _assemble   # noqa: E402
+import _control_plane  # noqa: E402
 import summarize   # noqa: E402
 
 NOW = "2026-06-12T12:00:00Z"
@@ -119,6 +120,44 @@ def test_temp_name_refines_to_first_title():
     c2 = cards_of(mm2)[0]
     assert c2["name"] == "锚点与副标题落地"       # 首 title 精化并冻结
     assert c2["anchor_frozen"] is True
+
+
+def test_initial_title_targets_the_stable_created_card_once():
+    created = {"s1": {
+        "parent": "P", "slug": "hsfops-openapi-v2",
+        "card_id": "card::stable", "creation_name": "hsfops-openapi-v2",
+    }}
+    mm = run([mk_summary("s1", title="HSF OpenAPI v2 启动")], created=created)
+
+    assert cards_of(mm)[0]["id"] == "card::stable"
+    assert _assemble.initial_name_updates(mm, created) == [{
+        "card_id": "card::stable",
+        "expected_name": "hsfops-openapi-v2",
+        "name": "HSF OpenAPI v2 启动",
+    }]
+
+
+def test_canonical_assembly_commits_the_initial_title_to_sqlite():
+    with tempfile.TemporaryDirectory() as directory:
+        cache = Path(directory)
+        store = _control_plane.Store(cache / "control-plane.sqlite")
+        store.initialize()
+        store.create_card(
+            card_id="card::stable", name="hsfops-openapi-v2",
+            idempotency_key="initial-title", open_tab=False,
+        )
+        created = {"s1": {
+            "parent": "P", "slug": "hsfops-openapi-v2",
+            "card_id": "card::stable", "creation_name": "hsfops-openapi-v2",
+        }}
+        mm = run([mk_summary("s1", title="HSF OpenAPI v2 启动")], created=created)
+        previous_cache = _assemble.c.CACHE_DIR
+        try:
+            _assemble.c.CACHE_DIR = cache
+            assert _assemble._commit_initial_name_updates(mm, created) == 1
+        finally:
+            _assemble.c.CACHE_DIR = previous_cache
+        assert store.card("card::stable")["name"] == "HSF OpenAPI v2 启动"
 
 
 def test_title_passthrough_same_for_subcard():
