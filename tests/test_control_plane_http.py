@@ -501,6 +501,44 @@ def test_card_mindmap_collapses_rollover_rows_and_preserves_stable_name(
     assert initiatives[0]["current_session_id"] == "sid-rollover"
 
 
+def test_deleted_card_suppresses_stale_session_shadow_row(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="review-pandora-mr-27472484", agent="codex",
+        idempotency_key="deleted-shadow", launch_token="new-deleted-shadow",
+        open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-deleted-shadow", agent="codex",
+        launch_token="new-deleted-shadow",
+        transcript_path="/tmp/rollout-deleted-shadow.jsonl",
+    )
+    store.set_work_state(
+        created["card_id"], "deleted", event_id="delete-shadow-card",
+    )
+    mindmap = {"workspaces": [{"initiatives": [
+        {
+            "id": "card::sid-deleted-shadow",
+            "name": "HSF Tracer 链路追踪修复",
+            "sessions": ["sid-deleted-shadow"],
+            "parent_session_id": "sid-stale-parent",
+        },
+        {
+            "id": "card::unrelated",
+            "name": "不相关卡片",
+            "sessions": ["sid-unrelated"],
+        },
+    ]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    assert [
+        init["id"] for init in mindmap["workspaces"][0]["initiatives"]
+    ] == ["card::unrelated"]
+
+
 def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
@@ -1009,6 +1047,28 @@ def test_delete_tombstones_before_retryable_runtime_cleanup(
         name="两阶段删除", idempotency_key="create-two-phase-delete",
         launch_token="new-two-phase-delete",
     )
+    store.bind_session(
+        sid="sid-two-phase-delete", agent="claude",
+        launch_token="new-two-phase-delete",
+    )
+    (tmp_path / "dashboard.json").write_text(json.dumps({
+        "workspaces": [{
+            "name": "repo",
+            "initiatives": [
+                {
+                    "id": "card::sid-two-phase-delete",
+                    "name": "删除后复活的摘要标题",
+                    "sessions": ["sid-two-phase-delete"],
+                },
+                {
+                    "id": "card::unrelated",
+                    "name": "不相关卡片",
+                    "sessions": ["sid-unrelated"],
+                },
+            ],
+        }],
+    }))
+    monkeypatch.setattr(serve, "regenerate_html", lambda: None)
     monkeypatch.setattr(serve, "_control_store", lambda: store)
     monkeypatch.setattr(serve, "_TERMINALS", {
         "new-two-phase-delete": {
@@ -1048,9 +1108,15 @@ def test_delete_tombstones_before_retryable_runtime_cleanup(
     ] == ["CardDeleted"]
     assert store.card(created["card_id"])["deleted_at"]
     assert store.cleanup_jobs(states=("done",))[0]["card_id"] == created["card_id"]
-    assert json.loads((tmp_path / "deleted.json").read_text())["initiatives"][0][
-        "id"
-    ] == created["card_id"]
+    tombstone = json.loads((tmp_path / "deleted.json").read_text())[
+        "initiatives"
+    ][0]
+    assert tombstone["id"] == created["card_id"]
+    assert tombstone["sessions"] == ["sid-two-phase-delete"]
+    saved = json.loads((tmp_path / "dashboard.json").read_text())
+    assert [
+        init["id"] for init in saved["workspaces"][0]["initiatives"]
+    ] == ["card::unrelated"]
 
 
 def test_delete_stays_tombstoned_when_holder_cleanup_is_rejected(

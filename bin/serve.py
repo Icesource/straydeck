@@ -5342,6 +5342,22 @@ def _attach_control_lifecycle(mindmap) -> None:
     except Exception:
         pass
 
+    # A permanent Card tombstone suppresses every compatibility identity of
+    # that Card. dashboard.json may still contain an older ``card::<sid>`` row
+    # after the stable Card was deleted; ignoring deleted Cards above would
+    # otherwise leave that shadow row unowned and visible under its AI title.
+    deleted_aliases = store.deleted_card_aliases()
+
+    if deleted_aliases:
+        for workspace in mindmap.get("workspaces") or []:
+            workspace["initiatives"] = [
+                init for init in (workspace.get("initiatives") or [])
+                if str(init.get("id") or "") not in deleted_aliases
+                and not deleted_aliases.intersection(
+                    str(sid) for sid in (init.get("sessions") or []) if sid
+                )
+            ]
+
     # dashboard.json is transcript-derived and can contain one row for every
     # resumed SID.  The control plane owns one stable Card.  Collapse all rows
     # belonging to that Card before projecting lifecycle fields; otherwise
@@ -8763,14 +8779,32 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
 
     # ---- Per-item delete / archive (append, not overwrite) ----------------
 
-    def _remove_from_dashboard(self, iid: str):
+    def _remove_from_dashboard(self, iid: str,
+                               sessions: list[str] | None = None):
         """Drop an initiative from dashboard.json now + regen, so the cockpit
         reflects a delete/archive immediately (classify also honors it via
         deleted_ids.json / the archive dir on the next run)."""
         try:
+            session_ids = {
+                str(sid) for sid in (sessions or []) if str(sid).strip()
+            }
+            aliases = (
+                {str(iid)} | session_ids
+                | {f"card::{sid}" for sid in session_ids}
+            )
+
+            def keep(init: dict) -> bool:
+                if str(init.get("id") or "") in aliases:
+                    return False
+                return session_ids.isdisjoint(
+                    str(sid) for sid in (init.get("sessions") or []) if sid
+                )
+
             d = json.loads(DASHBOARD_JSON.read_text())
             for ws in d.get("workspaces", []):
-                ws["initiatives"] = [i for i in (ws.get("initiatives") or []) if i.get("id") != iid]
+                ws["initiatives"] = [
+                    init for init in (ws.get("initiatives") or []) if keep(init)
+                ]
             d["workspaces"] = [w for w in d.get("workspaces", []) if (w.get("initiatives") or [])]
             sys.path.insert(0, str(REPO_ROOT / "bin"))
             import classify
@@ -8784,12 +8818,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         DD-029: stored in the tombstone so classify can session-tombstone (not just
         id-tombstone) — otherwise the AI re-mints the still-summarized session under
         a fresh id and the deleted card resurrects."""
+        sessions = []
         try:
             d = json.loads(DASHBOARD_JSON.read_text())
             for ws in d.get("workspaces", []):
                 for i in (ws.get("initiatives") or []):
                     if i.get("id") == iid:
-                        return list(i.get("sessions") or [])
+                        sessions.extend(i.get("sessions") or [])
         except Exception:
             pass
         store = _control_store()
@@ -8797,11 +8832,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             try:
                 resolved = store.resolve_card_id(iid)
                 card = store.card(resolved) if resolved else None
-                return [row["sid"] for row in (card or {}).get("sessions") or []
-                        if row.get("sid")]
+                sessions.extend(
+                    row["sid"] for row in (card or {}).get("sessions") or []
+                    if row.get("sid")
+                )
             except Exception:
                 pass
-        return []
+        return list(dict.fromkeys(str(sid) for sid in sessions if sid))
 
     def _close_card_terminals(self, card_id: str) -> tuple[bool, list[str]]:
         """Stop every durable runtime process owned by one hibernating Card.
@@ -9089,7 +9126,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                         _atomic_write_json(PARKED_JSON, pdoc)
             except Exception:
                 pass
-            self._remove_from_dashboard(iid)
+            self._remove_from_dashboard(iid, sessions)
             return self._reply(200, {
                 "ok": True,
                 "card_id": (control_card or {}).get("id") or iid,
@@ -9120,7 +9157,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._project_deleted_tombstone(iid, [sid] if sid else [], now)
-        self._remove_from_dashboard(iid)
+        self._remove_from_dashboard(iid, [sid] if sid else [])
 
     # ---- DD-038: 挂起 / 解挂 -----------------------------------------------
 
