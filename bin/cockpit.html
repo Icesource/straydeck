@@ -2577,11 +2577,15 @@
     const value=WORKMAP_STATUS||{},state=_workMapManualPending?'running':String(value.state||'idle');
     if(!WORKER_OK||value.enabled===false||state==='unavailable')return {tone:'unavailable',label:'全局 AI · 暂不可用',disabled:true,title:'全局梳理服务当前不可用'};
     if(state==='running')return {tone:'running',label:'全局 AI · 梳理中',disabled:true,title:'正在根据最新 Card 事实重新梳理项目、工作线与稳定顺序'};
-    if(state==='error'||state==='stale')return {tone:'error',label:state==='stale'?'全局 AI · 等待重试':'全局 AI · 上次失败',disabled:false,title:value.error||'上一次梳理没有生成可用结果'};
+    if(state==='error')return {tone:'error',label:'全局 AI · 上次失败',disabled:false,title:value.error||'上一次梳理没有生成可用结果'};
     if(value.activity_pending){
       const at=Date.parse(value.next_refresh_at||''),seconds=Number.isFinite(at)?Math.max(0,(at-Date.now())/1000):Number(value.next_refresh_in_seconds||0);
       return {tone:'pending',label:`全局 AI · ${workMapWaitLabel(seconds)}`,disabled:false,title:'检测到 Card 实质活动；冷却结束后自动梳理，也可立即触发'};
     }
+    // ``stale`` means the Card topology changed during a valid background
+    // run.  The last good map is still serving and the scheduler will converge
+    // it; this is a normal waiting state, not a failed AI call.
+    if(state==='stale')return {tone:'pending',label:'全局 AI · 等待更新',disabled:false,title:'梳理期间 Card 结构发生变化；已保留上次结果，将在下一轮自动更新'};
     return {tone:'idle',label:'全局 AI · 等待新活动',disabled:false,title:'没有待梳理的新 Card 事实；有活动时最多每五分钟自动更新一次'};
   }
   function workMapControlHtml(){

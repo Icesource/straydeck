@@ -276,6 +276,21 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(1);
 });
 
+test('a topology-stale map is waiting for convergence, not shown as an AI failure', async ({ page }) => {
+  await page.evaluate(() => {
+    WORKMAP_STATUS = {
+      state: 'stale', activity_pending: false,
+      error: 'Card topology changed while AI was organizing; previous snapshot retained',
+    };
+    refreshUI(true);
+  });
+  const control=page.locator('.workmap-control');
+  await expect(control).toHaveClass(/pending/);
+  await expect(control).not.toHaveClass(/error/);
+  await expect(control.locator('.wm-copy')).toHaveText('全局 AI · 等待更新');
+  await expect(control.locator('.wm-refresh')).toHaveText('立即梳理');
+});
+
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {
   const project = page.locator('.proj[data-ws="desktop-shell"]');
   await expect(project).toHaveClass(/collapsed/);

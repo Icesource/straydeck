@@ -24,7 +24,7 @@ from typing import Callable
 
 
 SCHEMA_VERSION = 1
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 MAX_PROMPT_CHARS = 96 * 1024
 DIAGNOSIS_KINDS = frozenset({
     "advancing", "blocked", "awaiting_decision", "quiet", "wrapping_up",

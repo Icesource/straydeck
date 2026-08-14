@@ -219,6 +219,9 @@ def test_prompt_prioritizes_unresolved_family_work_over_card_freshness(tmp_path)
     assert "不表示 Card 或任务完成" in prompt
     assert "任何机械状态都不能直接决定重要性" in prompt
     assert "只有 progress / next_step / blocker 等内容证据" in prompt
+    assert "项目排序优先看它是否承载用户持续负责的核心工作" in prompt
+    assert "临时问答、消费咨询、占位会话或偶发兴趣" in prompt
+    assert "不能把一轮新对话误判为项目重要性变化" in prompt
     assert "previous_snapshot 用于抑制无意义跳动" in prompt
     assert "每个 goal 是一个工作线单元" in prompt
     assert "工作线的全部 member 连续写入 `family_order`" in prompt
