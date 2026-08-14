@@ -127,8 +127,9 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   });
 
   expect(await page.evaluate(() => typeof window.StrayTaskMap)).toBe('undefined');
-  const nav = page.locator('.delivery-nav');
-  await expect(nav).toContainText('交付资源');
+  await expect(page.locator('.termside .delivery-nav')).toHaveCount(0);
+  const nav = page.locator('.termres .dm-rail-foot button', { hasText: '查看交付顺序' });
+  await expect(nav).toBeVisible();
   await expect(page.locator('.termres .dm-resource-tab')).toHaveCount(4);
   await expect(page.locator('.termres .dm-resource-tab').nth(0)).toContainText('MR 5');
   await expect(page.locator('.termres .dm-resource-tab').nth(1)).toContainText('文档 1');

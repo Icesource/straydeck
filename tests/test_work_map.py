@@ -138,11 +138,17 @@ def test_auto_refresh_waits_five_minutes_and_only_runs_for_card_fact_activity():
     )
 
     assert gate.due(source, None) is False
+    initial = gate.schedule_status(source, None)
+    assert initial["activity_pending"] is True
+    assert initial["next_refresh_in_seconds"] == 300
     ticks[0] = 299
     assert gate.due(source, None) is False
+    assert gate.schedule_status(source, None)["next_refresh_in_seconds"] == 1
     ticks[0] = 300
     assert gate.due(source, None) is True
+    assert gate.schedule_status(source, None)["next_refresh_in_seconds"] == 0
     gate.mark_scheduled()
+    assert gate.schedule_status(source, None)["next_refresh_in_seconds"] == 300
 
     # The successful snapshot clears dirty state. Workbench navigation is not
     # part of the digest and therefore cannot spend another AI run.
@@ -152,6 +158,7 @@ def test_auto_refresh_waits_five_minutes_and_only_runs_for_card_fact_activity():
     ticks[0] = 900
     assert navigated["input_digest"] == source["input_digest"]
     assert gate.due(navigated, snapshot) is False
+    assert gate.schedule_status(navigated, snapshot)["activity_pending"] is False
 
 
 def test_auto_refresh_ignores_old_startup_data_but_observes_a_new_card():
@@ -263,11 +270,17 @@ def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_pat
 
     service = work_map.WorkMapService(tmp_path, runner=runner)
     try:
+        service.update_schedule({
+            "activity_pending": True,
+            "next_refresh_in_seconds": 300,
+        })
         assert service.refresh(mindmap()) is True
         assert service.refresh(mindmap()) is False
         assert service.wait_for_idle()
         assert service.load()["state"] == "current"
         assert service.status()["state"] == "idle"
+        assert service.status()["activity_pending"] is False
+        assert service.status()["next_refresh_in_seconds"] is None
         assert seen["previous_snapshot"] is None
     finally:
         service.close()

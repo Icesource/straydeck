@@ -9819,7 +9819,9 @@ def _work_map_auto_loop(stop_event: threading.Event) -> None:
                 workbench=workbench,
                 previous=previous,
             )
-            if not gate.due(source, previous):
+            due = gate.due(source, previous)
+            _WORK_MAP.update_schedule(gate.schedule_status(source, previous))
+            if not due:
                 continue
             scheduled = _WORK_MAP.refresh(
                 mindmap,
@@ -9828,6 +9830,7 @@ def _work_map_auto_loop(stop_event: threading.Event) -> None:
             )
             if scheduled:
                 gate.mark_scheduled()
+                _WORK_MAP.update_schedule(gate.schedule_status(source, previous))
                 print("[serve] work map: Card activity coalesced into automatic refresh",
                       file=sys.stderr)
         except ValueError:

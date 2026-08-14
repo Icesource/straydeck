@@ -68,6 +68,7 @@ def test_explicit_refresh_remains_a_non_blocking_diagnostic_command(
 
 def test_background_loop_schedules_a_due_activity_digest(monkeypatch):
     calls = []
+    schedules = []
 
     class Maps:
         enabled = True
@@ -79,6 +80,9 @@ def test_background_loop_schedules_a_due_activity_digest(monkeypatch):
             calls.append((mindmap, kwargs))
             return True
 
+        def update_schedule(self, value):
+            schedules.append(value)
+
     class Gate:
         def __init__(self, **_kwargs):
             pass
@@ -88,6 +92,9 @@ def test_background_loop_schedules_a_due_activity_digest(monkeypatch):
 
         def mark_scheduled(self):
             calls.append("marked")
+
+        def schedule_status(self, _source, _snapshot):
+            return {"activity_pending": True, "next_refresh_in_seconds": 300}
 
     class OneTick:
         count = 0
@@ -108,3 +115,7 @@ def test_background_loop_schedules_a_due_activity_digest(monkeypatch):
     assert calls[0][0] == facts
     assert calls[0][1]["latest_source"] is serve._latest_work_map_source
     assert calls[1] == "marked"
+    assert schedules == [
+        {"activity_pending": True, "next_refresh_in_seconds": 300},
+        {"activity_pending": True, "next_refresh_in_seconds": 300},
+    ]

@@ -480,7 +480,7 @@
     S.data = scopeDataForCard(data, currentCardId);
     S.rootId = data.root_card_id || S.rootId; S.ownerId = currentCardId;
     ensureSelection();
-    const html = `<div class="dm-compact" data-dm-rail-root="${esc(currentCardId)}">${railTabsHtml(true)}<div class="dm-rail-foot">悬浮 MR 看详情<span>悬浮图标看状态</span></div></div>`;
+    const html = `<div class="dm-compact" data-dm-rail-root="${esc(currentCardId)}">${railTabsHtml(true)}<div class="dm-rail-foot"><button onclick="StrayDeliveryMap.open('${esc(data.root_card_id || S.rootId)}')">查看交付顺序</button><span>悬浮图标看状态</span></div></div>`;
     Object.assign(S, previous);
     return html;
   }
@@ -733,7 +733,10 @@
       event.stopPropagation(); showResourceMenu(node, node.dataset.dmResourceMenu, node.dataset.mrContext || '');
     });
     qa(root, '[data-dm-refresh]').forEach(node => node.onclick = () => load(true));
-    qa(root, '[data-dm-open-delivery]').forEach(node => node.onclick = () => q(ensurePane(), '.dm-scroll')?.scrollTo({ top: 0, behavior: 'smooth' }));
+    qa(root, '[data-dm-open-delivery]').forEach(node => node.onclick = () => {
+      if (!S.active) open(S.rootId);
+      else q(ensurePane(), '.dm-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
     qa(root, '[data-dm-shared-all]').forEach(node => node.onclick = () => { S.showAllShared = !S.showAllShared; render(); });
     qa(root, '[data-dm-choice]').forEach(node => node.onclick = () => {
       const option = S.choice?.options?.[Number(node.dataset.dmChoice)];

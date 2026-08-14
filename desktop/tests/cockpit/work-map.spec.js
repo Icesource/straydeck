@@ -83,18 +83,29 @@ test.beforeEach(async ({ page }) => {
       { sid: 'sid-ime', kind: 'card', card_id: 'child-ime', name: '中文组合输入回归', parent_card_id: 'family-shell', parent_sid: 'sid-shell', origin_sid: 'sid-ime' },
     ];
     window.__workMapRefreshes = 0;
+    window.__workMapRefreshBodies = [];
+    window.__tabIntents = [];
+    let tabSids = tabs.map(t => t.sid), activeTab = 'sid-ux';
     window.fetch = (url, options = {}) => {
       const value = String(url);
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'claude-stray', initiatives }, { name: 'desktop-shell', initiatives: shellInitiatives }] }, archived: [],
         config: { lang: 'zh', mock_scenario: true, main_workspaces: ['claude-stray'] },
         work_map_snapshot: { ...snapshot, ordering: { ...snapshot.ordering, revision: snapshot.ordering.revision + window.__workMapRefreshes } },
-        work_map_status: { state: 'idle' },
+        work_map_status: {
+          state: 'idle', activity_pending: true, cooldown_seconds: 300,
+          next_refresh_at: new Date(Date.now() + 245000).toISOString(),
+          next_refresh_in_seconds: 245,
+        },
       });
-      if (value.includes('/api/terminal-tabs')) return ok({ sids: tabs.map(t => t.sid), active: 'sid-ux', tabs });
+      if (value.includes('/api/terminal-tabs')) {
+        const body=options.body&&JSON.parse(options.body||'{}')||{};
+        if(body.action){window.__tabIntents.push(body);if(body.action==='close'){tabSids=tabSids.filter(sid=>sid!==body.sid);if(activeTab===body.sid)activeTab=tabSids[0]||'';}else if(!tabSids.includes(body.sid))tabSids.push(body.sid);if(body.action==='activate')activeTab=body.sid;}
+        return ok({ sids: tabSids.slice(), active: activeTab, tabs: tabs.filter(tab=>tabSids.includes(tab.sid)) });
+      }
       if (value.includes('/api/live')) return ok({ live: {} });
       if (value.includes('/api/terminals')) return ok({ terminals: [] });
-      if (value.includes('/api/refresh') && options.method === 'POST') { window.__workMapRefreshes++; return ok({ ok: true }); }
+      if (value.includes('/api/refresh') && options.method === 'POST') { window.__workMapRefreshes++;window.__workMapRefreshBodies.push(JSON.parse(options.body||'{}')); return ok({ ok: true, scheduled: true }); }
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
@@ -248,18 +259,21 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   expect(omittedAreStable).toEqual(['ranked','new-running','new-needs']);
 
   // Main/side classification and explicit user order remain user-owned. The
-  // map advertises its automatic low-frequency refresh instead of asking the
-  // user to run or confirm another maintenance command.
+  // status plate exposes the low-frequency automatic run and one explicit
+  // manual override without making manual confirmation part of the pipeline.
   await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray']));localStorage.setItem('cockpit-order-side',JSON.stringify(['desktop-shell']));renderProject();});
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
   await expect(page.locator('.mind-sort')).toHaveCount(0);
-  await expect(page.locator('.mind-auto')).toHaveText('AI 自动梳理');
-  await expect(page.locator('.mind-auto')).toHaveAttribute('title', /最多每五分钟/);
+  await expect(page.locator('.workmap-control')).toHaveClass(/pending/);
+  await expect(page.locator('.workmap-control .wm-copy')).toHaveText(/全局 AI · 4:0\d 后梳理/);
+  await expect(page.locator('.workmap-control')).toHaveAttribute('title', /冷却结束后自动梳理/);
   await expect(page.locator('.mind-rev')).toHaveText('r4');
   expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([
     JSON.stringify(['claude-stray']), JSON.stringify(['desktop-shell']),
   ]);
-  expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(0);
+  await page.locator('.workmap-control .wm-refresh').click();
+  expect(await page.evaluate(()=>window.__workMapRefreshBodies)).toEqual([{scope:'work_map'}]);
+  expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(1);
 });
 
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {
@@ -286,12 +300,31 @@ test('work surface has one visible navigator and reaches another family child in
   await expect(page.locator('.termside .ws-kicker')).toHaveText('CURRENT WORKSET');
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(3);
   await expect(page.locator('.termside .ws-nav-meta')).toContainText('3 / 5 张工作 Card');
+  await expect(page.locator('.termside')).not.toContainText('工作中');
+  await expect(page.locator('.termside .delivery-nav')).toHaveCount(0);
+  await expect(page.locator('.termside .ts-workset-remove')).toHaveCount(3);
   await expect(page.locator('.family-nav-group[data-family-id="family-life"] .family-nav-root')).toContainText('DD-059 生命周期');
   const target = page.locator('.family-nav-group[data-family-id="family-life"] .tside-item', { hasText: 'Stop 因果边界' });
   await expect(target).toBeVisible();
   await target.click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-stop');
   expect(await page.evaluate(() => findRowForSid('sid-life').band)).toBe('done_unread');
+
+  const readability=await page.locator('.termside').evaluate(side=>{
+    const value=selector=>parseFloat(getComputedStyle(side.querySelector(selector)).fontSize);
+    return {title:value('.ws-nav-title'),guide:value('.ws-nav-guide'),family:value('.fn-name'),child:value('.ts-name')};
+  });
+  expect(readability).toEqual({title:17,guide:11.5,family:13,child:12.5});
+
+  // Removing the family's only focused Card removes that family from this
+  // finite Workbench, but it must not delete the Card or its children.
+  const removeRoot=page.locator('.family-nav-group[data-family-id="family-ux"] .family-nav-root .ts-workset-remove');
+  await expect(removeRoot).toHaveText('移出');
+  await removeRoot.click();
+  await expect(page.locator('.family-nav-group[data-family-id="family-ux"]')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.__tabIntents.filter(x=>x.action==='close').map(x=>x.sid))).toEqual(['sid-ux']);
+  expect(await page.evaluate(()=>WORKBENCH.tabs().sids)).not.toContain('sid-ux');
+  expect(await page.evaluate(()=>({root:findRowForSid('sid-ux').id,children:findRowForSid('sid-ux').children.map(row=>row.id)}))).toEqual({root:'family-ux',children:['child-island','child-board']});
 });
 
 test('native board width and one-column rhythm remain stable across window sizes', async ({ page }) => {

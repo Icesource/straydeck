@@ -468,6 +468,44 @@ class AutoRefreshGate:
     def mark_scheduled(self) -> None:
         self._last_scheduled_at = self._monotonic()
 
+    def schedule_status(self, source: dict, snapshot: dict | None) -> dict:
+        """Project the scheduler's small, non-authoritative UI status.
+
+        The digest remains the only dirty signal.  This projection merely tells
+        the cockpit whether that signal is waiting behind the five-minute
+        cooldown; it never schedules work or creates another source of truth.
+        """
+        digest = str(source.get("input_digest") or "")
+        snapshot_digest = str((snapshot or {}).get("input_digest") or "")
+        pending = bool(
+            digest
+            and source.get("projects")
+            and digest != snapshot_digest
+            and self._dirty_digest == digest
+        )
+        if not pending:
+            return {
+                "activity_pending": False,
+                "cooldown_seconds": int(self.cooldown_seconds),
+                "next_refresh_at": None,
+                "next_refresh_in_seconds": None,
+            }
+        remaining = max(
+            0.0,
+            self.cooldown_seconds
+            - (self._monotonic() - self._last_scheduled_at),
+        )
+        seconds = int(remaining) if remaining.is_integer() else int(remaining) + 1
+        next_at = datetime.fromtimestamp(
+            self._wall_clock() + remaining, timezone.utc
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "activity_pending": True,
+            "cooldown_seconds": int(self.cooldown_seconds),
+            "next_refresh_at": next_at,
+            "next_refresh_in_seconds": seconds,
+        }
+
 
 class WorkMapService:
     def __init__(self, cache_dir: str | Path, *, enabled: bool = True,
@@ -479,6 +517,13 @@ class WorkMapService:
         self._worker_factory = worker_factory
         self._lock = threading.Lock()
         self._pending = False
+        self._schedule = {
+            "enabled": bool(enabled),
+            "activity_pending": False,
+            "cooldown_seconds": None,
+            "next_refresh_at": None,
+            "next_refresh_in_seconds": None,
+        }
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-map-ai")
 
     def load(self) -> dict | None:
@@ -491,9 +536,23 @@ class WorkMapService:
     def status(self) -> dict:
         try:
             value = json.loads(self.status_path.read_text())
-            return value if isinstance(value, dict) else {"state": "idle"}
+            value = value if isinstance(value, dict) else {"state": "idle"}
         except Exception:
-            return {"state": "idle"}
+            value = {"state": "idle"}
+        with self._lock:
+            schedule = dict(self._schedule)
+            pending = self._pending
+        if pending:
+            value = {**value, "state": "running"}
+        return {**value, **schedule}
+
+    def update_schedule(self, value: dict | None) -> None:
+        with self._lock:
+            self._schedule = {
+                **self._schedule,
+                **(value or {}),
+                "enabled": bool(self.enabled),
+            }
 
     @staticmethod
     def _atomic_write(path: Path, value: dict) -> None:
@@ -562,6 +621,14 @@ class WorkMapService:
             self._atomic_write(self.path, snapshot)
             self._set_status("idle", run_id=snapshot["run_id"],
                              input_digest=snapshot["input_digest"])
+            # A committed snapshot consumed the digest which was waiting in
+            # the cooldown. Clear the UI projection immediately instead of
+            # showing a stale countdown until the next scheduler poll.
+            self.update_schedule({
+                "activity_pending": False,
+                "next_refresh_at": None,
+                "next_refresh_in_seconds": None,
+            })
         except StaleWorkMapInput as exc:
             self._set_status("stale", error=_clean(exc, 300),
                              input_digest=source.get("input_digest"))
