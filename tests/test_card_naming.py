@@ -234,6 +234,13 @@ def test_prompt_rule15_has_mission_clause():
     assert "工作区概览" in text               # 活动名反例在册
 
 
+def test_prompt_scan_line_is_concise_and_not_completion_inference():
+    text = (Path(REPO) / "prompts" / "summarize-session.md").read_text()
+    assert "scan_line:" in text
+    assert "what is this Card doing" in text
+    assert "A completed\n      Turn does not prove the Card's task is fully complete" in text
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]

@@ -346,6 +346,8 @@ def build_card(sid: str, fm: dict, body: str, raw_fm: str,
     blockers = parse_blockers_from_fm(raw_fm)
     if blockers:
         init["blockers"] = blockers
+    if (fm.get("scan_line") or "").strip():
+        init["scan_line"] = fm["scan_line"].strip()[:80]
     if (fm.get("next_step") or "").strip():
         init["next_step"] = fm["next_step"].strip()
     if (fm.get("awaiting_user") or "").strip():

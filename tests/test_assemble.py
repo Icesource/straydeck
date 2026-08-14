@@ -15,7 +15,7 @@ COLD_LA = "2026-06-01T10:00:00Z"     # way outside 48h
 
 def mk_summary(sid, *, la=HOT_LA, cwd="/repo/myproj", turns="5",
                sg="active", title="", tasks="", artifacts="", blockers="",
-               next_step="", awaiting="", goal="修复 HSF 超时问题。细节略。",
+               scan_line="", next_step="", awaiting="", goal="修复 HSF 超时问题。细节略。",
                state="已定位根因,准备提 MR。", resource_signal="none",
                resource_reason=""):
     fm = {"session_id": sid, "cwd": cwd, "last_activity_at": la,
@@ -24,6 +24,8 @@ def mk_summary(sid, *, la=HOT_LA, cwd="/repo/myproj", turns="5",
           "updated_at": la}
     if title:
         fm["title"] = title
+    if scan_line:
+        fm["scan_line"] = scan_line
     if next_step:
         fm["next_step"] = next_step
     if awaiting:
@@ -49,7 +51,7 @@ def cards_of(mm):
 
 
 def test_basic_card_build():
-    mm = run([mk_summary("s1", title="HSF 超时修复",
+    mm = run([mk_summary("s1", title="HSF 超时修复", scan_line="追查路由超时根因",
                          next_step="提 MR", awaiting="确认方案")])
     cards = cards_of(mm)
     assert len(cards) == 1, cards
@@ -60,6 +62,7 @@ def test_basic_card_build():
     assert card["sessions"] == ["s1"]
     assert "修复 HSF 超时问题" in card["summary"]
     assert "已定位根因" in card["progress"]
+    assert card["scan_line"] == "追查路由超时根因"
     assert card["next_step"] == "提 MR"
     assert card["awaiting_user"] == "确认方案"
     assert card["level"] in ("chip", "card")

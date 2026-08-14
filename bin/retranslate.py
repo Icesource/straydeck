@@ -70,7 +70,7 @@ MAX_CARDS = int(os.environ.get("STRAY_RETRANSLATE_MAX_CARDS", "200"))
 # Card fields that hold human-readable narrative (everything else — ids,
 # timestamps, status enums, levels, cwds — is left exactly as-is).
 NARRATIVE_FIELDS = ("name", "anchor_auto", "subtitle", "summary", "progress",
-                    "next_step", "awaiting_user")
+                    "scan_line", "next_step", "awaiting_user")
 
 
 def log(msg: str) -> None:

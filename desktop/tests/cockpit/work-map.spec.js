@@ -8,7 +8,8 @@ const initiatives = [
   { id: 'family-ux', name: '统一 Card 导航', work_state: 'active', agent_activity: 'idle',
     activity_reason: '主卡自身闲置', progress: '三个表面正在验证', current_session_id: 'sid-ux', sessions: ['sid-ux'], last_activity_at: now },
   { id: 'child-board', parent_id: 'family-ux', name: '主看板工作脉络', work_state: 'active', agent_activity: 'running',
-    activity_reason: '正在比较宽屏扫描密度', current_session_id: 'sid-board', sessions: ['sid-board'], last_activity_at: now },
+    activity_reason: '正在比较宽屏扫描密度', scan_line: '收口主行扫描文案', progress: '最新一轮宽屏回归已经排除了布局抖动，但主行仍塞入过长的证据摘要，需要收成一眼可读的当前结论。',
+    current_session_id: 'sid-board', sessions: ['sid-board'], last_activity_at: now },
   { id: 'child-island', parent_id: 'family-ux', name: '灵动岛当前切片', work_state: 'active', agent_activity: 'needs_user',
     activity_reason: '等待确认 L2 密度', current_session_id: 'sid-island', sessions: ['sid-island'], last_activity_at: now },
   { id: 'family-life', name: 'DD-059 生命周期', work_state: 'active', agent_activity: 'done_unread',
@@ -130,11 +131,13 @@ test('Work Map enriches the native project view instead of replacing its grammar
   const direct=project.locator('.work-direct-cards[data-family-id="family-reading"]');
   await expect(direct.locator('.row[data-id="family-reading"]')).toHaveCount(1);
   await expect(project.getByText('建立每周精读输入节奏')).toHaveCount(0);
-  // The Card row remains owned by the existing per-card triage summary. The
-  // global Work Map must not replace it with another family-level paraphrase.
+  // The project row is a scan surface: identity stays in the Card title, state
+  // stays in the icon, and the same compact global judgment used by the map
+  // answers what the family is doing. Full per-card evidence remains native.
   const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
-  await expect(familyRow.locator('.mid')).toContainText('子卡进行中 · 主卡闲置');
-  await expect(familyRow.locator('.mid')).not.toContainText('真实前端验证三表面同构');
+  await expect(familyRow.locator('.mid')).toHaveText('验证三表面同构');
+  await expect(familyRow.locator('.mid')).toHaveAttribute('title', /三个表面正在验证/);
+  await expect(familyRow.locator('.mid')).not.toContainText('正在真实前端验证三表面同构');
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
   // A one-family project remains one direct Card, without a ceremonial line.
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
@@ -182,6 +185,38 @@ test('Work Map enriches the native project view instead of replacing its grammar
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
     .toEqual({ root: 'idle', child: 'running' });
+});
+
+test('scan copy stays readable and preserves full evidence behind progressive disclosure', async ({ page }) => {
+  const root=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
+  await expect(root.locator('.mid')).toHaveText('验证三表面同构');
+
+  const child=page.locator('.proj[data-ws="claude-stray"] .subrow[data-card-id="child-board"]');
+  const childScan=await child.locator('.sr-prog').innerText();
+  expect(childScan).toBe('收口主行扫描文案');
+  await expect(child).toHaveAttribute('title', /主行仍塞入过长的证据摘要/);
+  await child.locator('.sr-exp').click();
+  await expect(child.locator('xpath=..').locator('.subdetail')).toContainText('需要收成一眼可读的当前结论');
+
+  const readability=await page.evaluate(()=>{
+    const rgb=value=>(value.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
+    const lum=value=>{const [r,g,b]=rgb(value).map(v=>v/255).map(v=>v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4));return .2126*r+.7152*g+.0722*b;};
+    const ratio=(a,b)=>{const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m);return (x+.05)/(y+.05);};
+    const bg=getComputedStyle(document.body).backgroundColor;
+    return ['.psummary','.work-thread-assessment','.work-thread-relations','.mnode .mgoal','.subrow .sr-prog'].map(selector=>{
+      const el=document.querySelector(selector),style=getComputedStyle(el);
+      return {selector,contrast:ratio(style.color,bg),fontSize:parseFloat(style.fontSize)};
+    });
+  });
+  for(const item of readability){
+    expect(item.contrast,`${item.selector} contrast`).toBeGreaterThanOrEqual(4.5);
+    expect(item.fontSize,`${item.selector} font size`).toBeGreaterThanOrEqual(9.5);
+  }
+
+  // Attention still answers the live triage question. A low-frequency global
+  // Work Map phrase must not overwrite the parent's own current lifecycle.
+  await page.locator('#viewtog button[data-v="attention"]').click();
+  await expect(page.locator('.row[data-id="family-ux"] .mid')).toContainText('子卡进行中 · 主卡闲置');
 });
 
 test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {

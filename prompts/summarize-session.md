@@ -36,6 +36,7 @@ last_activity_at: <copy verbatim>
 user_turns: <copy verbatim>
 updated_at: <copy from context.now>
 title: HSF Tracer 链路追踪修复          # see Rule 15. ≤ 24 chars semantic card name; STABLE across reruns
+scan_line: 追查矩阵 E2E 系统性失败       # see Rule 14a. latest consequential action/result, ≤ 24 chars. omit if evidence is weak.
 status_guess: active | paused | done | abandoned
 resource_map_signal: none | refresh  # see Rule 16. machine enum.
 resource_map_reason: 新建了实际 MR，并明确了与上游 MR 的依赖  # required unless signal=none; ≤ 100 chars.
@@ -427,6 +428,22 @@ weight that risks drift.)
       user action, it IS awaiting_user even if the AI never literally asked a
       question. If you emit `awaiting_user`, `status_guess` must be `active`
       (not `done`); and `next_step` should usually echo the same hand-off action.
+
+14a. **scan_line — the one-glance Card-row judgment.**
+    This is the compact answer to “what is this Card doing / where did it get
+    to?”, shown beside the already-visible Card title. Emit ONE concrete action,
+    result or blocker in ≤ 24 characters (≤ 48 for English). Good: “追查矩阵 E2E
+    系统性失败” / “回写 unit-only 资源结论” / “等真机确认候选窗”. Bad: “推进工作” /
+    “AI 进行中” / a compressed list of every recent event.
+    - Do not repeat the Card title or add a generic status prefix; the title and
+      mechanical lifecycle icon are already adjacent in the UI.
+    - Base it on the latest substantive evidence, not merely `status_guess`, a
+      Stop hook, elapsed time, or the fact that one Turn finished. A completed
+      Turn does not prove the Card's task is fully complete.
+    - Keep `scan_line` consistent with `# 当前状态`, but do not copy/truncate the
+      whole paragraph. Prefer its most consequential current clause.
+    - If the evidence is too weak to say something specific, omit the key. The
+      UI will fall back to a bounded excerpt rather than display fabrication.
 
 15. **title: the card's display name (DD-033).** A short semantic name
     for this session's work — what the user should read on the card in

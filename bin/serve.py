@@ -5447,10 +5447,10 @@ _SUMMARY_OVERLAY_CACHE_GUARD = threading.Lock()
 
 
 def _parse_summary_overlay(path: Path) -> tuple:
-    """Parse the five Layer-1 fields consumed by the real-time overlay."""
+    """Parse the Layer-1 fields consumed by the real-time overlay."""
     txt = path.read_text(encoding="utf-8")
     fm, _, body = txt.partition("\n---")
-    la = nxt = await_u = title = ""
+    la = nxt = await_u = title = scan_line = ""
     for line in fm.splitlines():
         if line.startswith("last_activity_at:"):
             la = line.split(":", 1)[1].strip()
@@ -5460,10 +5460,12 @@ def _parse_summary_overlay(path: Path) -> tuple:
             await_u = line.split(":", 1)[1].strip()
         elif line.startswith("title:"):
             title = line.split(":", 1)[1].strip().strip('"').strip("'")
+        elif line.startswith("scan_line:"):
+            scan_line = line.split(":", 1)[1].strip().strip('"').strip("'")
     current = _summary_section(
         body, "当前状态", "Current state", "Current Status",
     )
-    return la, current, nxt, await_u, title
+    return la, current, nxt, await_u, title, scan_line
 
 
 def _summary_overlay_fields(path: Path, stat_result) -> tuple:
@@ -5539,7 +5541,7 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
         for init in ws.get("initiatives") or []:
             if init.get("sealed"):
                 continue
-            best = None  # (mtime, last_activity, cur_state)
+            best = None  # (mtime, last_activity, cur_state, next, awaiting, title, scan_line)
             for sid in (init.get("sessions") or []):
                 sp = SUMMARIES_DIR / f"{sid}.md"
                 try:
@@ -5549,11 +5551,11 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                 if st.st_mtime <= dash_mtime:
                     continue  # classify already current for this session
                 try:
-                    la, cur, nxt, await_u, title = _summary_overlay_fields(sp, st)
+                    la, cur, nxt, await_u, title, scan_line = _summary_overlay_fields(sp, st)
                 except Exception:
                     continue
                 if best is None or st.st_mtime > best[0]:
-                    best = (st.st_mtime, la, cur, nxt, await_u, title)
+                    best = (st.st_mtime, la, cur, nxt, await_u, title, scan_line)
             if best and best[2]:
                 init["progress"] = best[2]
                 if best[1]:
@@ -5570,6 +5572,10 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                     init["subtitle"] = fresh_title[:80]
                 else:
                     init.pop("subtitle", None)
+                if best[6]:
+                    init["scan_line"] = best[6][:80]
+                else:
+                    init.pop("scan_line", None)
                 init["_fresh"] = True  # cockpit shows a subtle 实时 marker
                 n += 1
     return n

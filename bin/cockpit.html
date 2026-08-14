@@ -9,7 +9,10 @@
   :root{
     --bg:#141417; --bg-elev:#1b1b21; --bg-row:#191920; --bg-row-hover:#20212a;
     --hair:#2a2a32; --hair-soft:#232329;
-    --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
+    /* “Secondary” means lower hierarchy, not harder to read.  Both text
+       tokens clear AA contrast on the row/elevated backgrounds; hierarchy is
+       carried by size, weight and placement instead of near-black copy. */
+    --ink:#eae8e2; --ink-dim:#b0b0ba; --ink-faint:#888892;
     --needs:#ffb454; --needs-edge:#ff9f43; --needs-bg:rgba(255,168,64,.065);
     --run:#56d3b6; --run-bg:rgba(86,211,182,.05);
     --idle:#7c7c88; --done:#74b07f; --paused:#6b6b76;
@@ -24,7 +27,7 @@
   html[data-theme="light"]{
     --bg:#f5f3ee; --bg-elev:#ffffff; --bg-row:#ffffff; --bg-row-hover:#efece4;
     --hair:#d7d2c6; --hair-soft:#e4e0d6;
-    --ink:#191b21; --ink-dim:#474c57; --ink-faint:#7a7b85;
+    --ink:#191b21; --ink-dim:#3f4652; --ink-faint:#626773;
     --needs:#a8650f; --needs-edge:#bd7518; --needs-bg:rgba(168,101,15,.10);
     --run:#147a68; --run-bg:rgba(20,122,104,.10);
     --idle:#73747e; --done:#2f8245; --paused:#86868f;
@@ -145,17 +148,17 @@
   .mnode{appearance:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px;min-width:142px;border:0;border-bottom:1px solid var(--hair-soft);border-radius:0;padding:5px 3px 6px 8px;background:transparent;color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
   .mnode:hover{border-color:var(--ink-faint)}
   .mnode-copy{display:flex;min-width:0;flex-direction:column}.mnode .mname{font:11.5px var(--mono);color:var(--ink);max-width:150px;overflow:hidden;text-overflow:ellipsis}
-  .mnode .mgoal{font-size:8.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
+  .mnode .mgoal{font-size:9.5px;color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:10.5px;color:var(--ink-faint)}
   .mleaves{display:flex;gap:6px;flex-wrap:wrap;max-width:620px}
   .mleaves.mstructured{flex-direction:column;gap:5px;max-width:680px}
   .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
   .mleaf{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:238px;padding:2px 7px;border:0;background:transparent;color:var(--ink-dim);font:10.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden}.mleaf-subject{flex:none;color:var(--ink-faint);font:8.5px var(--mono);letter-spacing:.02em}.mleaf-sep{flex:none;color:var(--hair)}.mleaf-action{min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:.01em}
+  .mleaf:hover{color:var(--ink)}.mleaf-text{display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden}.mleaf-subject{flex:none;color:var(--ink-faint);font:9.5px var(--mono);letter-spacing:.02em}.mleaf-sep{flex:none;color:var(--ink-faint);opacity:.55}.mleaf-action{min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:.01em}
   .mleaf-kids{display:flex;align-items:center;gap:3px;padding:0 5px 0 2px;border-left:1px solid var(--hair-soft)}
   .mchild-dot{appearance:none;display:flex;align-items:center;justify-content:center;width:13px;height:19px;padding:0;border:0;background:transparent;cursor:pointer;opacity:.88}.mchild-dot:hover{opacity:1;transform:scale(1.15)}
   .mline{display:flex;align-items:flex-start;gap:8px;min-width:0}
   .mline-head{flex:none;width:112px;padding-top:3px;display:flex;flex-direction:column;gap:1px;white-space:nowrap;overflow:hidden;cursor:default}
-  .mline-head b{font:7.5px var(--mono);font-weight:500;letter-spacing:.06em;color:var(--run)}.mline-head span{font-size:8.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis}
+  .mline-head b{font:8.5px var(--mono);font-weight:500;letter-spacing:.06em;color:var(--run)}.mline-head span{font-size:9.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis}
   .mline-leaves{display:flex;gap:5px;flex-wrap:wrap;min-width:0}
   @media(max-width:900px){.minimap,.board{padding-inline:16px}.mind{gap:30px}.mleaves{max-width:430px}}
 
@@ -205,7 +208,7 @@
   .attention-tail-toggle:hover{color:var(--ink-dim);background:linear-gradient(90deg,transparent,var(--bg-row-hover),transparent)}
   .attention-tail-toggle::before{content:'›';font:12px var(--mono);transition:transform .14s}
   .band.attention-tail-open .attention-tail-toggle::before{transform:rotate(90deg)}
-  .attention-tail-rows{display:none;opacity:.72}.band.attention-tail-open .attention-tail-rows{display:block}
+  .attention-tail-rows{display:none;opacity:.84}.band.attention-tail-open .attention-tail-rows{display:block}
   .attention-tail-rows .family-board-item:first-child .row{border-top-color:transparent}
 
   /* A Work Map earns its place by changing structure, not by writing a second
@@ -215,13 +218,13 @@
   .work-thread-head{display:grid;grid-template-columns:auto minmax(140px,220px) minmax(0,1fr) auto;align-items:baseline;gap:9px;margin:0 12px 5px 4px;padding:0 0 7px;border-bottom:1px solid color-mix(in srgb,var(--run) 24%,var(--hair-soft))}
   .work-thread-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--run);white-space:nowrap}
   .work-thread-title{font-size:12px;color:var(--ink);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .work-thread-copy{font-size:10.5px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .work-thread-copy{font-size:11px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .work-thread-count{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}
-  .work-thread-assessment{margin:0 12px 4px 4px;font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
+  .work-thread-assessment{margin:0 12px 4px 4px;font-size:11.5px;line-height:1.5;color:var(--ink-dim)}
   .work-thread-cards,.work-direct-cards{margin:8px 0 0 28px;padding-left:17px;border-left:1px solid color-mix(in srgb,var(--run) 18%,var(--connector))}
   .work-direct-cards{margin-top:5px;margin-bottom:8px}
-  .work-thread-relations{display:flex;align-items:baseline;gap:8px;margin:5px 12px 0 45px;font-size:10px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
-  .work-thread-relations b{flex:none;font:8px var(--mono);letter-spacing:.06em;color:var(--run);font-weight:500}
+  .work-thread-relations{display:flex;align-items:baseline;gap:8px;margin:5px 12px 0 45px;font-size:11px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
+  .work-thread-relations b{flex:none;font:8.5px var(--mono);letter-spacing:.06em;color:var(--run);font-weight:500}
   .work-thread-relations span{overflow:hidden;text-overflow:ellipsis}
   @media(max-width:700px){.work-thread-head{grid-template-columns:auto minmax(0,1fr) auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:4px}.work-thread-cards,.work-direct-cards{margin-left:18px;padding-left:12px}.work-thread-relations{margin-left:31px}}
   .row[data-attention-lane="keep"]{opacity:.94}
@@ -231,7 +234,7 @@
     color:var(--ink-faint);text-transform:uppercase;margin:20px 8px 4px;user-select:none}
   .tier-head .tx{white-space:nowrap}
   .tier-head::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
-  .tier-head.side{opacity:.75}
+  .tier-head.side{opacity:.9}
   .zone[data-tier="side"]{display:grid;grid-template-columns:1fr;gap:6px;align-items:start}
   .zone[data-tier="side"] .proj.current{grid-column:auto}
   .zone[data-tier="side"] .proj-head{padding-top:9px}
@@ -249,9 +252,9 @@
   .proj-head:hover .dragh{color:var(--ink-faint)}
   .proj-head .chev{font-size:11px;color:var(--ink-faint);justify-self:center;transition:transform .15s}
   .proj:not(.collapsed) .proj-head .chev{transform:rotate(90deg)}
-  .pkind{font:8.5px var(--mono);letter-spacing:.09em;color:var(--ink-faint);white-space:nowrap}
+  .pkind{font:9.5px var(--mono);letter-spacing:.09em;color:var(--ink-faint);white-space:nowrap}
   .pnamecopy{display:flex;min-width:0;flex-direction:column;gap:1px}.pname{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .psummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:var(--ink-faint)}
+  .psummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
   .pcounts{font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
   .pcounts .amb{color:var(--needs)} .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
   .pstrip{display:flex;gap:6px;justify-self:end;flex-wrap:wrap;justify-content:flex-end;align-items:center;max-height:46px;overflow:hidden}
@@ -299,6 +302,9 @@
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
   .mid .rtext{overflow:hidden;text-overflow:ellipsis}
+  /* The board row is a scanning surface.  Its sentence is deliberately
+     bounded; full progress remains in the native tooltip and expanded detail. */
+  body[data-view="project"] .mid .rtext{max-width:min(100%,44em)}
   .bar{flex:none;width:64px;height:5px;border-radius:3px;background:var(--hair);overflow:hidden}
   .bar>i{display:block;height:100%;background:var(--run);border-radius:3px}
   .pct{font-family:var(--mono);font-size:11px;color:var(--run);flex:none}
@@ -332,9 +338,9 @@
   .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
   .row[data-band="running"]{background:var(--run-bg)}
   .row[data-band="idle"] .name .t{color:var(--ink-dim)}
-  .row[data-band="done"],.row[data-band="paused"],.row[data-band="archived"]{opacity:.72}
+  .row[data-band="done"],.row[data-band="paused"],.row[data-band="archived"]{opacity:.82}
   /* DD-038 挂起:挂起中=冷灰淡出(像搁置);到点=暖色高亮提醒(不跳带,不抢顶) */
-  .row[data-band="parked"]{opacity:.74}
+  .row[data-band="parked"]{opacity:.82}
   .row[data-band="parked"] .timer{color:var(--parked)}
   .row[data-band="parked"].woke{opacity:1;background:var(--parked-wake-bg);box-shadow:inset 3px 0 0 var(--parked-wake)}
   .row[data-band="parked"].woke .timer{color:var(--parked-wake);font-weight:600}
@@ -352,7 +358,7 @@
   .subrow{display:flex;align-items:center;gap:8px;padding:5px 9px;border-radius:6px;border:1px solid var(--hair-soft);border-left:2px solid var(--connector);background:var(--bg-row);cursor:pointer}
   .subrow:hover{border-color:var(--ink-faint);background:var(--bg-row-hover)}
   .subrow .sr-name{font-size:12px;color:var(--ink);white-space:nowrap;flex:none;max-width:210px;overflow:hidden;text-overflow:ellipsis}
-  .subrow .sr-prog{flex:1;min-width:0;font-size:11px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .subrow .sr-prog{flex:1;min-width:0;font-size:11.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .subrow .sr-go{flex:none;width:22px;height:22px;border-radius:5px;border:1px solid var(--hair);background:transparent;color:var(--ink-faint);cursor:pointer;font-size:12px}
   .subrow .sr-go:hover{border-color:var(--run);color:var(--run)}
   .subrow .sr-exp{flex:none;width:22px;height:22px;border-radius:5px;border:1px solid var(--hair);background:transparent;color:var(--ink-faint);cursor:pointer;font-size:11px;line-height:1;transition:transform .15s}
@@ -1625,7 +1631,7 @@
         retrans_failed:!!init.retrans_failed,
         parent_id:init.parent_id||null, parent_session_id:init.parent_session_id||null,
         pending:!!init._pending, not_started:!!init._not_started, stuck:init._stuck||null,
-        next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
+        scan_line:init.scan_line||null, next_step:init.next_step||null, awaiting_user:init.awaiting_user||null, milestone:init.milestone||null,
         subtitle:init.subtitle||null,   // DD-037 (subtitle 卡;与本卡里程碑 DD-037 编号撞车)
         parked_until:b.parked_until||null, parked_note:b.parked_note||'', woke:!!b.woke,  // DD-038
         dimmed_at:init.dimmed_at||null,   // 手动「降为闲置」overlay
@@ -1648,7 +1654,7 @@
         session:(init.sessions||[])[0]||init.session||init.origin_session||null,
         sealed:!!init.sealed, origin_session:init.origin_session||null, archived:true,
         subtitle:init.subtitle||null,   // DD-037
-        next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
+        scan_line:init.scan_line||null, next_step:null, awaiting_user:null, progress:init.progress, summary:init.summary }); }
     rows.sort((a,b)=>RANK[a.band]-RANK[b.band]||b.idle_secs-a.idle_secs);
     const top=groupSubcards(rows);   // DD-025: nest sub-cards under their parent
     const counts={}; top.forEach(r=>counts[r.band]=(counts[r.band]||0)+1);
@@ -1709,7 +1715,7 @@
   // your expanded cards don't collapse under you.
   function dataSig(){ const ms=r=>r.merge_status?[r.merge_status.merged,r.merge_status.ahead,r.merge_status.dirty]:0;
     const msig=r=>r.milestone?[r.milestone.state,r.milestone.goal,(r.milestone.done_criteria||[]).length]:0;
-    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
+    return JSON.stringify((DATA.rows||[]).map(r=>[r.id,r.band,r.name,r.subtitle,r.reason,r.tasks_pending,(r.artifacts||[]).length,r.progress,r.scan_line,r.fresh,r.next_step,r.awaiting_user,ms(r),msig(r),
     // DD-038: woke 是纯时间触发(now 越过 wake_at,数据无变化)——必须进签名,否则 3s 轮询
     // 重算出的「到点」高亮不会触发重渲染。parked_until 也带上,挂起/改时间即时反映。
     r.parked_until,r.woke,
@@ -1717,7 +1723,7 @@
     // running→done) doesn't move the signature and the subrow + parent ⑃ roll-up freeze.
     // DD-034: include each child's merge_status so the 已合并/未合并 badge updates live.
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
-    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+
+    (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.scan_line,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+
       JSON.stringify(WORKMAP?[WORKMAP.run_id,WORKMAP.input_digest,WORKMAP.state,WORKMAP.memory_revision,WORKMAP.active_card_id,WORKMAP.ordering&&WORKMAP.ordering.revision]:null)+
       JSON.stringify([WORKMAP_STATUS.state,WORKMAP_STATUS.updated_at,MIND_REORGANIZING])+
       JSON.stringify(TRIAGE?[TRIAGE.run_id,TRIAGE.input_digest,TRIAGE.state,TRIAGE.memory_revision,TRIAGE.focus_card_ids]:null)+
@@ -2140,9 +2146,21 @@
     if(cl.worktree) out.push({type:cl.is_worktree?'worktree':'dir',ref_id:cl.worktree});
     for(const a of (r.artifacts||[])) if((a.type||'').toLowerCase()==='tag') out.push(a);
     return dedupe(out);}
-  // 取 progress 首句,让搁置/空闲的卡在列表行也能瞥见最新进展(完整文本进 tooltip)
-  function firstSent(s){s=(s||'').replace(/\s+/g,' ').trim();if(!s)return '';const i=s.search(/[。!?；]/);const out=i>0?s.slice(0,i+1):s;return out.length>80?out.slice(0,80)+'…':out;}
-  function progMid(cls,r,fallback){const p=r.progress?firstSent(r.progress):'';const tip=r.progress?` title="${esc(r.progress)}"`:'';
+  // List rows are scanning surfaces. Keep a bounded sentence there and leave
+  // the complete AI evidence in the tooltip + expanded detail.
+  function firstSent(s,limit=80){s=(s||'').replace(/\s+/g,' ').trim();if(!s)return '';const i=s.search(/[。!?；]/);const out=i>0?s.slice(0,i+1):s;return out.length>limit?out.slice(0,limit)+'…':out;}
+  function scanLimit(){return LANG==='en'?72:42;}
+  function rowSentence(s){return firstSent(s,document.body.dataset.view==='project'?scanLimit():80);}
+  function projectScanLine(r){
+    if(document.body.dataset.view!=='project')return '';
+    const a=workMapFamilyAssessment(r&&r.id),line=a&&String(a.action_phrase||a.work_phrase||'').trim();
+    return line?firstSent(line,scanLimit()):'';
+  }
+  function projectScanMid(r){const line=projectScanLine(r);if(!line)return '';
+    const cls=r.band==='running'?'running':r.band==='done_unread'?'dunread':r.band==='idle'?'idle':'';
+    const evidence=[line,r.progress,r.next_step].filter(Boolean).join(LANG==='en'?' · ':' · ');
+    return `<div class="mid project-scan ${cls}" title="${esc(evidence)}"><span class="rtext">${esc(line)}</span></div>`;}
+  function progMid(cls,r,fallback){const p=r.scan_line?firstSent(r.scan_line,scanLimit()):(r.progress?rowSentence(r.progress):'');const tip=r.progress?` title="${esc(r.progress)}"`:'';
     return `<div class="mid ${cls}"${tip}><span class="rtext">${p?esc(p):fallback}</span></div>`;}
   function midCell(r){
     // DD-033: a sub-card is ready to land but THIS card's working tree has
@@ -2157,7 +2175,13 @@
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','Agent 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
-    if(r.band==='needs_you')return `<div class="mid needs_you"><span class="rtext">${esc(r.reason||t('reason_needs','等你确认下一步'))}</span></div>`;
+    if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','等你确认下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
+    // In the project Work Map, the family title already supplies identity and
+    // the state icon supplies lifecycle. Reuse the global AI's compact action
+    // phrase for the third question (“what is it doing now?”), instead of
+    // making the eye parse a second full progress paragraph. The attention
+    // view deliberately keeps its live per-card triage wording below.
+    const projectScan=projectScanMid(r);if(projectScan)return projectScan;
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','进行中'))}</span></div>`;}
     if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','AI 已完成,待你查看')));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被
@@ -2167,7 +2191,7 @@
     if(kr&&(r.band==='idle'||r.band==='paused'||r.band==='done'))
       return `<div class="mid running"><span class="rtext">${LANG==='en'?`⑃ ${kr} sub-card${kr>1?'s':''} running · main card ${r.band==='idle'?'idle':r.band==='paused'?'paused':'done'}`:`⑃ ${kr} 个子卡进行中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'搁置':'已完成'}`}</span></div>`;
     if(r.band==='idle'){const a=(r.artifacts||[]).find(x=>x&&(x.url||x.ref_id));
-      const p=r.progress?firstSent(r.progress):'';const tip=r.progress?` title="${esc(r.progress)}"`:'';
+      const p=r.scan_line?firstSent(r.scan_line,scanLimit()):(r.progress?rowSentence(r.progress):'');const tip=r.progress?` title="${esc(r.progress)}"`:'';
       return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+(LANG==='en'?' idle':' 未动')}</span>${a?chip(a):''}</div>`;}
     if(r.band==='done')return progMid('idle', r, (LANG==='en'?'Done · '+esc(r.idle)+' ago':'已完成 · '+esc(r.idle)+'前'));
     if(r.band==='parked'){const note=r.parked_note?' · '+esc(r.parked_note):'';
@@ -2292,8 +2316,10 @@
     return `<span class="mbadge merged${k}" title="${esc(t('merge_merged_t','提交都已合并回主干 — 关闭安全'))}">${compact?'✓':t('merge_merged','✓已合并')}</span>`;}
   function subRowsEl(ch,familyId){ if(!ch||!ch.length)return '';
     const rows=orderedCards(ch,workMapOrderIds('child_ids_by_family',familyId),c=>c.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(c=>{
-      const sid=esc(c.session||''); const prog=c.pending?(c.not_started?t('mid_notstarted','🆕 待开工 · 进终端说第一句'):t('mid_preparing','准备中…')):(c.progress?firstSent(c.progress):(c.reason||''));
-      return `<div class="subwrap"><div class="subrow" data-card-id="${esc(c.id||'')}" data-sid="${sid}" title="${esc(c.name)}">${statusIcon(c.band,10)}`+
+      const sid=esc(c.session||'');
+      const raw=c.pending?(c.not_started?t('mid_notstarted','🆕 待开工 · 进终端说第一句'):t('mid_preparing','准备中…')):(c.band==='needs_you'?(c.awaiting_user||c.reason||c.scan_line||c.progress||c.next_step||''):(c.scan_line||c.progress||c.next_step||c.reason||''));
+      const prog=firstSent(raw,scanLimit()),tip=[c.name,c.progress,c.next_step,c.awaiting_user].filter(Boolean).join(' · ');
+      return `<div class="subwrap"><div class="subrow" data-card-id="${esc(c.id||'')}" data-sid="${sid}" title="${esc(tip||c.name)}">${statusIcon(c.band,10)}`+
         `<span class="sr-name">${esc(c.name)}</span>${mergeBadge(c)}<span class="sr-prog">${esc(prog)}</span>`+
         `<button class="sr-exp" title="${esc(t('sub_exp','展开详情'))}" onclick="event.stopPropagation();this.closest('.subwrap').classList.toggle('open')">⌄</button>`+
         `<button class="sr-go" title="${esc(t('sub_term','打开子任务终端'))}" onclick="event.stopPropagation();openTerminal(event,'${sid}')">▸</button>`+
