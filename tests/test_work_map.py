@@ -122,6 +122,45 @@ def test_input_never_promotes_an_orphan_child_to_a_family():
     )
 
 
+def test_prompt_prioritizes_unresolved_family_work_over_card_freshness(tmp_path):
+    value = mindmap()
+    cards = value["workspaces"][0]["initiatives"]
+    cards[0].update(
+        agent_activity="done_unread",
+        activity_reason="父卡已有结果",
+        progress="父卡交付完成。",
+    )
+    cards[1].update(
+        agent_activity="running",
+        activity_reason="子卡出现系统性 E2E 失败",
+        progress="仍有九个矩阵失败，需要定位根因。",
+    )
+    cards[2].update(
+        agent_activity="done_unread",
+        activity_reason="八天前已完成",
+        progress="主要交付已经完成，没有下一步。",
+    )
+
+    prompt = work_map.WorkMapService._prompt(work_map.build_input(value))
+
+    # This is the ordering contract: the worker sees both Card-level facts,
+    # but must judge attention at family level.  Neither a parent's completion
+    # nor an unread/stale result may hide a still-failing child branch.
+    assert "必须先汇总整个 family" in prompt
+    assert "主卡自身状态不能代表 family" in prompt
+    assert "done_unread` 只表示当前 Turn 已产出且结果待查看" in prompt
+    assert "不表示 Card 或任务完成" in prompt
+    assert "任何机械状态都不能直接决定重要性" in prompt
+    assert "只有 progress / next_step / blocker 等内容证据" in prompt
+    assert "previous_snapshot 用于抑制无意义跳动" in prompt
+    assert "每个 goal 是一个工作线单元" in prompt
+    assert "工作线的全部 member 连续写入 `family_order`" in prompt
+    assert "后者不得排在该工作线前面" in prompt
+    assert "family_order` 必须与 diagnosis 的语义" in prompt
+    assert "子卡出现系统性 E2E 失败" in prompt
+    assert "八天前已完成" in prompt
+
+
 def test_validator_owns_all_three_ordering_levels_and_stable_subjects():
     source = work_map.build_input(mindmap())
     previous = {

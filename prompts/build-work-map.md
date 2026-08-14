@@ -46,7 +46,19 @@
 1. family 是最小单位。不得拆散主卡与子卡，不得把子卡当成 family。
 2. project_key、family_id 必须逐字引用输入；每个项目和 family 恰好出现一次。
 3. 只有两个以上 family 有清楚的共同 outcome 才建立 goal。单 family 必须放进 independent。
-4. 排序是低频判断：结合当前推进、依赖、阻塞、近期工作和 Workbench，但不要按机械状态简单排队。
+4. 排序是低频的注意力判断，必须先汇总整个 family，再比较 family：
+   - 主卡自身状态不能代表 family；任一子卡仍有失败、阻塞、待决策或正在推进，就视为 family 仍有未解决工作；
+   - 明确的未解决失败 / 阻塞 / 待决策，优先于普通执行；普通执行优先于已经交付、没有下一步的收口项；
+   - `done_unread` 只表示当前 Turn 已产出且结果待查看，不表示 Card 或任务完成，也不能推出 `wrapping_up`；
+   - `running` 只表示 Agent 正在活动，`needs_user` 只表示当前 Turn 需要输入；任何机械状态都不能直接决定重要性；
+   - 只有 progress / next_step / blocker 等内容证据明确表明主要交付闭环且没有后续动作，才能判断接近收口；很久未推进的此类 family 应下沉；
+   - Workbench、当前 Card 和最近活动只用于同等处境下的破平，不能压过任务影响、依赖、失败或阻塞。
+   previous_snapshot 用于抑制无意义跳动，不得保留一个明显错误的旧顺序。
+   在项目内，先比较 UI 真正展示的工作单元：每个 goal 是一个工作线单元，每个 independent family
+   是一个独立单元。把最需要注意力的单元放前面，再把工作线的全部 member 连续写入 `family_order`。
+   如果一个工作线仍有明确未解决的失败、阻塞或关键下一步，而另一个独立项的内容证据已经表明
+   主要交付闭环且没有后续动作，后者不得排在该工作线前面。`family_order` 必须与 diagnosis 的语义
+   自洽；不得一边把项目判断为 `wrapping_up` 且“没有后续”，一边让它压住仍在实质推进的工作线。
 5. display_name 只能改善 project_key 的阅读表达，不得改变项目归属；应简洁、稳定、可区分。
 6. 参考 previous_snapshot 保持项目、family、子卡顺序和 goal 稳定；只有结构或推进重心确实变化才调整。每个 family_assessment 的 child_order 必须完整且不重复。
 7. `subject_label` 中文通常 2–8 字，是稳定身份锚点，如“虚拟线程”“Mock Type”“Stray 导航”；同一项目内不得重名。
