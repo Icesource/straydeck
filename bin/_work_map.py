@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -79,6 +80,30 @@ def _revision_digest(projects: list[dict]) -> str:
             families.append({"family_id": family["family_id"], "cards": cards})
         facts.append({"project_key": project["project_key"], "families": families})
     encoded = json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _topology_digest(projects: list[dict]) -> str:
+    """Digest only the Card identities and their project/family ownership.
+
+    A Work Map run is deliberately slow and low frequency.  Progress and
+    lifecycle facts may advance while it is running without making the
+    resulting organization unsafe: the next cooldown pass will converge that
+    copy.  Identity, parentage or project movement cannot be tolerated because
+    they could attach a valid AI phrase to the wrong Card family.
+    """
+    topology = [{
+        "project_key": project["project_key"],
+        "families": [{
+            "family_id": family["family_id"],
+            "cards": [{
+                "card_id": card["card_id"],
+                "parent_card_id": card.get("parent_card_id"),
+            } for card in family["cards"]],
+        } for family in project["families"]],
+    } for project in projects]
+    encoded = json.dumps(topology, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
@@ -169,6 +194,7 @@ def build_input(mindmap: dict | None, *, workbench: dict | None = None,
         ) else None,
     }
     result["input_digest"] = _revision_digest(projects)
+    result["topology_digest"] = _topology_digest(projects)
     return result
 
 
@@ -369,6 +395,7 @@ def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
         "prompt_version": PROMPT_VERSION,
         "run_id": "work-map::" + str(uuid.uuid4()),
         "input_digest": source["input_digest"],
+        "topology_digest": source["topology_digest"],
         "generated_at": _utc_now(),
         "state": "current",
         "memory_revision": int((previous or {}).get("memory_revision") or 0) + 1,
@@ -595,7 +622,7 @@ class WorkMapService:
         import _agent
         agent = self._worker_factory() if self._worker_factory else _agent.default_worker()
         envelope, text, rc, duration = _agent.run_worker(
-            agent, prompt, timeout=180, budget="0.45")
+            agent, prompt, timeout=240, budget="0.45")
         try:
             from _cost_log import log_cost
             log_cost(layer="work-map", envelope=envelope, duration_s=duration,
@@ -615,9 +642,9 @@ class WorkMapService:
                                           ordering_revision=latest_revision)
             if latest_source is not None:
                 current = latest_source()
-                if current.get("input_digest") != source.get("input_digest"):
+                if current.get("topology_digest") != source.get("topology_digest"):
                     raise StaleWorkMapInput(
-                        "Card facts changed while AI was organizing; previous snapshot retained")
+                        "Card topology changed while AI was organizing; previous snapshot retained")
             self._atomic_write(self.path, snapshot)
             self._set_status("idle", run_id=snapshot["run_id"],
                              input_digest=snapshot["input_digest"])
@@ -630,9 +657,13 @@ class WorkMapService:
                 "next_refresh_in_seconds": None,
             })
         except StaleWorkMapInput as exc:
+            print(f"[work-map] stale result rejected: {_clean(exc, 300)}",
+                  file=sys.stderr)
             self._set_status("stale", error=_clean(exc, 300),
                              input_digest=source.get("input_digest"))
         except Exception as exc:
+            print(f"[work-map] refresh failed: {_clean(exc, 300)}",
+                  file=sys.stderr)
             self._set_status("error", error=_clean(exc, 300))
         finally:
             with self._lock:

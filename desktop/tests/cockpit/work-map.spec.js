@@ -299,7 +299,7 @@ test('work surface has one visible navigator and reaches another family child in
   await expect(page.locator('.surface-card-title')).toBeVisible();
   await expect(page.locator('.termside .ws-kicker')).toHaveText('CURRENT WORKSET');
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(3);
-  await expect(page.locator('.termside .ws-nav-meta')).toContainText('3 / 5 张工作 Card');
+  await expect(page.locator('.termside .ws-nav-meta')).toContainText('3 / 5 个工作项');
   await expect(page.locator('.termside')).not.toContainText('工作中');
   await expect(page.locator('.termside .delivery-nav')).toHaveCount(0);
   await expect(page.locator('.termside .ts-workset-remove')).toHaveCount(3);
@@ -333,11 +333,18 @@ test('native board width and one-column rhythm remain stable across window sizes
     await page.setViewportSize({ width, height: 900 });
     const geometry = await page.locator('.board').evaluate(el => {
       const board = el.getBoundingClientRect(), project = el.querySelector('.proj').getBoundingClientRect();
-      return { boardWidth: Math.round(board.width), projectWidth: Math.round(project.width), columns: getComputedStyle(el.querySelector('.zone')).gridTemplateColumns.split(' ').length };
+      const mind=document.querySelector('.mind'),root=mind.querySelector('.mind-root').getBoundingClientRect(),branches=mind.querySelector('.mind-branches').getBoundingClientRect(),mindBox=mind.getBoundingClientRect();
+      const contentLeft=Math.min(root.left,branches.left),contentRight=Math.max(root.right,branches.right);
+      return {
+        boardWidth: Math.round(board.width), projectWidth: Math.round(project.width),
+        columns: getComputedStyle(el.querySelector('.zone')).gridTemplateColumns.split(' ').length,
+        mindCenterDelta: Math.round(((contentLeft+contentRight)/2)-((mindBox.left+mindBox.right)/2)),
+      };
     });
     expect(geometry.boardWidth).toBeLessThanOrEqual(1080);
     expect(geometry.projectWidth).toBeGreaterThan(geometry.boardWidth * .9);
     expect(geometry.columns).toBe(1);
+    if(width>=820)expect(Math.abs(geometry.mindCenterDelta),`mindmap center at ${width}px`).toBeLessThanOrEqual(2);
   }
   const compactStrip=await page.locator('.proj[data-ws="claude-stray"] .pstrip').evaluate(el=>({
     wrap:getComputedStyle(el).flexWrap,

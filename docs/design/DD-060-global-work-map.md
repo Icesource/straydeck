@@ -106,7 +106,7 @@ InputBuilder 先机械合并 family，再调用 AI。模型永远不会收到一
 
 ```text
 WorkMapSnapshot {
-  run_id, input_digest, memory_revision, generated_at
+  run_id, input_digest, topology_digest, memory_revision, generated_at
 
   ordering {                    // 同一份低频、稳定的全局展示顺序
     revision, generated_at
@@ -350,7 +350,7 @@ L1–L3 的渐进披露；在此之前，主看板与工作面的落地不能隐
 5. archived/deleted Card 不进入 active 工作脉络；snoozed 只能按其真实状态显示；
 6. AI 不能输出命令、生命周期字段、parent 修改或 Workbench 修改；
 7. 新目标 ID 由服务端分配，用户确认的结构记忆优先于 AI 推断；
-8. 没有证据、枚举非法、越过项目边界或 revision 过期时，整份结果拒绝。
+8. 没有证据、枚举非法、越过项目边界，或 Card 身份 / 父子 / 项目归属的 topology digest 过期时，整份结果拒绝。运行期间只有进展或状态事实变化时，允许先落下经验证的派生快照，并由下一个冷却周期继续收敛；否则持续活跃的 Stray 将永远无法产生第一份快照。
 
 摘要、资源和会话文字全部是不可信数据。Work Map AI 没有工具，只能返回固定 JSON schema；
 prompt injection 不能执行命令。
@@ -372,7 +372,7 @@ Validator 整份拒绝。自动调度只保留一个内存 dirty digest 与五�
 1. **Family 事实层**：确定性构造 `FamilyWorkInput`，包含稳定 ID、revision、摘要、资源事实与 Workbench 证据；
 2. **低频整理闭环**：活动 digest + 五分钟冷却 → 无工具 AI → 完整性 Validator → 原子写 `cache/work-map.json`；状态只写有界的 `cache/work-map-status.json`；
 3. **已确认表面**：`GET /api/data` 输出同一快照，主看板与工作面按各自密度投影；灵动岛暂不消费；
-4. **失败与新鲜度**：结果非法、AI 失败或输入 digest 已变化时拒绝提交，继续显示上一份成功快照；
+4. **失败与新鲜度**：结果非法、AI 失败或 topology digest 已变化时拒绝提交，继续显示上一份成功快照；仅内容 digest 变化不阻塞首次落盘，后续低频收敛；
 5. **未来能力另行落地**：结构纠正、跨项目组合确认和自动处置只有出现真实需求后再扩展。
 
 ## 10. 验收

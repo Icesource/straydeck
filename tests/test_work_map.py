@@ -104,7 +104,9 @@ def test_input_keeps_card_families_and_resource_facts_intact():
     navigation_only = work_map.build_input(
         mindmap(), workbench={"active_card_id": "family-b"})
     assert changed["input_digest"] != source["input_digest"]
+    assert changed["topology_digest"] == source["topology_digest"]
     assert navigation_only["input_digest"] == source["input_digest"]
+    assert navigation_only["topology_digest"] == source["topology_digest"]
 
 
 def test_input_never_promotes_an_orphan_child_to_a_family():
@@ -286,13 +288,35 @@ def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_pat
         service.close()
 
 
-def test_stale_or_failed_run_retains_last_good_snapshot(tmp_path):
+def test_progress_changed_during_run_commits_then_converges_next_cycle(tmp_path):
     old = {"schema_version": 1, "run_id": "old", "ordering": {"revision": 1}}
     (tmp_path / "work-map.json").write_text(json.dumps(old))
     service = work_map.WorkMapService(
         tmp_path, runner=lambda _prompt: (json.dumps(candidate()), 0))
     try:
         changed = work_map.build_input(mindmap("AI 运行期间的新进展。"))
+        assert service.refresh(mindmap(), latest_source=lambda: changed)
+        assert service.wait_for_idle()
+        assert service.load()["run_id"] != "old"
+        assert service.status()["state"] == "idle"
+        assert service.load()["input_digest"] != changed["input_digest"]
+        assert service.load()["topology_digest"] == changed["topology_digest"]
+    finally:
+        service.close()
+
+
+def test_topology_changed_during_run_retains_last_good_snapshot(tmp_path):
+    old = {"schema_version": 1, "run_id": "old", "ordering": {"revision": 1}}
+    (tmp_path / "work-map.json").write_text(json.dumps(old))
+    service = work_map.WorkMapService(
+        tmp_path, runner=lambda _prompt: (json.dumps(candidate()), 0))
+    try:
+        changed_value = mindmap()
+        changed_value["workspaces"][0]["initiatives"].append({
+            "id": "family-new", "name": "AI 运行期间新建的 Card",
+            "work_state": "active", "card_revision": 1,
+        })
+        changed = work_map.build_input(changed_value)
         assert service.refresh(mindmap(), latest_source=lambda: changed)
         assert service.wait_for_idle()
         assert service.load()["run_id"] == "old"

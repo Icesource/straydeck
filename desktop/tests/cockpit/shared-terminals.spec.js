@@ -679,6 +679,60 @@ test('a persisted typed chat tab resumes through chat instead of Card terminal',
   expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
 });
 
+test('resident chat stays inside the workset navigator without masquerading as a Card', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await mount(page, {
+    serverTerms: [
+      { sid: 'card-session', url: 'about:blank#card' },
+      { sid: 'chat-resident', url: 'about:blank#chat' },
+    ],
+    tabState: {
+      sids: ['card-session', 'chat-resident'], active: 'chat-resident',
+      tabs: [
+        { sid: 'card-session', kind: 'card', card_id: 'card::root', name: '普通 Card', agent: 'codex' },
+        { sid: 'chat-resident', kind: 'chat', agent: 'codex' },
+      ],
+    },
+  });
+  await page.evaluate(async () => {
+    await loadData();
+    const root = {
+      id: 'card::root', name: '普通 Card', ws: 'stray', agent: 'codex',
+      session: 'card-session', sessions: ['card-session'], band: 'idle', children: [],
+    };
+    DATA = { counts: {}, rows: [root], allRows: [root] };
+    LIVE = { 'chat-resident': { status: 'running', status_since: '2026-08-14T08:00:00Z', agent: 'codex' } };
+    await serverTerminalTabs();
+    WORKBENCH.dispatch({ type: 'TABS_REPLACE', sids: ['card-session', 'chat-resident'], active: 'chat-resident' });
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
+    const modal = getTermModal();
+    const card = addTerm('card-session', 'about:blank#card', true); card.dataset.ready = '1';
+    const chat = addTerm('chat-resident', 'about:blank#chat', true); chat.dataset.ready = '1';
+    _revealTerm(modal); setActiveTerm('chat-resident');
+  });
+
+  await expect(page.locator('.termside')).toBeVisible();
+  await expect(page.locator('.termside .family-nav-group')).toHaveCount(2);
+  await expect(page.locator('.termside .session-nav-group')).toHaveAttribute('data-session-kind', 'chat');
+  await expect(page.locator('.termside .session-nav-group')).toHaveClass(/current/);
+  await expect(page.locator('.termside .session-nav-group')).toContainText('闲聊');
+  await expect(page.locator('.termside .session-nav-group')).toContainText('AI 在跑');
+  await expect(page.locator('.termside .ws-nav-meta')).toContainText('2 / 5 个工作项 · 1 个 family');
+  await expect(page.locator('.surface-card-title')).toHaveText('会话/闲聊');
+  await expect(page.locator('.termidentity')).toContainText('webterminal · 闲聊');
+  await expect(page.locator('.termres')).toBeVisible();
+  await expect(page.locator('.termres')).toContainText('会话资源');
+  await expect(page.locator('.termres')).toContainText('暂无关联资源');
+
+  await page.locator('.termside .family-nav-root', { hasText: '普通 Card' }).click({ force: true });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-session');
+  await expect(page.locator('.termside .session-nav-group')).not.toHaveClass(/current/);
+  await page.locator('.termside .session-nav-group .family-nav-root').click({ force: true });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'chat-resident');
+  expect(await page.locator('.termside .session-nav-group').getAttribute('data-card-id')).toBeNull();
+});
+
 test('a fresh Claude card routes its first prompt to the pre-minted sid, never the previous card', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'DD-048', url: 'about:blank#old' }],

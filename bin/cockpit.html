@@ -144,17 +144,17 @@
   .workmap-control .wm-refresh:hover{color:var(--ink)}.workmap-control .wm-refresh:disabled{color:var(--ink-faint);cursor:default}
   .mind-rev{font:9.5px var(--mono);color:var(--ink-faint)}
   .minimap.mclosed .mh-chev{transform:rotate(-90deg)} .minimap.mclosed .mind{display:none}
-  .mind{position:relative;display:flex;align-items:center;justify-content:safe center;gap:64px;padding:15px 4px 12px;overflow-x:auto}
+  .mind{position:relative;display:flex;align-items:center;justify-content:center;gap:64px;padding:15px 4px 12px;overflow-x:auto}
   .mind-links{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0}
   .mind-root{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);border:1px solid var(--hair);border-radius:10px;padding:11px 16px;background:var(--bg-row);flex:none}
   .mind-root b{font-size:20px;color:var(--ink);font-weight:600}
-  .mind-branches{position:relative;z-index:1;display:flex;flex-direction:column;gap:12px}
-  .mbranch{display:flex;align-items:center;gap:20px}
+  .mind-branches{position:relative;z-index:1;display:flex;flex:0 1 auto;min-width:0;flex-direction:column;gap:12px}
+  .mbranch{display:flex;min-width:0;align-items:center;gap:20px}
   .mnode{appearance:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;min-width:168px;border:0;border-bottom:1px solid var(--hair-soft);border-radius:0;padding:7px 4px 8px 9px;background:transparent;color:inherit;text-align:left;cursor:pointer;white-space:nowrap;flex:none;transition:border-color .12s}
   .mnode:hover{border-color:var(--ink-faint)}
   .mnode-copy{display:flex;min-width:0;flex-direction:column}.mnode .mname{font:13px var(--mono);color:var(--ink);max-width:180px;overflow:hidden;text-overflow:ellipsis}
   .mnode .mgoal{font-size:10.5px;color:var(--ink-faint);max-width:180px;overflow:hidden;text-overflow:ellipsis}.mnode .mc{font-size:11.5px;color:var(--ink-faint)}
-  .mleaves{display:flex;gap:7px;flex-wrap:wrap;max-width:760px}
+  .mleaves{display:flex;min-width:0;gap:7px;flex-wrap:wrap;max-width:760px}
   .mleaves.mstructured{flex-direction:column;gap:7px;max-width:820px}
   .mfamily-leaf{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair-soft);border-radius:5px;background:var(--bg);overflow:hidden}
   .mleaf{appearance:none;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:282px;padding:4px 9px;border:0;background:transparent;color:var(--ink-dim);font:12px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
@@ -168,6 +168,7 @@
   .mleaf-unresolved{appearance:none;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--hair-soft);border-radius:5px;background:transparent;color:var(--ink-faint);font:11px var(--mono);cursor:pointer}
   .mleaf-unresolved:hover{color:var(--ink-dim);border-color:var(--ink-faint)}
   @media(max-width:900px){.minimap,.board{padding-inline:16px}.mind{gap:30px}.mleaves{max-width:430px}}
+  @media(max-width:700px){.mind{justify-content:flex-start}}
 
   /* animated status icons */
   .sic{display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none;vertical-align:middle}
@@ -638,6 +639,8 @@
   body.surface-mode .family-nav-group:not(.current) .tside-item{min-height:31px;padding-block:4px}
   body.surface-mode .family-nav-group:not(.current) :is(.ts-rename,.ts-reload,.ts-close,.ts-merge,.mbadge){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
+  body.surface-mode .session-nav-group .family-nav-root{min-height:44px}
+  body.surface-mode .session-nav-group.current .family-nav-root{background:color-mix(in srgb,var(--run) 12%,transparent)}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
   body.surface-mode .family-nav-actions .tside-add{height:27px;margin:0;box-shadow:none;font-size:10.5px}
   body.surface-mode .family-nav-empty{padding:3px 6px 2px 27px;font:9.5px var(--mono);color:var(--ink-faint)}
@@ -1736,9 +1739,10 @@
       JSON.stringify(WORKMAP?[WORKMAP.run_id,WORKMAP.input_digest,WORKMAP.state,WORKMAP.memory_revision,WORKMAP.active_card_id,WORKMAP.ordering&&WORKMAP.ordering.revision]:null)+
       JSON.stringify([WORKMAP_STATUS.state,WORKMAP_STATUS.updated_at])+
       JSON.stringify(TRIAGE?[TRIAGE.run_id,TRIAGE.input_digest,TRIAGE.state,TRIAGE.memory_revision,TRIAGE.focus_card_ids]:null)+
+      JSON.stringify(CHAT_SID&&LIVE[CHAT_SID]?[CHAT_SID,LIVE[CHAT_SID].status,LIVE[CHAT_SID].status_since]:null)+
       (SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
-  // 闲聊会话不出卡、不进分带,所以它的「在跑/未读」不在 dataSig 里 —— 必须在 sig
-  // 闸门【之前】每次 tick 都更新,否则只有看板变化时才会刷新到。
+  // 闲聊会话不出卡、不进分带；它仍进入工作集导航，所以状态既更新顶栏
+  // badge，也进入 dataSig 触发已打开工作面的左翼重绘。
   function updateChatBadge(){
     const btn=document.getElementById('tt-chat'); if(!btn) return;
     const r = CHAT_SID ? LIVE[CHAT_SID] : null;
@@ -3845,6 +3849,13 @@
       res.hidden=false;StrayDeliveryMap.renderInspector();
       requestAnimationFrame(alignSurfaceResourceRail);return;
     }
+    if(document.body.classList.contains('surface-mode')&&CHAT_SID&&sid===CHAT_SID){
+      res.hidden=false;delete res.dataset.readerCard;delete res.dataset.readerSig;
+      res.innerHTML=`<div class="reader-rail-head"><div class="ws-kicker">当前会话</div><div class="rail-title">会话资源</div><div class="rail-sub">闲聊中的临时上下文</div></div>`+
+        `<div class="reader-rail-scroll"><div class="reader-rail-loading">暂无关联资源</div></div>`+
+        `<div class="reader-rail-foot">闲聊上下文持续保留；从左侧工作集可一跳切回任意 Card。</div>`;
+      requestAnimationFrame(alignSurfaceResourceRail);return;
+    }
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
     // V3 has one click contract from its very first frame: every resource opens
     // in the workbench reader.  Rendering the legacy target=_blank links while
@@ -3919,6 +3930,8 @@
   function readerLoadError(card,res,message){
     const h=readerRailHead()+`<div class="reader-rail-loading">${esc(message)}<button class="btn" style="margin-left:8px" onclick="retryReaderResources('${esc(card)}')">重试</button></div>`;
     READER_HTML[card]=h;
+    const modal=document.getElementById('termModal'),active=modal&&findRowForSid(modal.dataset.sid);
+    if(!modal||!active||active.id!==card)return;
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())return;
     res.innerHTML=h;res.hidden=false;
   }
@@ -4209,23 +4222,32 @@
   function renderTermSide(sid){
     const m=document.getElementById('termModal'); if(!m)return;
     const side=m.querySelector('.termside'); if(!side)return;
-    const currentFam=termFamily(sid);
-    if(!currentFam){ side.innerHTML=''; side.style.display='none'; return; }
+    const currentIsChat=!!(CHAT_SID&&sid===CHAT_SID);
+    const currentFam=currentIsChat?null:termFamily(sid);
+    if(!currentFam&&!currentIsChat){ side.innerHTML=''; side.style.display='none'; return; }
     side.style.display='flex';
     const route=r=>r&&(r.current_session_id||r.session||(r.sessions||[])[0]||r.origin_session)||'';
     const familyKey=r=>r&&(r.id||familyRootSid(route(r)))||'';
     const activeRow=findRowForSid(sid),activeKey=activeRow&&(activeRow.id||route(activeRow))||sid;
-    const currentFamilyKey=familyKey(currentFam.root);
+    const currentFamilyKey=currentFam?familyKey(currentFam.root):'';
     const allFamilies=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
-    if(!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
+    if(currentFam&&!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
     // The Workbench remains the user's finite focus set. Show every represented
     // family in durable tab order, then all of that family's parent/children as
     // one-hop destinations. No parent-first reveal and no full inventory dump.
-    const focusSids=WORKBENCH.tabs().sids||[],focusKeys=new Set(),familyOrder=[];
-    for(const focusSid of focusSids){const row=findRowForSid(focusSid);if(!row)continue;focusKeys.add(row.id||route(row));const fam=termFamily(focusSid);if(!fam)continue;const key=familyKey(fam.root);if(!familyOrder.includes(key))familyOrder.push(key);}
-    if(!familyOrder.includes(currentFamilyKey))familyOrder.push(currentFamilyKey);
-    const families=familyOrder.map(key=>allFamilies.find(fam=>familyKey(fam.root)===key)).filter(Boolean);
-    const deliveryMapActive=!!(window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
+    const focusSids=WORKBENCH.tabs().sids||[],focusKeys=new Set(),focusViewKeys=new Set(),navOrder=[];
+    const appendNav=key=>{if(key&&!navOrder.includes(key))navOrder.push(key);};
+    for(const focusSid of focusSids){
+      if(CHAT_SID&&focusSid===CHAT_SID){focusViewKeys.add(`chat:${focusSid}`);appendNav(`chat:${focusSid}`);continue;}
+      const row=findRowForSid(focusSid);if(!row)continue;
+      const cardKey=row.id||route(row);focusKeys.add(cardKey);focusViewKeys.add(cardKey);
+      const fam=termFamily(focusSid);if(!fam)continue;appendNav(`family:${familyKey(fam.root)}`);
+    }
+    if(currentIsChat){focusViewKeys.add(`chat:${sid}`);appendNav(`chat:${sid}`);}
+    if(currentFam)appendNav(`family:${currentFamilyKey}`);
+    const navEntries=navOrder.map(key=>key.startsWith('chat:')?{kind:'chat',sid:key.slice(5)}:{kind:'family',family:allFamilies.find(fam=>familyKey(fam.root)===key.slice(7))}).filter(entry=>entry.kind==='chat'||entry.family);
+    const families=navEntries.filter(entry=>entry.kind==='family').map(entry=>entry.family);
+    const deliveryMapActive=!!(currentFam&&window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';
     const worksetRemove=(s,name)=>s?`<span class="ts-workset-remove" role="button" tabindex="0" title="将整个 family 移出工作集；保留 Card、对话与 Agent" aria-label="将 ${esc(name||'这个 family')} 移出工作集" onclick="event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')}">移出</span>`:'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
@@ -4283,11 +4305,18 @@
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
       return h+`</section>`;
     };
-    const context=workMapFamilyContext(currentFamilyKey);
+    const chatHtml=chatSid=>{
+      const live=LIVE[chatSid]||{},chatBand=['running','needs_you','done_unread'].includes(live.status)?live.status:'idle';
+      const chatLabel=(BANDS.find(b=>b.key===chatBand)||{}).label||'闲置',on=currentIsChat&&chatSid===sid;
+      const remove=`<span class="ts-workset-remove" role="button" tabindex="0" title="将闲聊移出工作集；保留常驻会话上下文" aria-label="将闲聊移出工作集" onclick="event.stopPropagation();endTermOne(event,'${esc(chatSid)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();endTermOne(event,'${esc(chatSid)}')}">移出</span>`;
+      const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openChat(event)}`;
+      return `<section class="family-nav-group session-nav-group${on?' current':''}" data-session-kind="chat"><div class="tside-h family-nav-root${on?' on':''}" aria-current="${on?'true':'false'}" role="button" tabindex="0" title="闲聊 · 常驻会话" onclick="openChat(event)" onkeydown="${key}">${statusIcon(chatBand,11)}<span class="fn-copy"><span class="fn-name">闲聊</span><span class="fn-meta">常驻会话 · ${esc(chatLabel)} · 上下文保留</span></span>${on?'<span class="ts-current">当前</span>':''}<span class="fn-count">会话</span>${remove}</div></section>`;
+    };
+    const context=currentFam?workMapFamilyContext(currentFamilyKey):null;
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
-    const nav={kicker:'CURRENT WORKSET',title:context&&context.goal?context.goal.title:'当前工作集',meta:`${focusKeys.size} / 5 张工作 Card · ${families.length} 个 family`,guide:context&&context.goal?`${context.project.project_key} · ${context.member.role}`:'按 family 保留上下文；任一父卡或子卡都可一跳进入。'};
+    const nav={kicker:'CURRENT WORKSET',title:context&&context.goal?context.goal.title:'当前工作集',meta:`${focusViewKeys.size} / 5 个工作项 · ${families.length} 个 family`,guide:context&&context.goal?`${context.project.project_key} · ${context.member.role}`:'闲聊与 Card 共用一个工作集；任一项都可一跳进入。'};
     let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children">`;
-    html+=families.map(familyHtml).join('')+`</div>`;
+    html+=navEntries.map(entry=>entry.kind==='chat'?chatHtml(entry.sid):familyHtml(entry.family)).join('')+`</div>`;
     side.innerHTML=html;
     if(changed)requestAnimationFrame(()=>{const el=side.querySelector('.family-nav-group.current');if(!el)return;const sc=side.querySelector('.tside-children'),er=el.getBoundingClientRect(),sr=sc&&sc.getBoundingClientRect();if(sc&&sr&&(er.top<sr.top||er.bottom>sr.bottom))el.scrollIntoView({block:'nearest'});});
   }
@@ -4418,8 +4447,8 @@
       bar.innerHTML='<span>delivery map · <b>交付依赖</b></span><span class="term-agent">confirmed order · provider facts</span>';
       return;
     }
-    const row=findRowForSid(sid),name=(row&&row.name)||t('term_unknown_card','当前卡片');
-    const agent=((row&&row.agent)||'agent').toLowerCase();
+    const isChat=!!(CHAT_SID&&sid===CHAT_SID),row=isChat?null:findRowForSid(sid),name=isChat?t('chat_tab_label','闲聊'):((row&&row.name)||t('term_unknown_card','当前卡片'));
+    const agent=((isChat&&LIVE[CHAT_SID]&&LIVE[CHAT_SID].agent)||(row&&row.agent)||'agent').toLowerCase();
     const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
     bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span><button class="term-adapter-refresh" onclick="refreshTerminalAdapter(event)" title="重建 ttyd 显示层；保留当前 Agent、会话和 tab">↻ 视图</button>`;
     requestAnimationFrame(alignSurfaceResourceRail);
@@ -4546,8 +4575,8 @@
     const m=getTermModal(); if(!m) return;
     const tabsEl=m.querySelector('.termtabs'); if(!tabsEl) return;
     const currentRow=findRowForSid(sid),titleEl=m.querySelector('.surface-card-title');
-    if(titleEl){const fam=currentRow&&termFamily(sid),root=fam&&fam.root,isChild=!!(currentRow&&(currentRow.parent_id||currentRow.parent_session_id));
-      titleEl.innerHTML=currentRow?`<span class="sct-family">${esc(isChild&&root?root.name:(currentRow.ws||'Card'))}</span><span class="sct-sep">/</span><strong>${esc(currentRow.name||sid)}</strong>`:'';}
+    if(titleEl){const isChat=!!(CHAT_SID&&sid===CHAT_SID),fam=currentRow&&termFamily(sid),root=fam&&fam.root,isChild=!!(currentRow&&(currentRow.parent_id||currentRow.parent_session_id));
+      titleEl.innerHTML=isChat?`<span class="sct-family">会话</span><span class="sct-sep">/</span><strong>闲聊</strong>`:(currentRow?`<span class="sct-family">${esc(isChild&&root?root.name:(currentRow.ws||'Card'))}</span><span class="sct-sep">/</span><strong>${esc(currentRow.name||sid)}</strong>`:'');}
     const frames=[...m.querySelectorAll('.termstack iframe')];
     const views=[],seen=new Set();
     const push=raw=>{if(!raw)return;const v=terminalView(raw);if(seen.has(v.key))return;seen.add(v.key);views.push(v);};
@@ -4565,7 +4594,9 @@
       const fam=r&&termFamily(ts),root=fam&&fam.root,hasFamily=!!(fam&&(fam.kids||[]).length);
       const ttl=ts===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||ts)+' · '+(isSub?`子卡 · ${(root&&root.name)||'Card family'}`:'主卡');
       const family=(hasFamily||isSub)?`<i class="tt-family" onclick="openTabFamily(event,'${esc(ts)}')" title="直接切换这个 family">⌄</i>`:'';
-      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${family}<b onclick="endTermCardView(event,'${esc(v.key)}')" title="关闭这一张 Card 视图">×</b></span>`;
+      const close=ts===CHAT_SID?`endTermOne(event,'${esc(ts)}')`:`endTermCardView(event,'${esc(v.key)}')`;
+      const closeTitle=ts===CHAT_SID?'将闲聊移出工作集；保留常驻会话上下文':'关闭这一张 Card 视图';
+      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${family}<b onclick="${close}" title="${closeTitle}">×</b></span>`;
     }).join('');
     requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(!on)return;const left=on.offsetLeft,right=left+on.offsetWidth;if(left<tabsEl.scrollLeft)tabsEl.scrollLeft=left;else if(right>tabsEl.scrollLeft+tabsEl.clientWidth)tabsEl.scrollLeft=right-tabsEl.clientWidth;});
   }
