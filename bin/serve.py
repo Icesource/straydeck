@@ -453,6 +453,12 @@ PROJECTS_DIR = Path(os.environ.get("STRAY_PROJECTS_DIR")
 _TMUX_SOCKET = os.environ.get("STRAY_TMUX_SOCKET") or "stray"
 # STRAY_NO_BG=1: skip first-sync / update checks / derived scheduler (tests).
 _NO_BG = os.environ.get("STRAY_NO_BG") == "1"
+try:
+    _WORK_MAP_AUTO_INTERVAL_SECS = max(
+        30.0, float(os.environ.get("STRAY_WORK_MAP_INTERVAL_SECS") or 300))
+except ValueError:
+    _WORK_MAP_AUTO_INTERVAL_SECS = 300.0
+_WORK_MAP_AUTO_POLL_SECS = min(30.0, _WORK_MAP_AUTO_INTERVAL_SECS)
 
 try:
     import _resource_enrichment
@@ -9570,38 +9576,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             if _WORK_MAP is None or not _WORK_MAP.enabled:
                 return self._reply(503, {"error": "work map AI unavailable"})
             try:
-                def load_facts():
-                    mindmap = None
-                    try:
-                        mindmap = json.loads(DASHBOARD_JSON.read_text())
-                    except Exception:
-                        pass
-                    mindmap = _canonical_card_mindmap(mindmap)
-                    _attach_control_lifecycle(mindmap)
-                    _freshen_progress_from_summaries(mindmap)
-                    # Manual organization is allowed to spend more than the
-                    # hot read path so it sees the same bounded resource facts
-                    # the Card UI already exposes.  These remain evidence, not
-                    # an ownership or command channel.
-                    _attach_resource_urls(mindmap)
-                    _attach_resource_identity(mindmap)
-                    _attach_resource_status(mindmap)
-                    store = _control_store()
-                    return mindmap, (store.workbench() if store is not None else {})
-
-                mindmap, workbench = load_facts()
-                def latest_source():
-                    current_mindmap, current_workbench = load_facts()
-                    return _work_map.build_input(
-                        current_mindmap,
-                        workbench=current_workbench,
-                        previous=_WORK_MAP.load(),
-                    )
-
+                mindmap, workbench = _load_work_map_facts()
                 scheduled = _WORK_MAP.refresh(
                     mindmap,
                     workbench=workbench,
-                    latest_source=latest_source,
+                    latest_source=_latest_work_map_source,
                 )
                 return self._reply(202, {
                     "ok": True, "scheduled": scheduled,
@@ -9763,6 +9742,70 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(200 if result.get("ok") else 409, result)
         except Exception as e:
             return self._reply(500, {"ok": False, "error": str(e)})
+
+
+def _load_work_map_facts() -> tuple[dict, dict]:
+    """Read the same bounded Card facts for automatic and explicit runs."""
+    mindmap = None
+    try:
+        mindmap = json.loads(DASHBOARD_JSON.read_text())
+    except Exception:
+        pass
+    mindmap = _canonical_card_mindmap(mindmap)
+    _attach_control_lifecycle(mindmap)
+    _freshen_progress_from_summaries(mindmap)
+    # These attach cached evidence only.  They never call a provider, mutate a
+    # Card or turn a read loop into a resource command owner.
+    _attach_resource_urls(mindmap)
+    _attach_resource_identity(mindmap)
+    _attach_resource_status(mindmap)
+    store = _control_store()
+    return mindmap, (store.workbench() if store is not None else {})
+
+
+def _latest_work_map_source() -> dict:
+    mindmap, workbench = _load_work_map_facts()
+    return _work_map.build_input(
+        mindmap,
+        workbench=workbench,
+        previous=_WORK_MAP.load() if _WORK_MAP is not None else None,
+    )
+
+
+def _work_map_auto_loop(stop_event: threading.Event) -> None:
+    """Refresh once per quiet five-minute bucket while Card facts are moving."""
+    if _WORK_MAP is None or not _WORK_MAP.enabled:
+        return
+    gate = _work_map.AutoRefreshGate(
+        cooldown_seconds=_WORK_MAP_AUTO_INTERVAL_SECS,
+        activity_grace_seconds=(
+            _WORK_MAP_AUTO_INTERVAL_SECS + 2 * _WORK_MAP_AUTO_POLL_SECS),
+    )
+    while not stop_event.wait(_WORK_MAP_AUTO_POLL_SECS):
+        try:
+            mindmap, workbench = _load_work_map_facts()
+            previous = _WORK_MAP.load()
+            source = _work_map.build_input(
+                mindmap,
+                workbench=workbench,
+                previous=previous,
+            )
+            if not gate.due(source, previous):
+                continue
+            scheduled = _WORK_MAP.refresh(
+                mindmap,
+                workbench=workbench,
+                latest_source=_latest_work_map_source,
+            )
+            if scheduled:
+                gate.mark_scheduled()
+                print("[serve] work map: Card activity coalesced into automatic refresh",
+                      file=sys.stderr)
+        except ValueError:
+            # No active family yet is an ordinary empty state.
+            continue
+        except Exception as error:
+            print(f"[serve] work map auto refresh skipped: {error}", file=sys.stderr)
 
 
 def _collect_delivery_map_family(requested: str):
@@ -10775,6 +10818,17 @@ def serve(open_browser: bool = True, lan: bool = False):
                 ).start()
                 print("[serve] delivery map: session signal + one 45 min quiet fallback",
                       file=sys.stderr)
+
+            if _WORK_MAP is not None and _WORK_MAP.enabled:
+                threading.Thread(
+                    target=_work_map_auto_loop, args=(stop_scheduler,),
+                    daemon=True, name="ccw-work-map-auto",
+                ).start()
+                print(
+                    "[serve] work map: automatic while active, "
+                    f"{int(_WORK_MAP_AUTO_INTERVAL_SECS)}s cooldown",
+                    file=sys.stderr,
+                )
 
             # Background update-checker. Updates cache/update_state.json
             # every 24h; the dashboard polls /api/version for the banner.

@@ -60,7 +60,7 @@
    主要交付闭环且没有后续动作，后者不得排在该工作线前面。`family_order` 必须与 diagnosis 的语义
    自洽；不得一边把项目判断为 `wrapping_up` 且“没有后续”，一边让它压住仍在实质推进的工作线。
 5. display_name 只能改善 project_key 的阅读表达，不得改变项目归属；应简洁、稳定、可区分。
-6. 参考 previous_snapshot 保持项目、family、子卡顺序和 goal 稳定；只有结构或推进重心确实变化才调整。每个 family_assessment 的 child_order 必须完整且不重复。
+6. 参考 previous_snapshot 保持项目、family、子卡顺序、goal、subject_label 和 action_phrase 稳定；只有结构、推进重心或实质检查点确实变化才调整。日志增长、一次打开或机械状态切换不足以改写顺序和短语。每个 family_assessment 的 child_order 必须完整且不重复。
 7. `subject_label` 中文通常 2–8 字，是稳定身份锚点，如“虚拟线程”“Mock Type”“Stray 导航”；同一项目内不得重名。
 8. `action_phrase` 中文通常 6–14 字，是当前具体动作或结果，如“补齐上下文 E2E”“隔离版本兼容风险”；不得写“推进工作”“处理问题”“等待中”等空话。
 9. 当前机械状态已经由颜色和图标展示；不要在两段短语中复述“在跑、等你、完成”。

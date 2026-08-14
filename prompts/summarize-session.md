@@ -429,19 +429,28 @@ weight that risks drift.)
       question. If you emit `awaiting_user`, `status_guess` must be `active`
       (not `done`); and `next_step` should usually echo the same hand-off action.
 
-14a. **scan_line — the one-glance Card-row judgment.**
-    This is the compact answer to “what is this Card doing / where did it get
-    to?”, shown beside the already-visible Card title. Emit ONE concrete action,
-    result or blocker in ≤ 24 characters (≤ 48 for English). Good: “追查矩阵 E2E
-    系统性失败” / “回写 unit-only 资源结论” / “等真机确认候选窗”. Bad: “推进工作” /
-    “AI 进行中” / a compressed list of every recent event.
+14a. **scan_line — the one-glance restart checkpoint.**
+    This is the compact answer to “if I return to this Card later, what was
+    established and where should I resume?”, shown beside the already-visible
+    Card title. Emit ONE durable checkpoint in ≤ 24 characters (≤ 48 for
+    English). Prefer a state-bearing verb (`已确认 / 正在 / 待 / 卡在`) and, when
+    needed for comprehension, a short consequence or hand-off after a comma.
+    Good: “E2E 9 组失败，待补线程上下文” / “补丁已验证，待从干净源分支推送” /
+    “回写 unit-only 资源结论” / “等真机确认候选窗”. Bad: “推进工作” / “AI 进行中” /
+    a compressed list of every recent event.
     - Do not repeat the Card title or add a generic status prefix; the title and
       mechanical lifecycle icon are already adjacent in the UI.
     - Base it on the latest substantive evidence, not merely `status_guess`, a
       Stop hook, elapsed time, or the fact that one Turn finished. A completed
       Turn does not prove the Card's task is fully complete.
     - Keep `scan_line` consistent with `# 当前状态`, but do not copy/truncate the
-      whole paragraph. Prefer its most consequential current clause.
+      whole paragraph or merely repeat its first clause. Prefer the most durable
+      decision, result, blocker, or next resumption point. For an older Card,
+      explicitly favor “where work stopped / where to resume” over the latest
+      timestamped event, so the line still makes sense after context has faded.
+    - Keep the line stable until a materially new checkpoint is reached. Small
+      log updates, another page open, or another still-running matrix do not by
+      themselves justify rewriting it.
     - If the evidence is too weak to say something specific, omit the key. The
       UI will fall back to a bounded excerpt rather than display fabrication.
 

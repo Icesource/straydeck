@@ -186,7 +186,7 @@ claude-stray/
 │   ├── _resource_candidates.py   # Mechanical ResourceFact dedupe/evidence candidates
 │   ├── _delivery_map.py          # DD-058 delivery structure, validation and live projection
 │   ├── _delivery_map_pipeline.py # Family signals, coalescing and one quiet fallback
-│   ├── _work_map.py              # DD-060 manual global organization + full-candidate validator
+│   ├── _work_map.py              # DD-060 activity-cooled global organization + full-candidate validator
 │   ├── delivery-map-ui.js        # One dependency model projected into center and right rail
 │   ├── _updates.py               # Incremental card update feed
 │   ├── _cost_alarm.py            # Cost/rate alarm: snapshot(), warn/halt levels (DD-004 base)

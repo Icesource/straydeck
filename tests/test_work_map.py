@@ -1,5 +1,6 @@
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -120,6 +121,63 @@ def test_input_never_promotes_an_orphan_child_to_a_family():
         family["family_id"] != "orphan"
         for project in source["projects"] for family in project["families"]
     )
+
+
+def test_auto_refresh_waits_five_minutes_and_only_runs_for_card_fact_activity():
+    ticks = [0.0]
+    wall = [datetime.now(timezone.utc).timestamp()]
+    value = mindmap()
+    value["workspaces"][0]["initiatives"][0]["last_activity_at"] = (
+        datetime.fromtimestamp(wall[0], timezone.utc).isoformat())
+    source = work_map.build_input(value)
+    gate = work_map.AutoRefreshGate(
+        cooldown_seconds=300,
+        activity_grace_seconds=360,
+        monotonic=lambda: ticks[0],
+        wall_clock=lambda: wall[0],
+    )
+
+    assert gate.due(source, None) is False
+    ticks[0] = 299
+    assert gate.due(source, None) is False
+    ticks[0] = 300
+    assert gate.due(source, None) is True
+    gate.mark_scheduled()
+
+    # The successful snapshot clears dirty state. Workbench navigation is not
+    # part of the digest and therefore cannot spend another AI run.
+    snapshot = {"input_digest": source["input_digest"]}
+    navigated = work_map.build_input(
+        value, workbench={"active_card_id": "family-b"})
+    ticks[0] = 900
+    assert navigated["input_digest"] == source["input_digest"]
+    assert gate.due(navigated, snapshot) is False
+
+
+def test_auto_refresh_ignores_old_startup_data_but_observes_a_new_card():
+    ticks = [0.0]
+    wall = [datetime.now(timezone.utc).timestamp()]
+    old = mindmap()
+    old["workspaces"][0]["initiatives"][0]["last_activity_at"] = (
+        datetime.fromtimestamp(wall[0] - 3600, timezone.utc).isoformat())
+    old_source = work_map.build_input(old)
+    gate = work_map.AutoRefreshGate(
+        cooldown_seconds=300,
+        monotonic=lambda: ticks[0],
+        wall_clock=lambda: wall[0],
+    )
+
+    assert gate.due(old_source, None) is False
+    ticks[0] = 600
+    new = mindmap()
+    new["workspaces"][0]["initiatives"].append({
+        "id": "family-new", "name": "刚新增的 Card",
+        "work_state": "active", "card_revision": 1,
+    })
+    new_source = work_map.build_input(new)
+    # A digest transition observed by the running serve is activity even if a
+    # producer omitted its timestamp. The previous cooldown has elapsed.
+    assert gate.due(new_source, None) is True
 
 
 def test_prompt_prioritizes_unresolved_family_work_over_card_freshness(tmp_path):

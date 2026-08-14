@@ -21,7 +21,7 @@ def handler():
     return value
 
 
-def test_manual_refresh_is_the_only_work_map_command_and_is_non_blocking(
+def test_explicit_refresh_remains_a_non_blocking_diagnostic_command(
         monkeypatch, tmp_path):
     dashboard = {"workspaces": [{
         "name": "stray", "initiatives": [{"id": "family-a", "name": "A"}],
@@ -64,3 +64,47 @@ def test_manual_refresh_is_the_only_work_map_command_and_is_non_blocking(
     assert captured["workbench"]["active_card_id"] == "family-a"
     latest = captured["latest_source"]()
     assert latest["projects"][0]["families"][0]["family_id"] == "family-a"
+
+
+def test_background_loop_schedules_a_due_activity_digest(monkeypatch):
+    calls = []
+
+    class Maps:
+        enabled = True
+
+        def load(self):
+            return {"input_digest": "old"}
+
+        def refresh(self, mindmap, **kwargs):
+            calls.append((mindmap, kwargs))
+            return True
+
+    class Gate:
+        def __init__(self, **_kwargs):
+            pass
+
+        def due(self, source, snapshot):
+            return source["input_digest"] != snapshot["input_digest"]
+
+        def mark_scheduled(self):
+            calls.append("marked")
+
+    class OneTick:
+        count = 0
+
+        def wait(self, _seconds):
+            self.count += 1
+            return self.count > 1
+
+    facts = {"workspaces": [{
+        "name": "stray", "initiatives": [{"id": "family-a", "name": "A"}],
+    }]}
+    monkeypatch.setattr(serve, "_WORK_MAP", Maps())
+    monkeypatch.setattr(serve._work_map, "AutoRefreshGate", Gate)
+    monkeypatch.setattr(serve, "_load_work_map_facts", lambda: (facts, {}))
+
+    serve._work_map_auto_loop(OneTick())
+
+    assert calls[0][0] == facts
+    assert calls[0][1]["latest_source"] is serve._latest_work_map_source
+    assert calls[1] == "marked"

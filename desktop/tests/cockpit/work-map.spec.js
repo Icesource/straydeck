@@ -120,12 +120,12 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(project.locator('.proj-head')).not.toHaveAttribute('data-urg');
 
   // This is the visible value of global AI: shared families are organized into
-  // a named work line with one joint assessment and their proven relation.
+  // one named work line. Longer outcome, assessment and relation copy remains
+  // available as context without occupying the default scan surface.
   const thread=project.locator('.work-thread[data-goal-id="goal-cockpit"]');
   await expect(thread.locator('.work-thread-title')).toHaveText('统一注意力驾驶舱');
-  await expect(thread.locator('.work-thread-copy')).toContainText('沿同一脉络理解全局');
-  await expect(thread.locator('.work-thread-assessment')).toContainText('生命周期边界正在验证');
-  await expect(thread.locator('.work-thread-relations')).toContainText('生命周期边界验证子卡状态不会覆盖父卡');
+  await expect(thread.locator('.work-thread-copy,.work-thread-assessment,.work-thread-relations')).toHaveCount(0);
+  await expect(thread).toHaveAttribute('title', /沿同一脉络理解全局.*生命周期边界正在验证.*生命周期边界验证子卡状态不会覆盖父卡/);
   await expect(thread.locator('.row[data-id="family-ux"]')).toHaveCount(1);
   await expect(thread.locator('.row[data-id="family-life"]')).toHaveCount(1);
   const direct=project.locator('.work-direct-cards[data-family-id="family-reading"]');
@@ -203,7 +203,7 @@ test('scan copy stays readable and preserves full evidence behind progressive di
     const lum=value=>{const [r,g,b]=rgb(value).map(v=>v/255).map(v=>v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4));return .2126*r+.7152*g+.0722*b;};
     const ratio=(a,b)=>{const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m);return (x+.05)/(y+.05);};
     const bg=getComputedStyle(document.body).backgroundColor;
-    return ['.psummary','.work-thread-assessment','.work-thread-relations','.mnode .mgoal','.subrow .sr-prog'].map(selector=>{
+    return ['.psummary','.work-thread-title','.mnode .mgoal','.subrow .sr-prog'].map(selector=>{
       const el=document.querySelector(selector),style=getComputedStyle(el);
       return {selector,contrast:ratio(style.color,bg),fontSize:parseFloat(style.fontSize)};
     });
@@ -247,19 +247,19 @@ test('one stable AI order drives projects, families, children and the mindmap', 
   ],['ranked'],item=>item.id,(a,b)=>RANK[a.band]-RANK[b.band]).map(item=>item.id));
   expect(omittedAreStable).toEqual(['ranked','new-running','new-needs']);
 
-  // Main/side classification remains user-owned. Reorganize starts a real AI
-  // pipeline run and clears manual order overrides without moving tiers.
+  // Main/side classification and explicit user order remain user-owned. The
+  // map advertises its automatic low-frequency refresh instead of asking the
+  // user to run or confirm another maintenance command.
   await page.evaluate(()=>{localStorage.setItem('cockpit-order-main',JSON.stringify(['claude-stray']));localStorage.setItem('cockpit-order-side',JSON.stringify(['desktop-shell']));renderProject();});
   await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
-  await page.locator('.mind-sort').click();
-  await expect(page.locator('.mind-sort')).toHaveText('◌ 梳理中…');
-  await page.evaluate(()=>loadData());
-  await expect(page.locator('.proj').first()).toHaveAttribute('data-ws','claude-stray');
-  await expect(page.locator('.mbranch').first().locator('.mname')).toHaveText('Stray 注意力驾驶舱');
-  expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([null,null]);
-  expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(1);
-  await expect(page.locator('.mind-sort')).toHaveText('↻ AI 重新梳理');
-  await expect(page.locator('.mind-rev')).toHaveText('r5');
+  await expect(page.locator('.mind-sort')).toHaveCount(0);
+  await expect(page.locator('.mind-auto')).toHaveText('AI 自动梳理');
+  await expect(page.locator('.mind-auto')).toHaveAttribute('title', /最多每五分钟/);
+  await expect(page.locator('.mind-rev')).toHaveText('r4');
+  expect(await page.evaluate(()=>[localStorage.getItem('cockpit-order-main'),localStorage.getItem('cockpit-order-side')])).toEqual([
+    JSON.stringify(['claude-stray']), JSON.stringify(['desktop-shell']),
+  ]);
+  expect(await page.evaluate(()=>window.__workMapRefreshes)).toBe(0);
 });
 
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {

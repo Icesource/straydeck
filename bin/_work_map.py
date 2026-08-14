@@ -23,7 +23,7 @@ from typing import Callable
 
 
 SCHEMA_VERSION = 1
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 MAX_PROMPT_CHARS = 96 * 1024
 DIAGNOSIS_KINDS = frozenset({
     "advancing", "blocked", "awaiting_decision", "quiet", "wrapping_up",
@@ -391,6 +391,82 @@ def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
 
 class StaleWorkMapInput(RuntimeError):
     pass
+
+
+def _latest_activity_epoch(source: dict) -> float | None:
+    latest = None
+    for project in source.get("projects") or []:
+        for family in project.get("families") or []:
+            for card in family.get("cards") or []:
+                raw = str(card.get("last_activity_at") or "").strip()
+                if not raw:
+                    continue
+                try:
+                    value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    if value.tzinfo is None:
+                        value = value.replace(tzinfo=timezone.utc)
+                    stamp = value.timestamp()
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                latest = stamp if latest is None else max(latest, stamp)
+    return latest
+
+
+class AutoRefreshGate:
+    """Coalesce semantic Card activity into one low-frequency Work Map run.
+
+    The input digest is the dirty signal.  Page reads and Workbench navigation
+    are deliberately excluded from that digest, so an open cockpit cannot spend
+    AI by itself.  A recent timestamp lets the first observation after serve
+    startup recognize ongoing work; after that, any digest transition observed
+    by this process is itself sufficient evidence of activity.
+    """
+
+    def __init__(self, *, cooldown_seconds: float = 300,
+                 activity_grace_seconds: float = 360,
+                 monotonic: Callable[[], float] = time.monotonic,
+                 wall_clock: Callable[[], float] = time.time):
+        self.cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self.activity_grace_seconds = max(
+            self.cooldown_seconds, float(activity_grace_seconds))
+        self._monotonic = monotonic
+        self._wall_clock = wall_clock
+        self._last_scheduled_at = monotonic()
+        self._observed_digest: str | None = None
+        self._dirty_digest: str | None = None
+
+    def due(self, source: dict, snapshot: dict | None) -> bool:
+        digest = str(source.get("input_digest") or "")
+        if not digest or not source.get("projects"):
+            self._observed_digest = digest or None
+            self._dirty_digest = None
+            return False
+        snapshot_digest = str((snapshot or {}).get("input_digest") or "")
+        if digest == snapshot_digest:
+            self._observed_digest = digest
+            self._dirty_digest = None
+            return False
+
+        changed_while_running = (
+            self._observed_digest is not None
+            and digest != self._observed_digest
+        )
+        latest = _latest_activity_epoch(source)
+        recently_active = (
+            latest is not None
+            and self._wall_clock() - latest <= self.activity_grace_seconds
+        )
+        if changed_while_running or recently_active:
+            self._dirty_digest = digest
+        self._observed_digest = digest
+        return bool(
+            self._dirty_digest == digest
+            and self._monotonic() - self._last_scheduled_at
+            >= self.cooldown_seconds
+        )
+
+    def mark_scheduled(self) -> None:
+        self._last_scheduled_at = self._monotonic()
 
 
 class WorkMapService:
