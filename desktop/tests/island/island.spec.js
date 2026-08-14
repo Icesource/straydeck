@@ -43,45 +43,6 @@ const LIVE = {
   s7: { status: 'idle' },
 };
 
-const TRIAGE_DATA = {
-  ...DATA,
-  config: { triage_snapshot: {
-    run_id: 'triage-test-1', state: 'current',
-    global_summary: '先看一个完成结果，再处理一个真实阻塞。',
-    active_card_id: 'c5a', focus_card_ids: ['c5a', 'c1', 'c3', 'c6', 'c7'],
-    items: [
-      { card_id: 'c5a', lane: 'now', rank: 0, rationale: '子卡结果阻塞当前交付' },
-      { card_id: 'c1', lane: 'now', rank: 1, rationale: '需要你确认落地边界' },
-      { card_id: 'c3', lane: 'keep', rank: 0, rationale: 'AI 正在运行，不需要打断' },
-      { card_id: 'c6', lane: 'keep', rank: 1, rationale: '仍在聚焦台观察' },
-      { card_id: 'c7', lane: 'later', rank: 0, rationale: '近期无期限与依赖' },
-      { card_id: 'c2', lane: 'later', rank: 1, rationale: '本轮不处理' },
-    ],
-  } },
-};
-
-const WORK_MAP_DATA = {
-  ...DATA,
-  config: {},
-  work_map_snapshot: {
-    run_id: 'work-map-test-1', state: 'current', memory_revision: 2,
-    active_card_id: 'c5a', focus_card_ids: ['c5a', 'c1', 'c3', 'c6', 'c7'],
-    projects: [{ project_key: 'claude-stray', summary: '可靠、连贯的注意力驾驶舱',
-      goals: [{ goal_id: 'goal-desktop', title: '稳定的原生工作入口',
-        outcome: '工作面和灵动岛在真实 macOS 场景可用',
-        assessment: '当前被真机验收阻塞',
-        members: [
-          { family_id: 'c5', role: '负责桌面入口与三表面语义一致' },
-          { family_id: 'c1', role: '约束 Card 生命周期与状态隔离' },
-        ] }],
-      independent_family_ids: [] }],
-    family_assessments: [{ family_id: 'c5', contribution: '桌面入口',
-      diagnosis: { kind: 'blocked', text: '浏览器契约已绿；等待全屏 Space 真机验收。' } }],
-    relations: [{ from_family_id: 'c5', to_family_id: 'c1', type: 'blocks',
-      text: '真机窗口验收约束下一步展开行为。' }],
-  },
-};
-
 async function mount(page, { data = DATA, live = LIVE } = {}) {
   await page.addInitScript(({ data, live }) => {
     window.__MOCK_CALLS = [];
@@ -95,15 +56,16 @@ async function mount(page, { data = DATA, live = LIVE } = {}) {
   await page.waitForFunction(() => document.querySelector('#spectrum')?.children.length > 0);
 }
 
-test('L3 Family Atlas:顶层只列7个家族,子卡嵌套且不覆盖父卡 own band', async ({ page }) => {
+test('L3 主卡-子卡:顶层只列主卡(7),子卡嵌套且不覆盖父卡 own band', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
   // 顶层 leaf(非 .sub)= 主卡;子卡不在顶层
   let topNames = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
   expect(topNames).not.toContain('DD-044 桌面壳');
-  expect(await page.$eval('#l3all', e => e.textContent)).toContain('7 个家族');
-  expect(await page.locator('#mind .family-card').count()).toBe(7);
-  // 子卡嵌套在家族卡内，但仍是可以直接进入的独立节点。
+  // 顶层主卡共 7 张(闲置带默认收起,不都渲染成 leaf,所以看带头计数)
+  expect(await page.$eval('#l3all', e => e.textContent)).toContain('7 张主卡');
+  // 子卡现在嵌套渲染成 .sub leaf(L3 重定义的核心)
+  await page.locator('#mind .wsh.bh-toggle[data-band="idle"]').click();
   topNames = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
   expect(topNames).toContain('claude-stray 驾驶舱');
   const subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
@@ -135,7 +97,7 @@ test('岛把顶层卡 band 计数推给托盘(sync_tray),数字与看板一致',
   expect(calls[calls.length - 1].args).toEqual({ needs: 2, running: 2, idle: 3 });
 });
 
-test('L1 微型家族图:7张主卡有短名,下排用2个小点显示子卡状态', async ({ page }) => {
+test('L1 两排光谱:上排只有7张主卡,下排用2个小点显示子卡状态', async ({ page }) => {
   await mount(page);
   expect(await page.locator('#spectrum .seg').count()).toBe(7);
   expect(await page.locator('#spectrum .radar-card').count()).toBe(7);
@@ -147,42 +109,13 @@ test('L1 微型家族图:7张主卡有短名,下排用2个小点显示子卡状�
     expect.stringContaining('DD-044 桌面壳'),
     expect.stringContaining('DD-030 归档周视图'),
   ]));
-  const mainTitles = await page.locator('#spectrum .radar-card').evaluateAll(els => els.map(e => e.title));
+  const mainTitles = await page.locator('#spectrum .seg').evaluateAll(els => els.map(e => e.title));
   expect(mainTitles.join('\n')).not.toContain('DD-044 桌面壳');
-  await expect(page.locator('#spectrum .radar-name').first()).not.toBeEmpty();
   // 注意力一等公民:按分带分组,不按目录 → 3 个分带组(needs/running/idle)
   expect(await page.locator('#spectrum .ws-grp').count()).toBe(3);
 });
 
-test('DD-060: L1 当前 Card、L2 当前脉络切片，继续展开直接进入看板', async ({ page }) => {
-  await mount(page, { data: WORK_MAP_DATA, live: LIVE });
-
-  await expect(page.locator('#spectrum .triage-glance')).toContainText('DD-044');
-  await expect(page.locator('#spectrum .triage-glance')).toContainText('等你 2');
-  await expect(page.locator('#l2title')).toContainText('当前工作脉络');
-  await expect(page.locator('#l2list .context-slice')).toContainText('claude-stray');
-  await expect(page.locator('#l2list .context-slice')).toContainText('稳定的原生工作入口');
-  await expect(page.locator('#l2list .context-slice')).toContainText('DD-044 桌面壳');
-  await expect(page.locator('#l2list .ctx-role')).toContainText('负责桌面入口与三表面语义一致');
-  await expect(page.locator('#l2list .ctx-thread')).toContainText('当前被真机验收阻塞');
-  await expect(page.locator('#l2list .ctx-diagnosis')).toHaveCount(0);
-  await expect(page.locator('#l2list .ctx-relation')).toContainText('约束下一步展开行为');
-  await expect(page.locator('#l2list .focus-switch')).toHaveCount(0);
-  await expect(page.locator('#l2more')).toContainText('查看完整工作脉络');
-
-  await page.evaluate(() => window.__island.setLevel(2));
-  await page.locator('#l2list .context-slice').click();
-  const workSurface = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_work_surface'));
-  expect(workSurface.find(c => c.args.sid === 's5a')).toBeTruthy();
-
-  await page.evaluate(() => window.__island.setLevel(2));
-  await page.locator('#l2more .l3link').click();
-  const opened = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'open_dashboard'));
-  expect(opened.length).toBe(1);
-  expect(await page.evaluate(() => window.__island.getLevel())).toBe(1);
-});
-
-test('L1 主卡短名有可读基线,家族节点包住所有子卡状态点', async ({ page }) => {
+test('L1 主卡条有可读基线,并随子卡数自动伸长包住所有状态点', async ({ page }) => {
   const children = Array.from({ length: 8 }, (_, i) => ({
     id: `child-${i}`, name: `子卡${i + 1}`, parent_id: 'root', sessions: [`child-sid-${i}`],
     attention_phase: ['running', 'done_unread', 'idle'][i % 3],
@@ -193,27 +126,26 @@ test('L1 主卡短名有可读基线,家族节点包住所有子卡状态点', a
   ] }] } }, live: {} });
 
   const geometry = await page.locator('#spectrum .radar-card').evaluate(card => {
-    const box = card.getBoundingClientRect();
+    const seg = card.querySelector('.seg').getBoundingClientRect();
     const dots = [...card.querySelectorAll('.subdot')].map(dot => dot.getBoundingClientRect());
-    return { cardWidth: box.width, cardLeft: box.left, cardRight: box.right,
+    return { segWidth: seg.width, segLeft: seg.left, segRight: seg.right,
       firstDotLeft: dots[0].left, lastDotRight: dots[dots.length - 1].right };
   });
   expect(await page.locator('#spectrum .subdot').count()).toBe(8);
-  expect(geometry.cardWidth).toBeGreaterThanOrEqual(46);
-  expect(geometry.cardLeft).toBeLessThanOrEqual(geometry.firstDotLeft);
-  expect(geometry.cardRight).toBeGreaterThanOrEqual(geometry.lastDotRight);
+  expect(geometry.segWidth).toBeGreaterThanOrEqual(22);
+  expect(geometry.segLeft).toBeLessThanOrEqual(geometry.firstDotLeft);
+  expect(geometry.segRight).toBeGreaterThanOrEqual(geometry.lastDotRight);
 });
 
-test('L1 无子卡主卡仍显示状态和可读短名', async ({ page }) => {
+test('L1 无子卡主卡使用紧凑的 22px 基线', async ({ page }) => {
   await mount(page, { data: { mindmap: { workspaces: [{ name: 'compact', initiatives: [
     { id: 'solo', name: '单卡', sessions: ['solo-sid'], attention_phase: 'running' },
   ] }] } }, live: {} });
 
-  const width = await page.locator('#spectrum .radar-card').evaluate(
-    card => card.getBoundingClientRect().width,
+  const width = await page.locator('#spectrum .seg').evaluate(
+    segment => segment.getBoundingClientRect().width,
   );
-  expect(width).toBeGreaterThanOrEqual(46);
-  await expect(page.locator('#spectrum .radar-name')).toHaveText('单卡');
+  expect(width).toBe(22);
 });
 
 test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避免旧暂停卡变闲置', async ({ page }) => {
@@ -241,10 +173,9 @@ test('主卡计数与看板对齐:隐藏父卡的子卡不升根,权威状态避
   expect(await page.locator('#spectrum .seg').count()).toBe(6);
   expect(await page.locator('#spectrum .seg.idle').count()).toBe(1);
   expect(await page.locator('#spectrum .seg.review').count()).toBe(5);
-  await page.evaluate(() => window.__island.setLevel(3));
-  await expect(page.locator('#mind .family-card[data-family-band="review"]')).toHaveCount(5);
-  await expect(page.locator('#mind .family-card[data-family-band="idle"]')).toHaveCount(1);
-  await expect(page.locator('#l3all')).toContainText('6 个家族');
+  await expect(page.locator('#mind .wsh', { hasText: '待查看' }).locator('.cnt')).toHaveText('5');
+  await expect(page.locator('#mind .wsh[data-band="idle"] .cnt')).toHaveText('1');
+  await expect(page.locator('#l3all')).toContainText('6 张主卡');
 });
 
 test('工作中的子卡只显示家族状态，不覆盖主卡待查看 band', async ({ page }) => {
@@ -296,33 +227,37 @@ test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小�
   expect(dash.find(c => c.args.sid === 's1')).toBeTruthy();
 });
 
-test('L2 焦点透镜按活跃家族展示主卡自身与活跃子卡', async ({ page }) => {
+test('L2 active list shows only root needs+running (4), idle collapsed', async ({ page }) => {
   await mount(page);
   // force L2 by simulating the level event path: set data-level + render is hover-driven;
   // assert the L2 list content directly
   const rows = await page.$$eval('#l2list .row .nm', els => els.map(e => e.textContent));
-  expect(await page.locator('#l2list .focus-family').count()).toBe(5);
-  expect(rows).toContain('claude-stray 驾驶舱');
-  expect(rows).toContain('DD-044 桌面壳');
-  const parent = page.locator('#l2list .focus-root', { hasText: 'claude-stray 驾驶舱' });
-  await expect(parent).toHaveClass(/idle/);
-  await expect(parent.locator('.own-state')).toContainText('主卡自身 · 闲置');
+  expect(rows.length).toBe(4); // 2 needs + 2 running
   const more = await page.$eval('#l2more', e => e.textContent);
-  expect(more).toContain('Family Atlas');
+  expect(more).toContain('闲置');
 });
 
-test('L3 以双列密度直接展示活跃与闲置子卡', async ({ page }) => {
+test('L3 闲置子卡默认收起,点「+N 张闲置子卡」展开', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
-  const subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
-  expect(subNames).toContain('DD-044 桌面壳');
+  await page.locator('#mind .wsh.bh-toggle[data-band="idle"]').click();
+  // 活跃子卡(needs)默认展开;闲置子卡默认不渲染
+  let subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
+  expect(subNames).toContain('DD-044 桌面壳');        // needs 子卡 → 默认展开
+  expect(subNames).not.toContain('DD-030 归档周视图'); // idle 子卡 → 默认收起
+  // 父卡下有个「+N 张闲置子卡」胶囊
+  const more = page.locator('#mind .submore', { hasText: '闲置子卡' });
+  await expect(more).toBeVisible();
+  await more.click();
+  // 展开后闲置子卡出现
+  subNames = await page.$$eval('#mind .leaf.sub .ln', els => els.map(e => e.textContent));
   expect(subNames).toContain('DD-030 归档周视图');
-  expect(await page.locator('#mind .island-atlas').evaluate(e => getComputedStyle(e).gridTemplateColumns)).not.toBe('none');
 });
 
 test('L3 不把子卡 reason 伪装成父卡下一步', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
+  await page.locator('#mind .wsh.bh-toggle[data-band="idle"]').click();
   const c5 = page.locator('#mind .leaf.top', { hasText: 'claude-stray 驾驶舱' });
   // 名字在标题行；父卡自己没有 reason 时，不制造第二行。
   await expect(c5.locator('.lhead .ln')).toHaveText('claude-stray 驾驶舱');
@@ -338,20 +273,21 @@ test('L3 头部 ▦ 按钮 → open_dashboard(全局看板,无 sid)', async ({ p
   expect(calls[calls.length - 1].args.sid).toBeFalsy(); // 无 sid = 回全局看板
 });
 
-test('L3 完整家族图不按颜色分带割裂,闲置主卡仍可直接进入', async ({ page }) => {
+test('L3 搁置/闲置分带默认收起,点带头展开', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
-  const names = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
-  expect(names).toContain('新卡 · hsf-workspace');
+  // 闲置带的卡默认不渲染(c4 新卡 / c7 健身计划 都是 idle)
+  let names = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
+  expect(names).not.toContain('新卡 · hsf-workspace');
+  expect(names).not.toContain('健身计划完整协商与执行');
+  // 有个可点的闲置带头(带 chevron)
+  const idleHead = page.locator('#mind .wsh.bh-toggle[data-band="idle"]');
+  await expect(idleHead).toBeVisible();
+  await expect(idleHead.locator('.cnt')).toHaveText('3'); // idle 3 张
+  await idleHead.click();
+  // 展开后闲置卡出现
+  names = await page.$$eval('#mind .leaf:not(.sub) .ln', els => els.map(e => e.textContent));
   expect(names).toContain('健身计划完整协商与执行');
-  expect(await page.locator('#mind .wsh').count()).toBe(0);
-});
-
-test('L1 → L2 → L3 是渐进披露而非直接跳到完整列表', async ({ page }) => {
-  await mount(page);
-  await page.mouse.move(319, 419);
-  await page.mouse.move(8, 8);
-  expect(await page.evaluate(() => window.__island.getLevel())).toBe(2);
-  await page.evaluate(() => document.querySelector('#island').click());
-  expect(await page.evaluate(() => window.__island.getLevel())).toBe(3);
+  // 等你带常展开、不可折叠(无 bh-toggle)
+  expect(await page.locator('#mind .wsh.bh-toggle[data-band="needs"]').count()).toBe(0);
 });

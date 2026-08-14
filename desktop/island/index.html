@@ -47,17 +47,16 @@
   .island[data-level="1"] .L1,.island[data-level="2"] .L2,.island[data-level="3"] .L3{
     opacity:1;transform:none;pointer-events:auto;position:relative}
 
-  /* L1 · micro Family Atlas. Color remains a status affordance, while every
-     root also carries a readable short name and its child branch. */
-  .L1{display:flex;align-items:center;gap:11px;width:max-content;min-width:100%;padding:7px 12px;white-space:nowrap;justify-content:center}
-  .spectrum{display:flex;align-items:flex-start;gap:3px;flex:none}
-  .ws-grp{display:flex;align-items:flex-start;gap:2px;padding:0 3px;flex:none}
+  /* L1 · 注意力光谱。主卡是上排短条，子卡在各自主卡下方用小点显示；
+     子卡不再冒充主卡撑大计数。 */
+  .L1{display:flex;align-items:center;gap:11px;padding:9px 15px;white-space:nowrap;justify-content:center}
+  .spectrum{display:flex;align-items:flex-start;gap:3px}
+  .ws-grp{display:flex;align-items:flex-start;gap:2px;padding:0 3px}
   .ws-grp + .ws-grp{border-left:1px solid rgba(255,255,255,.07)}
-  .radar-card{display:grid;grid-template-rows:16px 4px;justify-items:center;align-items:center;gap:3px;min-width:46px;max-width:76px;padding:2px 5px;border:0;border-radius:7px;background:transparent;color:var(--ink-dim);cursor:pointer}
-  .radar-card:hover{background:rgba(255,255,255,.08);color:var(--ink)}
-  .radar-main{display:flex;align-items:center;gap:4px;max-width:66px;min-width:0}
-  .radar-name{overflow:hidden;text-overflow:ellipsis;font:10px/1 var(--mono);white-space:nowrap}
-  .seg{width:5px;min-width:5px;height:5px;border-radius:50%;flex:none}
+  /* 22px 是主卡的呼吸灯基线；grid 列由下排子卡点的内在宽度撑开，
+     主条 width:100% 随之伸长，不会再出现「点溢出主条」。 */
+  .radar-card{display:grid;grid-template-rows:5px 4px;justify-items:center;align-items:center;gap:4px;min-width:22px}
+  .seg{width:100%;min-width:22px;height:5px;border-radius:3px}
   .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
   .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
   .seg.parked{background:#8a7bc8} .seg.review{background:#8fc9a0;box-shadow:0 0 6px rgba(143,201,160,.5)}
@@ -81,19 +80,13 @@
   .head .rspin{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite;flex:none}
   @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
-  /* DD-060 L1: one readable current focus plus mechanical counts. */
-  .triage-glance{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 4px;cursor:pointer;border-radius:7px}
-  .triage-glance:hover{background:rgba(255,255,255,.07)}
-  .triage-glance .tg-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--ink-faint)}
-  .triage-glance .tg-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:620;color:var(--ink)}
-  .triage-glance .tg-next{padding-left:8px;border-left:1px solid var(--hair);font:10px var(--mono);color:var(--ink-faint)}
 
-  /* L2 · focus lens: active families, with parent own-state and active children. */
+  /* L2 · 抬眼(单行) */
   .L2{padding:10px 12px 11px}
   .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 7px;display:flex;align-items:center;gap:8px}
   .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
   .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
-  .chip.n{color:var(--needs)} .chip.r{color:var(--run)} .chip.v{color:var(--done)}
+  .chip.n{color:var(--needs)} .chip.r{color:var(--run)}
   .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
   .row + .row{margin-top:1px}
   /* 明显的、按分带上色的 hover(挪到哪一行哪一行亮) */
@@ -102,7 +95,7 @@
   .row.running:hover,.row.running.jshover{background:rgba(86,211,182,.20);box-shadow:inset 3px 0 0 var(--run)}
   .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
   .row.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
-  .row.running .dot{background:var(--run)} .row.review .dot{background:var(--done)} .row.parked .dot{background:#8a7bc8} .row.idle .dot{background:var(--idle)}
+  .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
   .row .nm{font-size:13px;font-weight:600;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .note{font-size:11.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
   .row.needs .note{color:var(--needs-edge);opacity:.92}
@@ -111,52 +104,15 @@
   .row .rdash{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
   .row .rdash:hover{color:var(--run);border-color:var(--run)}
   .L2 .more{font-size:11px;color:var(--ink-faint);padding:8px 8px 1px;border-top:.5px solid var(--hair-soft);margin-top:5px}
-  #l2list{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-  .focus-family{min-width:0;padding:3px;border:1px solid var(--hair-soft);border-radius:10px;background:rgba(255,255,255,.025)}
-  .focus-family .row{padding:6px}.focus-family .row + .row{margin-top:0}
-  .focus-family .focus-root{border-bottom:.5px solid var(--hair-soft);border-radius:7px 7px 3px 3px}
-  .focus-family .focus-child{padding-left:19px;position:relative}.focus-family .focus-child::before{content:'';position:absolute;left:8px;width:7px;height:1px;background:var(--hair)}
-  .focus-family .row .nm{max-width:120px;font-size:12px}.focus-family .row .note{font-size:10.5px}
-  .own-state{flex:none;font:9px var(--mono);color:var(--ink-faint)}
-  .triage-l2 #l2list{display:block}
-  .next-line{display:flex;align-items:center;gap:8px;margin:1px 3px 8px;padding:7px 8px;border-bottom:1px solid var(--hair-soft);color:var(--ink-dim);font-size:10.5px}
-  .next-line b{color:var(--needs);font-weight:600}.next-line span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .focus-switch-label{margin:5px 5px 5px;font:8.5px var(--mono);letter-spacing:.1em;color:var(--ink-faint)}
-  .focus-switches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
-  .focus-switch{min-width:0;padding:7px 7px;border:1px solid var(--hair-soft);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}
-  .focus-switch.current{border-color:color-mix(in srgb,var(--run) 55%,transparent);background:rgba(86,211,182,.08);box-shadow:inset 2px 0 0 var(--run)}
-  .focus-switch:hover{background:rgba(255,255,255,.08)}
-  .focus-switch .fs-line{display:flex;align-items:center;gap:5px;min-width:0}
-  .focus-switch .fs-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink)}
-  .focus-switch .fs-lane{display:none}
-  /* DD-060: L2 is one current Work Map slice, not a second dashboard or a row
-     of five competing focus targets. */
-  .workmap-l2 #l2list{display:block}
-  .context-slice{padding:10px 11px 9px;border:1px solid var(--hair-soft);border-radius:11px;background:rgba(255,255,255,.025);cursor:pointer}
-  .context-slice:hover{border-color:color-mix(in srgb,var(--run) 38%,transparent);background:rgba(255,255,255,.045)}
-  .ctx-path{display:flex;align-items:center;gap:6px;min-width:0;font:9px var(--mono);color:var(--ink-faint)}
-  .ctx-path b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--run);font-weight:550}
-  .ctx-card{display:flex;align-items:center;gap:9px;margin-top:8px}.ctx-card .seg{width:7px;height:7px}
-  .ctx-card-copy{display:flex;min-width:0;flex-direction:column;gap:2px}.ctx-card-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;color:var(--ink)}
-  .ctx-card-copy small{font:9px var(--mono);color:var(--ink-faint)}
-  .ctx-role{margin:9px 0 0;padding:8px 9px;border-top:1px solid var(--hair-soft);font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
-  .ctx-role b{color:var(--ink-faint);font:8.5px var(--mono);letter-spacing:.06em;margin-right:7px}
-  .ctx-thread{display:flex;gap:8px;margin-top:7px;padding:7px 9px;border-radius:7px;background:rgba(86,211,182,.055);font-size:10.5px;line-height:1.45;color:var(--ink-dim)}
-  .ctx-thread b{flex:none;font:8.5px var(--mono);letter-spacing:.06em;color:var(--run)}
-  .ctx-relation{margin:7px 9px 1px;padding-left:13px;position:relative;font-size:10px;line-height:1.4;color:var(--ink-faint)}
-  .ctx-relation::before{content:'↳';position:absolute;left:0;color:var(--run)}
-  .workmap-door{padding:22px 16px;text-align:center;color:var(--ink-dim);font-size:11.5px;line-height:1.55}
-  .workmap-door b{display:block;margin-bottom:5px;color:var(--ink);font-size:13px}
-  .workmap-door span{color:var(--run);cursor:pointer}
 
-  /* L3 · the same complete Family Atlas as the board, compressed to two columns. */
+  /* L3 · 完整脑图(单行,最全) */
   .L3{padding:13px 15px 14px}
   .L3 .h{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
   .L3 .h .all{font-size:13px;font-weight:600}
   .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
   .L3 .h .sum b{font-variant-numeric:tabular-nums}
   /* 头部计数:只有「等你」(琥珀)有值时呼吸(透明度 + 柔光晕)引注意;在跑/闲置 静。 */
-  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-review{color:var(--done)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
+  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
   .L3 .h .sum .s-needs.on{animation:sumbreath-n 2.3s ease-in-out infinite}
   @keyframes sumbreath-n{0%,100%{opacity:.74;text-shadow:0 0 0 rgba(255,168,64,0)}50%{opacity:1;text-shadow:0 0 8px rgba(255,168,64,.5)}}
   /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
@@ -194,7 +150,7 @@
   .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
   /* 动效:等你 = 琥珀呼吸光晕(引注意);在跑 = 转圈(loading 感);闲置/完成 = 静。 */
   .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5);animation:ldpulse 2.1s ease-in-out infinite}
-  .leaf.idle .ld{background:var(--idle)} .leaf.review .ld,.leaf.done .ld{background:var(--done)} .leaf.parked .ld{background:#8a7bc8}
+  .leaf.idle .ld{background:var(--idle)} .leaf.done .ld{background:var(--done)}
   .leaf.running .ld{width:8px;height:8px;background:none;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite}
   @keyframes ldspin{to{transform:rotate(360deg)}}
@@ -232,11 +188,6 @@
   .gb.m{color:var(--done);background:rgba(86,211,182,.14)}
   .l3link{color:var(--ink-dim);cursor:pointer;transition:color .12s}
   .l3link:hover{color:var(--run)}
-  .island-atlas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-top:4px}
-  .family-card{min-width:0;padding:4px;border:1px solid var(--hair-soft);border-radius:10px;background:rgba(255,255,255,.025);overflow:hidden}
-  .family-card .leaf.top{border-bottom:.5px solid var(--hair-soft);border-radius:7px 7px 3px 3px}
-  .family-card .leaf.sub{padding-left:27px}.family-card .leaf.sub::before{left:16px}
-  .family-card .leaf.sub .ln{max-width:112px}.family-card .leaf .lnote{font-size:10px}.family-card .leaf .lt{display:none}
   .empty{padding:14px;text-align:center;color:var(--ink-faint);font-size:12px}
 </style>
 </head>
@@ -247,7 +198,7 @@
       <div class="head" id="head"></div>
     </div>
     <div class="layer L2">
-      <div class="ttl" id="l2title">焦点透镜 · 活跃家族 <span class="chips" id="l2chips"></span></div>
+      <div class="ttl">注意力 · 此刻在飞 <span class="chips" id="l2chips"></span></div>
       <div id="l2list"></div>
       <div class="more" id="l2more"></div>
     </div>
@@ -385,81 +336,33 @@
     // 注意力是一等公民、目录(工作区)是二等的 → 不按工作区分组,按分带排。
     const top = inits.filter(it=>!children.has(it) && !['done','paused','archived'].includes(it._band) && it.status!=='archived')
       .sort((a,b)=>(BAND_RANK[a._band]-BAND_RANK[b._band]));
-    const snapshot=(data&&data.triage_snapshot)||(data&&data.config&&data.config.triage_snapshot)||null;
-    const workMap=(data&&data.work_map_snapshot)||(data&&data.config&&data.config.work_map_snapshot)||null;
-    const byCardId=new Map(inits.filter(it=>it.id).map(it=>[it.id,it]));
-    const triage=snapshot&&Array.isArray(snapshot.items)?{
-      ...snapshot,
-      items:snapshot.items.map(item=>({...item,_card:byCardId.get(item.card_id)})).filter(item=>item._card),
-    }:null;
-    return { top, all:inits, byCardId, triage, workMap };
+    return { top };
   }
 
   // ───────── 渲染 ─────────
-  let CARDS = { top:[], all:[], ws:[], byCardId:new Map(), triage:null, workMap:null };
+  let CARDS = { top:[], ws:[] };
   function counts(){ const c={needs:0,running:0,idle:0,done:0};
     for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
   function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
-  function shortName(t){ const raw=String((t&&t.name)||'Card').trim();return raw.length>8?raw.slice(0,7)+'…':raw; }
-  const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
-  function familyBand(t){return mostBand([t._band,...(t._children||[]).map(c=>c._band)]);}
-  function triageLane(cardId){return CARDS.triage&&CARDS.triage.items.find(item=>item.card_id===cardId);}
-  function triageNow(){return CARDS.triage?CARDS.triage.items.filter(item=>item.lane==='now').sort((a,b)=>(a.rank||0)-(b.rank||0)).slice(0,3):[];}
-  function triageFocus(){if(!CARDS.triage)return[];return (CARDS.triage.focus_card_ids||[]).map(id=>CARDS.byCardId.get(id)).filter(Boolean).slice(0,5);}
-  function focusSwitchHTML(card){const current=CARDS.triage.active_card_id===card.id;
-    return '<div class="focus-switch'+(current?' current':'')+'" data-sid="'+esc(sid0(card))+'"><div class="fs-line"><span class="seg '+card._band+'"></span><span class="fs-name">'+esc(card.name)+'</span></div></div>';}
-  function currentWorkMapSlice(){
-    const wm=CARDS.workMap;if(!wm)return null;
-    const current=CARDS.byCardId.get(wm.active_card_id)||(wm.focus_card_ids||[]).map(id=>CARDS.byCardId.get(id)).find(Boolean);
-    if(!current)return null;
-    const familyId=current.parent_id||current.id;
-    const root=CARDS.byCardId.get(familyId)||current;
-    let context=null;
-    for(const project of wm.projects||[]){
-      for(const goal of project.goals||[]){const member=(goal.members||[]).find(m=>m.family_id===familyId);if(member){context={project,goal,member};break;}}
-      if(context)break;
-      if((project.independent_family_ids||[]).includes(familyId)){context={project,goal:null,member:null};break;}
-    }
-    const relation=(wm.relations||[]).find(rel=>rel.from_family_id===familyId||rel.to_family_id===familyId)||null;
-    return {current,root,context,relation};
-  }
-  function workMapSliceHTML(slice){
-    const {current,root,context,relation}=slice,goal=context&&context.goal;
-    const path=(context?context.project.project_key:'项目')+'　›　'+(goal?goal.title:(root.name||'独立任务'));
-    const sharedGoal=goal&&(goal.members||[]).length>1;
-    return '<article class="context-slice" data-sid="'+esc(sid0(current))+'">'+
-      '<div class="ctx-path"><span>'+esc(path)+'</span></div><div class="ctx-card"><span class="seg '+current._band+'"></span><span class="ctx-card-copy"><strong>'+esc(current.name)+'</strong><small>'+esc(root===current?'主卡':'子卡 · '+root.name)+'</small></span></div>'+
-      '<div class="ctx-role"><b>在目标中</b>'+esc((context&&context.member&&context.member.role)||'独立任务')+'</div>'+
-      (sharedGoal&&goal.assessment?'<div class="ctx-thread"><b>共同脉络</b><span>'+esc(goal.assessment)+'</span></div>':'')+
-      (relation?'<div class="ctx-relation">'+esc(relation.text)+'</div>':'')+'</article>';
-  }
 
   let _prevBands = {};
   function render(){
     const c = counts();
     const island = document.getElementById('island');
-    const triage=CARDS.triage,now=triageNow(),focus=triageFocus(),workMap=CARDS.workMap,slice=currentWorkMapSlice();
-    island.classList.toggle('triage-l2',!!triage&&!workMap);
-    island.classList.toggle('workmap-l2',!!workMap);
     island.classList.toggle('warm', c.needs>0);
     // 检测「刚变等你」的卡(余光实时跳变 → 段闪 + 岛 bump)
     const newlyNeeds = new Set();
     for(const it of CARDS.top){ const id=sid0(it);
       if(_prevBands[id] && _prevBands[id]!=='needs' && it._band==='needs') newlyNeeds.add(id);
       _prevBands[id]=it._band; }
-    // L1 micro atlas: readable roots above their child-status branch. Parent
-    // color is always the root Card's own DD-059 activity.
-    document.getElementById('spectrum').innerHTML = (workMap||triage) ? (()=>{
-      const current=(slice&&slice.current)||CARDS.byCardId.get(triage&&triage.active_card_id)||focus[0]||(now[0]&&now[0]._card);
-      if(!current)return '<span style="color:var(--ink-faint);font-size:12px">无聚焦 Card</span>';
-      return '<span class="triage-glance" data-sid="'+esc(sid0(current))+'"><span class="seg '+current._band+'"></span><span><span class="tg-label">当前</span> <span class="tg-name">'+esc(shortName(current))+'</span></span><span class="tg-next">等你 '+c.needs+'</span></span>';
-    })() : byBand().map(g =>
+    // L1 两排光谱:上排只有主卡短条，下排小点是该主卡的子卡状态。
+    document.getElementById('spectrum').innerHTML = byBand().map(g =>
       '<div class="ws-grp" title="'+g.label+'">'+
-      g.tasks.map(t=>'<span class="radar-card" role="button" tabindex="0" data-sid="'+esc(sid0(t))+'" title="主卡 · '+esc(t.name)+' · '+esc(BAND_LABEL[t._band]||t._band)+'">'+
-        '<span class="radar-main"><span class="seg '+t._band+(newlyNeeds.has(sid0(t))?' justneeds':'')+'"></span><span class="radar-name">'+esc(shortName(t))+'</span></span>'+
+      g.tasks.map(t=>'<span class="radar-card">'+
+        '<span class="seg '+t._band+(newlyNeeds.has(sid0(t))?' justneeds':'')+'" title="主卡 · '+esc(t.name)+'"></span>'+
         '<span class="subdots" aria-label="'+(t._children||[]).length+' 张子卡">'+
-          (t._children||[]).map(k=>'<i class="subdot '+k._band+'" data-sid="'+esc(sid0(k))+'" data-name="'+esc(k.name)+'" title="子卡 · '+esc(k.name)+' · '+esc(BAND_LABEL[k._band]||k._band)+'"></i>').join('')+
+          (t._children||[]).map(k=>'<i class="subdot '+k._band+'" title="子卡 · '+esc(k.name)+' · '+esc(BAND_LABEL[k._band]||k._band)+'"></i>').join('')+
         '</span></span>').join('')+'</div>').join('')
       || '<span style="color:var(--ink-faint);font-size:12px">无活动卡</span>';
     if(newlyNeeds.size){ island.classList.remove('bump'); void island.offsetWidth; island.classList.add('bump'); }
@@ -469,32 +372,33 @@
       (c.needs===0&&c.running===0?'<span class="quiet">·</span>':'');
     // 托盘计数以岛为准(岛的 band 是富规则 + 子卡上卷的顶层卡计数,和菜单栏对得上)。
     invoke('sync_tray', {needs:c.needs, running:c.running, idle:c.idle});
-    // L2 is a remote control for the same finite Workbench focus set. One quiet
-    // next suggestion is the maximum; there is no second triage dashboard.
-    const active = CARDS.top.filter(t=>subActive(t)||(t._children||[]).some(subActive))
-      .sort((a,b)=>BAND_RANK[familyBand(a)]-BAND_RANK[familyBand(b)]);
-    const next = now.find(item=>item.card_id!==triage?.active_card_id)||now[0];
-    const l2title=document.getElementById('l2title');
-    if(l2title)l2title.childNodes[0].nodeValue=workMap?'当前工作脉络 ':triage?'工作面 · '+focus.length+' 张 ':'焦点透镜 · 活跃家族 ';
+    // L2 活跃(等你+在跑)单行
+    const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='running')
+      .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
     document.getElementById('l2chips').innerHTML =
-      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 等你</span>':'')+(c.review>0?'<span class="chip v">✓ '+c.review+' 待查看</span>':'')+(c.running>0?'<span class="chip r">◐ '+c.running+' 在跑</span>':'');
-    document.getElementById('l2list').innerHTML = workMap
-      ? (slice?workMapSliceHTML(slice):'<div class="empty">当前 Card 暂无工作脉络</div>')
-      : triage
-      ? (next?'<div class="next-line" data-sid="'+esc(sid0(next._card))+'"><b>接下来</b><span>'+esc(next._card.name)+'</span></div>':'')+'<div class="focus-switches">'+focus.map(focusSwitchHTML).join('')+'</div>'
-      : active.length ? active.slice(0,6).map(focusFamilyHTML).join('') : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
-    document.getElementById('l2more').innerHTML = workMap
-      ? '<span class="l3link">查看完整工作脉络 ↗</span>'
-      : triage
-      ? '<span class="l3link">打开看板 ↗</span>'
-      : (active.length>6?('+'+(active.length-6)+' 个活跃家族 · '):'')+'<span class="l3link">展开 Family Atlas ⌄</span>';
-    document.getElementById('l3all').textContent = workMap?'完整工作脉络在主看板':'Family Atlas · '+CARDS.top.length+' 个家族';
+      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 等你</span>':'')+(c.running>0?'<span class="chip r">◐ '+c.running+' 在跑</span>':'');
+    document.getElementById('l2list').innerHTML = active.length ? active.map(rowHTML).join('')
+      : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
+    const idleN = c.idle, doneN = c.done;
+    document.getElementById('l2more').innerHTML =
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'<span class="l3link">⌥2 看全部 ⌄</span>';
+    // L3 完整任务结构(主卡 + 子卡)
+    document.getElementById('l3all').textContent = '全部任务 · '+CARDS.top.length+' 张主卡';
     document.getElementById('l3sum').innerHTML =
       '<b class="s-needs'+(c.needs?' on':'')+'">等你 '+c.needs+'</b>'+
-      '<b class="s-review">待查看 '+(c.review||0)+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">在跑 '+c.running+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
-    document.getElementById('mind').innerHTML = workMap?'<div class="workmap-door"><b>岛只保留当前脉络切片</b>完整目标、独立任务与关系在主看板中展开。<br><span class="l3link">打开工作脉络 ↗</span></div>':triage?'':CARDS.top.length ? '<div class="island-atlas">'+CARDS.top.map(t=>'<article class="family-card" data-family-band="'+familyBand(t)+'">'+leafHTML(t)+'</article>').join('')+'</div>' : '<div class="empty">无活动卡</div>';
+    document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g => {
+      // 搁置/闲置分带默认收起(不抢注意力):只留带头+数字,点带头展开。等你/待查看/在跑常展开。
+      const collapsible = BAND_QUIET.has(g.band);
+      const open = !collapsible || _bandOpen.has(g.band);
+      return '<div class="wsblk"><div class="wsh'+(collapsible?' bh-toggle':'')+'"'+(collapsible?' data-band="'+g.band+'"':'')+'>'+
+        '<span class="wb" style="background:'+segColor(g.band)+'"></span>'+g.label+
+        '<span class="cnt">'+g.tasks.length+'</span>'+
+        (collapsible?'<span class="bh-chev">'+(open?'▾':'▸')+'</span>':'')+'</div>'+
+        (open?g.tasks.map(leafHTML).join(''):'')+'</div>';
+    }).join('')
+      : '<div class="empty">无活动卡</div>';
     bindRows();
   }
   function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'#8fc9a0',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
@@ -505,12 +409,12 @@
       (sn?'<span class="sub">⑃'+sn+'</span>':'')+
       '<span class="tm">'+esc(t._time)+'</span>'+
       '<button class="rdash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(t))+'">▦</button></div>'; }
-  function focusFamilyHTML(t){const kids=(t._children||[]).filter(subActive).sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
-    const root=rowHTML(t).replace('class="row ','class="row focus-root ').replace('<span class="tm">','<span class="own-state">主卡自身 · '+esc(BAND_LABEL[t._band]||t._band)+'</span><span class="tm">');
-    const children=kids.map(k=>rowHTML(k).replace('class="row ','class="row focus-child ')).join('');
-    return '<article class="focus-family" data-family-band="'+familyBand(t)+'">'+root+children+'</article>'; }
-  // L3 = complete root-child graph. Every child is directly addressable; the
-  // two-column family cards provide density instead of hiding quiet children.
+  // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
+  // 活跃子卡(等你/在跑/待查看)默认展开;闲置/完成的子卡收进一个可点开的小胶囊(默认隐藏,免碍眼)。
+  const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
+  const BAND_QUIET = new Set(['parked','idle']); // 这些分带默认收起(搁置/闲置,不抢注意力)
+  const _bandOpen = new Set(); // 记住用户手动展开了哪些收起的分带(re-render 不丢)
+  const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
   function leafHTML(t){ const sn=nSubNeeds(t); const sid=sid0(t);
     const main='<div class="leaf top '+t._band+'" data-sid="'+esc(sid)+'">'+
       '<div class="lhead"><span class="ld"></span>'+
@@ -521,7 +425,15 @@
       (t._reason?'<div class="lnote2">'+esc(t._reason)+'</div>':'')+
       '</div>';
     const kids=(t._children||[]).slice().sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
-    return main + kids.map(subLeafHTML).join(''); }
+    const act=kids.filter(subActive), quiet=kids.filter(c=>!subActive(c));
+    const open=_subOpen.has(sid);
+    let html = main + act.map(subLeafHTML).join('');
+    if(quiet.length){
+      html += '<div class="submore" data-parent="'+esc(sid)+'" title="闲置 / 已完成的子卡默认收起">'+
+        (open?'收起子卡 ▾':('+'+quiet.length+' 张闲置子卡 ▸'))+'</div>';
+      if(open) html += quiet.map(subLeafHTML).join('');
+    }
+    return html; }
   function subLeafHTML(c){
     return '<div class="leaf sub '+c._band+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
       '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c._reason||'')+'</span>'+
@@ -531,15 +443,15 @@
     if(m.dirty) return '<span class="gb a" title="未提交">✎</span>';
     if(m.ahead>0) return '<span class="gb a" title="'+m.ahead+' 个未合并提交">⎌'+m.ahead+'</span>';
     if(m.merged) return '<span class="gb m" title="已合并">✓</span>'; return ''; }
-  function sid0(t){ return t.current_session_id||(t.sessions||[])[0]||t.origin_session||t.id||''; }
+  function sid0(t){ return (t.sessions||[])[0]||t.origin_session||t.id||''; }
 
   function bindRows(){
     // 三视图闭环(反转):点卡 = 呼出工作面(主操作,直接进去干活);点 ▦ 小按钮 = 在大看板中定位这张卡。
-    document.querySelectorAll('.row,.leaf,.focus-switch,.triage-glance,.next-line,.context-slice').forEach(r=>{
+    document.querySelectorAll('.row,.leaf').forEach(r=>{
       r.addEventListener('click', e=>{
         if(e.target.closest('.rdash')||e.target.closest('.ldash')) return;
         const sid=r.dataset.sid; if(!sid) return;
-        const name=(r.querySelector('.nm,.ln,.fs-name')||{}).textContent||'';
+        const name=(r.querySelector('.nm,.ln')||{}).textContent||'';
         const band=['needs','running','review','parked','idle'].find(c=>r.classList.contains(c))||'';
         invoke('open_work_surface', {sid, view:'terminal', name, band}); setLevel(1);
       });
@@ -548,16 +460,19 @@
       e.stopPropagation(); const sid=b.dataset.dash; if(!sid) return;
       invoke('open_dashboard', {sid}); setLevel(1);
     }));
-    document.querySelectorAll('.radar-card').forEach(r=>r.addEventListener('click',e=>{
-      if(e.target.closest('.subdot'))return;
-      openCardNode(r.dataset.sid,(r.querySelector('.radar-name')||{}).textContent||'',r.querySelector('.seg')?.classList[1]||'');
+    // 展开/收起某父卡的闲置子卡
+    document.querySelectorAll('.submore').forEach(s=>s.addEventListener('click', e=>{
+      e.stopPropagation(); const p=s.dataset.parent; if(!p) return;
+      if(_subOpen.has(p)) _subOpen.delete(p); else _subOpen.add(p);
+      render(); apply();
     }));
-    document.querySelectorAll('.subdot[data-sid]').forEach(r=>r.addEventListener('click',e=>{
-      e.stopPropagation();
-      openCardNode(r.dataset.sid,r.dataset.name||'', [...r.classList].find(c=>['needs','running','review','parked','idle'].includes(c))||'');
+    // 展开/收起搁置/闲置分带
+    document.querySelectorAll('.wsh.bh-toggle').forEach(h=>h.addEventListener('click', e=>{
+      e.stopPropagation(); const b=h.dataset.band; if(!b) return;
+      if(_bandOpen.has(b)) _bandOpen.delete(b); else _bandOpen.add(b);
+      render(); apply();
     }));
   }
-  function openCardNode(sid,name,band){if(!sid)return;invoke('open_work_surface',{sid,view:'terminal',name:name||'',band:band||''});setLevel(1);}
 
   // ───────── 层级状态机(窗体 resize 交给 Rust) ─────────
   // 注意:岛是后台非激活面板,app 永不激活 → WKWebView 的 hover 追踪不触发,所以
@@ -571,8 +486,8 @@
       // #island overflow:hidden 下 scrollHeight 仍会算上那溢出 → L1 窗口被撑到展开态大小,
       // hover 命中区比可见光谱条大一圈(没碰到岛就弹)。量当前层 = 命中区贴合可见内容。
       const a = isl.querySelector('.L'+level);
-      const w = level===1 ? (a?a.scrollWidth:isl.scrollWidth) : (level===2?520:680);
-      const h = a ? a.scrollHeight : isl.scrollHeight;
+      const w = level===1 ? (a?a.scrollWidth:isl.scrollWidth) : (level===2?420:548);
+      const h = (level===1 && a) ? a.scrollHeight : isl.scrollHeight;
       invoke('island_resize', {w: Math.ceil(w), h: Math.ceil(h)});
     });
   }
@@ -589,33 +504,20 @@
     if(_dragging) return; // 拖动中:不展开/收起,免得 island_set_frame 把窗按回锚点、和拖动打架
     if(p && p.inside){
       clearTimeout(_collapseT);
-      if(level===1) setLevel(2); // glance → Workbench switcher
+      if(level===1) setLevel(3); // 展开即主子卡:hover 直接到 L3(按分带的主卡+子卡),跳过扁平活跃列表
       const el = document.elementFromPoint(p.x, p.y);
-      const row = el && el.closest && el.closest('.row,.leaf,.focus-switch,.next-line,.context-slice');
+      const row = el && el.closest && el.closest('.row,.leaf');
       if(row !== _hoverEl){ clearJsHover(); if(row){ row.classList.add('jshover'); _hoverEl=row; } }
     } else {
       clearJsHover();
       if(level>=2 && !_pinned) _collapseT=setTimeout(()=>{ if(level>=2 && !_pinned) setLevel(1); }, 110);
     }
   }
-  window.__island.onHover=onHover;
-  // The native overlay forwards global mouse movement because its non-key
-  // NSPanel does not receive WebKit hover normally. The isolated browser
-  // prototype has no Tauri bridge, so use equivalent DOM enter/leave events to
-  // make the real L1 → L2 interaction directly reviewable at /prototype/island.
-  if(!TAURI){
-    document.getElementById('island').addEventListener('mouseenter',event=>onHover({inside:true,x:event.clientX,y:event.clientY}));
-    document.getElementById('island').addEventListener('mouseleave',()=>onHover({inside:false}));
-  }
   document.getElementById('island').addEventListener('click', e=>{
     if(e.target.closest('.pin')) return; // 图钉自己处理
-    if(e.target.closest('.l3link')){
-      if(CARDS.workMap||CARDS.triage){invoke('open_dashboard',{});setLevel(1);}else setLevel(level===3?1:3);
-      return;
-    }
+    if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; }
     if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.rdash')||e.target.closest('.ldash')) return;
-    if(level===1) setLevel(2);
-    else if(level===2){if(CARDS.workMap||CARDS.triage){invoke('open_dashboard',{});setLevel(1);}else setLevel(3);}
+    if(level===1) setLevel(3); // 点击兜底:展开即主子卡
   });
   // 图钉:钉住 = 展开后不收起(hover 移开 / 点别处都不收),再点解除。
   document.getElementById('l3pin').addEventListener('click', e=>{
