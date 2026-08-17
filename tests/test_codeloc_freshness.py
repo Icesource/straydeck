@@ -101,6 +101,32 @@ def test_targeted_worker_notifies_ui_after_cache_is_updated(monkeypatch):
     assert serve._CODELOC_EVENT_SEQ[0] == before + 1
 
 
+def test_targeted_worker_refreshes_timestamp_without_false_change_event(monkeypatch):
+    serve._CODELOC_CACHE.clear()
+    serve._CODELOC_INFLIGHT.clear()
+    serve._CODELOC_NOTIFY.clear()
+    projection = {"worktree": "/repo", "branch": "main",
+                  "is_worktree": False, "main_repo": "/repo"}
+    old_timestamp = time.time() - 30
+    serve._CODELOC_CACHE["unchanged"] = (old_timestamp, projection, None)
+    monkeypatch.setattr(serve, "_resume_cwd_for", lambda sid: "/repo")
+
+    class Worktree:
+        @staticmethod
+        def code_location_for_cwd(cwd):
+            return dict(projection)
+
+    monkeypatch.setattr(serve, "_worktree", Worktree())
+    before = serve._CODELOC_EVENT_SEQ[0]
+    assert serve._request_codeloc_refresh("unchanged", 0) is True
+    deadline = time.time() + 2
+    while (serve._CODELOC_CACHE["unchanged"][0] == old_timestamp
+           and time.time() < deadline):
+        time.sleep(.01)
+    assert serve._CODELOC_CACHE["unchanged"][0] > old_timestamp
+    assert serve._CODELOC_EVENT_SEQ[0] == before
+
+
 def test_repo_signal_targets_only_cards_in_changed_repo(monkeypatch):
     calls = _reset(monkeypatch)
     now = time.time()
@@ -149,16 +175,10 @@ def test_queued_hook_is_not_lost_on_first_owner_tick_after_restart(
     assert calls == ["fresh"]
 
 
-def test_running_card_uses_short_ttl_without_touching_quiet_card(tmp_path, monkeypatch):
+def test_live_snapshot_never_schedules_git_refresh(tmp_path, monkeypatch):
     calls = _reset(monkeypatch)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     _bound_store(tmp_path, "running", "running")
     monkeypatch.setattr(serve, "_holder_generating", lambda sid: True)
-    now = time.time()
-    serve._CODELOC_CACHE.update({
-        "running": (now - 4, {"main_repo": "/repo"}, {}),
-        "quiet": (now - 119, {"main_repo": "/other"}, {}),
-    })
-
     serve.live_snapshot()
-    assert calls == ["running"]
+    assert calls == []

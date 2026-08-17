@@ -183,13 +183,13 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
   await expect(page.locator('.ttab').nth(1)).toContainText('机动卡');
   await expect(page.locator('.ttab').nth(1)).toHaveClass(/sub/);
   await expect(page.locator('.ttab').nth(1).locator('.tt-family')).toHaveCount(1);
-  await expect(page.locator('.ttab.closed')).toHaveCount(0);
+  await expect(page.locator('.ttab.cold')).toHaveCount(0);
   const tabKeys = await page.locator('.ttab').evaluateAll(tabs => tabs.map(t => t.dataset.cardId));
   expect(tabKeys).toEqual(['card::parent-stable', 'card::child-stable', 'card::other-child']);
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(2);
   await expect(page.locator('.termside .family-nav-root').filter({ hasText: 'stray 长期主卡' })).toBeVisible();
   await expect(page.locator('.termside .tside-item').filter({ hasText: '机动卡' })).toBeVisible();
-  await expect(page.locator('.termside .ws-nav-guide')).toContainText('任一父卡或子卡都可一跳进入');
+  await expect(page.locator('.termside .ws-nav-guide')).toContainText('闲聊与 Card 共用一个工作集；任一项都可一跳进入');
   const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
 
   // Another focus family's child is already visible and opens directly.

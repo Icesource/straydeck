@@ -92,6 +92,10 @@ test('Reader fallback preserves content and tab state when Delivery Map JS is un
         return ok({ workbench_revision: readerRevision, state: {} });
       }
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
+      if (u.includes('/api/terminal')) {
+        const sid=JSON.parse(opts.body||'{}').sid;
+        return ok({ sid, url: `about:blank#${sid}`, reused: true });
+      }
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };

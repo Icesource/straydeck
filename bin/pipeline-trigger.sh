@@ -48,7 +48,7 @@ touch "$marker"
 
 OWNER_TOKEN="$$:$(date +%s):${RANDOM:-0}"
 owned=0
-active_marker=""
+active_markers=()
 
 pipeline_log() {
   echo "[pipeline-trigger] $(date -Iseconds) $*" >> "$LOG"
@@ -140,8 +140,11 @@ on_signal() {
   # Signal cleanup is terminal. Returning to the loop after releasing the lock
   # is what created the poisoned regular file in production.
   trap - EXIT INT TERM
-  if [ -n "${active_marker:-}" ]; then
-    touch "$active_marker"
+  local pending
+  if [ "${#active_markers[@]}" -gt 0 ]; then
+    for pending in "${active_markers[@]}"; do
+      touch "$pending"
+    done
   fi
   release
   exit "$rc"
@@ -162,38 +165,43 @@ while :; do
   all_marker="$LOCKS_DIR/pipeline.pending.all-dirty"
   if [ -f "$all_marker" ]; then
     found=1
-    active_marker="$all_marker"
+    active_markers=("$all_marker")
     rm -f "$all_marker"
     if ! heartbeat; then
-      touch "$active_marker"
-      active_marker=""
+      touch "${active_markers[0]}"
+      active_markers=()
       pipeline_log "lost lock ownership before all-dirty"
       exit 1
     fi
     pipeline_log "running all-dirty"
     bash "$REPO_ROOT/bin/pipeline-run.sh" --all-dirty >> "$LOG" 2>&1 || true
-    active_marker=""
+    active_markers=()
   fi
 
-  # Snapshot names, but remove each marker immediately before its run. A fresh
-  # event during that run recreates the same marker for the next loop.
+  # One burst is one extraction/classification pass. Snapshot all currently
+  # pending SIDs, remove their markers, then pass them as repeated --sid args.
+  # A fresh event during the batch recreates its marker for the next loop.
+  sid_args=()
+  active_markers=()
   for pending in "$LOCKS_DIR"/pipeline.pending.sid.*; do
     [ -f "$pending" ] || continue
     found=1
     sid="${pending##*.sid.}"
-    active_marker="$pending"
+    active_markers+=("$pending")
+    sid_args+=(--sid "$sid")
     rm -f "$pending"
+  done
+  if [ "${#sid_args[@]}" -gt 0 ]; then
     if ! heartbeat; then
-      # Restore the durable request before yielding to the current owner.
-      touch "$active_marker"
-      active_marker=""
-      pipeline_log "lost lock ownership before sid $sid"
+      for pending in "${active_markers[@]}"; do touch "$pending"; done
+      active_markers=()
+      pipeline_log "lost lock ownership before sid batch"
       exit 1
     fi
-    pipeline_log "running sid $sid"
-    bash "$REPO_ROOT/bin/pipeline-run.sh" --sid "$sid" >> "$LOG" 2>&1 || true
-    active_marker=""
-  done
+    pipeline_log "running sid batch (${#active_markers[@]})"
+    bash "$REPO_ROOT/bin/pipeline-run.sh" "${sid_args[@]}" >> "$LOG" 2>&1 || true
+    active_markers=()
+  fi
 
   [ "$found" -eq 1 ] && continue
 

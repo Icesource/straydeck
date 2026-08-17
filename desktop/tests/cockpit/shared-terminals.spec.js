@@ -329,7 +329,7 @@ test('open workbench identifies only its active sid for targeted git refresh', a
   expect(await page.evaluate(() => window.__DATA_URLS.some(u => u.includes('active_sid=hot-card')))).toBe(true);
 });
 
-test('a fresh view restores the SAME tab set from the server (/api/terminals), lands on active', async ({ page }) => {
+test('a fresh view restores every durable tab but connects only the active terminal', async ({ page }) => {
   // as if another view (the big board) had opened 3 cards → they're live ttyds on the server.
   await mount(page, {
     serverTerms: [
@@ -339,13 +339,10 @@ test('a fresh view restores the SAME tab set from the server (/api/terminals), l
     ],
     activeSeed: 'c2',
   });
-  // preWarmTerminals (runs on load) restores the tabs from the server list
-  await page.waitForFunction(
-    () => document.querySelectorAll('#termModal .termstack iframe').length >= 3,
-    { timeout: 6000 },
-  );
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="c2"]'), { timeout: 6000 });
   const sids = await page.$$eval('#termModal .termstack iframe', els => els.map(f => f.dataset.sid).sort());
-  expect(sids).toEqual(['c1', 'c2', 'c3']);
+  expect(sids).toEqual(['c2']);
+  expect(await page.$$eval('#termModal .ttab', els => els.map(t => t.dataset.sid))).toEqual(['c1', 'c2', 'c3']);
   // lands on the localStorage-remembered active card
   const active = await page.$eval('#termModal', m => m.dataset.sid);
   expect(active).toBe('c2');
@@ -751,12 +748,12 @@ test('a fresh Claude card routes its first prompt to the pre-minted sid, never t
   });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'fresh-claude');
   // The page-load restore for DD-048 finishes only after the new card is
-  // active. Its late iframe must be born hidden and must not become the xterm
-  // that receives the fresh card's first prompt.
+  // active. Its late result must preserve the durable tab without attaching a
+  // competing background xterm.
   await page.evaluate(() => window.__RESOLVE_RESTORE());
-  await expect(page.locator('iframe[data-sid="DD-048"]')).toHaveCount(1);
+  await expect(page.locator('iframe[data-sid="DD-048"]')).toHaveCount(0);
+  await expect(page.locator('.ttab[data-sid="DD-048"]')).toHaveCount(1);
   await expect(page.locator('iframe[data-sid="fresh-claude"]')).not.toHaveClass(/off/);
-  await expect(page.locator('iframe[data-sid="DD-048"]')).toHaveClass(/off/);
   await expect(page.locator('iframe[data-sid="new-launch-only"]')).toHaveCount(0);
   expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-claude');
 });
@@ -868,7 +865,7 @@ test('an unacknowledged foreground click cannot flash or fall back to stale acti
     ],
     tabState: { sids: ['old-active', 'clicked-card'], active: 'old-active' },
   });
-  await page.waitForFunction(() => document.querySelectorAll('#termModal .termstack iframe').length === 2);
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="old-active"]'));
 
   const observed = await page.evaluate(async () => {
     const baseFetch = window.fetch;
@@ -1019,7 +1016,7 @@ test('a cold foreground terminal starts before durable tab restore finishes', as
   expect(await page.evaluate(() => typeof window.__RESOLVE_TABS)).toBe('function');
 });
 
-test('fresh Opt 1 paints the requested terminal before hydrating background ttyds', async ({ page }) => {
+test('fresh Opt 1 keeps background tabs cold after the requested terminal paints', async ({ page }) => {
   await mount(page, {
     serverTerms: [
       { sid: 'visible-card', url: 'about:blank#visible' },
@@ -1039,7 +1036,25 @@ test('fresh Opt 1 paints the requested terminal before hydrating background ttyd
     frame.dispatchEvent(new Event('load'));
   });
   await expect(page.locator('iframe[data-sid="visible-card"]')).toHaveAttribute('data-ready', '1');
-  await expect(page.locator('iframe[data-sid="background-card"]')).toHaveCount(1);
+  await page.waitForTimeout(400);
+  await expect(page.locator('iframe[data-sid="background-card"]')).toHaveCount(0);
+  await expect(page.locator('.ttab[data-sid="background-card"]')).toHaveClass(/cold/);
+});
+
+test('terminal display residency is bounded while every durable tab remains navigable', async ({ page }) => {
+  const terms = ['c1', 'c2', 'c3', 'c4'].map(sid => ({ sid, url: `about:blank#${sid}` }));
+  await mount(page, {
+    serverTerms: terms,
+    tabState: { sids: terms.map(t => t.sid), active: 'c1' },
+    activeSeed: 'c1',
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="c1"]'));
+  for (const sid of ['c2', 'c3', 'c4']) {
+    await page.evaluate(async value => { await window.openTerminal(null, value); }, sid);
+  }
+  expect(await page.locator('#termModal .termstack iframe').count()).toBeLessThanOrEqual(3);
+  expect(await page.$$eval('#termModal .ttab', els => els.map(t => t.dataset.sid))).toEqual(['c1', 'c2', 'c3', 'c4']);
+  await expect(page.locator('.ttab[data-sid="c4"]')).toHaveClass(/on/);
 });
 
 test('clicking a card already rendered in Opt 1 is a pure activation with no loading flash', async ({ page }) => {

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TRIGGER = ROOT / "bin" / "pipeline-trigger.sh"
+PIPELINE = ROOT / "bin" / "pipeline-run.sh"
 
 
 def _wait_until(predicate, timeout=5):
@@ -18,6 +19,31 @@ def _wait_until(predicate, timeout=5):
             return
         time.sleep(0.01)
     raise AssertionError("condition did not become true before timeout")
+
+
+def test_all_dirty_scope_is_valid_with_empty_sid_array_under_bash_nounset(tmp_path):
+    repo = tmp_path / "repo"
+    bin_dir = repo / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "pipeline-run.sh").write_bytes(PIPELINE.read_bytes())
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake_python = fake_bin / "python3"
+    fake_python.write_text("#!/bin/bash\nexit 0\n")
+    fake_python.chmod(0o755)
+    env = os.environ.copy()
+    env.update({
+        "PATH": str(fake_bin) + os.pathsep + env.get("PATH", ""),
+        "STRAY_REPO_ROOT": str(repo),
+        "STRAY_CACHE_DIR": str(tmp_path / "cache"),
+    })
+
+    result = subprocess.run(
+        ["bash", str(bin_dir / "pipeline-run.sh"), "--all-dirty"],
+        env=env, text=True, capture_output=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Layer 1: 0 session(s) dirty" in result.stdout
 
 
 def test_pipeline_trigger_serializes_and_drains_distinct_sessions(tmp_path):
@@ -54,8 +80,10 @@ def test_pipeline_trigger_serializes_and_drains_distinct_sessions(tmp_path):
     assert owner.wait(timeout=5) == 0
 
     lines = calls.read_text().splitlines()
-    assert "--sid sid-a" in lines
-    assert "--sid sid-b" in lines
+    assert 1 <= len(lines) <= 2
+    assert all(line.startswith("--sid ") for line in lines)
+    assert any("sid-a" in line.split() for line in lines)
+    assert any("sid-b" in line.split() for line in lines)
     assert not overlap.exists()
     assert not list((tmp_path / "cache" / ".locks").glob("pipeline.pending.*"))
     assert not (tmp_path / "cache" / ".locks" / "pipeline.lock.d").exists()
@@ -122,9 +150,9 @@ def test_pipeline_trigger_term_exits_without_poisoning_lock_or_losing_work(tmp_p
         text=True, capture_output=True, timeout=5)
     assert resumed.returncode == 0, resumed.stderr
     lines = calls.read_text().splitlines()
-    assert lines.count("--sid sid-a") == 2
-    assert "--sid sid-b" in lines
-    assert "--sid sid-c" in lines
+    assert lines[0] == "--sid sid-a"
+    assert len(lines) == 2
+    assert set(lines[1].split()) == {"--sid", "sid-a", "sid-b", "sid-c"}
     assert not list(locks.glob("pipeline.pending.*"))
     assert not lock.exists()
 

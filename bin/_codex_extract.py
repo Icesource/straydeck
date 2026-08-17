@@ -239,94 +239,236 @@ def turns_from_rollout(path) -> list[tuple[str, str, str]]:
     return turns
 
 
-def summarize_rollout(path) -> dict:
-    """Parse one codex rollout jsonl into SessionSummary-shaped fields."""
-    path = Path(path)
-    session_id = cwd = started_at = last_activity = None
-    user_prompts: list[str] = []
-    agent_msgs: list[str] = []
-    tools: list[str] = []
-    edited: list[str] = []
-    sent_files: list[dict] = []
+def new_rollout_accumulator() -> dict:
+    """Serializable, bounded state for one append-only Codex rollout.
 
-    previous_visible = None
-    for record_index, line in enumerate(path.open(errors="ignore")):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            o = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        t = o.get("type")
-        p = o.get("payload") or {}
-        ts = o.get("timestamp")
-        if ts:
-            last_activity = ts
-        visible = _visible_message(o, record_index)
-        if visible:
-            if not _transition_duplicate(visible, previous_visible):
-                target = user_prompts if visible[0] == "user" else agent_msgs
-                target.append(visible[2])
-            previous_visible = visible
-
-        if t == "session_meta":
-            session_id = p.get("id") or session_id
-            cwd = p.get("cwd") or cwd
-            started_at = p.get("timestamp") or ts or started_at
-        elif t == "event_msg":
-            pt = p.get("type")
-            if pt == "image_generation_end":
-                sent = _sent_file_from_image_event(p, ts)
-                if sent:
-                    path_key = sent["paths"][0]
-                    sent_files = [e for e in sent_files
-                                  if (e.get("paths") or [None])[0] != path_key]
-                    sent_files.append(sent)
-        elif t == "response_item":
-            pt = p.get("type")
-            if pt in ("function_call", "custom_tool_call"):
-                name = p.get("name")
-                if name and name not in tools:
-                    tools.append(name)
-                if pt == "custom_tool_call" and name == "apply_patch":
-                    for fp in edited_files_from_patch(p.get("input") or ""):
-                        _remember_edited(edited, fp)
-                elif pt == "custom_tool_call" and name == "exec":
-                    for fp in edited_files_from_exec(p.get("input") or ""):
-                        _remember_edited(edited, fp)
-
-    if not session_id:
-        session_id = _sid_from_filename(path)
-
-    last_assistant = agent_msgs[-1] if agent_msgs else None
-    if last_assistant and len(last_assistant) > _ASSISTANT_SUMMARY_MAX:
-        last_assistant = last_assistant[:_ASSISTANT_SUMMARY_MAX]
-
+    The old extractor re-read the complete rollout after every turn. Long-lived
+    Cards can have multi-gigabyte rollouts, so a hook marker accidentally made
+    transcript history part of synchronous workstation load. This accumulator
+    keeps only the fields needed by SessionSummary plus the one previous visible
+    event needed to de-duplicate Codex's legacy/current transition records.
+    """
     return {
-        "session_id": session_id,
+        "session_id": None,
+        "cwd": None,
+        "started_at": None,
+        "last_activity_at": None,
+        "message_count": 0,
+        "user_message_count": 0,
+        "first_user_prompt": None,
+        "recent_user_prompts": [],
+        "last_assistant_summary": None,
+        "tools_used": [],
+        "edited_files": [],
+        "mentioned_files": [],
+        "sent_files": [],
+        "artifacts": [],
+        "previous_visible": None,
+        "record_index": 0,
+    }
+
+
+def seed_rollout_accumulator(path, fields: dict, tail_bytes: int = 262144) -> dict:
+    """Upgrade a v3 SessionSummary without re-reading the rollout from byte 0.
+
+    v3 already persisted every public summary field. Only the cross-append
+    transition de-duplication boundary is missing, so recover that from a
+    bounded tail. Relative record indexes are sufficient because the rule only
+    asks whether two visible records are within three JSONL positions.
+    """
+    acc = new_rollout_accumulator()
+    for key in (
+        "session_id", "cwd", "started_at", "last_activity_at",
+        "message_count", "user_message_count", "first_user_prompt",
+        "recent_user_prompts", "last_assistant_summary", "tools_used",
+        "edited_files", "mentioned_files", "sent_files", "artifacts",
+    ):
+        value = fields.get(key)
+        if value is not None:
+            acc[key] = value
+
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+        start = max(0, size - max(4096, int(tail_bytes)))
+        with path.open("rb") as stream:
+            stream.seek(start)
+            if start:
+                stream.readline()  # discard a partial first record
+            index = 0
+            previous = None
+            for raw in stream:
+                text = raw.decode("utf-8", errors="replace").strip()
+                if text:
+                    try:
+                        visible = _visible_message(json.loads(text), index)
+                    except json.JSONDecodeError:
+                        visible = None
+                    if visible:
+                        previous = list(visible)
+                index += 1
+            acc["record_index"] = index
+            acc["previous_visible"] = previous
+    except OSError:
+        pass
+    return acc
+
+
+def _remember_first(items: list, value, limit: int) -> None:
+    if value and value not in items:
+        items.append(value)
+        if len(items) > limit:
+            del items[:-limit]
+
+
+def _merge_artifacts(items: list[dict], additions: list[dict]) -> None:
+    positions = {item.get("identity"): i for i, item in enumerate(items)
+                 if item.get("identity")}
+    for item in additions:
+        identity = item.get("identity")
+        if identity and identity in positions:
+            items[positions[identity]] = item
+        else:
+            positions[identity] = len(items)
+            items.append(item)
+
+
+def apply_rollout_record(acc: dict, row: dict, record_index: int) -> None:
+    """Fold one rollout record into the bounded persisted accumulator."""
+    t = row.get("type")
+    payload = row.get("payload") or {}
+    timestamp = row.get("timestamp")
+    if timestamp:
+        acc["last_activity_at"] = timestamp
+
+    visible = _visible_message(row, record_index)
+    if visible:
+        previous = acc.get("previous_visible")
+        if not _transition_duplicate(visible, previous):
+            role, _, message, _, _ = visible
+            acc["message_count"] = int(acc.get("message_count") or 0) + 1
+            for mentioned in mentioned_files_from_text(message):
+                _remember_first(acc["mentioned_files"], mentioned,
+                                _MENTIONED_FILES_LIMIT)
+            if role == "user":
+                acc["user_message_count"] = int(
+                    acc.get("user_message_count") or 0) + 1
+                if not acc.get("first_user_prompt"):
+                    acc["first_user_prompt"] = message
+                acc["recent_user_prompts"].append(message)
+                if len(acc["recent_user_prompts"]) > _RECENT_PROMPTS:
+                    del acc["recent_user_prompts"][:-_RECENT_PROMPTS]
+            else:
+                acc["last_assistant_summary"] = message[:_ASSISTANT_SUMMARY_MAX]
+                _merge_artifacts(
+                    acc["artifacts"],
+                    _resources.harvest_artifacts(message, timestamp or ""),
+                )
+        # The duplicate itself is the comparison point for the next row, which
+        # exactly preserves the old whole-file transition behaviour.
+        acc["previous_visible"] = list(visible)
+
+    if t == "session_meta":
+        acc["session_id"] = payload.get("id") or acc.get("session_id")
+        acc["cwd"] = payload.get("cwd") or acc.get("cwd")
+        acc["started_at"] = (payload.get("timestamp") or timestamp
+                             or acc.get("started_at"))
+    elif t == "event_msg" and payload.get("type") == "image_generation_end":
+        sent = _sent_file_from_image_event(payload, timestamp)
+        if sent:
+            path_key = sent["paths"][0]
+            acc["sent_files"] = [
+                item for item in acc["sent_files"]
+                if (item.get("paths") or [None])[0] != path_key
+            ]
+            acc["sent_files"].append(sent)
+            if len(acc["sent_files"]) > _SENT_FILES_LIMIT:
+                del acc["sent_files"][:-_SENT_FILES_LIMIT]
+    elif t == "response_item":
+        payload_type = payload.get("type")
+        if payload_type in ("function_call", "custom_tool_call"):
+            name = payload.get("name")
+            if name and name not in acc["tools_used"]:
+                acc["tools_used"].append(name)
+            edited = []
+            if payload_type == "custom_tool_call" and name == "apply_patch":
+                edited = edited_files_from_patch(payload.get("input") or "")
+            elif payload_type == "custom_tool_call" and name == "exec":
+                edited = edited_files_from_exec(payload.get("input") or "")
+            for file_path in edited:
+                _remember_edited(acc["edited_files"], file_path)
+            if len(acc["edited_files"]) > _EDITED_FILES_LIMIT:
+                del acc["edited_files"][:-_EDITED_FILES_LIMIT]
+
+
+def read_rollout_increment(path, accumulator=None, offset: int = 0):
+    """Read only bytes appended after ``offset``.
+
+    Returns ``(fields, accumulator, next_offset, applied_records)``. A malformed
+    unterminated tail is left unread so a later append can complete it.
+    """
+    path = Path(path)
+    acc = accumulator or new_rollout_accumulator()
+    applied = 0
+    next_offset = max(0, int(offset or 0))
+    with path.open("rb") as stream:
+        stream.seek(next_offset)
+        while True:
+            line_start = stream.tell()
+            raw = stream.readline()
+            if not raw:
+                break
+            record_index = int(acc.get("record_index") or 0)
+            acc["record_index"] = record_index + 1
+            text = raw.decode("utf-8", errors="replace").strip()
+            if not text:
+                next_offset = stream.tell()
+                continue
+            try:
+                row = json.loads(text)
+            except json.JSONDecodeError:
+                if not raw.endswith(b"\n"):
+                    acc["record_index"] = record_index
+                    next_offset = line_start
+                    break
+                next_offset = stream.tell()
+                continue
+            apply_rollout_record(acc, row, record_index)
+            applied += 1
+            next_offset = stream.tell()
+    return rollout_fields(path, acc), acc, next_offset, applied
+
+
+def rollout_fields(path, acc: dict) -> dict:
+    path = Path(path)
+    return {
+        "session_id": acc.get("session_id") or _sid_from_filename(path),
         "agent": "codex",
-        "cwd": cwd,
+        "cwd": acc.get("cwd"),
         "source_file": str(path),
-        "started_at": started_at,
-        "last_activity_at": last_activity,
-        "message_count": len(user_prompts) + len(agent_msgs),
-        "user_message_count": len(user_prompts),
-        "first_user_prompt": user_prompts[0] if user_prompts else None,
-        "recent_user_prompts": user_prompts[-_RECENT_PROMPTS:],
-        "last_assistant_summary": last_assistant,
-        "tools_used": tools,
-        "edited_files": edited[-_EDITED_FILES_LIMIT:],
-        "mentioned_files": mentioned_files_from_text(
-            "\n".join(user_prompts + agent_msgs))[-_MENTIONED_FILES_LIMIT:],
+        "started_at": acc.get("started_at"),
+        "last_activity_at": acc.get("last_activity_at"),
+        "message_count": acc.get("message_count", 0),
+        "user_message_count": acc.get("user_message_count", 0),
+        "first_user_prompt": acc.get("first_user_prompt"),
+        "recent_user_prompts": acc.get("recent_user_prompts", []),
+        "last_assistant_summary": acc.get("last_assistant_summary"),
+        "tools_used": acc.get("tools_used", []),
+        "edited_files": acc.get("edited_files", [])[-_EDITED_FILES_LIMIT:],
+        "mentioned_files": acc.get("mentioned_files", [])[-_MENTIONED_FILES_LIMIT:],
         # Codex still has no analog for these Claude-specific signals:
         "recap": None,
         "task_events": [],
-        "sent_files": sent_files[-_SENT_FILES_LIMIT:],
+        "sent_files": acc.get("sent_files", [])[-_SENT_FILES_LIMIT:],
         # Only real assistant messages, never raw tool/source output. Scanning
         # the whole rollout would collect example URLs from files inspected by
         # `rg`/`sed` and pollute the card with fake resources.
-        "artifacts": _resources.harvest_artifacts(
-            "\n".join(agent_msgs), last_activity or ""),
+        "artifacts": acc.get("artifacts", []),
         "is_automation": False,
     }
+
+
+def summarize_rollout(path) -> dict:
+    """Parse a complete Codex rollout (compatibility/pure-test entry point)."""
+    fields, _, _, _ = read_rollout_increment(path)
+    return fields

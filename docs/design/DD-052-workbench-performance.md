@@ -68,7 +68,7 @@ DOM 文本节点，因此复制契约可以保留。
 - 卡片切换或资源即时变化仍可主动读取，不等待定时器；
 - 请求必须维持 DD-049 的 `ready`、`empty` 或显式错误终态。
 
-### 3.4 暂不做隐藏 iframe 淘汰
+### 3.4 历史决策：暂不做隐藏 iframe 淘汰
 
 后台 ttyd iframe 可能是下一阶段的最大收益点，但它涉及会话重连、终端尺寸、输入
 焦点和标签恢复。先落地低风险的 renderer 与刷新降载，再用真实长跑会话复测 CPU、
@@ -152,7 +152,7 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 0.03 ms。当前归档树签名单次约 0.2 ms；单请求快照消除了第二次重复遍历。收益主要
 体现在对话刚更新、Layer-2 尚未重组的高频交互窗口，而不是安静看板的稳态。
 
-### 3.10 不淘汰后台 iframe；显式重建 ttyd 显示层
+### 3.10 历史基线：不淘汰后台 iframe；显式重建 ttyd 显示层
 
 生产拓扑中 7 个已连接 ttyd iframe 的 6 秒 CDP 对照测量显示：
 
@@ -164,6 +164,9 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 隐藏 iframe 不是当时的主要渲染成本，销毁它们反而会扩大标签恢复、终端尺寸、焦点和
 重连风险。因此 3.4 的决策升级为明确约束：没有新的反证前，不实现 iframe LRU 或
 后台标签淘汰。
+
+该结论已由 3.14 的新生产证据取代。这里保留原始测量，避免把一次旧对照误写成从未
+存在；现行约束是“标签全部持久，显示层前台 + 有界 LRU 驻留”。
 
 同一次诊断还确认，已经启动的 ttyd/xterm 实例不能通过修改
 `term.options.rendererType` 原地切换实际 renderer。生产中的旧 DOM adapter 必须等
@@ -288,6 +291,42 @@ Canvas 的首屏在 WebKit 中略快且布局成本更低，但持续字节流�
 DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量重建，继续遵循 3.10
 的确认边界。
 
+### 3.14 marker、Git 与终端驻留按所有权降载
+
+2026-08-17 的生产只读诊断提供了 3.4/3.10 当时缺少的新证据：工作面同时驻留 10 个
+ttyd iframe，每个页面约 735 KiB；基线采样出现 13 个 50–93 ms 长任务，而屏蔽后台
+ttyd/资源请求后只剩 3 个长任务、JS heap 由约 37.7 MiB 降至 16.5 MiB。同时 hook
+流水线在约 6 分钟内运行 16 次，Codex rollout 总量已达约 23 GiB，旧 Codex Layer 0
+会在每次追加后重读当前完整 rollout。`/api/live` 的 running 卡刷新又在 10 秒内制造
+8 次没有投影变化的 `git-status` SSE，前端每次都重拉完整工作面快照。
+
+这些不是一个“大轮询间隔”问题，而是三个对象被错误等同：
+
+- marker 是“这些 Conversation 有新字节”的因果事实，不是“扫描全部历史”的命令；
+- Git observation 是 Card 代码位置的派生投影，不是 live 状态读接口的副作用；
+- Workbench tab 是持久导航身份，ttyd iframe 只是可重建的显示客户端。
+
+现行决策：
+
+1. `pipeline-trigger.sh` 把同一 burst 的 SID marker 合成一次 `pipeline-run.sh`，以重复
+   `--sid` 参数传递精确集合；Layer 0 只定位这些 transcript，Layer 1 只处理这些
+   Session，Layer 2 每批最多触发一次。`--all-dirty` 仍是显式维护命令。Layer 0 另以
+   一个跨进程 file lock 保护共享 byte-offset 表，因此首装/手动维护与 hook burst 即使
+   同时到达也不会重叠提取或互相覆盖 state。
+2. Claude transcript 继续按 byte offset 增量读取；Codex 为每个 rollout 持久化有界
+   accumulator 与 byte offset，保留去重边界、计数、最近消息、文件和资源投影。版本
+   升级或文件收缩只触发该 rollout 的一次重建，不允许每轮重读多 GiB 历史。
+3. `/api/live`、SSE snapshot 等读路径不调度 Git。hook、Card 命令、显式 active
+   workbench 才能请求精确 SID/仓库刷新；刷新时间戳可推进，但只有 code-location 或
+   merge-status 投影实际变化时才增加 `git-status` 事件序号。
+4. Workbench 永久保留全部 revisioned tab 身份、顺序和 active。冷启动只连接 active
+   iframe；切卡时按需连接，并最多保留 current + 2 个最近 iframe。LRU 淘汰只移除
+   浏览器显示客户端，不关闭 tab、不停止 ttyd adapter/holder、不改变 Card、Session、
+   Runtime 或 Turn。
+5. 不使用定时器批量淘汰后台 iframe；有界淘汰只发生在显式连接/切换和权威终端集合
+   reconciliation 时。这样“最近切回”仍能保留 xterm 缓冲和输入上下文，冷标签则以
+   同一持久身份按需重连。
+
 ## 4. 性能预算
 
 - ttyd renderer 配置必须由一个 helper 统一拥有，默认值变更必须附同场景可复跑基准；
@@ -299,7 +338,8 @@ DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量�
 - append-only 账本不得在文件未变化时重复全量解析；
 - 同一 summary 文件修订不得在每次 fallback 快照中重复解析；
 - 一个 API 响应不得为同一归档修订重复遍历目录树；
-- 后台 iframe 不得在没有真实 CPU/GPU 收益证据时被定时淘汰；
+- Workbench 必须保留全部持久 tab，但一个视图最多驻留 current + 2 个最近 iframe；
+- iframe LRU 只能回收显示客户端，不得关闭 tab、停止 adapter/holder 或改变生命周期；
 - ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
 - 高频成功轮询不得默认写入持久请求日志，任何请求日志不得包含查询串凭证；
 - `/api/live`、SSE 和其他 UI 读路径不得消费 hook inbox 或重试 deferred envelope；
@@ -308,6 +348,9 @@ DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量�
 - deferred hook facts 不得阻塞同一 inbox 中较新的、可归属 Card 的事实；
 - terminal-tabs 热投影不得逐卡调用 `public_state()`；
 - SSE 回调不得触发无边界并发刷新；
+- hook SID marker 必须按 burst 合批并定向提取，不得把普通 marker 扩大成全历史扫描；
+- Codex append-only rollout 在版本不变且未收缩时必须从持久 byte offset 继续；
+- `/api/live` 和 SSE 读路径不得调度 Git；未变化 Git 投影不得发 `git-status` 事件；
 - 性能修复不得修改 DD-051 的窗口激活域或 IME responder；
 - 生产 `9876` 不是性能测试夹具，浏览器和 ttyd 验证使用隔离端口。
 
@@ -321,6 +364,13 @@ DOM；Canvas 只保留为显式诊断选项。已有 adapter 不做静默批量�
 4. Python：adapter 重建要求 live holder，且只替换 ttyd；
 5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
 6. 组件回归：共享标签、资源阅读器和终端切换。
+7. Python：多个 SID marker 合成一次定向 pipeline，Codex 追加只读取新 records；
+8. 浏览器：四个持久 tab 仍全部可导航，但 iframe 驻留数不超过 3；
+9. Python：live snapshot 不调度 Git，未变化的定向刷新不增加事件序号。
+
+默认门禁的 transcript fixture 必须来自临时目录或仓库内合成数据，不得遍历用户
+`~/.codex/sessions`。真实用户历史随时间可增长到数十 GiB，既不确定也不隔离；把它放进
+默认单测会让门禁本身制造与本 DD 要消除的全历史扫描，并使后续限时测试产生假红。
 
 真实 ttyd 验收读取 `window.term.buffer.active`，而不是
 `document.body.innerText`。Canvas renderer 不把终端行镜像成 DOM 文本，DOM 为空

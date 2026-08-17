@@ -319,7 +319,9 @@ same Python process. DD-058 Delivery Map content is human-facing and is not inje
 into `UserPromptSubmit`. SessionStart/Stop record location/live state
 synchronously, then enqueue detached pipeline work through
 `pipeline-trigger.sh`; bursts are drained sequentially rather than starting
-overlapping extractors. Per-session summaries may emit a small
+overlapping extractors. One burst is passed as a repeated `--sid` batch, so
+Layer 0 locates only those transcripts and Layer 2 is triggered at most once
+for the batch. Per-session summaries may emit a small
 `resource_map_signal`; `_delivery_map_pipeline.py` coalesces those signals by
 stable root Card and dispatches the separate family-level Builder asynchronously.
 `_resource_candidates.py` supplies only deduplicated ResourceFact candidates;
@@ -354,9 +356,9 @@ flowchart TD
     Hook(["Claude Code Stop/SessionStart hook"]) --> Bg["refresh-bg.sh"]
     Bg -->|kill switch?| KS{".refresh-disabled<br/>exists?"}
     KS -- yes --> Exit0(["exit 0"])
-    KS -- no --> Pipe["pipeline-run.sh --sid &lt;sid&gt;"]
+    KS -- no --> Pipe["pipeline-run.sh --sid &lt;sid&gt; …<br/>(one coalesced burst)"]
 
-    Pipe --> L0["Layer 0:<br/>extract.py<br/>(scan all jsonl, incremental)"]
+    Pipe --> L0["Layer 0:<br/>extract.py --sid …<br/>(exact transcripts, byte-offset incremental)"]
     L0 --> L0Done["session JSON written if<br/>jsonl had new bytes"]
     L0Done --> Dirty{"any dirty session?<br/>(extract newer than summary)"}
     Dirty -- no --> Bump["Layer 2: skipped<br/>(nothing changed)"]
@@ -385,9 +387,13 @@ flowchart TD
 
 ### Layer 0 — `extract.py`
 
-Pure file I/O. Reads new jsonl bytes (using `cache/state.json`'s
-per-file byte offset), parses each record, applies it to a
+Pure file I/O. A hook batch resolves only its repeated `--sid` transcript
+paths; the explicit `--all-dirty` maintenance flow may enumerate history.
+Reads new jsonl bytes (using `cache/state.json`'s per-file byte offset), parses each record, applies it to a
 `SessionSummary` struct, atomically writes `cache/sessions/<sid>.json`.
+Codex stores a bounded per-rollout accumulator beside the offset, so an append
+does not reparse a long-lived rollout from byte zero. A summary-version change
+or file shrink rebuilds that one rollout only.
 
 Critical safeguard — `_is_automation_prompt`: if the first user prompt
 of a session starts with one of the marker strings in
@@ -449,8 +455,9 @@ flowchart TD
 
     RB --> KS{".refresh-disabled?"}
     KS -- yes --> Exit["exit 0 (silent)"]
-    KS -- no --> PipeSid["pipeline-run.sh --sid &lt;sid&gt;"]
-    PipeSid --> L1?{"sid dirty?"}
+    KS -- no --> FanIn["pipeline-trigger.sh<br/>durable SID markers"]
+    FanIn --> PipeSid["pipeline-run.sh --sid …<br/>(one burst batch)"]
+    PipeSid --> L1?{"any requested sid dirty?"}
     L1? -- no --> Skip["skip Layer 1"]
     L1? -- yes --> L1["run Layer 1"]
     L1 --> L2["fire Layer 2 (coalesced)"]
@@ -466,7 +473,7 @@ Core pipeline:
 
 | Source | When | Behavior |
 |---|---|---|
-| `Stop` / `SessionStart` hook | Each assistant turn end / session open | `refresh-bg.sh --sid <sid>` — fork+detach, hook returns instantly |
+| `Stop` / `SessionStart` hook | Each assistant turn end / session open | `refresh-bg.sh --sid <sid>` writes a durable marker; one detached owner batches the burst and the hook returns instantly |
 | `stray --refresh` | User command | Forces a full sweep + classify, bypasses dirty gating on Layer 2 |
 | `POST /api/refresh` | UI 🔄 button | Same as above |
 | `cache/.refresh-disabled` | Manual touch / `stray --pause` | Kill switch — all hook fires exit immediately |
@@ -538,6 +545,7 @@ sequenceDiagram
     actor U as User
     participant CC as Claude Code
     participant BG as refresh-bg.sh
+    participant F as pipeline-trigger.sh
     participant P as pipeline-run.sh
     participant E as extract.py
     participant S as summarize.py
@@ -549,13 +557,14 @@ sequenceDiagram
     CC->>CC: create sid.jsonl (empty)
     CC-->>BG: SessionStart hook
     BG->>FS: record-location.py
-    BG->>P: fork+detach pipeline-run.sh --sid &lt;sid&gt;
+    BG->>F: fork+detach; enqueue sid marker
     BG-->>CC: return immediately
 
     U->>CC: send message
     CC->>FS: append jsonl
     CC-->>BG: Stop hook
-    BG->>P: fork+detach
+    BG->>F: enqueue sid marker
+    F->>P: one repeated --sid batch
     P->>E: extract.py (Layer 0)
     E->>FS: read new bytes, write sessions/&lt;sid&gt;.json
     P->>P: detect dirty sid
@@ -648,7 +657,7 @@ Locking is layer-scoped, no longer global:
 
 | Resource | Lock | Granularity |
 |---|---|---|
-| Layer 0 (`extract.py`) | none needed | only one process scans at a time per `pipeline-run.sh` invocation; idempotent on file content |
+| Layer 0 (`extract.py`) | `cache/.locks/extract.lock` | one writer protects the shared byte-offset table; hook owner batches pending SID markers |
 | Layer 1 (`summarize.py`) | `cache/.locks/<sid>.lock.d/` | per session |
 | Layer 2 (`classify.py`) | `cache/.locks/layer2.lock.d/` | global (one classify at a time) |
 | Layer 2 fan-in | `cache/.layer2.pending` marker | re-run after current finishes |

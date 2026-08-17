@@ -273,10 +273,11 @@ def test_prompt_rule15_has_mission_clause():
     assert "工作区概览" in text               # 活动名反例在册
 
 
-def test_prompt_scan_line_is_concise_and_not_completion_inference():
+def test_prompt_scan_line_is_durable_restart_checkpoint_not_completion_inference():
     text = (Path(REPO) / "prompts" / "summarize-session.md").read_text()
     assert "scan_line:" in text
-    assert "what is this Card doing" in text
+    assert "the one-glance restart checkpoint" in text
+    assert "where work stopped / where to resume" in text
     assert "A completed\n      Turn does not prove the Card's task is fully complete" in text
 
 

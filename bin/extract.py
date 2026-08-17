@@ -12,6 +12,8 @@ fill this later).
 
 from __future__ import annotations
 
+import argparse
+import fcntl
 import json
 import os
 import sys
@@ -61,7 +63,8 @@ STATE_FILE = CACHE_DIR / "state.json"
 # backfilled even if an old rollout has not changed since the previous scan.
 # Version 2 adds image_generation_end.saved_path → sent_files. Version 3 adds
 # Codex 0.147 item_completed UserMessage/AgentMessage conversation turns.
-_CODEX_SUMMARY_VERSION = 3
+_CODEX_SUMMARY_VERSION = 4
+_CODEX_INCREMENTAL_SEED_VERSION = 3
 
 
 @dataclass
@@ -101,7 +104,14 @@ def load_state() -> dict[str, dict[str, Any]]:
 
 def save_state(state: dict[str, dict[str, Any]]) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+    temporary = STATE_FILE.with_name(
+        f".{STATE_FILE.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+        os.replace(temporary, STATE_FILE)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def load_session(session_id: str) -> SessionSummary | None:
@@ -329,7 +339,37 @@ def process_file(path: Path, state: dict[str, dict[str, Any]]) -> int:
     return applied
 
 
-def main() -> int:
+def _target_files(transcript, sids: list[str]) -> list[Path]:
+    files = []
+    seen = set()
+    for sid in sids:
+        path = transcript.find_session(sid)
+        if path and str(path) not in seen:
+            files.append(Path(path))
+            seen.add(str(path))
+    return files
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Extract Stray transcript projections")
+    parser.add_argument("--sid", action="append", default=[],
+                        help="extract only this session; may be repeated")
+    args = parser.parse_args([] if argv is None else argv)
+    target_sids = list(dict.fromkeys(args.sid))
+    locks_dir = CACHE_DIR / ".locks"
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    with (locks_dir / "extract.lock").open("a+") as lock:
+        # Hook batches, first-sync and explicit all-dirty maintenance may arrive
+        # concurrently. They share one append-offset table, so Layer 0 itself is
+        # a single-writer boundary even though later Layer 1 work is per SID.
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            return _extract_targets(target_sids)
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _extract_targets(target_sids: list[str]) -> int:
     state = load_state()
     # Real Claude Code sessions live under cwd-encoded project dirs (the abs path
     # with '/'→'-', so they start with '-'). Claude Code's teammate / subagent
@@ -340,7 +380,10 @@ def main() -> int:
     # Claude and Codex are independent history sources. A Codex-only user often
     # has no ~/.claude/projects at all; that is an empty Claude source, not a
     # fatal extraction error that may prevent the Codex scan below.
-    files = _TRANSCRIPT.iter_sessions() if PROJECTS_DIR.exists() else []
+    if target_sids:
+        files = _target_files(_TRANSCRIPT, target_sids)
+    else:
+        files = _TRANSCRIPT.iter_sessions() if PROJECTS_DIR.exists() else []
     total_applied = 0
     touched_files = 0
 
@@ -354,7 +397,8 @@ def main() -> int:
     # collide with claude's, so summaries land in distinct cache/sessions files.
     codex_files: list = []
     if _codex_ingest_enabled():
-        codex_files = _CODEX_TRANSCRIPT.iter_sessions()
+        codex_files = (_target_files(_CODEX_TRANSCRIPT, target_sids)
+                       if target_sids else _CODEX_TRANSCRIPT.iter_sessions())
         for f in codex_files:
             if process_codex_file(f, state):
                 touched_files += 1
@@ -362,17 +406,14 @@ def main() -> int:
 
     save_state(state)
     print(
-        f"scanned {len(files)} files, updated {touched_files}, "
+        f"scanned {len(files) + len(codex_files)} files, updated {touched_files}, "
         f"applied {total_applied} new records"
     )
     return 0
 
 
 def process_codex_file(path: Path, state: dict[str, dict[str, Any]]) -> bool:
-    """Summarize one codex rollout into cache/sessions/<sid>.json. Unlike claude's
-    incremental apply, the summary is re-derived from the whole file on each
-    change (rollouts are small append-only logs) — simpler and codex-shape-aware.
-    Skips unchanged files via the same mtime/size state. Returns True if written."""
+    """Incrementally project one append-only Codex rollout."""
     key = str(path)
     try:
         stat = path.stat()
@@ -381,25 +422,51 @@ def process_codex_file(path: Path, state: dict[str, dict[str, Any]]) -> bool:
     prev = state.get(key, {})
     if (stat.st_mtime == prev.get("mtime", 0)
             and stat.st_size == prev.get("size", 0)
-            and prev.get("summary_version") == _CODEX_SUMMARY_VERSION):
+            and prev.get("summary_version") == _CODEX_SUMMARY_VERSION
+            and isinstance(prev.get("codex_accumulator"), dict)):
         return False
+    can_resume = (
+        prev.get("summary_version") == _CODEX_SUMMARY_VERSION
+        and isinstance(prev.get("codex_accumulator"), dict)
+        and 0 <= int(prev.get("offset", 0)) <= stat.st_size
+    )
+    seeded = False
+    accumulator = prev.get("codex_accumulator") if can_resume else None
+    offset = int(prev.get("offset", 0)) if can_resume else 0
+    if (not can_resume
+            and prev.get("summary_version") == _CODEX_INCREMENTAL_SEED_VERSION
+            and 0 <= int(prev.get("offset", 0)) <= stat.st_size):
+        existing = load_session(_codex_extract._sid_from_filename(path))
+        if existing and existing.source_file == key:
+            accumulator = _codex_extract.seed_rollout_accumulator(
+                path, asdict(existing))
+            offset = int(prev.get("offset", 0))
+            can_resume = True
+            seeded = True
     try:
-        fields = _codex_extract.summarize_rollout(path)
+        fields, accumulator, next_offset, applied = (
+            _codex_extract.read_rollout_increment(path, accumulator, offset)
+        )
     except Exception:
         return False
     if not fields.get("session_id"):
         return False
     valid = {f.name for f in SessionSummary.__dataclass_fields__.values()}
     summary = SessionSummary(**{k: v for k, v in fields.items() if k in valid})
-    save_session(summary)
+    if applied or not can_resume:
+        save_session(summary)
     state[key] = {
         "mtime": stat.st_mtime,
         "size": stat.st_size,
-        "offset": stat.st_size,
+        "offset": next_offset,
         "summary_version": _CODEX_SUMMARY_VERSION,
+        "codex_accumulator": accumulator,
     }
-    return True
+    # Seeding only upgrades extraction state. It does not dirty the public
+    # Session projection or trigger a redundant AI summary when no bytes were
+    # appended after the old offset.
+    return bool(applied or (not can_resume and not seeded))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

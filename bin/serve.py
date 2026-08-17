@@ -3104,10 +3104,9 @@ def live_snapshot(sids=None) -> dict:
     out = _attention.read_statuses(CACHE_DIR, sids)
     # DD-059: this legacy endpoint is a one-way compatibility export of the
     # reducer projection. GET paths must not reinterpret rollout mtime, pane
-    # text, timeout, SessionEnd, or holder samples into another Card state.
-    for sid, rec in out.items():
-        if rec.get("status") == "running":
-            _request_codeloc_refresh(sid, _CODELOC_ACTIVE_TTL)
+    # text, timeout, SessionEnd, holder samples, or Git state into another Card
+    # state. Read paths also never schedule Git work: hooks/card commands and
+    # the explicitly active workbench own targeted refresh requests.
     return out
 _TMUX_CONF = CACHE_DIR / "tmux-stray.conf"
 
@@ -4878,9 +4877,7 @@ _CODELOC_TTL = 120.0          # 每张卡的 git 成本 ~2min 一次(原 12s:三
                               # 每 12s 就为 ~26 张卡 fork git,实测 /api/data 飙到 3~6s,
                               # 页面看着就是「挂了」。分支/merge 状态最多滞后 2 分钟,值。
                               # 用户 2026-07-09:整个页面像挂了一样,刷新刷不出来。
-_CODELOC_ACTIVE_TTL = 2.5     # 给 3s UI 轮询留余量；只刷新当前/running 卡
-
-
+_CODELOC_ACTIVE_TTL = 2.5     # 仅显式 active workbench 使用；live/SSE 读路径不调度 Git
 _CODELOC_INFLIGHT: set = set()
 _CODELOC_NOTIFY: set = set()    # targeted refreshes that should wake the UI on completion
 _CODELOC_EVENT_SEQ = [0]
@@ -4902,11 +4899,12 @@ def _codeloc_refresh_async(sid: str) -> None:
                                                thread_name_prefix="codeloc")
 
     def _work():
-        updated = False
+        computed = False
+        cl = None
+        ms = None
         try:
             cwd = _resume_cwd_for(sid)
             cl = _worktree.code_location_for_cwd(cwd) if cwd else None
-            ms = None
             if cl and cl.get("is_worktree") and cl.get("main_repo") and cl.get("branch"):
                 try:
                     target = ""
@@ -4919,16 +4917,21 @@ def _codeloc_refresh_async(sid: str) -> None:
                                                 force=True) or None
                 except Exception:
                     ms = None
-            _CODELOC_CACHE[sid] = (time.time(), cl, ms)
-            updated = True
+            computed = True
         except Exception:
             pass
         finally:
             with _CODELOC_GUARD:
+                changed = False
+                if computed:
+                    previous = _CODELOC_CACHE.get(sid)
+                    changed = (previous is None
+                               or previous[1] != cl or previous[2] != ms)
+                    _CODELOC_CACHE[sid] = (time.time(), cl, ms)
                 _CODELOC_INFLIGHT.discard(sid)
                 notify = sid in _CODELOC_NOTIFY
                 _CODELOC_NOTIFY.discard(sid)
-                if updated and notify:
+                if changed and notify:
                     _CODELOC_EVENT_SEQ[0] += 1
 
     try:

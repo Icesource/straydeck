@@ -862,7 +862,7 @@
   .ttab b:hover{color:var(--needs)}
   .ttab .tt-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
   .ttab .sic{flex:none}
-  .ttab.closed{opacity:.62;border-style:dashed}
+  .ttab.cold{opacity:.72;border-style:dashed}
   /* 左侧 Card family: root and every child remain one-hop peers. */
   .tside-h{display:flex;align-items:center;gap:6px}
   .tside-h .tside-h-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
@@ -3486,11 +3486,10 @@
           return;
         }
         if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
-          // A fresh Opt-1 must paint the requested terminal before attaching
-          // every other durable ttyd. Parallel tmux clients multiply initial
-          // alternate-screen redraw work and delayed the visible card by
-          // several seconds. Once its first real frame lands, hydrate the rest.
-          if(_foregroundTerminalPending===f.dataset.sid){_foregroundTerminalPending='';setTimeout(syncOpenTerminals,0);}
+          // Durable tabs are navigation identities, not an instruction to
+          // attach every ttyd. The foreground frame is enough; cold tabs reconnect
+          // only when selected and a tiny LRU preserves recent local context.
+          if(_foregroundTerminalPending===f.dataset.sid)_foregroundTerminalPending='';
           return;}
         if(checks===0||checks===3||checks===10){try{const w=f.contentWindow;if(w)w.dispatchEvent(new w.Event('resize'));}catch(_){}}
         checks++;
@@ -3520,7 +3519,7 @@
     // authoritative active sid at creation time; waiting for another
     // setActiveTerm call leaves the late iframe stacked above the active xterm.
     if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
-    stack.appendChild(f);return f;
+    stack.appendChild(f);touchTermFrame(sid);pruneTermFrames(modal,sid);return f;
   }
   function addTerm(sid,url,reused){
     const modal=getTermModal(),stack=modal.querySelector('.termstack');
@@ -3528,16 +3527,16 @@
     // 守卫、addTerm 在 await 后追加,期间 preWarmTerminals 也在恢复同组)会绕过各自的守卫 → 追加出
     // 第二个 iframe → setActiveTerm 两个都 display:block → 并排「分屏」。这里兜底。
     const old=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
-    if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);return old;}
+    if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);touchTermFrame(sid);pruneTermFrames(modal,sid);return old;}
     const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid;
     if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
-    stack.appendChild(f);bindTermFrame(f,url,reused);
+    stack.appendChild(f);bindTermFrame(f,url,reused);touchTermFrame(sid);pruneTermFrames(modal,sid);
     _termsSave();
     return f;
   }
   // 记住开着的终端 + 当前活动卡,存 localStorage(**同源跨窗共享**:大看板窗和悬浮工作面
   // 是同一 serve 源的两个 webview,共用 WKWebsiteDataStore → 一处开的终端组另一处召唤即同步)。
-  // 刷新/换窗后 preWarmTerminals 后台预连(probe,只复活已在跑的),点「终端」/呼工作面秒开同一组。
+  // 刷新/换窗后只恢复标签身份和当前终端；其余标签按点击重连。
   function _termsSave(){ try{ const m=document.getElementById('termModal'); if(!m)return;
     const tabs=WORKBENCH.tabs(),state={sids:tabs.sids.slice(-12),active:tabs.active||m.dataset.sid||''};
     localStorage.setItem('strayOpenTerms',JSON.stringify(state));
@@ -3623,20 +3622,19 @@
   try{ if(window.BroadcastChannel){_termChannel=new BroadcastChannel('stray-terminals');
     _termChannel.onmessage=()=>syncOpenTerminals();} }catch(_){}
   function announceTerminalsChanged(){try{if(_termChannel)_termChannel.postMessage('changed');}catch(_){} }
-  function prioritizeTerminalList(m,list){
-    if(!_foregroundTerminalPending||!m||!Array.isArray(list))return list;
-    const attached=new Set([...m.querySelectorAll('.termstack iframe')].map(f=>f.dataset.sid));
-    // Keep existing sockets alive, but while the explicitly requested card is
-    // waiting for its first frame do not create additional ttyd/tmux clients.
-    // They are reconciled immediately by bindTermFrame once this card paints.
-    return list.filter(t=>t&&(t.sid===_foregroundTerminalPending||attached.has(t.sid)));
-  }
-  const _termHydrationQueue=new Map();let _termHydrationTimer=0;
-  function queueBackgroundTerminal(m,t){if(!m||!t||!t.sid||_termHydrationQueue.has(t.sid))return;_termHydrationQueue.set(t.sid,t);
-    const run=()=>{_termHydrationTimer=0;if(document.hidden||!document.body.classList.contains('surface-mode')){_termHydrationQueue.clear();return;}const next=_termHydrationQueue.entries().next();if(next.done)return;const [sid,item]=next.value;_termHydrationQueue.delete(sid);
-      const allowed=WORKBENCH.tabs().sids.includes(sid)&&!_closingTerms.has(sid),exists=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(allowed&&!exists&&item.url)addTerm(sid,item.url,true);
-      if(_termHydrationQueue.size)_termHydrationTimer=setTimeout(run,180);};
-    if(!_termHydrationTimer)_termHydrationTimer=setTimeout(run,180);
+  function prioritizeTerminalList(_m,list){return list;}
+  const TERMINAL_FRAME_LIMIT=3,_termFrameUse=new Map();let _termFrameClock=0;
+  function touchTermFrame(sid){if(sid)_termFrameUse.set(sid,++_termFrameClock);}
+  function pruneTermFrames(m,preserveSid){
+    if(!m)return;
+    let frames=[...m.querySelectorAll('.termstack iframe')];
+    while(frames.length>TERMINAL_FRAME_LIMIT){
+      const victim=frames.filter(f=>f.dataset.sid!==preserveSid&&!f.dataset.pending)
+        .sort((a,b)=>(_termFrameUse.get(a.dataset.sid)||0)-(_termFrameUse.get(b.dataset.sid)||0))[0];
+      if(!victim)break;
+      _termFrameUse.delete(victim.dataset.sid);victim.remove();
+      frames=frames.filter(f=>f!==victim);
+    }
   }
   function reconcileTermFrames(m,list,preferredActive){
     if(!m||!Array.isArray(list))return [];
@@ -3651,8 +3649,10 @@
     // serve 是唯一真源。只加不减会让大看板与隐藏工作面永久保留不同旧快照。
     let changed=false;
     m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
-    const opened=[];
-    for(const t of list){const sid=t&&t.sid;if(!sid||_closingTerms.has(sid)||!t.url)continue;const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(!f||f.dataset.pending){if(document.body.classList.contains('surface-mode')&&sid!==(preferred||_foregroundTerminalPending||m.dataset.sid)){queueBackgroundTerminal(m,t);continue;}addTerm(sid,t.url,true);opened.push(sid);changed=true;}}
+    const opened=[],targetSid=preferred||_foregroundTerminalPending||m.dataset.sid||WORKBENCH.tabs().active||'';
+    const target=list.find(t=>t&&t.sid===targetSid&&!_closingTerms.has(t.sid)&&t.url);
+    if(target){const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(target.sid)}"]`);if(!f||f.dataset.pending){addTerm(target.sid,target.url,true);opened.push(target.sid);changed=true;}}
+    pruneTermFrames(m,targetSid);
     const frames=[...m.querySelectorAll('.termstack iframe')],durable=new Set(WORKBENCH.tabs().sids||[]);
     if(!frames.length){renderTermTabs(preferredActive||m.dataset.sid||WORKBENCH.tabs().active||'');return opened;}
     const hasPreferred=preferred&&frames.some(f=>f.dataset.sid===preferred);
@@ -3762,9 +3762,8 @@
   }
   window.syncOpenTerminals=syncOpenTerminals;
   async function preWarmTerminals(){
-    // DD-044:「开着哪些终端」以【服务端】为唯一真源(活 ttyd 集合:开=/api/terminal 加,
-    // 关=/api/terminal-close 删)。9876 页面 / 桌面看板 / 工作面 三个视图都从这里恢复同一组
-    // tab —— localStorage 跨不过浏览器↔app,服务端跨得过。active(停在上次哪张)仍走 localStorage。
+    // DD-059: Workbench 恢复完整标签身份与顺序，但终端 iframe 是可重建的显示层。
+    // 冷启动只连接 active；后台卡在用户选中前不创建 WebSocket/xterm/tmux 客户端。
     if(document.hidden||releaseNativeBoardTerminals())return;
     const restored=await restoreOpenTerminals('');if(restored.stale)return;const list=restored.list||[];
     if(!list.length&&!WORKBENCH.tabs().sids.length) return;
@@ -4459,6 +4458,7 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    touchTermFrame(sid);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
     // A native child WebView sits above the DOM, so it must be hidden before a
@@ -4470,6 +4470,7 @@
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
+    pruneTermFrames(m,sid);
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     // Header = the user's focus set in durable order. Family context stays in
     // the left rail and each tab's small disclosure menu.
@@ -4596,11 +4597,11 @@
       const lbl=ts===CHAT_SID?t('chat_tab_label','闲聊'):ts.indexOf('new-')===0?t('new_sess_label','新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):ts.slice(0,8));
       const click=ts===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(ts)}')`;
       const fam=r&&termFamily(ts),root=fam&&fam.root,hasFamily=!!(fam&&(fam.kids||[]).length);
-      const ttl=ts===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||ts)+' · '+(isSub?`子卡 · ${(root&&root.name)||'Card family'}`:'主卡');
+      const ttl=ts===CHAT_SID?t('chat_tab_title','闲聊 · 不出卡的常驻会话'):(nm||ts)+' · '+(isSub?`子卡 · ${(root&&root.name)||'Card family'}`:'主卡')+(isOpen?'':' · 点击连接终端视图');
       const family=(hasFamily||isSub)?`<i class="tt-family" onclick="openTabFamily(event,'${esc(ts)}')" title="直接切换这个 family">⌄</i>`:'';
       const close=ts===CHAT_SID?`endTermOne(event,'${esc(ts)}')`:`endTermCardView(event,'${esc(v.key)}')`;
       const closeTitle=ts===CHAT_SID?'将闲聊移出工作集；保留常驻会话上下文':'关闭这一张 Card 视图';
-      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' closed'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${family}<b onclick="${close}" title="${closeTitle}">×</b></span>`;
+      return `<span class="ttab${on?' on':''}${isSub?' sub':''}${isOpen?'':' cold'}" data-card-id="${esc(v.key)}" data-sid="${esc(ts)}" onclick="${click}" title="${esc(ttl)}">${icon}<span class="tt-l">${lbl}</span>${family}<b onclick="${close}" title="${closeTitle}">×</b></span>`;
     }).join('');
     requestAnimationFrame(()=>{const on=tabsEl.querySelector('.ttab.on');if(!on)return;const left=on.offsetLeft,right=left+on.offsetWidth;if(left<tabsEl.scrollLeft)tabsEl.scrollLeft=left;else if(right>tabsEl.scrollLeft+tabsEl.clientWidth)tabsEl.scrollLeft=right-tabsEl.clientWidth;});
   }

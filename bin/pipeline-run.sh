@@ -18,7 +18,7 @@
 # invocations can interleave safely.
 #
 # Args:
-#   --sid <session_id>      Restrict Layer 1 to just this session
+#   --sid <session_id>      Restrict Layers 0/1 to this session (repeatable)
 #                           (canonical hook-driven path)
 #   --all-dirty             Sweep dirty sessions whose last_activity_at
 #                           is within HOT_HOURS (default 48h; widened via
@@ -42,12 +42,12 @@ SESSIONS_DIR="$CACHE_DIR/sessions"
 SUMMARIES_DIR="$CACHE_DIR/summaries"
 
 # Args
-SID=""
+SIDS=()
 ALL_DIRTY=0
 FORCE_CLASSIFY=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --sid) SID="$2"; shift 2 ;;
+    --sid) SIDS+=("$2"); shift 2 ;;
     --all-dirty) ALL_DIRTY=1; shift ;;
     --force-classify) FORCE_CLASSIFY=1; shift ;;
     *) echo "[pipeline] unknown arg: $1" >&2; exit 2 ;;
@@ -57,10 +57,10 @@ done
 # Require explicit scope. We do NOT default to "all-dirty" because on
 # a fresh install with N untracked sessions that would be a surprise
 # spend of N × ~$0.04.
-if [ -z "$SID" ] && [ "$ALL_DIRTY" -eq 0 ]; then
+if [ "${#SIDS[@]}" -eq 0 ] && [ "$ALL_DIRTY" -eq 0 ]; then
   cat >&2 <<EOF
 [pipeline] usage: pipeline-run.sh (one of)
-    --sid <session_id>     summarize a specific session (hook-triggered)
+    --sid <session_id>     summarize a specific session (repeatable)
     --all-dirty            sweep dirty sessions within HOT_HOURS
                            (CLAUDE_WORKTREE_HOT_HOURS to widen the window)
     --force-classify       additionally trigger Layer 2 at the end
@@ -73,7 +73,17 @@ echo "[pipeline] $(date -Iseconds) starting"
 # ---------- Layer 0: extract ------------------------------------------------
 
 echo "[pipeline] Layer 0: extract.py"
-python3 "$REPO_ROOT/bin/extract.py" || {
+if [ "${#SIDS[@]}" -gt 0 ]; then
+  EXTRACT_ARGS=()
+  for requested_sid in "${SIDS[@]}"; do
+    EXTRACT_ARGS+=(--sid "$requested_sid")
+  done
+  python3 "$REPO_ROOT/bin/extract.py" "${EXTRACT_ARGS[@]}"
+else
+  # Bash 3.2 + `set -u` treats an empty-array expansion as unbound. Keep the
+  # explicit all-dirty path argument-free instead of relying on that expansion.
+  python3 "$REPO_ROOT/bin/extract.py"
+fi || {
   echo "[pipeline] extract.py failed" >&2
   exit 1
 }
@@ -112,7 +122,11 @@ HOT_HOURS=${CLAUDE_WORKTREE_HOT_HOURS:-48}
 MAX_BATCH_REFRESH=${CLAUDE_WORKTREE_MAX_BATCH_REFRESH:-40}
 MIN_TURNS=${CLAUDE_WORKTREE_MIN_TURNS:-1}
 
-python3 - "$SESSIONS_DIR" "$SUMMARIES_DIR" "$SID" \
+REQUESTED_SIDS=""
+if [ "${#SIDS[@]}" -gt 0 ]; then
+  REQUESTED_SIDS=$(IFS=,; echo "${SIDS[*]}")
+fi
+python3 - "$SESSIONS_DIR" "$SUMMARIES_DIR" "$REQUESTED_SIDS" \
          "$HOT_HOURS" "$MAX_BATCH_REFRESH" "$MIN_TURNS" \
          > "$DIRTY_SIDS_FILE" <<'PY'
 import json, sys
@@ -121,7 +135,7 @@ from pathlib import Path
 
 sessions_dir = Path(sys.argv[1])
 summaries_dir = Path(sys.argv[2])
-restrict_sid = sys.argv[3] or None
+restrict_sids = [sid for sid in sys.argv[3].split(",") if sid]
 hot_hours = int(sys.argv[4])
 max_batch_refresh = int(sys.argv[5])
 min_turns = int(sys.argv[6])
@@ -139,10 +153,9 @@ def is_hot(la_str: str) -> bool:
         return False
 
 candidates = []
-if restrict_sid:
-    p = sessions_dir / f"{restrict_sid}.json"
-    if p.exists():
-        candidates = [p]
+if restrict_sids:
+    candidates = [sessions_dir / f"{sid}.json" for sid in restrict_sids
+                  if (sessions_dir / f"{sid}.json").exists()]
 else:
     candidates = list(sessions_dir.glob("*.json"))
 
@@ -165,14 +178,14 @@ for sj in candidates:
     la = d.get("last_activity_at") or ""
     # --sid (single-session, hook-driven) bypasses the hot filter — the
     # caller already knows it's the session of interest.
-    if restrict_sid or is_hot(la):
+    if restrict_sids or is_hot(la):
         dirty.append((la, sid))
     else:
         skipped_cold += 1
 
 dirty.sort(reverse=True)
 
-if not restrict_sid:
+if not restrict_sids:
     cap = max_batch_refresh
     if len(dirty) > cap:
         print(f"# {len(dirty)} dirty; capping to {cap}", file=sys.stderr)

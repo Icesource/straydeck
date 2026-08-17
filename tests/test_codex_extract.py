@@ -226,6 +226,116 @@ def test_process_codex_file_rebuilds_unchanged_legacy_summary_once(tmp_path, mon
     assert extract_mod.process_codex_file(rollout, state) is False
 
 
+def test_process_codex_file_reads_only_appended_records(tmp_path, monkeypatch):
+    rollout = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "SID-INCREMENTAL", "cwd": "/work"}},
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "first"}},
+    ])
+    sessions = tmp_path / "sessions"
+    monkeypatch.setattr(extract_mod, "SESSIONS_DIR", sessions)
+    state = {}
+    assert extract_mod.process_codex_file(rollout, state) is True
+    first_offset = state[str(rollout)]["offset"]
+
+    with rollout.open("a") as stream:
+        stream.write("\n" + json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "agent_message", "message": "second"},
+        }))
+
+    seen = []
+    original = cx.apply_rollout_record
+
+    def record(accumulator, row, record_index):
+        seen.append((row.get("type"), record_index))
+        return original(accumulator, row, record_index)
+
+    monkeypatch.setattr(cx, "apply_rollout_record", record)
+    assert extract_mod.process_codex_file(rollout, state) is True
+    # The inserted separator is a real blank JSONL record position; only the
+    # one appended non-empty record is parsed.
+    assert seen == [("event_msg", 3)]
+    assert state[str(rollout)]["offset"] > first_offset
+    saved = json.loads((sessions / "SID-INCREMENTAL.json").read_text())
+    assert saved["message_count"] == 2
+    assert saved["first_user_prompt"] == "first"
+    assert saved["last_assistant_summary"] == "second"
+
+
+def test_v3_state_seeds_incremental_accumulator_without_full_rollout_rebuild(
+        tmp_path, monkeypatch):
+    rollout = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "019f-aaaa-bbbb-cccc-dddd", "cwd": "/work"}},
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "existing"}},
+    ])
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    summary = extract_mod.SessionSummary(
+        session_id="019f-aaaa-bbbb-cccc-dddd",
+        agent="codex",
+        cwd="/work",
+        source_file=str(rollout),
+        message_count=1,
+        user_message_count=1,
+        first_user_prompt="existing",
+        recent_user_prompts=["existing"],
+    )
+    (sessions / f"{summary.session_id}.json").write_text(json.dumps(
+        extract_mod.asdict(summary)))
+    monkeypatch.setattr(extract_mod, "SESSIONS_DIR", sessions)
+    stat = rollout.stat()
+    state = {str(rollout): {
+        "mtime": stat.st_mtime,
+        "size": stat.st_size,
+        "offset": stat.st_size,
+        "summary_version": 3,
+    }}
+
+    assert extract_mod.process_codex_file(rollout, state) is False
+    upgraded = state[str(rollout)]
+    assert upgraded["summary_version"] == extract_mod._CODEX_SUMMARY_VERSION
+    assert upgraded["offset"] == stat.st_size
+    assert upgraded["codex_accumulator"]["first_user_prompt"] == "existing"
+    assert upgraded["codex_accumulator"]["previous_visible"][2] == "existing"
+
+
+def test_targeted_main_never_enumerates_unrelated_rollouts(tmp_path, monkeypatch):
+    target = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "target", "cwd": "/work"}},
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "only me"}},
+    ])
+    unrelated = tmp_path / "rollout-2026-08-17T00-00-00-unrelated.jsonl"
+    unrelated.write_text(json.dumps({
+        "type": "session_meta", "payload": {"id": "unrelated"},
+    }))
+    cache = tmp_path / "cache"
+
+    class NoClaudeTranscript:
+        def find_session(self, sid):
+            return None
+
+        def iter_sessions(self):
+            raise AssertionError("targeted extraction must not enumerate Claude history")
+
+    class TargetCodexTranscript:
+        def find_session(self, sid):
+            return target if sid == "target" else None
+
+        def iter_sessions(self):
+            raise AssertionError("targeted extraction must not enumerate Codex history")
+
+    monkeypatch.setattr(extract_mod, "CACHE_DIR", cache)
+    monkeypatch.setattr(extract_mod, "SESSIONS_DIR", cache / "sessions")
+    monkeypatch.setattr(extract_mod, "STATE_FILE", cache / "state.json")
+    monkeypatch.setattr(extract_mod, "_TRANSCRIPT", NoClaudeTranscript())
+    monkeypatch.setattr(extract_mod, "_CODEX_TRANSCRIPT", TargetCodexTranscript())
+    monkeypatch.setattr(extract_mod, "_codex_ingest_enabled", lambda: True)
+
+    assert extract_mod.main(["--sid", "target"]) == 0
+    assert (cache / "sessions" / "target.json").exists()
+    assert not (cache / "sessions" / "unrelated.json").exists()
+
+
 def test_codex_only_main_does_not_require_claude_projects_dir(tmp_path, monkeypatch):
     rollout = _write_rollout(tmp_path, [
         {"type": "session_meta", "timestamp": "2026-08-07T02:00:00Z",
@@ -310,17 +420,26 @@ def test_resources_come_from_agent_messages_not_tool_source_output(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# real fixtures: every rollout in ~/.codex parses without error
+# mixed-schema fixture: deterministic and isolated from user rollout history
 # --------------------------------------------------------------------------- #
 
-def test_all_real_rollouts_parse():
-    import glob
-    files = sorted(glob.glob(str(Path.home() / ".codex/sessions/**/*.jsonl"),
-                             recursive=True))
-    if not files:
-        return  # no codex history on this machine — skip silently
-    for f in files:
-        s = cx.summarize_rollout(f)
-        assert s["session_id"], f
-        assert isinstance(s["edited_files"], list)
-        assert isinstance(s["tools_used"], list)
+def test_mixed_rollout_schema_parses_without_user_history(tmp_path):
+    f = _write_rollout(tmp_path, [
+        {"type": "session_meta", "payload": {"id": "MIXED", "cwd": "/work"}},
+        {"type": "event_msg", "payload": {
+            "type": "user_message", "message": "legacy prompt"}},
+        {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+            "type": "AgentMessage", "content": [
+                {"type": "Text", "text": "current reply"},
+            ],
+        }}},
+        {"type": "response_item", "payload": {
+            "type": "custom_tool_call", "name": "apply_patch",
+            "input": "*** Begin Patch\n*** Update File: mixed.py\n*** End Patch",
+        }},
+    ])
+    summary = cx.summarize_rollout(f)
+    assert summary["session_id"] == "MIXED"
+    assert summary["message_count"] == 2
+    assert summary["edited_files"] == ["mixed.py"]
+    assert summary["tools_used"] == ["apply_patch"]
