@@ -3487,8 +3487,8 @@
         }
         if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
           // Durable tabs are navigation identities, not an instruction to
-          // attach every ttyd. The foreground frame is enough; cold tabs reconnect
-          // only when selected and a tiny LRU preserves recent local context.
+          // attach every ttyd at startup. Once the user explicitly connects a
+          // frame, keep that display client warm for this workbench lifetime.
           if(_foregroundTerminalPending===f.dataset.sid)_foregroundTerminalPending='';
           return;}
         if(checks===0||checks===3||checks===10){try{const w=f.contentWindow;if(w)w.dispatchEvent(new w.Event('resize'));}catch(_){}}
@@ -3519,7 +3519,7 @@
     // authoritative active sid at creation time; waiting for another
     // setActiveTerm call leaves the late iframe stacked above the active xterm.
     if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
-    stack.appendChild(f);touchTermFrame(sid);pruneTermFrames(modal,sid);return f;
+    stack.appendChild(f);return f;
   }
   function addTerm(sid,url,reused){
     const modal=getTermModal(),stack=modal.querySelector('.termstack');
@@ -3527,10 +3527,10 @@
     // 守卫、addTerm 在 await 后追加,期间 preWarmTerminals 也在恢复同组)会绕过各自的守卫 → 追加出
     // 第二个 iframe → setActiveTerm 两个都 display:block → 并排「分屏」。这里兜底。
     const old=stack.querySelector(`iframe[data-sid="${cssEsc(sid)}"]`);
-    if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);touchTermFrame(sid);pruneTermFrames(modal,sid);return old;}
+    if(old){if(old.dataset.pending)bindTermFrame(old,url,reused);return old;}
     const f=document.createElement('iframe'); f.className='termframe'; f.dataset.sid=sid;
     if(modal.dataset.sid&&modal.dataset.sid!==sid)f.classList.add('off');
-    stack.appendChild(f);bindTermFrame(f,url,reused);touchTermFrame(sid);pruneTermFrames(modal,sid);
+    stack.appendChild(f);bindTermFrame(f,url,reused);
     _termsSave();
     return f;
   }
@@ -3623,19 +3623,6 @@
     _termChannel.onmessage=()=>syncOpenTerminals();} }catch(_){}
   function announceTerminalsChanged(){try{if(_termChannel)_termChannel.postMessage('changed');}catch(_){} }
   function prioritizeTerminalList(_m,list){return list;}
-  const TERMINAL_FRAME_LIMIT=3,_termFrameUse=new Map();let _termFrameClock=0;
-  function touchTermFrame(sid){if(sid)_termFrameUse.set(sid,++_termFrameClock);}
-  function pruneTermFrames(m,preserveSid){
-    if(!m)return;
-    let frames=[...m.querySelectorAll('.termstack iframe')];
-    while(frames.length>TERMINAL_FRAME_LIMIT){
-      const victim=frames.filter(f=>f.dataset.sid!==preserveSid&&!f.dataset.pending)
-        .sort((a,b)=>(_termFrameUse.get(a.dataset.sid)||0)-(_termFrameUse.get(b.dataset.sid)||0))[0];
-      if(!victim)break;
-      _termFrameUse.delete(victim.dataset.sid);victim.remove();
-      frames=frames.filter(f=>f!==victim);
-    }
-  }
   function reconcileTermFrames(m,list,preferredActive){
     if(!m||!Array.isArray(list))return [];
     const live=new Set(list.map(t=>t&&t.sid).filter(s=>s&&!_closingTerms.has(s)));
@@ -3652,7 +3639,6 @@
     const opened=[],targetSid=preferred||_foregroundTerminalPending||m.dataset.sid||WORKBENCH.tabs().active||'';
     const target=list.find(t=>t&&t.sid===targetSid&&!_closingTerms.has(t.sid)&&t.url);
     if(target){const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(target.sid)}"]`);if(!f||f.dataset.pending){addTerm(target.sid,target.url,true);opened.push(target.sid);changed=true;}}
-    pruneTermFrames(m,targetSid);
     const frames=[...m.querySelectorAll('.termstack iframe')],durable=new Set(WORKBENCH.tabs().sids||[]);
     if(!frames.length){renderTermTabs(preferredActive||m.dataset.sid||WORKBENCH.tabs().active||'');return opened;}
     const hasPreferred=preferred&&frames.some(f=>f.dataset.sid===preferred);
@@ -4458,7 +4444,6 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
-    touchTermFrame(sid);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
     // A native child WebView sits above the DOM, so it must be hidden before a
@@ -4470,7 +4455,6 @@
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
-    pruneTermFrames(m,sid);
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     // Header = the user's focus set in durable order. Family context stays in
     // the left rail and each tab's small disclosure menu.

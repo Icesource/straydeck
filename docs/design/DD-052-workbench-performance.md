@@ -165,8 +165,10 @@ summary 内容，但同一文件修订不应在每个兜底快照中重复解析
 重连风险。因此 3.4 的决策升级为明确约束：没有新的反证前，不实现 iframe LRU 或
 后台标签淘汰。
 
-该结论已由 3.14 的新生产证据取代。这里保留原始测量，避免把一次旧对照误写成从未
-存在；现行约束是“标签全部持久，显示层前台 + 有界 LRU 驻留”。
+该结论后来由 3.14 的新生产证据重新打开，并曾短暂落成固定三帧 LRU；但该实验把后台
+ttyd 与资源请求同时屏蔽，无法隔离 iframe 的实际收益，且四卡工作集会产生确定性的循环
+重连。这里保留全部测量与试错证据；现行约束是“标签全部持久、冷启动只连 active、用户
+显式打开过的显示层持续保温”，不得再恢复隐藏的数量或时间淘汰。
 
 同一次诊断还确认，已经启动的 ttyd/xterm 实例不能通过修改
 `term.options.rendererType` 原地切换实际 renderer。生产中的旧 DOM adapter 必须等
@@ -320,12 +322,15 @@ ttyd/资源请求后只剩 3 个长任务、JS heap 由约 37.7 MiB 降至 16.5 
    workbench 才能请求精确 SID/仓库刷新；刷新时间戳可推进，但只有 code-location 或
    merge-status 投影实际变化时才增加 `git-status` 事件序号。
 4. Workbench 永久保留全部 revisioned tab 身份、顺序和 active。冷启动只连接 active
-   iframe；切卡时按需连接，并最多保留 current + 2 个最近 iframe。LRU 淘汰只移除
-   浏览器显示客户端，不关闭 tab、不停止 ttyd adapter/holder、不改变 Card、Session、
-   Runtime 或 Turn。
-5. 不使用定时器批量淘汰后台 iframe；有界淘汰只发生在显式连接/切换和权威终端集合
-   reconciliation 时。这样“最近切回”仍能保留 xterm 缓冲和输入上下文，冷标签则以
-   同一持久身份按需重连。
+   iframe，避免把持久导航意图误当成一次性预热全部 ttyd 的命令；用户显式打开一张卡后，
+   该 iframe、WebSocket、xterm 缓冲、滚动位置与输入上下文在当前工作面生命周期内持续
+   保温，直到用户关闭 tab、权威 adapter 消失或工作面退出。
+5. 不按数量或时间自动淘汰用户已经打开的 iframe。固定三帧 LRU 会在四卡工作集上形成
+   确定性的循环抖动，让每次切卡都重新加载 ttyd 页面、WebSocket 和 tmux 首帧。此前
+   37.7 MiB → 16.5 MiB 与长任务 13 → 3 的观测同时屏蔽了后台 ttyd 和资源请求，不能
+   单独证明 iframe 是全部收益来源；而更早的七帧/单帧同场景 CPU、GPU 对照没有显示
+   稳定收益。因而资源压力只能通过后续独立证据和显式释放动作处理，不能用隐藏淘汰
+   破坏用户已经建立的终端显示上下文。
 
 ## 4. 性能预算
 
@@ -338,8 +343,10 @@ ttyd/资源请求后只剩 3 个长任务、JS heap 由约 37.7 MiB 降至 16.5 
 - append-only 账本不得在文件未变化时重复全量解析；
 - 同一 summary 文件修订不得在每次 fallback 快照中重复解析；
 - 一个 API 响应不得为同一归档修订重复遍历目录树；
-- Workbench 必须保留全部持久 tab，但一个视图最多驻留 current + 2 个最近 iframe；
-- iframe LRU 只能回收显示客户端，不得关闭 tab、停止 adapter/holder 或改变生命周期；
+- Workbench 必须保留全部持久 tab，冷启动只连接 active；用户显式连接过的 iframe
+  在当前工作面生命周期内必须保持驻留，不得按数量或时间自动淘汰；
+- 显式释放终端显示层只能回收显示客户端，不得关闭 tab、停止 adapter/holder 或改变
+  Card、Session、Runtime、Turn 生命周期；
 - ttyd 显示层重建不得关闭 tab、kill holder、resume Session 或启动第二个 Agent；
 - 高频成功轮询不得默认写入持久请求日志，任何请求日志不得包含查询串凭证；
 - `/api/live`、SSE 和其他 UI 读路径不得消费 hook inbox 或重试 deferred envelope；
@@ -365,7 +372,8 @@ ttyd/资源请求后只剩 3 个长任务、JS heap 由约 37.7 MiB 降至 16.5 
 5. 浏览器：adapter URL 替换后 `sid`、活动标签和持久标签顺序不变；
 6. 组件回归：共享标签、资源阅读器和终端切换。
 7. Python：多个 SID marker 合成一次定向 pipeline，Codex 追加只读取新 records；
-8. 浏览器：四个持久 tab 仍全部可导航，但 iframe 驻留数不超过 3；
+8. 浏览器：四个持久 tab 冷启动只连接 active；依次显式打开四张后四个 iframe 均驻留，
+   循环切换与权威集合 reconciliation 不替换 iframe、不显示加载遮罩；
 9. Python：live snapshot 不调度 Git，未变化的定向刷新不增加事件序号。
 
 默认门禁的 transcript fixture 必须来自临时目录或仓库内合成数据，不得遍历用户

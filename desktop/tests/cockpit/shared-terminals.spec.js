@@ -1041,7 +1041,7 @@ test('fresh Opt 1 keeps background tabs cold after the requested terminal paints
   await expect(page.locator('.ttab[data-sid="background-card"]')).toHaveClass(/cold/);
 });
 
-test('terminal display residency is bounded while every durable tab remains navigable', async ({ page }) => {
+test('every explicitly opened terminal stays warm while cold startup remains lazy', async ({ page }) => {
   const terms = ['c1', 'c2', 'c3', 'c4'].map(sid => ({ sid, url: `about:blank#${sid}` }));
   await mount(page, {
     serverTerms: terms,
@@ -1052,9 +1052,21 @@ test('terminal display residency is bounded while every durable tab remains navi
   for (const sid of ['c2', 'c3', 'c4']) {
     await page.evaluate(async value => { await window.openTerminal(null, value); }, sid);
   }
-  expect(await page.locator('#termModal .termstack iframe').count()).toBeLessThanOrEqual(3);
+  await expect(page.locator('#termModal .termstack iframe')).toHaveCount(4);
   expect(await page.$$eval('#termModal .ttab', els => els.map(t => t.dataset.sid))).toEqual(['c1', 'c2', 'c3', 'c4']);
   await expect(page.locator('.ttab[data-sid="c4"]')).toHaveClass(/on/);
+
+  const preserved = await page.evaluate(async () => {
+    const before = new Map([...document.querySelectorAll('#termModal .termstack iframe')]
+      .map(frame => [frame.dataset.sid, frame]));
+    for (const sid of ['c1', 'c2', 'c3', 'c4', 'c1']) await window.openTerminal(null, sid);
+    await window.syncOpenTerminals();
+    return [...before].every(([sid, frame]) =>
+      document.querySelector(`#termModal .termstack iframe[data-sid="${sid}"]`) === frame);
+  });
+  expect(preserved).toBe(true);
+  await expect(page.locator('#termModal .termstack iframe')).toHaveCount(4);
+  await expect(page.locator('.term-loading')).toBeHidden();
 });
 
 test('clicking a card already rendered in Opt 1 is a pure activation with no loading flash', async ({ page }) => {
