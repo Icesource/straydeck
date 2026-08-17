@@ -150,6 +150,17 @@ The overlay:
 - registers only Opt-1/Opt-2/reload;
 - owns tray quit and terminates its board peer on a clean exit.
 
+The launcher or service manager which owns the Overlay runner is the desktop
+restart command owner. When the exact production role PID belongs to a launchd
+service whose arguments name this checkout's `desktop/dev/run-real.sh`,
+`stray restart` must kickstart that verified service and wait for a new Overlay
+and Board role-lock generation. It must not signal the Overlay child and then
+start a second unsupervised runner: a KeepAlive service would immediately
+replace the first child and race the second launcher for the same role locks.
+An unmanaged desktop retains the direct, exact-role fallback; process-name
+scans or a coalition label without the matching runner path are never ownership
+evidence.
+
 Crashes cannot create double writers:
 
 - a board crash loses only the board view; server state and overlay continue;

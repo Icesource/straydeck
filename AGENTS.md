@@ -200,6 +200,13 @@ the behavior on current `main`.
   exit when its Overlay parent exits. Isolated native tests use a distinct
   `STRAY_DESKTOP_INSTANCE`, port and shortcut set; never disable production
   role locks as the normal testing path.
+- A supervised desktop runner is the restart command owner. `stray restart`
+  must kickstart an exact launchd service only after the current role PID's
+  coalition and that service's arguments both identify this checkout's
+  `desktop/dev/run-real.sh`, then wait for a new Overlay/Board role generation.
+  Never signal a supervised Overlay child and concurrently `Popen` another
+  runner; KeepAlive will already be replacing it and the two launchers will
+  race for the same role locks.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.

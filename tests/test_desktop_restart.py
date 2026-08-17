@@ -37,6 +37,103 @@ def test_empty_shared_compatibility_lock_is_not_a_combined_owner(tmp_path):
         assert mod._role_owner("combined") is None
 
 
+def test_exact_exiting_owner_may_temporarily_lose_its_ps_command(tmp_path):
+    mod = _load()
+    path = tmp_path / "overlay.lock"
+    path.write_text("101")
+
+    with (
+        mock.patch.object(mod, "_role_lock", return_value=path),
+        mock.patch.object(mod.fcntl, "flock", side_effect=BlockingIOError),
+        mock.patch.object(mod, "_pid_command", return_value=""),
+    ):
+        assert mod._role_owner("overlay", expected_exiting_pid=101) == 101
+        try:
+            mod._role_owner("overlay")
+        except RuntimeError as error:
+            assert "unexpected pid 101: unknown" in str(error)
+        else:
+            raise AssertionError("an untrusted unknown lock owner must be rejected")
+
+
+def test_launchd_job_requires_exact_runner_identity():
+    mod = _load()
+    target = f"gui/{mod.os.getuid()}/com.claude-stray.desktop.manual"
+    process_info = mock.Mock(
+        returncode=0,
+        stdout="""resource coalition = {
+            ID = 42
+            name = com.claude-stray.desktop.manual
+        }""",
+    )
+    service_info = mock.Mock(
+        returncode=0,
+        stdout=f"""program = /usr/bin/env
+        arguments = {{
+            /usr/bin/env
+            /bin/bash
+            {mod.RUNNER}
+        }}
+        pid = 90""",
+    )
+
+    with (
+        mock.patch.object(mod.shutil, "which", return_value="/bin/launchctl"),
+        mock.patch.object(mod.subprocess, "run", side_effect=[process_info, service_info]),
+    ):
+        assert mod._launchd_job_for_host(101) == (target, 90)
+
+
+def test_launchd_job_without_exact_runner_is_not_authority():
+    mod = _load()
+    process_info = mock.Mock(
+        returncode=0,
+        stdout="""resource coalition = {
+            ID = 42
+            name = com.claude-stray.desktop.manual
+        }""",
+    )
+    service_info = mock.Mock(
+        returncode=0,
+        stdout="""arguments = {
+            /usr/bin/env
+            /bin/bash
+            /tmp/another-project/desktop/dev/run-real.sh
+        }""",
+    )
+
+    with (
+        mock.patch.object(mod.shutil, "which", return_value="/bin/launchctl"),
+        mock.patch.object(mod.subprocess, "run", side_effect=[process_info, service_info]),
+    ):
+        assert mod._launchd_job_for_host(101) is None
+
+
+def test_supervised_restart_kickstarts_owner_without_signalling_or_spawning(tmp_path):
+    mod = _load()
+    old = {"overlay": 101, "board": 102}
+    new = {"overlay": 201, "board": 202}
+    target = f"gui/{mod.os.getuid()}/com.claude-stray.desktop.manual"
+
+    with (
+        mock.patch.object(mod.sys, "platform", "darwin"),
+        mock.patch.object(mod, "production_hosts", return_value=old),
+        mock.patch.object(mod, "_supervised_desktop", return_value=(target, 90)),
+        mock.patch.object(mod, "_kickstart_launchd_desktop", return_value=(True, "")) as kickstart,
+        mock.patch.object(mod, "_wait_roles_replaced", return_value=new),
+        mock.patch.object(mod.os, "kill") as kill,
+        mock.patch.object(mod.subprocess, "Popen") as popen,
+    ):
+        ok, detail = mod.restart()
+
+    assert ok, detail
+    assert "desktop supervisor restarted" in detail
+    assert "overlay=201" in detail and "board=202" in detail
+    kickstart.assert_called_once_with(target)
+    kill.assert_not_called()
+    popen.assert_not_called()
+
+
 def test_restart_retires_overlay_and_waits_for_new_split_roles(tmp_path):
     mod = _load()
     old = {"overlay": 101, "board": 102}
@@ -50,6 +147,7 @@ def test_restart_retires_overlay_and_waits_for_new_split_roles(tmp_path):
         mock.patch.object(mod, "DESKTOP_LOG", log_path),
         mock.patch.object(mod, "LOG_DIR", tmp_path),
         mock.patch.object(mod, "production_hosts", return_value=old),
+        mock.patch.object(mod, "_supervised_desktop", return_value=None),
         mock.patch.object(mod, "_wait_roles_gone", return_value={}),
         mock.patch.object(mod, "_wait_roles_ready", return_value=new),
         mock.patch.object(mod.os, "kill") as kill,
@@ -77,6 +175,7 @@ def test_restart_repairs_only_an_exact_orphan_board(tmp_path):
         mock.patch.object(mod, "DESKTOP_LOG", tmp_path / "desktop.log"),
         mock.patch.object(mod, "LOG_DIR", tmp_path),
         mock.patch.object(mod, "production_hosts", return_value=old),
+        mock.patch.object(mod, "_supervised_desktop", return_value=None),
         mock.patch.object(mod, "_wait_roles_gone", side_effect=[old, {}]),
         mock.patch.object(mod, "_wait_roles_ready", return_value=new),
         mock.patch.object(mod.os, "kill") as kill,
