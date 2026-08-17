@@ -232,7 +232,7 @@ def test_codex_stop_waits_for_matching_task_complete_and_persists_transcript(
     payload["hook_event_name"] = "Stop"
     hook.record_payload(payload, "codex")
     result = _drain(tmp_path, store)
-    assert result["deduplicated"] == 1
+    assert result["deferred"] == 1
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
     assert any(
         event["type"] == "CandidateStopIgnored"

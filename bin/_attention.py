@@ -27,6 +27,8 @@ from _driver_identity import exact_runtime_nonce
 INBOX_VERSION = 1
 UNRESOLVED_TTL_SECS = 24 * 60 * 60
 CODEX_STOP_SETTLE_SECS = 3.0
+CODEX_STOP_CONFIRM_SECS = 15.0
+CODEX_STOP_RETRY_SECS = 1.0
 CODEX_TASK_TAIL_BYTES = 1024 * 1024
 _CODEX_TASK_STATE_CACHE: dict[tuple[str, int, int, str], str | None] = {}
 _CODEX_LATEST_TASK_CACHE: dict[str, dict[str, Any]] = {}
@@ -534,6 +536,30 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                         observed_at=str(envelope.get("observed_at") or _now()),
                         event_id=event_id + "::candidate-stop",
                     )
+                    # Codex renders the final assistant message before it
+                    # durably appends the matching ``task_complete`` row.  A
+                    # single Stop can therefore reach Stray during that gap.
+                    # Keep that exact causal envelope as a durable retry
+                    # marker for a short bounded window; consuming it here
+                    # would lose the only wake-up and leave the Turn running
+                    # forever.  A durable abort is already conclusive, while
+                    # an intermediate/unconfirmed Stop expires harmlessly.
+                    confirm_remaining = CODEX_STOP_CONFIRM_SECS - (
+                        time.time() - _event_epoch(envelope)
+                    )
+                    if (terminal_state != "aborted"
+                            and confirm_remaining > 0):
+                        result["deferred"] += 1
+                        result["_deferred_files"].append(path.name)
+                        retry_after = min(
+                            CODEX_STOP_RETRY_SECS, confirm_remaining,
+                        )
+                        current_retry = result.get("_retry_after")
+                        result["_retry_after"] = (
+                            retry_after if current_retry is None
+                            else min(float(current_retry), retry_after)
+                        )
+                        continue
                     path.unlink(missing_ok=True)
                     result["deduplicated"] += 1
                     continue

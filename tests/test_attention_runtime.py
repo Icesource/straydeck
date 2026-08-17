@@ -143,6 +143,79 @@ def test_candidate_stop_uses_short_owner_retry_instead_of_unbound_cadence(tmp_pa
     )
 
 
+def test_single_codex_stop_is_rechecked_when_task_complete_arrives_late(
+        tmp_path, monkeypatch):
+    """One Stop must survive the render-to-task_complete durability gap."""
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    monkeypatch.setattr(_attention, "CODEX_STOP_CONFIRM_SECS", 15)
+    monkeypatch.setattr(_attention, "CODEX_STOP_RETRY_SECS", 1)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="延迟完成卡", agent="codex", cwd="/repo",
+        idempotency_key="late-task-complete",
+    )
+    store.bind_session(
+        sid="sid-late-complete", agent="codex", source="external",
+        card_id=created["card_id"], event_id="bind-late-complete",
+    )
+    runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::late-complete", runtime_nonce=exact_runtime_nonce(
+            generation=created["generation"], agent="codex", driver_pid=701,
+            driver_started_at="Mon Aug 11 10:00:01 2026",
+            holder_id="holder::late-complete",
+        ),
+        event_id="runtime-late-complete",
+    )
+    turn_id = "turn-late-complete"
+    store.apply_lifecycle(
+        created["card_id"], "TurnStarted",
+        runtime_id=runtime["id"], turn_id=turn_id,
+        event_id="start-late-complete",
+    )
+    transcript = tmp_path / "late-complete.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": turn_id},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-late-complete", agent="codex",
+        event="Stop", status="done_unread", event_id="stop-late-complete",
+        transcript_path=str(transcript), turn_id=turn_id,
+    )
+    _reset_scheduler_state()
+    with (
+        mock.patch.object(serve, "CACHE_DIR", tmp_path),
+        mock.patch.object(serve, "_control_store", return_value=store),
+        mock.patch.object(serve, "_bind_captured_sessions", return_value=[]),
+        mock.patch.object(
+            serve, "_attention_holder_identity_resolver",
+            return_value=_proof(
+                created, sid="sid-late-complete", holder="holder::late-complete",
+            ),
+        ),
+    ):
+        first = serve._drain_attention_inbox(retry_deferred=True)
+        assert first["deferred"] == 1
+        assert store.public_state(created["card_id"])["attention_phase"] == "running"
+
+        with transcript.open("a") as handle:
+            handle.write(json.dumps({
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "turn_id": turn_id},
+            }) + "\n")
+        # Model the next owner tick after the short retry deadline. No second
+        # Hook is enqueued: the original Stop is the durable wake-up.
+        serve._ATTENTION_DRAIN_STATE["retry_at"] = 0.0
+        second = serve._drain_attention_inbox()
+
+    assert second["applied"] == 1
+    assert store.public_state(created["card_id"])["attention_phase"] == "done_unread"
+    assert not list((tmp_path / "hook-inbox" / "attention" / "pending").glob("*.json"))
+
+
 def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
         tmp_path, monkeypatch):
     monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
@@ -187,7 +260,7 @@ def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
     )
 
     assert resolved == ["sid-resumed"]
-    assert result["deduplicated"] == 1
+    assert result["deferred"] == 1
     assert store.public_state(created["card_id"])["attention_phase"] == "running"
     assert any(
         event["type"] == "CandidateStopIgnored"
