@@ -1,0 +1,442 @@
+<!doctype html>
+<!--
+  Stray 注意力驾驶舱 · 行动优先原型 v1
+
+  已确认的假设：
+  - 这是给同时维护多张 Claude Code / Codex 卡片的桌面用户使用的主看板。
+  - 首屏最重要的问题不是「有哪些项目」，而是「现在什么需要我」。
+  - 折叠可以隐藏描述，不可以隐藏任何会改变下一步动作的后代状态。
+  - 绿色只表达真正完成；橙色表达等待用户；紫色表达 AI 已完成、等待验收；青色表达 Agent 运行中。
+
+  设计取舍：
+  - 保留现有产品的暗色驾驶舱、等宽标题、项目树和具体下一步文案。
+  - 移除常驻脑图、悬浮注意力岛和宠物气泡，避免重复与遮挡。
+  - 主体改为「稳定索引 + 当前焦点」两栏，利用宽屏而不让正文行过长。
+  - 提供行动优先 / 按项目两种排序，但卡片身份和项目折叠状态保持稳定。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stray · 行动优先驾驶舱原型</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#111114;
+  --top:#131317;
+  --surface:#17171c;
+  --surface-2:#1c1c22;
+  --surface-3:#212128;
+  --hover:#24242c;
+  --line:#2b2b33;
+  --line-soft:#232329;
+  --text:#e8e6e2;
+  --dim:#aaa7a2;
+  --muted:#737178;
+  --faint:#525159;
+  --need:#ffb454;
+  --need-bg:rgba(255,180,84,.075);
+  --need-line:rgba(255,180,84,.38);
+  --review:#a99af4;
+  --review-bg:rgba(169,154,244,.075);
+  --review-line:rgba(169,154,244,.36);
+  --run:#58d3b7;
+  --run-bg:rgba(88,211,183,.07);
+  --run-line:rgba(88,211,183,.34);
+  --done:#6fc28b;
+  --done-bg:rgba(111,194,139,.07);
+  --sans:"Avenir Next","PingFang SC","Hiragino Sans GB",sans-serif;
+  --mono:"IBM Plex Mono","SFMono-Regular",Menlo,monospace;
+  --ease:cubic-bezier(.2,.75,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;-webkit-font-smoothing:antialiased}
+button{font:inherit}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--run);outline-offset:2px}
+.topbar{
+  height:66px;position:sticky;top:0;z-index:20;display:grid;
+  grid-template-columns:minmax(250px,1fr) auto minmax(250px,1fr);align-items:center;
+  gap:22px;padding:0 30px;background:color-mix(in srgb,var(--top) 93%,transparent);
+  border-bottom:1px solid var(--line);backdrop-filter:blur(16px) saturate(130%);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand img{width:23px;height:23px;border-radius:6px;box-shadow:0 0 18px rgba(255,180,84,.14)}
+.brand-name{font:600 14px var(--mono);letter-spacing:.045em;color:var(--text)}
+.brand-sub{font-size:12px;color:var(--muted);white-space:nowrap}
+.top-status{display:flex;align-items:center;gap:3px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.top-status button{display:flex;align-items:baseline;gap:6px;height:34px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:var(--dim);cursor:pointer}
+.top-status button:hover{background:var(--hover)}
+.top-status strong{font:650 16px var(--mono)}
+.top-status span{font-size:11.5px;white-space:nowrap}
+.top-status .need strong,.top-status .need span{color:var(--need)}
+.top-status .review strong,.top-status .review span{color:var(--review)}
+.top-status .run strong{color:var(--run)}
+.top-status .quiet strong{color:var(--muted)}
+.top-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px}
+.square-btn,.new-btn{height:34px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
+.square-btn{width:34px;font:15px var(--mono)}
+.square-btn:hover{background:var(--surface-2);color:var(--text)}
+.new-btn{padding:0 14px;border-color:var(--run-line);background:var(--run-bg);color:var(--run);font-size:12.5px;font-weight:650}
+.new-btn:hover{border-color:var(--run);background:rgba(88,211,183,.12)}
+
+.shell{width:min(1380px,calc(100vw - 48px));margin:0 auto;padding:28px 0 64px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:30px;margin:0 2px 22px}
+.eyebrow{font:600 10.5px var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--need);margin-bottom:8px}
+.hero h1{margin:0;font-size:23px;line-height:1.25;font-weight:640;letter-spacing:-.025em;text-wrap:balance}
+.hero p{margin:7px 0 0;color:var(--muted);font-size:12.5px;line-height:1.6;text-wrap:pretty}
+.hero-meta{text-align:right;font:11px var(--mono);color:var(--faint);line-height:1.8}
+.hero-meta b{color:var(--dim);font-weight:500}
+
+.decision-queue{display:grid;grid-template-columns:132px repeat(3,minmax(0,1fr));border:1px solid var(--line);background:var(--surface);margin-bottom:18px}
+.queue-label{display:flex;flex-direction:column;justify-content:center;padding:16px 18px;border-right:1px solid var(--line);background:var(--need-bg)}
+.queue-label strong{font-size:13px;color:var(--need);font-weight:650}
+.queue-label span{margin-top:5px;font:10px var(--mono);color:var(--muted)}
+.queue-item{display:grid;grid-template-columns:9px minmax(0,1fr) auto;align-items:center;gap:11px;min-height:72px;padding:13px 16px;border-right:1px solid var(--line-soft);cursor:pointer;transition:background .15s var(--ease)}
+.queue-item:last-child{border-right:0}
+.queue-item:hover,.queue-item.on{background:var(--surface-2)}
+.queue-dot{width:8px;height:8px;border-radius:50%;background:var(--need);box-shadow:0 0 9px rgba(255,180,84,.35)}
+.queue-item.review .queue-dot{background:var(--review);box-shadow:0 0 9px rgba(169,154,244,.32)}
+.queue-copy{min-width:0}
+.queue-copy strong{display:block;font-size:13px;font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queue-copy span{display:block;margin-top:4px;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queue-time{font:10.5px var(--mono);color:var(--faint)}
+
+.viewbar{display:flex;align-items:center;gap:11px;margin-bottom:14px}
+.segmented{display:flex;border:1px solid var(--line);border-radius:7px;padding:3px;background:var(--surface)}
+.segmented button{height:29px;padding:0 12px;border:0;border-radius:5px;background:transparent;color:var(--muted);font-size:11.5px;cursor:pointer}
+.segmented button.on{background:var(--surface-3);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.view-hint{font-size:11.5px;color:var(--faint)}
+.view-hint b{color:var(--dim);font-weight:500}
+.view-spacer{flex:1}
+.filter{height:31px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font-size:11.5px;cursor:pointer}
+.filter:hover{color:var(--text);background:var(--surface)}
+
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px;align-items:start}
+.project-list{min-width:0}
+.section-cap{display:flex;align-items:center;gap:10px;height:28px;padding:0 3px;margin:1px 0 7px;color:var(--faint);font:10px var(--mono);letter-spacing:.11em;text-transform:uppercase}
+.section-cap::after{content:"";height:1px;background:var(--line-soft);flex:1}
+
+.project{border-top:1px solid var(--line-soft)}
+.project:last-child{border-bottom:1px solid var(--line-soft)}
+.project.open{margin:8px 0;border:1px solid var(--line);background:var(--surface);box-shadow:0 10px 28px rgba(0,0,0,.12)}
+.project-head{width:100%;min-height:62px;display:grid;grid-template-columns:28px 10px minmax(150px,210px) minmax(0,1fr) auto 45px;align-items:center;gap:13px;padding:9px 13px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.project-head:hover{background:var(--surface-2)}
+.project.open .project-head{border-bottom:1px solid var(--line)}
+.disclosure{width:28px;height:28px;display:grid;place-items:center;color:var(--muted);font:15px var(--mono);transition:transform .18s var(--ease)}
+.project.open .disclosure{transform:rotate(90deg)}
+.project-state{width:8px;height:8px;border-radius:50%;background:var(--need);box-shadow:0 0 8px rgba(255,180,84,.35)}
+.project[data-state="review"] .project-state{background:var(--review);box-shadow:0 0 8px rgba(169,154,244,.32)}
+.project-title{min-width:0}
+.project-title strong{display:block;font:600 13px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-title span{display:block;margin-top:4px;color:var(--faint);font-size:10.5px}
+.rollups{display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden}
+.rollup{display:inline-flex;align-items:center;gap:5px;height:25px;padding:0 8px;border:1px solid var(--line);background:var(--surface-2);color:var(--dim);font:10.5px var(--mono);white-space:nowrap}
+.rollup i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.rollup.need{color:var(--need);border-color:var(--need-line);background:var(--need-bg)}
+.rollup.review{color:var(--review);border-color:var(--review-line);background:var(--review-bg)}
+.rollup.run{color:var(--run);border-color:var(--run-line);background:var(--run-bg)}
+.rollup.done{color:var(--done)}
+.project-next{min-width:0;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-age{font:10.5px var(--mono);color:var(--faint);text-align:right}
+.project[data-state="needs"] .project-age{color:var(--need)}
+
+.card-tree{padding:6px 12px 11px 55px;position:relative}
+.card-tree::before{content:"";position:absolute;left:36px;top:0;bottom:17px;width:1px;background:var(--line)}
+.card-row{position:relative;display:grid;grid-template-columns:10px minmax(190px,250px) minmax(200px,1fr) auto auto;align-items:center;gap:13px;min-height:52px;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.card-row:last-child{border-bottom:0}
+.card-row::before{content:"";position:absolute;left:-19px;top:50%;width:19px;height:1px;background:var(--line)}
+.card-row:hover,.card-row.selected{background:var(--surface-2)}
+.card-state{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.card-row[data-state="needs"] .card-state{background:var(--need);box-shadow:0 0 8px rgba(255,180,84,.3)}
+.card-row[data-state="review"] .card-state{background:var(--review);box-shadow:0 0 8px rgba(169,154,244,.28)}
+.card-row[data-state="running"] .card-state{background:var(--run);box-shadow:0 0 0 3px rgba(88,211,183,.08);animation:pulse 1.8s ease-in-out infinite}
+.card-row[data-state="done"] .card-state{background:var(--done)}
+@keyframes pulse{50%{opacity:.45;transform:scale(.8)}}
+.card-name{min-width:0}
+.card-name strong{display:block;font-size:13px;font-weight:590;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-name span{display:flex;align-items:center;gap:6px;margin-top:4px;color:var(--faint);font-size:10.5px}
+.agent{display:inline-flex;align-items:center;height:18px;padding:0 5px;border:1px solid var(--line);font:9px var(--mono);letter-spacing:.04em;color:var(--dim)}
+.agent.codex{color:#8fb8f2;border-color:rgba(143,184,242,.28)}
+.agent.claude{color:#c3aaa0;border-color:rgba(195,170,160,.28)}
+.card-next{min-width:0;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-row[data-state="needs"] .card-next{color:var(--need)}
+.card-row[data-state="review"] .card-next{color:var(--review)}
+.card-row[data-state="done"] .card-next{color:var(--done)}
+.row-badge{height:23px;display:inline-flex;align-items:center;padding:0 7px;border:1px solid var(--line);color:var(--muted);font:9.5px var(--mono);white-space:nowrap}
+.row-badge.merge{color:var(--need);border-color:var(--need-line);background:var(--need-bg)}
+.row-badge.review{color:var(--review);border-color:var(--review-line);background:var(--review-bg)}
+.row-badge.done{color:var(--done)}
+.row-action{height:32px;min-width:68px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--dim);font-size:11px;cursor:pointer;white-space:nowrap}
+.row-action:hover{border-color:var(--run-line);color:var(--text);background:var(--run-bg)}
+.card-row[data-state="needs"] .row-action{border-color:var(--need-line);color:var(--need);background:var(--need-bg)}
+.card-row[data-state="review"] .row-action{border-color:var(--review-line);color:var(--review);background:var(--review-bg)}
+
+.attention-view .project[data-priority="3"]{order:1}
+.attention-view .project[data-priority="2"]{order:2}
+.attention-view .project[data-priority="1"]{order:3}
+.attention-view .project-list{display:flex;flex-direction:column}
+.attention-view .section-cap{order:0}
+.attention-view .archive-line{order:99}
+.project-view .decision-queue{grid-template-columns:132px repeat(3,minmax(0,1fr));opacity:.78}
+
+.focus-panel{position:sticky;top:88px;border:1px solid var(--line);background:var(--surface)}
+.focus-head{padding:16px 18px 14px;border-bottom:1px solid var(--line)}
+.focus-kicker{display:flex;align-items:center;gap:7px;color:var(--review);font:10px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.focus-kicker i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.focus-head h2{margin:9px 0 5px;font-size:17px;line-height:1.35;font-weight:640;text-wrap:balance}
+.focus-head p{margin:0;color:var(--muted);font-size:11.5px}
+.focus-body{padding:14px 18px 18px}
+.focus-block{padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.focus-block:first-child{padding-top:2px}
+.focus-label{font:9.5px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+.focus-value{font-size:12.5px;line-height:1.65;color:var(--dim);text-wrap:pretty}
+.focus-value.emphasis{color:var(--text);font-size:13px}
+.focus-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+.meta-box{padding:8px 9px;background:var(--surface-2);border:1px solid var(--line-soft)}
+.meta-box span{display:block;font:9px var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.06em}
+.meta-box b{display:block;margin-top:4px;font:500 10.5px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.focus-actions{display:flex;gap:8px;margin-top:16px}
+.primary-action,.secondary-action{height:38px;border-radius:7px;cursor:pointer;font-size:12px;font-weight:620}
+.primary-action{flex:1;border:1px solid var(--review-line);background:var(--review-bg);color:var(--review)}
+.secondary-action{width:42px;border:1px solid var(--line);background:transparent;color:var(--muted)}
+.primary-action:hover{border-color:var(--review);background:rgba(169,154,244,.13)}
+.secondary-action:hover{color:var(--text);background:var(--surface-2)}
+.focus-principle{display:flex;gap:9px;margin-top:14px;padding:11px;border-top:1px solid var(--line);color:var(--faint);font-size:10.5px;line-height:1.55}
+.focus-principle i{flex:none;width:3px;background:var(--need);opacity:.65}
+
+.archive-line{display:grid;grid-template-columns:28px minmax(160px,210px) 1fr auto;gap:13px;align-items:center;min-height:48px;margin-top:16px;padding:0 13px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);color:var(--muted);cursor:pointer}
+.archive-line:hover{background:var(--surface)}
+.archive-line strong{font-size:12px;font-weight:580;color:var(--dim)}
+.archive-line span{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.archive-line em{font:10px var(--mono);font-style:normal;color:var(--faint)}
+
+.toast{position:fixed;left:50%;bottom:26px;z-index:50;transform:translate(-50%,20px);opacity:0;pointer-events:none;padding:10px 14px;border:1px solid var(--line);border-radius:7px;background:#24242b;color:var(--text);box-shadow:0 14px 45px rgba(0,0,0,.42);font-size:11.5px;transition:.22s var(--ease)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:1180px){
+  .topbar{grid-template-columns:1fr auto}.top-status{display:none}
+  .workspace{grid-template-columns:minmax(0,1fr) 300px}
+  .decision-queue{grid-template-columns:120px repeat(2,minmax(0,1fr))}.queue-item:last-child{display:none}
+  .project-head{grid-template-columns:28px 10px minmax(145px,190px) minmax(0,1fr) 42px}.project-next{display:none}
+  .card-row{grid-template-columns:10px minmax(170px,220px) minmax(160px,1fr) auto}.row-badge{display:none}
+}
+@media(max-width:900px){
+  .shell{width:min(760px,calc(100vw - 28px));padding-top:20px}
+  .hero-meta{display:none}.workspace{grid-template-columns:1fr}.focus-panel{position:static;order:-1}
+  .decision-queue{grid-template-columns:110px 1fr}.queue-item:nth-of-type(n+3){display:none}
+  .project-head{grid-template-columns:28px 10px minmax(140px,190px) minmax(0,1fr) 42px}.project-next{display:none}
+  .focus-body{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}.focus-actions,.focus-principle{grid-column:1/-1}
+}
+@media(max-width:650px){
+  .topbar{height:58px;padding:0 14px}.brand-sub,.square-btn{display:none}.new-btn{padding:0 10px}
+  .shell{width:calc(100vw - 20px);padding-top:15px}.hero{display:block;margin-bottom:15px}.hero h1{font-size:20px}.hero p{font-size:11.5px}
+  .decision-queue{display:block}.queue-label{min-height:50px;border-right:0;border-bottom:1px solid var(--line)}.queue-item{min-height:62px;border-right:0}
+  .view-hint,.filter{display:none}.project-head{grid-template-columns:28px 9px minmax(105px,1fr) auto 36px;gap:8px;padding:7px}.project-next{display:none}.project-age{font-size:9.5px}
+  .rollups{justify-content:flex-end}.rollup{max-width:116px;overflow:hidden;text-overflow:ellipsis}.rollup:nth-child(n+2){display:none}
+  .card-tree{padding-left:38px}.card-tree::before{left:25px}.card-row{grid-template-columns:9px minmax(120px,1fr) auto;gap:9px}.card-row::before{left:-13px;width:13px}.card-next,.row-badge{display:none}.row-action{min-width:58px}
+  .focus-body{display:block}.focus-meta{grid-template-columns:1fr 1fr}
+  .archive-line{grid-template-columns:22px 1fr auto}.archive-line span{display:none}
+}
+</style>
+</head>
+<body class="attention-view">
+<header class="topbar">
+  <div class="brand">
+    <img src="../src-tauri/icons/32x32.png" alt="Stray">
+    <span class="brand-name">stray</span>
+    <span class="brand-sub">· 注意力驾驶舱</span>
+  </div>
+  <nav class="top-status" aria-label="当前注意力状态">
+    <button class="need" data-toast="筛选：3 项正在等待你"><strong>3</strong><span>等你</span></button>
+    <button class="review" data-toast="筛选：4 项等待验收"><strong>4</strong><span>待验收</span></button>
+    <button class="run" data-toast="筛选：0 个 Agent 正在运行"><strong>0</strong><span>AI 在跑</span></button>
+    <button class="quiet" data-toast="其余 7 张卡片保持活跃"><strong>7</strong><span>活跃</span></button>
+  </nav>
+  <div class="top-actions">
+    <button class="square-btn" data-toast="已刷新本机状态" aria-label="刷新">↻</button>
+    <button class="new-btn" data-toast="新建任务入口">＋ 新建任务</button>
+  </div>
+</header>
+
+<main class="shell">
+  <section class="hero">
+    <div>
+      <div class="eyebrow">Now · 需要你亲自处理</div>
+      <h1>先处理 3 件事，其余工作保持原位。</h1>
+      <p>只有会改变下一步动作的信号进入这里；运行正常和已完成的卡片不会争抢注意力。</p>
+    </div>
+    <div class="hero-meta">本机状态 · <b>刚刚同步</b><br>按行动优先排序 · 14:57</div>
+  </section>
+
+  <section class="decision-queue" id="attentionQueue" aria-label="当前行动队列">
+    <div class="queue-label"><strong>现在需要你</strong><span>3 ACTIONS</span></div>
+    <article class="queue-item on" data-select="resource-redesign">
+      <i class="queue-dot"></i><div class="queue-copy"><strong>处理外部资源设计分支</strong><span>17 项未合并 · stray 长期主卡</span></div><time class="queue-time">4h</time>
+    </article>
+    <article class="queue-item" data-select="aurn-review">
+      <i class="queue-dot"></i><div class="queue-copy"><strong>确认并评审 MR 29065444</strong><span>HSF AURN 资源模型评论</span></div><time class="queue-time">22h</time>
+    </article>
+    <article class="queue-item review" data-select="terminal-review">
+      <i class="queue-dot"></i><div class="queue-copy"><strong>验收新用户首次卡片生成</strong><span>AI 已完成 · 等待体验确认</span></div><time class="queue-time">36m</time>
+    </article>
+  </section>
+
+  <div class="viewbar">
+    <div class="segmented" aria-label="看板排序">
+      <button class="on" data-view="attention">行动优先</button>
+      <button data-view="project">按项目</button>
+    </div>
+    <span class="view-hint" id="viewHint"><b>行动信号上浮</b>，项目与卡片身份保持稳定</span>
+    <span class="view-spacer"></span>
+    <button class="filter" data-toast="筛选器：全部 Agent、全部状态">筛选 · 全部</button>
+  </div>
+
+  <div class="workspace">
+    <section class="project-list" id="projectList" aria-label="项目和卡片">
+      <div class="section-cap">活跃项目 · 5</div>
+
+      <article class="project" data-project="hsf" data-state="needs" data-priority="2">
+        <button class="project-head" aria-expanded="false">
+          <span class="disclosure">›</span><i class="project-state"></i>
+          <span class="project-title"><strong>hsf-workspace</strong><span>3 张主卡 · 5 张子卡</span></span>
+          <span class="rollups"><span class="rollup need"><i></i>2 等你</span><span class="rollup review"><i></i>1 待验收</span><span class="rollup run"><i></i>1 子卡在跑</span></span>
+          <span class="project-next">确认 MR 29065444；关闭旧 MR 并标记取代</span><time class="project-age">22h</time>
+        </button>
+        <div class="card-tree" hidden>
+          <div class="card-row" data-state="needs" data-select="aurn-review"><i class="card-state"></i><span class="card-name"><strong>HSF AURN 资源模型评论</strong><span><b class="agent claude">CLAUDE</b> 主卡</span></span><span class="card-next">确认并评审 MR 29065444</span><span class="row-badge">MR 29065444</span><button class="row-action">处理</button></div>
+          <div class="card-row" data-state="needs" data-select="mr-cleanup"><i class="card-state"></i><span class="card-name"><strong>MR 与工作项梳理</strong><span><b class="agent codex">CODEX</b> 主卡 · 3 子卡</span></span><span class="card-next">关闭 MR 28968218，并标记由 MR 27472365 取代</span><span class="row-badge merge">2 待处理</span><button class="row-action">处理</button></div>
+          <div class="card-row" data-state="review" data-select="triple-context"><i class="card-state"></i><span class="card-name"><strong>Triple Context MR 跟进</strong><span><b class="agent codex">CODEX</b> 子卡</span></span><span class="card-next">CI 已完成，等待最终验收</span><span class="row-badge review">待验收</span><button class="row-action">验收</button></div>
+          <div class="card-row" data-state="running" data-select="virtual-thread"><i class="card-state"></i><span class="card-name"><strong>虚拟线程 MR CI 跟进</strong><span><b class="agent claude">CLAUDE</b> 子卡</span></span><span class="card-next">正在合并 CI 白名单与 E2E README</span><span class="row-badge">CI 运行中</span><button class="row-action">查看</button></div>
+          <div class="card-row" data-state="done" data-select="hsf-mini"><i class="card-state"></i><span class="card-name"><strong>hsfops-mini 最小 HTTP 服务</strong><span><b class="agent codex">CODEX</b> 主卡</span></span><span class="card-next">验证已通过，工作已收口</span><span class="row-badge done">已确认</span><button class="row-action">历史</button></div>
+        </div>
+      </article>
+
+      <article class="project" data-project="stray" data-state="needs" data-priority="3">
+        <button class="project-head" aria-expanded="false">
+          <span class="disclosure">›</span><i class="project-state"></i>
+          <span class="project-title"><strong>claude-stray</strong><span>1 张主卡 · 2 张子卡</span></span>
+          <span class="rollups"><span class="rollup need"><i></i>1 子卡待合并 · 17</span><span class="rollup review"><i></i>1 待验收</span></span>
+          <span class="project-next">先处理外部资源设计分支，再验收首次卡片流程</span><time class="project-age">4h</time>
+        </button>
+        <div class="card-tree" hidden>
+          <div class="card-row" data-state="review" data-select="stray-root"><i class="card-state"></i><span class="card-name"><strong>stray 长期主卡</strong><span><b class="agent codex">CODEX</b> 主卡 · 2 子卡</span></span><span class="card-next">阶段目标已完成，等待整体体验验收</span><span class="row-badge review">待验收</span><button class="row-action">验收</button></div>
+          <div class="card-row" data-state="done" data-select="terminal-review"><i class="card-state"></i><span class="card-name"><strong>新用户首次卡片流程</strong><span><b class="agent codex">CODEX</b> 子卡</span></span><span class="card-next">安装、校准与首次生成已闭环</span><span class="row-badge done">已合并</span><button class="row-action">查看</button></div>
+          <div class="card-row selected" data-state="needs" data-select="resource-redesign"><i class="card-state"></i><span class="card-name"><strong>外部资源设计重做</strong><span><b class="agent claude">CLAUDE</b> 子卡</span></span><span class="card-next">工作树仍有 17 项未合并，需要决定处理方式</span><span class="row-badge merge">17 未合并</span><button class="row-action">处理</button></div>
+        </div>
+      </article>
+
+      <article class="project" data-project="clockwork" data-state="needs" data-priority="2">
+        <button class="project-head" aria-expanded="false">
+          <span class="disclosure">›</span><i class="project-state"></i>
+          <span class="project-title"><strong>clockwork-folktale</strong><span>1 张主卡</span></span>
+          <span class="rollups"><span class="rollup need"><i></i>1 等你</span></span>
+          <span class="project-next">先试玩灰盒并反馈起停、跳跃、空中控制手感</span><time class="project-age">19m</time>
+        </button>
+        <div class="card-tree" hidden>
+          <div class="card-row" data-state="needs" data-select="folktale"><i class="card-state"></i><span class="card-name"><strong>引擎与手感原型确认</strong><span><b class="agent claude">CLAUDE</b> 主卡</span></span><span class="card-next">试玩灰盒，反馈起停、跳跃和空中控制</span><span class="row-badge">本地构建</span><button class="row-action">试玩</button></div>
+        </div>
+      </article>
+
+      <article class="project" data-project="investment" data-state="review" data-priority="1">
+        <button class="project-head" aria-expanded="false">
+          <span class="disclosure">›</span><i class="project-state"></i>
+          <span class="project-title"><strong>personal-investment-plan</strong><span>1 张主卡</span></span>
+          <span class="rollups"><span class="rollup review"><i></i>1 待验收</span></span>
+          <span class="project-next">投资规划测算已完成，等待确认结论</span><time class="project-age">1d</time>
+        </button>
+        <div class="card-tree" hidden>
+          <div class="card-row" data-state="review" data-select="investment"><i class="card-state"></i><span class="card-name"><strong>投资规划测算</strong><span><b class="agent claude">CLAUDE</b> 主卡</span></span><span class="card-next">测算结论已整理，等待你的最终确认</span><span class="row-badge review">待验收</span><button class="row-action">验收</button></div>
+        </div>
+      </article>
+
+      <article class="project" data-project="study" data-state="review" data-priority="1">
+        <button class="project-head" aria-expanded="false">
+          <span class="disclosure">›</span><i class="project-state"></i>
+          <span class="project-title"><strong>ai-study</strong><span>1 张主卡</span></span>
+          <span class="rollups"><span class="rollup review"><i></i>1 待验收</span></span>
+          <span class="project-next">读书学习摘要已生成，等待浏览</span><time class="project-age">7d</time>
+        </button>
+        <div class="card-tree" hidden>
+          <div class="card-row" data-state="review" data-select="study"><i class="card-state"></i><span class="card-name"><strong>读书学习</strong><span><b class="agent codex">CODEX</b> 主卡</span></span><span class="card-next">摘要和行动建议已生成</span><span class="row-badge review">待验收</span><button class="row-action">查看</button></div>
+        </div>
+      </article>
+
+      <div class="archive-line" data-toast="已展开 5 张完成卡和 2 张闲置卡"><span>⌄</span><strong>已完成与闲置</strong><span>5 张已确认完成 · 2 张暂不需要投入注意力</span><em>展开</em></div>
+    </section>
+
+    <aside class="focus-panel" aria-live="polite">
+      <header class="focus-head">
+        <div class="focus-kicker" id="focusKicker"><i></i><span>等待你处理</span></div>
+        <h2 id="focusTitle">外部资源设计重做</h2>
+        <p id="focusPath">claude-stray / stray 长期主卡 / 子卡</p>
+      </header>
+      <div class="focus-body">
+        <div class="focus-block"><div class="focus-label">为什么现在出现</div><div class="focus-value emphasis" id="focusWhy">工作已停止自动推进，但工作树仍有 17 项未合并；折叠项目也不会隐藏这条信号。</div></div>
+        <div class="focus-block"><div class="focus-label">建议的下一步</div><div class="focus-value" id="focusNext">打开工作面，确认要保留的设计方案并完成合并；其余历史原型继续留在工作树中。</div><div class="focus-meta"><div class="meta-box"><span>Agent</span><b id="focusAgent">Claude Code</b></div><div class="meta-box"><span>最近变化</span><b id="focusAge">4 小时前</b></div></div></div>
+        <div class="focus-actions"><button class="primary-action" id="primaryAction">处理这项工作</button><button class="secondary-action" data-toast="更多：移动、归档、查看事件">···</button></div>
+        <div class="focus-principle"><i></i><span>折叠只减少描述，不减少决策信号。任何后代状态只要会改变下一步动作，就持续显示在项目摘要中。</span></div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const focusData={
+  "resource-redesign":{state:"等待你处理",title:"外部资源设计重做",path:"claude-stray / stray 长期主卡 / 子卡",why:"工作已停止自动推进，但工作树仍有 17 项未合并；折叠项目也不会隐藏这条信号。",next:"打开工作面，确认要保留的设计方案并完成合并；其余历史原型继续留在工作树中。",agent:"Claude Code",age:"4 小时前",action:"处理这项工作",tone:"need"},
+  "aurn-review":{state:"等待你评审",title:"HSF AURN 资源模型评论",path:"hsf-workspace / 主卡",why:"MR 29065444 已准备好，当前只有你的评审结论能推动它继续。",next:"打开 MR，确认资源模型的边界与命名；通过后把结论回填到主卡。",agent:"Claude Code",age:"22 小时前",action:"打开并评审",tone:"need"},
+  "terminal-review":{state:"等待你验收",title:"新用户首次卡片流程",path:"claude-stray / stray 长期主卡 / 子卡",why:"安装、校准和首次卡片生成已经闭环，AI 工作结束，但还没有收到你的体验确认。",next:"从近期 Codex 或 Claude Code 会话开始，走一遍首次安装和卡片生成流程。",agent:"Codex",age:"36 分钟前",action:"开始体验验收",tone:"review"},
+  "mr-cleanup":{state:"等待你处理",title:"MR 与工作项梳理",path:"hsf-workspace / 主卡",why:"旧 MR 仍然开放，会让后续跟进对象不明确。",next:"关闭 MR 28968218，并注明由 MR 27472365 取代。",agent:"Codex",age:"3 小时前",action:"处理 MR",tone:"need"},
+  "triple-context":{state:"等待你验收",title:"Triple Context MR 跟进",path:"hsf-workspace / MR 与工作项梳理 / 子卡",why:"CI 已完成且没有新的自动工作，下一步是人工确认风险。",next:"检查最终 CI 和评论结论，确认是否可以结束跟进。",agent:"Codex",age:"1 小时前",action:"查看验收",tone:"review"},
+  "virtual-thread":{state:"AI 正在运行",title:"虚拟线程 MR CI 跟进",path:"hsf-workspace / MR 与工作项梳理 / 子卡",why:"Agent 正在合并 CI 白名单和 E2E README，目前不需要你介入。",next:"保持运行；出现失败或完成事件时，Stray 会重新提升它的注意力等级。",agent:"Claude Code",age:"12 分钟前",action:"查看运行现场",tone:"run"},
+  "hsf-mini":{state:"已确认完成",title:"hsfops-mini 最小 HTTP 服务",path:"hsf-workspace / 主卡",why:"验证与交付都已确认，这张卡只保留为历史上下文。",next:"无需行动；需要时可从历史重新打开。",agent:"Codex",age:"1 天前",action:"查看历史",tone:"done"},
+  "stray-root":{state:"等待你验收",title:"stray 长期主卡",path:"claude-stray / 主卡",why:"本阶段两个子卡已有结果，但主卡还没有收口确认。",next:"先处理待合并的资源设计子卡，再确认本阶段目标。",agent:"Codex",age:"4 小时前",action:"验收主卡",tone:"review"},
+  "folktale":{state:"等待你试玩",title:"引擎与手感原型确认",path:"clockwork-folktale / 主卡",why:"灰盒已经可运行，接下来必须由你提供主观手感反馈。",next:"试玩一次起停、跳跃与空中控制，并记录最不自然的三个瞬间。",agent:"Claude Code",age:"19 分钟前",action:"打开试玩",tone:"need"},
+  "investment":{state:"等待你验收",title:"投资规划测算",path:"personal-investment-plan / 主卡",why:"测算已经完成，当前需要确认假设是否符合你的真实计划。",next:"核对收入、收益率和时间跨度，再决定是否把结论归档。",agent:"Claude Code",age:"1 天前",action:"查看测算",tone:"review"},
+  "study":{state:"等待你验收",title:"读书学习",path:"ai-study / 主卡",why:"摘要和行动建议已生成，目前没有自动任务继续运行。",next:"快速浏览摘要，保留值得进入下一轮实践的两条建议。",agent:"Codex",age:"7 天前",action:"阅读摘要",tone:"review"}
+};
+
+const $=selector=>document.querySelector(selector);
+const $$=selector=>[...document.querySelectorAll(selector)];
+const toast=$('#toast');
+let toastTimer;
+function showToast(message){toast.textContent=message;toast.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('on'),1800)}
+
+function selectFocus(id){
+  const item=focusData[id];if(!item)return;
+  $$('.card-row').forEach(row=>row.classList.toggle('selected',row.dataset.select===id));
+  $$('.queue-item').forEach(row=>row.classList.toggle('on',row.dataset.select===id));
+  $('#focusKicker span').textContent=item.state;$('#focusTitle').textContent=item.title;$('#focusPath').textContent=item.path;
+  $('#focusWhy').textContent=item.why;$('#focusNext').textContent=item.next;$('#focusAgent').textContent=item.agent;$('#focusAge').textContent=item.age;$('#primaryAction').textContent=item.action;
+  const tones={need:'var(--need)',review:'var(--review)',run:'var(--run)',done:'var(--done)'};
+  $('#focusKicker').style.color=tones[item.tone];$('#primaryAction').style.color=tones[item.tone];
+  $('#primaryAction').style.borderColor=`color-mix(in srgb,${tones[item.tone]} 38%,transparent)`;
+  $('#primaryAction').dataset.current=item.title;
+}
+
+$$('.project-head').forEach(head=>head.addEventListener('click',()=>{
+  const project=head.closest('.project');const tree=project.querySelector('.card-tree');const open=!project.classList.contains('open');
+  project.classList.toggle('open',open);tree.hidden=!open;head.setAttribute('aria-expanded',String(open));
+}));
+
+$$('[data-select]').forEach(item=>item.addEventListener('click',event=>{
+  if(event.target.closest('.row-action'))showToast(`准备打开：${focusData[item.dataset.select]?.title||'工作面'}`);
+  selectFocus(item.dataset.select);
+}));
+
+$$('[data-view]').forEach(button=>button.addEventListener('click',()=>{
+  $$('[data-view]').forEach(x=>x.classList.toggle('on',x===button));
+  document.body.classList.toggle('attention-view',button.dataset.view==='attention');
+  document.body.classList.toggle('project-view',button.dataset.view==='project');
+  $('#viewHint').innerHTML=button.dataset.view==='attention'?'<b>行动信号上浮</b>，项目与卡片身份保持稳定':'<b>项目位置稳定</b>，折叠摘要仍保留全部后代行动信号';
+  showToast(button.dataset.view==='attention'?'已切换为行动优先':'已切换为按项目');
+}));
+
+$$('[data-toast]').forEach(button=>button.addEventListener('click',()=>showToast(button.dataset.toast)));
+$('#primaryAction').addEventListener('click',event=>showToast(`准备打开工作面：${event.currentTarget.dataset.current||'外部资源设计重做'}`));
+
+selectFocus('resource-redesign');
+</script>
+</body>
+</html>

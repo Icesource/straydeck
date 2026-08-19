@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Stray · 资源右翼架构对比实验室</title>
+<!--
+  Same facts, four information architectures. This page deliberately keeps
+  visual tokens and data constant, so the comparison is about organization
+  rather than decoration.
+-->
+<style>
+:root{
+  --bg:#0a0b0e;--panel:#14151a;--panel2:#191a20;--line:#2d2e35;
+  --ink:#e8e7e2;--dim:#b4b3ba;--faint:#7d7f89;--green:#63cdb3;
+  --amber:#e6a24e;--red:#df757c;--mr:#78afd2;--issue:#d6a451;
+  --doc:#aa96d2;--report:#72b6a7;--deploy:#c58c65;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SFMono-Regular",Consolas,monospace;
+}
+*{box-sizing:border-box}html,body{margin:0;min-width:100%;min-height:100%;background:var(--bg);color:var(--ink)}
+body{font-family:var(--sans);background:radial-gradient(circle at 50% -10%,#24262d 0,#101116 44%,#090a0d 100%)}
+button{font:inherit;color:inherit}.page{min-height:100vh;padding:30px 32px 42px}.top{display:flex;align-items:flex-end;gap:22px;max-width:1570px;margin:0 auto 20px}
+.top-copy{flex:1}.eyebrow{font:10px var(--mono);letter-spacing:.12em;color:#83b8d4}.top h1{font-size:27px;margin:8px 0 7px}.top p{max-width:850px;margin:0;color:var(--dim);font-size:13px;line-height:1.65}
+.density{border:1px solid #4b4132;border-radius:8px;background:#211d17;color:#e7bd7e;padding:8px 12px;font-size:11px;cursor:pointer}.density.on{border-color:#477a70;background:#182521;color:#94dbc9}
+.criteria{max-width:1570px;margin:0 auto 18px;display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);background:rgba(20,21,26,.72)}
+.criteria div{padding:10px 13px;border-right:1px solid var(--line)}.criteria div:last-child{border:0}.criteria b{display:block;font-size:11px}.criteria span{display:block;color:var(--faint);font-size:10px;margin-top:3px}
+.gallery{max-width:1570px;margin:auto;display:grid;grid-template-columns:repeat(4,minmax(290px,1fr));gap:13px;align-items:start}
+.concept{min-width:0}.concept-head{min-height:95px;padding:12px 3px}.concept-head .version{font:700 10px var(--mono);letter-spacing:.09em;color:#83b8d4}.concept-head h2{font-size:16px;margin:6px 0 4px}.concept-head p{margin:0;color:#8e9099;font-size:10.5px;line-height:1.55}.tradeoff{display:flex;gap:5px;margin-top:7px}.tradeoff span{border:1px solid var(--line);padding:2px 5px;color:var(--faint);font-size:9px}.tradeoff .good{border-color:#355b53;color:#82cdbb}
+.rail{height:795px;border:1px solid rgba(255,255,255,.085);border-radius:15px;overflow:hidden;background:rgba(20,21,26,.98);box-shadow:0 22px 58px #0007;display:flex;flex-direction:column}
+.rail-head{padding:15px 14px 12px;border-bottom:1px solid var(--line);background:#191a20}.kicker{font:9px var(--mono);letter-spacing:.09em;color:var(--faint)}.rail-head h3{font-size:15px;margin:6px 0 3px}.rail-head p{font-size:10px;color:#898b94;margin:0}
+.scroll{flex:1;min-height:0;overflow:auto;padding:9px;scrollbar-width:thin;scrollbar-color:#393a42 transparent}.foot{padding:9px 11px;border-top:1px solid var(--line);color:#858791;font-size:9.5px;line-height:1.5}
+.type{--t:#8799a4}.type.mr{--t:var(--mr)}.type.issue{--t:var(--issue)}.type.doc{--t:var(--doc)}.type.report{--t:var(--report)}.type.deploy,.type.cr{--t:var(--deploy)}
+.badge{display:inline-grid;place-items:center;min-width:31px;height:19px;border:1px solid color-mix(in srgb,var(--t) 48%,transparent);background:color-mix(in srgb,var(--t) 9%,transparent);color:var(--t);font:700 8px var(--mono);letter-spacing:.03em}
+.title{min-width:0;font-size:11px;font-weight:580;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.state{font:9px var(--mono);white-space:nowrap;color:#a2a4ad}.state.warn{color:var(--amber)}.state.bad{color:var(--red)}.state.ok{color:#79a69b}.rel{color:#9799a3;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{width:100%;border:0;background:transparent;text-align:left;color:var(--ink);cursor:pointer}.row:hover{background:rgba(255,255,255,.045)}
+
+/* V1 — current stage spine with an explicit type column */
+.stage{position:relative;padding:0 0 9px 14px}.stage:not(:last-child)::before{content:"";position:absolute;left:4px;top:19px;bottom:-2px;border-left:1px solid rgba(120,175,210,.28)}
+.stage h4{position:relative;margin:0;padding:6px 0;color:#c4c5cc;font:700 10px var(--mono);letter-spacing:.07em}.stage h4::before{content:"";position:absolute;left:-13px;top:10px;width:6px;height:6px;border-radius:50%;background:#709bb5;box-shadow:0 0 0 3px #14151a}.stage h4 span{color:var(--faint);font-weight:500}
+.stage .row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:5px;padding:6px;border-left:2px solid color-mix(in srgb,var(--t) 52%,transparent);background:color-mix(in srgb,var(--t) 4%,transparent);margin-bottom:3px}.stage .badge{grid-row:1/3;align-self:start}.stage .rel{grid-column:2/-1}
+
+/* V2 — causal tree, relationship is the primary layout */
+.chain-summary{display:flex;align-items:center;justify-content:space-between;padding:5px 5px 10px;color:var(--dim);font:9.5px var(--mono)}.chain-summary b{color:var(--amber)}
+.tree{padding:0 3px 12px}.tree-node{position:relative;margin-left:0;padding:0 0 11px}.tree-node.indent{margin-left:17px}.tree-node.indent2{margin-left:34px}.tree-node::before{content:"";position:absolute;left:11px;top:27px;bottom:0;border-left:1px solid rgba(120,175,210,.28)}.tree-node.last::before{display:none}.tree-node.indent::after,.tree-node.indent2::after{content:"";position:absolute;left:-8px;top:17px;width:18px;border-top:1px solid rgba(120,175,210,.28)}
+.tree .row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:6px;padding:7px;background:color-mix(in srgb,var(--t) 5%,transparent);border:1px solid color-mix(in srgb,var(--t) 22%,var(--line));position:relative;z-index:1}.tree .badge{grid-row:1/3}.tree .rel{grid-column:2/-1}.parallel{margin:0 0 11px 17px;padding-left:9px;border-left:1px solid rgba(120,175,210,.3)}.parallel-label{height:22px;color:#8eafc1;font:9px var(--mono)}.parallel .tree-node{padding-bottom:5px}.parallel .tree-node::before,.parallel .tree-node::after{display:none}
+
+/* V3 — action queue first, inventory second */
+.focus-head{display:flex;align-items:center;gap:7px;padding:5px 5px 8px;color:var(--amber);font:700 9.5px var(--mono);letter-spacing:.05em}.focus-head::after{content:"";height:1px;background:#4a3723;flex:1}.focus-card{border:1px solid #493923;background:#211b15;padding:8px;margin-bottom:5px}.focus-card .row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:6px}.focus-card .badge{grid-row:1/3}.focus-card .rel{grid-column:2/-1}.why{margin:6px 0 0 38px;padding:5px 7px;border-left:2px solid var(--amber);background:#1c1813;color:#c7ad87;font-size:9.5px;line-height:1.45}
+.shelf{margin-top:12px;border-top:1px solid var(--line)}.shelf details{border-bottom:1px solid var(--line)}.shelf summary{list-style:none;display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:6px;padding:9px 5px;cursor:pointer;font-size:10px}.shelf summary::-webkit-details-marker{display:none}.shelf summary b{font:700 9px var(--mono)}.shelf summary span{color:var(--dim)}.shelf summary i{font-style:normal;color:var(--faint)}.shelf-list{padding:0 3px 6px}.shelf .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;padding:6px 4px}.shelf .rel{grid-column:1/-1}
+
+/* V4 — attention strip + compact complete chain */
+.signal{border:1px solid #493923;background:linear-gradient(90deg,#211b15,#181719);padding:8px;margin:2px 2px 10px}.signal-head{display:flex;align-items:center;justify-content:space-between;color:var(--amber);font:700 9px var(--mono)}.signal-head span{color:#b5905f;font-weight:500}.signal-pills{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}.signal-pill{min-width:0;border:1px solid #3e3327;background:#1b1814;padding:5px 6px;text-align:left}.signal-pill b{display:block;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.signal-pill small{display:block;margin-top:2px;color:#c5a16e;font:8.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compact-chain{padding:0 3px}.compact-chain-head{display:flex;align-items:center;justify-content:space-between;padding:5px 3px 8px;color:var(--dim);font:9.5px var(--mono)}.compact-step{position:relative;padding:0 0 8px 13px}.compact-step:not(:last-child)::before{content:"";position:absolute;left:3px;top:17px;bottom:-2px;border-left:1px solid rgba(120,175,210,.27)}.compact-step h4{position:relative;margin:0 0 3px;color:#aeb0b9;font:700 9px var(--mono)}.compact-step h4::before{content:"";position:absolute;left:-13px;top:3px;width:6px;height:6px;border-radius:50%;background:#7199b1}.compact-step .row{display:grid;grid-template-columns:31px minmax(0,1fr) auto;gap:5px;padding:5px 6px;border-left:2px solid color-mix(in srgb,var(--t) 52%,transparent);background:color-mix(in srgb,var(--t) 4%,transparent);margin-bottom:3px}.compact-step .badge{grid-row:1/3}.compact-step .rel{grid-column:2/-1}.reference-fold{margin-top:5px;border:1px solid var(--line);padding:8px 9px;display:flex;align-items:center;justify-content:space-between;color:var(--dim);font-size:10px}.reference-fold b{color:var(--doc);font:700 9px var(--mono)}
+
+.extra{display:none}.many .extra{display:block}.many .rail{height:860px}
+.legend{max-width:1570px;margin:18px auto 0;padding:12px 14px;border:1px solid var(--line);background:rgba(20,21,26,.72);display:flex;gap:14px;align-items:center;color:var(--dim);font-size:10.5px}.legend strong{color:var(--ink)}.legend .badge{margin-left:4px}
+@media(max-width:1280px){.gallery{grid-template-columns:repeat(2,minmax(300px,1fr));max-width:800px}.criteria{grid-template-columns:repeat(2,1fr);max-width:800px}.top,.legend{max-width:800px}}
+@media(max-width:680px){.page{padding:20px 12px}.gallery,.criteria{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.rail{height:720px}.criteria div{border-right:0;border-bottom:1px solid var(--line)}.legend{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<main class="page" id="page">
+  <header class="top"><div class="top-copy"><div class="eyebrow">STRAY · RESOURCE RAIL STUDY</div><h1>同一批资源，四种组织方式</h1><p>所有方案都明确显示资源类型；差别只在第一阅读顺序：先看阶段、先看依赖、先看动作，或把动作与完整脉络组合起来。请优先比较“第一眼知道该做什么”和“稍后能否找到完整上下文”。</p></div><button class="density" id="density">切换：长跑卡片</button></header>
+  <section class="criteria"><div><b>识别</b><span>MR / ISSUE / DOC 是否一眼可辨</span></div><div><b>行动</b><span>是否立即知道当前阻塞与下一步</span></div><div><b>关系</b><span>是否看得出实现、依赖和验证链</span></div><div><b>密度</b><span>资源增多后是否仍能稳定扫描</span></div></section>
+
+  <section class="gallery">
+    <article class="concept"><header class="concept-head"><div class="version">V1 · STAGE FIRST</div><h2>阶段脉络 + 类型徽标</h2><p>最贴近当前版本。先按交付阶段扫描，每项用固定类型列恢复对象身份。</p><div class="tradeoff"><span class="good">改动最小</span><span>关系以文字表达</span></div></header>
+      <aside class="rail"><div class="rail-head"><div class="kicker">当前卡片</div><h3>外部资源</h3><p>按交付阶段组织 · 类型与状态分栏</p></div><div class="scroll">
+        <section class="stage"><h4>需求 <span>· 2</span></h4>
+          <button class="row type issue"><span class="badge">ISSUE</span><b class="title">序列化参数语义与兼容边界</b><em class="state warn">待确认</em><small class="rel">由 Runtime MR 实现</small></button>
+          <button class="row type doc"><span class="badge">DOC</span><b class="title">卡片资源关系设计</b><em class="state ok">当前版</em><small class="rel">说明 ISSUE 与验收边界</small></button></section>
+        <section class="stage"><h4>实现 <span>· 3</span></h4>
+          <button class="row type mr"><span class="badge">MR</span><b class="title">hsf-core · Runtime 实现</b><em class="state warn">待评审</em><small class="rel">依赖 API 契约 · 解锁 E2E</small></button>
+          <button class="row type mr"><span class="badge">MR</span><b class="title">hsfops-mini · Mock 适配</b><em class="state bad">CI 失败</em><small class="rel">与 Runtime 并行 · 阻塞验证</small></button>
+          <button class="row type deploy"><span class="badge">DEPLOY</span><b class="title">19876 隔离验收环境</b><em class="state ok">已发布</em><small class="rel">承载真实生命周期验收</small></button></section>
+        <section class="stage"><h4>验证 <span>· 2</span></h4>
+          <button class="row type mr"><span class="badge">MR</span><b class="title">跨版本 E2E 验收</b><em class="state warn">等上游</em><small class="rel">依赖 Runtime 与 Mock</small></button>
+          <button class="row type report"><span class="badge">REPORT</span><b class="title">生命周期回归报告</b><em class="state ok">16 / 16</em><small class="rel">验证 E2E MR</small></button></section>
+        <section class="stage extra"><h4>文档与发布 <span>· 7</span></h4>
+          <button class="row type doc"><span class="badge">DOC</span><b class="title">DD-048 生命周期设计</b><em class="state ok">已确认</em><small class="rel">约束控制面实现</small></button>
+          <button class="row type doc"><span class="badge">DOC</span><b class="title">DD-049 资源智能层</b><em class="state ok">已确认</em><small class="rel">定义事实与 AI 呈现</small></button>
+          <button class="row type cr"><span class="badge">CR</span><b class="title">9876 生产切换</b><em class="state warn">待验收</em><small class="rel">依赖回归报告</small></button></section>
+      </div><div class="foot">空间效率最高，但复杂并行依赖仍主要靠第二行文字理解。</div></aside>
+    </article>
+
+    <article class="concept"><header class="concept-head"><div class="version">V2 · RELATION FIRST</div><h2>因果依赖树</h2><p>把“为什么存在、先做谁、谁阻塞谁”作为布局本身；阶段退到次要位置。</p><div class="tradeoff"><span class="good">关系最清楚</span><span>跨类型分布</span></div></header>
+      <aside class="rail"><div class="rail-head"><div class="kicker">当前卡片</div><h3>交付依赖链</h3><p>从需求根节点向发布结果阅读</p></div><div class="scroll"><div class="chain-summary"><span>主链 · 7 项</span><b>2 个卡点</b></div><div class="tree">
+        <div class="tree-node type issue"><button class="row"><span class="badge">ISSUE</span><b class="title">序列化参数语义与兼容边界</b><em class="state warn">待确认</em><small class="rel">需求根节点</small></button></div>
+        <div class="tree-node indent type doc"><button class="row"><span class="badge">DOC</span><b class="title">双向兼容设计</b><em class="state ok">当前版</em><small class="rel">说明并约束实现</small></button></div>
+        <div class="parallel"><div class="parallel-label">并行实现 2A / 2B</div>
+          <div class="tree-node type mr"><button class="row"><span class="badge">MR</span><b class="title">Runtime 实现</b><em class="state warn">待评审</em><small class="rel">2A · 解锁 E2E</small></button></div>
+          <div class="tree-node type mr"><button class="row"><span class="badge">MR</span><b class="title">Mini Mock 适配</b><em class="state bad">CI 失败</em><small class="rel">2B · 阻塞 E2E</small></button></div></div>
+        <div class="tree-node indent type mr"><button class="row"><span class="badge">MR</span><b class="title">跨版本 E2E 验收</b><em class="state warn">等上游</em><small class="rel">汇合 2A 与 2B</small></button></div>
+        <div class="tree-node indent2 type report"><button class="row"><span class="badge">REPORT</span><b class="title">生命周期回归报告</b><em class="state ok">16 / 16</em><small class="rel">验证 E2E 结果</small></button></div>
+        <div class="tree-node indent2 last type deploy"><button class="row"><span class="badge">DEPLOY</span><b class="title">9876 生产切换</b><em class="state warn">待验收</em><small class="rel">依赖验证报告</small></button></div>
+        <div class="extra"><div class="tree-node type doc"><button class="row"><span class="badge">DOC</span><b class="title">运行与回滚手册</b><em class="state">参考</em><small class="rel">旁支说明 · 不阻塞主链</small></button></div></div>
+      </div></div><div class="foot">依赖关系成为空间结构；对没有确认关系的资源必须明确放入“旁支/未梳理”。</div></aside>
+    </article>
+
+    <article class="concept"><header class="concept-head"><div class="version">V3 · ACTION FIRST</div><h2>当前关注队列</h2><p>优先回答“现在要处理什么”，其余按类型折叠。最像个人执行清单。</p><div class="tradeoff"><span class="good">行动最快</span><span>全貌需要展开</span></div></header>
+      <aside class="rail"><div class="rail-head"><div class="kicker">当前卡片</div><h3>现在要关注</h3><p>只把有动作的资源放在第一屏</p></div><div class="scroll"><div class="focus-head">待处理 · 2</div>
+        <div class="focus-card type mr"><button class="row"><span class="badge">MR</span><b class="title">Mini Mock 适配</b><em class="state bad">CI 失败</em><small class="rel">阻塞跨版本 E2E</small></button><div class="why">下一步：修复卡点 CI，再通知评审人。</div></div>
+        <div class="focus-card type issue"><button class="row"><span class="badge">ISSUE</span><b class="title">参数语义边界</b><em class="state warn">待确认</em><small class="rel">影响 Runtime 验收口径</small></button><div class="why">下一步：确认抽象类与实现类兼容规则。</div></div>
+        <div class="shelf"><details open><summary class="type mr"><b style="color:var(--mr)">MR</b><span>3 项 · 2 项推进中</span><i>⌃</i></summary><div class="shelf-list"><button class="row"><b class="title">Runtime 实现</b><em class="state warn">待评审</em><small class="rel">解锁 E2E</small></button><button class="row"><b class="title">跨版本 E2E</b><em class="state warn">等上游</em><small class="rel">汇合两条实现线</small></button></div></details>
+          <details><summary class="type doc"><b style="color:var(--doc)">DOC</b><span>3 项 · 设计与手册</span><i>⌄</i></summary></details>
+          <details><summary class="type report"><b style="color:var(--report)">REPORT</b><span>1 项 · 16 / 16</span><i>⌄</i></summary></details>
+          <details><summary class="type deploy"><b style="color:var(--deploy)">DEPLOY</b><span>2 项 · 1 项待验收</span><i>⌄</i></summary></details>
+          <details class="extra"><summary><b>更多资料</b><span>7 项 · 非当前动作</span><i>⌄</i></summary></details></div>
+      </div><div class="foot">第一眼最有效率，但任务全貌和严格依赖顺序需要进入资源总览继续看。</div></aside>
+    </article>
+
+    <article class="concept"><header class="concept-head"><div class="version">V4 · DUAL LAYER</div><h2>关注信号 + 完整脉络</h2><p>顶部只放轻量卡点信号；下方保留完整阶段链，类型始终固定显示。</p><div class="tradeoff"><span class="good">行动与全貌平衡</span><span>信号需要可信</span></div></header>
+      <aside class="rail"><div class="rail-head"><div class="kicker">当前卡片</div><h3>外部资源</h3><p>先处理信号，再沿完整脉络查看</p></div><div class="scroll">
+        <section class="signal"><div class="signal-head">现在要处理 <span>2 个信号</span></div><div class="signal-pills"><button class="signal-pill"><b>MR · Mini Mock</b><small>CI 失败 · 阻塞 E2E</small></button><button class="signal-pill"><b>ISSUE · 参数语义</b><small>待确认 · 影响验收</small></button></div></section>
+        <div class="compact-chain"><div class="compact-chain-head"><span>完整交付脉络 · 7 项</span><span>查看全图 ↗</span></div>
+          <section class="compact-step"><h4>01 · 需求</h4><button class="row type issue"><span class="badge">ISSUE</span><b class="title">参数语义与兼容边界</b><em class="state warn">待确认</em><small class="rel">由 Runtime 实现</small></button><button class="row type doc"><span class="badge">DOC</span><b class="title">双向兼容设计</b><em class="state ok">当前版</em><small class="rel">约束两条实现线</small></button></section>
+          <section class="compact-step"><h4>02 · 并行实现</h4><button class="row type mr"><span class="badge">MR</span><b class="title">Runtime 实现</b><em class="state warn">待评审</em><small class="rel">2A · 解锁 E2E</small></button><button class="row type mr"><span class="badge">MR</span><b class="title">Mini Mock 适配</b><em class="state bad">CI 失败</em><small class="rel">2B · 阻塞 E2E</small></button></section>
+          <section class="compact-step"><h4>03 · 验证</h4><button class="row type mr"><span class="badge">MR</span><b class="title">跨版本 E2E</b><em class="state warn">等上游</em><small class="rel">汇合 2A / 2B</small></button><button class="row type report"><span class="badge">REPORT</span><b class="title">回归报告</b><em class="state ok">16 / 16</em><small class="rel">验证 E2E 结果</small></button></section>
+          <section class="compact-step"><h4>04 · 发布</h4><button class="row type deploy"><span class="badge">DEPLOY</span><b class="title">9876 生产切换</b><em class="state warn">待验收</em><small class="rel">依赖回归报告</small></button></section>
+          <div class="reference-fold"><span><b>DOC / CR</b>　旁支与参考资料</span><span>7 项　⌄</span></div>
+          <div class="extra"><div class="reference-fold"><span><b>未梳理</b>　尚未确认关系</span><span>3 项　⌄</span></div></div>
+        </div>
+      </div><div class="foot">顶部只做状态信号，不复制完整资源；下方类型、事实和关系稳定，不因状态变化而重排。</div></aside>
+    </article>
+  </section>
+  <footer class="legend"><strong>类型通道</strong><span class="badge type mr" style="--t:var(--mr)">MR</span><span class="badge" style="--t:var(--issue)">ISSUE</span><span class="badge" style="--t:var(--doc)">DOC</span><span class="badge" style="--t:var(--report)">REPORT</span><span class="badge" style="--t:var(--deploy)">DEPLOY</span><span>状态仍使用右侧文字；颜色不承担唯一识别责任。</span></footer>
+</main>
+<script>
+const page=document.getElementById('page'),button=document.getElementById('density');
+button.onclick=()=>{const many=page.classList.toggle('many');button.classList.toggle('on',many);button.textContent=many?'切换：常规卡片':'切换：长跑卡片'};
+document.querySelectorAll('.row').forEach(row=>row.onclick=()=>{document.querySelectorAll('.row').forEach(x=>x.style.outline='');row.style.outline='1px solid rgba(89,207,178,.55)'});
+</script>
+</body>
+</html>

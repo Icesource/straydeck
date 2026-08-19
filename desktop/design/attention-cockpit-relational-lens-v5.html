@@ -1,0 +1,162 @@
+<!doctype html>
+<!--
+  Stray 看板 · Relational Lens v5
+
+  Assumptions
+  - 现有 Stray 的价值不是“项目管理能力”，而是安静、轻盈地提示下一步动作。
+  - 用户已经形成从「脑图扫全局 → 项目流看细节」的阅读习惯，不应改成三栏后台。
+  - 真正缺失的是父子关系的可见性，以及折叠后行动来源的可追溯性。
+
+  Design reasoning
+  - 保留单画布、现有色彩、细线连接、稳定项目位置与宠物；没有侧栏、检查器、行动队列。
+  - 脑图升级为“关系镜”：平时保持紧凑，点有子卡的主卡时只展开这一条工作族。
+  - 项目折叠时仍显示需要处理的子卡路径；项目计数明确拆成主卡 / 子卡。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stray · Relational Lens v5</title>
+<style>
+:root{color-scheme:dark;--bg:#131315;--surface:#18181c;--surface-2:#1b1b20;--row:#19191d;--line:#29292f;--line-soft:#232329;--ink:#e8e6e0;--muted:#99979c;--faint:#66656b;--need:#f4a640;--need-bg:rgba(244,166,64,.07);--need-line:rgba(244,166,64,.42);--run:#58cdb2;--review:#7bb78a;--done:#6f9f79;--quiet:#73737c;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--content:990px}
+*{box-sizing:border-box;margin:0;padding:0}html{background:var(--bg)}body{min-height:100vh;background:var(--bg);color:var(--ink);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}button{font:inherit}button:focus-visible{outline:1px solid var(--run);outline-offset:2px}
+.topbar{position:sticky;top:0;z-index:30;height:48px;display:flex;align-items:center;gap:24px;padding:0 24px;border-bottom:1px solid var(--line);background:rgba(19,19,21,.96);backdrop-filter:blur(10px)}
+.brand{display:flex;align-items:center;gap:8px;white-space:nowrap}.brand img{width:11px;height:11px;border-radius:3px;box-shadow:0 0 8px rgba(244,166,64,.45)}.brand b{font:500 12px var(--mono);letter-spacing:.04em;color:var(--muted)}.brand span{color:var(--faint);font-size:10px}.source{height:29px;padding:0 10px;display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:6px;background:#17171b;color:var(--muted);font-size:10px}.source i{width:6px;height:6px;border-radius:50%;background:var(--run);box-shadow:0 0 7px rgba(88,205,178,.55)}
+.hud{display:flex;align-items:center;gap:16px}.stat{display:flex;align-items:baseline;gap:5px;color:var(--muted);white-space:nowrap}.stat b{font:600 16px var(--mono);color:var(--ink)}.stat span{font-size:10.5px}.stat.need b,.stat.need span{color:var(--need)}.stat.review b{color:var(--review)}.stat.run b{color:var(--run)}.stat.quiet b{color:var(--quiet)}
+.island{position:absolute;left:50%;top:0;transform:translateX(-50%);width:330px;height:29px;border:1px solid var(--line);border-top:0;border-radius:0 0 11px 11px;background:#151518;display:flex;align-items:center;justify-content:center;gap:12px;opacity:.86;pointer-events:none}.bars{display:flex;gap:4px}.bars i{width:9px;height:4px;border-radius:3px;background:var(--line)}.bars .n{background:var(--need)}.bars .r{background:var(--run)}.bars .g{background:var(--review)}.island em{padding-left:12px;border-left:1px solid var(--line);color:var(--need);font:normal 10px var(--mono)}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:7px}.new-task,.icon,.view button{height:29px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}.new-task{padding:0 12px;border-color:rgba(88,205,178,.5);border-radius:6px;color:var(--run);background:rgba(88,205,178,.035);font-size:10.5px;font-weight:600}.icon{width:29px;border-radius:6px;font:11px var(--mono)}.view{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.view button{padding:0 10px;border:0;border-right:1px solid var(--line);font-size:10px}.view button:last-child{border-right:0}.view button.on{background:var(--surface-2);color:var(--ink)}.clock{font:9.5px var(--mono);color:var(--faint)}
+.canvas{width:min(var(--content),calc(100% - 40px));margin:0 auto;padding:13px 0 80px}.map-kicker{display:flex;align-items:center;gap:8px;height:22px;color:var(--faint);font:9.5px var(--mono);letter-spacing:.04em}.map-kicker button{border:0;background:transparent;color:inherit;cursor:pointer}.map-kicker button:hover{color:var(--muted)}.map-kicker .hint{opacity:0;transform:translateX(-4px);transition:.18s ease}.map-shell:hover .hint{opacity:1;transform:none}
+.map-stage{position:relative;display:grid;grid-template-columns:54px 1fr;gap:36px;min-height:188px;padding:6px 0 11px;transition:min-height .22s ease,opacity .2s ease;overflow:hidden}.map-shell.folded .map-stage{min-height:0;height:0;padding:0;opacity:0}.map-root{position:relative;align-self:center;z-index:2;width:49px;height:55px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--faint);font:9px var(--mono)}.map-root b{color:var(--ink);font-size:15px}.map-root::after{content:"";position:absolute;left:100%;top:50%;width:36px;height:1px;background:#60431f}
+.map-branches{position:relative;display:flex;flex-direction:column;justify-content:center;gap:5px}.map-branches::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:1px;background:#60431f}.map-row{position:relative;display:grid;grid-template-columns:145px minmax(0,1fr);align-items:center;gap:18px;min-height:27px;padding-left:29px}.map-row::before{content:"";position:absolute;left:0;top:0;width:29px;height:50%;border-left:1px solid #60431f;border-bottom:1px solid #60431f;border-radius:0 0 0 12px}.project-node,.root-chip,.child-chip{height:24px;display:inline-flex;align-items:center;gap:7px;border-radius:5px;white-space:nowrap;cursor:pointer;transition:border-color .16s ease,background .16s ease,color .16s ease,transform .16s ease}.project-node{width:145px;padding:0 9px;border:1px solid rgba(244,166,64,.32);background:var(--need-bg);color:var(--muted);font:10px var(--mono)}.project-node:hover,.project-node.active{border-color:rgba(244,166,64,.6);color:var(--ink)}.project-node em{margin-left:auto;color:var(--faint);font-style:normal;font-size:8.5px}.dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--quiet)}.dot.needs{background:var(--need);box-shadow:0 0 8px rgba(244,166,64,.6)}.dot.review{background:var(--review)}.dot.done{background:var(--done)}.dot.run{background:var(--run)}
+.root-track{display:flex;align-items:center;gap:6px;min-width:0}.root-chip{max-width:195px;padding:0 8px;border:1px solid var(--line-soft);background:#141417;color:var(--muted);font-size:9.5px;overflow:hidden}.root-chip span.label{overflow:hidden;text-overflow:ellipsis}.root-chip:hover,.root-chip.active{border-color:var(--need-line);color:var(--ink);background:var(--need-bg)}.root-chip .fork{color:var(--need);font:8.5px var(--mono)}.family-lens{display:flex;align-items:center;gap:12px;min-width:0;animation:lensIn .24s cubic-bezier(.2,.8,.2,1)}.child-track{position:relative;display:grid;gap:5px;padding-left:20px}.child-track::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:1px;background:#4a3925}.child-track::after{content:"";position:absolute;right:100%;top:50%;width:12px;height:1px;background:#4a3925}.child-chip{position:relative;max-width:245px;padding:0 8px;border:1px solid var(--line-soft);background:#141417;color:var(--muted);font-size:9.2px}.child-chip::before{content:"";position:absolute;right:100%;top:0;width:20px;height:50%;border-left:1px solid #4a3925;border-bottom:1px solid #4a3925;border-radius:0 0 0 9px}.child-chip:hover,.child-chip.active{color:var(--ink);border-color:var(--need-line);background:var(--need-bg)}.child-chip small{color:var(--faint);font-size:8.5px}.child-chip.needs small{color:var(--need)}@keyframes lensIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:none}}
+.stream-label{display:flex;align-items:center;gap:11px;margin:5px 0 8px;color:var(--faint);font:9.5px var(--mono)}.stream-label::after{content:"";height:1px;flex:1;background:var(--line-soft)}
+.project-card{position:relative;margin-bottom:10px;border-radius:10px;background:var(--surface);overflow:hidden;transition:background .18s ease}.project-head{min-height:42px;display:grid;grid-template-columns:20px 8px minmax(160px,1fr) auto auto 32px;align-items:center;gap:11px;padding:0 13px 0 11px;border-top:1px solid rgba(244,166,64,.12);cursor:pointer}.project-card.needs .project-head{border-left:3px solid var(--need);padding-left:8px;background:rgba(244,166,64,.035)}.project-head:hover{background:rgba(255,255,255,.018)}.chevron{border:0;background:transparent;color:var(--faint);font:9px var(--mono);cursor:pointer;transition:transform .18s ease}.project-card.collapsed .chevron{transform:rotate(-90deg)}.project-name{font:11.5px var(--mono);letter-spacing:.025em;color:var(--muted)}.project-counts{color:var(--faint);font-size:9.5px}.project-counts b{color:var(--muted);font-weight:500}.project-rollup{color:var(--need);font-size:9.5px}.summary-path{max-width:310px;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:#161619;color:var(--muted);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.summary-path:hover{border-color:var(--need-line);color:var(--need)}.project-age{color:var(--faint);font:9.5px var(--mono);text-align:right}.project-card.needs .project-age{color:var(--need)}
+.project-body{position:relative;padding:0 13px 12px 42px}.project-card.collapsed .project-body{display:none}.project-body::before{content:"";position:absolute;left:26px;top:0;bottom:14px;width:1px;background:#34343b}.family{position:relative}.family::before{content:"";position:absolute;left:-16px;top:20px;width:16px;height:1px;background:#34343b}.main-row{position:relative;min-height:40px;display:grid;grid-template-columns:9px minmax(180px,260px) minmax(260px,1fr) auto 26px;align-items:center;gap:10px;padding:0 8px;border-radius:7px;color:var(--muted)}.main-row.needs{background:rgba(244,166,64,.06);color:var(--ink)}.main-row:hover,.child-row:hover{background:rgba(255,255,255,.022)}.card-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}.next{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--faint);font-size:10px}.main-row.needs .next{color:var(--need)}.rollup-tag{height:20px;padding:0 7px;display:inline-flex;align-items:center;border:1px solid rgba(244,166,64,.26);border-radius:5px;background:rgba(244,166,64,.045);color:var(--need);font-size:8.8px;white-space:nowrap}.go{width:25px;height:24px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--faint);font:10px var(--mono);cursor:pointer}.go:hover{color:var(--ink);border-color:#45454e}
+.children{position:relative;margin-left:25px;padding:0 0 4px 0}.children::before{content:"";position:absolute;left:0;top:0;bottom:16px;width:1px;background:#303038}.child-row{position:relative;min-height:32px;display:grid;grid-template-columns:9px minmax(170px,240px) minmax(280px,1fr) auto 24px;align-items:center;gap:9px;margin-left:18px;padding:0 8px;border-radius:6px;color:var(--faint);font-size:9.7px}.child-row::before{content:"";position:absolute;right:100%;top:50%;width:18px;height:1px;background:#303038}.child-row .card-title{font-size:10px}.child-state{color:var(--faint);white-space:nowrap}.child-state.needs{color:var(--need)}.child-state.done{color:var(--done)}.child-row.target{outline:1px solid rgba(244,166,64,.38);background:rgba(244,166,64,.055);animation:targetPulse .8s ease-out}.child-row.target .card-title{color:var(--ink)}@keyframes targetPulse{0%{outline-color:rgba(244,166,64,.8);background:rgba(244,166,64,.12)}100%{outline-color:rgba(244,166,64,.38)}}
+.fold-row{height:42px;display:flex;align-items:center;gap:11px;border-bottom:1px solid var(--line-soft);color:var(--faint);font:10px var(--mono);cursor:pointer}.fold-row::after{content:"";height:1px;flex:1;background:var(--line-soft)}.fold-row b{color:var(--done);font-weight:500}.fold-row.park b{color:var(--quiet)}
+.pet-wrap{position:fixed;right:35px;bottom:29px;z-index:20;display:flex;align-items:end;gap:5px}.pet-sprite{width:72px;height:60px;background:url('../../bin/assets/pet/cat-walk.png') 0 0/432px 60px no-repeat;image-rendering:pixelated;animation:catWalk 1.15s steps(6) infinite}.pet-bubble{max-width:215px;margin-bottom:17px;padding:8px 11px;border:1px solid var(--line);border-radius:10px 10px 10px 2px;background:#f3f1ec;color:#3b3a3e;font-size:10px;box-shadow:0 10px 30px rgba(0,0,0,.25)}.pet-bubble b{display:block;color:#5b584f;font-weight:700}.pet-label{position:absolute;left:4px;bottom:61px;padding:2px 5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--muted);font:8px var(--mono)}@keyframes catWalk{to{background-position:-432px 0}}
+.toast{position:fixed;left:50%;top:65px;z-index:50;transform:translate(-50%,-8px);padding:8px 13px;border:1px solid var(--line);border-radius:8px;background:#242429;color:var(--ink);font-size:10.5px;opacity:0;pointer-events:none;transition:.18s ease}.toast.on{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1550px){.island,.clock{display:none}}
+@media(max-width:1180px){.brand span,.view{display:none}.canvas{width:min(930px,calc(100% - 32px))}.summary-path{max-width:220px}.pet-wrap{right:18px}.pet-bubble{display:none}}
+@media(max-width:820px){.hud .stat:nth-child(1),.hud .stat:nth-child(5),.source{display:none}.topbar{gap:14px;padding:0 14px}.canvas{width:calc(100% - 24px)}.map-stage{grid-template-columns:45px 1fr;gap:24px}.map-row{grid-template-columns:126px minmax(0,1fr);padding-left:18px;gap:9px}.project-node{width:126px}.root-track{overflow:auto}.child-track{display:none}.project-head{grid-template-columns:16px 7px minmax(120px,1fr) auto 26px}.project-rollup,.summary-path{display:none}.main-row{grid-template-columns:8px minmax(130px,190px) minmax(160px,1fr) 24px}.rollup-tag{display:none}.child-row{grid-template-columns:8px minmax(130px,190px) minmax(170px,1fr) 22px}.child-state{display:none}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="../src-tauri/icons/32x32.png" alt=""><b>claude-stray</b><span>· 注意力驾驶舱</span></div>
+  <button class="source"><i></i>本机⌄</button>
+  <div class="hud" aria-label="状态总览">
+    <div class="stat"><b>7</b><span>进行中</span></div>
+    <div class="stat need"><b>4</b><span>等你</span></div>
+    <div class="stat review"><b>4</b><span>待查看</span></div>
+    <div class="stat run"><b>0</b><span>AI在跑</span></div>
+    <div class="stat quiet"><b>0</b><span>闲置</span></div>
+  </div>
+  <div class="island"><span class="bars"><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i></span><span class="bars"><i class="r"></i><i class="r"></i><i class="r"></i><i class="g"></i></span><em>△4</em></div>
+  <div class="top-actions"><button class="new-task" data-toast="打开新建任务">＋ 新建任务</button><button class="icon" data-toast="保存当前快照">▣</button><button class="icon" data-toast="刷新状态">↻</button><button class="icon" data-toast="切换明暗主题">◐</button><div class="view"><button class="on">按项目</button><button>按注意力</button><button>归档</button></div><span class="clock">实时 · 14:57</span></div>
+</header>
+
+<main class="canvas">
+  <section class="map-shell" id="mapShell">
+    <div class="map-kicker"><button id="toggleMap">脑图总览　·　项目 › 主卡 › 子卡　⌄</button><span class="hint">点有分叉的主卡，只展开这一条工作族</span></div>
+    <div class="map-stage">
+      <div class="map-root"><span>全部</span><b>7</b></div>
+      <div class="map-branches" id="mapBranches"></div>
+    </div>
+  </section>
+
+  <div class="stream-label">主线</div>
+
+  <section class="project-card needs" data-project="hsf" id="project-hsf">
+    <div class="project-head" data-toggle-project="hsf"><button class="chevron" aria-label="折叠项目">▾</button><i class="dot needs"></i><span class="project-name">hsf-workspace</span><span class="project-counts"><b>3 主卡</b> · 3 子卡</span><span class="project-rollup">2 等你 · 1 待查看</span><span class="project-age">22h</span></div>
+    <div class="project-body">
+      <div class="family"><div class="main-row needs" id="card-aurn"><i class="dot needs"></i><span class="card-title">HSF AURN资源模型评论</span><span class="next">确认并评审 MR 29065444</span><span></span><button class="go" data-toast="进入 HSF AURN资源模型评论">›</button></div></div>
+      <div class="family"><div class="main-row needs" id="card-mrwork"><i class="dot needs"></i><span class="card-title">MR 与工作项梳理</span><span class="next">关闭 MR 28968218，并标记由 MR 27472365 取代</span><span></span><button class="go" data-toast="进入 MR 与工作项梳理">›</button></div>
+        <div class="children">
+          <div class="child-row" id="card-triple"><i class="dot done"></i><span class="card-title">Triple Context MR 跟进</span><span class="next">CI 阶段完成，工作已收口</span><span class="child-state done">已完成</span><button class="go">›</button></div>
+          <div class="child-row" id="card-virtual"><i class="dot run"></i><span class="card-title">虚拟线程 MR CI 跟进</span><span class="next">CI 白名单和 E2E README 正在合并</span><span class="child-state">可继续</span><button class="go">›</button></div>
+          <div class="child-row" id="card-mr274"><i class="dot review"></i><span class="card-title">MR 27472484 CI 跟进</span><span class="next">最新审计完成，等待验收评论</span><span class="child-state">待查看</span><button class="go">›</button></div>
+        </div>
+      </div>
+      <div class="family"><div class="main-row" id="card-mini"><i class="dot done"></i><span class="card-title">hsfops-mini 最小 HTTP 服务</span><span class="next">验证已经跑通，工作已收口</span><span></span><button class="go">›</button></div></div>
+    </div>
+  </section>
+
+  <div class="stream-label">支线　·　个人 / 兴趣</div>
+
+  <section class="project-card needs" data-project="clockwork" id="project-clockwork">
+    <div class="project-head" data-toggle-project="clockwork"><button class="chevron">▾</button><i class="dot needs"></i><span class="project-name">clockwork-folktale</span><span class="project-counts"><b>1 主卡</b></span><span class="project-rollup">1 等你</span><span class="project-age">19m</span></div>
+    <div class="project-body"><div class="family"><div class="main-row needs" id="card-feel"><i class="dot needs"></i><span class="card-title">引擎与手感原型确认</span><span class="next">试玩灰盒，反馈起停、跳跃和空中控制</span><span></span><button class="go">›</button></div></div></div>
+  </section>
+
+  <section class="project-card needs collapsed" data-project="stray" id="project-stray">
+    <div class="project-head" data-toggle-project="stray"><button class="chevron">▾</button><i class="dot needs"></i><span class="project-name">claude-stray</span><span class="project-counts"><b>1 主卡</b> · 2 子卡</span><button class="summary-path" data-focus-card="external">↳ 外部资源设计重做 · 17 项未合并</button><span class="project-age">4h</span></div>
+    <div class="project-body">
+      <div class="family"><div class="main-row" id="card-strayroot"><i class="dot review"></i><span class="card-title">stray 长期主卡</span><span class="next">本阶段已完成，等待整体体验确认</span><span class="rollup-tag">1 子卡等你</span><button class="go">›</button></div>
+        <div class="children">
+          <div class="child-row" id="card-firstuse"><i class="dot done"></i><span class="card-title">新用户首次卡片流程</span><span class="next">安装、校准与首次生成已经闭环</span><span class="child-state done">已完成</span><button class="go">›</button></div>
+          <div class="child-row" id="card-external"><i class="dot needs"></i><span class="card-title">外部资源设计重做</span><span class="next">处理 17 项未合并变更</span><span class="child-state needs">等你处理</span><button class="go">›</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="project-card collapsed" data-project="investment" id="project-investment">
+    <div class="project-head" data-toggle-project="investment"><button class="chevron">▾</button><i class="dot review"></i><span class="project-name">personal-investment-plan</span><span class="project-counts"><b>1 主卡</b></span><button class="summary-path" data-focus-card="invest">✓ 投资规划测算 · 待查看</button><span class="project-age">1d</span></div>
+    <div class="project-body"><div class="family"><div class="main-row" id="card-invest"><i class="dot review"></i><span class="card-title">投资规划测算</span><span class="next">查看测算结论并确认保留方案</span><span></span><button class="go">›</button></div></div></div>
+  </section>
+
+  <section class="project-card collapsed" data-project="study" id="project-study">
+    <div class="project-head" data-toggle-project="study"><button class="chevron">▾</button><i class="dot review"></i><span class="project-name">ai-study</span><span class="project-counts"><b>1 主卡</b></span><button class="summary-path" data-focus-card="reading">✓ 读书学习 · 待查看</button><span class="project-age">7d</span></div>
+    <div class="project-body"><div class="family"><div class="main-row" id="card-reading"><i class="dot review"></i><span class="card-title">读书学习</span><span class="next">阅读摘要并保留两条行动建议</span><span></span><button class="go">›</button></div></div></div>
+  </section>
+
+  <div class="fold-row"><span>✓</span><b>完成　5</b></div>
+  <div class="fold-row park"><span>Ⅱ</span><b>搁置　2</b></div>
+</main>
+
+<div class="pet-wrap"><span class="pet-label">闲聊</span><span class="pet-sprite" aria-hidden="true"></span><div class="pet-bubble"><b>嗯，顺手说一句：</b>真正等你的子卡，我已经露在项目标题上了。</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const mapProjects=[
+  {id:'hsf',name:'hsf-workspace',roots:[{id:'aurn',title:'HSF AURN资源模型评论',status:'needs'},{id:'mrwork',title:'MR 与工作项梳理',status:'needs',children:[{id:'triple',title:'Triple Context MR 跟进',status:'done',state:'已完成'},{id:'virtual',title:'虚拟线程 MR CI 跟进',status:'run',state:'可继续'},{id:'mr274',title:'MR 27472484 CI 跟进',status:'review',state:'待查看'}]},{id:'mini',title:'hsfops-mini 最小 HTTP 服务',status:'done'}]},
+  {id:'clockwork',name:'clockwork-folktale',roots:[{id:'feel',title:'引擎与手感原型确认',status:'needs'}]},
+  {id:'stray',name:'claude-stray',roots:[{id:'strayroot',title:'stray 长期主卡',status:'review',children:[{id:'firstuse',title:'新用户首次卡片流程',status:'done',state:'已完成'},{id:'external',title:'外部资源设计重做',status:'needs',state:'17 未合并'}]}]},
+  {id:'investment',name:'personal-investment-plan',roots:[{id:'invest',title:'投资规划测算',status:'review'}]},
+  {id:'study',name:'ai-study',roots:[{id:'reading',title:'读书学习',status:'review'}]}
+];
+let activeFamily='strayroot';
+const cardProject={aurn:'hsf',mrwork:'hsf',triple:'hsf',virtual:'hsf',mr274:'hsf',mini:'hsf',feel:'clockwork',strayroot:'stray',firstuse:'stray',external:'stray',invest:'investment',reading:'study'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dot=s=>`<i class="dot ${s}"></i>`;
+function renderMap(){
+  const host=document.getElementById('mapBranches');
+  host.innerHTML=mapProjects.map(p=>{
+    const active=p.roots.find(r=>r.id===activeFamily);
+    const roots=active&&active.children
+      ? `<div class="family-lens"><button class="root-chip active" data-map-root="${active.id}">${dot(active.status)}<span class="label">${esc(active.title)}</span><span class="fork">⑂ ${active.children.length}</span></button><div class="child-track">${active.children.map(c=>`<button class="child-chip ${c.status} ${c.id==='external'?'active':''}" data-map-card="${c.id}">${dot(c.status)}<span>${esc(c.title)}</span><small>${esc(c.state)}</small></button>`).join('')}</div></div>`
+      : `<div class="root-track">${p.roots.map(r=>`<button class="root-chip" data-map-root="${r.id}">${dot(r.status)}<span class="label">${esc(r.title)}</span>${r.children?`<span class="fork">⑂ ${r.children.length}</span>`:''}</button>`).join('')}</div>`;
+    const totalChildren=p.roots.reduce((n,r)=>n+(r.children?.length||0),0);
+    return `<div class="map-row"><button class="project-node ${active?'active':''}" data-map-project="${p.id}">${dot(p.roots.some(r=>r.status==='needs'||r.children?.some(c=>c.status==='needs'))?'needs':'review')}<span>${esc(p.name)}</span><em>${p.roots.length}${totalChildren?`+${totalChildren}`:''}</em></button>${roots}</div>`;
+  }).join('');
+  host.querySelectorAll('[data-map-root]').forEach(button=>button.onclick=()=>{
+    const root=mapProjects.flatMap(p=>p.roots).find(r=>r.id===button.dataset.mapRoot);
+    if(root?.children){activeFamily=root.id;renderMap();return}
+    focusCard(root.id);
+  });
+  host.querySelectorAll('[data-map-card]').forEach(button=>button.onclick=()=>focusCard(button.dataset.mapCard));
+  host.querySelectorAll('[data-map-project]').forEach(button=>button.onclick=()=>focusProject(button.dataset.mapProject));
+}
+function toggleProject(id,forceOpen=false){const section=document.getElementById(`project-${id}`);if(!section)return;if(forceOpen)section.classList.remove('collapsed');else section.classList.toggle('collapsed')}
+function focusProject(id){toggleProject(id,true);const section=document.getElementById(`project-${id}`);window.scrollTo({top:Math.max(0,section.offsetTop-72),behavior:'smooth'})}
+function focusCard(id){const project=cardProject[id];if(!project)return;toggleProject(project,true);document.querySelectorAll('.target').forEach(n=>n.classList.remove('target'));requestAnimationFrame(()=>{const target=document.getElementById(`card-${id}`);if(!target)return;target.classList.add('target');window.scrollTo({top:Math.max(0,target.offsetTop-150),behavior:'smooth'});setTimeout(()=>target.classList.remove('target'),1500)})}
+function toast(message){const el=document.getElementById('toast');el.textContent=message;el.classList.add('on');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('on'),1400)}
+document.querySelectorAll('[data-toggle-project]').forEach(head=>head.onclick=e=>{if(e.target.closest('[data-focus-card]'))return;toggleProject(head.dataset.toggleProject)});
+document.querySelectorAll('[data-focus-card]').forEach(button=>button.onclick=e=>{e.stopPropagation();focusCard(button.dataset.focusCard)});
+document.querySelectorAll('[data-toast]').forEach(button=>button.onclick=e=>{e.stopPropagation();toast(button.dataset.toast)});
+document.getElementById('toggleMap').onclick=()=>document.getElementById('mapShell').classList.toggle('folded');
+renderMap();
+</script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stray 看板组织方式 · 三案对比</title>
+<!--
+  设计边界：
+  1. 只比较看板的信息组织，不重做 V3-light 工作面。
+  2. 保留 Stray 当前视觉语法：低对比暗色、状态分带、横向密集行、单一暖/冷强调色。
+  3. 保留“主卡 / 子卡”产品语言，不引入 Workspace / Thread / Desk 新概念。
+  4. Inbox 是全局对话入口，不是常驻侧栏，也不是另一套卡片状态。
+-->
+<style>
+:root{
+  --bg:#141417;--elev:#1b1b21;--row:#191920;--hover:#20212a;
+  --hair:#2a2a32;--soft:#232329;--ink:#eae8e2;--dim:#9a9aa6;--faint:#62626c;
+  --amber:#ffb454;--amber-edge:#ff9f43;--amber-bg:rgba(255,168,64,.065);
+  --mint:#56d3b6;--mint-bg:rgba(86,211,182,.05);--green:#74b07f;--idle:#7c7c88;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+body{font-size:14px;line-height:1.45;overflow-x:hidden}
+
+.topbar{height:58px;border-bottom:1px solid var(--hair);background:rgba(20,20,23,.96);display:flex;align-items:center;padding:0 30px;gap:27px;position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:9px;white-space:nowrap}.brand i{width:8px;height:8px;border-radius:2px;background:var(--amber);box-shadow:0 0 9px rgba(255,180,84,.6)}
+.brand b{font:600 13px var(--mono);letter-spacing:.035em;color:var(--dim)}.brand span{font-size:12px;color:var(--faint)}
+.stats{display:flex;align-items:baseline;gap:18px}.stat{display:flex;gap:6px;align-items:baseline;color:var(--dim);font-size:12px;white-space:nowrap}.stat b{font:600 17px var(--mono);color:var(--ink)}
+.stat.need,.stat.need b{color:var(--amber)}.stat.run b{color:var(--mint)}.stat.done b{color:var(--green)}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:9px}
+.quiet-btn{height:31px;border:1px solid var(--hair);background:var(--row);border-radius:7px;padding:0 11px;font-size:12px;color:var(--dim);cursor:pointer}.quiet-btn:hover{border-color:var(--faint);color:var(--ink)}
+.inbox-btn{color:var(--ink);display:flex;align-items:center;gap:9px}.inbox-btn i{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 7px rgba(255,180,84,.5)}.inbox-btn em{font-style:normal;color:var(--amber);font:600 11px var(--mono)}
+.variants{position:fixed;z-index:50;right:18px;bottom:17px;display:flex;align-items:center;gap:4px;padding:5px;background:rgba(27,27,33,.95);border:1px solid var(--hair);border-radius:9px;box-shadow:0 12px 34px rgba(0,0,0,.35)}
+.variants span{font:10px var(--mono);color:var(--faint);padding:0 6px}.variants button{width:34px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--dim);cursor:pointer;font:600 11px var(--mono)}.variants button.on{background:var(--amber-bg);color:var(--amber);box-shadow:inset 0 0 0 1px rgba(255,180,84,.25)}
+.screen{display:none}.screen.on{display:block}
+.board{width:min(1510px,calc(100vw - 54px));margin:0 auto;padding:16px 0 84px}
+.viewline{display:flex;align-items:center;padding:0 8px 11px;color:var(--faint);font-size:11px;border-bottom:1px solid var(--soft)}
+.viewline b{color:var(--dim);font-weight:600;margin-right:8px}.viewline .right{margin-left:auto;display:flex;gap:4px;border:1px solid var(--hair);border-radius:6px;overflow:hidden}.viewline button{border:0;border-right:1px solid var(--hair);background:transparent;color:var(--faint);padding:5px 11px;font-size:11px}.viewline button:last-child{border-right:0}.viewline button.on{background:var(--elev);color:var(--ink)}
+
+.band{margin-top:18px}.band-head{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px}.band-head .glyph{width:16px;text-align:center;color:var(--amber)}.band-head h2{font-size:13px;letter-spacing:.05em;color:var(--amber);font-weight:650}.band-head .count{font:12px var(--mono);color:var(--faint)}.band-head .rule{height:1px;background:var(--soft);flex:1}.band-head .hint{font-size:11px;color:var(--faint)}
+.band.running .band-head .glyph,.band.running .band-head h2{color:var(--mint)}.band.done .band-head .glyph,.band.done .band-head h2{color:var(--green)}.band.quiet .band-head .glyph,.band.quiet .band-head h2{color:var(--idle)}
+.cardrow{min-height:70px;display:grid;grid-template-columns:18px minmax(220px,300px) minmax(260px,1fr) auto 30px;align-items:center;gap:18px;padding:10px 15px;border:1px solid transparent;border-radius:10px;cursor:pointer;transition:.14s}
+.cardrow:hover{background:var(--hover)}.cardrow.hot{background:var(--amber-bg);box-shadow:inset 3px 0 0 var(--amber-edge)}.cardrow.review{box-shadow:inset 3px 0 0 var(--green)}
+.status{width:10px;height:10px;border-radius:50%;justify-self:center}.status.need{background:var(--amber);box-shadow:0 0 7px rgba(255,180,84,.55)}.status.run{border:2px solid rgba(86,211,182,.25);border-top-color:var(--mint);animation:spin .9s linear infinite}.status.done{background:var(--green)}.status.idle{border:1.5px solid var(--idle)}@keyframes spin{to{transform:rotate(360deg)}}
+.identity{min-width:0}.identity strong{font-size:15px;font-weight:540;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.identity small{display:block;margin-top:3px;font:11px var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.summary{min-width:0;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.summary.need{color:var(--amber)}.summary.done{color:var(--green)}
+.meta{display:flex;align-items:center;gap:8px;justify-content:flex-end;white-space:nowrap}.age{font:12px var(--mono);color:var(--faint)}.badge{font:10px var(--mono);padding:3px 6px;border:1px solid var(--hair);border-radius:4px;color:var(--dim)}.badge.wait{border-color:rgba(255,180,84,.45);color:var(--amber);background:rgba(255,180,84,.05)}.badge.ok{border-color:rgba(116,176,127,.25);color:var(--green);background:rgba(116,176,127,.05)}.go{width:29px;height:29px;border:1px solid var(--hair);background:transparent;border-radius:7px;color:var(--faint);cursor:pointer}.go:hover{border-color:var(--dim);color:var(--ink)}
+.children{margin:0 10px 6px 42px;padding:1px 0 1px 17px;border-left:1px solid #34343e}.child{height:45px;display:grid;grid-template-columns:12px minmax(210px,290px) minmax(260px,1fr) auto 26px;gap:13px;align-items:center;padding:0 10px;position:relative;border-radius:7px;color:var(--dim)}.child:before{content:"";position:absolute;left:-17px;top:22px;width:12px;height:1px;background:#34343e}.child:hover{background:var(--hover)}.child .status{width:8px;height:8px}.child strong{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.child .childcopy{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.child .go{width:25px;height:25px;border-radius:6px}.child .merge{font:10px var(--mono);color:var(--green);border:1px solid rgba(116,176,127,.18);padding:2px 5px;border-radius:4px}
+.foldrow{margin-top:9px;height:43px;border:1px solid var(--hair);border-radius:8px;background:rgba(255,255,255,.012);display:flex;align-items:center;padding:0 14px;color:var(--dim);font-size:12px;cursor:pointer}.foldrow:hover{background:var(--hover)}.foldrow b{color:var(--ink);font-weight:550}.foldrow span{margin-left:8px;color:var(--faint)}.foldrow em{margin-left:auto;font:11px var(--mono);font-style:normal;color:var(--faint)}
+
+/* B: 决策队列 + 安静运行。仍是横向行，不做卡片墙。 */
+.decision-strip{margin:18px 8px 6px;display:grid;grid-template-columns:120px 1fr 1fr;border:1px solid rgba(255,180,84,.2);background:rgba(255,180,84,.035);border-radius:9px;overflow:hidden}.decision-label{display:flex;align-items:center;justify-content:center;color:var(--amber);font:600 12px var(--mono);border-right:1px solid rgba(255,180,84,.17)}.decision-item{padding:12px 15px;border-right:1px solid rgba(255,180,84,.12);min-width:0}.decision-item:last-child{border-right:0}.decision-item b{display:block;font-size:13px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.decision-item span{display:block;margin-top:3px;color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.focus-head{display:flex;align-items:center;margin:23px 8px 7px}.focus-head h2{font-size:13px;font-weight:630}.focus-head span{color:var(--faint);font-size:11px;margin-left:8px}.focus-head .line{height:1px;background:var(--soft);flex:1;margin-left:12px}
+.focusrow{min-height:75px;display:grid;grid-template-columns:18px minmax(210px,280px) 1fr auto 30px;align-items:center;gap:18px;padding:10px 15px;border-radius:9px;border-bottom:1px solid var(--soft)}.focusrow:hover{background:var(--hover)}
+.substrip{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden}.subpill{height:27px;display:inline-flex;align-items:center;gap:6px;max-width:210px;padding:0 9px;border:1px solid var(--hair);border-radius:5px;color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--row)}.subpill i{width:6px;height:6px;border-radius:50%;background:var(--mint);flex:none}.subpill.need i{background:var(--amber)}.subpill.done i{background:var(--green)}.subpill.more{border-style:dashed;color:var(--faint)}
+.quiet-shelf{margin:22px 8px 0;border-top:1px solid var(--soft);border-bottom:1px solid var(--soft)}.quiet-line{height:48px;display:grid;grid-template-columns:170px 1fr auto;gap:16px;align-items:center;color:var(--dim);font-size:12px}.quiet-line b{font-size:13px;font-weight:550;color:var(--ink)}.quiet-line span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.quiet-line button{border:0;background:transparent;color:var(--mint);cursor:pointer;font-size:11px}
+
+/* C: 保持项目索引，把变化放进单一 Inbox 队列。 */
+.index-shell{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:26px;margin-top:17px}.index-main{min-width:0}.inbox-rail{border-left:1px solid var(--hair);padding-left:22px}.rail-title{display:flex;align-items:center;margin:2px 0 12px}.rail-title h2{font-size:13px;font-weight:620}.rail-title span{margin-left:auto;font:11px var(--mono);color:var(--amber)}
+.event{padding:12px 3px;border-bottom:1px solid var(--soft);cursor:pointer}.event:hover b{color:var(--ink)}.event label{font:10px var(--mono);color:var(--amber)}.event b{display:block;color:var(--dim);font-size:12.5px;font-weight:540;margin-top:4px}.event small{display:block;margin-top:3px;color:var(--faint);font-size:11px;line-height:1.45}.rail-action{margin-top:13px;width:100%;height:34px;border:1px solid rgba(86,211,182,.3);background:var(--mint-bg);color:var(--mint);border-radius:7px;cursor:pointer;font-size:12px}
+.group{margin-bottom:18px}.group-head{height:31px;display:flex;align-items:center;gap:9px;padding:0 8px;color:var(--dim)}.group-head h2{font-size:12.5px;font-weight:620}.group-head span{font:11px var(--mono);color:var(--faint)}.group-head .line{height:1px;background:var(--soft);flex:1}
+.indexrow{min-height:62px;display:grid;grid-template-columns:16px minmax(220px,290px) minmax(260px,1fr) auto 30px;align-items:center;gap:17px;padding:8px 13px;border-radius:8px}.indexrow:hover{background:var(--hover)}.indexrow .summary{font-size:12px}.childcount{font:11px var(--mono);color:var(--faint)}.indexrow .identity strong{font-size:14px}
+
+/* Global Inbox: all variants share exactly one compact conversation overlay. */
+.mask{position:fixed;inset:0;z-index:80;background:rgba(7,7,9,.64);display:none;align-items:center;justify-content:center}.mask.on{display:flex}.inbox{width:min(980px,calc(100vw - 80px));height:min(700px,calc(100vh - 80px));background:#18181e;border:1px solid #303039;border-radius:13px;box-shadow:0 26px 90px rgba(0,0,0,.58);display:grid;grid-template-rows:74px 1fr 70px;overflow:hidden}.inbox-head{display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--hair)}.inbox-head i{width:9px;height:9px;background:var(--amber);border-radius:50%;box-shadow:0 0 8px rgba(255,180,84,.5);margin-right:11px}.inbox-head h2{font-size:16px;font-weight:620}.inbox-head p{margin-left:11px;color:var(--faint);font-size:11px}.close{margin-left:auto;width:31px;height:31px;border:1px solid var(--hair);border-radius:7px;background:transparent;color:var(--dim);cursor:pointer}
+.conversation{padding:22px 24px;overflow:auto}.message{max-width:750px;margin-bottom:18px;color:var(--dim);font-size:13px;line-height:1.7}.message.user{margin-left:auto;background:#25252d;color:var(--ink);padding:10px 13px;border-radius:10px 10px 3px 10px;max-width:480px}.agentcap{font:10px var(--mono);letter-spacing:.06em;color:var(--mint);margin-bottom:5px}.brief{margin-top:11px;border-top:1px solid var(--hair)}.briefrow{min-height:57px;display:grid;grid-template-columns:78px 1fr auto;gap:12px;align-items:center;border-bottom:1px solid var(--soft)}.briefrow label{font:10px var(--mono);color:var(--amber)}.briefrow b{font-size:12.5px;color:var(--ink);font-weight:560}.briefrow small{display:block;color:var(--faint);font-size:11px;margin-top:2px}.briefrow button{border:0;background:transparent;color:var(--mint);font-size:11px;cursor:pointer}.composer{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--hair);background:#16161b}.composer input{height:42px;flex:1;border:1px solid var(--hair);border-radius:8px;background:var(--row);color:var(--ink);padding:0 13px;outline:0}.composer input:focus{border-color:rgba(86,211,182,.45)}.composer button{height:42px;padding:0 17px;border:1px solid rgba(86,211,182,.32);border-radius:8px;background:var(--mint-bg);color:var(--mint);cursor:pointer}
+
+@media(max-width:1050px){.stats .stat:nth-last-child(-n+2){display:none}.board{width:calc(100vw - 24px)}.index-shell{grid-template-columns:1fr}.inbox-rail{border-left:0;border-top:1px solid var(--hair);padding:18px 0 0}.cardrow,.focusrow,.indexrow{grid-template-columns:16px minmax(190px,250px) 1fr 30px}.meta{display:none}.decision-strip{grid-template-columns:100px 1fr}.decision-item:last-child{display:none}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><i></i><b>stray</b><span>注意力驾驶舱</span></div>
+  <div class="stats"><div class="stat run"><b>2</b>AI 在跑</div><div class="stat need"><b>2</b>等你</div><div class="stat done"><b>6</b>待查看</div><div class="stat"><b>11</b>暂不关注</div></div>
+  <div class="top-actions"><button class="quiet-btn inbox-btn" data-inbox><i></i>全局 Inbox <em>4</em></button><button class="quiet-btn">＋ 新建任务</button></div>
+</header>
+
+<!-- A：现有看板最小改造。保留所有状态带，主卡展开后子卡直接可点。 -->
+<main class="screen on" data-screen="a"><div class="board">
+  <div class="viewline"><b>按注意力</b>保持现有状态带；主卡聚合子卡，展开后一击直达。<div class="right"><button class="on">按注意力</button><button>按项目</button><button>归档</button></div></div>
+  <section class="band"><div class="band-head"><span class="glyph">⚠</span><h2>等你</h2><span class="count">2</span><span class="rule"></span></div>
+    <div class="cardrow hot" data-fold="stray-children"><span class="status need"></span><div class="identity"><strong>stray 长期主卡</strong><small>claude-stray · 3 张子卡</small></div><div class="summary need">AI 已完成，等你处理两张子卡与资源设计决策</div><div class="meta"><span class="badge wait">3 子卡 · 1 等你</span><span class="age">22m</span></div><button class="go">⌄</button></div>
+    <div class="children" id="stray-children">
+      <div class="child"><span class="status done"></span><strong>Opt-1 输入与热键诊断</strong><span class="childcopy">窗口与输入问题已修复，等待复核</span><span class="merge">已合并</span><button class="go">›</button></div>
+      <div class="child"><span class="status done"></span><strong>项目预检待命</strong><span class="childcopy">图像采集修复已提交，回归通过</span><span class="merge">已合并</span><button class="go">›</button></div>
+      <div class="child"><span class="status need"></span><strong>外部资源设计重做</strong><span class="childcopy">新模型已形成，等待你选择原型方向</span><span class="badge wait">待决策</span><button class="go">›</button></div>
+    </div>
+    <div class="cardrow hot"><span class="status need"></span><div class="identity"><strong>补充 failover 仓库</strong><small>hsf-workspace</small></div><div class="summary need">在 zbyk-pre 机器执行 /dpath/status 验证</div><div class="meta"><span class="age">4m</span></div><button class="go">›</button></div>
+  </section>
+  <section class="band running"><div class="band-head"><span class="glyph">◐</span><h2>AI 在跑</h2><span class="count">2</span><span class="rule"></span></div>
+    <div class="cardrow"><span class="status run"></span><div class="identity"><strong>hsfops-mini 最小 HTTP 服务</strong><small>hsf-workspace</small></div><div class="summary">正在补齐服务端协议与 local-hsf 接入</div><div class="meta"><span class="badge">1 子卡</span><span class="age">19m</span></div><button class="go">›</button></div>
+    <div class="cardrow"><span class="status run"></span><div class="identity"><strong>读书学习</strong><small>ai-study</small></div><div class="summary">正在整理 TUI Focus Mode 提案和上游反馈</div><div class="meta"><span class="age">8m</span></div><button class="go">›</button></div>
+  </section>
+  <section class="band done"><div class="band-head"><span class="glyph">✓</span><h2>完成 · 待查看</h2><span class="count">6</span><span class="rule"></span><span class="hint">只展开最近两项</span></div>
+    <div class="cardrow review"><span class="status done"></span><div class="identity"><strong>MR 与工作项梳理</strong><small>hsf-workspace · 4 张子卡</small></div><div class="summary done">三项代码已完成并推送到对应 MR</div><div class="meta"><span class="badge ok">4 子卡 · 2 完成</span><span class="age">1m</span></div><button class="go">›</button></div>
+    <div class="cardrow review"><span class="status done"></span><div class="identity"><strong>BUC SSO 开关误关排查</strong><small>hsf-workspace</small></div><div class="summary done">代码修改完成，MR 等待评审</div><div class="meta"><span class="age">1h</span></div><button class="go">›</button></div>
+    <div class="foldrow"><b>其余 4 张完成卡</b><span>投资规划测算 · HSF AURN 资源模型评论 · …</span><em>展开 ⌄</em></div>
+  </section>
+  <section class="band quiet"><div class="band-head"><span class="glyph">○</span><h2>暂不关注</h2><span class="count">11</span><span class="rule"></span><span class="hint">无需手动闲置或挂起</span></div><div class="foldrow"><b>11 张仍然存活的主卡</b><span>没有阻塞，只是不进入当前注意力排序</span><em>展开 ⌄</em></div></section>
+</div></main>
+
+<!-- B：今天的注意力在顶部，其他卡仍以行存在，不改变运行状态。 -->
+<main class="screen" data-screen="b"><div class="board">
+  <div class="viewline"><b>当前注意力</b>先呈现人工决策，再呈现正在推进的主卡；没有阻塞的卡收进一条安静书架。<div class="right"><button class="on">当前</button><button>全部</button><button>归档</button></div></div>
+  <div class="decision-strip"><div class="decision-label">现在需要你</div><div class="decision-item"><b>外部资源设计重做</b><span>三版原型方向待选择 · stray 长期主卡</span></div><div class="decision-item"><b>补充 failover 仓库</b><span>需要在 zbyk-pre 执行一次真实验证</span></div></div>
+  <div class="focus-head"><h2>正在推进的主卡</h2><span>进入主卡后，子卡仍可直接点开</span><span class="line"></span></div>
+  <div class="focusrow"><span class="status need"></span><div class="identity"><strong>stray 长期主卡</strong><small>claude-stray · 2 个 Agent 推进</small></div><div class="substrip"><span class="subpill done"><i></i>Opt-1 输入与热键</span><span class="subpill done"><i></i>项目预检</span><span class="subpill need"><i></i>外部资源设计</span></div><div class="meta"><span class="age">22m</span></div><button class="go">›</button></div>
+  <div class="focusrow"><span class="status run"></span><div class="identity"><strong>hsfops-mini 最小 HTTP 服务</strong><small>hsf-workspace · 1 个 Agent 推进</small></div><div class="substrip"><span class="subpill"><i></i>服务端协议实现</span><span class="subpill"><i></i>local-hsf 接入</span></div><div class="meta"><span class="age">19m</span></div><button class="go">›</button></div>
+  <div class="focusrow"><span class="status run"></span><div class="identity"><strong>读书学习</strong><small>ai-study · 提案撰写</small></div><div class="substrip"><span class="subpill"><i></i>TUI Focus Mode</span><span class="subpill more">上游反馈</span></div><div class="meta"><span class="age">8m</span></div><button class="go">›</button></div>
+  <div class="focusrow"><span class="status done"></span><div class="identity"><strong>MR 与工作项梳理</strong><small>hsf-workspace · 完成待查看</small></div><div class="substrip"><span class="subpill done"><i></i>JDK21 跟进</span><span class="subpill done"><i></i>Triple Context</span><span class="subpill more">＋2</span></div><div class="meta"><span class="age">1m</span></div><button class="go">›</button></div>
+  <div class="quiet-shelf"><div class="quiet-line"><b>其他 13 张主卡</b><span>6 张完成待查看 · 7 张没有阻塞、正在安静等待下一轮投入</span><button>查看全部 →</button></div></div>
+  <section class="band done"><div class="band-head"><span class="glyph">✓</span><h2>最近完成</h2><span class="count">2</span><span class="rule"></span></div>
+    <div class="cardrow"><span class="status done"></span><div class="identity"><strong>BUC SSO 开关误关排查</strong><small>hsf-workspace</small></div><div class="summary done">代码已提交，MR 待评审</div><div class="meta"><span class="age">1h</span></div><button class="go">›</button></div>
+    <div class="cardrow"><span class="status done"></span><div class="identity"><strong>投资规划测算</strong><small>personal-investment-plan</small></div><div class="summary done">投资能否财务自由的测算结论已完成</div><div class="meta"><span class="age">5d</span></div><button class="go">›</button></div>
+  </section>
+</div></main>
+
+<!-- C：全部主卡都在稳定索引中，变化/决策只进入一个全局 Inbox。 -->
+<main class="screen" data-screen="c"><div class="board">
+  <div class="viewline"><b>主卡索引</b>主卡位置保持稳定；运行状态只改变视觉，不让卡片在看板中跳来跳去。<div class="right"><button class="on">主卡索引</button><button>按注意力</button><button>归档</button></div></div>
+  <div class="index-shell"><div class="index-main">
+    <section class="group"><div class="group-head"><h2>持续推进</h2><span>5</span><span class="line"></span></div>
+      <div class="indexrow"><span class="status need"></span><div class="identity"><strong>stray 长期主卡</strong><small>claude-stray</small></div><div class="summary need">1 张子卡待决策，2 张已合并</div><span class="childcount">3 子卡</span><button class="go">›</button></div>
+      <div class="indexrow"><span class="status need"></span><div class="identity"><strong>补充 failover 仓库</strong><small>hsf-workspace</small></div><div class="summary need">等待一次真实机器验证</div><span class="childcount">无子卡</span><button class="go">›</button></div>
+      <div class="indexrow"><span class="status run"></span><div class="identity"><strong>hsfops-mini 最小 HTTP 服务</strong><small>hsf-workspace</small></div><div class="summary">Agent 正在补齐协议实现</div><span class="childcount">1 子卡</span><button class="go">›</button></div>
+      <div class="indexrow"><span class="status run"></span><div class="identity"><strong>读书学习</strong><small>ai-study</small></div><div class="summary">正在整理上游提案</div><span class="childcount">无子卡</span><button class="go">›</button></div>
+      <div class="indexrow"><span class="status done"></span><div class="identity"><strong>MR 与工作项梳理</strong><small>hsf-workspace</small></div><div class="summary done">4 张子卡已完成，等待最终查看</div><span class="childcount">4 子卡</span><button class="go">›</button></div>
+    </section>
+    <section class="group"><div class="group-head"><h2>暂不投入注意力</h2><span>11</span><span class="line"></span></div>
+      <div class="indexrow"><span class="status idle"></span><div class="identity"><strong>claude-stray 驾驶舱</strong><small>claude-stray</small></div><div class="summary">长期保留，没有当前阻塞</div><span class="childcount">4 子卡</span><button class="go">›</button></div>
+      <div class="indexrow"><span class="status idle"></span><div class="identity"><strong>HSF 机器人性格库建设</strong><small>hsf-workspace</small></div><div class="summary">等待下一轮主动投入</div><span class="childcount">2 子卡</span><button class="go">›</button></div>
+      <div class="foldrow"><b>其余 9 张主卡</b><span>位置保持不变，搜索或 Inbox 均可直接找到</span><em>展开 ⌄</em></div>
+    </section>
+  </div><aside class="inbox-rail"><div class="rail-title"><h2>Inbox · 最近变化</h2><span>4 未处理</span></div>
+    <div class="event"><label>需要决策</label><b>外部资源原型等待选择</b><small>stray 长期主卡 · 22 分钟前</small></div>
+    <div class="event"><label>需要操作</label><b>failover 等待真实机器验证</b><small>补充 failover 仓库 · 4 分钟前</small></div>
+    <div class="event"><label style="color:var(--green)">完成待看</label><b>MR 与工作项梳理已收尾</b><small>4 张子卡全部结束 · 1 分钟前</small></div>
+    <div class="event"><label style="color:var(--mint)">自动推进</label><b>hsfops-mini 仍在运行</b><small>无需人工介入 · 19 分钟前</small></div>
+    <button class="rail-action" data-inbox>打开全局 Inbox 对话</button>
+  </aside></div>
+</div></main>
+
+<div class="variants"><span>看板方案</span><button class="on" data-variant="a">A</button><button data-variant="b">B</button><button data-variant="c">C</button></div>
+
+<section class="mask" id="mask"><div class="inbox">
+  <header class="inbox-head"><i></i><h2>全局 Inbox</h2><p>读取所有主卡、子卡、运行状态和关联资源</p><button class="close" id="close">×</button></header>
+  <div class="conversation"><div class="message user">我现在该先管什么？这些卡都没有真正被阻塞。</div><div class="message"><div class="agentcap">INBOX AGENT · 已对齐 18 张主卡 / 14 张子卡 / 41 个当前资源</div>你不是被项目阻塞，而是同时保留了过多主动上下文。现在只有两件事需要你亲自处理，其余主卡不用挂起、也不用设置截止时间。<div class="brief"><div class="briefrow"><label>需要决策</label><span><b>选择外部资源原型方向</b><small>子卡已完成探索，不需要继续消耗 Agent。</small></span><button>打开</button></div><div class="briefrow"><label>需要操作</label><span><b>在 zbyk-pre 验证 failover</b><small>只有你能进入目标机器执行验证。</small></span><button>打开</button></div><div class="briefrow"><label style="color:var(--mint)">自动推进</label><span><b>继续 hsfops-mini 服务实现</b><small>Agent 正常运行，不占用你的注意力。</small></span><button>查看</button></div></div></div></div>
+  <div class="composer"><input placeholder="问所有卡片：谁在等我、哪些可以自动推进、最近有什么变化…"><button>发送</button></div>
+</div></section>
+
+<script>
+const screens=[...document.querySelectorAll('.screen')];
+document.querySelectorAll('[data-variant]').forEach(button=>button.addEventListener('click',()=>{
+  document.querySelectorAll('[data-variant]').forEach(x=>x.classList.toggle('on',x===button));
+  screens.forEach(x=>x.classList.toggle('on',x.dataset.screen===button.dataset.variant));
+  window.scrollTo({top:0,behavior:'instant'});
+}));
+document.querySelectorAll('[data-fold]').forEach(row=>row.addEventListener('click',event=>{
+  if(event.target.closest('button'))return;
+  const target=document.getElementById(row.dataset.fold);target.hidden=!target.hidden;
+}));
+const mask=document.getElementById('mask');document.querySelectorAll('[data-inbox]').forEach(x=>x.addEventListener('click',()=>mask.classList.add('on')));
+document.getElementById('close').onclick=()=>mask.classList.remove('on');mask.addEventListener('click',event=>{if(event.target===mask)mask.classList.remove('on')});
+</script>
+</body>
+</html>

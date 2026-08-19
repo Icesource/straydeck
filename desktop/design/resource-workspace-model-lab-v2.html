@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stray · 任务线与关系图压力原型 V2</title>
+<!--
+  ASSUMPTIONS
+  1. 任务线是稳定的项目索引，不随 MR 状态变化而重排。
+  2. 只有一条任务线时，右翼默认折叠；多条任务线默认展开。
+  3. 用户手动选择优先于自动默认，切换资源规模不会改变右翼选择。
+  4. 大规模关系图聚合低优先级同类资源，但始终保留总量、异常和待梳理入口。
+  5. 类型、生命周期、合并门槛和依赖关系使用互不混淆的视觉通道。
+
+  PLACEHOLDERS
+  - CI / 评论 / 评审状态用于定义目标交互，不代表当前 Provider 已完整提供所有轴。
+  - 关系均为本原型的结构样例；生产实现必须只渲染有证据的关系。
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#080a0e;--surface:#0e1117;--surface-2:#12161e;--surface-3:#171c25;
+  --line:rgba(233,239,247,.09);--line-strong:rgba(233,239,247,.17);
+  --ink:#e7e9ee;--ink-soft:#b6bac5;--ink-dim:#858b98;--ink-faint:#626875;
+  --mint:#61d7bd;--mint-soft:rgba(97,215,189,.13);--amber:#e3ad56;--red:#e37278;
+  --blue:#66acd4;--violet:#aa8bd3;--green:#70c891;--orange:#d99258;
+  --rail-w:318px;--family-w:238px;--radius:10px;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--sans)}
+button{font:inherit;color:inherit}button:focus-visible{outline:1px solid var(--mint);outline-offset:2px}
+.app{height:100%;padding:22px;background:radial-gradient(circle at 48% -20%,rgba(84,111,137,.10),transparent 43%)}
+.labbar{height:42px;max-width:1900px;margin:0 auto 10px;display:flex;align-items:center;gap:14px;color:var(--ink-dim);font-size:12px}
+.labbar b{color:var(--ink);letter-spacing:.14em}.labbar .note{margin-right:auto}.controls{display:flex;gap:7px;align-items:center}
+.seg{display:flex;border:1px solid var(--line);background:rgba(255,255,255,.018);padding:3px;border-radius:7px}
+.seg button,.quiet-btn{border:0;background:transparent;padding:6px 10px;border-radius:4px;color:var(--ink-dim);font-size:11px;cursor:pointer}
+.seg button.on{background:#232934;color:var(--ink)}.quiet-btn{border:1px solid var(--line)}.quiet-btn:hover{border-color:var(--line-strong);color:var(--ink)}
+.shell{height:calc(100% - 52px);max-width:1900px;margin:auto;display:grid;grid-template-columns:var(--family-w) minmax(720px,1fr) var(--rail-w);gap:12px;transition:grid-template-columns .24s ease}
+.shell.rail-collapsed{--rail-w:62px}.pane{min-height:0;border:1px solid var(--line);background:rgba(14,17,23,.96);border-radius:var(--radius);overflow:hidden;box-shadow:0 22px 70px rgba(0,0,0,.24)}
+.eyebrow{font:700 10px var(--mono);letter-spacing:.13em;color:var(--ink-dim)}
+
+/* card family */
+.family{display:flex;flex-direction:column}.family-head{padding:18px;border-bottom:1px solid var(--line)}.family-head h1{font:650 18px var(--mono);margin:8px 0 5px}.family-head p{margin:0;color:var(--ink-dim);font-size:12px;line-height:1.55}.live{margin-top:13px;color:var(--mint);font-size:12px}.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--mint);box-shadow:0 0 10px var(--mint);margin-right:7px}
+.family-nav{padding:12px 9px}.family-cap{margin:9px 9px 6px;color:var(--ink-faint);font-size:10px}.family-row{width:100%;display:grid;grid-template-columns:8px 1fr auto;gap:8px;align-items:start;text-align:left;border:0;background:transparent;padding:10px 9px;color:var(--ink-soft);cursor:pointer}.family-row:hover{background:rgba(255,255,255,.025)}.family-row.on{background:#1b202a;color:var(--ink)}.family-row i{width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--green)}.family-row.warn i{background:var(--amber)}.family-row b{display:block;font-size:12px}.family-row small{display:block;margin-top:4px;color:var(--ink-dim);font-size:10.5px;line-height:1.35}.family-row em{font-style:normal;color:var(--ink-faint);font-size:9.5px}.family-foot{margin-top:auto;border-top:1px solid var(--line);padding:13px 17px;color:var(--ink-faint);font-size:10.5px;line-height:1.6}
+
+/* center */
+.main{display:flex;flex-direction:column}.tabs{height:46px;display:flex;align-items:end;padding:0 10px;border-bottom:1px solid var(--line);flex:none}.tab{height:38px;min-width:150px;padding:0 15px;border:1px solid transparent;border-bottom:0;background:transparent;color:var(--ink-dim);text-align:left;cursor:pointer}.tab.on{color:var(--ink);border-color:var(--line-strong);background:#151a22;box-shadow:inset 0 2px var(--mint)}
+.viewbar{height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);flex:none}.scope{font-size:11px;color:var(--ink-dim)}.scope b{color:var(--ink-soft)}.viewbar .legend{margin-left:auto;display:flex;gap:14px;align-items:center;font-size:10px;color:var(--ink-dim)}.legend span{display:flex;align-items:center;gap:5px}.legend i{width:7px;height:7px;border-radius:2px;background:var(--blue)}.legend .issue i{background:var(--amber)}.legend .doc i{background:var(--violet)}.legend .report i{background:var(--green)}
+.canvas{min-height:0;flex:1;display:flex;flex-direction:column;padding:24px 26px 26px}.view-head{display:flex;align-items:end;gap:20px;padding:0 2px 17px;border-bottom:1px solid var(--line)}.view-head h2{margin:6px 0 6px;font-size:24px;letter-spacing:-.02em}.view-head p{margin:0;max-width:760px;color:var(--ink-dim);font-size:12px;line-height:1.6}.view-head .capacity{margin-left:auto;text-align:right}.capacity strong{display:block;font:600 20px var(--mono)}.capacity span{font-size:10px;color:var(--ink-dim)}
+.map-toolbar{display:flex;gap:7px;align-items:center;padding:14px 0 12px}.stream-filter{border:1px solid var(--line);background:#11151c;color:var(--ink-dim);padding:7px 11px;border-radius:5px;font-size:10.5px;cursor:pointer}.stream-filter.on{border-color:rgba(97,215,189,.45);background:var(--mint-soft);color:var(--mint)}.map-toolbar .hint{margin-left:auto;color:var(--ink-faint);font-size:10px}
+.map-board{position:relative;min-height:0;flex:1;border:1px solid var(--line);background:linear-gradient(rgba(255,255,255,.018) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.018) 1px,transparent 1px);background-size:24px 24px;overflow:auto}.map-board::after{content:"";position:sticky;display:block;left:0;bottom:0;height:36px;pointer-events:none;background:linear-gradient(transparent,rgba(8,10,14,.86))}
+.map-summary{position:sticky;top:0;z-index:5;display:flex;align-items:center;padding:15px 18px;border-bottom:1px solid var(--line);background:rgba(12,15,20,.94);backdrop-filter:blur(10px)}.map-summary h3{margin:0 0 3px;font-size:15px}.map-summary p{margin:0;color:var(--ink-dim);font-size:10.5px}.map-summary .stable{margin-left:auto;color:var(--mint);font:10px var(--mono)}
+.graph-scroll{min-width:850px;padding:30px 28px 52px}.graph{display:grid;grid-template-columns:180px 46px minmax(240px,1fr) 46px minmax(270px,1.2fr);align-items:center;gap:0;min-height:410px}.arrow{position:relative;height:1px;background:var(--line-strong)}.arrow::after{content:"";position:absolute;right:-1px;top:-3px;width:6px;height:6px;border-top:1px solid var(--ink-dim);border-right:1px solid var(--ink-dim);transform:rotate(45deg)}
+.goal-node{border:1px solid rgba(97,215,189,.42);background:rgba(97,215,189,.055);padding:16px 14px}.goal-node b{display:block;margin:8px 0 7px;font-size:13px}.goal-node small{color:var(--ink-dim);font-size:10px;line-height:1.45}.node-stack{display:grid;gap:9px;align-content:center}.node,.bundle{position:relative;border:1px solid var(--line-strong);background:rgba(21,26,34,.96);min-height:66px;padding:11px 12px;cursor:pointer;transition:border-color .16s,background .16s,transform .16s}.node:hover,.bundle:hover{border-color:rgba(255,255,255,.28);background:#1a202a}.node.selected,.bundle.selected{border-color:rgba(97,215,189,.48);box-shadow:inset 2px 0 var(--mint)}
+.node-head{display:flex;align-items:center;gap:8px}.type{font:700 9px var(--mono);letter-spacing:.05em}.type.mr{color:var(--blue)}.type.issue{color:var(--amber)}.type.doc{color:var(--violet)}.type.report{color:var(--green)}.type.unresolved{color:var(--ink-dim)}.node-head b{font-size:12px}.life{margin-left:auto;color:var(--ink-dim);font-size:9.5px}.life.warn{color:var(--amber)}.life.bad{color:var(--red)}.life.ok{color:var(--green)}.node-copy{display:block;margin:6px 0 0 50px;color:var(--ink-dim);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gates{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 0 50px}.gate{border:1px solid var(--line);padding:3px 5px;color:var(--ink-dim);font:8px var(--mono)}.gate::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;margin-right:4px;background:var(--ink-dim)}.gate.ok{color:var(--green);border-color:rgba(112,200,145,.24)}.gate.ok::before{background:var(--green)}.gate.warn{color:var(--amber);border-color:rgba(227,173,86,.26)}.gate.warn::before{background:var(--amber)}.gate.bad{color:var(--red);border-color:rgba(227,114,120,.28)}.gate.bad::before{background:var(--red)}
+.bundle{padding:0}.bundle-summary{min-height:68px;display:grid;grid-template-columns:46px 1fr auto;align-items:center;padding:10px 12px}.bundle-count{font:700 17px var(--mono);color:var(--ink)}.bundle-count small{display:block;color:var(--ink-faint);font:8px var(--mono)}.bundle-title b{display:block;font-size:12px}.bundle-title span{display:block;margin-top:4px;color:var(--ink-dim);font-size:9.5px}.bundle-state{text-align:right;color:var(--ink-dim);font-size:9px}.bundle-state strong{display:block;color:var(--amber);font:10px var(--mono);margin-bottom:3px}.bundle-items{display:none;border-top:1px solid var(--line);padding:5px 10px 9px}.bundle.open .bundle-items{display:block}.bundle-item{display:grid;grid-template-columns:38px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:7px 3px;border-bottom:1px solid rgba(255,255,255,.045);font-size:9.5px}.bundle-item:last-child{border-bottom:0}.bundle-item em{font-style:normal;color:var(--ink-dim);font-size:8.5px;white-space:nowrap}.bundle-item .bad{color:var(--red)}.bundle-item .ok{color:var(--green)}.bundle-item .warn{color:var(--amber)}
+.unresolved{border-style:dashed;background:rgba(255,255,255,.015)}.unresolved .bundle-count{color:var(--ink-dim)}
+.relation-note{grid-column:3/6;margin-top:18px;padding:11px 0;border-top:1px dashed var(--line);color:var(--ink-dim);font-size:10px;line-height:1.55}.relation-note b{color:var(--ink-soft)}
+.inspector{position:absolute;right:14px;bottom:14px;z-index:4;width:280px;border:1px solid var(--line-strong);background:#11151d;padding:13px;box-shadow:0 14px 40px rgba(0,0,0,.38);display:none}.inspector.show{display:block}.inspector h4{margin:7px 0 5px;font-size:13px}.inspector p{margin:0;color:var(--ink-dim);font-size:10px;line-height:1.5}.inspector .axis{display:grid;grid-template-columns:70px 1fr;gap:7px;margin-top:11px;font-size:9.5px}.axis dt{color:var(--ink-faint)}.axis dd{margin:0;color:var(--ink-soft)}.inspector button{position:absolute;right:8px;top:7px;border:0;background:transparent;color:var(--ink-dim);cursor:pointer}
+
+/* adaptive task rail */
+.rail{position:relative;display:flex;flex-direction:column;transition:width .24s ease}.rail-head{padding:18px 16px 15px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}.rail-head h2{margin:7px 0 5px;font-size:17px}.rail-head p{margin:0;color:var(--ink-dim);font-size:10.5px}.collapse{position:absolute;top:16px;right:11px;width:27px;height:27px;border:1px solid var(--line);background:#151a22;border-radius:5px;color:var(--ink-dim);cursor:pointer}.collapse:hover{color:var(--ink);border-color:var(--line-strong)}
+.rail-tabs{display:flex;padding:9px;border-bottom:1px solid var(--line)}.rail-tab{flex:1;border:0;background:transparent;color:var(--ink-dim);padding:7px;font-size:10px;cursor:pointer}.rail-tab.on{background:#202631;color:var(--ink)}.rail-body{min-height:0;overflow:auto;padding:7px}.rail-stream{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:12px 9px;text-align:left;cursor:pointer}.rail-stream:hover{background:rgba(255,255,255,.025)}.rail-stream.on{background:#1a1f28}.rail-stream-head{display:flex;align-items:center;gap:7px}.rail-stream-head i{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}.rail-stream-head i.warn{background:var(--amber)}.rail-stream-head b{font-size:11.5px}.rail-stream-head em{margin-left:auto;font:9px var(--mono);font-style:normal;color:var(--amber)}.rail-stream p{margin:6px 0;color:var(--ink-dim);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rail-meta{display:flex;gap:7px;color:var(--ink-faint);font:8.5px var(--mono)}.rail-meta .bad{color:var(--red)}.rail-foot{margin-top:auto;padding:11px;border-top:1px solid var(--line)}.rail-foot p{margin:0;color:var(--ink-faint);font-size:9.5px;line-height:1.5}
+.rail-spine{display:none;flex:1;align-items:center;flex-direction:column;padding-top:13px;gap:12px}.rail-spine strong{writing-mode:vertical-rl;font:10px var(--mono);letter-spacing:.14em;color:var(--ink-dim);margin-bottom:8px}.spine-dot{position:relative;width:30px;height:30px;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink-dim);font:9px var(--mono);cursor:pointer}.spine-dot::after{content:attr(data-change);position:absolute;right:-5px;top:-5px;min-width:13px;height:13px;padding:0 2px;border-radius:8px;background:var(--amber);color:#14100a;display:grid;place-items:center;font:700 7px var(--mono)}.spine-dot[data-change="0"]::after{display:none}.spine-dot.on{border-color:rgba(97,215,189,.55);color:var(--mint);background:var(--mint-soft)}
+.shell.rail-collapsed .rail-head,.shell.rail-collapsed .rail-tabs,.shell.rail-collapsed .rail-body,.shell.rail-collapsed .rail-foot{display:none}.shell.rail-collapsed .rail-spine{display:flex}.shell.rail-collapsed .collapse{right:17px;top:10px}.shell.rail-collapsed .collapse{transform:rotate(180deg)}
+
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,10px);opacity:0;background:#222832;border:1px solid var(--line-strong);padding:8px 12px;border-radius:6px;color:var(--ink-soft);font-size:11px;pointer-events:none;transition:.18s}.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1450px){:root{--family-w:205px;--rail-w:288px}.app{padding:12px}.canvas{padding:18px}.graph{grid-template-columns:155px 36px minmax(220px,1fr) 36px minmax(250px,1.15fr)}.labbar{margin-bottom:6px}.shell{height:calc(100% - 48px)}}
+@media(max-width:1120px){.family{display:none}.shell{grid-template-columns:minmax(650px,1fr) var(--rail-w)}.viewbar .legend{display:none}.graph-scroll{min-width:760px}}
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="labbar">
+    <b>STRAY · V2 压力原型</b>
+    <span class="note">任务线自适应折叠 · 关系图按规模聚合 · 状态轴正交表达</span>
+    <div class="controls">
+      <div class="seg" aria-label="任务线场景"><button data-stream-count="1">1 条任务线</button><button class="on" data-stream-count="4">4 条任务线</button></div>
+      <div class="seg" aria-label="资源规模"><button class="on" data-scale="7">基础 7</button><button data-scale="18">扩容 18</button><button data-scale="34">长期 34</button></div>
+      <button class="quiet-btn" id="reset-layout">恢复自动布局</button>
+    </div>
+  </header>
+
+  <section class="shell" id="shell">
+    <aside class="pane family">
+      <header class="family-head"><div class="eyebrow">当前卡片家族</div><h1>stray 长期主卡</h1><p>长期项目容器 · 同时推进多条任务线</p><div class="live">2 个 Agent 正在推进</div></header>
+      <nav class="family-nav">
+        <div class="family-cap">主卡</div>
+        <button class="family-row on"><i></i><span><b>stray 长期主卡</b><small>项目治理与持续演进</small></span><em>总览</em></button>
+        <div class="family-cap">子卡 · 执行上下文</div>
+        <button class="family-row warn"><i></i><span><b>资源栏可读性分析</b><small>信息架构与原型探索</small></span><em>运行中</em></button>
+        <button class="family-row"><i></i><span><b>多端实现讨论</b><small>Opt-1 / LAN / Windows</small></span><em>待查看</em></button>
+        <button class="family-row"><i></i><span><b>性能与稳定性</b><small>连接、tmux 与生命周期</small></span><em>观察中</em></button>
+      </nav>
+      <footer class="family-foot">卡片回答“谁在执行”；任务线回答“项目在推进什么”。资源状态变化不会重排卡片。</footer>
+    </aside>
+
+    <section class="pane main">
+      <header class="tabs"><button class="tab">MR 与工作项梳理</button><button class="tab on">stray 长期主卡</button><button class="tab">读书学习</button></header>
+      <div class="viewbar"><span class="scope"><b>关系镜头</b> · 当前任务线：资源工作台重构</span><div class="legend"><span><i></i>MR</span><span class="issue"><i></i>Issue</span><span class="doc"><i></i>Doc</span><span class="report"><i></i>Report</span></div></div>
+      <div class="canvas">
+        <header class="view-head"><div><div class="eyebrow">RELATION LENS · CAPACITY TEST</div><h2>全局不丢，局部按需展开</h2><p>保持目标、关键路径、异常与总量可见；资源增多时聚合同类分支，不缩小文字，也不把未知关系伪造成依赖。</p></div><div class="capacity"><strong id="resource-count">7</strong><span>任务线内资源</span></div></header>
+        <div class="map-toolbar"><button class="stream-filter on">资源工作台重构</button><button class="stream-filter multi">Opt-1 窗口系统</button><button class="stream-filter multi">生命周期与性能</button><button class="stream-filter multi">开源与交付</button><span class="hint" id="scale-hint">7 个节点 · 全量直出</span></div>
+        <section class="map-board">
+          <header class="map-summary"><div><h3>资源工作台重构</h3><p id="map-description">轻量任务线：关系与状态全部直接展示。</p></div><span class="stable">任务线位置不随状态变化</span></header>
+          <div class="graph-scroll"><div class="graph" id="graph"></div></div>
+          <aside class="inspector" id="inspector"><button id="close-inspector">×</button><div class="eyebrow" id="inspect-type">MR</div><h4 id="inspect-title">资源</h4><p id="inspect-copy">详情</p><dl class="axis" id="inspect-axis"></dl></aside>
+        </section>
+      </div>
+    </section>
+
+    <aside class="pane rail" id="rail">
+      <button class="collapse" id="collapse" title="折叠任务线">›</button>
+      <header class="rail-head"><div class="eyebrow">当前主卡</div><h2>任务脉络</h2><p id="rail-subtitle">4 条稳定任务线 · 点击切换中央关系图</p></header>
+      <nav class="rail-tabs"><button class="rail-tab on">任务线 · <span id="rail-count">4</span></button><button class="rail-tab">变化 · 6</button></nav>
+      <div class="rail-body" id="rail-body">
+        <button class="rail-stream on"><span class="rail-stream-head"><i class="warn"></i><b>资源工作台重构</b><em>5 变化</em></span><p>默认镜头与长期容量正在收敛</p><span class="rail-meta"><span>MR 12</span><span>DOC 4</span><span class="bad">2 待处理</span></span></button>
+        <button class="rail-stream multi"><span class="rail-stream-head"><i></i><b>Opt-1 窗口系统</b></span><p>双进程稳定观察 · 7 天无回归</p><span class="rail-meta"><span>MR 3</span><span>REPORT 2</span></span></button>
+        <button class="rail-stream multi"><span class="rail-stream-head"><i class="warn"></i><b>生命周期与性能</b><em>1 变化</em></span><p>周期性连接事件仍需观察</p><span class="rail-meta"><span>MR 5</span><span>ISSUE 3</span><span class="bad">1 阻塞</span></span></button>
+        <button class="rail-stream multi"><span class="rail-stream-head"><i></i><b>开源与交付</b></span><p>公开仓库和 CI 正常维护</p><span class="rail-meta"><span>PR 2</span><span>DEPLOY 1</span></span></button>
+      </div>
+      <div class="rail-spine" id="rail-spine"><strong>任务线</strong><button class="spine-dot on" data-change="5">01</button><button class="spine-dot multi" data-change="0">02</button><button class="spine-dot multi" data-change="1">03</button><button class="spine-dot multi" data-change="0">04</button></div>
+      <footer class="rail-foot"><p>1 条任务线默认收起；多条默认展开。手动选择后不再被资源变化打断。</p></footer>
+    </aside>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const shell=document.querySelector('#shell');
+const graph=document.querySelector('#graph');
+const inspector=document.querySelector('#inspector');
+const state={scale:7,streamCount:4,railManual:null};
+
+const datasets={
+  7:{description:'轻量任务线：关系与状态全部直接展示。',hint:'7 个节点 · 全量直出',middle:[
+    node('issue','#55 资源模型约束','事实与关系边界','已确认'),
+    node('doc','DD-055 Task Map','当前设计依据','待修订','warn')
+  ],delivery:[
+    node('mr','!1001 资源采集修复','保留事实层与实时状态','进行中','warn',['CI 通过','评审中','评论闭环']),
+    node('mr','!1003 关系镜头','目标交互实现','待评审','warn',['CI 运行中','待评审','评论闭环']),
+    node('report','长跑卡片验收','动态进入、退出与位置稳定','待验证','bad')
+  ],note:'Issue 约束文档，文档解释 MR，报告验证交付。关系回答“为什么关联”，状态回答“现在怎样”。'},
+  18:{description:'中量任务线：关键节点直出，同类并行成员折叠成资源组。',hint:'18 个资源 · 关键路径 + 3 个资源组',middle:[
+    node('issue','#55 资源模型约束','事实与关系边界','已确认'),
+    bundle('doc',4,'设计依据','1 份待修订','DD-055 Task Map|当前设计|待修订;DD-049 资源智能|事实边界|当前;交互规范|状态表达|当前;验收清单|容量测试|草拟中')
+  ],delivery:[
+    bundle('mr',7,'实现与修复','2 项待处理','!1001 采集修复|CI 通过|评审中;!1003 关系镜头|CI 运行中|待评审;!1004 状态轴|CI 失败|需处理;!1005 聚合交互|排队中|待评审;!1006 右翼折叠|CI 通过|已批准'),
+    bundle('report',3,'验证证据','1 项失败','长跑验收|通过|当前;34 节点容量|待验证|进行中;窄屏回归|失败|需处理'),
+    bundle('unresolved',2,'待梳理关系','不绘制依赖','!1010 新进入 MR|关系未知|待确认;Issue #61|归属未知|待确认',true)
+  ],note:'资源组保留总量和异常；点击组可局部展开。未确认关系单独收纳，绝不为了排版虚构箭头。'},
+  34:{description:'长期任务线：默认只画关键路径、异常和聚合分支，完整库存仍可追溯。',hint:'34 个资源 · 关键路径 + 聚合分支 + 待梳理池',middle:[
+    bundle('issue',6,'需求与约束','1 项阻塞','Issue #55|已确认|当前;Issue #61|阻塞|需决策;Issue #64|进行中|当前;Issue #68|已关闭|历史'),
+    bundle('doc',7,'设计与决策','2 份待修订','DD-055 Task Map|待修订|当前;DD-049 资源智能|当前版本|当前;状态矩阵|待修订|当前;容量验收|草拟中|当前;旧阶段设计|被替代|过程谱系')
+  ],delivery:[
+    bundle('mr',12,'实现 MR','3 项待处理','!1001 采集修复|CI 通过|评审中;!1003 关系镜头|CI 运行中|待评审;!1004 状态轴|CI 失败|需处理;!1005 聚合交互|有冲突|阻塞;!1006 右翼折叠|CI 通过|已批准;!1008 历史谱系|等待上游|待处理'),
+    bundle('report',5,'验证与交付','1 项失败','长跑验收|通过|当前;34 节点容量|通过|当前;窄屏回归|失败|需处理;Provider 契约|运行中|当前;交付记录|待开始|计划中'),
+    bundle('unresolved',4,'待梳理关系','新增资源不抢位','!1010 新进入 MR|关系未知|待确认;!1011 外部 MR|归属未知|待确认;Issue #72|跨任务线|待确认;调研链接集|仅作参考|研究证据',true)
+  ],note:'34 个资源没有被压成 34 张小卡：关键总量、失败项和待梳理入口始终可见，局部展开不会改变其他分支位置。'}
+};
+
+function node(type,title,copy,life,tone='',gates=[]){return{kind:'node',type,title,copy,life,tone,gates}}
+function bundle(type,count,title,state,items,unresolved=false){return{kind:'bundle',type,count,title,state,items:items.split(';').map(x=>x.split('|')),unresolved}}
+function typeName(type){return{mr:'MR',issue:'ISSUE',doc:'DOC',report:'REPORT',unresolved:'UNRESOLVED'}[type]||type.toUpperCase()}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function gateTone(label){if(/失败|冲突|阻塞/.test(label))return'bad';if(/通过|闭环|批准/.test(label))return'ok';return'warn'}
+function itemTone(label){if(/失败|阻塞|冲突|需处理/.test(label))return'bad';if(/通过|完成|批准|当前/.test(label))return'ok';return'warn'}
+
+function nodeHtml(row){
+  const gates=(row.gates||[]).map(g=>`<span class="gate ${gateTone(g)}">${esc(g)}</span>`).join('');
+  return `<article class="node" tabindex="0" data-inspect='${esc(JSON.stringify(row))}'><div class="node-head"><span class="type ${row.type}">${typeName(row.type)}</span><b>${esc(row.title)}</b><span class="life ${row.tone||''}">${esc(row.life)}</span></div><span class="node-copy">${esc(row.copy)}</span>${gates?`<div class="gates">${gates}</div>`:''}</article>`;
+}
+function bundleHtml(row){
+  const items=row.items.map(([id,status,scope])=>`<div class="bundle-item"><span class="type ${row.type}">${typeName(row.type)}</span><b>${esc(id)}</b><span class="${itemTone(status)}">${esc(status)}</span><em>${esc(scope||'')}</em></div>`).join('');
+  return `<article class="bundle ${row.unresolved?'unresolved':''}" tabindex="0" data-bundle><div class="bundle-summary"><div class="bundle-count">${row.count}<small>${typeName(row.type)}</small></div><div class="bundle-title"><b>${esc(row.title)}</b><span>点击局部展开 · 当前列出 ${row.items.length} 项</span></div><div class="bundle-state"><strong>${esc(row.state)}</strong>其余收入完整库存</div></div><div class="bundle-items">${items}</div></article>`;
+}
+function render(){
+  const data=datasets[state.scale];
+  document.querySelector('#resource-count').textContent=state.scale;
+  document.querySelector('#scale-hint').textContent=data.hint;
+  document.querySelector('#map-description').textContent=data.description;
+  const middle=data.middle.map(r=>r.kind==='node'?nodeHtml(r):bundleHtml(r)).join('');
+  const delivery=data.delivery.map(r=>r.kind==='node'?nodeHtml(r):bundleHtml(r)).join('');
+  graph.innerHTML=`<div class="goal-node"><div class="eyebrow">GOAL</div><b>让长期主卡资源可读</b><small>主卡目标 · 用户确认<br>全局视角稳定保留</small></div><div class="arrow"></div><div class="node-stack">${middle}</div><div class="arrow"></div><div class="node-stack">${delivery}</div><div class="relation-note"><b>容量策略：</b>${esc(data.note)}</div>`;
+  graph.querySelectorAll('[data-bundle]').forEach(el=>el.addEventListener('click',()=>{el.classList.toggle('open');el.classList.toggle('selected',el.classList.contains('open'));toast(el.classList.contains('open')?'已局部展开资源组':'已收起资源组')}));
+  graph.querySelectorAll('[data-inspect]').forEach(el=>el.addEventListener('click',()=>openInspector(JSON.parse(el.dataset.inspect))));
+}
+function openInspector(row){
+  document.querySelector('#inspect-type').textContent=typeName(row.type);
+  document.querySelector('#inspect-title').textContent=row.title;
+  document.querySelector('#inspect-copy').textContent=row.copy;
+  const axes=row.type==='mr'?[['生命周期',row.life],['CI',row.gates[0]||'未知'],['评审',row.gates[1]||'未知'],['评论',row.gates[2]||'未知'],['依赖','无已确认阻塞']]:[['生命周期',row.life],['资源角色',row.type==='issue'?'需求 / 约束':'验证证据'],['关系证据','来自任务地图'],['范围','当前任务线']];
+  document.querySelector('#inspect-axis').innerHTML=axes.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  inspector.classList.add('show');
+}
+function applyRailDefault(){
+  const collapse=state.railManual===null?state.streamCount===1:state.railManual;
+  shell.classList.toggle('rail-collapsed',collapse);
+  document.querySelector('#collapse').title=collapse?'展开任务线':'折叠任务线';
+}
+function setStreamCount(count){
+  state.streamCount=count;
+  document.querySelectorAll('[data-stream-count]').forEach(x=>x.classList.toggle('on',Number(x.dataset.streamCount)===count));
+  document.querySelectorAll('.multi').forEach(x=>x.hidden=count===1);
+  document.querySelector('#rail-count').textContent=count;
+  document.querySelector('#rail-subtitle').textContent=count===1?'单一任务线 · 默认收起以释放画布':'4 条稳定任务线 · 点击切换中央关系图';
+  applyRailDefault();
+  toast(count===1?'单任务线：右翼按默认自动收起':'多任务线：右翼按默认展开');
+}
+document.querySelectorAll('[data-scale]').forEach(btn=>btn.addEventListener('click',()=>{state.scale=Number(btn.dataset.scale);document.querySelectorAll('[data-scale]').forEach(x=>x.classList.toggle('on',x===btn));render();toast(`已切换为 ${state.scale} 个资源的压力场景`)}));
+document.querySelectorAll('[data-stream-count]').forEach(btn=>btn.addEventListener('click',()=>setStreamCount(Number(btn.dataset.streamCount))));
+document.querySelector('#collapse').addEventListener('click',()=>{const next=!shell.classList.contains('rail-collapsed');state.railManual=next;applyRailDefault();toast(next?'已手动折叠；后续资源变化不打断布局':'已手动展开；后续资源变化不打断布局')});
+document.querySelector('#reset-layout').addEventListener('click',()=>{state.railManual=null;applyRailDefault();toast('已恢复当前卡片的自适应默认布局')});
+document.querySelector('#close-inspector').addEventListener('click',()=>inspector.classList.remove('show'));
+document.querySelectorAll('.stream-filter').forEach(x=>x.addEventListener('click',()=>{document.querySelectorAll('.stream-filter').forEach(y=>y.classList.toggle('on',y===x));toast(`已切换任务线：${x.textContent}`)}));
+document.querySelectorAll('.rail-stream,.spine-dot').forEach(x=>x.addEventListener('click',()=>{document.querySelectorAll('.rail-stream,.spine-dot').forEach(y=>y.classList.remove('on'));x.classList.add('on');toast('已切换中央关系图，任务线顺序保持不变')}));
+function toast(msg){const t=document.querySelector('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.remove('show'),1500)}
+render();applyRailDefault();
+</script>
+</body>
+</html>
