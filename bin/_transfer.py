@@ -56,6 +56,27 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Pack members include multi-gigabyte agent transcripts.  Every archive
+# read/write below must stream in bounded chunks; loading one member whole
+# (`read_bytes`/`ZipFile.read`) is a memory-exhaustion bug, not a style choice.
+_STREAM_CHUNK = 4 * 1024 * 1024
+
+
+def _files_equal(left: Path, right: Path) -> bool:
+    try:
+        if left.stat().st_size != right.stat().st_size:
+            return False
+    except OSError:
+        return False
+    with left.open("rb") as first, right.open("rb") as second:
+        while True:
+            chunk = first.read(_STREAM_CHUNK)
+            if chunk != second.read(_STREAM_CHUNK):
+                return False
+            if not chunk:
+                return True
+
+
 def _run(args: list[str], *, cwd: Path | None = None,
          check: bool = True) -> subprocess.CompletedProcess[bytes]:
     try:
@@ -215,20 +236,40 @@ class PackWriter:
         )
         return self
 
-    def add_bytes(self, name: str, data: bytes, *, mode: int = 0o644) -> None:
+    def _member_info(self, name: str, mode: int) -> zipfile.ZipInfo:
         member = str(_safe_member(name))
         if member == "manifest.json" or member in self.files:
             raise TransferError(f"duplicate archive member: {member}")
         info = zipfile.ZipInfo(member)
         info.date_time = (1980, 1, 1, 0, 0, 0)
         info.external_attr = (stat.S_IFREG | mode) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        return info
+
+    def add_bytes(self, name: str, data: bytes, *, mode: int = 0o644) -> None:
+        info = self._member_info(name, mode)
         assert self._zip is not None
         self._zip.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
-        self.files[member] = {"size": len(data), "sha256": _sha256(data)}
+        self.files[info.filename] = {"size": len(data), "sha256": _sha256(data)}
 
     def add_file(self, name: str, source: Path) -> None:
+        # Stream in bounded chunks: a member may be a multi-gigabyte agent
+        # transcript, and reading it whole exhausts memory.
         mode = stat.S_IMODE(source.stat().st_mode)
-        self.add_bytes(name, source.read_bytes(), mode=mode)
+        info = self._member_info(name, mode)
+        assert self._zip is not None
+        digest = hashlib.sha256()
+        size = 0
+        with source.open("rb") as reader, \
+                self._zip.open(info, "w", force_zip64=True) as target:
+            while True:
+                chunk = reader.read(_STREAM_CHUNK)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                size += len(chunk)
+                target.write(chunk)
+        self.files[info.filename] = {"size": size, "sha256": digest.hexdigest()}
 
     def finish(self, manifest: dict[str, Any]) -> None:
         manifest["files"] = dict(sorted(self.files.items()))
@@ -578,17 +619,25 @@ def _load_and_verify(pack: Path, staging: Path) -> dict[str, Any]:
         if not isinstance(files, dict) or set(files) != set(names) - {"manifest.json"}:
             raise TransferError("manifest file inventory does not match archive")
         for name, expected in files.items():
+            digest = hashlib.sha256()
+            size = 0
+            target = staging.joinpath(*PurePosixPath(name).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
             try:
-                data = archive.read(name)
+                with archive.open(name) as reader, target.open("wb") as out:
+                    while True:
+                        chunk = reader.read(_STREAM_CHUNK)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                        size += len(chunk)
+                        out.write(chunk)
             except (KeyError, zipfile.BadZipFile, OSError) as error:
                 raise TransferError(f"cannot read archive member: {name}") from error
             if (not isinstance(expected, dict)
-                    or int(expected.get("size", -1)) != len(data)
-                    or expected.get("sha256") != _sha256(data)):
+                    or int(expected.get("size", -1)) != size
+                    or expected.get("sha256") != digest.hexdigest()):
                 raise TransferError(f"archive hash mismatch: {name}")
-            target = staging.joinpath(*PurePosixPath(name).parts)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
             mode = (archive.getinfo(name).external_attr >> 16) & 0o777
             if mode:
                 target.chmod(mode)
@@ -650,7 +699,18 @@ def _target_transcript(agent: str, sid: str, cwd: str, home: Path,
 
 
 def _copy_checked(source: Path, target: Path, *, mode: int | None = None) -> bool:
-    return _write_checked(source.read_bytes(), target, mode=mode)
+    # Stream-copy: a transcript member may be multiple gigabytes.
+    if target.exists():
+        if not target.is_file() or not _files_equal(source, target):
+            raise PackConflictError(f"target file conflict: {target}")
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.stray-import-{os.getpid()}")
+    shutil.copyfile(source, temporary)
+    if mode is not None:
+        temporary.chmod(mode)
+    temporary.replace(target)
+    return True
 
 
 def _write_checked(data: bytes, target: Path, *, mode: int | None = None) -> bool:
@@ -668,7 +728,7 @@ def _write_checked(data: bytes, target: Path, *, mode: int | None = None) -> boo
 
 
 def _preflight_target_file(source: Path, target: Path) -> None:
-    if target.exists() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+    if target.exists() and (not target.is_file() or not _files_equal(source, target)):
         raise PackConflictError(f"target file conflict: {target}")
 
 

@@ -353,3 +353,65 @@ def test_deleted_card_cwd_is_excluded_from_project_discovery(tmp_path):
     # The tombstone row itself still travels in the control-plane snapshot.
     deleted = {card["id"] for card in snapshot["cards"] if card.get("deleted_at")}
     assert doomed["card_id"] in deleted
+
+
+def test_large_transcript_members_stream_through_export_verify_and_import(
+        tmp_path, monkeypatch):
+    """A codex rollout can exceed 10GB; export, verify and import must move
+    such members in bounded chunks.  Whole-file reads (`Path.read_bytes` /
+    `ZipFile.read`) of large members are the memory-exhaustion bug that killed
+    a real export at ~28GB RSS, so this test makes them fail loudly."""
+    seeded = _seed_source(tmp_path)
+    big = (seeded["home"] / ".codex" / "sessions" / "2026" / "08" / "02" /
+           "rollout-test-sid-child.jsonl")
+    line = json.dumps({"type": "event_msg", "payload": "x" * 4096}) + "\n"
+    with big.open("a", encoding="utf-8") as handle:
+        for _ in range(3000):  # ~12 MiB, comfortably above the guard limit
+            handle.write(line)
+    expected_size = big.stat().st_size
+
+    limit = 8 * 1024 * 1024
+    real_read_bytes = Path.read_bytes
+
+    def guarded_read_bytes(self):
+        if self.is_file() and self.stat().st_size > limit:
+            raise AssertionError(f"whole-file read of large member: {self}")
+        return real_read_bytes(self)
+
+    real_zip_read = zipfile.ZipFile.read
+
+    def guarded_zip_read(self, name, *args, **kwargs):
+        member = name if isinstance(name, str) else name.filename
+        if self.getinfo(member).file_size > limit:
+            raise AssertionError(f"whole-member read of large member: {member}")
+        return real_zip_read(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+    monkeypatch.setattr(zipfile.ZipFile, "read", guarded_zip_read)
+
+    pack = tmp_path / "streamed.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    assert inspect_pack(pack)["ok"] is True
+
+    target = tmp_path / "target"
+    imported = import_pack(
+        pack, cache=target / "cache", home=target / "home",
+        projects_root=target / "code",
+    )
+    assert imported["ok"] is True
+
+    restored = (target / "home" / ".codex" / "sessions" / "2026" / "08" / "02" /
+                "rollout-test-sid-child.jsonl")
+    assert restored.stat().st_size == expected_size
+
+    def streamed_sha(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    assert streamed_sha(restored) == streamed_sha(big)
