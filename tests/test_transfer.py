@@ -317,3 +317,39 @@ def test_linked_git_worktree_is_rebuilt_with_branch_and_dirty_files(tmp_path):
     feature_card = target_store.card(second["card_id"])
     assert feature_card["cwd"] == str(restored_feature.resolve())
     assert feature_card["worktree"] == str(restored_feature.resolve())
+
+
+def test_deleted_card_cwd_is_excluded_from_project_discovery(tmp_path):
+    """DD-059: a deleted Card is a tombstone — its stale cwd (for example the
+    user's home directory) must not pull a directory into the pack."""
+    seeded = _seed_source(tmp_path)
+    private = seeded["source"] / "private-home"
+    private.mkdir()
+    (private / "secret.txt").write_text("must stay local\n", encoding="utf-8")
+    doomed = seeded["store"].create_card(
+        name="doomed", agent="claude", cwd=str(private),
+        idempotency_key="doomed", launch_token="launch-doomed",
+    )
+    seeded["store"].set_work_state(doomed["card_id"], "deleted")
+
+    pack = tmp_path / "no-tombstone-projects.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    assert not any("private-home" in warning for warning in exported["warnings"])
+
+    with zipfile.ZipFile(pack) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        names = archive.namelist()
+        snapshot = json.loads(archive.read("state/control-plane.json"))
+    assert not any("secret.txt" in name for name in names)
+    roots = {
+        checkout["source_root"]
+        for group in manifest["projects"]["git_repositories"]
+        for checkout in group["checkouts"]
+    } | {plain["source_root"] for plain in manifest["projects"]["plain_directories"]}
+    assert str(private.resolve()) not in roots
+    # The tombstone row itself still travels in the control-plane snapshot.
+    deleted = {card["id"] for card in snapshot["cards"] if card.get("deleted_at")}
+    assert doomed["card_id"] in deleted

@@ -268,6 +268,11 @@ def _discover_projects(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], 
     git_roots: dict[Path, dict[str, Any]] = {}
     plain_roots: dict[Path, dict[str, Any]] = {}
     for card in snapshot["cards"]:
+        # A deleted Card is an irreversible tombstone (DD-059): it must not
+        # contribute project discovery, otherwise a stale cwd (for example a
+        # user's home directory) would be bundled into the portable pack.
+        if card.get("deleted_at"):
+            continue
         cwd_text = str(card.get("cwd") or "")
         if not cwd_text:
             continue
@@ -325,6 +330,8 @@ def _discover_projects(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], 
 def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                   warnings: list[str]) -> dict[str, Any]:
     for card in snapshot["cards"]:
+        if card.get("deleted_at"):
+            continue
         cwd = str(card.get("cwd") or "")
         if cwd and not Path(cwd).expanduser().is_dir():
             warnings.append(f"Card project directory not found: {cwd}")
