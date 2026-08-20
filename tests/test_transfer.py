@@ -518,3 +518,24 @@ def test_export_trims_superseded_codex_compacted_snapshots(tmp_path):
     restored = (target / "home" / ".codex" / "sessions" / "2026" / "08" / "02" /
                 "rollout-test-sid-child.jsonl")
     assert restored.read_bytes() == b"".join(member_lines)
+
+
+def test_export_snapshot_survives_checkpointed_wal_sidecars(tmp_path):
+    """A WAL checkpoint removes the -wal/-shm coordination files between
+    serve requests; the export reader must still open the store (mode=ro
+    intermittently fails then) while writing nothing to it."""
+    seeded = _seed_source(tmp_path)
+    db = seeded["cache"] / "control-plane.sqlite"
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(db) + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+    before = db.read_bytes()
+
+    pack = tmp_path / "sidecarless.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    assert exported["cards"] == 2
+    assert db.read_bytes() == before

@@ -3595,13 +3595,17 @@ class Store:
             "card_id", "dependent_resource_id", "prerequisite_resource_id",
             "decision", "reason", "revision", "updated_at",
         )
-        # ``mode=ro`` is deliberate: unlike ordinary Store reads, an export
-        # must not request WAL mode, seed a default row or create a missing DB.
+        # Read-only by ``query_only``, not ``mode=ro``: a WAL reader must be
+        # allowed to (re)create the transient WAL/SHM coordination files,
+        # which a checkpoint removes between serve requests — ``mode=ro``
+        # then intermittently fails with "unable to open database file".
+        # The ``is_file`` guard above keeps export from creating a missing
+        # DB, and ``query_only`` forbids every data write.
         con = sqlite3.connect(
-            self.path.resolve().as_uri() + "?mode=ro",
-            uri=True, timeout=max(self.busy_timeout_ms / 1000, 0.1),
+            str(self.path), timeout=max(self.busy_timeout_ms / 1000, 0.1),
         )
         con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only=1")
         con.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
         try:
             schema = int(con.execute("PRAGMA user_version").fetchone()[0])
