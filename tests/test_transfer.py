@@ -16,7 +16,8 @@ sys.path.insert(0, str(REPO / "bin"))
 
 from _control_plane import Store  # noqa: E402
 from _agent import ClaudeAgent, CodexAgent  # noqa: E402
-from _transfer import TransferError, export_pack, import_pack, inspect_pack  # noqa: E402
+from _transfer import (TransferError, export_pack, export_plan, import_pack,
+                       inspect_pack)  # noqa: E402
 
 
 def _git(root: Path, *args: str) -> str:
@@ -505,8 +506,9 @@ def test_export_trims_superseded_codex_compacted_snapshots(tmp_path):
     # Claude transcripts are packed verbatim.
     assert claude_member == claude_source.read_bytes()
     entry = next(item for item in manifest["agents"] if item["sid"] == "sid-child")
-    assert entry["compacted_dropped"] == 1
-    assert "compacted_dropped" not in next(
+    assert entry["trimmed"]["dropped_records"] == 1
+    assert entry["trimmed"]["dropped_compacted"] == 1
+    assert "trimmed" not in next(
         item for item in manifest["agents"] if item["sid"] == "sid-parent")
 
     target = tmp_path / "target"
@@ -539,3 +541,184 @@ def test_export_snapshot_survives_checkpointed_wal_sidecars(tmp_path):
     assert exported["ok"] is True
     assert exported["cards"] == 2
     assert db.read_bytes() == before
+
+
+def test_transcript_cap_keeps_resume_core_and_newest_history(tmp_path):
+    """The per-session budget must never cut into the resume core (final
+    compacted + tail); older records back-fill newest-first until the cap."""
+    seeded = _seed_source(tmp_path)
+    rollout = (seeded["home"] / ".codex" / "sessions" / "2026" / "08" / "02" /
+               "rollout-test-sid-child.jsonl")
+
+    def item(text: str) -> dict:
+        return {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": text}]}
+
+    filler = "x" * (256 * 1024)
+    with rollout.open("ab") as handle:
+        for index in range(8):  # ~2MiB of pre-compact history
+            handle.write(_codex_line({
+                "timestamp": f"2026-08-02T01:00:0{index}.000Z",
+                "type": "response_item", "payload": item(f"old-{index}-{filler}"),
+            }))
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T02:00:00.000Z", "type": "compacted",
+            "payload": {"message": "", "window_number": 1,
+                        "replacement_history": [item("summary")]},
+        }))
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T03:00:00.000Z", "type": "response_item",
+            "payload": item("tail"),
+        }))
+    source_lines = rollout.read_bytes().splitlines(keepends=True)
+
+    pack = tmp_path / "capped.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+        transcript_cap=1024 * 1024,  # 1MiB: fits core + a few newest records
+    )
+    assert exported["ok"] is True
+    with zipfile.ZipFile(pack) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        member_lines = archive.read("agents/codex/sid-child.jsonl") \
+            .splitlines(keepends=True)
+
+    # Resume core intact: session_meta head, the compacted snapshot, the tail.
+    assert member_lines[0] == source_lines[0]
+    assert member_lines[-1] == source_lines[-1]
+    assert member_lines[-2] == source_lines[-2]
+    assert _replay_codex(member_lines) == _replay_codex(source_lines)
+    # The cap dropped the oldest history and kept the newest below the core.
+    kept_texts = b"".join(member_lines)
+    assert b"old-0-" not in kept_texts
+    assert sum(len(line) for line in member_lines) <= 1024 * 1024 + len(source_lines[-2])
+    trimmed = next(item for item in manifest["agents"]
+                   if item["sid"] == "sid-child")["trimmed"]
+    assert trimmed["dropped_records"] >= 4
+    assert trimmed["source_bytes"] == sum(len(line) for line in source_lines)
+
+
+def test_archived_card_migrates_history_but_not_transcript_or_project(tmp_path):
+    """An archived Card's summary and snapshot row travel; its transcript and
+    working directory stay behind."""
+    seeded = _seed_source(tmp_path)
+    closed = seeded["source"] / "closed-project"
+    closed.mkdir()
+    (closed / "notes.txt").write_text("finished work\n", encoding="utf-8")
+    card = seeded["store"].create_card(
+        name="closed", agent="codex", cwd=str(closed),
+        idempotency_key="closed", launch_token="launch-closed",
+    )
+    transcript = (seeded["home"] / ".codex" / "sessions" / "2026" / "08" / "03" /
+                  "rollout-test-sid-closed.jsonl")
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text('{"type":"session_meta","id":"sid-closed"}\n',
+                          encoding="utf-8")
+    seeded["store"].bind_session(
+        sid="sid-closed", agent="codex", launch_token="launch-closed",
+        transcript_path=str(transcript),
+    )
+    (seeded["cache"] / "summaries" / "sid-closed.md").write_text(
+        "# Closed summary\n", encoding="utf-8")
+    seeded["store"].set_work_state(card["card_id"], "archived")
+
+    pack = tmp_path / "archived.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    assert not any("sid-closed" in warning for warning in exported["warnings"])
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+        manifest = json.loads(archive.read("manifest.json"))
+        snapshot = json.loads(archive.read("state/control-plane.json"))
+    assert "state/summarys/sid-closed.md" in names
+    assert "agents/codex/sid-closed.jsonl" not in names
+    assert not any("notes.txt" in name for name in names)
+    roots = {
+        checkout["source_root"]
+        for group in manifest["projects"]["git_repositories"]
+        for checkout in group["checkouts"]
+    } | {plain["source_root"] for plain in manifest["projects"]["plain_directories"]}
+    assert str(closed.resolve()) not in roots
+    archived_row = next(row for row in snapshot["cards"]
+                        if row["id"] == card["card_id"])
+    assert archived_row["work_state"] == "archived"
+
+    target = tmp_path / "target"
+    imported = import_pack(
+        pack, cache=target / "cache", home=target / "home",
+        projects_root=target / "code",
+    )
+    assert imported["ok"] is True
+    target_store = Store(target / "cache" / "control-plane.sqlite")
+    assert target_store.card(card["card_id"])["work_state"] == "archived"
+    assert (target / "cache" / "summaries" / "sid-closed.md").is_file()
+
+
+def test_session_bound_to_unknown_card_is_excluded(tmp_path):
+    """A dashboard chat panel session has no Card row; packing its transcript
+    used to crash import inside the snapshot rewrite card lookup."""
+    seeded = _seed_source(tmp_path)
+    transcript = (seeded["home"] / ".codex" / "sessions" / "2026" / "08" / "04" /
+                  "rollout-test-sid-chat.jsonl")
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text('{"type":"session_meta","id":"sid-chat"}\n',
+                          encoding="utf-8")
+    # Legacy writers created chat-panel session rows without a Card row;
+    # simulate that historical state with foreign keys off.
+    import sqlite3
+    raw = sqlite3.connect(seeded["cache"] / "control-plane.sqlite")
+    with raw:
+        raw.execute(
+            "INSERT INTO sessions (sid, card_id, ordinal, agent, source,"
+            " transcript_path, started_at)"
+            " VALUES ('sid-chat', 'chat::panel', 1, 'codex', 'hook', ?, ?)",
+            (str(transcript), "2026-08-04T00:00:00Z"),
+        )
+    raw.close()
+
+    pack = tmp_path / "chatless.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+    assert "agents/codex/sid-chat.jsonl" not in names
+
+    target = tmp_path / "target"
+    imported = import_pack(
+        pack, cache=target / "cache", home=target / "home",
+        projects_root=target / "code",
+    )
+    assert imported["ok"] is True
+
+
+def test_export_dry_run_reports_scope_and_sizes_without_writing(tmp_path):
+    """--dry-run must answer "what would travel and how big" before any
+    multi-gigabyte export is started, while writing nothing at all."""
+    seeded = _seed_source(tmp_path)
+    tree_before = _tree_hash(seeded["source"], exclude={"cache/control-plane.sqlite-shm"})
+
+    plan = export_plan(
+        cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+
+    assert plan["ok"] is True and plan["dry_run"] is True
+    assert plan["cards"]["full"] == 2
+    assert plan["cards"]["history_only_archived"] == 0
+    project = next(item for item in plan["projects"]
+                   if str(seeded["project"]) in item["roots"])
+    assert project["kind"] == "git"
+    assert project["files_bytes"] > 0
+    assert "parent" in project["cards"]
+    sids = {item["sid"]: item for item in plan["transcripts"]}
+    assert sids["sid-parent"]["kept_bytes"] == sids["sid-parent"]["source_bytes"]
+    assert sids["sid-child"]["agent"] == "codex"
+    total = plan["estimated_bytes"]["total_uncompressed"]
+    assert total >= plan["estimated_bytes"]["projects"] > 0
+
+    # Read-only: no pack file, no source mutation.
+    assert not list(tmp_path.glob("*.straypack"))
+    assert _tree_hash(seeded["source"], exclude={"cache/control-plane.sqlite-shm"}) == tree_before

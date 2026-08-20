@@ -322,7 +322,7 @@ Without a command: render the cached stray to stdout as an ANSI tree.
 Common commands:
   stray desktop                     Build current source and open the macOS desktop (recommended).
   stray serve [--lan] [--no-open]   Browser/LAN compatibility server.
-  stray export [FILE]               Export Cards, projects and Skills to .straypack.
+  stray export [FILE] [--dry-run]   Export Cards, projects and Skills to .straypack.
   stray import FILE [--projects-root DIR]
                                     Import a pack while the target Stray is stopped.
   stray inspect-pack FILE           Verify a pack without importing it.
