@@ -422,6 +422,33 @@ def _discover_projects(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], 
     return groups, plains
 
 
+def _checkout_changes(root: Path) -> tuple[list[str], list[str]]:
+    """Return (files to pack, tracked files deleted vs HEAD) for a checkout.
+
+    The bundle clone already restores every clean tracked file, so the pack
+    carries only content that differs from HEAD: staged and unstaged changes
+    plus untracked non-ignored files.  Deletions are diffed against HEAD so
+    a staged ``git rm`` is honored too (``ls-files --deleted`` only saw
+    unstaged deletions and let import resurrect the file).
+    """
+    changed = _read_nul(_run(
+        ["git", "-C", str(root), "diff", "-z", "--name-only", "--no-renames",
+         "--diff-filter=ACMT", "HEAD"]))
+    untracked = _read_nul(_run(
+        ["git", "-C", str(root), "ls-files", "-z", "--others",
+         "--exclude-standard"]))
+    deleted = _read_nul(_run(
+        ["git", "-C", str(root), "diff", "-z", "--name-only", "--no-renames",
+         "--diff-filter=D", "HEAD"]))
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for relative in changed + untracked:
+        if relative not in seen:
+            seen.add(relative)
+            ordered.append(relative)
+    return ordered, deleted
+
+
 def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                   warnings: list[str]) -> dict[str, Any]:
     full_scope, _ = _card_scopes(snapshot)
@@ -470,12 +497,9 @@ def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                 checkout["branch"] = _git_output(root, "symbolic-ref", "--quiet", "--short", "HEAD")
                 checkout["head"] = _git_output(root, "rev-parse", "HEAD")
                 checkout["is_main"] = (root / ".git").is_dir()
-                listed = _run(
-                    ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
-                     "--exclude-standard"],
-                )
+                changed, deleted = _checkout_changes(root)
                 files = []
-                for relative in _read_nul(listed):
+                for relative in changed:
                     source = root / relative
                     if not source.is_file() or source.is_symlink():
                         continue
@@ -488,9 +512,6 @@ def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                         "member": member,
                         "mode": stat.S_IMODE(source.stat().st_mode),
                     })
-                deleted = _read_nul(_run(
-                    ["git", "-C", str(root), "ls-files", "-z", "--deleted"],
-                ))
                 checkout["files"] = files
                 checkout["deleted_tracked"] = deleted
             retained_groups.append(group)
@@ -778,11 +799,8 @@ def export_plan(*, cache: Path, home: Path, repo_root: Path,
         files_bytes = 0
         for checkout in group["checkouts"]:
             root = Path(checkout["source_root"])
-            listed = _run(
-                ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
-                 "--exclude-standard"], check=False,
-            )
-            for relative in _read_nul(listed):
+            changed, _deleted = _checkout_changes(root)
+            for relative in changed:
                 source = root / relative
                 try:
                     if source.is_file() and not source.is_symlink():

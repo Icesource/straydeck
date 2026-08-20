@@ -40,11 +40,15 @@ def _seed_source(tmp_path: Path) -> dict:
     (project / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
     (project / "tracked.txt").write_text("committed\n", encoding="utf-8")
     (project / "deleted.txt").write_text("delete me\n", encoding="utf-8")
+    (project / "clean.txt").write_text("clean committed\n", encoding="utf-8")
+    (project / "staged-delete.txt").write_text("rm me\n", encoding="utf-8")
     _git(project, "add", ".")
     _git(project, "commit", "-m", "seed")
     head = _git(project, "rev-parse", "HEAD")
     (project / "tracked.txt").write_text("dirty working tree\n", encoding="utf-8")
     (project / "deleted.txt").unlink()
+    _git(project, "rm", "--quiet", "--cached", "staged-delete.txt")
+    (project / "staged-delete.txt").unlink()
     (project / "untracked.txt").write_text("portable untracked\n", encoding="utf-8")
     (project / "ignored.txt").write_text("must stay local\n", encoding="utf-8")
 
@@ -178,6 +182,13 @@ def test_export_import_restores_logical_state_projects_agents_and_skills(tmp_pat
     assert not (restored / "deleted.txt").exists()
     assert (restored / "untracked.txt").read_text(encoding="utf-8") == "portable untracked\n"
     assert not (restored / "ignored.txt").exists()
+    # Clean tracked files come from the bundle clone, not pack members …
+    assert (restored / "clean.txt").read_text(encoding="utf-8") == "clean committed\n"
+    with zipfile.ZipFile(pack) as archive:
+        member_names = archive.namelist()
+    assert not any(name.endswith("/files/clean.txt") for name in member_names)
+    # … and a staged `git rm` stays deleted instead of resurrecting.
+    assert not (restored / "staged-delete.txt").exists()
 
     assert (target_home / ".claude" / "skills" / "my-skill" / "SKILL.md").is_file()
     assert not (target_home / ".codex" / "skills" / ".system").exists()

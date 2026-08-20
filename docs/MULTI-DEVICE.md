@@ -98,10 +98,11 @@ stray import ~/Downloads/my-stray.straypack --projects-root ~/Code
 stray --serve --lan
 ```
 
-包里包含 Card/Session/工作台、summary、非 ignored 项目文件、Git 分支和未提交修改、
-Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、终端、
-锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建自己的
-终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
+包里包含 Card/Session/工作台、summary、Git 全部分支历史（bundle）加未提交改动和
+untracked 文件（干净的 tracked 文件由 bundle 还原，不重复打包）、非 Git 目录的全部
+文件、Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、
+终端、锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建
+自己的终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
 
 先用 `stray export --dry-run` 预览：它只读地列出会带走哪些卡、哪些项目目录、每个
 transcript 的原始/保留体积和总量估算，不写任何文件。确认后再真正导出。
