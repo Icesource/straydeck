@@ -4,6 +4,8 @@ the AI could never reliably collect it; the cwd always can).
 
 Standalone + dependency-free so it's unit-testable without importing serve.py.
 """
+from __future__ import annotations
+
 import os
 import re
 import subprocess
