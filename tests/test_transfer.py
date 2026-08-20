@@ -415,3 +415,106 @@ def test_large_transcript_members_stream_through_export_verify_and_import(
         return digest.hexdigest()
 
     assert streamed_sha(restored) == streamed_sha(big)
+
+
+def _codex_line(record: dict) -> bytes:
+    return (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _replay_codex(lines: list[bytes]) -> list:
+    """Codex resume reconstruction: a compacted record replaces the working
+    history with its self-contained replacement_history; response items
+    append."""
+    history: list = []
+    for line in lines:
+        record = json.loads(line)
+        if record.get("type") == "compacted":
+            history = list(record["payload"]["replacement_history"])
+        elif record.get("type") == "response_item":
+            history.append(record["payload"])
+    return history
+
+
+def test_export_trims_superseded_codex_compacted_snapshots(tmp_path):
+    """Only the final compacted snapshot matters for resume; intermediate
+    snapshots dominated a real 14GB rollout and must not enter the pack.
+    The source rollout on disk stays byte-identical."""
+    seeded = _seed_source(tmp_path)
+    rollout = (seeded["home"] / ".codex" / "sessions" / "2026" / "08" / "02" /
+               "rollout-test-sid-child.jsonl")
+
+    def item(text: str) -> dict:
+        return {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": text}]}
+
+    with rollout.open("ab") as handle:
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T01:00:00.000Z", "type": "response_item",
+            "payload": item("m1"),
+        }))
+        # Older layout: no ordinal field.
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T01:10:00.000Z", "type": "compacted",
+            "payload": {"message": "", "replacement_history": [item("r1")],
+                        "window_number": 1},
+        }))
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T02:00:00.000Z", "ordinal": 7,
+            "type": "response_item", "payload": item("m2"),
+        }))
+        # Newer layout: ordinal between timestamp and type.
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T02:10:00.000Z", "ordinal": 9,
+            "type": "compacted",
+            "payload": {"message": "", "window_number": 2,
+                        "replacement_history": [item("r1"), item("r2")]},
+        }))
+        handle.write(_codex_line({
+            "timestamp": "2026-08-02T03:00:00.000Z", "ordinal": 11,
+            "type": "response_item", "payload": item("m3"),
+        }))
+    source_bytes = rollout.read_bytes()
+    source_lines = source_bytes.splitlines(keepends=True)
+    claude_source = next(
+        (seeded["home"] / ".claude" / "projects").rglob("sid-parent.jsonl"))
+
+    pack = tmp_path / "trimmed.straypack"
+    exported = export_pack(
+        pack, cache=seeded["cache"], home=seeded["home"], repo_root=REPO,
+    )
+    assert exported["ok"] is True
+    assert rollout.read_bytes() == source_bytes  # source file untouched
+
+    with zipfile.ZipFile(pack) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        member_lines = archive.read("agents/codex/sid-child.jsonl") \
+            .splitlines(keepends=True)
+        claude_member = archive.read("agents/claude/sid-parent.jsonl")
+
+    compacted_kept = [line for line in member_lines
+                      if json.loads(line).get("type") == "compacted"]
+    assert len(compacted_kept) == 1
+    assert json.loads(compacted_kept[0])["payload"]["window_number"] == 2
+    # Every non-compacted line survives byte-identically, in order.
+    assert [line for line in member_lines
+            if json.loads(line).get("type") != "compacted"] == \
+        [line for line in source_lines
+         if json.loads(line).get("type") != "compacted"]
+    # Resume reconstruction is equivalent.
+    assert _replay_codex(member_lines) == _replay_codex(source_lines)
+    # Claude transcripts are packed verbatim.
+    assert claude_member == claude_source.read_bytes()
+    entry = next(item for item in manifest["agents"] if item["sid"] == "sid-child")
+    assert entry["compacted_dropped"] == 1
+    assert "compacted_dropped" not in next(
+        item for item in manifest["agents"] if item["sid"] == "sid-parent")
+
+    target = tmp_path / "target"
+    imported = import_pack(
+        pack, cache=target / "cache", home=target / "home",
+        projects_root=target / "code",
+    )
+    assert imported["ok"] is True
+    restored = (target / "home" / ".codex" / "sessions" / "2026" / "08" / "02" /
+                "rollout-test-sid-child.jsonl")
+    assert restored.read_bytes() == b"".join(member_lines)

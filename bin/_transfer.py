@@ -77,6 +77,29 @@ def _files_equal(left: Path, right: Path) -> bool:
                 return True
 
 
+# A codex rollout line is `{"timestamp":...,("ordinal":N,)?"type":...,...}`.
+# Match the outer record type exactly; an unrecognized layout fails safe
+# (the line is kept, never dropped).
+_COMPACTED_PREFIX = re.compile(
+    rb'\A\{"timestamp":"[^"]{0,64}"(?:,"ordinal":\d+)?,"type":"compacted",')
+
+
+def _iter_rollout_lines(source: Path, budget: int) -> Iterable[bytes]:
+    """Yield rollout lines whose start offset is below ``budget``.
+
+    A live codex process may append while we read; bounding both trim scan
+    passes by the same byte budget makes them see an identical line sequence.
+    """
+    with source.open("rb") as reader:
+        start = 0
+        while start < budget:
+            line = reader.readline()
+            if not line:
+                break
+            yield line
+            start += len(line)
+
+
 def _run(args: list[str], *, cwd: Path | None = None,
          check: bool = True) -> subprocess.CompletedProcess[bytes]:
     try:
@@ -252,24 +275,31 @@ class PackWriter:
         self._zip.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
         self.files[info.filename] = {"size": len(data), "sha256": _sha256(data)}
 
-    def add_file(self, name: str, source: Path) -> None:
+    def add_stream(self, name: str, chunks: Iterable[bytes], *,
+                   mode: int = 0o644) -> None:
         # Stream in bounded chunks: a member may be a multi-gigabyte agent
-        # transcript, and reading it whole exhausts memory.
-        mode = stat.S_IMODE(source.stat().st_mode)
+        # transcript, and materializing it whole exhausts memory.
         info = self._member_info(name, mode)
         assert self._zip is not None
         digest = hashlib.sha256()
         size = 0
-        with source.open("rb") as reader, \
-                self._zip.open(info, "w", force_zip64=True) as target:
-            while True:
-                chunk = reader.read(_STREAM_CHUNK)
-                if not chunk:
-                    break
+        with self._zip.open(info, "w", force_zip64=True) as target:
+            for chunk in chunks:
                 digest.update(chunk)
                 size += len(chunk)
                 target.write(chunk)
         self.files[info.filename] = {"size": size, "sha256": digest.hexdigest()}
+
+    def add_file(self, name: str, source: Path) -> None:
+        def chunks() -> Iterable[bytes]:
+            with source.open("rb") as reader:
+                while True:
+                    chunk = reader.read(_STREAM_CHUNK)
+                    if not chunk:
+                        break
+                    yield chunk
+
+        self.add_stream(name, chunks(), mode=stat.S_IMODE(source.stat().st_mode))
 
     def finish(self, manifest: dict[str, Any]) -> None:
         manifest["files"] = dict(sorted(self.files.items()))
@@ -480,6 +510,36 @@ def _find_transcript(session: dict[str, Any], home: Path) -> Path | None:
     return matches[0].resolve() if len(matches) == 1 else None
 
 
+def _add_trimmed_codex_rollout(writer: PackWriter, member: str,
+                               source: Path) -> int:
+    """Pack a codex rollout, dropping every superseded ``compacted`` snapshot.
+
+    Codex appends its full replacement history as one ``compacted`` record on
+    every context compaction, so a long-lived session's rollout is dominated
+    by dead intermediate snapshots (a real card reached 14GB at 95%
+    ``compacted``).  Replay reconstruction only ever uses the final snapshot
+    (self-contained ``payload.replacement_history``) plus the records after
+    it, so dropping the earlier snapshots preserves the resumed conversation
+    and the readable message history exactly.  The source file on disk is
+    never modified; only the pack member is trimmed.
+    """
+    budget = source.stat().st_size
+    compacted = [index
+                 for index, line in enumerate(_iter_rollout_lines(source, budget))
+                 if _COMPACTED_PREFIX.match(line)]
+    if len(compacted) <= 1:
+        writer.add_file(member, source)
+        return 0
+    superseded = set(compacted[:-1])
+    writer.add_stream(
+        member,
+        (line for index, line in enumerate(_iter_rollout_lines(source, budget))
+         if index not in superseded),
+        mode=stat.S_IMODE(source.stat().st_mode),
+    )
+    return len(superseded)
+
+
 def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
                 warnings: list[str]) -> list[dict[str, Any]]:
     agents = []
@@ -491,8 +551,7 @@ def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
         agent = _safe_slug(str(session.get("agent") or "claude"), "agent")
         sid = _safe_slug(str(session["sid"]), "session")
         member = f"agents/{agent}/{sid}.jsonl"
-        writer.add_file(member, source)
-        agents.append({
+        entry = {
             "sid": session["sid"], "agent": session.get("agent") or "claude",
             "member": member,
             "storage_relative": (
@@ -501,7 +560,14 @@ def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
                 else None
             ),
             "resume_status": "unverified",
-        })
+        }
+        if agent == "codex":
+            dropped = _add_trimmed_codex_rollout(writer, member, source)
+            if dropped:
+                entry["compacted_dropped"] = dropped
+        else:
+            writer.add_file(member, source)
+        agents.append(entry)
     return agents
 
 
