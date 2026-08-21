@@ -561,6 +561,32 @@ def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
     assert init["parent_id"] == parent["card_id"]
 
 
+def test_card_mindmap_projects_cards_missing_from_derived_dashboard(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    parent = store.create_card(
+        name="导入主卡", cwd=str(tmp_path / "project"),
+        idempotency_key="import-parent", launch_token="new-import-parent",
+        open_tab=False,
+    )
+    child = store.create_card(
+        name="导入子卡", cwd=str(tmp_path / "project"),
+        parent_id=parent["card_id"], idempotency_key="import-child",
+        launch_token="new-import-child", open_tab=False,
+    )
+    mindmap = {"workspaces": []}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    initiatives = mindmap["workspaces"][0]["initiatives"]
+    assert [item["id"] for item in initiatives] == [
+        child["card_id"], parent["card_id"],
+    ]
+    assert initiatives[0]["parent_id"] == parent["card_id"]
+    assert all(item["work_state"] == "active" for item in initiatives)
+
+
 def test_state_and_events_accept_card_sid_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()

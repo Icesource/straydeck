@@ -5424,6 +5424,49 @@ def _attach_control_lifecycle(mindmap) -> None:
                 if index not in removed
             ]
 
+    # ``dashboard.json`` is only a derived content view.  A portable import can
+    # legitimately restore a Card whose summary is archived, absent or not yet
+    # assembled on this machine.  Project every remaining SQLite Card into the
+    # hot read before attaching lifecycle overlays so the derived view can never
+    # make an authoritative Card disappear.
+    workspaces = mindmap.setdefault("workspaces", [])
+    present_ids = {
+        str(init.get("id") or "")
+        for workspace in workspaces
+        for init in (workspace.get("initiatives") or [])
+    }
+    workspaces_by_cwd = {
+        str(workspace.get("cwd") or ""): workspace
+        for workspace in workspaces
+        if str(workspace.get("cwd") or "")
+    }
+    sessions_by_card: dict[str, list[str]] = {}
+    for sid, card_id in session_map.items():
+        sessions_by_card.setdefault(str(card_id), []).append(str(sid))
+    for card in cards:
+        card_id = str(card.get("id") or "")
+        if not card_id or card_id in present_ids:
+            continue
+        cwd = str(card.get("cwd") or "")
+        workspace = workspaces_by_cwd.get(cwd)
+        if workspace is None:
+            label = Path(cwd).name if cwd else "unclassified"
+            workspace = {"name": label, "cwd": cwd, "initiatives": []}
+            workspaces.append(workspace)
+            if cwd:
+                workspaces_by_cwd[cwd] = workspace
+        workspace.setdefault("initiatives", []).append({
+            "id": card_id,
+            "name": str(card.get("name") or ""),
+            "agent": str(card.get("agent") or "claude"),
+            "cwd": cwd,
+            "sessions": sessions_by_card.get(card_id, []),
+            "progress": "",
+            "next_step": None,
+            "awaiting_user": None,
+        })
+        present_ids.add(card_id)
+
     for workspace in mindmap.get("workspaces") or []:
         for init in workspace.get("initiatives") or []:
             card = cards_by_id.get(str(init.get("id") or ""))
