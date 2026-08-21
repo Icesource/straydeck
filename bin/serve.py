@@ -5622,8 +5622,9 @@ def _freshen_progress_from_summaries(mindmap: dict) -> int:
                     st = sp.stat()
                 except Exception:
                     continue
-                if st.st_mtime <= dash_mtime:
-                    continue  # classify already current for this session
+                has_progress = bool(str(init.get("progress") or "").strip())
+                if st.st_mtime <= dash_mtime and has_progress:
+                    continue  # classify already current for this populated session
                 try:
                     la, cur, nxt, await_u, title, scan_line = _summary_overlay_fields(sp, st)
                 except Exception:

@@ -55,3 +55,24 @@ def test_summary_overlay_parses_each_file_revision_once(tmp_path):
         assert third[4] == "新的任务"
         assert third[5] == "收口第二次状态"
         assert parse.call_count == 2
+
+
+def test_older_imported_summary_recovers_blank_card_progress(tmp_path, monkeypatch):
+    summaries = tmp_path / "summaries"
+    summaries.mkdir()
+    summary = summaries / "session.md"
+    summary.write_text(_summary("历史进展已恢复"))
+    dashboard = tmp_path / "dashboard.json"
+    dashboard.write_text("{}")
+    os.utime(summary, (1, 1))
+    os.utime(dashboard, (2, 2))
+    monkeypatch.setattr(serve, "SUMMARIES_DIR", summaries)
+    monkeypatch.setattr(serve, "DASHBOARD_JSON", dashboard)
+
+    blank = {"sessions": ["session"], "progress": ""}
+    populated = {"sessions": ["session"], "progress": "dashboard 已有进展"}
+    mindmap = {"workspaces": [{"initiatives": [blank, populated]}]}
+
+    assert serve._freshen_progress_from_summaries(mindmap) == 1
+    assert blank["progress"] == "历史进展已恢复"
+    assert populated["progress"] == "dashboard 已有进展"
