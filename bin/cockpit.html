@@ -1762,7 +1762,11 @@
   }
   function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
-    const s=dataSig(); if(!force && s===lastSig) return; lastSig=s; rebuildHud(); renderCurrent();
+    const s=dataSig(); if(!force && s===lastSig) return;
+    // Commit the rendered revision only after every owning renderer succeeds.
+    // Recording it first turned one malformed/migrated Card into a permanent
+    // freeze: the next snapshot had the same signature and was skipped forever.
+    rebuildHud(); renderCurrent(); lastSig=s;
     // keep the open terminal's resource panel fresh as the pipeline collects more
     const tm=document.getElementById('termModal'); if(tm&&tm.style.display!=='none'&&tm.dataset.sid){ if(typeof renderTermTabs==='function') renderTermTabs(tm.dataset.sid); if(typeof renderTermRes==='function') renderTermRes(tm.dataset.sid); if(typeof renderTermSide==='function') renderTermSide(tm.dataset.sid); if(typeof renderTermTimeline==='function') renderTermTimeline(tm.dataset.sid); if(typeof renderTermIdentity==='function') renderTermIdentity(tm.dataset.sid); if(typeof renderTermShots==='function') renderTermShots(tm.dataset.sid); } }
   let _connFail=0;
@@ -1818,7 +1822,7 @@
       applyChromeLang();
       LOADED=true; buildRows(); refreshUI(); applySyncBar(); setConn(true);
       if(document.getElementById('termModal')&&!document.hidden) syncOpenTerminals();
-    }catch(e){ setConn(false); }})();
+    }catch(e){ console.error('[cockpit] dashboard refresh failed',e);setConn(false); }})();
     _loadDataFlight=flight;
     try{return await flight;}finally{if(_loadDataFlight===flight)_loadDataFlight=null;}
   }
@@ -1826,7 +1830,7 @@
   function startLive(){
     try{ if(_es)_es.close(); }catch(_){}
     try{ const es=new EventSource(withK(ORIGIN+'/api/events')); _es=es;  // DD-040: token for remote
-      es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{};_liveSnapshotReady=true;_liveSnapshotVersion++;buildRows();refreshUI(); }catch(_){}};
+      es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{};_liveSnapshotReady=true;_liveSnapshotVersion++;buildRows();refreshUI(); }catch(error){console.error('[cockpit] live render failed',error);}};
       if(es.addEventListener) es.addEventListener('terminals',()=>syncOpenTerminals());
       if(es.addEventListener) es.addEventListener('git-status',()=>{
         clearTimeout(_gitReloadTimer);_gitReloadTimer=setTimeout(loadData,80);
@@ -1840,7 +1844,12 @@
   // When the cockpit tab regains focus (you came back from the terminal/ghostty),
   // browsers throttle the background poll and may queue SSE — so live status can
   // look stale. Force an immediate refresh + SSE reconnect the instant you return.
-  document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ loadData(); if(!_es) startLive(); }});
+  function refreshForeground(){loadData();if(!_es)startLive();}
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshForeground();});
+  // A hidden Tauri window keeps its WKWebView alive. Native show/focus does not
+  // reliably produce a browser visibility transition, so the host dispatches
+  // this explicit foreground intent whenever it presents a reused surface.
+  window.addEventListener('stray:foreground',refreshForeground);
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   // --- i18n (DD-041): high-visibility UI chrome. config.lang='en' flips the
   // everyday board chrome to English; anything without an EN key falls back to

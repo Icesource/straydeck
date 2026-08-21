@@ -49,6 +49,33 @@ test('steady work surface and resource polling back off without delaying pending
   expect(delays).toEqual({ board: 15000, surface: 60000, pending: 4000, ready: 30000 });
 });
 
+test('a reused native surface refreshes when its host presents it', async ({ page }) => {
+  await mount(page);
+  const before = await page.evaluate(() => window.__DATA_URLS.length);
+  await page.evaluate(() => window.dispatchEvent(new Event('stray:foreground')));
+  await expect.poll(() => page.evaluate(() => window.__DATA_URLS.length)).toBeGreaterThan(before);
+});
+
+test('a failed render does not mark the snapshot as successfully displayed', async ({ page }) => {
+  await mount(page);
+  const result = await page.evaluate(() => {
+    const previous = lastSig;
+    DATA.counts = { ...DATA.counts, render_retry_probe: 1 };
+    const pending = dataSig();
+    const original = window.renderCurrent;
+    window.renderCurrent = () => { throw new Error('fixture render failure'); };
+    let failed = false;
+    try { refreshUI(true); } catch (_) { failed = true; }
+    const afterFailure = lastSig;
+    window.renderCurrent = original;
+    refreshUI();
+    return { failed, previous, pending, afterFailure, afterRetry: lastSig };
+  });
+  expect(result.failed).toBe(true);
+  expect(result.afterFailure).toBe(result.previous);
+  expect(result.afterRetry).toBe(result.pending);
+});
+
 test('only the visible terminal may report a slow first frame', async ({ page }) => {
   await mount(page);
   const state = await page.evaluate(() => {

@@ -1217,7 +1217,8 @@ fn open_work_surface_local(
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let _ = w.eval(&format!(
             "location.hash='surface={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
-             document.body&&document.body.classList.remove('ws-peeked');"
+             document.body&&document.body.classList.remove('ws-peeked');\
+             window.dispatchEvent(new Event('stray:foreground'));"
         ));
         present_work_surface(app, generation, presentation);
         hide_dock(app); // 工作面起来了,收掉恢复胶囊
@@ -1918,7 +1919,7 @@ fn restore_work_surface(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window(WS_LABEL) {
         let presentation = work_surface_presentation(&app);
         let generation = begin_work_surface_show(&app, presentation);
-        let _ = w.eval("setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
+        let _ = w.eval("window.dispatchEvent(new Event('stray:foreground'));setTimeout(()=>{if(typeof currentReaderCard==='function'&&typeof renderReader==='function')renderReader(currentReaderCard())},0)");
         present_work_surface(&app, generation, presentation);
     }
     hide_dock(&app);
@@ -1947,7 +1948,8 @@ fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
         let _ = w.unminimize();
         let _ = w.set_focus();
         let _ = w.eval(&format!(
-            "location.hash='focus={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));"
+            "location.hash='focus={safe}'; window.dispatchEvent(new HashChangeEvent('hashchange'));\
+             window.dispatchEvent(new Event('stray:foreground'));"
         ));
         return;
     }
@@ -1960,6 +1962,7 @@ fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
         // is_fullscreen() 在这里可靠:是用户主动按 ⌥3 时同步读的,不是全屏切换瞬间的窗口事件
         // (那种才会返回错值,见主窗注释)。
         if w.is_fullscreen().unwrap_or(false) {
+            let _ = w.eval("window.dispatchEvent(new Event('stray:foreground'));");
             return;
         }
         let _ = w.hide(); // 隐藏 → macOS 切回上一个 Space/app
@@ -1973,7 +1976,7 @@ fn open_dashboard_local(app: &tauri::AppHandle, sid: Option<String>) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        let _ = w.eval("if(location.hash){location.hash='';}");
+        let _ = w.eval("if(location.hash){location.hash='';}window.dispatchEvent(new Event('stray:foreground'));");
     }
 }
 
