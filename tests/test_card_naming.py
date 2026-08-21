@@ -267,6 +267,28 @@ def test_prior_title_from_own_md_not_dashboard_anchor():
             summarize.DASHBOARD_FILE, summarize.SUMMARIES_DIR = old_dash, old_sums
 
 
+def test_legacy_prompt_example_title_is_not_reinforced():
+    """A copied schema example must get one clean regeneration, not become
+    permanent through Rule 15's prior-title stability loop."""
+    with tempfile.TemporaryDirectory() as tmp:
+        old_sums = summarize.SUMMARIES_DIR
+        summarize.SUMMARIES_DIR = Path(tmp)
+        (Path(tmp) / "s9.md").write_text(
+            "title: HSF Tracer 链路追踪修复\n# 目标\n澄清跨域路由\n")
+        try:
+            assert summarize.load_prior_title_for_sid("s9") == ""
+            prompt = summarize.build_prompt("s9", {"cwd": "/x"}, "", "zh-CN")
+            assert "\n<prior_title>" not in prompt
+        finally:
+            summarize.SUMMARIES_DIR = old_sums
+
+
+def test_prompt_schema_has_no_reusable_legacy_title():
+    text = (Path(REPO) / "prompts" / "summarize-session.md").read_text()
+    assert "HSF Tracer 链路追踪修复" not in text
+    assert "<semantic mission title grounded in turns>" in text
+
+
 def test_prompt_rule15_has_mission_clause():
     text = (Path(REPO) / "prompts" / "summarize-session.md").read_text()
     assert "delegated_task" in text          # Rule 15 提到委派任务

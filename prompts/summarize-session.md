@@ -35,7 +35,7 @@ cwd: <copy verbatim>
 last_activity_at: <copy verbatim>
 user_turns: <copy verbatim>
 updated_at: <copy from context.now>
-title: HSF Tracer 链路追踪修复          # see Rule 15. ≤ 24 chars semantic card name; STABLE across reruns
+title: <semantic mission title grounded in turns> # see Rule 15. ≤ 24 chars; STABLE across reruns
 scan_line: 追查矩阵 E2E 系统性失败       # see Rule 14a. latest consequential action/result, ≤ 24 chars. omit if evidence is weak.
 status_guess: active | paused | done | abandoned
 resource_map_signal: none | refresh  # see Rule 16. machine enum.
@@ -44,7 +44,7 @@ next_step: 跑 daily 验证 tri 路由到 12222   # see Rule 14. one concrete ne
 awaiting_user: 确认是否接受仅兼容 3 个 _ALL ACL   # see Rule 14. ONLY when blocked on the human. omit otherwise.
 artifacts:                                # see Rule 10. omit key if none.
   - type: mr                              # mr|cr|pr|issue|deployment|doc|branch|tag|worktree|other  (NO commit; doc=external URL only; mr=代码评审, cr=变更单)
-    title: HSF Tracer 链路追踪修复       # ≤ 60 chars; REQUIRED & semantic for external resources (not a bare id)
+    title: <semantic resource title grounded in evidence> # ≤ 60 chars; REQUIRED (not a bare id)
     ref_id: "27810001"                    # platform-specific id, optional
     url: https://code.example.com/group/repo/codereview/27810001
     status: pending                       # see Rule 10 enum table
@@ -271,7 +271,8 @@ weight that risks drift.)
       the user reads in the cockpit — a bare id like "CR 27810001" or
       "MR 27810002" is useless on its own. Write a short human-readable
       description of *what this resource is* from the conversation
-      context (e.g. `HSF Tracer 链路追踪修复`, not `27810001`). ≤ 60
+      context (describe the resource's actual mission, not a bare id such as
+      `27810001`). ≤ 60
       chars, in output_lang. Only if the transcript truly gives no clue
       what it's about may you fall back to id-only. Code-location types
       (`branch` `tag` `worktree`) don't need a title — their name/path
@@ -457,8 +458,8 @@ weight that risks drift.)
 15. **title: the card's display name (DD-033).** A short semantic name
     for this session's work — what the user should read on the card in
     the cockpit list. ≤ 24 chars, in `output_lang`, noun-phrase style:
-    name the WORK, not the activity narration. Good: "HSF Tracer
-    链路追踪修复" / "cockpit 资源面板重构". Bad: "用户正在修复一个 bug" /
+    name the WORK, not the activity narration. A good title names the
+    component and mission; it is not a reusable literal example. Bad: "用户正在修复一个 bug" /
     "继续开发" / a full sentence.
 
     **Name the MISSION, not a phase (DD-036).** The title is what this

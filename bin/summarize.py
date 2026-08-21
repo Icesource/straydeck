@@ -53,6 +53,15 @@ DASHBOARD_FILE = CACHE_DIR / "dashboard.json"
 CREATED_FILE = CACHE_DIR / "created-cards.json"
 PROMPT_FILE = REPO_ROOT / "prompts" / "summarize-session.md"
 
+# Concrete values that once appeared in the output schema example can be
+# copied verbatim by the summarizer.  Do not feed those values back through
+# <prior_title>: Rule 15 would otherwise turn one example-copy mistake into a
+# permanent subtitle.  Keep this migration guard narrow; new prompt examples
+# must use placeholders instead of extending this set.
+LEGACY_PROMPT_EXAMPLE_TITLES = {
+    "HSF Tracer 链路追踪修复",
+}
+
 # Tail size for the raw jsonl. We read the WHOLE jsonl in (it's local
 # and small) but pass only the last N user-assistant turns to the AI,
 # capped by characters.
@@ -315,7 +324,10 @@ def load_prior_title_for_sid(sid: str) -> str:
         try:
             for line in prior_md.read_text(encoding="utf-8").splitlines():
                 if line.startswith("title:"):
-                    return line.split(":", 1)[1].strip().strip('"').strip("'")
+                    title = line.split(":", 1)[1].strip().strip('"').strip("'")
+                    if title in LEGACY_PROMPT_EXAMPLE_TITLES:
+                        return ""
+                    return title
                 if line.startswith("# "):  # past frontmatter — stop
                     break
         except OSError:
