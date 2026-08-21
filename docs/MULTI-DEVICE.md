@@ -98,10 +98,22 @@ stray import ~/Downloads/my-stray.straypack --projects-root ~/Code
 stray --serve --lan
 ```
 
-包里包含 Card/Session/工作台、summary、非 ignored 项目文件、Git 分支和未提交修改、
-Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、终端、
-锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建自己的
-终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
+包里包含 Card/Session/工作台、summary、Git 全部分支历史（bundle）加未提交改动和
+untracked 文件（干净的 tracked 文件由 bundle 还原，不重复打包）、非 Git 目录的全部
+文件、Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、
+终端、锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建
+自己的终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
+
+先用 `stray export --dry-run` 预览：它只读地列出会带走哪些卡、哪些项目目录、每个
+transcript 的原始/保留体积和总量估算，不写任何文件。确认后再真正导出。
+
+导出按卡片状态划定范围：active/snoozed 卡全量（项目目录 + transcript）；archived 卡
+只带卡片历史（快照行 + summary），不带 transcript 和工作区；已删除的卡只留墓碑。
+Codex transcript 还会自动瘦身：codex 每次压缩上下文都把整份替换历史追加成一条
+`compacted` 记录，长命会话的 rollout 会被过期快照撑到几个 GB。打包时永远保住
+resume 核心（会话头 + 最后一份快照 + 其后全部记录），再按每会话预算
+（`--transcript-cap-mb`，默认 64）从新到旧回填旧历史；resume 重建结果不变，
+源机器上的原文件不做任何修改。
 
 之后在原电脑的完整驾驶舱顶部点当前数据源（默认显示“本机”）→“添加 Mac”，粘贴
 Mac mini 的完整访问地址，例如：

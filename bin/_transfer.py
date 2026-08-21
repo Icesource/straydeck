@@ -56,6 +56,50 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Pack members include multi-gigabyte agent transcripts.  Every archive
+# read/write below must stream in bounded chunks; loading one member whole
+# (`read_bytes`/`ZipFile.read`) is a memory-exhaustion bug, not a style choice.
+_STREAM_CHUNK = 4 * 1024 * 1024
+
+
+def _files_equal(left: Path, right: Path) -> bool:
+    try:
+        if left.stat().st_size != right.stat().st_size:
+            return False
+    except OSError:
+        return False
+    with left.open("rb") as first, right.open("rb") as second:
+        while True:
+            chunk = first.read(_STREAM_CHUNK)
+            if chunk != second.read(_STREAM_CHUNK):
+                return False
+            if not chunk:
+                return True
+
+
+# A codex rollout line is `{"timestamp":...,("ordinal":N,)?"type":...,...}`.
+# Match the outer record type exactly; an unrecognized layout fails safe
+# (the line is kept, never dropped).
+_COMPACTED_PREFIX = re.compile(
+    rb'\A\{"timestamp":"[^"]{0,64}"(?:,"ordinal":\d+)?,"type":"compacted",')
+
+
+def _iter_rollout_lines(source: Path, budget: int) -> Iterable[bytes]:
+    """Yield rollout lines whose start offset is below ``budget``.
+
+    A live codex process may append while we read; bounding both trim scan
+    passes by the same byte budget makes them see an identical line sequence.
+    """
+    with source.open("rb") as reader:
+        start = 0
+        while start < budget:
+            line = reader.readline()
+            if not line:
+                break
+            yield line
+            start += len(line)
+
+
 def _run(args: list[str], *, cwd: Path | None = None,
          check: bool = True) -> subprocess.CompletedProcess[bytes]:
     try:
@@ -215,20 +259,47 @@ class PackWriter:
         )
         return self
 
-    def add_bytes(self, name: str, data: bytes, *, mode: int = 0o644) -> None:
+    def _member_info(self, name: str, mode: int) -> zipfile.ZipInfo:
         member = str(_safe_member(name))
         if member == "manifest.json" or member in self.files:
             raise TransferError(f"duplicate archive member: {member}")
         info = zipfile.ZipInfo(member)
         info.date_time = (1980, 1, 1, 0, 0, 0)
         info.external_attr = (stat.S_IFREG | mode) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        return info
+
+    def add_bytes(self, name: str, data: bytes, *, mode: int = 0o644) -> None:
+        info = self._member_info(name, mode)
         assert self._zip is not None
         self._zip.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
-        self.files[member] = {"size": len(data), "sha256": _sha256(data)}
+        self.files[info.filename] = {"size": len(data), "sha256": _sha256(data)}
+
+    def add_stream(self, name: str, chunks: Iterable[bytes], *,
+                   mode: int = 0o644) -> None:
+        # Stream in bounded chunks: a member may be a multi-gigabyte agent
+        # transcript, and materializing it whole exhausts memory.
+        info = self._member_info(name, mode)
+        assert self._zip is not None
+        digest = hashlib.sha256()
+        size = 0
+        with self._zip.open(info, "w", force_zip64=True) as target:
+            for chunk in chunks:
+                digest.update(chunk)
+                size += len(chunk)
+                target.write(chunk)
+        self.files[info.filename] = {"size": size, "sha256": digest.hexdigest()}
 
     def add_file(self, name: str, source: Path) -> None:
-        mode = stat.S_IMODE(source.stat().st_mode)
-        self.add_bytes(name, source.read_bytes(), mode=mode)
+        def chunks() -> Iterable[bytes]:
+            with source.open("rb") as reader:
+                while True:
+                    chunk = reader.read(_STREAM_CHUNK)
+                    if not chunk:
+                        break
+                    yield chunk
+
+        self.add_stream(name, chunks(), mode=stat.S_IMODE(source.stat().st_mode))
 
     def finish(self, manifest: dict[str, Any]) -> None:
         manifest["files"] = dict(sorted(self.files.items()))
@@ -263,11 +334,40 @@ def _safe_slug(value: str, fallback: str) -> str:
     return cleaned or fallback
 
 
+def _card_scopes(snapshot: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """Split non-deleted Cards into full-migration and history-only scope.
+
+    An archived Card migrates its history (snapshot row, cached session
+    summary) but not its transcript or working directory: closed work only
+    needs to stay readable on the new machine.  A deleted Card is an
+    irreversible tombstone and contributes nothing.  Active and snoozed
+    Cards migrate in full.
+    """
+    full: set[str] = set()
+    history: set[str] = set()
+    for card in snapshot["cards"]:
+        if card.get("deleted_at"):
+            continue
+        card_id = str(card["id"])
+        if str(card.get("work_state") or "active") == "archived":
+            history.add(card_id)
+        else:
+            full.add(card_id)
+    return full, history
+
+
 def _discover_projects(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return Git common-repo groups and plain directory entries."""
     git_roots: dict[Path, dict[str, Any]] = {}
     plain_roots: dict[Path, dict[str, Any]] = {}
+    full_scope, _ = _card_scopes(snapshot)
     for card in snapshot["cards"]:
+        # Only Cards in full migration scope pull their working directory
+        # into the pack: a deleted Card is a tombstone (its stale cwd — for
+        # example a user's home directory — must not be bundled) and an
+        # archived Card migrates history only.
+        if str(card["id"]) not in full_scope:
+            continue
         cwd_text = str(card.get("cwd") or "")
         if not cwd_text:
             continue
@@ -322,9 +422,39 @@ def _discover_projects(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], 
     return groups, plains
 
 
+def _checkout_changes(root: Path) -> tuple[list[str], list[str]]:
+    """Return (files to pack, tracked files deleted vs HEAD) for a checkout.
+
+    The bundle clone already restores every clean tracked file, so the pack
+    carries only content that differs from HEAD: staged and unstaged changes
+    plus untracked non-ignored files.  Deletions are diffed against HEAD so
+    a staged ``git rm`` is honored too (``ls-files --deleted`` only saw
+    unstaged deletions and let import resurrect the file).
+    """
+    changed = _read_nul(_run(
+        ["git", "-C", str(root), "diff", "-z", "--name-only", "--no-renames",
+         "--diff-filter=ACMT", "HEAD"]))
+    untracked = _read_nul(_run(
+        ["git", "-C", str(root), "ls-files", "-z", "--others",
+         "--exclude-standard"]))
+    deleted = _read_nul(_run(
+        ["git", "-C", str(root), "diff", "-z", "--name-only", "--no-renames",
+         "--diff-filter=D", "HEAD"]))
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for relative in changed + untracked:
+        if relative not in seen:
+            seen.add(relative)
+            ordered.append(relative)
+    return ordered, deleted
+
+
 def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                   warnings: list[str]) -> dict[str, Any]:
+    full_scope, _ = _card_scopes(snapshot)
     for card in snapshot["cards"]:
+        if str(card["id"]) not in full_scope:
+            continue
         cwd = str(card.get("cwd") or "")
         if cwd and not Path(cwd).expanduser().is_dir():
             warnings.append(f"Card project directory not found: {cwd}")
@@ -367,12 +497,9 @@ def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                 checkout["branch"] = _git_output(root, "symbolic-ref", "--quiet", "--short", "HEAD")
                 checkout["head"] = _git_output(root, "rev-parse", "HEAD")
                 checkout["is_main"] = (root / ".git").is_dir()
-                listed = _run(
-                    ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
-                     "--exclude-standard"],
-                )
+                changed, deleted = _checkout_changes(root)
                 files = []
-                for relative in _read_nul(listed):
+                for relative in changed:
                     source = root / relative
                     if not source.is_file() or source.is_symlink():
                         continue
@@ -385,9 +512,6 @@ def _add_projects(writer: PackWriter, snapshot: dict[str, Any],
                         "member": member,
                         "mode": stat.S_IMODE(source.stat().st_mode),
                     })
-                deleted = _read_nul(_run(
-                    ["git", "-C", str(root), "ls-files", "-z", "--deleted"],
-                ))
                 checkout["files"] = files
                 checkout["deleted_tracked"] = deleted
             retained_groups.append(group)
@@ -432,10 +556,97 @@ def _find_transcript(session: dict[str, Any], home: Path) -> Path | None:
     return matches[0].resolve() if len(matches) == 1 else None
 
 
+# Per-session transcript budget: the resume core is always kept even when it
+# exceeds the cap; older history back-fills newest-first within the budget.
+TRANSCRIPT_CAP_DEFAULT = 64 * 1024 * 1024
+
+
+def _plan_codex_trim(source: Path, cap: int) -> dict[str, Any]:
+    """Scan a codex rollout and decide which records the pack member keeps.
+
+    Keeps, in original order: the first record (``session_meta``), the final
+    ``compacted`` snapshot and every record after it (the resume core, kept
+    even above the cap), then older records back-filled newest-first while
+    the cap allows — never a superseded ``compacted`` snapshot.
+    """
+    budget = source.stat().st_size
+    sizes: list[int] = []
+    compacted: list[int] = []
+    for index, line in enumerate(_iter_rollout_lines(source, budget)):
+        sizes.append(len(line))
+        if _COMPACTED_PREFIX.match(line):
+            compacted.append(index)
+    total = len(sizes)
+    superseded = set(compacted[:-1])
+    core_start = compacted[-1] if compacted else total
+    keep: set[int] = set()
+    spent = 0
+    if total:
+        keep.add(0)
+        spent += sizes[0]
+    for index in range(core_start, total):
+        if index not in keep:
+            keep.add(index)
+            spent += sizes[index]
+    for index in range(core_start - 1, 0, -1):
+        if index in superseded or index in keep:
+            continue
+        if spent + sizes[index] > cap:
+            break
+        keep.add(index)
+        spent += sizes[index]
+    return {
+        "budget": budget, "keep": keep, "kept_bytes": spent,
+        "total_records": total,
+        "dropped_records": total - len(keep),
+        "dropped_compacted": len(superseded - keep),
+    }
+
+
+def _add_trimmed_codex_rollout(writer: PackWriter, member: str, source: Path,
+                               cap: int) -> dict[str, int]:
+    """Pack a codex rollout trimmed to the resume core plus recent history.
+
+    Codex appends its full replacement history as one ``compacted`` record on
+    every context compaction, so a long-lived session's rollout is dominated
+    by dead intermediate snapshots (a real card reached 14GB at 95%
+    ``compacted``).  Resume reconstruction uses only the final snapshot
+    (self-contained ``payload.replacement_history``) plus the records after
+    it; card summaries live in the cache artifacts.  See ``_plan_codex_trim``
+    for the exact keep policy.  The source file on disk is never modified;
+    only the pack member is trimmed.
+    """
+    plan = _plan_codex_trim(source, cap)
+    if not plan["dropped_records"]:
+        writer.add_file(member, source)
+        return {}
+    keep = plan["keep"]
+    writer.add_stream(
+        member,
+        (line for index, line in enumerate(_iter_rollout_lines(source, plan["budget"]))
+         if index in keep),
+        mode=stat.S_IMODE(source.stat().st_mode),
+    )
+    return {
+        "dropped_records": plan["dropped_records"],
+        "dropped_compacted": plan["dropped_compacted"],
+        "source_bytes": plan["budget"],
+        "kept_bytes": plan["kept_bytes"],
+    }
+
+
 def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
-                warnings: list[str]) -> list[dict[str, Any]]:
+                warnings: list[str], *,
+                transcript_cap: int = TRANSCRIPT_CAP_DEFAULT) -> list[dict[str, Any]]:
+    full_scope, _ = _card_scopes(snapshot)
     agents = []
     for session in snapshot["sessions"]:
+        # Only full-scope Cards ship transcripts.  Archived Cards migrate
+        # card history via the snapshot and cache artifacts; sessions bound
+        # to deleted or unknown Cards (for example dashboard chat panels)
+        # are machine-local and have no Card to resume against.
+        if str(session.get("card_id") or "") not in full_scope:
+            continue
         source = _find_transcript(session, home)
         if not source:
             warnings.append(f"Transcript not found: {session['agent']} / {session['sid']}")
@@ -443,8 +654,7 @@ def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
         agent = _safe_slug(str(session.get("agent") or "claude"), "agent")
         sid = _safe_slug(str(session["sid"]), "session")
         member = f"agents/{agent}/{sid}.jsonl"
-        writer.add_file(member, source)
-        agents.append({
+        entry = {
             "sid": session["sid"], "agent": session.get("agent") or "claude",
             "member": member,
             "storage_relative": (
@@ -453,14 +663,29 @@ def _add_agents(writer: PackWriter, snapshot: dict[str, Any], home: Path,
                 else None
             ),
             "resume_status": "unverified",
-        })
+        }
+        if agent == "codex":
+            trimmed = _add_trimmed_codex_rollout(
+                writer, member, source, transcript_cap)
+            if trimmed:
+                entry["trimmed"] = trimmed
+        else:
+            writer.add_file(member, source)
+        agents.append(entry)
     return agents
 
 
 def _add_cache_artifacts(writer: PackWriter, snapshot: dict[str, Any],
                          cache: Path) -> list[dict[str, Any]]:
+    full_scope, history_scope = _card_scopes(snapshot)
+    allowed = full_scope | history_scope
     artifacts = []
     for session in snapshot["sessions"]:
+        # Archived Cards keep their cached summary/session artifacts — that
+        # is exactly the card history that must migrate; deleted or unknown
+        # Cards contribute nothing.
+        if str(session.get("card_id") or "") not in allowed:
+            continue
         sid = str(session["sid"])
         for kind, suffix in (("session", ".json"), ("summary", ".md")):
             source = cache / ("sessions" if kind == "session" else "summaries") / f"{sid}{suffix}"
@@ -501,8 +726,155 @@ def _portable_config(cache: Path) -> dict[str, Any]:
     return {key: config[key] for key in CONFIG_ALLOWLIST if key in config}
 
 
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    for path, _relative in _iter_files(root):
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def export_plan(*, cache: Path, home: Path, repo_root: Path,
+                transcript_cap: int = TRANSCRIPT_CAP_DEFAULT) -> dict[str, Any]:
+    """Dry-run of ``export_pack``: report what would travel and how big it is.
+
+    Read-only: no pack, no cache mutation, no bundle creation.  Sizes are
+    uncompressed estimates; the final ``.straypack`` is smaller (deflate).
+    """
+    store = Store(cache / "control-plane.sqlite")
+    snapshot = store.portable_snapshot()
+    full_scope, history_scope = _card_scopes(snapshot)
+    warnings: list[str] = []
+    card_names = {str(card["id"]): str(card.get("name") or "")
+                  for card in snapshot["cards"]}
+
+    transcripts = []
+    transcripts_bytes = 0
+    for session in snapshot["sessions"]:
+        card_id = str(session.get("card_id") or "")
+        if card_id not in full_scope:
+            continue
+        source = _find_transcript(session, home)
+        if not source:
+            warnings.append(f"Transcript not found: {session['agent']} / {session['sid']}")
+            continue
+        agent = str(session.get("agent") or "claude")
+        source_bytes = source.stat().st_size
+        if agent == "codex":
+            plan = _plan_codex_trim(source, transcript_cap)
+            kept = plan["kept_bytes"]
+            entry = {
+                "sid": session["sid"], "agent": agent,
+                "card": card_names.get(card_id, ""),
+                "source_bytes": source_bytes, "kept_bytes": kept,
+                "dropped_records": plan["dropped_records"],
+            }
+        else:
+            kept = source_bytes
+            entry = {
+                "sid": session["sid"], "agent": agent,
+                "card": card_names.get(card_id, ""),
+                "source_bytes": source_bytes, "kept_bytes": kept,
+            }
+        transcripts_bytes += kept
+        transcripts.append(entry)
+    transcripts.sort(key=lambda item: -item["kept_bytes"])
+
+    groups, plains = _discover_projects(snapshot)
+    projects = []
+    projects_bytes = 0
+    for group in groups:
+        first = Path(group["checkouts"][0]["source_root"])
+        bundle_estimate = 0
+        counts = _git_output(first, "count-objects", "-v") or ""
+        for line in counts.splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() in ("size", "size-pack"):
+                try:
+                    bundle_estimate += int(value.strip()) * 1024
+                except ValueError:
+                    pass
+        files_bytes = 0
+        for checkout in group["checkouts"]:
+            root = Path(checkout["source_root"])
+            changed, _deleted = _checkout_changes(root)
+            for relative in changed:
+                source = root / relative
+                try:
+                    if source.is_file() and not source.is_symlink():
+                        files_bytes += source.stat().st_size
+                except OSError:
+                    continue
+        cards = [card_names.get(str(card["card_id"]), "")
+                 for checkout in group["checkouts"]
+                 for card in checkout["cards"]]
+        projects_bytes += bundle_estimate + files_bytes
+        projects.append({
+            "kind": "git",
+            "roots": [checkout["source_root"] for checkout in group["checkouts"]],
+            "cards": cards,
+            "bundle_estimate_bytes": bundle_estimate,
+            "files_bytes": files_bytes,
+        })
+    for plain in plains:
+        root = Path(plain["source_root"])
+        files_bytes = _tree_bytes(root)
+        projects_bytes += files_bytes
+        projects.append({
+            "kind": "plain", "roots": [plain["source_root"]],
+            "cards": [card_names.get(str(card["card_id"]), "")
+                      for card in plain["cards"]],
+            "bundle_estimate_bytes": 0, "files_bytes": files_bytes,
+        })
+    projects.sort(key=lambda item: -(item["bundle_estimate_bytes"] + item["files_bytes"]))
+
+    artifacts_bytes = 0
+    allowed = full_scope | history_scope
+    for session in snapshot["sessions"]:
+        if str(session.get("card_id") or "") not in allowed:
+            continue
+        sid = str(session["sid"])
+        for kind in ("sessions", "summaries"):
+            suffix = ".json" if kind == "sessions" else ".md"
+            source = cache / kind / f"{sid}{suffix}"
+            if source.is_file():
+                artifacts_bytes += source.stat().st_size
+
+    skills_bytes = 0
+    for provider in SKILL_ROOTS:
+        root = home / f".{provider}" / "skills"
+        if root.is_dir():
+            skills_bytes += _tree_bytes(root)
+
+    return {
+        "ok": True,
+        "dry_run": True,
+        "transcript_cap_bytes": transcript_cap,
+        "cards": {
+            "full": len(full_scope),
+            "history_only_archived": len(history_scope),
+            "deleted_tombstones": sum(
+                1 for card in snapshot["cards"] if card.get("deleted_at")),
+        },
+        "projects": projects,
+        "transcripts": transcripts,
+        "estimated_bytes": {
+            "projects": projects_bytes,
+            "transcripts": transcripts_bytes,
+            "cache_artifacts": artifacts_bytes,
+            "skills": skills_bytes,
+            "total_uncompressed": (projects_bytes + transcripts_bytes
+                                   + artifacts_bytes + skills_bytes),
+        },
+        "warnings": warnings,
+    }
+
+
 def export_pack(output: Path, *, cache: Path, home: Path,
-                repo_root: Path) -> dict[str, Any]:
+                repo_root: Path,
+                transcript_cap: int = TRANSCRIPT_CAP_DEFAULT) -> dict[str, Any]:
     output = output.expanduser().resolve()
     if output.suffix != ".straypack":
         output = output.with_suffix(output.suffix + ".straypack")
@@ -511,6 +883,21 @@ def export_pack(output: Path, *, cache: Path, home: Path,
     store = Store(cache / "control-plane.sqlite")
     snapshot = store.portable_snapshot()
     warnings: list[str] = []
+    known_cards = {str(card["id"]) for card in snapshot["cards"]}
+    orphan_sessions = [
+        session for session in snapshot["sessions"]
+        if str(session.get("card_id") or "") not in known_cards
+    ]
+    if orphan_sessions:
+        # Legacy chat-panel rows reference no Card; they are machine-local
+        # and would fail the import validation ("missing Card for Session").
+        snapshot["sessions"] = [
+            session for session in snapshot["sessions"]
+            if str(session.get("card_id") or "") in known_cards
+        ]
+        warnings.append(
+            f"Skipped {len(orphan_sessions)} session(s) without a Card "
+            "(machine-local chat panels)")
     export_id = str(uuid.uuid4())
     manifest: dict[str, Any] = {
         "format": FORMAT,
@@ -530,7 +917,8 @@ def export_pack(output: Path, *, cache: Path, home: Path,
         if config:
             writer.add_bytes("state/config.json", _json_bytes(config))
         manifest["cache_artifacts"] = _add_cache_artifacts(writer, snapshot, cache)
-        manifest["agents"] = _add_agents(writer, snapshot, home, warnings)
+        manifest["agents"] = _add_agents(writer, snapshot, home, warnings,
+                                         transcript_cap=transcript_cap)
         manifest["skills"] = _add_skills(writer, home)
         manifest["projects"] = _add_projects(writer, snapshot, warnings)
         manifest["warnings"] = warnings
@@ -571,17 +959,25 @@ def _load_and_verify(pack: Path, staging: Path) -> dict[str, Any]:
         if not isinstance(files, dict) or set(files) != set(names) - {"manifest.json"}:
             raise TransferError("manifest file inventory does not match archive")
         for name, expected in files.items():
+            digest = hashlib.sha256()
+            size = 0
+            target = staging.joinpath(*PurePosixPath(name).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
             try:
-                data = archive.read(name)
+                with archive.open(name) as reader, target.open("wb") as out:
+                    while True:
+                        chunk = reader.read(_STREAM_CHUNK)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                        size += len(chunk)
+                        out.write(chunk)
             except (KeyError, zipfile.BadZipFile, OSError) as error:
                 raise TransferError(f"cannot read archive member: {name}") from error
             if (not isinstance(expected, dict)
-                    or int(expected.get("size", -1)) != len(data)
-                    or expected.get("sha256") != _sha256(data)):
+                    or int(expected.get("size", -1)) != size
+                    or expected.get("sha256") != digest.hexdigest()):
                 raise TransferError(f"archive hash mismatch: {name}")
-            target = staging.joinpath(*PurePosixPath(name).parts)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
             mode = (archive.getinfo(name).external_attr >> 16) & 0o777
             if mode:
                 target.chmod(mode)
@@ -643,7 +1039,18 @@ def _target_transcript(agent: str, sid: str, cwd: str, home: Path,
 
 
 def _copy_checked(source: Path, target: Path, *, mode: int | None = None) -> bool:
-    return _write_checked(source.read_bytes(), target, mode=mode)
+    # Stream-copy: a transcript member may be multiple gigabytes.
+    if target.exists():
+        if not target.is_file() or not _files_equal(source, target):
+            raise PackConflictError(f"target file conflict: {target}")
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.stray-import-{os.getpid()}")
+    shutil.copyfile(source, temporary)
+    if mode is not None:
+        temporary.chmod(mode)
+    temporary.replace(target)
+    return True
 
 
 def _write_checked(data: bytes, target: Path, *, mode: int | None = None) -> bool:
@@ -661,7 +1068,7 @@ def _write_checked(data: bytes, target: Path, *, mode: int | None = None) -> boo
 
 
 def _preflight_target_file(source: Path, target: Path) -> None:
-    if target.exists() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+    if target.exists() and (not target.is_file() or not _files_equal(source, target)):
         raise PackConflictError(f"target file conflict: {target}")
 
 
@@ -738,7 +1145,12 @@ def _rewrite_snapshot(snapshot: dict[str, Any], manifest: dict[str, Any],
     for session in snapshot["sessions"]:
         sid = str(session["sid"])
         if sid not in agent_entries:
-            session["transcript_path"] = None
+            # No transcript member travelled (archived-card history, or the
+            # source file was missing at export).  Keep the original path:
+            # the current Conversation's canonical upstream identity is
+            # derived from it and import validation requires a durable
+            # Session alias.  On the target machine the stale path simply
+            # does not exist, exactly like a missing project directory.
             continue
         card = card_by_id[session["card_id"]]
         target = _target_transcript(
@@ -964,6 +1376,15 @@ def _parser(repo_root: Path) -> argparse.ArgumentParser:
     export.add_argument("output", nargs="?", default="stray-export.straypack")
     export.add_argument("--cache", default=os.environ.get("STRAY_CACHE_DIR") or repo_root / "cache")
     export.add_argument("--home", default=Path.home())
+    export.add_argument(
+        "--transcript-cap-mb", type=int,
+        default=TRANSCRIPT_CAP_DEFAULT // (1024 * 1024),
+        help="per-session codex transcript budget in MiB; the resume core is "
+             "always kept even above the cap (0 = unlimited)")
+    export.add_argument(
+        "--dry-run", action="store_true",
+        help="report which cards, projects and transcripts would travel and "
+             "their estimated sizes without writing anything")
     inspect = sub.add_parser("inspect-pack", help="verify and describe a .straypack")
     inspect.add_argument("pack")
     restore = sub.add_parser("import", help="import a .straypack into an offline Stray")
@@ -979,10 +1400,20 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser(repo_root).parse_args(argv)
     try:
         if args.command == "export":
-            result = export_pack(
-                Path(args.output), cache=Path(args.cache).expanduser().resolve(),
-                home=Path(args.home).expanduser().resolve(), repo_root=repo_root,
-            )
+            cap_mb = int(args.transcript_cap_mb)
+            cap = cap_mb * 1024 * 1024 if cap_mb > 0 else 1 << 62
+            if args.dry_run:
+                result = export_plan(
+                    cache=Path(args.cache).expanduser().resolve(),
+                    home=Path(args.home).expanduser().resolve(),
+                    repo_root=repo_root, transcript_cap=cap,
+                )
+            else:
+                result = export_pack(
+                    Path(args.output), cache=Path(args.cache).expanduser().resolve(),
+                    home=Path(args.home).expanduser().resolve(), repo_root=repo_root,
+                    transcript_cap=cap,
+                )
         elif args.command == "inspect-pack":
             result = inspect_pack(Path(args.pack))
         else:
