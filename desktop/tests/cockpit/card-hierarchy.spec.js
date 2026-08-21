@@ -68,6 +68,35 @@ test('board keeps root Attention independent from a running sub-card', async ({ 
   expect(model.reason || '').not.toContain('状态修复子卡');
 });
 
+test('an archived sub-card leaves its active family on the main board', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('cockpit-view-mig', '1');
+    localStorage.setItem('cockpit-view', 'project');
+    const initiatives = [
+      { id: 'root', name: '仍在工作的主卡', sessions: ['root-sid'],
+        work_state: 'active', runtime_policy: 'active', attention_phase: 'idle' },
+      { id: 'archived-child', name: '已经归档的子卡', parent_id: 'root',
+        sessions: ['child-sid'], work_state: 'archived', runtime_policy: 'hibernated' },
+    ];
+    const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.fetch = url => String(url).includes('/api/data')
+      ? ok({ mindmap: { workspaces: [{ name: 'family', initiatives }] }, archived: [], config: { lang: 'zh' } })
+      : ok({ live: {}, terminals: [], sids: [], tabs: [] });
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof DATA !== 'undefined' && DATA.rows?.length === 2);
+  const model = await page.evaluate(() => ({
+    roots: DATA.rows.map(row => ({ id: row.id, band: row.band })),
+    activeChildren: DATA.rows.find(row => row.id === 'root')?.children || [],
+  }));
+  expect(model.roots).toContainEqual({ id: 'archived-child', band: 'archived' });
+  expect(model.activeChildren).toEqual([]);
+  await expect(page.locator('.proj .row[data-id="archived-child"]')).toHaveCount(0);
+  await expect(page.locator('.mchild-dot[data-card-id="archived-child"]')).toHaveCount(0);
+});
+
 test('project mindmap keeps native spatial overview and exposes child state directly', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.addInitScript(() => {

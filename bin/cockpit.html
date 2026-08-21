@@ -1684,6 +1684,10 @@
     for(const r of rows) for(const s of (r.sessions||[])) if(s&&!bySid.has(s)) bySid.set(s,r);
     const children=new Set();
     for(const r of rows){
+      // Archive is a Card lifecycle boundary, including for sub-cards. Keep a
+      // recently archived row available to the collapsed archive band/view,
+      // but never leave it mounted inside an active family on the main board.
+      if(r.band==='archived') continue;
       const declared=!!(r.parent_id||r.parent_session_id);
       if(!declared) continue;
       children.add(r); r.is_subcard=true;
