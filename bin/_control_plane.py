@@ -4048,12 +4048,15 @@ class Store:
                      card.get("worktree"), card["work_state"],
                      card.get("snoozed_until"), card.get("archived_at"),
                      ((card.get("agent_activity") or "needs_user")
-                      if card["work_state"] == "active" else None),
+                      if card["work_state"] == "active" and not card.get("deleted_at")
+                      else None),
                      ((card.get("activity_reason") or "status_uncertain")
-                      if card["work_state"] == "active" else None),
+                      if card["work_state"] == "active" and not card.get("deleted_at")
+                      else None),
                      ((_iso(card.get("activity_since"))
                        if card.get("activity_since") else _iso(card.get("updated_at")))
-                      if card["work_state"] == "active" else None),
+                      if card["work_state"] == "active" and not card.get("deleted_at")
+                      else None),
                      card.get("current_conversation_id"),
                      max(1, int(card.get("revision") or 1)),
                      card.get("deleted_at"),

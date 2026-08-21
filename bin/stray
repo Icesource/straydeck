@@ -192,7 +192,7 @@ if [ "${1:-}" = "stop" ]; then
   done
 
   echo "✓ claude-stray 已关闭："
-  echo "   · 看板 serve（端口 $PORTS）：停掉 $serve_n 个"
+  echo "   · 看板 serve（端口 ${PORTS}）：停掉 $serve_n 个"
   echo "   · 终端/子卡/闲聊：关闭 $tmux_n 个 tmux 会话、$ttyd_n 个 ttyd 进程"
   echo "   · AI 自动总结：已暂停"
 

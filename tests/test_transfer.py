@@ -366,6 +366,18 @@ def test_deleted_card_cwd_is_excluded_from_project_discovery(tmp_path):
     deleted = {card["id"] for card in snapshot["cards"] if card.get("deleted_at")}
     assert doomed["card_id"] in deleted
 
+    target = tmp_path / "target"
+    imported = import_pack(
+        pack, cache=target / "cache", home=target / "home",
+        projects_root=target / "code",
+    )
+    assert imported["ok"] is True
+    restored = Store(target / "cache" / "control-plane.sqlite").card(
+        doomed["card_id"],
+    )
+    assert restored["deleted_at"] is not None
+    assert restored["agent_activity"] is None
+
 
 def test_large_transcript_members_stream_through_export_verify_and_import(
         tmp_path, monkeypatch):
