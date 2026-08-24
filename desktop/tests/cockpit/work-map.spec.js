@@ -43,7 +43,7 @@ const snapshot = {
     },
   },
   projects: [{
-    project_key: 'claude-stray', display_name: 'Stray 注意力驾驶舱', summary: '统一、可靠的注意力驾驶舱',
+    project_key: 'claude-stray', tier: 'main', display_name: 'Stray 注意力驾驶舱', summary: '统一、可靠的注意力驾驶舱',
     goals: [{ goal_id: 'goal-cockpit', title: '统一注意力驾驶舱',
       outcome: '沿同一脉络理解全局并进入当前 Card',
       assessment: '交互结构已经收束；生命周期边界正在验证三个表面不会漂移。',
@@ -53,7 +53,7 @@ const snapshot = {
       ] }],
     independent_family_ids: ['family-reading'],
   }, {
-    project_key: 'desktop-shell', display_name: '桌面原生入口', summary: '稳定、轻量的 macOS 工作入口',
+    project_key: 'desktop-shell', tier: 'side', display_name: '桌面原生入口', summary: '稳定、轻量的 macOS 工作入口',
     goals: [{ goal_id: 'goal-shell', title: '稳定的原生工作入口',
       outcome: '工作面与中文输入在真实 Space 中保持可用',
       assessment: '浏览器契约已绿，当前等待真机候选窗验收。',
@@ -85,6 +85,8 @@ test.beforeEach(async ({ page }) => {
     window.__workMapRefreshes = 0;
     window.__workMapRefreshBodies = [];
     window.__tabIntents = [];
+    window.__projectLayoutBodies = [];
+    let projectLayout = {}, projectLayoutRevision = 0;
     let tabSids = tabs.map(t => t.sid), activeTab = 'sid-ux';
     window.fetch = (url, options = {}) => {
       const value = String(url);
@@ -97,7 +99,14 @@ test.beforeEach(async ({ page }) => {
           next_refresh_at: new Date(Date.now() + 245000).toISOString(),
           next_refresh_in_seconds: 245,
         },
+        project_layout: projectLayout,
+        project_layout_revision: projectLayoutRevision,
       });
+      if (value.includes('/api/project-layout') && options.method === 'POST') {
+        const body=JSON.parse(options.body||'{}');window.__projectLayoutBodies.push(body);projectLayoutRevision++;
+        if(body.reset)projectLayout={};else projectLayout={tiers:{...(projectLayout.tiers||{}),[body.project_key]:body.tier},orders:{main:body.main_order,side:body.side_order}};
+        return ok({ok:true,project_layout:projectLayout,revision:projectLayoutRevision});
+      }
       if (value.includes('/api/terminal-tabs')) {
         const body=options.body&&JSON.parse(options.body||'{}')||{};
         if(body.action){window.__tabIntents.push(body);if(body.action==='close'){tabSids=tabSids.filter(sid=>sid!==body.sid);if(activeTab===body.sid)activeTab=tabSids[0]||'';}else if(!tabSids.includes(body.sid))tabSids.push(body.sid);if(body.action==='activate')activeTab=body.sid;}
@@ -196,6 +205,23 @@ test('Work Map enriches the native project view instead of replacing its grammar
   // Parent own activity stays idle even though a child is running.
   expect(await page.evaluate(() => ({ root: findRowForSid('sid-ux').band, child: findRowForSid('sid-board').band })))
     .toEqual({ root: 'idle', child: 'running' });
+});
+
+test('AI tiers yield to cross-zone drag and empty zones remain resettable', async ({ page }) => {
+  const main=page.locator('.zone[data-tier="main"]');
+  const side=page.locator('.zone[data-tier="side"]');
+  await expect(main.locator('.proj')).toHaveAttribute('data-ws','claude-stray');
+  await expect(side.locator('.proj')).toHaveAttribute('data-ws','desktop-shell');
+
+  await side.locator('.proj').dragTo(main);
+  await expect.poll(()=>page.evaluate(()=>window.__projectLayoutBodies.length)).toBe(1);
+  await expect(side.locator('.proj')).toHaveCount(0);
+  await expect(side).toBeVisible();
+  await expect(page.getByRole('button',{name:'恢复 AI 判断'}).first()).toBeVisible();
+
+  await page.getByRole('button',{name:'恢复 AI 判断'}).first().click();
+  await expect.poll(()=>page.evaluate(()=>window.__projectLayoutBodies.at(-1).reset)).toBe(true);
+  await expect(side.locator('.proj')).toHaveAttribute('data-ws','desktop-shell');
 });
 
 test('scan copy stays readable and preserves full evidence behind progressive disclosure', async ({ page }) => {

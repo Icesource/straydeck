@@ -243,6 +243,10 @@
   .tier-head .tx{white-space:nowrap}
   .tier-head::after{content:'';flex:1;height:1px;background:var(--hair-soft)}
   .tier-head.side{opacity:.9}
+  .tier-reset{border:0;background:none;color:var(--ink-faint);font:10px var(--mono);cursor:pointer;padding:2px 5px}
+  .zone:empty{min-height:48px;border:1px dashed var(--hair);border-radius:9px;margin:6px 0 12px}
+  .zone:empty::after{content:'拖到这里';display:grid;place-items:center;min-height:48px;color:var(--ink-faint);font:11px var(--mono)}
+  .zone.drag-target{border-color:var(--run);background:color-mix(in srgb,var(--run) 5%,transparent)}
   .zone[data-tier="side"]{display:grid;grid-template-columns:1fr;gap:6px;align-items:start}
   .zone[data-tier="side"] .proj.current{grid-column:auto}
   .zone[data-tier="side"] .proj-head{padding-top:9px}
@@ -1414,6 +1418,8 @@
   let TRIAGE = null;        // DD-060 revisioned global judgment; never a Card/lifecycle owner
   let WORKMAP = null;       // DD-060 project → optional goal → Card family explanation
   let WORKMAP_STATUS = {};  // global AI run health; never a lifecycle state
+  let PROJECT_LAYOUT = {};  // revisioned user overrides over AI project tiers/order
+  let PROJECT_LAYOUT_REVISION = 0;
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1807,6 +1813,8 @@
       TRIAGE=(d&&d.triage_snapshot)||CFG.triage_snapshot||null;
       WORKMAP=(d&&d.work_map_snapshot)||CFG.work_map_snapshot||null;
       WORKMAP_STATUS=(d&&d.work_map_status)||{};
+      PROJECT_LAYOUT=(d&&d.project_layout)||{};
+      PROJECT_LAYOUT_REVISION=Number(d&&d.project_layout_revision||0);
       document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
       document.body.classList.toggle('workmap-enabled',!!(WORKMAP&&Array.isArray(WORKMAP.projects)));
       // DD-060 enriches the primary project view. Migrate once to that view
@@ -2029,10 +2037,11 @@
     const codex=`<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.99 5.99 0 0 0-4 2.9 6.05 6.05 0 0 0 .75 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.05 6.05 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.5 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 22a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.35-1.97V11.6a.79.79 0 0 0 .39.68l5.82 3.36-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.4L15.11 7.2a.08.08 0 0 1 .07 0l4.83 2.79a4.5 4.5 0 0 1-.68 8.12v-5.68a.79.79 0 0 0-.39-.67zm2.01-3.03-.14-.09-4.78-2.76a.78.78 0 0 0-.79 0L9.4 9.25V6.92a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.69 4.66zM8.3 12.86l-2.02-1.17a.08.08 0 0 1-.04-.05V6.06a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.45a.79.79 0 0 0-.39.68zm1.1-2.37L12 8.98l2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>`;
     return {claude,codex};
   })();
-  // 主线 = 持续的工作主干;支线 = 个人/兴趣/临时(AI 可建议、用户可改)
-  // main/side tier split comes from cache/config.json `main_workspaces`
-  // (user-local, never committed). Unset/empty → everything is 'main'.
-  const tierOf = ws => {const m=(CFG||{}).main_workspaces; return (!m||!m.length||m.includes(ws))?'main':'side';};
+  // AI proposes the tier; only an explicit cross-tier drag overrides it.
+  const tierOf = ws => {const manual=(PROJECT_LAYOUT.tiers||{})[ws];if(manual==='main'||manual==='side')return manual;
+    const project=workMapProject(ws);if(project&&(project.tier==='main'||project.tier==='side'))return project.tier;
+    const aiOrder=workMapOrdering().project_keys;if(Array.isArray(aiOrder)&&aiOrder.length)return aiOrder[0]===ws?'main':'side';
+    const legacy=(CFG||{}).main_workspaces;return Array.isArray(legacy)&&legacy.length?(legacy.includes(ws)?'main':'side'):'side';};
   const board=document.getElementById('board'), mini=document.getElementById('minimap');
 
   // animated status icon (转圈=在跑 / 脉冲=等你 / 空心=闲置 / ✓=完成 / ⏸=搁置)
@@ -2389,9 +2398,7 @@
     const wokeTag=woke?`<span class="woke">${woke} 到点</span>`:'';
     return `<section class="band collapsed" data-band="${key}"><div class="band-head clickable"><span class="glyph">${b.glyph}</span><span class="htxt">${bandLabel(b.key,b.label)}</span><span class="cnt">${rows.length}</span>${wokeTag}<span class="rule"></span><span class="chev">▾</span></div><div class="rows">`+rows.map(rowEl).join('')+`</div></section>`;}
 
-  // order persistence (draggable priority)
-  const loadOrder=t=>{try{return JSON.parse(localStorage.getItem('cockpit-order-'+t)||'null')}catch(e){return null}};
-  const saveOrder=zone=>{try{localStorage.setItem('cockpit-order-'+zone.dataset.tier,JSON.stringify([...zone.querySelectorAll('.proj')].map(p=>p.dataset.ws)))}catch(e){}};
+  const loadOrder=t=>{const value=(PROJECT_LAYOUT.orders||{})[t];return Array.isArray(value)?value:null;};
 
   // Empty / first-run / sync-health panel — shown when there are no cards yet,
   // so a fresh user (or a colleague) sees WHY (syncing / failed / claude missing)
@@ -2666,8 +2673,8 @@
     // board
     let html='';
     const zone=(tier,label,arr)=>{
-      if(!arr.length)return '';
-      return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span></div>`+
+      const hasManual=Object.keys(PROJECT_LAYOUT.tiers||{}).length||Object.keys(PROJECT_LAYOUT.orders||{}).length;
+      return `<div class="tier-head ${tier==='side'?'side':''}"><span class="tx">${label}</span>${hasManual?`<button class="tier-reset" type="button" onclick="resetProjectLayout(event)">恢复 AI 判断</button>`:''}</div>`+
         `<div class="zone" data-tier="${tier}">`+arr.map(p=>streamLine(p,p.ws===defaultWs)).join('')+`</div>`;
     };
     html+=zone('main',t('tier_main','主线'),main);html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
@@ -2811,15 +2818,23 @@
     if(_pendingFocus)applyFocus();   // DD-044: 桌面壳深链聚焦,渲染后兜底再试一次
   }
   let dragEl=null;
+  async function persistProjectLayout(projectKey,tier,crossed){
+    const main=[...board.querySelectorAll('.zone[data-tier="main"] .proj')].map(p=>p.dataset.ws);
+    const side=[...board.querySelectorAll('.zone[data-tier="side"] .proj')].map(p=>p.dataset.ws);
+    try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_key:crossed?projectKey:null,tier:crossed?tier:null,main_order:main,side_order:side,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout::'+Date.now()+'::'+Math.random()})});
+      const data=await response.json();if(!response.ok)throw new Error(data.error||'布局保存失败');PROJECT_LAYOUT=data.project_layout||{};PROJECT_LAYOUT_REVISION=Number(data.revision||0);refreshUI(true);
+    }catch(error){toast('项目布局保存失败：'+((error&&error.message)||error));await loadData();}}
+  async function resetProjectLayout(event){if(event){event.preventDefault();event.stopPropagation();}
+    try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reset:true,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout-reset::'+Date.now()})});const data=await response.json();if(!response.ok)throw new Error(data.error||'恢复失败');PROJECT_LAYOUT={};PROJECT_LAYOUT_REVISION=Number(data.revision||0);refreshUI(true);toast('已恢复 AI 项目分类与排序');}catch(error){toast('恢复 AI 判断失败：'+((error&&error.message)||error));}}
   function bindDnD(){
     board.querySelectorAll('.proj').forEach(p=>{
-      p.addEventListener('dragstart',()=>{dragEl=p;p.classList.add('dragging');});
-      p.addEventListener('dragend',()=>{p.classList.remove('dragging');const z=p.closest('.zone');if(z)saveOrder(z);
-        dragEl=null; refreshUI(true);});   // clear the drag + apply any data that changed while you dragged
+      p.addEventListener('dragstart',()=>{dragEl=p;p.dataset.dragOriginTier=p.closest('.zone')?.dataset.tier||'';p.classList.add('dragging');});
+      p.addEventListener('dragend',()=>{p.classList.remove('dragging');board.querySelectorAll('.zone').forEach(z=>z.classList.remove('drag-target'));const z=p.closest('.zone');const key=p.dataset.ws,tier=z&&z.dataset.tier,crossed=!!z&&p.dataset.dragOriginTier!==tier;delete p.dataset.dragOriginTier;dragEl=null;if(z)void persistProjectLayout(key,tier,crossed);});
     });
     board.querySelectorAll('.zone').forEach(z=>{
-      z.addEventListener('dragover',e=>{e.preventDefault();if(!dragEl||dragEl.closest('.zone')!==z)return;
+      z.addEventListener('dragover',e=>{e.preventDefault();if(!dragEl)return;z.classList.add('drag-target');
         const after=dragAfter(z,e.clientY);if(after==null)z.appendChild(dragEl);else z.insertBefore(dragEl,after);});
+      z.addEventListener('dragleave',e=>{if(!z.contains(e.relatedTarget))z.classList.remove('drag-target');});
     });
   }
   function dragAfter(zone,y){const els=[...zone.querySelectorAll('.proj:not(.dragging)')];
