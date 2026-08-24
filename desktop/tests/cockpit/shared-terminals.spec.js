@@ -179,6 +179,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
+    window.__SEND_CALLS = [];
     window.__CHAT_CALLS = 0;
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
@@ -214,6 +215,10 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
         if (route && !window.__TAB_STATE.sids.includes(route)) window.__TAB_STATE.sids.push(route);
         if (route) window.__TAB_STATE.active = route;
         return okJson(response);
+      }
+      if (u.includes('/api/send')) {
+        window.__SEND_CALLS.push(JSON.parse((opts && opts.body) || '{}'));
+        return okJson({ ok: true });
       }
       if (u.includes('/api/terminal-tabs')) {
         const b = JSON.parse((opts && opts.body) || '{}');
@@ -783,6 +788,28 @@ test('a fresh Claude card routes its first prompt to the pre-minted sid, never t
   await expect(page.locator('iframe[data-sid="fresh-claude"]')).not.toHaveClass(/off/);
   await expect(page.locator('iframe[data-sid="new-launch-only"]')).toHaveCount(0);
   expect(await page.evaluate(() => WORKBENCH.tabs().active)).toBe('fresh-claude');
+});
+
+test('a fresh Codex card sends its deferred first task through the launch token', async ({ page }) => {
+  await mount(page, {
+    newSessionResponse: {
+      url: 'about:blank#new-codex',
+      token: 'new-codex',
+      agent: 'codex',
+      prompt_pending: true,
+    },
+  });
+
+  await page.evaluate(async () => {
+    await window.startNewSession('/tmp', {
+      agent: 'codex', name: 'fresh', prompt: '完成这项任务',
+    });
+  });
+
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-codex');
+  expect(await page.evaluate(() => window.__SEND_CALLS)).toEqual([
+    { sid: 'new-codex', text: '完成这项任务' },
+  ]);
 });
 
 test('captured Codex sid stays active when its token iframe is reconciled', async ({ page }) => {

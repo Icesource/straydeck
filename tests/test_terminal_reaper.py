@@ -1220,6 +1220,36 @@ class TestPendingCardProjection(unittest.TestCase):
 
 
 class TestTerminalSend(unittest.TestCase):
+    def test_new_card_without_holder_is_still_retryably_starting(self):
+        handler = object.__new__(serve.Handler)
+        handler._reply = lambda status, payload: (status, payload)
+        old = serve._TERMINALS
+        serve._TERMINALS = {
+            "new-card": {
+                "holder": "tmux", "name": "stray-new", "agent": "codex",
+                "new_card": True, "input_started": False,
+            },
+        }
+        no_session = mock.Mock(returncode=1)
+        try:
+            with tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(serve, "CACHE_DIR", Path(directory)):
+                serve._control_store().create_card(
+                    idempotency_key="terminal-send-no-holder",
+                    launch_token="new-card",
+                )
+                with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
+                     mock.patch.object(serve.subprocess, "run",
+                                       return_value=no_session):
+                    status, payload = handler._handle_send({
+                        "sid": "new-card", "text": "first prompt",
+                    })
+        finally:
+            serve._TERMINALS = old
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "agent_starting")
+        self.assertTrue(payload["retryable"])
+
     def test_starting_agent_returns_retryable_conflict_without_sending_keys(self):
         handler = object.__new__(serve.Handler)
         handler._reply = lambda status, payload: (status, payload)

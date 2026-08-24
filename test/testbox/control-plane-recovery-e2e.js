@@ -299,6 +299,28 @@ async function main() {
       mountTerminal(context, created.url, 'OpenAI Codex'),
     ));
 
+    if (!created.prompt_pending) {
+      throw new Error(
+        `Codex startup prompt was not deferred: ${JSON.stringify(created)}`,
+      );
+    }
+    await timed('send initial prompt through launch token', async () =>
+      poll('initial Codex input readiness', async () => {
+        const response = await context.request.post(`${base}/api/send`, {
+          data: {
+            sid: created.token,
+            text: `Reply exactly ${marker} and do not modify files.`,
+          },
+        });
+        if (response.ok()) return response.json();
+        const body = await response.json().catch(() => ({}));
+        if (response.status() === 409 && body.retryable) return null;
+        throw new Error(
+          `send initial prompt: HTTP ${response.status()} ${JSON.stringify(body)}`,
+        );
+      }, 30_000),
+    );
+
     const ready = await timed('bind and complete real turn', async () =>
       poll(
         'real Codex completion',
@@ -429,11 +451,15 @@ async function main() {
           `serve restart did not adopt the live chain: ${JSON.stringify(entry)}`,
         );
       }
-      const response = await json(
-        await context.request.post(`${base}/api/terminal`, {
-          data: { sid },
-        }),
+      const response = await poll(
         'open after serve restart',
+        async () => json(
+          await context.request.post(`${base}/api/terminal`, {
+            data: { sid },
+          }),
+          'open after serve restart',
+        ),
+        10_000,
       );
       if (!response.reused || response.mode || response.reattached) {
         throw new Error(`serve restart replaced live chain: ${JSON.stringify(response)}`);
@@ -485,12 +511,15 @@ async function main() {
       );
       pages.push(await mountTerminal(context, opened.url, 'OpenAI Codex'));
 
-      // A blank Codex TUI has no rollout/sid until its first prompt. Route that
-      // prompt by the unique chat launch token, then let SessionStart bind sid.
+      // A fresh blank Codex TUI has no rollout/sid until its first prompt, so
+      // route by launch token. A warm testbox may already own a durable chat
+      // sid; in that case drive the current session instead of its historical
+      // token.
+      const chatRoute = opened.sid || opened.token;
       await poll('resident chat input readiness', async () => {
         const response = await context.request.post(`${base}/api/send`, {
           data: {
-            sid: opened.token,
+            sid: chatRoute,
             text: `Reply exactly ${chatMarker}.`,
           },
         });
@@ -574,9 +603,13 @@ async function main() {
           return null;
         }
       }, 20_000);
-      await json(
-        await context.request.post(`${base}/api/terminals`, { data: {} }),
+      await poll(
         'reconcile resident chat after serve restart',
+        async () => json(
+          await context.request.post(`${base}/api/terminals`, { data: {} }),
+          'reconcile resident chat after serve restart',
+        ),
+        10_000,
       );
       const recoveredEntry = oneEntryFor(bound.session.sid);
       if (
@@ -591,11 +624,19 @@ async function main() {
           JSON.stringify(recoveredEntry),
         );
       }
-      const reused = await json(
-        await context.request.post(`${base}/api/chat`, {
-          data: { agent: 'codex' },
-        }),
+      // A successful /ping identifies the new generation, but the testbox PID
+      // 1 supervisor can still be finishing the old listener's teardown. Poll
+      // the first post-restart command boundary instead of turning one refused
+      // TCP connection into a product failure.
+      const reused = await poll(
         'reuse resident chat after serve restart',
+        async () => json(
+          await context.request.post(`${base}/api/chat`, {
+            data: { agent: 'codex' },
+          }),
+          'reuse resident chat after serve restart',
+        ),
+        10_000,
       );
       if (!reused.reused || reused.reattached || reused.fresh) {
         throw new Error(

@@ -110,7 +110,9 @@ function assertAgentEnvironment(text) {
       'host and recreate the testbox',
     );
   }
-  if (/usage limit|rate limit|quota exceeded/i.test(text)) {
+  // Codex may advertise an available usage-limit reset in a healthy TUI.
+  // Preserve real quota detection without treating that offer as exhaustion.
+  if (/usage limit(?!\s+reset available)|rate limit(?:ed)?|quota exceeded/i.test(text)) {
     throw new Error(`${agent} testbox account cannot run the acceptance turn`);
   }
 }
@@ -178,6 +180,32 @@ async function main() {
       });
       await poll('xterm mount', async () => terminal.locator('.xterm').count());
     });
+
+    if (Boolean(created.prompt_pending) !== (agent === 'codex')) {
+      throw new Error(
+        `initial prompt delivery contract is wrong: ${JSON.stringify(created)}`,
+      );
+    }
+    if (created.prompt_pending) {
+      await timed('send initial prompt through launch token', async () =>
+        poll('token-owned holder ready', async () => {
+          const text = await terminalText(terminal);
+          assertAgentEnvironment(text);
+          const response = await context.request.post(`${base}/api/send`, {
+            data: {
+              sid: created.token,
+              text: `Reply exactly ${marker} and do not modify files.`,
+            },
+          });
+          if (response.ok()) return response.json();
+          const body = await response.json().catch(() => ({}));
+          if (response.status() === 409 && body.retryable) return null;
+          throw new Error(
+            `send initial prompt: HTTP ${response.status()} ${JSON.stringify(body)}`,
+          );
+        }, 30_000),
+      );
+    }
 
     const bound = await timed(`bind real ${agent} SessionStart`, async () =>
       poll('SessionStart bind', async () => {

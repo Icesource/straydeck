@@ -610,6 +610,45 @@ def test_deleted_card_suppresses_stale_session_shadow_row(
     ] == ["card::unrelated"]
 
 
+def test_archived_card_leaves_current_mindmap_but_snoozed_card_remains(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    archived = store.create_card(
+        name="已归档卡", agent="codex", idempotency_key="archived-shadow",
+        launch_token="new-archived-shadow", open_tab=False,
+    )
+    store.bind_session(
+        sid="sid-archived-shadow", agent="codex",
+        launch_token="new-archived-shadow",
+        transcript_path="/tmp/rollout-archived-shadow.jsonl",
+    )
+    store.set_work_state(archived["card_id"], "archived")
+    snoozed = store.create_card(
+        name="闲置卡", agent="codex", idempotency_key="snoozed-current",
+        launch_token="new-snoozed-current", open_tab=False,
+    )
+    store.set_work_state(snoozed["card_id"], "snoozed")
+    mindmap = {"workspaces": [{"initiatives": [
+        {
+            "id": "card::sid-archived-shadow",
+            "name": "归档前的旧摘要",
+            "sessions": ["sid-archived-shadow"],
+        },
+        {
+            "id": snoozed["card_id"],
+            "name": "闲置卡",
+            "sessions": [],
+        },
+    ]}]}
+
+    serve._attach_control_lifecycle(mindmap)
+
+    initiatives = mindmap["workspaces"][0]["initiatives"]
+    assert [item["id"] for item in initiatives] == [snoozed["card_id"]]
+    assert initiatives[0]["work_state"] == "snoozed"
+
+
 def test_card_mindmap_projects_stable_parent_even_when_parent_row_is_absent(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)

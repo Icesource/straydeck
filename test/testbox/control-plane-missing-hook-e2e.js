@@ -124,7 +124,8 @@ function assertCodexEnvironment(text) {
   if (/login expired|not logged in|run \/login/i.test(text)) {
     throw new Error('Codex credentials in the testbox are expired');
   }
-  if (/usage limit|rate limit|quota exceeded/i.test(text)) {
+  // A healthy Codex TUI can advertise an available usage-limit reset.
+  if (/usage limit(?!\s+reset available)|rate limit(?:ed)?|quota exceeded/i.test(text)) {
     throw new Error('Codex testbox account cannot run the acceptance turn');
   }
 }

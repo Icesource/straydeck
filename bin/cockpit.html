@@ -5034,6 +5034,17 @@
     dlg.querySelector('#nsGo').addEventListener('click',go);
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter')go(); if(e.key==='Escape')close(); });
   }
+  async function deliverInitialPrompt(route,text){
+    const deadline=Date.now()+30000;
+    while(Date.now()<deadline){
+      const r=await fetch(ORIGIN+'/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:route,text})});
+      const j=await r.json().catch(()=>({}));
+      if(r.ok)return true;
+      if(r.status===409&&j.retryable){await new Promise(resolve=>setTimeout(resolve,250));continue;}
+      throw new Error(j.hint||j.error||t('to_send_fail','消息发送失败'));
+    }
+    throw new Error(t('to_agent_start_timeout','Agent 启动超时，首条任务尚未发送'));
+  }
   async function startNewSession(cwd,opts){
     opts=opts||{};
     const openToken=WORKBENCH.begin('new-session');
@@ -5061,8 +5072,13 @@
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
         WORKBENCH.dispatch({type:'TAB_OPEN',sid:route,activate:current});persistTermIntent('open',route);if(!current&&active)persistTermIntent('activate',active);
         if(!current){loadData();return;}
-        if(await presentWorkbench(route,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'})){loadData();return;}
-        m=getTermModal();_revealTerm(m);addTerm(route,j.url);if(current)setActiveTerm(route);else renderTermTabs(m.dataset.sid);loadData();return;
+        const presented=await presentWorkbench(route,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'});
+        if(!presented){m=getTermModal();_revealTerm(m);addTerm(route,j.url);if(current)setActiveTerm(route);else renderTermTabs(m.dataset.sid);}
+        if(j.prompt_pending&&opts.prompt){
+          try{await deliverInitialPrompt(route,opts.prompt);}
+          catch(error){toast((LANG==='en'?'Card created, but the first task was not sent: ':'卡片已创建，但首条任务尚未发送：')+(error.message||error),7000);loadData();return;}
+        }
+        loadData();return;
       }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }

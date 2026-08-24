@@ -5324,7 +5324,19 @@ def _attach_control_lifecycle(mindmap) -> None:
     if store is None:
         return
     aliases = {}
-    cards = store.cards(include_deleted=False)
+    all_cards = store.cards(include_deleted=False)
+    # Archived Cards remain authoritative and restorable, but they belong to
+    # the archive read model rather than the current work map. Keep snoozed
+    # Cards here: snooze is an idle/hibernated state, not removal from the map.
+    archived_cards = [
+        card for card in all_cards if card.get("work_state") == "archived"
+    ]
+    cards = [
+        card for card in all_cards if card.get("work_state") != "archived"
+    ]
+    all_cards_by_id = {
+        str(card.get("id") or ""): card for card in all_cards
+    }
     cards_by_id = {str(card.get("id") or ""): card for card in cards}
     for card in cards:
         for identity in (
@@ -5345,18 +5357,28 @@ def _attach_control_lifecycle(mindmap) -> None:
     except Exception:
         pass
 
-    # A permanent Card tombstone suppresses every compatibility identity of
-    # that Card. dashboard.json may still contain an older ``card::<sid>`` row
-    # after the stable Card was deleted; ignoring deleted Cards above would
-    # otherwise leave that shadow row unowned and visible under its AI title.
-    deleted_aliases = store.deleted_card_aliases()
+    # Deleted and archived Cards suppress every compatibility identity in the
+    # current work map. dashboard.json may still contain an older
+    # ``card::<sid>`` row; filtering only the stable Card id would leave that
+    # shadow row visible under its AI title.
+    hidden_aliases = set(store.deleted_card_aliases())
+    for card in archived_cards:
+        for identity in (
+                card.get("id"), card.get("current_session_id"),
+                card.get("legacy_token"), card.get("origin_session_id")):
+            if identity:
+                hidden_aliases.add(str(identity))
+    for sid, card_id in session_map.items():
+        card = all_cards_by_id.get(str(card_id))
+        if card is not None and card.get("work_state") == "archived":
+            hidden_aliases.add(str(sid))
 
-    if deleted_aliases:
+    if hidden_aliases:
         for workspace in mindmap.get("workspaces") or []:
             workspace["initiatives"] = [
                 init for init in (workspace.get("initiatives") or [])
-                if str(init.get("id") or "") not in deleted_aliases
-                and not deleted_aliases.intersection(
+                if str(init.get("id") or "") not in hidden_aliases
+                and not hidden_aliases.intersection(
                     str(sid) for sid in (init.get("sessions") or []) if sid
                 )
             ]
@@ -5425,10 +5447,11 @@ def _attach_control_lifecycle(mindmap) -> None:
             ]
 
     # ``dashboard.json`` is only a derived content view.  A portable import can
-    # legitimately restore a Card whose summary is archived, absent or not yet
-    # assembled on this machine.  Project every remaining SQLite Card into the
-    # hot read before attaching lifecycle overlays so the derived view can never
-    # make an authoritative Card disappear.
+    # legitimately restore a Card whose summary is absent or not yet assembled
+    # on this machine. Project every current SQLite Card into the hot read before
+    # attaching lifecycle overlays so the derived view can never make active or
+    # snoozed work disappear. Archived Cards are intentionally projected only by
+    # the archive read model above.
     workspaces = mindmap.setdefault("workspaces", [])
     present_ids = {
         str(init.get("id") or "")
@@ -7824,6 +7847,15 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "hint": "该会话没有活着的 webterminal。用卡片上的『终端』打开它,而不是注入。"})
         if subprocess.run([tmux, "-L", _TMUX_SOCKET, "has-session", "-t", holder],
                           capture_output=True, timeout=5).returncode != 0:
+            # ttyd publishes its route before the first browser WebSocket asks
+            # it to create the tmux holder. A deferred first prompt can arrive
+            # in that narrow window; it is still starting, not a dead session.
+            if ent.get("new_card") and not ent.get("input_started"):
+                return self._reply(409, {
+                    "error": "agent_starting",
+                    "hint": "Agent 仍在启动，终端尚不能安全接收输入，请稍后重试。",
+                    "retryable": True,
+                })
             return self._reply(409, {"error": "terminal_gone",
                 "hint": "原终端已结束。用卡片上的『终端』resume 这个会话,而不是注入。"})
         if not _holder_agent_input_ready(ent):
@@ -8562,6 +8594,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         new_agent = _agent.agent_for(
             (body.get("agent") or "").strip()
             or _agent.default_agent_name(str(CACHE_DIR / "config.json")))
+        # Codex does not emit the Stop hook for a positional startup prompt.
+        # Launch its real interactive TUI first, then make the caller deliver
+        # the initial task through /api/send once the holder reports an input
+        # surface. That path produces the same durable turn boundary as every
+        # later prompt and cannot paste into the launch shell. Claude retains
+        # its native startup-prompt path.
+        prompt_pending = bool(prompt and new_agent.name == "codex")
+        launch_prompt = None if prompt_pending else (prompt or None)
         # claude pre-mints its session id (--session-id) so identity is fixed at
         # t=0. codex CANNOT (openai/codex#13242): mint_session_id()→None. Then the
         # terminal is keyed by the ephemeral token and the sid is bound later
@@ -8628,12 +8668,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                          "hint": wt_error, "path": wt_path,
                                          **control_payload})
             parts = (launcher_str.split()
-                     + new_agent.start_flags(child_sid, prompt=prompt or None))
+                     + new_agent.start_flags(child_sid, prompt=launch_prompt))
             inner = ("cd " + shlex.quote(wt_path) + " && "
                      + " ".join(shlex.quote(p) for p in parts))
         else:
             parts = (launcher_str.split()
-                     + new_agent.start_flags(child_sid, prompt=prompt or None))
+                     + new_agent.start_flags(child_sid, prompt=launch_prompt))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
         inner = _with_terminal_identity(
             inner,
@@ -8679,7 +8719,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 "happy": new_agent.name == "claude" and _happy_enabled(),
                 "agent": new_agent.name,
                 "new_card": True,
-                "input_started": bool(prompt),
+                "input_started": bool(launch_prompt),
                 "terminal_id": "terminal::" + token,
                 **control_payload,
             }, port)
@@ -8777,6 +8817,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         time.sleep(0.4)
         return self._reply(200, {"url": self._term_url(term_key), "token": token,
                                  "sid": child_sid, "agent": new_agent.name,
+                                 "prompt_pending": prompt_pending,
                                  "cwd": cwd, "worktree": want_wt,
                                  "worktree_name": wt_name if want_wt else None,
                                  "parent": parent or None, **control_payload})
