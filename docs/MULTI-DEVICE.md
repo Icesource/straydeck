@@ -78,45 +78,14 @@ http://your-mac.local:9876/?k=<token>
   - 首次打开某条**老会话**的终端会重起一下(它的 ttyd 建于代理之前),之后秒回。
 - 看板、卡片、产出、发消息、spawn 全部可用。
 
-### 把当前 Stray 一次搬到 Mac mini
+### 从另一台电脑使用当前 Stray
 
-这不是同步。它只是把当前状态复制一次；导出后原电脑照常使用，两边以后各自演进。
+Stray 不再提供项目、worktree、Agent transcript 和本机环境的打包迁移。真实开发环境
+可能包含多仓库、ignored 嵌套仓库、大体积历史和机器凭证，通用导入无法可靠恢复；请用
+Git 和现有的环境部署方式单独准备目标机器。
 
-在原电脑导出一个文件（导出不会停 Agent，也不会修改 Card）：
-
-```sh
-stray export ~/Desktop/my-stray.straypack
-stray inspect-pack ~/Desktop/my-stray.straypack
-```
-
-把文件传到 Mac mini。先停掉 Mac mini 上的 Stray，再导入；`--projects-root` 是项目和
-worktree 在 Mac mini 上重建的位置：
-
-```sh
-stray stop
-stray import ~/Downloads/my-stray.straypack --projects-root ~/Code
-stray --serve --lan
-```
-
-包里包含 Card/Session/工作台、summary、Git 全部分支历史（bundle）加未提交改动和
-untracked 文件（干净的 tracked 文件由 bundle 还原，不重复打包）、非 Git 目录的全部
-文件、Claude/Codex transcript、用户 Skills，以及语言/主题/默认 Agent。它不包含 PID、
-终端、锁、凭证、LAN token、日志、依赖和构建产物；Mac mini 第一次打开卡片时会创建
-自己的终端运行时。目标位置已有不同内容时导入会直接报冲突，不会静默覆盖。
-
-先用 `stray export --dry-run` 预览：它只读地列出会带走哪些卡、哪些项目目录、每个
-transcript 的原始/保留体积和总量估算，不写任何文件。确认后再真正导出。
-
-导出按卡片状态划定范围：active/snoozed 卡全量（项目目录 + transcript）；archived 卡
-只带卡片历史（快照行 + summary），不带 transcript 和工作区；已删除的卡只留墓碑。
-Codex transcript 还会自动瘦身：codex 每次压缩上下文都把整份替换历史追加成一条
-`compacted` 记录，长命会话的 rollout 会被过期快照撑到几个 GB。打包时永远保住
-resume 核心（会话头 + 最后一份快照 + 其后全部记录），再按每会话预算
-（`--transcript-cap-mb`，默认 64）从新到旧回填旧历史；resume 重建结果不变，
-源机器上的原文件不做任何修改。
-
-之后在原电脑的完整驾驶舱顶部点当前数据源（默认显示“本机”）→“添加 Mac”，粘贴
-Mac mini 的完整访问地址，例如：
+如果只是想从另一台电脑继续使用当前机器上的 Stray，无需搬迁数据。在完整驾驶舱顶部点
+当前数据源（默认显示“本机”）→“添加 Mac”，粘贴目标 Stray 的完整访问地址，例如：
 
 ```text
 http://mac-mini.local:9876/?k=<Mac mini 的 token>

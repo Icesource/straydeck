@@ -30,7 +30,7 @@ Card 身份、Conversation、运行状态、删除和子卡关系只有一份权
 | [DD-050](../../design/DD-050-technical-debt-convergence.md) | 技术债收敛与功能冻结 | **Accepted，进行中** |
 | [DD-051](../../design/DD-051-macos-dual-desktop-hosts.md) | macOS 大看板与 Overlay 双进程激活域 | **隔离实现完成，真机验收待完成** |
 | [DD-052](../../design/DD-052-workbench-performance.md) | 工作面终端性能预算与刷新策略 | **Accepted** |
-| [DD-053](../../design/DD-053-portable-export-and-remote-source.md) | 可移植 `.straypack` 导入导出与远程数据源 | **已实施** |
+| [DD-053](../../design/DD-053-portable-export-and-remote-source.md) | 远程数据源；可移植导入导出已退役 | **部分实施，迁移方案已否决** |
 | [DD-054](../../design/DD-054-mobile-attention-inbox.md) | 移动端 `/m` 单手注意力收件箱 | **已实施** |
 | [DD-055](../../design/DD-055-task-map.md) | 跨卡片、跨仓库交付上下文的 AI Task Map | **Accepted，生产实现中** |
 | [DD-056](../../design/DD-056-context-snapshot.md) | Summary Agent 的当前资源 ContextSnapshot | **Proposed** |

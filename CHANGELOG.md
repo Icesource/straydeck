@@ -10,6 +10,9 @@ described in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
+- **退役 `.straypack` 完整迁机**：移除 `stray export`、`stray inspect-pack` 和
+  `stray import`。真实开发环境中的 linked worktree、ignored 嵌套仓库、大体积
+  transcript 与机器凭证无法由通用归档可靠恢复；驾驶舱的本地/远程数据源切换继续保留。
 - **Day-zero 首次使用收口**：新安装会按本机已安装的 Agent 启用对应历史源，首次桌面
   同步统一扫描近 10 天最新的 20 条 Claude Code / Codex 会话；至少 1 次真实用户发言
   即可生成第一张卡，界面显示 Agent 标识与真实进度，不插入演示卡。

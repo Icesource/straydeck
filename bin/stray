@@ -139,17 +139,6 @@ if [ "${1:-}" = "milestone" ]; then
   exit $?
 fi
 
-# --- Subcommands: portable export/import (DD-053) ---------------------------
-# Export is a read-only logical snapshot. Import is an explicit offline
-# maintenance operation and acquires the same cache owner lease as serve.py.
-case "${1:-}" in
-  export|import|inspect-pack)
-    TRANSFER_COMMAND="$1"
-    shift || true
-    exec python3 "$REPO_ROOT/bin/_transfer.py" "$TRANSFER_COMMAND" "$@"
-    ;;
-esac
-
 # --- Subcommand: stop ---------------------------------------------------------
 # Full local shutdown — the inverse of `--serve`:
 #   1. pause the background AI summarizer (the Stop hook respects this even when
@@ -322,10 +311,6 @@ Without a command: render the cached stray to stdout as an ANSI tree.
 Common commands:
   stray desktop                     Build current source and open the macOS desktop (recommended).
   stray serve [--lan] [--no-open]   Browser/LAN compatibility server.
-  stray export [FILE] [--dry-run]   Export Cards, projects and Skills to .straypack.
-  stray import FILE [--projects-root DIR]
-                                    Import a pack while the target Stray is stopped.
-  stray inspect-pack FILE           Verify a pack without importing it.
   stray update [--force]            Update to the latest released tag. --force
                                     discards local changes / resets to the tag.
   stray check-updates               Show whether a newer tag is available.
