@@ -43,6 +43,7 @@ def candidate():
         "project_order": ["stray", "desktop"],
         "projects": [{
             "project_key": "stray", "display_name": "Stray 注意力驾驶舱",
+            "tier": "main",
             "summary": "统一导航与事实边界。",
             "family_order": ["family-a", "family-b"],
             "goals": [{
@@ -69,6 +70,7 @@ def candidate():
             }],
         }, {
             "project_key": "desktop", "display_name": "桌面入口",
+            "tier": "side",
             "summary": "压缩当前工作脉络。",
             "family_order": ["family-c"], "goals": [],
             "independent_family_ids": ["family-c"],
@@ -247,6 +249,7 @@ def test_validator_owns_all_three_ordering_levels_and_stable_subjects():
 
     assert snapshot["ordering"]["project_keys"] == ["stray", "desktop"]
     assert snapshot["projects"][0]["display_name"] == "Stray 注意力驾驶舱"
+    assert [project["tier"] for project in snapshot["projects"]] == ["main", "side"]
     assert snapshot["ordering"]["family_ids_by_project"]["stray"] == ["family-a", "family-b"]
     assert snapshot["ordering"]["child_ids_by_family"]["family-a"] == ["child-a"]
     assert snapshot["memory_revision"] == 5

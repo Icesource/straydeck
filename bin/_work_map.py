@@ -24,7 +24,7 @@ from typing import Callable
 
 
 SCHEMA_VERSION = 1
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 MAX_PROMPT_CHARS = 96 * 1024
 DIAGNOSIS_KINDS = frozenset({
     "advancing", "blocked", "awaiting_decision", "quiet", "wrapping_up",
@@ -290,7 +290,7 @@ def normalize_candidate(raw: str, source: dict, *, previous: dict | None = None)
     }
 
     normalized_projects = []
-    for project_key in expected_projects:
+    for project_index, project_key in enumerate(expected_projects):
         source_project = source_by_project[project_key]
         candidate = by_project.get(project_key) or {}
         prior_project = previous_projects.get(project_key) or {}
@@ -408,8 +408,12 @@ def normalize_candidate(raw: str, source: dict, *, previous: dict | None = None)
         summary = (_clean(candidate.get("summary"), 180)
                    or _clean(prior_project.get("summary"), 180)
                    or _clean(f"{display_name} 的当前工作。", 180))
+        tier = str(candidate.get("tier") or prior_project.get("tier") or "")
+        if tier not in {"main", "side"}:
+            tier = "main" if project_index == 0 else "side"
         normalized_projects.append({
             "project_key": project_key,
+            "tier": tier,
             "display_name": display_name,
             "summary": summary,
             "family_order": family_order,
@@ -511,8 +515,12 @@ def validate_candidate(raw: str, source: dict, *, previous: dict | None = None,
         summary = _clean(candidate.get("summary"), 180)
         if not summary:
             raise ValueError("project summary is required")
+        tier = str(candidate.get("tier") or "")
+        if tier not in {"main", "side"}:
+            raise ValueError("project tier must be main or side")
         projects.append({
             "project_key": project_key,
+            "tier": tier,
             "display_name": _clean(candidate.get("display_name"), 60),
             "summary": summary,
             "goals": goals, "independent_family_ids": independent,

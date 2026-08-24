@@ -33,7 +33,7 @@ from _card_lifecycle import (
 )
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -513,6 +513,7 @@ class Store:
                       open_tab_refs TEXT NOT NULL DEFAULT '[]',
                       active_tab_ref TEXT,
                       reader_json TEXT NOT NULL DEFAULT '{}',
+                      project_layout_json TEXT NOT NULL DEFAULT '{}',
                       revision INTEGER NOT NULL DEFAULT 0,
                       updated_at TEXT NOT NULL
                     );
@@ -1152,6 +1153,21 @@ class Store:
                         )
                 con.execute("PRAGMA user_version=11")
                 version = 11
+            if version < 12:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                columns = {
+                    row["name"] for row in con.execute(
+                        "PRAGMA table_info(workbench_state)")
+                }
+                if "project_layout_json" not in columns:
+                    con.execute(
+                        "ALTER TABLE workbench_state ADD COLUMN "
+                        "project_layout_json TEXT NOT NULL DEFAULT '{}'")
+                con.execute("PRAGMA user_version=12")
+                version = 12
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -3290,19 +3306,71 @@ class Store:
         if not row:
             return {"profile": profile, "open_card_ids": [], "active_card_id": None,
                     "open_tab_refs": [], "active_tab_ref": None,
-                    "reader_by_card": {}, "revision": 0}
+                    "reader_by_card": {}, "project_layout": {}, "revision": 0}
         return {"profile": profile,
                 "open_card_ids": _loads(row["open_card_ids"], []),
                 "active_card_id": row["active_card_id"],
                 "open_tab_refs": _loads(row["open_tab_refs"], []),
                 "active_tab_ref": row["active_tab_ref"],
                 "reader_by_card": _loads(row["reader_json"], {}),
+                "project_layout": _loads(row["project_layout_json"], {}),
                 "revision": int(row["revision"])}
 
     def workbench(self, profile: str = "default") -> dict[str, Any]:
         self.initialize()
         with self.connection() as con:
             return self._workbench_row(con, profile)
+
+    def apply_project_layout(self, *, project_key: str | None = None,
+                             tier: str | None = None,
+                             main_order: list[str] | None = None,
+                             side_order: list[str] | None = None,
+                             reset: bool = False,
+                             expected_revision: int | None = None,
+                             event_id: str | None = None) -> dict[str, Any]:
+        """Persist only explicit user layout intent; AI remains the fallback."""
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return self._workbench_row(con, "default")
+            row = con.execute(
+                "SELECT project_layout_json,revision FROM workbench_state "
+                "WHERE profile='default'"
+            ).fetchone()
+            revision = int(row["revision"])
+            if expected_revision is not None and int(expected_revision) != revision:
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {revision}")
+            layout = {} if reset else _loads(row["project_layout_json"], {})
+            if not reset:
+                key = str(project_key or "").strip()
+                if key:
+                    if tier not in {"main", "side"}:
+                        raise ValueError("tier must be main or side")
+                    tiers = dict(layout.get("tiers") or {})
+                    tiers[key] = tier
+                    layout["tiers"] = tiers
+                elif main_order is None and side_order is None:
+                    raise ValueError("project move or tier order is required")
+                for name, values in (("main", main_order), ("side", side_order)):
+                    if values is not None:
+                        clean = [str(value) for value in values if str(value).strip()]
+                        if len(clean) != len(set(clean)):
+                            raise ValueError(f"{name}_order contains duplicates")
+                        layout.setdefault("orders", {})[name] = clean
+            new_revision = revision + 1
+            con.execute(
+                "UPDATE workbench_state SET project_layout_json=?,revision=?,"
+                "updated_at=? WHERE profile='default'",
+                (_json(layout), new_revision, _now()),
+            )
+            self._event(
+                con, "ProjectLayoutChanged", card_id=None,
+                payload={"revision": new_revision, "reset": bool(reset),
+                         "project_key": project_key, "tier": tier},
+                event_id=event_id,
+            )
+            return self._workbench_row(con, "default")
 
     def workbench_terminal_projection(self, profile: str = "default") -> dict[str, Any]:
         """Return the workbench plus the minimal terminal route per Card.

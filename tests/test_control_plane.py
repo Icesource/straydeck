@@ -44,6 +44,34 @@ def test_schema_initializes_with_wal_and_one_default_workbench(store):
     assert store.audit()["ok"] is True
 
 
+def test_project_layout_is_revisioned_user_override_and_can_reset(store):
+    before = store.workbench()
+    moved = store.apply_project_layout(
+        project_key="hsf", tier="main",
+        main_order=["hsf"], side_order=["stray", "personal"],
+        expected_revision=before["revision"], event_id="layout::move",
+    )
+    assert moved["project_layout"] == {
+        "tiers": {"hsf": "main"},
+        "orders": {"main": ["hsf"], "side": ["stray", "personal"]},
+    }
+    assert moved["revision"] == before["revision"] + 1
+    reordered = store.apply_project_layout(
+        main_order=["hsf"], side_order=["personal", "stray"],
+        expected_revision=moved["revision"], event_id="layout::reorder",
+    )
+    assert reordered["project_layout"]["tiers"] == {"hsf": "main"}
+    assert reordered["project_layout"]["orders"]["side"] == ["personal", "stray"]
+    with pytest.raises(StaleRevisionError):
+        store.apply_project_layout(
+            project_key="stray", tier="side",
+            expected_revision=before["revision"],
+        )
+    reset = store.apply_project_layout(
+        reset=True, expected_revision=reordered["revision"], event_id="layout::reset")
+    assert reset["project_layout"] == {}
+
+
 def test_first_real_title_finalizes_only_the_creation_placeholder(store):
     created = store.create_card(
         name="hsfops-openapi-v2", idempotency_key="initial-name")

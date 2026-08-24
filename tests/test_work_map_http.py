@@ -21,6 +21,30 @@ def handler():
     return value
 
 
+def test_project_layout_command_round_trips_revisioned_override(monkeypatch):
+    captured = {}
+
+    class Store:
+        def apply_project_layout(self, **kwargs):
+            captured.update(kwargs)
+            return {"project_layout": {
+                "tiers": {"hsf": "main"},
+                "orders": {"main": ["hsf"], "side": ["stray"]},
+            }, "revision": 7}
+
+    monkeypatch.setattr(serve, "_control_store", lambda: Store())
+    status, payload = handler()._handle_project_layout({
+        "project_key": "hsf", "tier": "main",
+        "main_order": ["hsf"], "side_order": ["stray"],
+        "expected_revision": 6, "event_id": "layout::http",
+    })
+
+    assert status == 200
+    assert payload["revision"] == 7
+    assert payload["project_layout"]["tiers"] == {"hsf": "main"}
+    assert captured["expected_revision"] == 6
+
+
 def test_explicit_refresh_remains_a_non_blocking_diagnostic_command(
         monkeypatch, tmp_path):
     dashboard = {"workspaces": [{

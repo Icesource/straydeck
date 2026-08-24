@@ -6765,6 +6765,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as e:
             data["work_map_snapshot"] = None
             data["work_map_status"] = {"state": "error", "error": str(e)}
+        try:
+            workbench = _control_store().workbench() if _control_store() else {}
+            data["project_layout"] = workbench.get("project_layout") or {}
+            data["project_layout_revision"] = workbench.get("revision", 0)
+        except Exception:
+            data["project_layout"] = {}
+            data["project_layout_revision"] = 0
         # DD-045: which agents are available + the default (for the 新建任务 selector)
         try: data["agents"] = _agent_state()
         except Exception: data["agents"] = {"available": ["claude"], "default": "claude"}
@@ -7576,6 +7583,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/control-plane/import": "_handle_control_plane_import",
         "/api/cards/open": "_handle_card_open",
         "/api/cards/close": "_handle_card_close",
+        "/api/project-layout": "_handle_project_layout",
     }
 
     def do_POST(self):
@@ -7640,6 +7648,32 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "ok": True,
             "state": workbench.get("reader_by_card", {}).get(card_id) or {},
             "workbench_revision": workbench["revision"],
+        })
+
+    def _handle_project_layout(self, body: dict):
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        try:
+            state = store.apply_project_layout(
+                project_key=body.get("project_key"), tier=body.get("tier"),
+                main_order=body.get("main_order"), side_order=body.get("side_order"),
+                reset=bool(body.get("reset")),
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            current = store.workbench()
+            return self._reply(409, {
+                "error": "stale_revision", "detail": str(error),
+                "project_layout": current.get("project_layout") or {},
+                "revision": current["revision"],
+            })
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        return self._reply(200, {
+            "ok": True, "project_layout": state.get("project_layout") or {},
+            "revision": state["revision"],
         })
 
     def _handle_reader_hide(self, body: dict):
