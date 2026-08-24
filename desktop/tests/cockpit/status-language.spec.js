@@ -1,0 +1,117 @@
+const { test, expect } = require('@playwright/test');
+const path = require('path');
+
+const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
+
+async function mount(page) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.setItem('cockpit-view-mig', '1');
+    localStorage.setItem('cockpit-view', 'attention');
+    const initiatives = [
+      { id: 'card-needs', name: '需要决策', sessions: ['sid-needs'],
+        work_state: 'active', runtime_policy: 'active', agent_activity: 'needs_user',
+        activity_reason: 'next_step', card_revision: 3 },
+      { id: 'card-review', name: '新结果', sessions: ['sid-review'],
+        work_state: 'active', runtime_policy: 'active', agent_activity: 'done_unread',
+        activity_reason: 'completed', activity_turn_id: 'turn::review', card_revision: 7 },
+      { id: 'card-running', name: '正在执行', sessions: ['sid-running'],
+        work_state: 'active', runtime_policy: 'active', agent_activity: 'running', card_revision: 2 },
+      { id: 'card-idle', name: '暂时不处理', sessions: ['sid-idle'],
+        work_state: 'active', runtime_policy: 'active', agent_activity: 'idle', card_revision: 1 },
+      { id: 'card-snoozed', name: '等待外部条件', sessions: ['sid-snoozed'],
+        work_state: 'snoozed', runtime_policy: 'hibernated', snoozed_until: '2030-01-01T00:00:00Z' },
+      { id: 'card-archived', name: '已经收起', sessions: ['sid-archived'],
+        work_state: 'archived', runtime_policy: 'hibernated', archived_at: '2026-08-24T00:00:00Z' },
+    ];
+    window.__TRANSCRIPT_TURNS = [
+      { role: 'assistant', text: '这是上一轮的旧结果' },
+      { role: 'user', text: '请处理这个新任务' },
+    ];
+    window.__FETCHES = [];
+    const response = body => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve(body),
+    });
+    window.fetch = (url, options = {}) => {
+      const value = String(url);
+      window.__FETCHES.push({ url: value, options });
+      if (value.includes('/api/data')) return response({
+        mindmap: { workspaces: [{ name: 'status-copy', initiatives }] },
+        live: {}, archived: [], config: { lang: 'zh' },
+      });
+      if (value.includes('/api/transcript')) return response({ turns: window.__TRANSCRIPT_TURNS });
+      if (value.includes('/api/cards/acknowledge-result')) return response({
+        ok: true, card_id: 'card-review', agent_activity: 'needs_user',
+        activity_reason: 'next_step', activity_turn_id: 'turn::review', card_revision: 8,
+      });
+      return response({ live: {}, terminals: [], sids: [], tabs: [] });
+    };
+    window.EventSource = class { addEventListener() {} close() {} };
+  });
+  await page.goto(COCKPIT);
+  await page.waitForFunction(() => typeof DATA !== 'undefined' && DATA.allRows?.length === 6);
+}
+
+test('Card states use action-oriented language and Archive is the only finishing action', async ({ page }) => {
+  await mount(page);
+
+  await expect(page.locator('#hud')).toContainText('当前');
+  await expect(page.locator('#hud')).toContainText('待你处理');
+  await expect(page.locator('#hud')).toContainText('结果待查看');
+  await expect(page.locator('#hud')).toContainText('处理中');
+  await expect(page.locator('#hud')).toContainText('闲置');
+  await expect(page.locator('.band[data-band="needs_you"] .htxt')).toHaveText('待你处理');
+  await expect(page.locator('.band[data-band="done_unread"] .htxt')).toHaveText('结果待查看');
+  await expect(page.locator('.band[data-band="running"] .htxt')).toHaveText('处理中');
+  await expect(page.locator('.band[data-band="idle"] .htxt')).toHaveText('闲置');
+  await expect(page.locator('.band[data-band="parked"] .htxt')).toHaveText('挂起');
+  await expect(page.locator('.band[data-band="archived"] .htxt')).toHaveText('已归档');
+  await expect(page.locator('.row[data-id="card-review"] .mid')).toContainText('有新结果，待你查看');
+  expect(await page.evaluate(() => bandFor({
+    id: 'reason-copy', work_state: 'active', agent_activity: 'needs_user',
+    activity_reason: 'next_step', card_revision: 1,
+  }).reason)).toBe('待你决定下一步');
+  expect(await page.evaluate(() => displayActivityReason('running', 'executing'))).toBe('处理中');
+
+  const reviewRow = page.locator('.row[data-id="card-review"]');
+  const reviewCard = page.locator('.family-board-item', { has: reviewRow });
+  await reviewRow.click();
+  await expect(reviewCard.getByRole('button', { name: '查看结果 ▸', exact: true })).toBeVisible();
+  await expect(reviewCard.getByRole('button', { name: '归档', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '完成', exact: true })).toHaveCount(0);
+  await expect(reviewRow.locator('.sic.rdot')).toHaveCount(1);
+  await expect(reviewRow.locator('.sic svg path[d="M5 13l4 4L19 7"]')).toHaveCount(0);
+});
+
+test('viewing a modal does not clear the result until an Agent result is rendered', async ({ page }) => {
+  await mount(page);
+
+  await page.evaluate(() => window.viewHistory(null, 'sid-review', false));
+  await expect(page.locator('#histModal .histbody')).toContainText('这是上一轮的旧结果');
+  await expect(page.locator('#histModal .histbody')).toContainText('请处理这个新任务');
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => window.__FETCHES.filter(
+    call => call.url.includes('/api/cards/acknowledge-result'),
+  ).length)).toBe(0);
+
+  await page.evaluate(async () => {
+    window.__TRANSCRIPT_TURNS = [
+      { role: 'assistant', text: '这是上一轮的旧结果' },
+      { role: 'user', text: '请处理这个新任务' },
+      { role: 'assistant', text: '这是已经呈现给用户的结果' },
+    ];
+    await window.loadHist('sid-review');
+  });
+  await expect(page.locator('#histModal .histbody')).toContainText('这是已经呈现给用户的结果');
+  await page.waitForFunction(() => window.__FETCHES.some(
+    call => call.url.includes('/api/cards/acknowledge-result'),
+  ));
+  const call = await page.evaluate(() => window.__FETCHES.find(
+    item => item.url.includes('/api/cards/acknowledge-result'),
+  ));
+  const body = JSON.parse(call.options.body);
+  expect(body).toMatchObject({
+    card_id: 'card-review', turn_id: 'turn::review', expected_revision: 7,
+    event_id: 'card-command::ack-result::card-review::turn::review',
+  });
+});

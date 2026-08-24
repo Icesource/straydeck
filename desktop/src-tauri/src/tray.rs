@@ -107,8 +107,8 @@ pub fn apply_state(app: &AppHandle, state: &BandState) {
     let _ = tray.set_title(title.as_deref());
 
     let tip = match tone {
-        Tone::Needs => format!("{} 张卡等你", state.needs),
-        Tone::Running => format!("{} 张卡在跑", state.running),
+        Tone::Needs => format!("{} 张卡待处理", state.needs),
+        Tone::Running => format!("{} 张卡处理中", state.running),
         Tone::Quiet => "全部平静".to_string(),
     };
     let _ = tray.set_tooltip(Some(&tip));

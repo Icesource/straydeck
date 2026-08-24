@@ -1399,7 +1399,15 @@ class Store:
                         stale_pointer = True
                 else:
                     stale_pointer = True
-            elif event_type == "TurnAcknowledged" and turn:
+            elif event_type == "TurnAcknowledged":
+                # A read acknowledgement is allowed to name only a real Turn
+                # owned by this Card.  Without this guard a typo/missing Turn
+                # could still drive the Card from done_unread to needs_user;
+                # a cross-Card Turn id could even mark the other Card's ledger
+                # row acknowledged before the stale-pointer check ran.
+                if not turn or turn["card_id"] != card_id:
+                    raise InvalidTransitionError(
+                        "TurnAcknowledged requires a Turn owned by the Card")
                 con.execute(
                     "UPDATE turns SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=?",
                     (now, turn_id),

@@ -127,7 +127,7 @@ test('project mindmap keeps native spatial overview and exposes child state dire
   await expect(firstFamily.locator('.mleaf')).toHaveAttribute('data-sid', 'root-sid-1');
   await expect(firstFamily.locator('.mchild-dot')).toHaveAttribute('data-sid', 'child-sid-1');
   await expect(firstFamily.locator('.mleaf')).toHaveAttribute('title', /待查看/);
-  await expect(firstFamily.locator('.mchild-dot')).toHaveAttribute('title', /AI 在跑|running/);
+  await expect(firstFamily.locator('.mchild-dot')).toHaveAttribute('title', /处理中|working/);
 
   const map = await page.locator('.mind').evaluate(el => ({
     height: Math.round(el.getBoundingClientRect().height),

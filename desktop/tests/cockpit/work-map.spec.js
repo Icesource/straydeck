@@ -253,7 +253,7 @@ test('scan copy stays readable and preserves full evidence behind progressive di
   // Attention still answers the live triage question. A low-frequency global
   // Work Map phrase must not overwrite the parent's own current lifecycle.
   await page.locator('#viewtog button[data-v="attention"]').click();
-  await expect(page.locator('.row[data-id="family-ux"] .mid')).toContainText('子卡进行中 · 主卡闲置');
+  await expect(page.locator('.row[data-id="family-ux"] .mid')).toContainText('子卡处理中 · 主卡闲置');
 });
 
 test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {
@@ -322,7 +322,7 @@ test('a collapsed project still exposes child state and opens that child in one 
   await expect(project).toHaveClass(/collapsed/);
   const child = project.locator('.pstrip .mchild-dot[data-card-id="child-ime"]');
   await expect(child).toBeVisible();
-  await expect(child).toHaveAttribute('title', /AI 在跑|running/);
+  await expect(child).toHaveAttribute('title', /处理中|working/);
   await child.click();
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'sid-ime');
 });

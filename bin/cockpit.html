@@ -202,8 +202,11 @@
   .band[data-band="parked"] .band-head .glyph,.band[data-band="parked"] .band-head .htxt{color:var(--parked)}
   .band[data-band="parked"] .band-head .woke{color:var(--parked-wake);font-weight:600;margin-left:7px}
   .band[data-band="done_unread"] .band-head .glyph,.band[data-band="done_unread"] .band-head .htxt{color:var(--done)}
-  .sic.dchk{animation:dpulse 1.8s ease-in-out infinite}
-  @keyframes dpulse{0%,100%{opacity:1}50%{opacity:.5}}
+  /* A new result is unread, not a completed Card.  Use a quiet notification
+     ring instead of a checkmark so lifecycle and content are not conflated. */
+  .sic.rdot::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--done);box-shadow:0 0 6px color-mix(in srgb,var(--done) 55%,transparent)}
+  .sic.rdot::after{content:'';position:absolute;inset:1px;border:1px solid color-mix(in srgb,var(--done) 70%,transparent);border-radius:50%;animation:dpulse 1.8s ease-in-out infinite}
+  @keyframes dpulse{0%,100%{transform:scale(.75);opacity:.85}50%{transform:scale(1.2);opacity:.25}}
   .mid.dunread{color:var(--done)}
   .pcounts .gdone{color:var(--done)}
   .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
@@ -1189,7 +1192,7 @@
           <div class="lh"><b>📱 手机访问</b>
             <label class="switch"><input type="checkbox" id="lanToggle"><span class="sl"></span></label>
           </div>
-          <div class="desc" id="lanDesc">同一 wifi 下,用手机扫一眼『谁在等你』。打开后会绑当前网卡(强制 token),桌面不受影响。</div>
+          <div class="desc" id="lanDesc">同一 wifi 下，用手机扫一眼『哪些卡待你处理』。打开后会绑当前网卡(强制 token)，桌面不受影响。</div>
           <div id="lanUrls" style="display:none">
             <div class="lanrow"><div class="lab">永久书签(推荐,换 wifi 不变)</div>
               <div class="lanurl"><code id="lanMdns"></code><button data-copy="lanMdns">复制</button></div></div>
@@ -1215,7 +1218,7 @@
           <div class="lanrow" style="margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:11px">
             <div class="lab">预热终端 · 为活跃卡片建立终端(开了 Happy 就走 happy claude)</div>
             <div class="lanurl"><button id="prewarmBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">🔥 预热活跃卡片终端</button></div>
-            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">只新建、不动正在跑的;跳过已完成/归档/挂起。</div>
+            <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">只新建、不动处理中的卡；跳过已归档/挂起的卡。</div>
           </div>
         </div>
       </div>
@@ -1421,7 +1424,7 @@
   let PROJECT_LAYOUT = {};  // revisioned user overrides over AI project tiers/order
   let PROJECT_LAYOUT_REVISION = 0;
   let WORKER_OK = true;     // is the configured background-AI worker available?
-  const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
+  const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|待你处理|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
     let s=(Date.now()-u)/1000; if(s<0)s=0;
     if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+(LANG==='en'?'d':'天'); }
@@ -1473,6 +1476,21 @@
     return {activity,reason:live.reason||null,
             since:live.status_since||live.updated_at||null};
   }
+  function displayActivityReason(activity,reason){
+    const code=String(reason||'').trim();
+    if(!code)return null;
+    if(activity==='running'&&code==='executing')return t('activity_running','处理中');
+    if(activity==='idle'&&code==='user_deferred')return null;
+    if(activity==='done_unread'&&code==='completed')return t('reason_dun','有新结果，待你查看');
+    if(activity==='needs_user'){
+      if(code==='next_step')return t('reason_needs','待你决定下一步');
+      if(code==='first_prompt')return t('reason_notstarted','新卡 · 待你开工(进终端输入第一句)');
+      if(code==='reactivated')return LANG==='en'?'Reactivated · choose the next step':'已恢复 · 待你决定下一步';
+      if(code==='input_required')return LANG==='en'?'Needs your input':'需要你提供信息';
+      if(code==='turn_failed')return LANG==='en'?'Run failed · needs your attention':'执行遇到问题，待你处理';
+    }
+    return code;
+  }
   // band = real status + live telemetry + blocker text (DD-015)
   function bandFor(init){
     // DD-059: once a Card carries the authoritative two-level state, rendering
@@ -1490,9 +1508,10 @@
       const fresh=currentCardActivity(init);
       const activity=fresh?fresh.activity:String(init.agent_activity);
       const band=activity==='needs_user'?'needs_you':activity;
-      return {band, reason:fresh?fresh.reason:(init.activity_reason||null),
+      const rawReason=fresh?fresh.reason:(init.activity_reason||null);
+      return {band, reason:displayActivityReason(activity,rawReason),
               since:(fresh&&fresh.since)||init.activity_since||init.last_activity_at,
-              activity:activity==='running'?t('activity_running','AI 进行中'):null};
+              activity:activity==='running'?t('activity_running','处理中'):null};
     }
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
     // band. The band always comes from the canonical live→classify logic below — even
@@ -1566,8 +1585,8 @@
     const _dimmed=_dimAt>0 && !(_la>_dimAt);
     const _staleNeeds=_la>0 && (Date.now()-_la)>7*864e5;
     if(_dimmed && !run) return {band:'idle'};
-    if(need && !init.parked_until) return _staleNeeds ? {band:'idle'} : {band:'needs_you', reason:reason||init.awaiting_user||t('reason_needs','等你确认下一步'), since};
-    if(run) return {band:'running', activity:t('activity_running','AI 进行中'), since};
+    if(need && !init.parked_until) return _staleNeeds ? {band:'idle'} : {band:'needs_you', reason:reason||init.awaiting_user||t('reason_needs','待你决定下一步'), since};
+    if(run) return {band:'running', activity:t('activity_running','处理中'), since};
     // 到点(now>=wake)不跳带、不弹等你:始终留挂起带,只标记 woke 给暖色高亮。
     // since=wake_at:未到点→idleSecs=0 排在后;已到点→idleSecs>0 排在前(woke 优先)。
     if(init.parked_until){
@@ -1578,7 +1597,7 @@
     // 待开工(零对话的新建卡):它确实在等你 —— 等你去说第一句。落等你带,
     // 你一输入 live 转 running 自动离开;一直不开工就一直提醒(要么开工要么关)。
     // 放在 run 之后:开始说话的瞬间 running 优先。(grilled 2026-06-12 Q2=A)
-    if(init._not_started) return {band:'needs_you', reason:t('reason_notstarted','新卡 · 等你开工(进终端输入第一句)'), since};
+    if(init._not_started) return {band:'needs_you', reason:t('reason_notstarted','新卡 · 待你开工(进终端输入第一句)'), since};
     // DD-020: awaiting_user is the strongest non-live signal — the last turn
     // ended blocked on you. It outranks done_unread ("待查看") and the old
     // blocker-text regex.
@@ -1588,7 +1607,7 @@
     // shown as event rows but they do NOT promote the band (avoid 狼来了).
     const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
     if(rev) return {band:'needs_you', reason:resEventMsg(rev), since};
-    if(dun) return {band:'done_unread', reason:t('reason_dun','AI 已完成,待你查看'), since};
+    if(dun) return {band:'done_unread', reason:t('reason_dun','有新结果，待你查看'), since};
     // Only let 'done'/'paused' collapse the card when the session ISN'T still open.
     if(!idle){
       if(init.status==='done') return {band:'done'};
@@ -1628,6 +1647,7 @@
         agent_activity:init.agent_activity||null,
         activity_reason:init.activity_reason||null,
         activity_since:init.activity_since||null,
+        activity_turn_id:init.activity_turn_id||null,
         current_conversation_id:init.current_conversation_id||null,
         card_revision:init.card_revision||0,
         generation:init.generation,
@@ -1715,7 +1735,7 @@
     try{
       const j=await fetch(ORIGIN+'/api/archive-weeks').then(r=>r.json());
       const weeks=j.weeks||[];
-      if(!weeks.length){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_empty','还没有完成 / 归档的工作')}</div>`; return; }
+      if(!weeks.length){ board.innerHTML=`<div style="padding:48px;text-align:center;color:var(--ink-faint)">${t('arch_empty','还没有归档的卡片')}</div>`; return; }
       board.innerHTML=weeks.map(w=>{
         const byWs={}; (w.items||[]).forEach(it=>{(byWs[it.ws]=byWs[it.ws]||[]).push(it);});
         const groups=Object.keys(byWs).map(ws=>`<div class="aw-proj"><span class="aw-ws">${esc(ws)}</span><div class="aw-items">`+byWs[ws].map(it=>`<span class="aw-item ${esc(it.kind)}" title="${esc((it.when||'').slice(0,10))}">${it.kind==='archived'?'📦':'✓'} ${esc(it.name)}${(it.kind==='archived'&&it.id)?`<button class="aw-restore" title="${esc(t('btn_restore_t','恢复到看板,继续用'))}" onclick="unarchiveInit(event,'${esc(it.id)}','${esc((it.name||'').replace(/'/g,'’'))}')">♻ ${t('btn_restore','恢复')}</button>`:''}</span>`).join('')+`</div></div>`).join('');
@@ -1869,9 +1889,9 @@
   let LANG='zh';
   const STR={ en:{
     sub:'· attention cockpit',
-    hud_inflight:'In flight', hud_needs:'Waiting on you', hud_review:'To review', hud_airun:'AI running', hud_idle:'Idle',
-    band_needs_you:'Waiting on you', band_done_unread:'Done · to review', band_running:'AI running',
-    band_idle:'Idle', band_done:'Done', band_archived:'Archived', band_parked:'Snoozed', band_paused:'Paused',
+    hud_inflight:'Current', hud_needs:'Needs your input', hud_review:'Result to review', hud_airun:'Working', hud_idle:'Idle',
+    band_needs_you:'Needs your input', band_done_unread:'Result to review', band_running:'Working',
+    band_idle:'Idle', band_done:'Past results', band_archived:'Archived', band_parked:'Snoozed', band_paused:'Long-idle',
     btn_new:'＋ New task',
     btn_new_title:'Start a fresh agent session in a chosen directory (a card shows up after a few messages) · shortcut n',
     btn_collapse_title:'Collapse all expanded cards · shortcut c',
@@ -1882,8 +1902,8 @@
     v_project_title:'By project · shortcut 1', v_attention_title:'By attention · shortcut 2', v_archive_title:'Archive · shortcut 3',
     clock_live:'Live',
     disc:'<b>Live</b>: status is driven by agent hooks (running / idle / needs-you). “Main / side” and “priority” are examples — drag to reorder. · Press <b>?</b> for shortcuts',
-    reason_needs:'Waiting on your call on the next step', reason_dun:'AI finished — your turn to review',
-    mid_running:'In flight', activity_running:'AI working', mid_preparing:'Preparing…',
+    reason_needs:'Needs your decision on the next step', reason_dun:'New result to review',
+    mid_running:'Working', activity_running:'Working', mid_preparing:'Preparing…',
     mid_preparing_title:'Card created; the AI summary (progress / resources / name) fills in shortly.',
     sec_blockers:'Blockers / waiting', sec_resources:'External resources',
     res_recheck:'⟳ Re-check', res_recheck_title:'Re-check the live status of these resources',
@@ -1961,7 +1981,7 @@
     nt_sub:'Start a fresh agent session in a chosen directory. Once you get going, the cockpit auto-creates a card for it within a few messages.',
     reason_notstarted:'New card · waiting for you to start (type the first line in the terminal)',
     reason_archived:'Archived', reason_sub_needs:'sub-card waiting on you',
-    arch_loading:'Loading archive…', arch_empty:'Nothing finished / archived yet',
+    arch_loading:'Loading archive…', arch_empty:'Nothing archived yet',
     arch_report:'Weekly', arch_report_t:'distilled from the DD-006 weekly report', arch_load_fail:'Load failed',
     wake_due:'due now',
     await_prefix:'⏳ Waiting on you: ', meta_level:'Level', meta_ws:'Workspace',
@@ -2016,10 +2036,10 @@
       if(project){project.textContent='全部 Card';project.title='全量库存 / Atlas · 快捷键 1';}
     }
   }
-  const BANDS=[{key:'needs_you',glyph:'⚠',label:'等你',collapse:false},{key:'done_unread',glyph:'✅',label:'完成 · 待查看',collapse:false},{key:'running',glyph:'◐',label:'AI 在跑',collapse:false},
-    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'✓',label:'完成',collapse:true},
-    {key:'archived',glyph:'📦',label:'归档',collapse:true},
-    {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'⏸',label:'搁置',collapse:true}];
+  const BANDS=[{key:'needs_you',glyph:'⚠',label:'待你处理',collapse:false},{key:'done_unread',glyph:'●',label:'结果待查看',collapse:false},{key:'running',glyph:'◐',label:'处理中',collapse:false},
+    {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'·',label:'历史结果',collapse:true},
+    {key:'archived',glyph:'□',label:'已归档',collapse:true},
+    {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'○',label:'长期闲置',collapse:true}];
   // DD-038: 挂起(主动按下,到点自动醒)排在「本周完成」之后、「搁置」之前;两者都折叠
   // 但语义不同——挂起=主动+有唤醒时间,搁置=被动衰减。
   const RANK={needs_you:0,done_unread:1,running:2,idle:3,done:4,archived:5,parked:6,paused:7};
@@ -2044,7 +2064,7 @@
     const legacy=(CFG||{}).main_workspaces;return Array.isArray(legacy)&&legacy.length?(legacy.includes(ws)?'main':'side'):'side';};
   const board=document.getElementById('board'), mini=document.getElementById('minimap');
 
-  // animated status icon (转圈=在跑 / 脉冲=等你 / 空心=闲置 / ✓=完成 / ⏸=搁置)
+  // animated status icon (转圈=处理中 / 脉冲=待你处理 / 通知环=结果待查看 / 空心=闲置)
   function statusIcon(b,s){s=s||12;
     if(b==='running')return `<span class="sic" style="width:${s}px;height:${s}px"><svg class="spin" viewBox="0 0 24 24" width="${s}" height="${s}"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--run)" stroke-width="3" stroke-linecap="round" stroke-dasharray="40 18"/></svg></span>`;
     if(b==='needs_you')return `<span class="sic ndot" style="width:${s}px;height:${s}px"><span class="ping"></span><span class="core"></span></span>`;
@@ -2055,7 +2075,7 @@
     // row (title, workspace, archive badge, summary and timer all move left).
     if(b==='archived')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><path d="M4.5 8.5h15v11h-15zM3.5 4.5h17v4h-17zM9.5 12h5" fill="none" stroke="var(--done)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
     if(b==='paused')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><rect x="7" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.6" fill="var(--paused)"/></svg></span>`;
-    if(b==='done_unread')return `<span class="sic dchk" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M5 13l4 4L19 7" fill="none" stroke="var(--done)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+    if(b==='done_unread')return `<span class="sic rdot" style="width:${s}px;height:${s}px"></span>`;
     // DD-038 挂起:月牙(主动按下、休眠等点)
     if(b==='parked')return `<span class="sic" style="width:${s}px;height:${s}px"><svg viewBox="0 0 24 24" width="${s}" height="${s}"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.3 6.3 0 0 0 10.5 10.5z" fill="var(--parked)"/></svg></span>`;
     return '';}
@@ -2065,10 +2085,10 @@
   function rebuildHud(){
   const c=DATA.counts||{}; active=(c.needs_you||0)+(c.done_unread||0)+(c.running||0)+(c.idle||0);
   document.getElementById('hud').innerHTML=
-    `<div class="stat"><span class="n">${active}</span><span class="lbl">${t('hud_inflight','进行中')}</span></div><span class="sep">·</span>`+
-    `<div class="stat k-needs"><span class="n">${c.needs_you||0}</span><span class="lbl">${t('hud_needs','等你')}</span></div>`+
-    `<div class="stat k-dun${(c.done_unread||0)>0?' on':''}"><span class="n">${c.done_unread||0}</span><span class="lbl">${t('hud_review','待查看')}</span></div>`+
-    `<div class="stat k-run"><span class="n">${c.running||0}</span><span class="lbl">${t('hud_airun','AI在跑')}</span></div>`+
+    `<div class="stat"><span class="n">${active}</span><span class="lbl">${t('hud_inflight','当前')}</span></div><span class="sep">·</span>`+
+    `<div class="stat k-needs"><span class="n">${c.needs_you||0}</span><span class="lbl">${t('hud_needs','待你处理')}</span></div>`+
+    `<div class="stat k-dun${(c.done_unread||0)>0?' on':''}"><span class="n">${c.done_unread||0}</span><span class="lbl">${t('hud_review','结果待查看')}</span></div>`+
+    `<div class="stat k-run"><span class="n">${c.running||0}</span><span class="lbl">${t('hud_airun','处理中')}</span></div>`+
     `<div class="stat k-idle"><span class="n">${c.idle||0}</span><span class="lbl">${t('hud_idle','闲置')}</span></div>`;
   const _cl=document.getElementById('clock'); if(_cl)_cl.textContent=t('clock_live','实时')+' · '+new Date().toLocaleTimeString(LANG==='en'?'en-US':'zh-CN',{hour:'2-digit',minute:'2-digit'});
   const _dc=document.getElementById('disc'); if(_dc)_dc.innerHTML=t('disc','<b>实时</b>:状态由 Agent hooks 驱动(running/idle/needs-you)。「主线/支线」「优先级」为示例,可拖拽。 · 按 <b>?</b> 看快捷键');
@@ -2209,30 +2229,30 @@
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','Agent 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
-    if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','等你确认下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
+    if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','待你决定下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
     // In the project Work Map, the family title already supplies identity and
     // the state icon supplies lifecycle. Reuse the global AI's compact action
     // phrase for the third question (“what is it doing now?”), instead of
     // making the eye parse a second full progress paragraph. The attention
     // view deliberately keeps its live per-card triage wording below.
     const projectScan=projectScanMid(r);if(projectScan)return projectScan;
-    if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','进行中'))}</span></div>`;}
-    if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','AI 已完成,待你查看')));
+    if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','处理中'))}</span></div>`;}
+    if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','有新结果，待你查看')));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被
     // 子卡活动遮蔽),但 mid 格必须大声标出子卡活动 —— 否则「两个子卡都在跑,
     // 主卡却显示闲置」看起来像整件事死了。
     const kr=(r.children||[]).filter(c=>c.band==='running').length;
     if(kr&&(r.band==='idle'||r.band==='paused'||r.band==='done'))
-      return `<div class="mid running"><span class="rtext">${LANG==='en'?`⑃ ${kr} sub-card${kr>1?'s':''} running · main card ${r.band==='idle'?'idle':r.band==='paused'?'paused':'done'}`:`⑃ ${kr} 个子卡进行中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'搁置':'已完成'}`}</span></div>`;
+      return `<div class="mid running"><span class="rtext">${LANG==='en'?`⑃ ${kr} sub-card${kr>1?'s':''} working · main card ${r.band==='idle'?'idle':r.band==='paused'?'long-idle':'past result'}`:`⑃ ${kr} 个子卡处理中 · 主卡${r.band==='idle'?'闲置':r.band==='paused'?'长期闲置':'历史结果'}`}</span></div>`;
     if(r.band==='idle'){const a=(r.artifacts||[]).find(x=>x&&(x.url||x.ref_id));
       const p=r.scan_line?firstSent(r.scan_line,scanLimit()):(r.progress?rowSentence(r.progress):'');const tip=r.progress?` title="${esc(r.progress)}"`:'';
       return `<div class="mid idle"${tip}><span class="rtext">${p?esc(p):esc(r.idle)+(LANG==='en'?' idle':' 未动')}</span>${a?chip(a):''}</div>`;}
-    if(r.band==='done')return progMid('idle', r, (LANG==='en'?'Done · '+esc(r.idle)+' ago':'已完成 · '+esc(r.idle)+'前'));
+    if(r.band==='done')return progMid('idle', r, (LANG==='en'?'Past result · '+esc(r.idle)+' ago':'历史结果 · '+esc(r.idle)+'前'));
     if(r.band==='parked'){const note=r.parked_note?' · '+esc(r.parked_note):'';
       return r.woke
         ? `<div class="mid" style="color:var(--parked-wake)"><span class="rtext">${LANG==='en'?'⏰ Due · ready to resume':'⏰ 到点了 · 可继续'}${note}</span></div>`
         : `<div class="mid" style="color:var(--parked)"><span class="rtext">${LANG==='en'?'Snoozed · '+esc(humanWake(r.parked_until)):'挂起中 · '+esc(humanWake(r.parked_until))}${note}</span></div>`;}
-    if(r.band==='paused')return progMid('idle', r, (LANG==='en'?'Paused · '+esc(r.idle)+' idle':'搁置 · '+esc(r.idle)+'未动'));
+    if(r.band==='paused')return progMid('idle', r, (LANG==='en'?'Long-idle · '+esc(r.idle):'长期闲置 · '+esc(r.idle)+'未动'));
     return `<div class="mid"></div>`;}
   // 把 progress 自由叙述切成「进展节点」,让关键动作各自成行可扫读(轻量补 task 粒度)
   function progSteps(t){
@@ -2259,7 +2279,7 @@
     if(r.milestone)h+=milestoneBox(r.milestone);
     if(r.fresh)h+=`<div class="fresh-tag" title="${esc(t('fresh_title','本轮会话总结的最新状态,AI 跨会话归并仍在进行'))}">${t('fresh_tag','● 实时 · 本轮进展')}</div>`;
     if(r.progress)h+=progSteps(r.progress);
-    if(r.awaiting_user)h+=`<div class="await-line" title="${esc(t('await_title','这件事卡在你这里'))}">${t('await_prefix','⏳ 等你:')}${esc(r.awaiting_user)}</div>`;
+    if(r.awaiting_user)h+=`<div class="await-line" title="${esc(t('await_title','这件事卡在你这里'))}">${t('await_prefix','⏳ 待你处理：')}${esc(r.awaiting_user)}</div>`;
     if(r.next_step)h+=`<div class="next-line" title="${esc(t('next_title','AI 判断的下一步动作'))}">${t('next_prefix','▸ 下一步:')}${esc(r.next_step)}</div>`;
     if(r.blockers&&r.blockers.length)h+=`<div class="sectit">${t('sec_blockers','卡点 / 等待')}</div><ul>`+r.blockers.map(b=>`<li class="blk"><span class="b">▍</span><span>${esc(b)}</span></li>`).join('')+`</ul>`;
     if(r.tasks_total)h+=`<div class="sectit">${LANG==='en'?`Tasks · ${r.tasks_total} total · ${r.tasks_pending} to do`:`任务 · 共 ${r.tasks_total} · 待办 ${r.tasks_pending}`}</div>`;
@@ -2281,23 +2301,24 @@
     const _pn=esc((r.name||'').replace(/'/g,'’')), _pid=esc(r.id||'');
     const parkBtn=(r.sealed||r.archived)?'':(r.parked_until
       ? `<button class="btn" title="${esc(t('btn_retime_title','改唤醒时间 / 再挂久一点'))}" onclick="parkDialog(event,'${_pid}','${_pn}','${esc(r.parked_until||'')}')">${t('btn_retime','改时间')}</button><button class="btn" onclick="unparkInit(event,'${_pid}','${_pn}')">${t('btn_unpark','解挂')}</button>`
-      : `<button class="btn" title="${esc(t('btn_park_title','挂起:卡在外部限制(等评审 / 封网)现在做不了时,把它从『等你』请走、不抢注意力,到设定时间自动醒。'))}" onclick="parkDialog(event,'${_pid}','${_pn}','')">${t('btn_park','挂起…')}</button>`);
+      : `<button class="btn" title="${esc(t('btn_park_title','挂起：卡在外部限制(等评审 / 封网)现在做不了时，把它移出『待你处理』，到设定时间再提醒。'))}" onclick="parkDialog(event,'${_pid}','${_pn}','')">${t('btn_park','挂起…')}</button>`);
     // 手动「降为闲置」:这张卡现在不重要 → 从『等你/待看』请到『闲置』。不是挂起(无唤醒时间),
     // 下次动它(会话再 running)会自动恢复。已降级 → 「取消闲置」。
     const _laD=r.last_activity_at?Date.parse(r.last_activity_at):0, _dAt=r.dimmed_at?Date.parse(r.dimmed_at):0;
     const _isDimmed=_dAt>0 && !(_laD>_dAt);
     const dimBtn=(r.sealed||r.archived)?'':(_isDimmed
       ? `<button class="btn" title="${esc(t('btn_undim_title','取消『不重要』,让它回到正常分带'))}" onclick="dimInit(event,'${_pid}','${_pn}',false)">${t('btn_undim','取消闲置')}</button>`
-      : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不重要:从『等你/待看』请到『闲置』,不抢注意力。不是挂起——没有唤醒时间,你对它对话一次就自动变回活跃。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','闲置')}</button>`);
+      : `<button class="btn" title="${esc(t('btn_dim_title','这张卡现在不需要处理：移到『闲置』，不再提醒。闲置没有唤醒时间；再次对话后会自动恢复活跃。'))}" onclick="dimInit(event,'${_pid}','${_pn}',true)">${t('btn_dim','闲置')}</button>`);
     const _hibernated=r.runtime_policy==='hibernated';
     const primaryBtn=_hibernated
       ? `<button class="btn primary" onclick="viewHistory(event,'${sid0}',true)">${LANG==='en'?'Read history ▸':'查看历史 ▸'}</button>`
-      : `<button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button>`;
+      : (r.band==='done_unread'
+        ? `<button class="btn primary" onclick="viewHistory(event,'${sid0}',false)">${LANG==='en'?'View result ▸':'查看结果 ▸'}</button>`
+        : `<button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button>`);
+    const historyBtn=r.band==='done_unread'?'':`<button class="btn" onclick="viewHistory(event,'${sid0}',${_hibernated?'true':'false'})">${t('btn_history','查看对话')}</button>`;
     const continueBtn=(_hibernated&&!r.archived)
       ? `<button class="btn" onclick="continueCard(event,'${_pid}','${sid0}')">${LANG==='en'?'Continue':'继续'}</button>`:'';
-    const completeBtn=(!_hibernated&&!r.sealed&&!r.archived)
-      ? `<button class="btn" onclick="completeCard(event,'${_pid}','${_pn}')">${LANG==='en'?'Complete':'完成'}</button>`:'';
-    h+=`<div class="acts">${primaryBtn}<button class="btn" onclick="viewHistory(event,'${sid0}',${_hibernated?'true':'false'})">${t('btn_history','查看对话')}</button>${continueBtn}${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}${completeBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
+    h+=`<div class="acts">${primaryBtn}${historyBtn}${continueBtn}${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
@@ -2370,7 +2391,7 @@
     const parts=[];
     if(c.progress) parts.push(`<div class="sd-prog">${esc(c.progress)}</div>`);
     if(c.next_step) parts.push(`<div class="sd-next"><b>${t('sd_next','下一步')}</b>${esc(c.next_step)}</div>`);
-    if(c.awaiting_user) parts.push(`<div class="sd-next sd-aw"><b>${t('sd_aw','等你')}</b>${esc(c.awaiting_user)}</div>`);
+    if(c.awaiting_user) parts.push(`<div class="sd-next sd-aw"><b>${t('sd_aw','待你处理')}</b>${esc(c.awaiting_user)}</div>`);
     const ea=extArts(c.artifacts||[]), la=codeLocList(c);
     if(ea.length) parts.push(`<div class="sd-res">`+ea.map(resChip).join('')+`</div>`);
     if(la.length) parts.push(`<div class="sd-res">`+la.map(resChip).join('')+`</div>`);
@@ -2384,7 +2405,7 @@
     const seal=r.sealed?`<span class="lv sealed">${t('seal_sealed','沉淀')}</span>`:(r.archived?`<span class="lv arch">${t('seal_arch','📦 已归档')}</span>`:'');
     let roll='';
     if(r.children&&r.children.length){const c=subRollup(r.children);
-      roll=`<span class="lv subc${c.needs?' needs':(c.running?' run':'')}" title="${c.total} ${LANG==='en'?'sub-tasks':'个子任务'}">⑃ ${c.total}${c.needs?' · '+c.needs+(LANG==='en'?' waiting':'等你'):(c.running?' · '+c.running+(LANG==='en'?' running':'在跑'):(c.done?' · '+c.done+(LANG==='en'?' done':'完成'):''))}</span>`;}
+      roll=`<span class="lv subc${c.needs?' needs':(c.running?' run':'')}" title="${c.total} ${LANG==='en'?'sub-tasks':'个子任务'}">⑃ ${c.total}${c.needs?' · '+c.needs+(LANG==='en'?' need input':' 待你处理'):(c.running?' · '+c.running+(LANG==='en'?' working':' 处理中'):(c.done?' · '+c.done+(LANG==='en'?' past results':' 历史结果'):''))}</span>`;}
     // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
@@ -2575,7 +2596,7 @@
     return blocks.sort((a,b)=>a.rank-b.rank).map(block=>block.html).join('');
   }
   function streamLine(p,open){
-    const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','等你')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'running':'跑'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲'}</span>`:'');
+    const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','待你处理')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','结果待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'working':'处理中'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲置'}</span>`:'');
     const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
     // A collapsed project is a summary, not another inventory. Keep one
     // stable scan line: the first two AI-ordered families plus a remainder.
@@ -2897,7 +2918,7 @@
     });
   }
   async function archiveInit(e,id,name){ e.stopPropagation(); if(!id)return;
-    if(!await confirmBox({title:LANG==='en'?`Archive “${name}”?`:'归档「'+name+'」?',sub:LANG==='en'?'You can recover it from cache/archive.':'可在 cache/archive 找回。',ok:t('btn_archive','归档')})) return;
+    if(!await confirmBox({title:LANG==='en'?`Archive “${name}”?`:'归档「'+name+'」?',sub:LANG==='en'?'Its Agent and terminal will stop, and the Card will leave the current board. History is kept and the Card can be restored later.':'Agent 和终端会停止，卡片将移出当前看板；对话历史会保留，之后仍可恢复。',ok:t('btn_archive','归档')})) return;
     try{ const r=await fetch(ORIGIN+'/api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('archive',id)})}); if(!r.ok)throw 0; OPEN.delete(id); toast(t('to_archived','已归档')); setTimeout(()=>loadData(),400);}catch(_){toast(t('to_archive_fail','归档失败'));}
   }
   function _beginPendingDelete(id){ if(!id)return;
@@ -2942,7 +2963,7 @@
     let sel=opts[0].d;  // 默认「明天上午」
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='pkDlg';
     dlg.innerHTML=`<div class="nsbox"><h3>${LANG==='en'?`☾ Snooze “${esc(name)}”`:'☾ 挂起「'+esc(name)+'」'}</h3>`+
-      `<div class="nssub">${LANG==='en'?'Card stuck on something external (review / freeze …) and can’t move? Snooze it — out of “Waiting on you”, <b>not grabbing attention</b>, and it <b>auto-wakes</b> at the time you set (it warms up in the Snoozed band, never hard-bounces back to needs-you). Unsnooze anytime.':'这张卡卡在外部限制(等评审 / 封网 …)现在做不了?挂起它 —— 从『等你』请走、<b>不抢注意力</b>,到设定时间<b>自动醒</b>(到点会在挂起带里变暖色提醒,不会硬弹回等你)。随时可解挂。'}</div>`+
+      `<div class="nssub">${LANG==='en'?'Card stuck on something external (review / freeze …) and can’t move? Snooze it — out of “Needs your input”, <b>not grabbing attention</b>, and it <b>auto-wakes</b> at the time you set. Unsnooze anytime.':'这张卡卡在外部限制(等评审 / 封网 …)现在做不了？挂起后会移出『待你处理』、<b>不再抢注意力</b>，到设定时间<b>自动提醒</b>。随时可解挂。'}</div>`+
       `<label>${LANG==='en'?'When to wake it':'什么时候唤醒'}</label><div class="nschips" id="pkChips">`+
         opts.map((o,i)=>`<span class="nschip${i===0?' sel':''}" data-i="${i}">${o.k}</span>`).join('')+`</div>`+
       `<label style="margin-top:12px">${LANG==='en'?'Custom time':'自定义时间'}</label><input type="datetime-local" id="pkCustom" value="${localStr(sel)}" style="font-family:var(--mono);font-size:13px;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);width:100%;box-sizing:border-box">`+
@@ -2979,15 +3000,6 @@
       if(!r.ok){toast(j.hint||j.error||t('to_action_fail','操作失败'));return;}
       await loadData();
       if(sid)openTerminal(null,sid);
-    }catch(_){toast(t('to_action_fail','操作失败'));}
-  }
-  async function completeCard(e,id,name){ if(e)e.stopPropagation(); if(!id)return;
-    if(!await confirmBox({title:LANG==='en'?`Complete “${name}”?`:'完成「'+name+'」?',sub:LANG==='en'?'Its terminal and Agent process will stop; history remains readable and can be continued later.':'终端和 Agent 进程会停止；历史仍可查看，之后可随时继续。',ok:LANG==='en'?'Complete':'完成'}))return;
-    try{
-      const r=await fetch(ORIGIN+'/api/complete-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,event_id:lifecycleEvent('complete',id)})});
-      const j=await r.json().catch(()=>({}));
-      if(!r.ok){toast(j.detail||j.hint||j.error||t('to_action_fail','操作失败'));return;}
-      toast(LANG==='en'?'Card completed':'卡片已完成');setTimeout(()=>loadData(),300);
     }catch(_){toast(t('to_action_fail','操作失败'));}
   }
   // 手动「降为闲置」/「取消闲置」:把不重要的卡请到闲置带(不是挂起)。
@@ -3094,6 +3106,42 @@
   // Code writes in real time), auto-refreshing — so you watch the session
   // progress as you work in Ghostty, with NO terminal resize.
   let _histTimer=null;
+  const _resultAcked=new Set(),_resultAcking=new Set();
+  async function acknowledgeRenderedResult(row){
+    const cardId=row&&row.id,turnId=row&&row.activity_turn_id;
+    if(!cardId||!turnId||row.band!=='done_unread')return false;
+    const key=cardId+'::'+turnId;
+    if(_resultAcked.has(key)||_resultAcking.has(key))return false;
+    _resultAcking.add(key);
+    const body={card_id:cardId,turn_id:turnId,
+      event_id:`card-command::ack-result::${cardId}::${turnId}`};
+    const revision=Number(row.card_revision);
+    if(Number.isFinite(revision))body.expected_revision=revision;
+    try{
+      const response=await fetch(ORIGIN+'/api/cards/acknowledge-result',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+      });
+      if(!response.ok){_resultAcking.delete(key);if(response.status===409)await loadData();return false;}
+      _resultAcking.delete(key);_resultAcked.add(key);
+      await loadData();
+      return true;
+    }catch(_){_resultAcking.delete(key);return false;}
+  }
+  function acknowledgeResultAfterPaint(row){
+    if(!row||document.hidden)return;
+    // Two frames ensure the result DOM has crossed layout/paint before the
+    // durable acknowledgement is sent. Merely opening/focusing never calls it.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(!document.hidden)void acknowledgeRenderedResult(row);
+    }));
+  }
+  function acknowledgeForegroundTerminalResult(frame){
+    const modal=frame&&frame.closest&&frame.closest('#termModal');
+    if(!modal||!frame.dataset.ready||!isForegroundTermFrame(frame)||document.hidden)return;
+    const style=getComputedStyle(modal);
+    if(style.display==='none'||style.visibility==='hidden'||!frame.getClientRects().length)return;
+    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid));
+  }
   async function loadHist(sid){
     const m=document.getElementById('histModal'); if(!m)return;
     try{
@@ -3101,11 +3149,16 @@
       const turns=j.turns||[];
       const hb=m.querySelector('.histbody'); if(!hb)return;
       const atBottom = hb.scrollHeight-hb.scrollTop-hb.clientHeight < 80;
-      const row=(DATA.rows||[]).find(r=>(r.sessions||[]).includes(sid)||r.session===sid);
+      const row=findRowForSid(sid);
       const agentName=row&&row.agent==='codex'?'Codex':'Claude';
       hb.innerHTML = turns.length?turns.map(t=>`<div class="ht ${esc(t.role)}"><div class="ht-role">${t.role==='user'?tr('ht_you','你'):agentName}</div><div class="ht-text">${esc(t.text)}</div></div>`).join(''):`<div style="color:var(--ink-faint);padding:24px;text-align:center">${tr('hist_empty','没有可显示的对话')}</div>`;
       const cnt=m.querySelector('.hist-cnt'); if(cnt)cnt.textContent=turns.length;
       if(atBottom) hb.scrollTop=hb.scrollHeight;
+      // done_unread is cleared only when the latest visible conversational
+      // turn is an Agent result.  An older assistant reply followed by the
+      // current user prompt is not evidence that the new result was rendered.
+      const latestTurn=turns.length?turns[turns.length-1]:null;
+      if(latestTurn&&latestTurn.role==='assistant')acknowledgeResultAfterPaint(row);
     }catch(_){}
   }
   function viewHistory(e,sid,readOnly){ if(e)e.stopPropagation(); if(!sid){toast(t('tt_no_session','该工作没有关联会话'));return;}
@@ -3518,6 +3571,7 @@
           // attach every ttyd at startup. Once the user explicitly connects a
           // frame, keep that display client warm for this workbench lifetime.
           if(_foregroundTerminalPending===f.dataset.sid)_foregroundTerminalPending='';
+          acknowledgeForegroundTerminalResult(f);
           return;}
         if(checks===0||checks===3||checks===10){try{const w=f.contentWindow;if(w)w.dispatchEvent(new w.Event('resize'));}catch(_){}}
         checks++;
@@ -4494,6 +4548,7 @@
     if(nt&&act) nt.href=act.src;
     if(act){
       refitTermFrame(act);
+      acknowledgeForegroundTerminalResult(act);
       if(document.body.classList.contains('surface-mode')){
         // 桌面工作面:浮窗是非激活面板,焦点不会自动落进终端 iframe → 主动伸进 xterm 聚焦。
         wsFocusTerm(act);

@@ -19,7 +19,7 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:transparent;font-family:var(--sans);overflow:hidden;
     -webkit-user-select:none;user-select:none;cursor:default}
-  /* 岛壳:毛玻璃 + 暖橙边脉冲(等你时) */
+  /* 岛壳:毛玻璃 + 暖橙边脉冲(待你处理时) */
   .island{position:fixed;top:0;left:0;right:0;
     --glass-bg:rgba(20,20,24,.72);--glass-blur:34px;--glass-bd:rgba(255,255,255,.12);
     background:var(--glass-bg);backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
@@ -75,6 +75,7 @@
   .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
     font-variant-numeric:tabular-nums;padding-left:5px;border-left:1px solid rgba(255,255,255,.08)}
   .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
+  .head .reviewc{color:var(--done);display:inline-flex;align-items:center;gap:3px}
   .head .runc{color:var(--run);display:inline-flex;align-items:center;gap:4px} .head .quiet{color:var(--ink-faint);font-weight:500}
   /* 在跑 = 转圈动画(和 leaf 的 running spinner 同款),比静态 ◐ 更「活」 */
   .head .rspin{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(86,211,182,.28);
@@ -86,19 +87,22 @@
   .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 7px;display:flex;align-items:center;gap:8px}
   .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
   .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
-  .chip.n{color:var(--needs)} .chip.r{color:var(--run)}
+  .chip.n{color:var(--needs)} .chip.v{color:var(--done)} .chip.r{color:var(--run)}
   .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
   .row + .row{margin-top:1px}
   /* 明显的、按分带上色的 hover(挪到哪一行哪一行亮) */
   .row:hover,.row.jshover{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 var(--idle)}
   .row.needs:hover,.row.needs.jshover{background:rgba(255,168,64,.24);box-shadow:inset 3px 0 0 var(--needs)}
+  .row.review:hover,.row.review.jshover{background:rgba(143,201,160,.18);box-shadow:inset 3px 0 0 var(--done)}
   .row.running:hover,.row.running.jshover{background:rgba(86,211,182,.20);box-shadow:inset 3px 0 0 var(--run)}
   .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
   .row.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
+  .row.review .dot{background:var(--done);box-shadow:0 0 6px rgba(143,201,160,.42)}
   .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
   .row .nm{font-size:13px;font-weight:600;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .note{font-size:11.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
   .row.needs .note{color:var(--needs-edge);opacity:.92}
+  .row.review .note{color:var(--done);opacity:.92}
   .row .sub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
   .row .tm{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
   .row .rdash{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
@@ -111,8 +115,8 @@
   .L3 .h .all{font-size:13px;font-weight:600}
   .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
   .L3 .h .sum b{font-variant-numeric:tabular-nums}
-  /* 头部计数:只有「等你」(琥珀)有值时呼吸(透明度 + 柔光晕)引注意;在跑/闲置 静。 */
-  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
+  /* 头部计数:只有「待你处理」(琥珀)有值时呼吸;其余状态保持安静。 */
+  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-review{color:var(--done)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
   .L3 .h .sum .s-needs.on{animation:sumbreath-n 2.3s ease-in-out infinite}
   @keyframes sumbreath-n{0%,100%{opacity:.74;text-shadow:0 0 0 rgba(255,168,64,0)}50%{opacity:1;text-shadow:0 0 8px rgba(255,168,64,.5)}}
   /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
@@ -137,7 +141,7 @@
   .wsblk{padding:3px 0}
   .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
   .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
-  /* 可收起的分带头(搁置/闲置):点整行展开/收起 */
+  /* 可收起的分带头(挂起/闲置):点整行展开/收起 */
   .wsh.bh-toggle{cursor:pointer;border-radius:7px;transition:background .12s,color .12s}
   .wsh.bh-toggle:hover{background:rgba(255,255,255,.06);color:var(--ink)}
   .wsh .bh-chev{margin-left:6px;color:var(--ink-faint);font-size:10px;flex:none}
@@ -146,10 +150,12 @@
   .leaf{transition:background .12s ease,box-shadow .12s ease}
   .leaf:hover,.leaf.jshover{background:rgba(255,255,255,.15);box-shadow:inset 3px 0 0 var(--idle)}
   .leaf.needs:hover,.leaf.needs.jshover{background:rgba(255,168,64,.22);box-shadow:inset 3px 0 0 var(--needs)}
+  .leaf.review:hover,.leaf.review.jshover{background:rgba(143,201,160,.16);box-shadow:inset 3px 0 0 var(--done)}
   .leaf.running:hover,.leaf.running.jshover{background:rgba(86,211,182,.18);box-shadow:inset 3px 0 0 var(--run)}
   .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
-  /* 动效:等你 = 琥珀呼吸光晕(引注意);在跑 = 转圈(loading 感);闲置/完成 = 静。 */
+  /* 动效:待你处理 = 琥珀呼吸;处理中 = 转圈;结果待查看/闲置 = 静。 */
   .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5);animation:ldpulse 2.1s ease-in-out infinite}
+  .leaf.review .ld{background:var(--done);box-shadow:0 0 5px rgba(143,201,160,.42)}
   .leaf.idle .ld{background:var(--idle)} .leaf.done .ld{background:var(--done)}
   .leaf.running .ld{width:8px;height:8px;background:none;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite}
@@ -173,7 +179,8 @@
   .leaf.top .lnote2{font-size:10.5px;color:var(--ink-dim);padding-left:15px;line-height:1.35;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.1px}
   .leaf.top.needs .lnote2{color:var(--needs-edge);opacity:.9}
-  /* 闲置/完成的子卡默认收起,父卡下给一个虚线小胶囊,点开才展开(注意力一等公民,静的收起) */
+  .leaf.top.review .lnote2{color:var(--done);opacity:.9}
+  /* 闲置/历史结果子卡默认收起,父卡下给一个虚线小胶囊,点开才展开。 */
   .submore{margin:0 0 2px 36px;font-size:10.5px;color:var(--ink-faint);cursor:pointer;width:fit-content;
     padding:2px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;border:1px dashed var(--hair);
     transition:color .12s,border-color .12s,background .12s}
@@ -198,7 +205,7 @@
       <div class="head" id="head"></div>
     </div>
     <div class="layer L2">
-      <div class="ttl">注意力 · 此刻在飞 <span class="chips" id="l2chips"></span></div>
+      <div class="ttl">注意力 · 当前 <span class="chips" id="l2chips"></span></div>
       <div id="l2list"></div>
       <div class="more" id="l2more"></div>
     </div>
@@ -218,7 +225,7 @@
 
   // ───────── 数据:顶层卡 + 子卡上卷(镜像 cockpit bandFor 的本质) ─────────
   const BAND_RANK = {needs:0,review:1,running:2,parked:3,idle:4,done:5};
-  const BAND_LABEL = {needs:'等你',review:'待查看',running:'在跑',parked:'搁置',idle:'闲置'};
+  const BAND_LABEL = {needs:'待你处理',review:'结果待查看',running:'处理中',parked:'挂起',idle:'闲置'};
   // 顶层卡按分带分组(注意力分诊;不按工作区/目录)。
   function byBand(){ const g={}; for(const t of CARDS.top){ (g[t._band]=g[t._band]||[]).push(t); }
     return ['needs','review','running','parked','idle'].filter(b=>g[b]).map(b=>({band:b,label:BAND_LABEL[b],tasks:g[b]})); }
@@ -242,6 +249,21 @@
     if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
     return {activity,reason:live.reason||null};
   }
+  function displayActivityReason(activity, reason){
+    const code=String(reason||'').trim();
+    if(!code)return null;
+    if(activity==='running'&&code==='executing')return '处理中';
+    if(activity==='idle'&&code==='user_deferred')return null;
+    if(activity==='done_unread'&&code==='completed')return '有新结果，待你查看';
+    if(activity==='needs_user'){
+      if(code==='next_step')return '待你决定下一步';
+      if(code==='first_prompt')return '新卡 · 待你开工';
+      if(code==='reactivated')return '已恢复 · 待你决定下一步';
+      if(code==='input_required')return '需要你提供信息';
+      if(code==='turn_failed')return '执行遇到问题，待你处理';
+    }
+    return code;
+  }
   function bandForCard(init, LIVE){
     if(init.deleted_at) return {band:'archived'};
     if(init.work_state==='snoozed') return {band:'parked'};
@@ -250,7 +272,7 @@
       const fresh=currentCardActivity(init,LIVE);
       const activity=fresh?fresh.activity:init.agent_activity;
       return {band:{needs_user:'needs',done_unread:'review'}[activity]||activity,
-              reason:fresh?fresh.reason:(init.activity_reason||null)};
+              reason:displayActivityReason(activity,fresh?fresh.reason:init.activity_reason)};
     }
     if(init.sealed) return {band:'done'};
     // DD-048 lifecycle intent outranks stale transcript/live presentation.
@@ -282,14 +304,14 @@
     const dimmed=dimAt>0 && !(la>dimAt);
     const stale=la>0 && (Date.now()-la)>7*864e5;
     if(dimmed && !run) return {band:'idle'};
-    if(need && !init.parked_until) return stale?{band:'idle'}:{band:'needs', reason:reason||init.awaiting_user||'等你确认下一步'};
+    if(need && !init.parked_until) return stale?{band:'idle'}:{band:'needs', reason:reason||init.awaiting_user||'待你决定下一步'};
     if(run) return {band:'running'};
     if(init.parked_until) return {band:'parked'};
-    if(init._not_started||init.not_started) return {band:'needs', reason:'新卡 · 等你开工'};
+    if(init._not_started||init.not_started) return {band:'needs', reason:'新卡 · 待你开工'};
     if(init.awaiting_user) return stale?{band:'idle'}:{band:'needs', reason:init.awaiting_user};
     const rev=(init.resource_events||[]).find(e=>e&&e.kind==='action'&&!e.acked);
     if(rev) return {band:'needs', reason:'外部资源待你处理'};
-    if(dun) return {band:'review', reason:'AI 已完成,待你查看'};
+    if(dun) return {band:'review', reason:'有新结果，待你查看'};
     if(!idle){
       if(init.status==='done') return {band:'done'};
       if(init.status==='paused'){
@@ -297,7 +319,7 @@
         return days<=4?{band:'idle'}:{band:'paused'};
       }
     }
-    const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|等你/;
+    const NEEDS_RE=/待用户|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|待你处理|等你/;
     const blk=(init.blockers||[]).find(b=>NEEDS_RE.test(b));
     if(blk) return {band:'needs', reason:blk};
     return {band:'idle'};
@@ -341,7 +363,7 @@
 
   // ───────── 渲染 ─────────
   let CARDS = { top:[], ws:[] };
-  function counts(){ const c={needs:0,running:0,idle:0,done:0};
+  function counts(){ const c={needs:0,review:0,running:0,idle:0,done:0};
     for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
   function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
@@ -351,7 +373,7 @@
     const c = counts();
     const island = document.getElementById('island');
     island.classList.toggle('warm', c.needs>0);
-    // 检测「刚变等你」的卡(余光实时跳变 → 段闪 + 岛 bump)
+    // 检测「刚变待你处理」的卡(余光实时跳变 → 段闪 + 岛 bump)
     const newlyNeeds = new Set();
     for(const it of CARDS.top){ const id=sid0(it);
       if(_prevBands[id] && _prevBands[id]!=='needs' && it._band==='needs') newlyNeeds.add(id);
@@ -368,28 +390,32 @@
     if(newlyNeeds.size){ island.classList.remove('bump'); void island.offsetWidth; island.classList.add('bump'); }
     document.getElementById('head').innerHTML =
       (c.needs>0?'<span class="warn">⚠'+c.needs+'</span>':'') +
+      (c.review>0?'<span class="reviewc">●'+c.review+'</span>':'') +
       (c.running>0?'<span class="runc"><i class="rspin"></i>'+c.running+'</span>':'') +
-      (c.needs===0&&c.running===0?'<span class="quiet">·</span>':'');
+      (c.needs===0&&c.review===0&&c.running===0?'<span class="quiet">·</span>':'');
     // 托盘计数以岛为准(岛的 band 是富规则 + 子卡上卷的顶层卡计数,和菜单栏对得上)。
-    invoke('sync_tray', {needs:c.needs, running:c.running, idle:c.idle});
-    // L2 活跃(等你+在跑)单行
-    const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='running')
+    invoke('sync_tray', {needs:c.needs+c.review, running:c.running, idle:c.idle});
+    // L2 把三类当前信号放在一起：待处理、待看结果、处理中。
+    const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='review'||t._band==='running')
       .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
     document.getElementById('l2chips').innerHTML =
-      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 等你</span>':'')+(c.running>0?'<span class="chip r">◐ '+c.running+' 在跑</span>':'');
+      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 待你处理</span>':'')+
+      (c.review>0?'<span class="chip v">● '+c.review+' 结果待查看</span>':'')+
+      (c.running>0?'<span class="chip r">◐ '+c.running+' 处理中</span>':'');
     document.getElementById('l2list').innerHTML = active.length ? active.map(rowHTML).join('')
-      : '<div class="empty">◠ 全部平静 —— 没有卡在等你</div>';
+      : '<div class="empty">◠ 全部平静 —— 当前没有待处理的卡</div>';
     const idleN = c.idle, doneN = c.done;
     document.getElementById('l2more').innerHTML =
-      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 完成 · '):'')+'<span class="l3link">⌥2 看全部 ⌄</span>';
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 历史结果 · '):'')+'<span class="l3link">⌥2 看全部 ⌄</span>';
     // L3 完整任务结构(主卡 + 子卡)
     document.getElementById('l3all').textContent = '全部任务 · '+CARDS.top.length+' 张主卡';
     document.getElementById('l3sum').innerHTML =
-      '<b class="s-needs'+(c.needs?' on':'')+'">等你 '+c.needs+'</b>'+
-      '<b class="s-run'+(c.running?' on':'')+'">在跑 '+c.running+'</b>'+
+      '<b class="s-needs'+(c.needs?' on':'')+'">待你处理 '+c.needs+'</b>'+
+      '<b class="s-review">结果待查看 '+c.review+'</b>'+
+      '<b class="s-run'+(c.running?' on':'')+'">处理中 '+c.running+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
     document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g => {
-      // 搁置/闲置分带默认收起(不抢注意力):只留带头+数字,点带头展开。等你/待查看/在跑常展开。
+      // 挂起/闲置分带默认收起；待你处理/结果待查看/处理中常展开。
       const collapsible = BAND_QUIET.has(g.band);
       const open = !collapsible || _bandOpen.has(g.band);
       return '<div class="wsblk"><div class="wsh'+(collapsible?' bh-toggle':'')+'"'+(collapsible?' data-band="'+g.band+'"':'')+'>'+
@@ -410,9 +436,9 @@
       '<span class="tm">'+esc(t._time)+'</span>'+
       '<button class="rdash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(t))+'">▦</button></div>'; }
   // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
-  // 活跃子卡(等你/在跑/待查看)默认展开;闲置/完成的子卡收进一个可点开的小胶囊(默认隐藏,免碍眼)。
+  // 活跃子卡(待你处理/结果待查看/处理中)默认展开;闲置/历史结果默认收起。
   const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
-  const BAND_QUIET = new Set(['parked','idle']); // 这些分带默认收起(搁置/闲置,不抢注意力)
+  const BAND_QUIET = new Set(['parked','idle']); // 这些分带默认收起(挂起/闲置,不抢注意力)
   const _bandOpen = new Set(); // 记住用户手动展开了哪些收起的分带(re-render 不丢)
   const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
   function leafHTML(t){ const sn=nSubNeeds(t); const sid=sid0(t);
@@ -429,7 +455,7 @@
     const open=_subOpen.has(sid);
     let html = main + act.map(subLeafHTML).join('');
     if(quiet.length){
-      html += '<div class="submore" data-parent="'+esc(sid)+'" title="闲置 / 已完成的子卡默认收起">'+
+      html += '<div class="submore" data-parent="'+esc(sid)+'" title="闲置 / 历史结果子卡默认收起">'+
         (open?'收起子卡 ▾':('+'+quiet.length+' 张闲置子卡 ▸'))+'</div>';
       if(open) html += quiet.map(subLeafHTML).join('');
     }
@@ -466,7 +492,7 @@
       if(_subOpen.has(p)) _subOpen.delete(p); else _subOpen.add(p);
       render(); apply();
     }));
-    // 展开/收起搁置/闲置分带
+    // 展开/收起挂起/闲置分带
     document.querySelectorAll('.wsh.bh-toggle').forEach(h=>h.addEventListener('click', e=>{
       e.stopPropagation(); const b=h.dataset.band; if(!b) return;
       if(_bandOpen.has(b)) _bandOpen.delete(b); else _bandOpen.add(b);

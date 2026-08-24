@@ -381,6 +381,7 @@ def test_card_mindmap_projects_authoritative_attention_for_every_view(
     assert init["attention_phase"] == "running"
     assert init["attention_reason"] == "executing"
     assert init["attention_since"] == "2026-08-04T09:00:00+00:00"
+    assert init["activity_turn_id"] == turn_id
     assert init["current_session_id"] == "sid-shared-status"
 
 
@@ -419,7 +420,77 @@ def test_card_mindmap_joins_legacy_origin_row_after_codex_resume(
     init = mindmap["workspaces"][0]["initiatives"][0]
     assert init["current_session_id"] == "sid-resumed"
     assert init["attention_phase"] == "done_unread"
+    assert init["activity_turn_id"] == turn_id
     assert init["runtime_policy"] == "active"
+
+
+def test_rendered_result_acknowledges_only_the_exact_current_turn(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(
+        name="结果待查看", agent="codex", idempotency_key="ack-result",
+        launch_token="new-ack-result", open_tab=False,
+    )
+    runtime, turn_id = _bind_running(
+        store, created, "sid-ack-result", token="new-ack-result",
+    )
+    completed = store.apply_lifecycle(
+        created["card_id"], "TurnCompleted",
+        runtime_id=runtime["id"], turn_id=turn_id,
+    )
+    other = store.create_card(
+        name="另一张卡", agent="codex", idempotency_key="ack-result-other",
+        launch_token="new-ack-result-other", open_tab=False,
+    )
+    _, other_turn_id = _bind_running(
+        store, other, "sid-ack-result-other", token="new-ack-result-other",
+    )
+
+    h = _handler()
+    status, cross_card = h._handle_acknowledge_result({
+        "card_id": created["card_id"], "turn_id": other_turn_id,
+        "expected_revision": completed["revision"],
+        "event_id": "ack-result-cross-card",
+    })
+    assert status == 409
+    assert cross_card["committed"] is False
+    other_card = store.card(other["card_id"])
+    other_turn = next(
+        item for item in other_card["turns"] if item["id"] == other_turn_id)
+    assert other_turn["acknowledged_at"] is None
+
+    status, invalid = h._handle_acknowledge_result({
+        "card_id": created["card_id"], "turn_id": "turn::missing",
+        "expected_revision": completed["revision"],
+        "event_id": "ack-result-missing",
+    })
+    assert status == 409
+    assert invalid["committed"] is False
+    assert store.card(created["card_id"])["agent_activity"] == "done_unread"
+
+    status, acknowledged = h._handle_acknowledge_result({
+        "card_id": created["card_id"], "turn_id": turn_id,
+        "expected_revision": completed["revision"],
+        "event_id": "ack-result-current",
+    })
+    assert status == 200
+    assert acknowledged["agent_activity"] == "needs_user"
+    assert acknowledged["activity_reason"] == "next_step"
+    assert acknowledged["activity_turn_id"] == turn_id
+    card = store.card(created["card_id"])
+    turn = next(item for item in card["turns"] if item["id"] == turn_id)
+    assert turn["acknowledged_at"]
+
+    # Browser retries use a stable event id and remain harmless.
+    status, replayed = h._handle_acknowledge_result({
+        "card_id": created["card_id"], "turn_id": turn_id,
+        "expected_revision": completed["revision"],
+        "event_id": "ack-result-current",
+    })
+    assert status == 200
+    assert replayed["card_revision"] == acknowledged["card_revision"]
 
 
 def test_card_mindmap_joins_every_historical_session_alias(

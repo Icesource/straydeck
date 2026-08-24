@@ -741,7 +741,7 @@ test('resident chat stays inside the workset navigator without masquerading as a
   await expect(page.locator('.termside .session-nav-group')).toHaveAttribute('data-session-kind', 'chat');
   await expect(page.locator('.termside .session-nav-group')).toHaveClass(/current/);
   await expect(page.locator('.termside .session-nav-group')).toContainText('闲聊');
-  await expect(page.locator('.termside .session-nav-group')).toContainText('AI 在跑');
+  await expect(page.locator('.termside .session-nav-group')).toContainText('处理中');
   await expect(page.locator('.termside .ws-nav-meta')).toContainText('2 / 5 个工作项 · 1 个 family');
   await expect(page.locator('.surface-card-title')).toHaveText('会话/闲聊');
   await expect(page.locator('.termidentity')).toContainText('webterminal · 闲聊');

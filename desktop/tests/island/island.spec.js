@@ -76,11 +76,11 @@ test('L3 主卡-子卡:顶层只列主卡(7),子卡嵌套且不覆盖父卡 own 
   await expect(c5.locator('.lsub')).toHaveText('⑃1');
 });
 
-test('counts:只统计主卡 own band,等你2 在跑2 闲置3', async ({ page }) => {
+test('counts:只统计主卡 own band,待你处理2 处理中2 闲置3', async ({ page }) => {
   await mount(page);
   const sum = await page.$eval('#l3sum', e => e.textContent);
-  expect(sum).toContain('等你 2');
-  expect(sum).toContain('在跑 2');
+  expect(sum).toContain('待你处理 2');
+  expect(sum).toContain('处理中 2');
   expect(sum).toContain('闲置 3');
   // L1 head shows ⚠2 + 在跑转圈 spinner + 2(不再是静态 ◐ 字形)
   const head = await page.$eval('#head', e => e.textContent);
@@ -93,7 +93,7 @@ test('岛把顶层卡 band 计数推给托盘(sync_tray),数字与看板一致',
   await mount(page);
   const calls = await page.evaluate(() => window.__MOCK_CALLS.filter(c => c.cmd === 'sync_tray'));
   expect(calls.length).toBeGreaterThan(0);
-  // 与 counts 用例一致:等你2 在跑2 闲置3。
+  // 与 counts 用例一致:待你处理2 处理中2 闲置3。
   expect(calls[calls.length - 1].args).toEqual({ needs: 2, running: 2, idle: 3 });
 });
 
@@ -211,6 +211,19 @@ test('岛立即采用不旧于整板快照的 revisioned SSE 状态', async ({ p
   expect(await page.locator('#spectrum .seg.needs').count()).toBe(0);
 });
 
+test('控制面原因码不会作为 completed / next_step 裸露在岛上', async ({ page }) => {
+  const initiatives = [
+    { id: 'review-code', name: '结果卡', work_state: 'active',
+      agent_activity: 'done_unread', activity_reason: 'completed', sessions: ['review-code-sid'] },
+    { id: 'needs-code', name: '决策卡', work_state: 'active',
+      agent_activity: 'needs_user', activity_reason: 'next_step', sessions: ['needs-code-sid'] },
+  ];
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'reason-copy', initiatives }] } }, live: {} });
+
+  await expect(page.locator('#l2list .row.review .note')).toHaveText('有新结果，待你查看');
+  await expect(page.locator('#l2list .row.needs .note')).toHaveText('待你决定下一步');
+});
+
 test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
@@ -273,7 +286,7 @@ test('L3 头部 ▦ 按钮 → open_dashboard(全局看板,无 sid)', async ({ p
   expect(calls[calls.length - 1].args.sid).toBeFalsy(); // 无 sid = 回全局看板
 });
 
-test('L3 搁置/闲置分带默认收起,点带头展开', async ({ page }) => {
+test('L3 挂起/闲置分带默认收起,点带头展开', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));
   // 闲置带的卡默认不渲染(c4 新卡 / c7 健身计划 都是 idle)

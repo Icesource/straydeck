@@ -30,11 +30,11 @@ def test_new_children_announced_once():
 def test_status_transition_announced_once():
     _, told = sc.digest("P", DOC, lambda s: "running", {})
     line, told = sc.digest("P", DOC, lambda s: "needs_you" if s == "c1" else "running", told)
-    assert "「改鉴权」→ 等你确认" in line and "写文档" not in line
+    assert "「改鉴权」→ 待你处理" in line and "写文档" not in line
     line2, told = sc.digest("P", DOC, lambda s: "needs_you" if s == "c1" else "running", told)
     assert line2 == ""                                # 状态没再变 → 不重复
     line3, _ = sc.digest("P", DOC, lambda s: "done_unread" if s == "c1" else "running", told)
-    assert "已完成待查看" in line3                     # 新转变 → 再告知
+    assert "结果待查看" in line3                       # 新转变 → 再告知
 
 
 def test_closed_child_pruned_from_state():

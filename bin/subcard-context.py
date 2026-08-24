@@ -46,7 +46,7 @@ def _read_stdin() -> dict:
 def digest(parent_sid: str, created_doc: dict, live_lookup, told: dict) -> tuple[str, dict]:
     """Pure: compute the one-line context for `parent_sid` + the updated told-state.
     Returns ("", told) when nothing new. `live_lookup(sid) -> status str`."""
-    NOTIFY_STATUSES = {"needs_you": "等你确认", "done_unread": "已完成待查看"}
+    NOTIFY_STATUSES = {"needs_you": "待你处理", "done_unread": "结果待查看"}
     children = {}
     for ent in (created_doc or {}).values():
         if isinstance(ent, dict) and ent.get("sid") and ent.get("parent") == parent_sid:

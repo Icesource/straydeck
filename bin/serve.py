@@ -5490,6 +5490,10 @@ def _attach_control_lifecycle(mindmap) -> None:
             init["agent_activity"] = card.get("agent_activity")
             init["activity_reason"] = card.get("activity_reason")
             init["activity_since"] = card.get("activity_since")
+            # Result acknowledgement is Turn-scoped.  A WebView must echo this
+            # exact pointer after it has rendered the result; Card/SID alone is
+            # not enough evidence to clear done_unread safely.
+            init["activity_turn_id"] = card.get("activity_turn_id")
             # Temporary names consumed by old clients.  They are a one-way
             # projection from Card, never a second reducer.
             init["attention_phase"] = card.get("agent_activity")
@@ -7552,6 +7556,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/unarchive": "_handle_unarchive",
         "/api/complete-card": "_handle_complete_card",
         "/api/continue-card": "_handle_continue_card",
+        "/api/cards/acknowledge-result": "_handle_acknowledge_result",
         "/api/term-theme": "_handle_term_theme",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
@@ -9015,6 +9020,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             ) from error
 
     def _control_activity(self, identity: str, event_type: str, *,
+                          turn_id: str | None = None,
+                          expected_revision: int | None = None,
                           expected_generation: int | None = None,
                           event_id: str | None = None):
         """Apply an explicit user attention command through DD-059 reducer."""
@@ -9030,6 +9037,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 raise KeyError(identity)
             return store.apply_lifecycle(
                 resolved, event_type,
+                turn_id=turn_id,
+                expected_revision=expected_revision,
                 expected_generation=expected_generation,
                 event_id=event_id,
             )
@@ -9437,7 +9446,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(e)})
 
     def _handle_complete_card(self, body: dict):
-        """Explicit user completion: persist desired hibernation, then drain."""
+        """Legacy client alias for Archive; the current UI no longer exposes Complete."""
         iid = (body.get("id") or "").strip()
         if not iid:
             return self._reply(400, {"error": "id required"})
@@ -9458,6 +9467,52 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             "card_id": (control_card or {}).get("id") or iid,
             "work_state": "archived",
             "runtime_policy": "hibernated",
+        })
+
+    def _handle_acknowledge_result(self, body: dict):
+        """Mark the current rendered Turn result as viewed.
+
+        This is deliberately narrower than opening/focusing a Card.  The
+        client must echo the exact ``activity_turn_id`` projected by /api/data
+        only after an Agent result is actually visible.
+        """
+        iid = str(body.get("card_id") or body.get("id") or "").strip()
+        turn_id = str(body.get("turn_id") or "").strip()
+        if not iid or not turn_id:
+            return self._reply(400, {
+                "error": "card_id and turn_id required",
+                "committed": False,
+            })
+        revision = body.get("expected_revision")
+        if revision in ("", None):
+            revision = None
+        else:
+            try:
+                revision = int(revision)
+            except (TypeError, ValueError):
+                return self._reply(400, {
+                    "error": "invalid_revision",
+                    "detail": "expected_revision must be an integer",
+                    "committed": False,
+                })
+        try:
+            lifecycle_args = self._lifecycle_args(body, "acknowledge-result")
+            control_card = self._control_activity(
+                iid, "TurnAcknowledged",
+                turn_id=turn_id,
+                expected_revision=revision,
+                **lifecycle_args,
+            )
+        except _LifecycleCommandError as error:
+            return self._reply_lifecycle_error(error)
+        return self._reply(200, {
+            "ok": True,
+            "card_id": control_card["id"],
+            "work_state": control_card["work_state"],
+            "agent_activity": control_card["agent_activity"],
+            "activity_reason": control_card["activity_reason"],
+            "activity_turn_id": control_card["activity_turn_id"],
+            "card_revision": control_card["revision"],
         })
 
     def _handle_continue_card(self, body: dict):
