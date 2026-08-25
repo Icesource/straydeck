@@ -186,7 +186,7 @@ OR
 |---|---|
 | `idle` | `user_deferred / migration_confirmed` |
 | `running` | `launching / executing / recovering` |
-| `needs_user` | `first_prompt / next_step / reactivated / permission / input_required / launch_failed / agent_exited / turn_failed / status_uncertain` |
+| `needs_user` | `first_prompt / next_step / reactivated / permission / input_required / launch_failed / agent_exited / turn_failed / interrupted / status_uncertain` |
 | `done_unread` | `completed` |
 
 ### 4.2 Conversation：可恢复的持久对话
@@ -390,6 +390,7 @@ done_unread/needs_user。
 | `TurnResumed` | 不变 | `running` | 清除等待 reason |
 | `TurnCompleted` | 不变 | `done_unread` | Turn outcome=`completed` |
 | `TurnFailed` | 不变 | `needs_user` | outcome=`failed`，`reason=turn_failed` |
+| `TurnInterrupted` | 不变 | `needs_user` | rollout `turn_aborted` 的确证；outcome=`interrupted`，`reason=interrupted` |
 | `TurnAcknowledged` | 不变 | `needs_user` | 写 `acknowledged_at`，`reason=next_step` |
 | `CardIdled` | `active` | `idle` | `reason=user_deferred`；中断 open Turn、停止 Runtime；未查看结果写 deferred_at |
 | `CardReactivated` | `active` | `needs_user` | `reason=reactivated` |

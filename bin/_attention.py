@@ -536,6 +536,25 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                         observed_at=str(envelope.get("observed_at") or _now()),
                         event_id=event_id + "::candidate-stop",
                     )
+                    if terminal_state == "aborted":
+                        before_revision = int(card.get("revision") or 0)
+                        interrupted = store.apply_lifecycle(
+                            card_id, "TurnInterrupted",
+                            reason="interrupted",
+                            runtime_id=(str(card.get("activity_runtime_id") or "")
+                                        or None),
+                            turn_id=turn_id or None,
+                            expected_generation=int(card.get("generation") or 0),
+                            observed_at=str(envelope.get("observed_at") or _now()),
+                            event_id=event_id + "::interrupted",
+                        )
+                        path.unlink(missing_ok=True)
+                        if int(interrupted.get("revision") or 0) != before_revision:
+                            result["applied"] += 1
+                            changed.append(sid)
+                        else:
+                            result["deduplicated"] += 1
+                        continue
                     # Codex renders the final assistant message before it
                     # durably appends the matching ``task_complete`` row.  A
                     # single Stop can therefore reach Stray during that gap.

@@ -188,6 +188,10 @@ def reduce_card(state: CardProjection, event: LifecycleEvent) -> CardProjection:
         return _activity(
             state, event, "needs_user", event.reason or "turn_failed",
         ).validate()
+    if kind == "TurnInterrupted":
+        return _activity(
+            state, event, "needs_user", event.reason or "interrupted",
+        ).validate()
     if kind == "TurnAcknowledged":
         return _activity(
             state, event, "needs_user", "next_step",

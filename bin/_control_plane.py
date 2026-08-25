@@ -1346,8 +1346,12 @@ class Store:
                             runtime_id, turn_id, now,
                         ),
                     )
-            elif event_type in {"TurnCompleted", "TurnFailed"}:
-                outcome = "completed" if event_type == "TurnCompleted" else "failed"
+            elif event_type in {"TurnCompleted", "TurnFailed", "TurnInterrupted"}:
+                outcome = {
+                    "TurnCompleted": "completed",
+                    "TurnFailed": "failed",
+                    "TurnInterrupted": "interrupted",
+                }[event_type]
                 recovered_turn = False
                 # A deploy/schema cutover can happen after the foreground
                 # prompt began but before its UserPromptSubmit fact reached

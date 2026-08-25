@@ -287,6 +287,59 @@ def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
     assert state["card"]["sessions"][0]["transcript_path"] == str(transcript)
 
 
+def test_codex_aborted_turn_returns_card_to_needs_user(tmp_path, monkeypatch):
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="中断卡", agent="codex", cwd="/repo",
+        idempotency_key="codex-aborted-turn",
+    )
+    store.bind_session(
+        sid="sid-aborted", agent="codex", source="startup",
+        card_id=created["card_id"], event_id="bind-aborted",
+    )
+    runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=702,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::aborted", runtime_nonce="aborted",
+        event_id="runtime-aborted",
+    )
+    turn_id = "turn-aborted"
+    store.apply_lifecycle(
+        created["card_id"], "TurnStarted",
+        runtime_id=runtime["id"], turn_id=turn_id,
+        event_id="start-aborted",
+    )
+    transcript = tmp_path / "aborted-rollout.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "turn_aborted", "turn_id": turn_id},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-aborted", agent="codex",
+        event="Stop", status="done_unread", event_id="stop-aborted",
+        turn_id=turn_id, transcript_path=str(transcript),
+    )
+
+    result = _attention.drain(tmp_path, store)
+
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "needs_user"
+    assert state["card"]["activity_reason"] == "interrupted"
+    with store.connection() as con:
+        turn = con.execute(
+            "SELECT outcome,finished_at FROM turns WHERE id=?", (turn_id,),
+        ).fetchone()
+    assert turn["outcome"] == "interrupted"
+    assert turn["finished_at"]
+    assert any(
+        event["type"] == "TurnInterrupted"
+        for event in store.events(created["card_id"], limit=20)
+    )
+
+
 def test_exact_holder_identity_rebinds_a_card_when_codex_starts_a_new_rollout(
         tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")

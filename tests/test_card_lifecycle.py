@@ -66,6 +66,20 @@ def test_turn_lifecycle_and_clear():
         "needs_user", "first_prompt")
 
 
+def test_turn_interrupted_returns_attention_to_user():
+    state = lifecycle.reduce_card(
+        created(), event("TurnStarted", runtime_id="runtime::1", turn_id="turn::1"))
+    state = lifecycle.reduce_card(
+        state,
+        event("TurnInterrupted", runtime_id="runtime::1", turn_id="turn::1",
+              reason="interrupted"),
+    )
+    assert (state.agent_activity, state.activity_reason) == (
+        "needs_user", "interrupted")
+    assert state.activity_runtime_id == "runtime::1"
+    assert state.activity_turn_id == "turn::1"
+
+
 def test_agent_facts_cannot_reactivate_snoozed_card():
     state = lifecycle.reduce_card(created(), event("CardSnoozed"))
     unchanged = lifecycle.reduce_card(
