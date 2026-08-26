@@ -161,6 +161,16 @@ An unmanaged desktop retains the direct, exact-role fallback; process-name
 scans or a coalition label without the matching runner path are never ownership
 evidence.
 
+The user-facing restart command submits this verified build/restart transaction
+as a distinct one-shot launchd job and returns immediately; `--wait` retains
+the foreground form for agents and diagnosis. This separation is required when
+the request originates from the tray: a child left in the Overlay service's
+coalition could be killed together with the old Overlay before it verifies the
+new role generation. The worker persists its state and exact source/binary
+digests, and only reports “latest version” after serve release matching and the
+new Overlay/Board generation both pass. Restart never replaces tmux holders,
+ttyd adapters or Agent drivers.
+
 Crashes cannot create double writers:
 
 - a board crash loses only the board view; server state and overlay continue;

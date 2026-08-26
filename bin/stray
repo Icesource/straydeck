@@ -99,7 +99,8 @@ fi
 # Hardened complete restart: preflight the serve and desktop candidates, replace
 # the one production serve owner, then replace the macOS Overlay + Board views.
 # Agent, tmux and ttyd stay alive and are re-adopted from the control plane.
-#   stray restart            preflight + restart serve + Overlay + Board
+#   stray restart            submit preflight + rebuild + restart in background
+#   stray restart --wait     run the same verified flow in the foreground
 #   stray restart --install  install the launchd KeepAlive agent (one-time)
 #   stray restart --status   show supervisor + /ping health
 #   stray restart --uninstall

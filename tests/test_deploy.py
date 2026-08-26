@@ -95,6 +95,93 @@ class TestPreflight(unittest.TestCase):
             self.assertEqual(self.mod.main(["--serve-only"]), 7)
         restart.assert_called_once_with()
 
+    def test_default_restart_submits_and_returns_without_running_foreground(self):
+        with (
+            mock.patch.object(
+                self.mod, "submit_restart", return_value=(True, "job-123"),
+            ) as submit,
+            mock.patch.object(self.mod, "cmd_restart") as foreground,
+        ):
+            self.assertEqual(self.mod.main([]), 0)
+        submit.assert_called_once_with()
+        foreground.assert_not_called()
+
+    def test_wait_runs_the_verified_restart_in_foreground(self):
+        with (
+            mock.patch.object(self.mod, "submit_restart") as submit,
+            mock.patch.object(self.mod, "cmd_restart", return_value=3) as foreground,
+        ):
+            self.assertEqual(self.mod.main(["--wait"]), 3)
+        foreground.assert_called_once_with()
+        submit.assert_not_called()
+
+    def test_worker_records_verified_release_and_notifies(self):
+        with tempfile.TemporaryDirectory(prefix="stray-restart-state-") as tmp:
+            state = Path(tmp) / "restart-state.json"
+            lock = Path(tmp) / "restart.lock"
+            with (
+                mock.patch.object(self.mod, "RESTART_STATE", state),
+                mock.patch.object(self.mod, "RESTART_LOCK", lock),
+                mock.patch.object(self.mod, "cmd_restart", return_value=0),
+                mock.patch.object(
+                    self.mod, "source_identity",
+                    return_value={"source_digest": "abc123latest"},
+                ),
+                mock.patch.object(
+                    self.mod, "_desktop_digest", return_value="binary123",
+                ),
+                mock.patch.object(self.mod, "_notify") as notify,
+            ):
+                self.assertEqual(self.mod.run_restart_worker("job-verified"), 0)
+                payload = self.mod.restart_state()
+        self.assertEqual(payload["state"], "succeeded")
+        self.assertEqual(payload["source_digest"], "abc123latest")
+        self.assertEqual(payload["desktop_binary_digest"], "binary123")
+        notify.assert_called_once()
+
+    def test_submit_uses_an_independent_one_shot_launchd_job(self):
+        with tempfile.TemporaryDirectory(prefix="stray-submit-state-") as tmp:
+            state = Path(tmp) / "restart-state.json"
+            missing = mock.Mock(returncode=1, stdout="", stderr="")
+            completed = mock.Mock(returncode=0, stdout="", stderr="")
+            with (
+                mock.patch.object(self.mod, "RESTART_STATE", state),
+                mock.patch.object(self.mod.sys, "platform", "darwin"),
+                mock.patch.object(self.mod.shutil, "which", return_value="/bin/launchctl"),
+                mock.patch.object(self.mod, "RESTART_PLIST", Path(tmp) / "worker.plist"),
+                mock.patch.object(self.mod.subprocess, "run", return_value=completed) as run,
+            ):
+                ok, job_id = self.mod.submit_restart()
+                payload = self.mod.restart_state()
+                worker = plistlib.loads((Path(tmp) / "worker.plist").read_bytes())
+        self.assertTrue(ok)
+        self.assertEqual(payload["state"], "queued")
+        self.assertEqual(payload["job_id"], job_id)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["/bin/launchctl", "bootstrap", "gui/501"])
+        self.assertFalse(worker["KeepAlive"])
+        self.assertIn("--worker", worker["ProgramArguments"])
+
+    def test_stale_queued_state_does_not_block_a_new_submit(self):
+        with tempfile.TemporaryDirectory(prefix="stray-stale-state-") as tmp:
+            state = Path(tmp) / "restart-state.json"
+            state.write_text('{"state":"queued","job_id":"old","label":"old.label"}')
+            missing = mock.Mock(returncode=1, stdout="", stderr="")
+            completed = mock.Mock(returncode=0, stdout="", stderr="")
+            with (
+                mock.patch.object(self.mod, "RESTART_STATE", state),
+                mock.patch.object(self.mod.sys, "platform", "darwin"),
+                mock.patch.object(self.mod.shutil, "which", return_value="/bin/launchctl"),
+                mock.patch.object(self.mod, "RESTART_PLIST", Path(tmp) / "worker.plist"),
+                mock.patch.object(
+                    self.mod.subprocess, "run",
+                    side_effect=[missing, completed, completed],
+                ),
+            ):
+                ok, job_id = self.mod.submit_restart()
+        self.assertTrue(ok)
+        self.assertNotEqual(job_id, "old")
+
 
 class TestPlist(unittest.TestCase):
     @classmethod

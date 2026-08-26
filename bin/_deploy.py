@@ -24,11 +24,14 @@ adopts those durable runtime routes from the control plane. ``--serve-only`` is
 reserved for the desktop runner when it needs to refresh a stale serve without
 recursively restarting itself.
 
-Subcommands: restart (default) · --serve-only · install · uninstall · status
+Subcommands: restart (background default) · --wait · --serve-only · install ·
+uninstall · status
 """
 from __future__ import annotations
 
 import json
+import fcntl
+import hashlib
 import os
 import plistlib
 import shutil
@@ -38,6 +41,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 LABEL = "com.claude-stray.serve"
@@ -52,6 +56,12 @@ from _desktop_restart import restart as restart_desktop
 SERVE = REPO / "bin" / "serve.py"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 LOG_DIR = Path.home() / "Library" / "Logs" / "claude-stray"
+DEPLOY_LOG = LOG_DIR / "restart.log"
+CACHE_DIR = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO / "cache"))
+RESTART_STATE = CACHE_DIR / "restart-state.json"
+RESTART_LOCK = CACHE_DIR / ".locks" / "restart.lock"
+RESTART_PLIST = CACHE_DIR / "restart-worker.plist"
+RESTART_LABEL = "com.claude-stray.restart"
 # The production tmux socket the supervised serve owns — NEVER use this for the
 # smoke boot (it would let a candidate disturb live webterminals).
 PROD_TMUX_SOCKET = "stray"
@@ -156,6 +166,153 @@ def _tail(s: str, n: int = 15) -> str:
     return "\n".join(s.splitlines()[-n:])
 
 
+def _write_restart_state(payload: dict) -> None:
+    RESTART_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = RESTART_STATE.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, RESTART_STATE)
+
+
+def restart_state() -> dict:
+    try:
+        return json.loads(RESTART_STATE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"state": "never"}
+
+
+def _desktop_digest() -> str:
+    path = Path(__file__).resolve().parent.parent / (
+        "desktop/src-tauri/target/debug/stray-desktop"
+    )
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _notify(title: str, message: str) -> None:
+    if sys.platform != "darwin":
+        return
+    script = (
+        "display notification " + json.dumps(message) +
+        " with title " + json.dumps(title)
+    )
+    subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
+
+
+def submit_restart() -> tuple[bool, str]:
+    """Submit a deploy worker outside the desktop's launchd coalition."""
+    if sys.platform != "darwin":
+        return False, "后台重启目前仅支持 macOS；请使用 `stray restart --wait`"
+    launchctl = shutil.which("launchctl")
+    if not launchctl:
+        return False, "launchctl not found"
+    current = restart_state()
+    if current.get("state") in {"queued", "running"}:
+        current_label = str(current.get("label") or "")
+        active = subprocess.run(
+            [launchctl, "print", f"{_domain()}/{current_label}"],
+            capture_output=True, check=False,
+        ).returncode == 0 if current_label else False
+        if active:
+            return True, f"已有重启任务进行中：{current.get('job_id', 'unknown')}"
+    job_id = uuid.uuid4().hex[:12]
+    label = RESTART_LABEL
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    _write_restart_state({
+        "schema_version": 1, "job_id": job_id, "label": label,
+        "state": "queued", "submitted_at": time.time(),
+        "repo": str(REPO),
+    })
+    RESTART_PLIST.parent.mkdir(parents=True, exist_ok=True)
+    worker_plist = {
+        "Label": label,
+        "ProgramArguments": [
+            sys.executable, str(Path(__file__).resolve()), "--worker", job_id,
+        ],
+        "WorkingDirectory": str(REPO),
+        "EnvironmentVariables": {"PATH": _serve_path_env()},
+        "RunAtLoad": True,
+        "KeepAlive": False,
+        "ProcessType": "Interactive",
+        "StandardOutPath": str(DEPLOY_LOG),
+        "StandardErrorPath": str(DEPLOY_LOG),
+    }
+    with RESTART_PLIST.open("wb") as handle:
+        plistlib.dump(worker_plist, handle)
+    # Retire the prior inactive one-shot job before bootstrapping this request.
+    subprocess.run(
+        [launchctl, "bootout", f"{_domain()}/{label}"],
+        capture_output=True, check=False,
+    )
+    result = subprocess.run(
+        [launchctl, "bootstrap", _domain(), str(RESTART_PLIST)],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "launchctl submit failed").strip()
+        _write_restart_state({
+            "schema_version": 1, "job_id": job_id, "label": label,
+            "state": "failed", "finished_at": time.time(), "error": detail,
+        })
+        return False, detail
+    return True, job_id
+
+
+def run_restart_worker(job_id: str) -> int:
+    os.environ["PATH"] = _serve_path_env()
+    label = RESTART_LABEL
+    RESTART_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with RESTART_LOCK.open("a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _write_restart_state({
+                "schema_version": 1, "job_id": job_id, "state": "failed",
+                "label": label, "finished_at": time.time(),
+                "error": "另一个重启任务正在运行",
+            })
+            return 1
+        started = time.time()
+        _write_restart_state({
+            "schema_version": 1, "job_id": job_id, "state": "running",
+            "label": label, "started_at": started, "repo": str(REPO),
+            "expected_source_digest": source_identity(REPO)["source_digest"],
+        })
+        try:
+            code = cmd_restart()
+            source_digest = source_identity(REPO)["source_digest"]
+            binary_digest = _desktop_digest()
+            if code == 0:
+                _write_restart_state({
+                    "schema_version": 1, "job_id": job_id, "state": "succeeded",
+                    "label": label,
+                    "started_at": started, "finished_at": time.time(),
+                    "source_digest": source_digest,
+                    "desktop_binary_digest": binary_digest,
+                })
+                short = source_digest[:12]
+                _notify("Stray 已更新", f"已用最新源码重新构建并启动 · {short}")
+            else:
+                _write_restart_state({
+                    "schema_version": 1, "job_id": job_id, "state": "failed",
+                    "label": label,
+                    "started_at": started, "finished_at": time.time(),
+                    "error": f"重启退出码 {code}",
+                })
+                _notify("Stray 重启失败", "旧版本已尽可能保留；请查看重启日志")
+            return code
+        except Exception as error:
+            _write_restart_state({
+                "schema_version": 1, "job_id": job_id, "state": "failed",
+                "label": label,
+                "started_at": started, "finished_at": time.time(),
+                "error": str(error),
+            })
+            _notify("Stray 重启失败", str(error))
+            return 1
+
+
 # ---------------------------------------------------------------- launchd ----
 
 def _domain() -> str:
@@ -175,7 +332,8 @@ def _serve_path_env() -> str:
     real dirs of those tools so the supervised serve finds them."""
     dirs: list[str] = []
     for d in ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin",
-              str(Path.home() / ".local" / "bin"), "/usr/bin", "/bin",
+              str(Path.home() / ".local" / "bin"),
+              str(Path.home() / ".cargo" / "bin"), "/usr/bin", "/bin",
               "/usr/sbin", "/sbin"):
         if d not in dirs:
             dirs.append(d)
@@ -364,6 +522,16 @@ def cmd_install() -> int:
 
 
 def cmd_status() -> int:
+    job = restart_state()
+    state = str(job.get("state") or "never")
+    if state != "never":
+        identity = str(job.get("source_digest") or
+                       job.get("expected_source_digest") or "")[:12]
+        suffix = f" · release {identity}" if identity else ""
+        print(f"最近重启任务 : {state}{suffix}")
+        if job.get("error"):
+            print(f"重启错误     : {job['error']}")
+        print(f"重启日志     : {DEPLOY_LOG}")
     sup = is_supervised()
     up = _wait_ping(timeout=2)
     current = _wait_release(timeout=2) if up else False
@@ -377,6 +545,10 @@ def cmd_status() -> int:
 
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "restart"
+    if cmd == "--worker":
+        return run_restart_worker(argv[1] if len(argv) > 1 else "unknown")
+    if cmd in ("--wait", "wait"):
+        return cmd_restart()
     if cmd in ("--install", "install"):
         return cmd_install()
     if cmd in ("--uninstall", "uninstall"):
@@ -387,7 +559,14 @@ def main(argv: list[str]) -> int:
         return cmd_status()
     if cmd in ("--serve-only", "serve-only"):
         return cmd_serve_restart()
-    return cmd_restart()
+    ok, detail = submit_restart()
+    if not ok:
+        print(f"✗ 无法提交后台重启：{detail}", file=sys.stderr)
+        return 1
+    print(f"✓ 已提交后台重启：{detail}")
+    print("  将重新构建最新源码并完成版本验收；完成后会发送系统通知。")
+    print(f"  查看进度：stray restart --status（日志：{DEPLOY_LOG}）")
+    return 0
 
 
 if __name__ == "__main__":

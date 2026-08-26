@@ -4,12 +4,30 @@
 //!   only (quiet). See [`crate::bands`] for why the glyph (not color) carries
 //!   urgency — macOS renders the status-item title in the system menu-bar color.
 //! * Left-click → toggle the always-on island's L3 mind-map.
-//! * Right-click → the app menu (open dashboard / quit).
+//! * Right-click → the app menu (open dashboard / rebuild+restart / quit).
 
 use crate::bands::BandState;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
+
+fn submit_restart() {
+    let Some(repo) = std::env::var_os("STRAY_REPO_ROOT") else {
+        eprintln!("[tray] cannot restart: STRAY_REPO_ROOT is missing");
+        return;
+    };
+    let command = std::path::PathBuf::from(repo).join("bin/stray");
+    match std::process::Command::new(&command)
+        .arg("restart")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => eprintln!("[tray] submitted rebuild+restart via {}", command.display()),
+        Err(error) => eprintln!("[tray] cannot submit rebuild+restart: {error}"),
+    }
+}
 
 pub const TRAY_ID: &str = "stray-main";
 pub const MAIN_LABEL: &str = "main";
@@ -19,11 +37,20 @@ pub const MAIN_LABEL: &str = "main";
 pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "打开驾驶舱", true, None::<&str>)?;
     let widget_item = CheckMenuItem::with_id(
-        app, "widget", "灵动岛 · 左上角小组件", true, widget_on, None::<&str>,
+        app,
+        "widget",
+        "灵动岛 · 左上角小组件",
+        true,
+        widget_on,
+        None::<&str>,
     )?;
+    let restart_item = MenuItem::with_id(app, "restart", "重新构建并重启…", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 claude-stray", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open_item, &widget_item, &sep, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open_item, &widget_item, &restart_item, &sep, &quit_item],
+    )?;
     // 切换小组件模式时回写勾选态(tauri 不自动翻)。
     let wi = widget_item.clone();
 
@@ -52,6 +79,7 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
                 let _ = wi.set_checked(on);
                 crate::set_widget_mode(app, on);
             }
+            "restart" => submit_restart(),
             "quit" => crate::quit_desktop(app),
             _ => {}
         })
