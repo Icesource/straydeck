@@ -89,6 +89,7 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     };
     const child = {
       id: 'card::child-origin', name: '机动卡', agent: 'codex',
+      subtitle: '子卡单击创建',
       status: 'active', sessions: ['child-origin'],
       current_session_id: 'child-current',
       parent_session_id: 'parent-origin',
@@ -103,6 +104,7 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
     };
     const otherChild = {
       id: 'card::other-child', name: '宽屏视觉验收', agent: 'claude',
+      subtitle: '终端宽屏进展',
       status: 'active', sessions: ['other-child'], current_session_id: 'other-child-current',
       parent_id: 'card::other-parent', parent_session_id: 'other-parent',
       attention_phase: 'running', last_activity_at: new Date().toISOString(), artifacts: [],
@@ -192,9 +194,17 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
   await expect(page.locator('.termside .ws-nav-guide')).toContainText('闲聊与 Card 共用一个工作集；任一项都可一跳进入');
   const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
 
-  // Another focus family's child is already visible and opens directly.
-  await page.locator('.family-nav-group[data-family-id="card::other-parent"] .tside-item', { hasText: '宽屏视觉验收' }).click({ force: true });
+  // Activation changes family emphasis, never whether a child's progress is
+  // visible. Another focus family's child is already scannable and opens directly.
+  const otherChildRow = page.locator('.family-nav-group[data-family-id="card::other-parent"] .tside-item', { hasText: '宽屏视觉验收' });
+  await expect(page.locator('.family-nav-group[data-family-id="card::other-parent"]')).not.toHaveClass(/current/);
+  await expect(otherChildRow.locator('.ts-sub')).toHaveText('终端宽屏进展');
+  await expect(otherChildRow.locator('.ts-sub')).toBeVisible();
+  await otherChildRow.click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'other-child-current');
+  await expect(page.locator('.family-nav-group[data-family-id="card::parent-origin"]')).not.toHaveClass(/current/);
+  await expect(childRow.locator('.ts-sub')).toHaveText('子卡单击创建');
+  await expect(childRow.locator('.ts-sub')).toBeVisible();
   await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .tside-item', { hasText: '机动卡' }).click({ force: true });
 
   // From the current child, one click reaches the root and one click reaches

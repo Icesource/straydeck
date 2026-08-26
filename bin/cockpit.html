@@ -637,9 +637,10 @@
   body.surface-mode .family-nav-children{position:relative;margin:0 0 0 18px;padding:1px 0 0 8px;border-left:1px solid rgba(126,128,142,.25)}
   body.surface-mode .family-nav-children .tside-item{position:relative;min-height:30px;padding:5px 6px;margin:0;border-radius:5px}
   body.surface-mode .family-nav-children .tside-item::before{display:block;content:'';position:absolute;left:-9px;top:50%;width:8px;height:1px;background:rgba(126,128,142,.30)}
-  body.surface-mode .family-nav-children .tside-item .ts-sub{display:none}
+  /* Family activation changes emphasis and available actions, not the progress
+     sentence: every child already present in the workset stays scannable. */
+  body.surface-mode .family-nav-children .tside-item .ts-sub{display:block}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
-  body.surface-mode .family-nav-group.current .family-nav-children .tside-item .ts-sub{display:block}
   body.surface-mode .family-nav-group:not(.current){display:block;opacity:.86}
   body.surface-mode .family-nav-group:not(.current):hover{opacity:1}
   body.surface-mode .family-nav-group:not(.current) .family-nav-children{display:block}
