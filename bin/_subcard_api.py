@@ -54,6 +54,20 @@ def subcard_identity_prompt(*, parent_name: str, branch: str) -> str:
     )
 
 
+def subcard_placeholder_name(name: str, worktree_name: str) -> str:
+    """Return the user-visible creation name for a new child Card.
+
+    The cockpit's one-click path deliberately has no naming dialog.  Keep the
+    generated worktree identity visible just long enough to distinguish rapid
+    blank children; Layer 1 may later replace this exact placeholder through
+    ``CardInitialNameFinalized`` after the first real user prompt.
+    """
+    requested = str(name or "").strip()
+    if requested:
+        return requested
+    return "新子卡 · " + str(worktree_name or "task").strip()
+
+
 def landing_state(job):
     """DD-034 single-button flow: is this merge job ready to fast-forward the
     target to the sub branch? Pure git inspection (no Handler) so both the
@@ -336,11 +350,11 @@ class SubcardAPI:
         DD-031: wt_name/branch/base let a MERGE-AGENT spawn on `merge-<slug>` off the
         target branch; on_capture(sid) fires when the child sid is captured (the
         merge orchestration records merge_sid through it).
-        It creates .claude/worktrees/<slug>/ + branch worktree-<slug> + a resumable
-        session, runs the seeded task headless, then exits. A bg thread captures the
-        child's session id (its first cwd == the worktree) and records the parent
-        link. The cockpit shows it nested under the parent; "open terminal" resumes
-        it (sole driver — the -p process already exited). No ttyd for the child."""
+        It creates .claude/worktrees/<slug>/ + branch worktree-<slug>, registers the
+        stable child Card, and starts one interactive Agent inside a detached tmux
+        holder with an attachable ttyd route.  A seeded CLI/fan-out request may start
+        a Turn immediately; the cockpit's blank request waits at the TUI prompt until
+        the user types the first task.  Both shapes keep the same sole live Driver."""
         if S._worktree is None:
             return (500, {"error": "worktree helper unavailable"})
         cl0 = S._worktree.compute_code_location(cwd)
@@ -359,8 +373,9 @@ class SubcardAPI:
         # child→spawner→main, via fork_base below), and the identity injection still
         # names the immediate spawner so '合并到主卡' isn't misread as merge-to-main.
         attribution_parent = self._resolve_root_parent(parent)
-        # 空任务允许(grilled 2026-06-12 Q1=A):照常建 worktree+分支,起裸 Agent;
-        # 用户进终端说的第一句话就是它的任务。卡照常注册为公民(待开工)。
+        # 空任务是 cockpit 的默认创建形态：照常建 worktree+分支并启动空白
+        # TUI；用户进终端说的第一句话才是它的第一个 Turn。卡本身在此前已
+        # 经 CardCreated 成为 active+needs_user(first_prompt)。
         child_agent = S._agent.agent_for(
             agent_name or S._agent.default_agent_name(str(S.CACHE_DIR / "config.json")))
         launcher = shutil.which(child_agent.cli)
@@ -369,6 +384,7 @@ class SubcardAPI:
                           "hint": child_agent.cli + " 不在 PATH 上"})
         import uuid as _uuid
         wt_name = wt_name or S._worktree.slugify(name) or ("task-" + _uuid.uuid4().hex[:6])
+        card_name = subcard_placeholder_name(name, wt_name)
         # realpath so the captured child cwd (resolved, e.g. /tmp→/private/tmp) matches
         wt_path = os.path.realpath(os.path.join(
             cl0.get("main_repo") or cwd, ".claude", "worktrees", wt_name))
@@ -431,7 +447,7 @@ class SubcardAPI:
                               or control.card_for_token(attribution_parent)) if attribution_parent else None
             control_created = S._control_best_effort(
                 lambda: control.create_card(
-                    name=name, agent=child_agent.name, cwd=cwd,
+                    name=card_name, agent=child_agent.name, cwd=cwd,
                     parent_id=parent_card_id, worktree=wt_path,
                     idempotency_key="subcard::" + token, launch_token=token,
                     open_tab=False,
@@ -459,7 +475,7 @@ class SubcardAPI:
         # its hook needs this pending token in order to bind the real sid.
         if S._created is not None:
             try:
-                S._created.register(str(S.CREATED_JSON), token, name=name, cwd=cwd,
+                S._created.register(str(S.CREATED_JSON), token, name=card_name, cwd=cwd,
                                     worktree_path=wt_path, worktree_name=wt_name,
                                     parent=attribution_parent or None,
                                     initial_task=prompt or "",
@@ -646,7 +662,8 @@ class SubcardAPI:
         url = ("http://127.0.0.1:" + str(port) + "/") if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
                    "parent": attribution_parent, "url": url, "token": token,
-                   "sid": child_sid, "agent": child_agent.name, **control_payload}
+                   "sid": child_sid, "agent": child_agent.name,
+                   "name": card_name, **control_payload}
         if child_agent.name == "claude" and not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")

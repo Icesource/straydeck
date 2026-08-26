@@ -16,6 +16,13 @@ def test_merge_branch():
     assert _merge.merge_branch("") == "merge-subcard"
 
 
+def test_blank_subcard_gets_replaceable_placeholder_name():
+    assert _subcard_api.subcard_placeholder_name("", "task-a1b2c3") == \
+        "新子卡 · task-a1b2c3"
+    assert _subcard_api.subcard_placeholder_name(
+        "  用户命名  ", "task-a1b2c3") == "用户命名"
+
+
 def test_precheck():
     f = _merge.evaluate_precheck
     assert f(0, False, True)["ok"] is False          # no commits ahead

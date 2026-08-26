@@ -291,7 +291,7 @@ test('a pushed child is safe to close but still offers optional merge-back', asy
   await expect(childRow.locator('.ts-merge')).toHaveText('合并');
 });
 
-test('spawn dialog stays zero-config and sends no delivery mode', async ({ page }) => {
+test('one click creates a blank sub-card and opens its terminal', async ({ page }) => {
   await page.addInitScript(() => {
     const ok = body => Promise.resolve({
       ok: true, status: 200, json: () => Promise.resolve(body),
@@ -311,7 +311,11 @@ test('spawn dialog stays zero-config and sends no delivery mode', async ({ page 
       });
       if (value.includes('/api/new-session')) {
         window.__SPAWN_BODY = JSON.parse(options.body);
-        return ok({ ok: true, worktree_name: 'plain-child' });
+        return ok({
+          ok: true, url: 'about:blank#plain-child', token: 'new-plain-child',
+          agent: 'codex', worktree_name: 'task-a1b2c3',
+          name: '新子卡 · task-a1b2c3',
+        });
       }
       if (value.includes('/api/terminal-tabs')) return ok({ sids: [], active: '', tabs: [] });
       if (value.includes('/api/terminals')) return ok({ terminals: [] });
@@ -323,16 +327,22 @@ test('spawn dialog stays zero-config and sends no delivery mode', async ({ page 
 
   await page.goto(COCKPIT);
   await page.waitForFunction(() => typeof window.spawnSubcardFromUI === 'function');
-  await page.evaluate(async () => { await loadData(); spawnSubcardFromUI(null, 'parent'); });
-  await expect(page.locator('#scDelivery')).toHaveCount(0);
-  await page.locator('#scTask').fill('推进 MR');
-  await page.locator('#scName').fill('plain-child');
-  await page.locator('#scGo').click();
+  await page.evaluate(async () => {
+    await loadData();
+    await spawnSubcardFromUI(null, 'parent');
+  });
+  await expect(page.locator('#scDlg')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
   const body = await page.evaluate(() => window.__SPAWN_BODY);
   expect(body).toMatchObject({
     parent: 'parent', cwd: '/repo', worktree: true,
-    name: 'plain-child', prompt: '推进 MR',
+    name: '', prompt: '', agent: 'codex',
   });
   expect(body).not.toHaveProperty('delivery_mode');
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-plain-child');
+  // The fake about:blank terminal cannot paint an xterm readiness marker, so
+  // its iframe is allowed to time out. The active workbench and its terminal
+  // URL are the stable presentation boundary for this contract.
+  await expect(page.locator('#termModal .ttnew')).toHaveAttribute(
+    'href', 'about:blank#plain-child');
 });

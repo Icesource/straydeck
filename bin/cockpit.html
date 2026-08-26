@@ -1945,16 +1945,10 @@
     tt_open_fail:'Failed to open the terminal',
     rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
     ts_subhead:'Family members · one hop', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
-    ts_add_t:'Start a new sub-card under this card (inherits its Agent in a separate worktree)',
-    ts_creating:'creating…', ts_pending_t:'The sub-card is being created + summarized in the background; it shows up and becomes clickable shortly.',
+    ts_add_t:'Create a blank sub-card now (separate worktree, inherits this card\'s Agent); type its first task in the terminal',
+    ts_creating:'creating…', ts_pending_t:'The blank sub-card and terminal are starting; its first message begins the work.',
     ts_root_here:'click — (you’re already on the main card)', ts_root_back:'click to jump back to the main card’s terminal',
-    sc_title:'＋ Sub-card', sc_cancel:'Cancel', sc_go:'Start sub-card ▸',
-    sc_task_label:'Task (optional)',
-    sc_task_ph:'What this sub-card should do, e.g. make the auth timeout configurable and add tests. Empty = a blank sub-card; open its terminal and type the first line to start.',
-    sc_name_label:'Name · worktree name (optional, auto-named if blank)',
-    sc_name_ph:'e.g. authz-timeout (blank → task-xxxx)',
-    sc_starting:'Starting the sub-card…', sc_starting_blank:'Starting a blank sub-card…',
-    sc_no_parent:'No session to use as the parent card', sc_curcard:'this card',
+    sc_no_parent:'No session to use as the parent card',
     // chat-history + AI next-message modals
     ht_you:'You', hist_empty:'No conversation to show', hist_loading:'Loading…',
     hist_head:'Session chat · last', hist_turns:'turns', hist_live:'● live',
@@ -1972,7 +1966,7 @@
     to_unparked:'Unsnoozed', to_unpark_fail:'Unsnooze failed', to_cancelled:'Cancelled', to_close_fail:'Close failed',
     to_merge_notify:'Notifying the sub-card to merge…', to_merge_fail:'Merge failed',
     to_landing:'Landing (fast-forwarding the target branch)…', to_land_fail:'Land failed',
-    to_spawn_fail:'Failed to start the sub-card', to_recheck_fail:'Re-check failed',
+    to_recheck_fail:'Re-check failed',
     to_marked_read:'Marked read', to_refresh_fail:'Refresh failed (is the server running?)',
     to_newsess_fail:'Failed to start the session', to_collapsed:'Collapsed all cards',
     new_sess_label:'🆕 New session', nt_title:'＋ New task',
@@ -4373,7 +4367,7 @@
       let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
         for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
-      if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','在这张主卡下起一个新子卡(独立 worktree，继承主卡 Agent)'))}">${t('ts_add','＋ 子卡')}</button></div>`;
+      if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button></div>`;
       return h+`</section>`;
     };
     const chatHtml=chatSid=>{
@@ -4449,42 +4443,25 @@
     const track=tl.querySelector('.ttl-track');
     if(track) track.scrollLeft=track.scrollWidth;
   }
-  // 一个整洁的弹框替代之前连续两个 prompt():任务(多行)+ 可选名字,一次填完。
-  function spawnSubcardFromUI(e,rootSid){ if(e)e.stopPropagation();
+  // Cockpit "+ 子卡" is intentionally one click: create an empty child
+  // Card + worktree, open its terminal, and let the user's first terminal input
+  // start the first Turn. Natural-language fan-out may still seed prompts via
+  // `stray spawn`; this direct-manipulation path never asks for one up front.
+  async function spawnSubcardFromUI(e,rootSid){ if(e){e.preventDefault();e.stopPropagation();}
     if(!rootSid){toast(t('sc_no_parent','没有可作父卡的会话'));return;}
     const root=(DATA.rows||[]).find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
-    const pname=(root&&root.name)||t('sc_curcard','当前卡');
     const cwd=(root&&root.code_location&&root.code_location.main_repo)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
-    if(document.getElementById('scDlg'))return;
-    const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='scDlg';
-    dlg.innerHTML=`<div class="nsbox"><h3>${t('sc_title','＋ 子卡')}</h3><div class="nssub">${LANG==='en'?`Start a sub-task under “${esc(pname)}” in its own worktree (inherits the parent card’s Agent; open it on the left to take over).`:`在「${esc(pname)}」下起一个独立 worktree 的子任务(继承主卡 Agent，可随时从左侧打开接管)。`}</div>`+
-      `<label>${t('sc_task_label','任务(可留空)')}</label><textarea id="scTask" class="nstext" rows="3" placeholder="${esc(t('sc_task_ph','要这个子卡去做的事,例:把鉴权超时改成可配置并补测试。留空 = 起一张空白子卡,进终端说第一句即开工'))}" spellcheck="false"></textarea>`+
-      `<label style="margin-top:13px">${t('sc_name_label','名字 · worktree 名(可留空自动命名)')}</label><input type="text" id="scName" placeholder="${esc(t('sc_name_ph','如 authz-timeout(留空则 task-xxxx)'))}" spellcheck="false">`+
-      `<div style="margin-top:11px;font-size:11px;color:var(--ink-faint);line-height:1.5">${LANG==='en'?'Tip: you can also just say “split into sub-cards: task A, task B” in this card’s session — the Agent lists a split and fans it out on your OK (stray-subcards skill).':'提示:也可以直接在这张卡的会话里说「拆子卡:任务A、任务B」,Agent 会列出拆分方案,确认后自动 fan out(stray-subcards skill)'}</div>`+
-      `<div class="nsacts"><button class="btn" id="scCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="scGo">${t('sc_go','起子卡 ▸')}</button></div></div>`;
-    document.body.appendChild(dlg);
-    const ta=dlg.querySelector('#scTask'); ta.focus();
-    const close=()=>dlg.remove();
-    dlg.addEventListener('click',ev=>{ if(ev.target===dlg)close(); });
-    dlg.querySelector('#scCancel').addEventListener('click',close);
-    const go=async()=>{ const task=ta.value.trim();   // 任务可空:起空白子卡,进终端说第一句即开工
-      const name=dlg.querySelector('#scName').value.trim(); close(); toast(task?t('sc_starting','正在起子卡…'):t('sc_starting_blank','正在起空白子卡…'));
-      try{
-        const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({parent:rootSid,cwd,worktree:true,name,prompt:task})});
-        const j=await r.json().catch(()=>({}));
-        if(r.ok&&(j.ok||j.url)){
-          // show a "创建中…" tab in the family the instant it's accepted (no pipeline-lag gap)
-          PENDING_SUB.push({parent:rootSid, label:(j.worktree_name||name||'新子卡'), since:Date.now(),
-                            baseKids:((termFamily(rootSid)||{}).kids||[]).length});
-          const tm=document.getElementById('termModal'); if(tm&&tm.dataset.sid) renderTermSide(tm.dataset.sid);
-          loadData();   // DD-027: 子卡占位卡即时上板(嵌套在父卡下)
-          toast(j.trust_warning?((LANG==='en'?'✓ Sub-card started; ⚠ ':'✓ 子卡已起;⚠ ')+j.trust_warning):(LANG==='en'?'✓ Sub-card started, creating…':'✓ 子卡已起,正在创建…'),j.trust_warning?7000:undefined);
-        } else toast(j.hint||j.error||t('to_spawn_fail','起子卡失败'));
-      }catch(_){ toast(t('to_spawn_fail','起子卡失败')); } };
-    dlg.querySelector('#scGo').addEventListener('click',go);
-    // Cmd/Ctrl+Enter 提交;Esc 取消(textarea 里单 Enter 换行)
-    ta.addEventListener('keydown',ev=>{ if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))go(); if(ev.key==='Escape')close(); });
+    const button=e&&e.currentTarget;
+    if(button&&button.disabled)return;
+    if(button){button.disabled=true;button.textContent=t('ts_creating','创建中…');}
+    try{
+      await startNewSession(cwd,{
+        worktree:true,parent:rootSid,agent:(root&&root.agent)||'',
+        name:'',prompt:''
+      });
+    }finally{
+      if(button&&button.isConnected){button.disabled=false;button.textContent=t('ts_add','＋ 子卡');}
+    }
   }
   // the 一级卡片 (top-level parent) session id for any session in its family.
   function familyRootSid(sid){
@@ -5053,11 +5030,11 @@
     const nativeBoard=!!(window.__TAURI__&&window.__TAURI__.core&&!document.body.classList.contains('surface-mode'));
     let m=null;if(!nativeBoard){enterBoardSurface('');m=getTermModal();_revealTerm(m);}
     const agentLabel=(opts.agent||newSessionAgent())==='codex'?'Codex':'Claude';
-    const loadMsg=opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…',
-          loadSub=opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒');
+    const loadMsg=opts.parent?'正在创建空白子卡…':(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…'),
+          loadSub=opts.parent?('准备独立 worktree 和 '+agentLabel+' 终端，第一条输入后开工'):(opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
     if(nativeBoard)toast(loadMsg,5000);else showTermLoading(loadMsg,loadSub);
     try{
-      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,name:opts.name||'',agent:opts.agent||newSessionAgent(),prompt:opts.prompt||''})});
+      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,parent:opts.parent||'',name:opts.name||'',agent:opts.agent||newSessionAgent(),prompt:opts.prompt||''})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){
         // Claude pre-mints a durable session id, while `token` is only the
@@ -5069,16 +5046,22 @@
         // sent to the old card. Codex has no pre-minted sid and correctly keeps
         // using its token until SessionStart rekeys it.
         const route=j.sid||j.token;
+        if(opts.parent){
+          PENDING_SUB.push({parent:opts.parent,label:j.name||j.worktree_name||'新子卡',since:Date.now(),
+                            baseKids:((termFamily(opts.parent)||{}).kids||[]).length});
+        }
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
         WORKBENCH.dispatch({type:'TAB_OPEN',sid:route,activate:current});persistTermIntent('open',route);if(!current&&active)persistTermIntent('activate',active);
         if(!current){loadData();return;}
-        const presented=await presentWorkbench(route,{view:'existing',name:opts.name||t('new_sess_label','新会话'),band:'running'});
+        const presented=await presentWorkbench(route,{view:'existing',name:j.name||opts.name||(opts.parent?'新子卡':t('new_sess_label','新会话')),band:opts.parent?'needs_you':'running'});
         if(!presented){m=getTermModal();_revealTerm(m);addTerm(route,j.url);if(current)setActiveTerm(route);else renderTermTabs(m.dataset.sid);}
         if(j.prompt_pending&&opts.prompt){
           try{await deliverInitialPrompt(route,opts.prompt);}
           catch(error){toast((LANG==='en'?'Card created, but the first task was not sent: ':'卡片已创建，但首条任务尚未发送：')+(error.message||error),7000);loadData();return;}
         }
-        loadData();return;
+        loadData();
+        if(opts.parent)toast(j.trust_warning?((LANG==='en'?'✓ Sub-card ready; ⚠ ':'✓ 子卡已就绪;⚠ ')+j.trust_warning):(LANG==='en'?'✓ Sub-card ready · type its first task':'✓ 子卡已就绪 · 输入第一条任务即开工'),j.trust_warning?7000:undefined);
+        return;
       }  // DD-027: 占位卡即时上板
       hideTermLoading();
       if(String(j.error||'').indexOf('ttyd')>=0){ toast(t('tt_no_ttyd','未装 ttyd:brew install ttyd')); return; }

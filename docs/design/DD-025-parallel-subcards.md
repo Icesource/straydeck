@@ -110,6 +110,14 @@ Attention bands (needs_you → running → idle → done) apply per sub-card; th
 shows a roll-up. Each sub-card is independently driveable (its own terminal) and
 message-able (`/api/send`).
 
+The cockpit's direct `＋ 子卡` action is intentionally zero-input: one click
+creates a stable child Card, a generated placeholder name, its isolated worktree and
+an empty interactive Agent session, then opens that terminal.  It does not show a
+task/name dialog and does not synthesize a first user message.  The Card is already
+`active + needs_user(first_prompt)` under DD-059; the user's first terminal input
+starts its first Turn.  Conversational/CLI fan-out remains the separate seeded-prompt
+path for cases where the task is already known.
+
 ### 2026-08-12: parent/child is not a Git delivery policy
 
 Real use exposed an invalid coupling: every spawned child received an unconditional
