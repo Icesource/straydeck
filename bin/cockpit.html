@@ -96,9 +96,9 @@
   .hud .lbl{font-size:12px;color:var(--ink-dim);white-space:nowrap}
   .hud .sep{color:var(--hair);font-size:16px}
   .hud .k-needs .n,.hud .k-needs .lbl{color:var(--needs)} .hud .k-run .n{color:var(--run)} .hud .k-idle .n{color:var(--idle)} .hud .k-dun .n,.hud .k-dun .lbl{color:var(--done)}
-  /* 审视 M2: done_unread RANK 仅次于等你,>0 时给它匹配排序的存在感 */
-  .hud .k-dun.on{background:color-mix(in srgb,var(--done) 13%,transparent);border-radius:7px;padding:1px 8px;animation:dunpulse 2.8s ease-in-out infinite}
-  @keyframes dunpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 1px color-mix(in srgb,var(--done) 40%,transparent)}}
+  /* The HUD is ambient capacity, not an inbox alarm. A new result changes the
+     count and colour, but never starts another animation asking to be cleared. */
+  .hud .k-dun.on{color:var(--done)}
   .topbar .right{margin-left:auto;display:flex;align-items:center;gap:9px}
   .viewtog{display:flex;border:1px solid var(--hair);border-radius:6px;overflow:hidden}
   .viewtog button{font-family:var(--sans);font-size:12px;padding:5px 12px;background:transparent;color:var(--ink-dim);border:none;border-right:1px solid var(--hair);cursor:pointer;white-space:nowrap}
@@ -176,7 +176,8 @@
   .spin{animation:spin .9s linear infinite;transform-origin:center}
   @keyframes spin{to{transform:rotate(360deg)}}
   .ndot .core{position:absolute;inset:26%;border-radius:50%;background:var(--needs);box-shadow:0 0 6px 1px var(--needs-glow)}
-  .ndot .ping{position:absolute;inset:8%;border-radius:50%;border:1.5px solid var(--needs);animation:ping 1.7s cubic-bezier(0,0,.2,1) infinite}
+  .ndot .ping{position:absolute;inset:8%;border-radius:50%;border:1.5px solid var(--needs)}
+  body[data-view="attention"] .ndot .ping{animation:ping 1.7s cubic-bezier(0,0,.2,1) infinite}
   @keyframes ping{0%{transform:scale(.5);opacity:.9}80%,100%{transform:scale(1.6);opacity:0}}
   .idot{border-radius:50%;border:1.6px solid var(--idle);box-sizing:border-box}
 
@@ -205,11 +206,12 @@
   /* A new result is unread, not a completed Card.  Use a quiet notification
      ring instead of a checkmark so lifecycle and content are not conflated. */
   .sic.rdot::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--done);box-shadow:0 0 6px color-mix(in srgb,var(--done) 55%,transparent)}
-  .sic.rdot::after{content:'';position:absolute;inset:1px;border:1px solid color-mix(in srgb,var(--done) 70%,transparent);border-radius:50%;animation:dpulse 1.8s ease-in-out infinite}
+  .sic.rdot::after{content:'';position:absolute;inset:1px;border:1px solid color-mix(in srgb,var(--done) 70%,transparent);border-radius:50%}
+  body[data-view="attention"] .sic.rdot::after{animation:dpulse 1.8s ease-in-out infinite}
   @keyframes dpulse{0%,100%{transform:scale(.75);opacity:.85}50%{transform:scale(1.2);opacity:.25}}
   .mid.dunread{color:var(--done)}
   .pcounts .gdone{color:var(--done)}
-  .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
+  body[data-view="attention"] .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
 
   /* DD-060 is an invisible attention lens.  The board keeps Stray's existing
      lifecycle bands and row grammar; judgment only changes order and the quiet
@@ -317,6 +319,9 @@
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
   .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
   .mid .rtext{overflow:hidden;text-overflow:ellipsis}
+  .mid .state-note{flex:none;font-size:10.5px;color:var(--ink-faint);font-weight:400}
+  .mid .state-note.unread{color:color-mix(in srgb,var(--done) 58%,var(--ink-faint))}
+  .mid .state-note.needs{color:color-mix(in srgb,var(--needs) 48%,var(--ink-faint))}
   /* The board row is a scanning surface.  Its sentence is deliberately
      bounded; full progress remains in the native tooltip and expanded detail. */
   body[data-view="project"] .mid .rtext{max-width:min(100%,44em)}
@@ -349,8 +354,11 @@
   .row[data-band="needs_you"] .timer{color:var(--needs)}
   .go{justify-self:center;width:26px;height:26px;border-radius:6px;border:1px solid var(--hair);color:var(--ink-faint);display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .12s}
   .row:hover .go{border-color:var(--ink-faint);color:var(--ink);background:var(--bg-elev)}
-  .row[data-band="needs_you"]{background:var(--needs-bg);box-shadow:inset 3px 0 0 var(--needs-edge)}
-  .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
+  body[data-view="attention"] .row[data-band="needs_you"]{background:var(--needs-bg);box-shadow:inset 3px 0 0 var(--needs-edge)}
+  body[data-view="attention"] .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
+  body[data-view="project"] .row[data-band="needs_you"] .timer{color:var(--ink-faint)}
+  body[data-view="project"] .row[data-band="needs_you"]:hover,
+  body[data-view="project"] .row[data-band="done_unread"]:hover{background:var(--bg-row-hover)}
   .row[data-band="running"]{background:var(--run-bg)}
   .row[data-band="idle"] .name .t{color:var(--ink-dim)}
   .row[data-band="done"],.row[data-band="paused"],.row[data-band="archived"]{opacity:.82}
@@ -2208,12 +2216,19 @@
   function projectScanLine(r){
     if(document.body.dataset.view!=='project')return '';
     const a=workMapFamilyAssessment(r&&r.id),line=a&&String(a.action_phrase||a.work_phrase||'').trim();
-    return line?firstSent(line,scanLimit()):'';
+    const fallback=r&&(r.scan_line||r.progress||r.next_step||r.reason)||'';
+    return firstSent(line||fallback,scanLimit());
+  }
+  function projectStateNote(r){
+    if(document.body.dataset.view!=='project')return '';
+    if(r.band==='needs_you')return `<span class="state-note needs" title="${esc(r.reason||t('reason_needs','待你决定下一步'))}">${LANG==='en'?'· when ready':'· 待续'}</span>`;
+    if(r.band==='done_unread')return `<span class="state-note unread" title="${esc(r.reason||t('reason_dun','有新结果，待你查看'))}">${LANG==='en'?'· new result':'· 新结果'}</span>`;
+    return '';
   }
   function projectScanMid(r){const line=projectScanLine(r);if(!line)return '';
     const cls=r.band==='running'?'running':r.band==='done_unread'?'dunread':r.band==='idle'?'idle':'';
-    const evidence=[line,r.progress,r.next_step].filter(Boolean).join(LANG==='en'?' · ':' · ');
-    return `<div class="mid project-scan ${cls}" title="${esc(evidence)}"><span class="rtext">${esc(line)}</span></div>`;}
+    const evidence=[line,r.progress,r.next_step,r.reason].filter(Boolean).join(LANG==='en'?' · ':' · ');
+    return `<div class="mid project-scan ${cls}" title="${esc(evidence)}"><span class="rtext">${esc(line)}</span>${projectStateNote(r)}</div>`;}
   function progMid(cls,r,fallback){const p=r.scan_line?firstSent(r.scan_line,scanLimit()):(r.progress?rowSentence(r.progress):'');const tip=r.progress?` title="${esc(r.progress)}"`:'';
     return `<div class="mid ${cls}"${tip}><span class="rtext">${p?esc(p):fallback}</span></div>`;}
   function midCell(r){
@@ -2229,13 +2244,13 @@
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','Agent 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
-    if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','待你决定下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
     // In the project Work Map, the family title already supplies identity and
     // the state icon supplies lifecycle. Reuse the global AI's compact action
     // phrase for the third question (“what is it doing now?”), instead of
     // making the eye parse a second full progress paragraph. The attention
     // view deliberately keeps its live per-card triage wording below.
     const projectScan=projectScanMid(r);if(projectScan)return projectScan;
+    if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','待你决定下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','处理中'))}</span></div>`;}
     if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','有新结果，待你查看')));
     // 主卡自己平静但子卡在跑:band/位置保持主卡真实状态(2026-06-11 反馈:不被

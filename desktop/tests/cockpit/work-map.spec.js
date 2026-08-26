@@ -158,6 +158,19 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(familyRow.locator('.mid')).toHaveText('验证三表面同构');
   await expect(familyRow.locator('.mid')).toHaveAttribute('title', /三个表面正在验证/);
   await expect(familyRow.locator('.mid')).not.toContainText('正在真实前端验证三表面同构');
+  // A returned/needs-user lifecycle fact stays ambient in the project view:
+  // it cannot replace the AI's useful scan phrase or paint the whole row.
+  const readingRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-reading"]');
+  await expect(readingRow.locator('.mid .rtext')).toHaveText('挑选本周精读');
+  await expect(readingRow.locator('.mid .state-note')).toHaveText('· 待续');
+  await expect(readingRow.locator('.mid')).not.toContainText('待你决定下一步');
+  const readingStyle=await readingRow.evaluate(el=>({background:getComputedStyle(el).backgroundColor,shadow:getComputedStyle(el).boxShadow}));
+  expect(readingStyle.background).toBe('rgba(0, 0, 0, 0)');
+  expect(readingStyle.shadow).toBe('none');
+  const resultRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-life"]');
+  await expect(resultRow.locator('.mid .rtext')).toHaveText('边界回归已完成');
+  await expect(resultRow.locator('.mid .state-note')).toHaveText('· 新结果');
+  expect(await resultRow.evaluate(el=>getComputedStyle(el).boxShadow)).toBe('none');
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
   // A one-family project remains one direct Card, without a ceremonial line.
   await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
