@@ -4995,10 +4995,30 @@
       const iv=setInterval(()=>{ waited+=2500; if(lastSig!==start||waited>120000){clearInterval(iv);b.classList.remove('spinning');} },2500);
     });
   })();
+  // A session location must retain its exact cwd for resume, but a generated
+  // task worktree is a poor starting point for another independent task. Fold
+  // it back to the owning repository only at this suggestion boundary.
+  function newTaskProjectCwd(raw){
+    const cwd=String(raw||'').trim().replace(/\/+$/,'');if(!cwd)return '';
+    for(const row of (DATA&&DATA.allRows)||[]){
+      const loc=(row&&row.code_location)||{},worktree=String(loc.worktree||'').replace(/\/+$/,'');
+      if(loc.is_worktree&&loc.main_repo&&worktree&&(cwd===worktree||cwd.startsWith(worktree+'/')))
+        return String(loc.main_repo).replace(/\/+$/,'');
+    }
+    // New Stray/Claude worktrees always live under this repository-local path.
+    // This also repairs suggestions from older location rows whose Card is no
+    // longer in the current read model and therefore has no code_location row.
+    return cwd.replace(/\/\.claude\/worktrees(?:\/.*)?$/,'')||cwd;
+  }
+  function newTaskCwdSuggestions(locations){
+    const freq={};Object.values(locations||{}).forEach(v=>{
+      const cwd=newTaskProjectCwd(v&&v.cwd);if(cwd)freq[cwd]=(freq[cwd]||0)+1;
+    });
+    return Object.keys(freq).sort((a,b)=>freq[b]-freq[a]);
+  }
   // ＋ 新建任务 — start a fresh Agent session in a chosen dir.
   function newSession(){
-    const freq={}; Object.values(LOCATIONS||{}).forEach(v=>{if(v&&v.cwd)freq[v.cwd]=(freq[v.cwd]||0)+1;});
-    const cwds=Object.keys(freq).sort((a,b)=>freq[b]-freq[a]);
+    const cwds=newTaskCwdSuggestions(LOCATIONS);
     const shortp=c=>c.replace(/^.*\/([^/]+\/[^/]+)$/,'…/$1');
     const chips=cwds.slice(0,8).map(c=>`<span class="nschip" title="${esc(c)}" data-cwd="${esc(c)}">${esc(shortp(c))}</span>`).join('');
     const dlg=document.createElement('div'); dlg.className='nsdlg'; dlg.id='nsDlg';

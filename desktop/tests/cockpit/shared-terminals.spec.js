@@ -689,6 +689,35 @@ test('desktop chat and new-session terminals use the same native worksurface hos
   await expect(page.locator('#termModal')).toHaveCount(0);
 });
 
+test('new-task suggestions collapse generated worktrees to reusable project roots', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    DATA = { ...DATA, allRows: [{
+      code_location: {
+        is_worktree: true,
+        worktree: '/tmp/custom-linked-worktree',
+        main_repo: '/code/custom-project',
+      },
+    }] };
+    LOCATIONS = {
+      nativeOne: { cwd: '/code/hsf-workspace/.claude/worktrees/task-a64367' },
+      nativeTwo: { cwd: '/code/hsf-workspace/.claude/worktrees/task-befd9b/packages/api' },
+      custom: { cwd: '/tmp/custom-linked-worktree/packages/web' },
+      ordinary: { cwd: '/code/personal-investment-plan' },
+    };
+    newSession();
+  });
+
+  await expect(page.locator('#nsCwd')).toHaveValue('/code/hsf-workspace');
+  expect(await page.locator('#nsDlg .nschip').evaluateAll(chips =>
+    chips.map(chip => chip.dataset.cwd))).toEqual([
+    '/code/hsf-workspace',
+    '/code/custom-project',
+    '/code/personal-investment-plan',
+  ]);
+  await expect(page.locator('#nsDlg')).not.toContainText('.claude/worktrees');
+});
+
 test('a persisted typed chat tab resumes through chat instead of Card terminal', async ({ page }) => {
   await mount(page, {
     tabState: {
