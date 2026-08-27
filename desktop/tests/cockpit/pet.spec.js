@@ -66,7 +66,7 @@ test('global pet loads only derived tips and opens chat in the shared work surfa
     } } };
     window.fetch = (url, options = {}) => {
       window.__PET_FETCHES.push({ url: String(url), method: options.method || 'GET' });
-      if (String(url).includes('/api/chat')) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ sid: 'chat-sid', url: 'http://pet.test/term/chat-sid' }) });
+      if (String(url).includes('/api/chat')) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ sid: 'chat-sid', url: 'http://pet.test/term/chat-sid', status: 'running' }) });
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ tips: { tips: [
         { kind: 'curiosity', text: '我会一直显示这句话。' },
         { kind: 'wisdom', text: '点击后已经换了一句。' },
@@ -95,7 +95,7 @@ test('global pet loads only derived tips and opens chat in the shared work surfa
   await page.locator('#chat').click();
   await expect.poll(() => page.evaluate(() => window.__PET_INVOKES.find(item => item.command === 'open_work_surface'))).toEqual({
     command: 'open_work_surface',
-    args: { sid: 'chat-sid', view: 'existing', name: '闲聊', band: 'idle' },
+    args: { sid: 'chat-sid', view: 'existing', name: '闲聊', band: 'running' },
   });
   expect(pageErrors).toEqual([]);
 });

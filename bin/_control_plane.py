@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -504,6 +504,21 @@ class Store:
                       unread INTEGER NOT NULL DEFAULT 0,
                       phase_since TEXT NOT NULL,
                       observed_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE system_tab_activity (
+                      tab_ref TEXT PRIMARY KEY CHECK(
+                        tab_ref IN ('chat::claude','chat::codex')
+                      ),
+                      session_id TEXT NOT NULL UNIQUE,
+                      phase TEXT NOT NULL DEFAULT 'idle' CHECK(
+                        phase IN ('idle','running','needs_user','done_unread')
+                      ),
+                      reason TEXT,
+                      phase_since TEXT NOT NULL,
+                      observed_at TEXT NOT NULL,
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
                       updated_at TEXT NOT NULL
                     );
 
@@ -1169,6 +1184,35 @@ class Store:
                         "project_layout_json TEXT NOT NULL DEFAULT '{}'")
                 con.execute("PRAGMA user_version=12")
                 version = 12
+            if version < 13:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                # Resident chat is a typed Workbench system tab, never a Card.
+                # It still needs a durable hook-driven status for the tab,
+                # workset rail and pet entry. Keep that projection separate
+                # from both Card attention and terminal process ownership.
+                con.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS system_tab_activity (
+                      tab_ref TEXT PRIMARY KEY CHECK(
+                        tab_ref IN ('chat::claude','chat::codex')
+                      ),
+                      session_id TEXT NOT NULL UNIQUE,
+                      phase TEXT NOT NULL DEFAULT 'idle' CHECK(
+                        phase IN ('idle','running','needs_user','done_unread')
+                      ),
+                      reason TEXT,
+                      phase_since TEXT NOT NULL,
+                      observed_at TEXT NOT NULL,
+                      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                      updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                con.execute("PRAGMA user_version=13")
+                version = 13
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -2096,6 +2140,146 @@ class Store:
                 "generation": generation,
                 "attempt_id": attempt["id"] if attempt else card["current_attempt_id"],
             }
+
+    def bind_system_tab_session(
+        self, tab_ref: str, session_id: str, *, observed_at: str | None = None,
+    ) -> bool:
+        """Bind a typed non-Card tab to its current public Session identity.
+
+        Codex chat starts under a launch token and later acquires a real SID.
+        The stable ``chat::<agent>`` row preserves activity across that rekey;
+        Card/session tables remain untouched.
+        """
+        tab_ref = str(tab_ref or "")
+        session_id = str(session_id or "").strip()
+        if tab_ref not in SYSTEM_TAB_REFS:
+            raise ValueError("invalid system tab ref")
+        if not session_id:
+            raise ValueError("system tab session id is required")
+        self.initialize()
+        now = _iso(observed_at)
+        with self.transaction() as con:
+            row = con.execute(
+                "SELECT * FROM system_tab_activity WHERE tab_ref=?", (tab_ref,),
+            ).fetchone()
+            if row and str(row["session_id"]) == session_id:
+                return False
+            # Exact-holder Hooks can be delivered late. Never let an older
+            # token/SID fact replace a newer activity owner.
+            if row and str(now) < str(row["observed_at"]):
+                return False
+            next_revision = int(row["revision"]) + 1 if row else 1
+            event_id = (
+                "system-tab-session::" + tab_ref + "::" + session_id
+                + "::" + str(next_revision)
+            )
+            if row:
+                con.execute(
+                    "UPDATE system_tab_activity SET session_id=?,"
+                    "observed_at=?,revision=revision+1,updated_at=? "
+                    "WHERE tab_ref=?",
+                    (session_id, now, now, tab_ref),
+                )
+            else:
+                con.execute(
+                    "INSERT INTO system_tab_activity"
+                    "(tab_ref,session_id,phase,reason,phase_since,observed_at,"
+                    "revision,updated_at) VALUES(?,?,'idle',NULL,?,?,1,?)",
+                    (tab_ref, session_id, now, now, now),
+                )
+            self._event(
+                con, "SystemTabSessionBound", card_id=None,
+                payload={"tab_ref": tab_ref, "session_id": session_id},
+                event_id=event_id, created_at=now,
+            )
+            return True
+
+    def record_system_tab_activity(
+        self, *, tab_ref: str, session_id: str, phase: str,
+        reason: str | None = None, observed_at: str | None = None,
+        event_id: str | None = None,
+    ) -> bool:
+        """Commit exact-holder activity for a typed non-Card Workbench tab."""
+        tab_ref = str(tab_ref or "")
+        session_id = str(session_id or "").strip()
+        if tab_ref not in SYSTEM_TAB_REFS:
+            raise ValueError("invalid system tab ref")
+        if not session_id:
+            raise ValueError("system tab session id is required")
+        if phase not in {"idle", "running", "needs_user", "done_unread"}:
+            raise ValueError("invalid system tab activity")
+        self.initialize()
+        observed = _iso(observed_at)
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            row = con.execute(
+                "SELECT * FROM system_tab_activity WHERE tab_ref=?", (tab_ref,),
+            ).fetchone()
+            if row and str(observed) < str(row["observed_at"]):
+                self._event(
+                    con, "SystemTabActivityIgnored", card_id=None,
+                    payload={
+                        "tab_ref": tab_ref, "session_id": session_id,
+                        "phase": phase, "reason": reason, "stale": True,
+                    },
+                    event_id=event_id, created_at=observed,
+                )
+                return False
+            changed = bool(
+                not row
+                or str(row["session_id"]) != session_id
+                or str(row["phase"]) != phase
+                or row["reason"] != reason
+            )
+            phase_since = (
+                observed if not row or str(row["phase"]) != phase
+                else str(row["phase_since"])
+            )
+            revision = (int(row["revision"]) + 1 if row and changed else
+                        int(row["revision"]) if row else 1)
+            con.execute(
+                "INSERT INTO system_tab_activity"
+                "(tab_ref,session_id,phase,reason,phase_since,observed_at,"
+                "revision,updated_at) VALUES(?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(tab_ref) DO UPDATE SET "
+                "session_id=excluded.session_id,phase=excluded.phase,"
+                "reason=excluded.reason,phase_since=excluded.phase_since,"
+                "observed_at=excluded.observed_at,revision=excluded.revision,"
+                "updated_at=excluded.updated_at",
+                (
+                    tab_ref, session_id, phase, reason, phase_since,
+                    observed, revision, observed,
+                ),
+            )
+            self._event(
+                con, "SystemTabActivityChanged", card_id=None,
+                payload={
+                    "tab_ref": tab_ref, "session_id": session_id,
+                    "phase": phase, "reason": reason, "changed": changed,
+                },
+                event_id=event_id, created_at=observed,
+            )
+            return changed
+
+    def system_tab_activity(self, tab_ref: str) -> dict[str, Any] | None:
+        if str(tab_ref or "") not in SYSTEM_TAB_REFS:
+            return None
+        self.initialize()
+        with self.connection() as con:
+            return self._row(con.execute(
+                "SELECT * FROM system_tab_activity WHERE tab_ref=?",
+                (str(tab_ref),),
+            ).fetchone())
+
+    def system_tab_session_ids(self) -> list[str]:
+        """Return the bounded current identities of typed non-Card tabs."""
+        self.initialize()
+        with self.connection() as con:
+            rows = con.execute(
+                "SELECT session_id FROM system_tab_activity ORDER BY tab_ref",
+            ).fetchall()
+        return [str(row["session_id"]) for row in rows if row["session_id"]]
 
     def record_attention(self, *, card_id: str, sid: str | None, phase: str,
                          reason: str | None = None, unread: bool | None = None,
@@ -3950,7 +4134,7 @@ class Store:
                       "launch_attempts", "terminal_instances",
                       "terminal_runtime", "terminal_adapter_instances",
                       "terminal_holder_instances",
-                      "attention", "resource_overrides",
+                      "attention", "system_tab_activity", "resource_overrides",
                       "resource_dependency_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}

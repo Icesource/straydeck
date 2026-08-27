@@ -95,7 +95,8 @@
     try{
       const response=await fetch(origin+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const body=await response.json();const sid=body.sid||body.token;if(!response.ok||!body.url||!sid)throw new Error(body.error||'chat unavailable');
-      await invoke('open_work_surface',{sid,view:'existing',name:'闲聊',band:'idle'});
+      const band=['idle','running','needs_you','done_unread'].includes(body.status)?body.status:'idle';
+      await invoke('open_work_surface',{sid,view:'existing',name:'闲聊',band});
     }catch(_){pool=[{kind:'rest',text:'闲聊暂时没打开，过一会儿再试试。'}];index=0;renderAt(0);}
     finally{button.disabled=false;button.textContent='闲聊';}
   }

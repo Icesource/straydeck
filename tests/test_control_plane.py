@@ -44,6 +44,24 @@ def test_schema_initializes_with_wal_and_one_default_workbench(store):
     assert store.audit()["ok"] is True
 
 
+def test_v12_migration_adds_typed_system_tab_activity(tmp_path):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize()
+    with store.transaction() as con:
+        con.execute("DROP TABLE system_tab_activity")
+        con.execute("PRAGMA user_version=12")
+
+    with pytest.raises(ControlPlaneError, match="requires explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+
+    with store.connection() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert con.execute(
+            "SELECT COUNT(*) FROM system_tab_activity"
+        ).fetchone()[0] == 0
+
+
 def test_project_layout_is_revisioned_user_override_and_can_reset(store):
     before = store.workbench()
     moved = store.apply_project_layout(
@@ -619,6 +637,44 @@ def test_terminal_runtime_supports_chat_without_creating_a_card(store):
     assert written["chat-sid"]["card_id"] is None
     assert store.terminal_runtime("new-chat-token")["identity_key"] == "chat-sid"
     assert store.snapshot()["counts"]["cards"] == 0
+    assert store.audit()["ok"] is True
+
+
+def test_typed_chat_activity_is_durable_without_creating_a_card(store):
+    assert store.bind_system_tab_session(
+        "chat::codex", "new-chat-token",
+        observed_at="2026-08-27T08:00:00.000000Z",
+    ) is True
+    initial = store.system_tab_activity("chat::codex")
+    assert initial["phase"] == "idle"
+    assert initial["session_id"] == "new-chat-token"
+
+    assert store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="chat-sid", phase="running",
+        observed_at="2026-08-27T08:00:02.000000Z",
+        event_id="chat-prompt",
+    ) is True
+    # A delayed older Hook cannot roll the typed session backwards.
+    assert store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="chat-sid",
+        phase="done_unread",
+        observed_at="2026-08-27T08:00:01.000000Z",
+        event_id="chat-stale-stop",
+    ) is False
+    assert store.bind_system_tab_session(
+        "chat::codex", "new-chat-token",
+        observed_at="2026-08-27T08:00:01.500000Z",
+    ) is False
+    # Token -> SID binding preserves the already-committed activity.
+    assert store.bind_system_tab_session(
+        "chat::codex", "chat-sid",
+        observed_at="2026-08-27T08:00:03.000000Z",
+    ) is False
+    current = store.system_tab_activity("chat::codex")
+    assert current["phase"] == "running"
+    assert current["session_id"] == "chat-sid"
+    assert store.snapshot()["counts"]["cards"] == 0
+    assert store.snapshot()["counts"]["system_tab_activity"] == 1
     assert store.audit()["ok"] is True
 
 

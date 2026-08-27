@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -310,6 +311,47 @@ def test_resident_chat_survives_authoritative_workbench_reconciliation(
     assert accepted is True
     assert closed["sids"] == ["new-chat-neighbor"]
     assert store.workbench()["open_tab_refs"] == [card["card_id"]]
+
+
+def test_resident_chat_open_reports_typed_activity_without_a_card(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve.shutil, "which", lambda _name: "/usr/bin/tool")
+    monkeypatch.setattr(serve, "_rekey_captured_terminals", lambda: None)
+    monkeypatch.setattr(
+        serve, "_observe_terminal_chain",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            status=serve._terminal_supervisor.HEALTHY,
+        ),
+    )
+    chat_agent = SimpleNamespace(
+        name="codex", cli="codex", available=lambda: True,
+    )
+    monkeypatch.setattr(serve._agent, "agent_for", lambda _name: chat_agent)
+    serve._chat.write_session(
+        tmp_path, "codex", sid="sid-resident-chat",
+        token="new-chat-token", cwd=str(tmp_path),
+    )
+    store = serve._control_store()
+    store.bind_system_tab_session("chat::codex", "sid-resident-chat")
+    store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="sid-resident-chat",
+        phase="running", event_id="chat-running",
+    )
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "sid-resident-chat": {
+            "holder": "tmux", "based": True,
+            "route_key": "sid-resident-chat",
+        },
+    })
+
+    status, payload = _handler()._handle_chat({"agent": "codex"})
+
+    assert status == 200
+    assert payload["sid"] == "sid-resident-chat"
+    assert payload["status"] == "running"
+    assert payload["reused"] is True
+    assert store.snapshot()["counts"]["cards"] == 0
 
 
 def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(

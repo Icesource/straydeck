@@ -49,10 +49,11 @@ class TestPayloadScope(unittest.TestCase):
                 transcript_path=str(Path(directory) / "rollout-hot.jsonl"),
                 event_id="bind-hot-current",
             )
+            store.bind_system_tab_session("chat::codex", "chat-current")
             serve._DASHBOARD_SID_CACHE.update(mtime=-1, sids=frozenset())
             serve._control_terminal_tabs_doc = lambda: {"sids": []}
             try:
-                self.assertTrue({"origin", "current"}.issubset(
+                self.assertTrue({"origin", "current", "chat-current"}.issubset(
                     serve._ui_live_session_ids()
                 ))
             finally:

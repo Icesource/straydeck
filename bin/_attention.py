@@ -268,6 +268,59 @@ def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
     path.unlink(missing_ok=True)
 
 
+def _system_tab_disposition(
+    envelope: dict[str, Any], *,
+    transcript_resolver: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
+    """Reduce one exact-holder non-Card Hook without inventing Card state."""
+    phase = str(envelope.get("phase") or "")
+    event = str(envelope.get("event") or "")
+    agent = str(envelope.get("agent") or "")
+    if agent == "codex" and event == "Stop":
+        age = time.time() - _event_epoch(envelope)
+        settle_remaining = CODEX_STOP_SETTLE_SECS - age
+        if settle_remaining > 0:
+            return {"action": "defer", "retry_after": settle_remaining}
+        transcript_path = str(envelope.get("transcript_path") or "")
+        if not transcript_path and transcript_resolver is not None:
+            try:
+                transcript_path = str(
+                    transcript_resolver(str(envelope.get("sid") or "")) or ""
+                )
+            except Exception:
+                transcript_path = ""
+        terminal_state = codex_task_state(
+            transcript_path, str(envelope.get("turn_id") or "") or None,
+        )
+        if terminal_state == "complete":
+            return {"action": "record", "phase": "done_unread", "reason": None}
+        if terminal_state == "aborted":
+            return {
+                "action": "record", "phase": "needs_user",
+                "reason": "interrupted",
+            }
+        confirm_remaining = CODEX_STOP_CONFIRM_SECS - age
+        if confirm_remaining > 0:
+            return {
+                "action": "defer",
+                "retry_after": min(CODEX_STOP_RETRY_SECS, confirm_remaining),
+            }
+        return {"action": "ignore"}
+    if phase in {"running", "needs_user", "done_unread"}:
+        return {
+            "action": "record", "phase": phase,
+            "reason": envelope.get("reason"),
+        }
+    if phase == "error":
+        return {
+            "action": "record", "phase": "needs_user",
+            "reason": envelope.get("reason") or "error",
+        }
+    # SessionStart/SessionEnd remain identity/audit evidence. In particular,
+    # neither is allowed to manufacture a user-visible idle transition.
+    return {"action": "ignore"}
+
+
 def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
           skip_files: Iterable[str] | None = None,
           identity_resolver: Callable[[dict[str, Any]], dict[str, Any] | None]
@@ -326,6 +379,58 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             resolved: dict[str, Any] = {}
             if identity_resolver is not None:
                 resolved = identity_resolver(envelope) or {}
+                if resolved.get("kind") == "chat":
+                    if (resolved.get("proof") != "current_holder"
+                            or card_id or declared_card_id):
+                        _reject(
+                            path, envelope,
+                            "chat hook is not from the current exact non-Card driver",
+                        )
+                        result["rejected"] += 1
+                        continue
+                    tab_ref = str(resolved.get("tab_ref") or "")
+                    if tab_ref not in {"chat::claude", "chat::codex"}:
+                        raise ValueError("resolved chat hook has no typed tab identity")
+                    bound = store.bind_system_tab_session(
+                        tab_ref, sid,
+                        observed_at=str(envelope.get("observed_at") or _now()),
+                    )
+                    disposition = _system_tab_disposition(
+                        envelope, transcript_resolver=transcript_resolver,
+                    )
+                    if disposition.get("action") == "defer":
+                        if bound:
+                            result["applied"] += 1
+                            changed.append(sid)
+                        result["deferred"] += 1
+                        result["_deferred_files"].append(path.name)
+                        retry_after = float(disposition.get("retry_after") or 0)
+                        current_retry = result.get("_retry_after")
+                        result["_retry_after"] = (
+                            retry_after if current_retry is None
+                            else min(float(current_retry), retry_after)
+                        )
+                        continue
+                    changed_row = bool(bound)
+                    if disposition.get("action") == "record":
+                        changed_row = bool(
+                            store.record_system_tab_activity(
+                                tab_ref=tab_ref, session_id=sid,
+                                phase=str(disposition["phase"]),
+                                reason=disposition.get("reason"),
+                                observed_at=str(
+                                    envelope.get("observed_at") or _now()
+                                ),
+                                event_id=event_id + "::system-tab-activity",
+                            ) or changed_row
+                        )
+                    path.unlink(missing_ok=True)
+                    if changed_row:
+                        result["applied"] += 1
+                        changed.append(sid)
+                    else:
+                        result["deduplicated"] += 1
+                    continue
                 resolved_card_id = str(resolved.get("card_id") or "")
                 # Every event allowed to affect an existing Card must prove the
                 # exact current foreground Driver, not merely repeat a known
@@ -655,10 +760,11 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
 
 def read_statuses(cache_dir: os.PathLike[str] | str,
                   sids: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
-    """Compatibility-export DD-059 Card activity keyed by current raw SID.
+    """Export Card and typed-system-session activity by current raw SID.
 
-    New UI reads CardView directly. This endpoint remains for older clients,
-    but it is strictly a one-way projection and never re-reduces Session state.
+    Card rows remain a one-way DD-059 compatibility projection. Resident chat
+    is deliberately not a Card; its separate typed-tab row is included so the
+    workbench can render one truthful status without entering Card bands.
     """
     db = Path(cache_dir) / "control-plane.sqlite"
     if not db.is_file():
@@ -720,6 +826,25 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
             + from_sql + where,
             args,
         ).fetchall()
+        system_rows = []
+        has_system_activity = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='system_tab_activity'"
+        ).fetchone()
+        if has_system_activity:
+            system_where = ""
+            system_args: list[str] = []
+            if scoped:
+                system_where = " WHERE session_id IN (" + ",".join(
+                    "?" for _ in wanted
+                ) + ")"
+                system_args = wanted
+            system_rows = con.execute(
+                "SELECT tab_ref,session_id,phase,reason,phase_since,"
+                "observed_at,revision,updated_at FROM system_tab_activity"
+                + system_where,
+                system_args,
+            ).fetchall()
     except (OSError, sqlite3.Error):
         return {}
     finally:
@@ -745,5 +870,28 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
             "status_since": row["phase_since"],
             "observed_at": row["observed_at"],
             "started_at": row["started_at"] or row["phase_since"],
+        }
+    for row in system_rows:
+        sid = str(row["session_id"] or "")
+        # A typed non-Card projection must never shadow a real Card projection
+        # even if damaged legacy data somehow reused the same raw SID.
+        if not sid or sid in out:
+            continue
+        tab_ref = str(row["tab_ref"] or "")
+        out[sid] = {
+            "session_id": sid,
+            "kind": "chat",
+            "tab_ref": tab_ref,
+            "card_id": None,
+            "card_revision": row["revision"],
+            "agent": tab_ref.split("::", 1)[1] if "::" in tab_ref else "",
+            "transcript_path": "",
+            "cwd": "",
+            "status": PHASE_TO_STATUS.get(row["phase"], row["phase"]),
+            "reason": row["reason"],
+            "updated_at": row["updated_at"],
+            "status_since": row["phase_since"],
+            "observed_at": row["observed_at"],
+            "started_at": row["phase_since"],
         }
     return out

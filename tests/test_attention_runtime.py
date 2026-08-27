@@ -642,6 +642,106 @@ def test_attention_holder_resolver_requires_current_ledger_and_exact_driver(
     assert state["card"]["activity_turn_id"] == "turn-after-migration"
 
 
+def test_attention_holder_resolver_proves_typed_chat_without_a_card(
+        tmp_path, monkeypatch):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.sync_terminal_runtime({
+        "chat-sid": {
+            "route_key": "chat-sid", "kind": "chat",
+            "session_id": "chat-sid", "holder": "tmux",
+            "holder_namespace": "stray", "name": "stray-chat",
+            "agent": "codex", "pid": 123, "port": 9000,
+            "spawned_at": 1,
+        },
+    })
+    monkeypatch.setattr(serve.shutil, "which", lambda name: "/usr/bin/tmux")
+
+    def run(argv, **_kwargs):
+        if argv[0].endswith("tmux"):
+            return SimpleNamespace(
+                returncode=0, stdout="%9\tstray-chat\t900\n", stderr="",
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "900 1 Mon Aug 11 10:00:00 2026 /bin/zsh\n"
+                "901 900 Mon Aug 11 10:00:01 2026 /usr/bin/codex\n"
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(serve.subprocess, "run", run)
+    resolve = serve._attention_holder_identity_resolver(store)
+
+    identity = resolve({
+        "holder_pane": "%9", "driver_pid": 901, "agent": "codex",
+    })
+    assert identity["kind"] == "chat"
+    assert identity["tab_ref"] == "chat::codex"
+    assert identity["session_id"] == "chat-sid"
+    assert identity["proof"] == "current_holder"
+    assert "card_id" not in identity
+    assert store.snapshot()["counts"]["cards"] == 0
+
+
+def test_typed_chat_hooks_drive_status_and_keep_codex_stop_boundary(
+        tmp_path, monkeypatch):
+    store = Store(tmp_path / "control-plane.sqlite")
+
+    def resolve(_envelope):
+        return {
+            "kind": "chat", "tab_ref": "chat::codex",
+            "session_id": "chat-sid", "holder_id": "holder::chat",
+            "agent": "codex", "proof": "current_holder",
+        }
+
+    _attention.enqueue(
+        tmp_path, sid="chat-sid", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="chat-turn-start", turn_id="turn-chat",
+    )
+    started = _attention.drain(
+        tmp_path, store, identity_resolver=resolve,
+    )
+    assert started["changed_sids"] == ["chat-sid"]
+    status = _attention.read_statuses(tmp_path, {"chat-sid"})["chat-sid"]
+    assert status["kind"] == "chat"
+    assert status["card_id"] is None
+    assert status["status"] == "running"
+    assert store.snapshot()["counts"]["cards"] == 0
+
+    rollout = tmp_path / "rollout.jsonl"
+    rollout.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-chat"},
+    }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="chat-sid", agent="codex",
+        event="Stop", status="done_unread", event_id="chat-stop",
+        turn_id="turn-chat", transcript_path=str(rollout),
+    )
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    waiting = _attention.drain(
+        tmp_path, store, identity_resolver=resolve,
+    )
+    assert waiting["deferred"] == 1
+    assert store.system_tab_activity("chat::codex")["phase"] == "running"
+
+    with rollout.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-chat"},
+        }) + "\n")
+    finished = _attention.drain(
+        tmp_path, store, identity_resolver=resolve,
+    )
+    assert finished["changed_sids"] == ["chat-sid"]
+    status = _attention.read_statuses(tmp_path, {"chat-sid"})["chat-sid"]
+    assert status["status"] == "done_unread"
+    assert status["tab_ref"] == "chat::codex"
+    assert store.snapshot()["counts"]["cards"] == 0
+
+
 def test_new_hook_and_migration_runtime_nonce_share_one_formula():
     expected = exact_runtime_nonce(
         generation=2, agent="codex", driver_pid=701,

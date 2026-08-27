@@ -1826,6 +1826,10 @@
       (SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
   // 闲聊会话不出卡、不进分带；它仍进入工作集导航，所以状态既更新顶栏
   // badge，也进入 dataSig 触发已打开工作面的左翼重绘。
+  function chatStatusBand(sid){
+    const status=(sid&&LIVE[sid]&&LIVE[sid].status)||'idle';
+    return ['idle','running','needs_you','done_unread'].includes(status)?status:'idle';
+  }
   function updateChatBadge(){
     const btn=document.getElementById('tt-chat'); if(!btn) return;
     const r = CHAT_SID ? LIVE[CHAT_SID] : null;
@@ -3605,7 +3609,8 @@
         WORKBENCH.dispatch({type:'TAB_OPEN',sid:chatKey,activate:current});persistTermIntent('open',chatKey);if(!current&&active)persistTermIntent('activate',active);
         updateChatBadge();   // 打开即已读 → 清掉未读点
         if(!current)return;
-        if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:'idle'}))return;
+        const chatBand=['idle','running','needs_you','done_unread'].includes(j.status)?j.status:chatStatusBand(chatKey);
+        if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:chatBand}))return;
         const m=getTermModal();_revealTerm(m);
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
         addTerm(chatKey,j.url,!!j.reused);if(current)setActiveTerm(chatKey);else renderTermTabs(m.dataset.sid);return;
@@ -4562,7 +4567,7 @@
       return h+`</section>`;
     };
     const chatHtml=chatSid=>{
-      const live=LIVE[chatSid]||{},chatBand=['running','needs_you','done_unread'].includes(live.status)?live.status:'idle';
+      const chatBand=chatStatusBand(chatSid);
       const chatLabel=(BANDS.find(b=>b.key===chatBand)||{}).label||'闲置',on=currentIsChat&&chatSid===sid;
       const remove=`<span class="ts-workset-remove" role="button" tabindex="0" title="将闲聊移出工作集；保留常驻会话上下文" aria-label="将闲聊移出工作集" onclick="event.stopPropagation();endTermOne(event,'${esc(chatSid)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();endTermOne(event,'${esc(chatSid)}')}">移出</span>`;
       const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openChat(event)}`;
@@ -4828,7 +4833,7 @@
     tabsEl.innerHTML=views.map(v=>{
       const r=v.r,ts=v.route,nm=r&&r.name?r.name:'';
       const isSub=!!(r&&(r.parent_id||r.parent_session_id)),isOpen=openKeys.has(v.key),on=v.key===activeKey;
-      const icon=`<i class="tt-status ${esc((r&&r.band)||'idle')}"></i>`; // simple prototype-aligned family state dot
+      const icon=`<i class="tt-status ${esc(ts===CHAT_SID?chatStatusBand(ts):((r&&r.band)||'idle'))}"></i>`; // Card band or typed-chat activity
       const lbl=ts===CHAT_SID?t('chat_tab_label','闲聊'):ts.indexOf('new-')===0?t('new_sess_label','新会话'):esc(nm?(nm.length>16?nm.slice(0,16)+'…':nm):ts.slice(0,8));
       const click=ts===CHAT_SID?'openChat(event)':`openTerminal(event,'${esc(ts)}')`;
       const fam=r&&termFamily(ts),root=fam&&fam.root,hasFamily=!!(fam&&(fam.kids||[]).length);

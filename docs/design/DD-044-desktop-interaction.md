@@ -253,6 +253,10 @@ V3-light 的生产对齐约束：顶部 session tab 只承载一级卡片族，�
 Card family、注意力分带或资源归属。但只要它在当前工作集中，就必须与 Card 一样出现在
 左翼持久顺序中，可一跳进入或移出；进入闲聊不得让左右翼消失。右翼展示稳定的会话空态，
 不得为统一视觉而伪造 Card id、父子关系或资源事实。
+闲聊的实时状态使用独立的 typed-system-tab 投影，以 `chat::<agent>` 和当前
+token/SID 绑定。只有精确当前 holder 驱动的 Hook 能改变它，并复用 UI 的
+`idle/running/needs_you/done_unread` 词汇；该投影不得写 Card Attention、不得进入
+Card 分带统计，Codex Stop 仍必须等匹配 rollout `task_complete` 才能完成。
 
 ## 六、铁律(通宵恪守)
 

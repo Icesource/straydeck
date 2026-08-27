@@ -2726,6 +2726,12 @@ def _ui_live_session_ids() -> frozenset[str]:
         store = _control_store()
         if store is not None:
             found.update(store.current_session_ids_for_identities(found))
+            # A Codex chat can bind token -> SID from SessionStart before the
+            # compatibility terminal registry is rekeyed. Its typed activity
+            # table is bounded to two resident tabs, so include those current
+            # identities directly instead of making /api/live depend on a
+            # later /api/terminals poll.
+            found.update(store.system_tab_session_ids())
     except Exception:
         pass
     if _created is not None:
@@ -2793,7 +2799,7 @@ def _empty_attention_result() -> dict:
 
 
 def _attention_holder_identity_resolver(store):
-    """Resolve hook process proof through the current exact tmux holder ledger.
+    """Resolve Card or resident-chat Hook proof through the exact holder ledger.
 
     The hook records only cheap environment/syscall facts. The long-lived serve
     owner performs the tmux query once per drain and accepts a Card only when
@@ -2908,32 +2914,58 @@ def _attention_holder_identity_resolver(store):
             by_name: dict[str, dict] = {}
             ambiguous: set[str] = set()
             for runtime in store.terminal_runtimes():
-                if runtime.get("kind") != "card" or not runtime.get("card_id"):
+                kind = str(runtime.get("kind") or "")
+                if kind not in ("card", "chat"):
+                    continue
+                if kind == "card" and not runtime.get("card_id"):
                     continue
                 holder = holders.get(str(runtime.get("holder_id") or ""))
                 name = str(runtime.get("holder_name") or "")
                 if not holder or not name:
                     continue
-                exact = (
+                exact_process = (
                     str(runtime.get("holder_kind") or "") == "tmux"
                     and str(runtime.get("holder_namespace") or "") == _TMUX_SOCKET
                     and str(holder.get("holder_kind") or "") == "tmux"
                     and str(holder.get("holder_namespace") or "") == _TMUX_SOCKET
                     and str(holder.get("holder_name") or "") == name
-                    and str(holder.get("card_id") or "")
-                    == str(runtime.get("card_id") or "")
-                    and int(holder.get("generation") or -1)
-                    == int(runtime.get("generation") or -2)
+                    and str(holder.get("kind") or "") == kind
                 )
+                if kind == "card":
+                    exact_owner = (
+                        str(holder.get("card_id") or "")
+                        == str(runtime.get("card_id") or "")
+                        and int(holder.get("generation") or -1)
+                        == int(runtime.get("generation") or -2)
+                    )
+                else:
+                    exact_owner = (
+                        not holder.get("card_id")
+                        and runtime.get("card_id") is None
+                        and holder.get("generation") is None
+                        and runtime.get("generation") is None
+                    )
+                exact = exact_process and exact_owner
                 if not exact:
                     continue
                 identity = {
-                    "card_id": str(runtime["card_id"]),
-                    "generation": int(runtime["generation"]),
+                    "kind": kind,
+                    "identity_key": str(runtime.get("identity_key") or ""),
+                    "route_key": str(runtime.get("route_key") or ""),
+                    "session_id": str(runtime.get("session_id") or ""),
                     "holder_id": str(runtime.get("holder_id") or ""),
                     "agent": str(runtime.get("agent") or ""),
                     "proof": "current_holder",
                 }
+                if kind == "card":
+                    identity.update({
+                        "card_id": str(runtime["card_id"]),
+                        "generation": int(runtime["generation"]),
+                    })
+                else:
+                    if identity["agent"] not in ("claude", "codex"):
+                        continue
+                    identity["tab_ref"] = "chat::" + identity["agent"]
                 if name in by_name and by_name[name] != identity:
                     ambiguous.add(name)
                 else:
@@ -2988,7 +3020,10 @@ def _attention_holder_identity_resolver(store):
             "driver_started_at": row[1],
             "driver_command": row[2],
         }
-        existing = live_runtime(str(identity.get("card_id") or ""))
+        existing = (
+            live_runtime(str(identity.get("card_id") or ""))
+            if identity.get("kind") == "card" else None
+        )
         if existing and (
                 int(existing.get("generation") or -1)
                 == int(identity.get("generation") or -2)
@@ -8534,6 +8569,36 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             cwd=cwd)
         _rekey_captured_terminals()
         term_key = sid or token
+        # DD-044: resident chat is a typed Workbench system tab, never a Card.
+        # Bind its public token/SID into the separate activity projection so a
+        # blank terminal has an honest idle state before its first Hook, and a
+        # Codex SessionStart can later rekey the same stable tab without losing
+        # activity. This command deliberately creates no Card or Attention row.
+        chat_status = "idle"
+        control = _control_store()
+        if control is not None:
+            changed = _control_best_effort(
+                lambda: control.bind_system_tab_session(
+                    "chat::" + chat_agent.name, term_key,
+                ),
+                context="bind resident chat activity",
+            )
+            activity = _control_best_effort(
+                lambda: control.system_tab_activity(
+                    "chat::" + chat_agent.name,
+                ),
+                context="read resident chat activity",
+            ) or {}
+            chat_status = {
+                "needs_user": "needs_you",
+            }.get(str(activity.get("phase") or "idle"),
+                  str(activity.get("phase") or "idle"))
+            if changed:
+                _publish_live_status_change()
+        chat_payload = {
+            "sid": sid, "token": token, "agent": chat_agent.name,
+            "status": chat_status,
+        }
         ex = _TERMINALS.get(term_key)
         observation = _observe_terminal_chain(
             ex or {}, force_holder_probe=True, force_adapter_probe=True)
@@ -8543,9 +8608,10 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             and ex.get("holder") == _terminal_holder()
             and ex.get("based")
         ):
-            return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
-                                     "token": token, "agent": chat_agent.name,
-                                     "reused": True})
+            return self._reply(200, {
+                "url": self._term_url(term_key), **chat_payload,
+                "reused": True,
+            })
         if ex and observation.holder_alive:
             if ex.get("pid"):
                 try:
@@ -8571,8 +8637,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _persist_terminal_registry()
             time.sleep(0.4)
             return self._reply(200, {
-                "url": self._term_url(term_key), "sid": sid, "token": token,
-                "agent": chat_agent.name, "reused": True, "reattached": True,
+                "url": self._term_url(term_key), **chat_payload,
+                "reused": True, "reattached": True,
             })
         if ex:
             if ex.get("pid"):
@@ -8647,8 +8713,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 term_key, reserved, keep_holder=False)
             return self._reply(500, {"error": str(error)})
         time.sleep(0.4)
-        return self._reply(200, {"url": self._term_url(term_key), "sid": sid,
-                                 "token": token, "agent": chat_agent.name, "fresh": fresh})
+        return self._reply(200, {
+            "url": self._term_url(term_key), **chat_payload, "fresh": fresh,
+        })
 
     def _handle_new_session(self, body: dict):
         """Start a fresh Agent session in a chosen directory and webterminal.
