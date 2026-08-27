@@ -645,15 +645,15 @@
   body.surface-mode .family-nav-children{position:relative;margin:0 0 0 18px;padding:1px 0 0 8px;border-left:1px solid rgba(126,128,142,.25)}
   body.surface-mode .family-nav-children .tside-item{position:relative;min-height:30px;padding:5px 6px;margin:0;border-radius:5px}
   body.surface-mode .family-nav-children .tside-item::before{display:block;content:'';position:absolute;left:-9px;top:50%;width:8px;height:1px;background:rgba(126,128,142,.30)}
-  /* Family activation changes emphasis and available actions, not the progress
-     sentence: every child already present in the workset stays scannable. */
+  /* Family activation changes emphasis and available actions, not scan data:
+     every child's progress sentence and delivery badge stay visible. */
   body.surface-mode .family-nav-children .tside-item .ts-sub{display:block}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item{min-height:35px;padding-block:6px}
   body.surface-mode .family-nav-group:not(.current){display:block;opacity:.86}
   body.surface-mode .family-nav-group:not(.current):hover{opacity:1}
   body.surface-mode .family-nav-group:not(.current) .family-nav-children{display:block}
   body.surface-mode .family-nav-group:not(.current) .tside-item{min-height:31px;padding-block:4px}
-  body.surface-mode .family-nav-group:not(.current) :is(.ts-rename,.ts-reload,.ts-close,.ts-merge,.mbadge){display:none}
+  body.surface-mode .family-nav-group:not(.current) :is(.ts-rename,.ts-reload,.ts-close,.ts-merge){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .session-nav-group .family-nav-root{min-height:44px}
   body.surface-mode .session-nav-group.current .family-nav-root{background:color-mix(in srgb,var(--run) 12%,transparent)}

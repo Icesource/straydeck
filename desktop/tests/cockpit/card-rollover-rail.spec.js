@@ -194,8 +194,8 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
   await expect(page.locator('.termside .ws-nav-guide')).toContainText('闲聊与 Card 共用一个工作集；任一项都可一跳进入');
   const childRow = page.locator('.termside .tside-item', { hasText: '机动卡' });
 
-  // Activation changes family emphasis, never whether a child's progress is
-  // visible. Another focus family's child is already scannable and opens directly.
+  // Activation changes family emphasis, never whether a child's progress or
+  // delivery state is visible. Another family's child stays directly reachable.
   const otherChildRow = page.locator('.family-nav-group[data-family-id="card::other-parent"] .tside-item', { hasText: '宽屏视觉验收' });
   await expect(page.locator('.family-nav-group[data-family-id="card::other-parent"]')).not.toHaveClass(/current/);
   await expect(otherChildRow.locator('.ts-sub')).toHaveText('终端宽屏进展');
@@ -205,6 +205,8 @@ test('root and child transcript aliases render stable Card tabs and one-hop fami
   await expect(page.locator('.family-nav-group[data-family-id="card::parent-origin"]')).not.toHaveClass(/current/);
   await expect(childRow.locator('.ts-sub')).toHaveText('子卡单击创建');
   await expect(childRow.locator('.ts-sub')).toBeVisible();
+  await expect(childRow.locator('.mbadge')).toHaveText('⎌1');
+  await expect(childRow.locator('.mbadge')).toBeVisible();
   await page.locator('.family-nav-group[data-family-id="card::parent-origin"] .tside-item', { hasText: '机动卡' }).click({ force: true });
 
   // From the current child, one click reaches the root and one click reaches
