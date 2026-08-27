@@ -2196,6 +2196,36 @@ class Store:
                 event_id=event_id, created_at=observed,
             )
 
+    def record_interrupt_candidate(self, *, card_id: str, sid: str,
+                                   generation: int, runtime_id: str,
+                                   turn_id: str, event_id: str | None = None) -> bool:
+        """Audit a UI Esc hint without treating it as a Turn boundary."""
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(card["generation"]) != int(generation):
+                raise StaleGenerationError("interrupt candidate generation is stale")
+            if (str(card["current_session_id"] or "") != sid
+                    or str(card["activity_runtime_id"] or "") != runtime_id
+                    or str(card["activity_turn_id"] or "") != turn_id
+                    or str(card["agent_activity"] or "") != "running"):
+                raise StaleGenerationError("interrupt candidate no longer owns the current Turn")
+            owner = con.execute(
+                "SELECT card_id FROM sessions WHERE sid=?", (sid,),
+            ).fetchone()
+            if not owner or owner["card_id"] != card_id:
+                raise ConflictError(f"session {sid} does not belong to {card_id}")
+            return self._event(
+                con, "TurnInterruptRequested", card_id=card_id,
+                attempt_id=card["current_attempt_id"], generation=generation,
+                payload={"sid": sid, "runtime_id": runtime_id, "turn_id": turn_id},
+                event_id=event_id,
+            )
+
     def upsert_terminal(self, *, terminal_id: str, card_id: str, generation: int,
                         attempt_id: str | None = None, session_id: str | None = None,
                         route_key: str | None = None, holder_phase: str = "unknown",

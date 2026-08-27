@@ -5280,9 +5280,14 @@
   // xterm WebLinksAddon activates inside the ttyd iframe. The patched ttyd page
   // relays that click here because iframe window.open is ignored by Tauri.
   window.addEventListener('message',function(e){
-    var d=e&&e.data;if(!d||d.type!=='stray-open-external'||!/^https?:\/\//i.test(d.url||''))return;
-    var trusted=[...document.querySelectorAll('iframe.termframe')].some(function(f){return f.contentWindow===e.source;});
-    if(trusted)openExternalUrl(d.url);
+    var d=e&&e.data;if(!d)return;
+    var frame=[...document.querySelectorAll('iframe.termframe')].find(function(f){return f.contentWindow===e.source;});
+    if(!frame)return;
+    if(d.type==='stray-open-external'&&/^https?:\/\//i.test(d.url||'')){openExternalUrl(d.url);return;}
+    if(d.type==='stray-turn-interrupt-candidate'){
+      var sid=frame.dataset.sid||'';if(!sid)return;
+      fetch(ORIGIN+'/api/cards/interrupt-candidate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:sid,event_id:'turn-interrupt::'+sid+'::'+Date.now()})}).catch(function(){});
+    }
   });
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────

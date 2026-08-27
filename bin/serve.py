@@ -130,6 +130,7 @@ import _terminal_supervisor
 import _serve_owner
 import _session_recovery
 import _artifact_images
+import _turn_interrupt
 
 
 def _control_store():
@@ -4117,7 +4118,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "10-number-row-insert-text"
+    PATCH_REV = "11-turn-interrupt-candidate"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -4169,6 +4170,10 @@ def _ttyd_patched_index():
             # reach the app. Plain Ctrl-C (no selection, or no shift) falls through to
             # claude as SIGINT — interrupt must keep working.
             "if(t.attachCustomKeyEventHandler){t.attachCustomKeyEventHandler(function(e){"
+            "if(e.type==='keydown'&&e.key==='Escape'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){"
+            "var now=Date.now();if(!window.__strayEscAt||now-window.__strayEscAt>750){"
+            "window.__strayEscAt=now;if(window.parent&&window.parent!==window){"
+            "window.parent.postMessage({type:'stray-turn-interrupt-candidate'},'*');}}}"
             "if(e.type==='keydown'&&(e.metaKey||(e.ctrlKey&&e.shiftKey))&&(e.key==='c'||e.key==='C')){"
             "var s='';try{s=t.getSelection();}catch(_){}if(s){cp(s);return false;}}"
             "return true;});}"
@@ -6465,6 +6470,30 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception as error:
             return self._reply(500, {"error": str(error)})
 
+    def _handle_turn_interrupt_candidate(self, body: dict):
+        """Confirm one terminal Esc against durable Codex rollout evidence."""
+        sid = str(body.get("sid") or "")
+        event_id = str(body.get("event_id") or "")
+        if not sid or not event_id:
+            return self._reply(400, {"error": "sid and event_id are required"})
+        store = _control_store()
+        if store is None or _attention is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        try:
+            result = _turn_interrupt.confirm_candidate(
+                store, sid=sid, transcript_resolver=_session_jsonl_path,
+                task_state=_attention.codex_task_state, event_id=event_id,
+            )
+            if result.get("confirmed"):
+                _publish_live_status_change()
+            return self._reply(200, result)
+        except (_control_plane.StaleGenerationError,
+                _control_plane.StaleRevisionError,
+                _control_plane.ConflictError) as error:
+            return self._reply(409, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+
     def _control_card_id_from_query(self) -> str:
         from urllib.parse import parse_qs
         query = parse_qs(urlparse(self.path).query)
@@ -7580,6 +7609,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/complete-card": "_handle_complete_card",
         "/api/continue-card": "_handle_continue_card",
         "/api/cards/acknowledge-result": "_handle_acknowledge_result",
+        "/api/cards/interrupt-candidate": "_handle_turn_interrupt_candidate",
         "/api/term-theme": "_handle_term_theme",
         "/api/park": "_handle_park",
         "/api/unpark": "_handle_unpark",
