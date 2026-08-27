@@ -593,7 +593,7 @@ pub fn run() {
                 // board window. Overlay windows are never created in this
                 // process, so hiding the board cannot alter their activation
                 // policy or Space.
-                let main = WebviewWindowBuilder::new(
+                let mut main_builder = WebviewWindowBuilder::new(
                     app,
                     tray::MAIN_LABEL,
                     WebviewUrl::External(base_url.parse().expect("valid serve url")),
@@ -601,8 +601,16 @@ pub fn run() {
                 .title("claude-stray")
                 .inner_size(1180.0, 800.0)
                 .min_inner_size(720.0, 480.0)
-                .visible(false)
-                .build()?;
+                .visible(false);
+                if role_uses_dashboard_html_drag_drop(role) {
+                    // Tauri's native file-drop handler consumes the macOS
+                    // NSDraggingDestination callbacks before WKWebView can
+                    // deliver HTML dragstart/dragover/drop.  The dashboard
+                    // owns in-page Card/work-line dragging and does not accept
+                    // native file drops, so leave those callbacks to WebKit.
+                    main_builder = main_builder.disable_drag_drop_handler();
+                }
+                let main = main_builder.build()?;
                 platform::allow_native_fullscreen(&main);
                 let main_for_close = main.clone();
                 let combined = role == DesktopRole::Combined;
@@ -1783,6 +1791,10 @@ fn role_owns_resource_viewer(role: DesktopRole) -> bool {
     role.capabilities().owns_overlay
 }
 
+fn role_uses_dashboard_html_drag_drop(role: DesktopRole) -> bool {
+    matches!(role, DesktopRole::Board | DesktopRole::Combined)
+}
+
 /// 切 app 激活策略。true=Regular(大看板 = 普通主应用窗:Dock 图标 + Cmd+Tab + 原生全屏,
 /// 不浮在别人全屏上);false=Accessory(工作面浮到外部 app 全屏之上 + 成 key 打字不跳桌面)。
 /// 灵动岛是非激活面板 + canJoinAllSpaces,浮全屏与策略无关,两态下都常驻。
@@ -1864,7 +1876,9 @@ fn dashboard_work_surface_presentation(
 
 #[cfg(test)]
 mod resource_viewer_tests {
-    use super::{resource_url, role_owns_resource_viewer};
+    use super::{
+        resource_url, role_owns_resource_viewer, role_uses_dashboard_html_drag_drop,
+    };
     use crate::desktop_role::DesktopRole;
 
     #[test]
@@ -1880,6 +1894,13 @@ mod resource_viewer_tests {
         assert!(role_owns_resource_viewer(DesktopRole::Overlay));
         assert!(role_owns_resource_viewer(DesktopRole::Combined));
         assert!(!role_owns_resource_viewer(DesktopRole::Board));
+    }
+
+    #[test]
+    fn dashboard_leaves_native_drag_callbacks_to_webkit() {
+        assert!(role_uses_dashboard_html_drag_drop(DesktopRole::Board));
+        assert!(role_uses_dashboard_html_drag_drop(DesktopRole::Combined));
+        assert!(!role_uses_dashboard_html_drag_drop(DesktopRole::Overlay));
     }
 }
 
