@@ -11,7 +11,7 @@ Turn, terminal, resource, transcript and command ownership so it is safe to
 open in the isolated Docker testbox.
 
 ``analysis_json`` supplies the AI-owned Work Map and optional logical project
-assignment.  Its shape is:
+assignment. It may be a raw ``work-map.json`` snapshot, or the richer shape:
 
     {
       "snapshot_label": "...",
@@ -151,7 +151,11 @@ def seed() -> None:
         raise SystemExit(f"target cache is not empty: {TARGET}")
 
     analysis = json.loads(ANALYSIS_PATH.read_text(encoding="utf-8"))
-    work_map = analysis["work_map_snapshot"]
+    if "work_map_snapshot" in analysis:
+        work_map = analysis["work_map_snapshot"]
+    else:
+        work_map = analysis
+        analysis = {"work_map_snapshot": work_map}
     work_map.setdefault("schema_version", 1)
     work_map.setdefault("prompt_version", 1)
     project_assignments = analysis.get("project_assignments", {})

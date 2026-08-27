@@ -57,14 +57,15 @@ const snapshot = {
     goals: [{ goal_id: 'goal-shell', title: '稳定的原生工作入口',
       outcome: '工作面与中文输入在真实 Space 中保持可用',
       assessment: '浏览器契约已绿，当前等待真机候选窗验收。',
-      members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' }] }],
+      members: [{ family_id: 'family-shell', role: '负责原生输入与焦点验收' },
+        { family_id: 'sealed::shell-acceptance', role: '保留已完成的浏览器验收证据' }] }],
     independent_family_ids: [],
   }],
   // Global assessments remain reasoning/audit data. An independent Card does
   // not get another visible AI explanation above its own triage summary.
-  family_assessments: [{ family_id: 'family-ux', subject_label: 'Stray 导航', action_phrase: '验证三表面同构', contribution: '统一交互',
+  family_assessments: [{ family_id: 'family-ux', subject_label: 'Stray 导航', action_phrase: '验证三表面同构', phase: 'development', contribution: '统一交互',
     diagnosis: { kind: 'advancing', text: '正在真实前端验证三表面同构。' } },
-  { family_id: 'family-reading', subject_label: '阅读队列', action_phrase: '挑选本周精读', contribution: '建立每周精读输入节奏',
+  { family_id: 'family-reading', subject_label: '阅读队列', action_phrase: '挑选本周精读', phase: 'exploration', contribution: '建立每周精读输入节奏',
     diagnosis: { kind: 'waiting', text: '本周候选材料已经收齐，等待选择三篇。' } }],
   relations: [{ from_family_id: 'family-life', to_family_id: 'family-ux', type: 'validates', text: '生命周期边界验证子卡状态不会覆盖父卡。' }],
   portfolio_suggestions: [],
@@ -86,7 +87,14 @@ test.beforeEach(async ({ page }) => {
     window.__workMapRefreshBodies = [];
     window.__tabIntents = [];
     window.__projectLayoutBodies = [];
+    window.__worklineLayoutBodies = [];
+    window.__worklineStaleOnce = false;
     let projectLayout = {}, projectLayoutRevision = 0;
+    let worklineLayout = {}, worklineLayoutRevision = 0;
+    window.__setWorklineLayout = value => {
+      worklineLayout = value || {};
+      worklineLayoutRevision++;
+    };
     let tabSids = tabs.map(t => t.sid), activeTab = 'sid-ux';
     window.fetch = (url, options = {}) => {
       const value = String(url);
@@ -101,11 +109,20 @@ test.beforeEach(async ({ page }) => {
         },
         project_layout: projectLayout,
         project_layout_revision: projectLayoutRevision,
+        workline_layout: worklineLayout,
+        workline_layout_revision: worklineLayoutRevision,
       });
       if (value.includes('/api/project-layout') && options.method === 'POST') {
         const body=JSON.parse(options.body||'{}');window.__projectLayoutBodies.push(body);projectLayoutRevision++;
         if(body.reset)projectLayout={};else projectLayout={tiers:{...(projectLayout.tiers||{}),[body.project_key]:body.tier},orders:{main:body.main_order,side:body.side_order}};
         return ok({ok:true,project_layout:projectLayout,revision:projectLayoutRevision});
+      }
+      if (value.includes('/api/workline-layout') && options.method === 'POST') {
+        const body=JSON.parse(options.body||'{}');window.__worklineLayoutBodies.push(body);
+        if(window.__worklineStaleOnce){window.__worklineStaleOnce=false;worklineLayoutRevision++;return Promise.resolve({ok:false,status:409,json:()=>Promise.resolve({error:'stale_revision',detail:`expected revision ${body.expected_revision}, current ${worklineLayoutRevision}`,workline_layout:worklineLayout,revision:worklineLayoutRevision})});}
+        worklineLayoutRevision++;
+        worklineLayout={version:1,projects:{'claude-stray':{groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux','family-reading']}],independent_family_ids:[]}}};
+        return ok({ok:true,workline_layout:worklineLayout,revision:worklineLayoutRevision});
       }
       if (value.includes('/api/terminal-tabs')) {
         const body=options.body&&JSON.parse(options.body||'{}')||{};
@@ -148,33 +165,58 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(thread).toHaveAttribute('title', /沿同一脉络理解全局.*生命周期边界正在验证.*生命周期边界验证子卡状态不会覆盖父卡/);
   await expect(thread.locator('.row[data-id="family-ux"]')).toHaveCount(1);
   await expect(thread.locator('.row[data-id="family-life"]')).toHaveCount(1);
-  const direct=project.locator('.work-direct-cards[data-family-id="family-reading"]');
-  await expect(direct.locator('.row[data-id="family-reading"]')).toHaveCount(1);
+  const other=project.locator('.work-thread.work-other');
+  await expect(other.locator('.work-thread-title')).toHaveText('独立工作');
+  await expect(other.locator('.row[data-id="family-reading"]')).toHaveCount(1);
   await expect(project.getByText('建立每周精读输入节奏')).toHaveCount(0);
   // The project row is a scan surface: identity stays in the Card title, state
   // stays in the icon, and the same compact global judgment used by the map
   // answers what the family is doing. Full per-card evidence remains native.
   const familyRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
-  await expect(familyRow.locator('.mid')).toHaveText('验证三表面同构');
+  await expect(familyRow.locator('.mid .rtext')).toHaveText('验证三表面同构');
+  await expect(familyRow.locator('.mid .phase-note')).toHaveText('开发');
   await expect(familyRow.locator('.mid')).toHaveAttribute('title', /三个表面正在验证/);
   await expect(familyRow.locator('.mid')).not.toContainText('正在真实前端验证三表面同构');
   // A returned/needs-user lifecycle fact stays ambient in the project view:
   // it cannot replace the AI's useful scan phrase or paint the whole row.
   const readingRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-reading"]');
   await expect(readingRow.locator('.mid .rtext')).toHaveText('挑选本周精读');
+  await expect(readingRow.locator('.mid .phase-note')).toHaveText('探索');
   await expect(readingRow.locator('.mid .state-note')).toHaveText('· 待续');
   await expect(readingRow.locator('.mid')).not.toContainText('待你决定下一步');
   const readingStyle=await readingRow.evaluate(el=>({background:getComputedStyle(el).backgroundColor,shadow:getComputedStyle(el).boxShadow}));
   expect(readingStyle.background).toBe('rgba(0, 0, 0, 0)');
   expect(readingStyle.shadow).toBe('none');
+  expect(await readingRow.locator('.ndot .core').evaluate(el=>{
+    const probe=document.createElement('i');probe.style.color='var(--done)';document.body.appendChild(probe);
+    const matches=getComputedStyle(el).backgroundColor===getComputedStyle(probe).color;probe.remove();return matches;
+  })).toBe(true);
   const resultRow=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-life"]');
   await expect(resultRow.locator('.mid .rtext')).toHaveText('边界回归已完成');
   await expect(resultRow.locator('.mid .state-note')).toHaveText('· 新结果');
   expect(await resultRow.evaluate(el=>getComputedStyle(el).boxShadow)).toBe('none');
+  expect(await resultRow.locator('.rdot').evaluate(el=>{
+    const probe=document.createElement('i');probe.style.color='var(--needs)';document.body.appendChild(probe);
+    const matches=getComputedStyle(el,'::before').backgroundColor===getComputedStyle(probe).color;probe.remove();return matches;
+  })).toBe(true);
+  // The status lens changes only grouping/order. It reuses the exact same Card
+  // content resolver instead of replacing scan copy with lifecycle wording.
+  await page.locator('#viewtog button[data-v="attention"]').click();
+  const attentionReading=page.locator('.band[data-band="needs_you"] .row[data-id="family-reading"]');
+  await expect(attentionReading.locator('.mid .rtext')).toHaveText('挑选本周精读');
+  await expect(attentionReading.locator('.mid .phase-note')).toHaveText('探索');
+  await expect(attentionReading.locator('.mid .state-note')).toHaveText('· 待续');
+  await expect(attentionReading.locator('.mid')).not.toContainText('待你决定下一步');
+  await page.locator('#viewtog button[data-v="project"]').click();
   await expect(page.locator('.map-diagnosis')).toHaveCount(0);
-  // A one-family project remains one direct Card, without a ceremonial line.
-  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-thread')).toHaveCount(0);
-  await expect(page.locator('.proj[data-ws="desktop-shell"] .work-direct-cards .row[data-id="family-shell"]')).toHaveCount(1);
+  // A multi-member goal remains visible when only one live Card is left; the
+  // sealed member is summarized as delivery context, not rendered as a Card.
+  const shellProject=page.locator('.proj[data-ws="desktop-shell"]');
+  await page.locator('.mnode[data-ws="desktop-shell"]').click();
+  await expect(shellProject.locator('.work-thread')).toHaveCount(1);
+  await expect(shellProject.locator('.work-thread-title')).toHaveText('稳定的原生工作入口');
+  await expect(shellProject.locator('.work-thread-count')).toHaveText('1 会话 · 1 交付结果');
+  await expect(shellProject.locator('.row[data-id="family-shell"]')).toHaveCount(1);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mchild-dot')).toHaveCount(2);
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-subject')).toHaveText('Stray 导航');
   await expect(page.locator('.mfamily-leaf[data-family-id="family-ux"] .mleaf-action')).toHaveText('验证三表面同构');
@@ -194,11 +236,10 @@ test('Work Map enriches the native project view instead of replacing its grammar
   await expect(page.locator('.mbranch[data-ws="claude-stray"] .mline-head').first())
     .toHaveAttribute('title', /子卡状态不会覆盖父卡/);
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
-  await page.locator('.mnode[data-ws="desktop-shell"]').click();
-  await expect(page.locator('.proj[data-ws="desktop-shell"]')).not.toHaveClass(/collapsed/);
+  await expect(shellProject).not.toHaveClass(/collapsed/);
   await expect(page.locator('.mbranch.focused')).toHaveCount(0);
   // The mindmap remains the compact project/family overview.
-  await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定、轻量的 macOS 工作入口');
+  await expect(page.locator('.mnode[data-ws="desktop-shell"] .mgoal')).toHaveText('稳定的原生工作入口');
   await expect(page.locator('.mnode .sic')).toHaveCount(0);
   await expect(page.getByText(/重要度|now|later/)).toHaveCount(0);
 
@@ -237,9 +278,260 @@ test('AI tiers yield to cross-zone drag and empty zones remain resettable', asyn
   await expect(side.locator('.proj')).toHaveAttribute('data-ws','desktop-shell');
 });
 
+test('a card can be dragged from its body onto any grouped card', async ({ page }) => {
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.family-board-item[data-family-id="family-reading"]');
+  const target=project.locator('.family-board-item[data-family-id="family-ux"] .row');
+  await expect(source).toHaveAttribute('draggable','true');
+  await source.dragTo(target);
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  const command=await page.evaluate(()=>window.__worklineLayoutBodies[0]);
+  expect(command).toMatchObject({
+    action:'move_family', project_key:'claude-stray',
+    family_id:'family-reading', target_family_id:'family-ux',
+  });
+  await expect(project.locator('.work-thread[data-goal-id="goal-cockpit"] .family-board-item')).toHaveCount(3);
+  await expect(project.locator('.work-other')).toHaveCount(0);
+});
+
+test('card-on-card forms a new pair across two existing work lines', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[
+        {id:'goal-life',title:'生命周期',outcome:'',family_ids:['family-life']},
+        {id:'goal-ux',title:'导航体验',outcome:'',family_ids:['family-ux']},
+      ],
+      independent_family_ids:['family-reading'],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await project.locator('.family-board-item[data-family-id="family-life"]')
+    .dragTo(project.locator('.family-board-item[data-family-id="family-ux"] .row'));
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'move_family', project_key:'claude-stray',
+    family_id:'family-life', target_family_id:'family-ux',
+  });
+});
+
+test('card-on-card still forms a new pair inside the same work line', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux','family-reading']}],
+      independent_family_ids:[],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await project.locator('.family-board-item[data-family-id="family-reading"]')
+    .dragTo(project.locator('.family-board-item[data-family-id="family-ux"] .row'));
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'move_family', project_key:'claude-stray',
+    family_id:'family-reading', target_family_id:'family-ux',
+  });
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).not.toHaveProperty('position');
+});
+
+test('card center and card gap expose distinct grouping and reorder feedback', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux','family-reading']}],
+      independent_family_ids:[],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.family-board-item[data-family-id="family-reading"]');
+  const gap=project.locator('.family-drop-line[data-group-id="goal-cockpit"][data-index="1"]');
+  const nextRow=project.locator('.family-board-item[data-family-id="family-ux"] > .row');
+  const beforeTop=await nextRow.evaluate(el=>el.getBoundingClientRect().top);
+  const transfer=await page.evaluateHandle(()=>new DataTransfer());
+  await source.dispatchEvent('dragstart',{dataTransfer:transfer});
+  await gap.dispatchEvent('dragover',{dataTransfer:transfer});
+  await expect(gap).toHaveClass(/family-gap-target/);
+  await expect.poll(()=>gap.evaluate(el=>parseFloat(getComputedStyle(el).height))).toBeGreaterThanOrEqual(32);
+  await expect.poll(()=>nextRow.evaluate(el=>el.getBoundingClientRect().top)).toBeGreaterThan(beforeTop+12);
+  expect(await gap.evaluate(el=>getComputedStyle(el,'::before').content)).toContain('调整顺序');
+  await source.dispatchEvent('dragend',{dataTransfer:transfer});
+
+  const transfer2=await page.evaluateHandle(()=>new DataTransfer());
+  const target=project.locator('.family-board-item[data-family-id="family-life"]');
+  const rowAfterTarget=project.locator('.family-board-item[data-family-id="family-ux"] > .row');
+  const beforePairTop=await rowAfterTarget.evaluate(el=>el.getBoundingClientRect().top);
+  await source.dispatchEvent('dragstart',{dataTransfer:transfer2});
+  await target.locator(':scope > .row').dispatchEvent('dragover',{dataTransfer:transfer2});
+  await expect(target).toHaveClass(/card-drop-target/);
+  await expect.poll(()=>target.evaluate(el=>parseFloat(getComputedStyle(el).paddingBottom))).toBeGreaterThanOrEqual(40);
+  await expect.poll(()=>rowAfterTarget.evaluate(el=>el.getBoundingClientRect().top)).toBeGreaterThan(beforePairTop+30);
+  await expect(target.locator('xpath=ancestor::section[contains(@class,"work-thread")]')).not.toHaveClass(/workline-drop-target/);
+  expect(await target.locator(':scope > .row').evaluate(el=>getComputedStyle(el,'::after').content)).toContain('松开：两张卡单独组成新工作线');
+  await source.dispatchEvent('dragend',{dataTransfer:transfer2});
+});
+
+test('an exact two-card work line is not redundantly recreated', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-pair',title:'稳定工作线',outcome:'',family_ids:['family-life','family-ux']}],
+      independent_family_ids:['family-reading'],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.family-board-item[data-family-id="family-life"]');
+  const target=project.locator('.family-board-item[data-family-id="family-ux"]');
+  await expect(source).toHaveAttribute('data-group-size','2');
+  const transfer=await page.evaluateHandle(()=>new DataTransfer());
+  await source.dispatchEvent('dragstart',{dataTransfer:transfer});
+  await target.locator(':scope > .row').dispatchEvent('dragover',{dataTransfer:transfer});
+  await expect(target).not.toHaveClass(/card-drop-target/);
+  await target.locator(':scope > .row').dispatchEvent('drop',{dataTransfer:transfer});
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies)).toEqual([]);
+});
+
+test('dropping on a work-line header remains the join-existing-group gesture', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux']}],
+      independent_family_ids:['family-reading'],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await project.locator('.family-board-item[data-family-id="family-reading"]')
+    .dragTo(project.locator('.work-thread[data-goal-id="goal-cockpit"] .work-thread-head'));
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'move_family', project_key:'claude-stray',
+    family_id:'family-reading', target_group_id:'goal-cockpit',
+  });
+});
+
+test('one stale work-line revision rebases and retries without alarming the user', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux']}],
+      independent_family_ids:['family-reading'],
+    }}});
+    window.__worklineStaleOnce=true;
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await project.locator('.family-board-item[data-family-id="family-reading"]')
+    .dragTo(project.locator('.work-thread[data-goal-id="goal-cockpit"] .work-thread-head'));
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(2);
+  const bodies=await page.evaluate(()=>window.__worklineLayoutBodies);
+  expect(bodies[1].expected_revision).toBe(bodies[0].expected_revision+1);
+  expect(bodies[1].event_id).toBe(bodies[0].event_id);
+  await expect(page.locator('#toast')).not.toContainText('工作线保存失败');
+});
+
+test('cards can be reordered inside one work line with a readable insertion target', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-cockpit',title:'统一注意力驾驶舱',outcome:'',family_ids:['family-life','family-ux','family-reading']}],
+      independent_family_ids:[],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.family-board-item[data-family-id="family-life"]');
+  const target=project.locator('.family-drop-line[data-group-id="goal-cockpit"][data-index="3"]');
+  await source.dragTo(target);
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'move_family', project_key:'claude-stray',
+    family_id:'family-life', target_group_id:'goal-cockpit', index:3,
+  });
+  const gutter=project.locator('.family-drop-line').first();
+  expect(await gutter.evaluate(el=>parseFloat(getComputedStyle(el).height))).toBeGreaterThanOrEqual(16);
+});
+
+test('the whole work-line header can reorder work lines', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[
+        {id:'goal-one',title:'生命周期边界',outcome:'',family_ids:['family-life','family-ux']},
+        {id:'goal-two',title:'知识输入',outcome:'',family_ids:['family-reading']},
+      ],
+      independent_family_ids:[],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.work-thread[data-goal-id="goal-one"]');
+  const target=project.locator('.workline-drop-line[data-index="2"]');
+  await expect(source).not.toHaveAttribute('draggable','true');
+  await expect(source.locator(':scope > .work-thread-head')).toHaveAttribute('draggable','true');
+  await source.locator(':scope > .work-thread-head').dragTo(target);
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'reorder_group', project_key:'claude-stray',
+    group_id:'goal-one', index:2, after_group_id:'goal-two',
+  });
+});
+
+test('work-line gaps expand and anchor ordering to visible neighbour ids', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[
+        {id:'hidden-memory',title:'历史工作线',outcome:'',family_ids:[]},
+        {id:'goal-one',title:'生命周期边界',outcome:'',family_ids:['family-life','family-ux']},
+        {id:'goal-two',title:'知识输入',outcome:'',family_ids:['family-reading']},
+      ],
+      independent_family_ids:[],
+    }}});
+    await loadData();
+  });
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  const source=project.locator('.work-thread[data-goal-id="goal-two"] > .work-thread-head');
+  const target=project.locator('.workline-drop-line[data-index="0"]');
+  const first=project.locator('.work-thread[data-goal-id="goal-one"]');
+  const beforeTop=await first.evaluate(el=>el.getBoundingClientRect().top);
+  const transfer=await page.evaluateHandle(()=>new DataTransfer());
+  await source.dispatchEvent('dragstart',{dataTransfer:transfer});
+  await target.dispatchEvent('dragover',{dataTransfer:transfer});
+  await expect(target).toHaveClass(/workline-gap-target/);
+  await expect.poll(()=>target.evaluate(el=>parseFloat(getComputedStyle(el).height))).toBeGreaterThanOrEqual(38);
+  await expect.poll(()=>first.evaluate(el=>el.getBoundingClientRect().top)).toBeGreaterThan(beforeTop+18);
+  expect(await target.evaluate(el=>getComputedStyle(el,'::before').content)).toContain('调整工作线顺序');
+  await target.dispatchEvent('drop',{dataTransfer:transfer});
+  await expect.poll(()=>page.evaluate(()=>window.__worklineLayoutBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__worklineLayoutBodies[0])).toMatchObject({
+    action:'reorder_group', project_key:'claude-stray', group_id:'goal-two',
+    before_group_id:'goal-one', index:0,
+  });
+});
+
+test('a newly formed work line appears immediately while its name resolves', async ({ page }) => {
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-new',title:'新工作线',naming_state:'pending',outcome:'',family_ids:['family-life','family-ux']}],
+      independent_family_ids:['family-reading'],
+    }}});
+    await loadData();
+  });
+  const group=page.locator('.work-thread[data-goal-id="goal-new"]');
+  await expect(group.locator('.work-thread-title')).toHaveText('新工作线');
+  await expect(group.locator('.work-thread-name-state')).toHaveText('AI 命名中');
+
+  await page.evaluate(async()=>{
+    window.__setWorklineLayout({version:1,projects:{'claude-stray':{
+      groups:[{id:'goal-new',title:'Stray 生命周期与导航',outcome:'',family_ids:['family-life','family-ux']}],
+      independent_family_ids:['family-reading'],
+    }}});
+    await loadData();
+  });
+  await expect(group.locator('.work-thread-title')).toHaveText('Stray 生命周期与导航');
+  await expect(group.locator('.work-thread-name-state')).toHaveCount(0);
+});
+
 test('scan copy stays readable and preserves full evidence behind progressive disclosure', async ({ page }) => {
   const root=page.locator('.proj[data-ws="claude-stray"] .row[data-id="family-ux"]');
-  await expect(root.locator('.mid')).toHaveText('验证三表面同构');
+  await expect(root.locator('.mid .rtext')).toHaveText('验证三表面同构');
+  await expect(root.locator('.mid .phase-note')).toHaveText('开发');
+  await expect(root.locator('.mid .state-note.child-running')).toHaveText('· 1 个子卡处理中');
 
   const child=page.locator('.proj[data-ws="claude-stray"] .subrow[data-card-id="child-board"]');
   const childScan=await child.locator('.sr-prog').innerText();
@@ -263,10 +555,13 @@ test('scan copy stays readable and preserves full evidence behind progressive di
     expect(item.fontSize,`${item.selector} font size`).toBeGreaterThanOrEqual(9.5);
   }
 
-  // Attention still answers the live triage question. A low-frequency global
-  // Work Map phrase must not overwrite the parent's own current lifecycle.
+  // Attention changes the grouping, not the Card content. The shared scan
+  // phrase remains primary while exact child activity survives as a weak note.
   await page.locator('#viewtog button[data-v="attention"]').click();
-  await expect(page.locator('.row[data-id="family-ux"] .mid')).toContainText('子卡处理中 · 主卡闲置');
+  const attentionRoot=page.locator('.row[data-id="family-ux"] .mid');
+  await expect(attentionRoot.locator('.rtext')).toHaveText('验证三表面同构');
+  await expect(attentionRoot.locator('.phase-note')).toHaveText('开发');
+  await expect(attentionRoot.locator('.state-note.child-running')).toHaveText('· 1 个子卡处理中');
 });
 
 test('one stable AI order drives projects, families, children and the mindmap', async ({ page }) => {
@@ -330,9 +625,27 @@ test('a topology-stale map is waiting for convergence, not shown as an AI failur
   await expect(control.locator('.wm-refresh')).toHaveText('立即梳理');
 });
 
+test('one project can request a complete AI regroup without clearing first', async ({ page }) => {
+  const project=page.locator('.proj[data-ws="claude-stray"]');
+  await project.evaluate(el=>el.classList.remove('collapsed'));
+  const button=project.locator('.project-regroup');
+  await expect(button).toHaveText('重新分组');
+  await button.click();
+  await expect(page.locator('#cfDlg h3')).toHaveText('完整重新分组「Stray 注意力驾驶舱」？');
+  await expect(page.locator('#cfDlg .nssub')).toContainText('现有分组会保留到新结果成功完成');
+  await page.locator('#cfYes').click();
+  await expect.poll(()=>page.evaluate(()=>window.__workMapRefreshBodies.length)).toBe(1);
+  expect(await page.evaluate(()=>window.__workMapRefreshBodies[0])).toEqual({
+    scope:'work_map',regroup_project_key:'claude-stray',
+  });
+  await expect(project.locator('.work-thread[data-goal-id="goal-cockpit"]')).toBeVisible();
+  await expect(project.locator('.project-regroup')).toHaveText('AI 分组中');
+});
+
 test('a collapsed project still exposes child state and opens that child in one click', async ({ page }) => {
   const project = page.locator('.proj[data-ws="desktop-shell"]');
   await expect(project).toHaveClass(/collapsed/);
+  await expect(project.locator('.project-regroup')).toBeVisible();
   const child = project.locator('.pstrip .mchild-dot[data-card-id="child-ime"]');
   await expect(child).toBeVisible();
   await expect(child).toHaveAttribute('title', /处理中|working/);

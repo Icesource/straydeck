@@ -75,7 +75,17 @@ Card 进入 `idle / snoozed / archived`。未确认时，UI 必须使用“似�
 - 两个以上 family 有清楚的共同 outcome，或用户明确建立过目标，才生成目标节点；
 - 单个 family 没有可复用的项目目标时，直接列在项目的“独立任务”中；
 - AI 不能把相似技术、相同目录或相近关键词当作共同目标的充分证据；
-- UI 不显示空目标、单 family 套娃或“其他 / 未分类”多重容器。
+- 共同 outcome 应表达稳定的产品方向、能力域或持续交付对象，而不是“评审 / 开发 / 测试 / 发版 / 排查”
+  这样的当前阶段；只要 family 对同一稳定方向有可解释的不同作用，不要求它们必须有直接依赖边；
+- family 的稳定工作对象和代码 / 产品归属高于某一轮微小步骤；一次 CI 修复、等门禁、补文档或从评审进入开发
+  只更新当前阶段，不改变其工作线；
+- 工作线的首要产品价值是压缩项目长列表。成熟项目出现 6 个以上 active family 时，AI 应比较全部 family 的
+  稳定方向；若超过一半仍为独立项，需重新检查是否把共同方向误收窄成共同交付物或直接依赖，但不能为凑数硬编目标；
+- “已完成 / 已交付 / 待用户”是处境，不是共同目标。历史交付证据可以补充一条工作线，但不能仅因状态相同就把语义不相关的 family 聚在一起；
+- DD-019 `sealed` 历史交付在 Work Map 输入中显式标为 `historical_delivery`，不得回退成 active，也不得成为
+  当前工作线 member。历史交付继续留在 Card / 资源详情中，但不能创建、命名或拆分工作线；
+- UI 不显示空目标或单 family 套娃。项目内存在真实工作线时，未归入工作线的 family 统一收在一个
+  “其他 · 独立工作”分组中；没有真实工作线时则直接显示 family，避免多层空分类。
 
 因此典型结构是稀疏的：少量目标聚类，加一组直接可见的独立 family。
 
@@ -136,8 +146,12 @@ WorkMapSnapshot {
 
   family_assessments[] {       // 结构推理；短语可投影，诊断不替换 Card 事实
     family_id
+    intent                     // 较慢变化的工作意图；用于稳定方向判断
     subject_label              // 脑图身份锚点：稳定对象 / 模块 / 领域
     action_phrase              // 当前动作：具体、有进展含义、同项目可区分
+    phase                      // exploration | review | development | testing |
+                               // release | diagnosis | maintenance | wrapping_up |
+                               // uncertain
     contribution               // 已贡献或正在交付什么
     diagnosis {
       kind                     // advancing | blocked | awaiting_decision |
@@ -168,36 +182,60 @@ WorkMapSnapshot {
 - 模型只能复用输入中已有的 `goal_id`；新目标候选不携带稳定 ID，由 GoalMatcher 匹配或分配；
 - `role / diagnosis / relation` 必须引用事实证据；每个 active family 恰有一份 assessment；只有 `subject_label / action_phrase` 可作为扫描短语复用，完整 `diagnosis` 不能替换 Card 分诊事实；
 - `subject_label` 由全局梳理 AI 根据单卡分诊事实生成，中文通常 2–8 字，使用模块、对象、产品或领域作为稳定身份锚点；同一项目内不得重名，除非任务实质改变，否则不得更新；
+- `intent` 来自 Card 的稳定名称 / 摘要事实，与最新 `progress / next_step` 分开输入。工作线归属优先读取
+  `name + intent + resources / code ownership`；进展事实主要用于判断 phase、当前动作与处境；
 - `action_phrase` 中文通常 6–14 字，说明当前最有意义的动作或结果；必须具体，禁止“推进工作 / 处理问题”等空话，不重复机械状态；只有新的 Work Map 快照且实质检查点发生变化时才可改变；旧快照可兼容读取 `work_phrase`，两者均缺失时 UI 回退到稳定 Card 名；
+- `phase` 是 family 当前内容阶段，不拥有 Card 生命周期，也不参与稳定工作线身份；评审进入开发、开发进入测试时
+  只更新 phase。外部等待仍保留真实内容阶段，例如等待测试环境恢复仍是 `testing`；
 - 不需要聚类的 family 进入 `independent`，禁止为了版面整齐硬编目标或关系；
 - 关系只连接 family，不连接子卡，也不取代 Card hierarchy。
 
-### 3.3 WorkMapMemory：有边界的结构记忆
+### 3.3 WorklineLayout：一份可直接整理的结构
 
-`WorkMapMemory` 是需要用户结构纠正后才值得引入的扩展模型，不属于第一阶段存储。第一阶段直接把
-上一份校验成功的 `WorkMapSnapshot` 作为下一轮 `prior_structure`：它已经足够保持目标身份、
-`subject_label` 与低频顺序稳定，也避免在没有编辑入口时提前维护另一张表和过期协议。用户结构
-纠正落地时再按下述模型增加显式记忆；不得为了“未来可能有用”预建一个隐藏状态系统。
+工作线本质上是 Card family 的归组，不再维护“AI 建议 + 人工覆盖 + 已固定”三层可见模型。页面第一次有
+编辑命令时，把最后一份校验成功的 `WorkMapSnapshot` 作为基线，在同一 SQLite 事务中写入一份简单结构：
 
 ```text
-WorkMapMemory {
-  memory_id
-  scope                       // user | project | goal | family | relation
-  scope_id?
-  kind                        // goal_definition | membership | relation |
-                               // diagnosis_correction | preference
-  statement
-  provenance                 // explicit_user | ai_inferred
-  confidence, evidence_refs[]
-  created_at, last_confirmed_at, expires_at?, superseded_by?
+WorklineLayout {
+  revision
+  projects {
+    project_key {
+      groups[] { goal_id, title, outcome, family_ids[], naming_state?, naming_token? }
+      independent_family_ids[]
+    }
+  }
 }
 ```
 
-- 用户改名目标、移动 family、确认/否认关系或纠正诊断，写 `explicit_user`，AI 无权覆盖；
-- `ai_inferred` 最长 30 天，只有新证据再次支持才续期；
-- 冲突不原地改写，写新版本并 supersede 旧版本；
-- 记忆存结构性结论，不保存长篇聊天，也不依赖一个永久隐藏 Conversation；
-- Memory 只影响下一份快照，不能直接执行生命周期命令。
+- 一个 family 在一个项目中恰好出现一次；工作线、线内 family 与独立 family 都有稳定顺序；
+- 一张 Card 单独出现时不自动套工作线。AI 只有发现两个以上 family 服务同一稳定能力域时才建立组；
+- Card 拖到另一张 Card 的正中区域：除“当前工作线恰好已由这两张可见 Card 组成”这一无效操作外，从原位置
+  各取这两张 Card 建立一个新的平面组。有效落点在目标卡下方撑开独立投放槽并明确显示
+  “松开：两张卡单独组成新工作线”；Card 间缝隙是唯一的
+  线内排序落点，禁止用 Card 正中同时承担排序语义，禁止嵌套组；
+- Card 拖到工作线标题区才表示加入该组，拖到“独立工作”退出组；组内插入线调整 Card 顺序；从工作线标题
+  拖起、落到工作线之间的插入线调整组顺序。卡片正中、Card 间缝隙和工作线标题必须保持三种清晰、互不重叠的语义；拖到缝隙时应临时撑开
+  相邻 Card 显示插入位置，拖到 Card 正中时则显示“组成新工作线”的配对反馈；
+- 工作线排序命令以相邻可见工作线的稳定 id 为锚点，不能只传可见数字下标；没有活跃成员但仍保留在 SQLite
+  中的历史工作线不得干扰当前可见工作线的排序；
+- 工作线标题可直接改名。标题表达稳定能力域，评审、开发、测试、发版只属于当前阶段；
+- 两张 Card 成立新组时，结构命令先原子提交 `新工作线 + AI 命名中`，不等待全局 Work Map。随后一个只读取该组
+  family 事实的低成本命名任务异步提交标题；它通过同一 revisioned command stream 更新，且只有创建时的
+  `naming_token` 仍匹配才可落盘。用户先行改名会清除 token，迟到的 AI 结果不得覆盖；命名失败保留新组和
+  手动改名入口，不能回滚用户刚完成的归组；
+- 用户命令后的结构就是当前结构，不显示“人工固定”，AI 刷新不能重排既有成员或覆盖改名；
+- 每个项目提供显式“重新分组”命令。它让 AI 忽略该项目既有工作线记忆，重新判断全部成员、名称和顺序，但保留
+  其他项目记忆。旧布局必须保留到新快照完整校验并提交成功；AI 失败或输入过期时不得清空现有布局。成功后再
+  通过同一 revisioned command stream 删除该项目的人工布局，使 UI 原子切换到新 AI 结构；
+- 新 family 先作为独立项出现。后续 AI 可以建议加入既有组或与其他独立 family 成组，但不能静默洗牌已有结构；
+- 组只剩一个 active family 时继续显示以保持记忆点；没有 active member 时 UI 隐藏，SQLite 仍保留其身份和名称；
+- 每次命令带 expected revision，写 SQLite 和 `WorklineLayoutChanged` 事件；WebView DOM、localStorage、
+  `config.json` 与 `work-map.json` 都不是编辑后的结构 owner。
+- 异步命名可能在连续两次拖拽之间推进同一 revision。WebView 收到 `stale_revision` 后可读取响应中的最新结构，
+  对引用稳定 project / group / family id 的同一事件做有界重放；服务端仍需重新校验目标存在性。一次可安全收敛的
+  后台竞争不提示保存失败，连续竞争或目标失效才交还用户处理；
+
+这份结构只拥有归组、标题和顺序，不拥有 Card 生命周期、项目归属、AI 阶段或进展摘要。
 
 ## 4. 数据流
 
@@ -230,8 +268,15 @@ Card / 对话产生实质活动 ───────────> 五分钟冷�
 AI 调用不发生在 Hook、读 API 或页面渲染路径。serve 只观察经过机械聚合后的 Card 事实摘要：
 input digest 发生变化即表示有实质活动，Workbench 切换和页面读取不计入 digest。活动期间最多每五分钟
 启动一次 run，同一时间最多一个；完全没有事实变化时不调用 AI。运行期间事实再次变化则整份候选
-作废并保留上一快照，后续冷却周期自动补跑。上一份成功快照始终作为 `previous_snapshot` 输入，
-抑制没有结构依据的顺序和关键词变化。
+作废并保留上一快照，后续冷却周期自动补跑。普通同版本运行把上一份成功快照作为
+`previous_snapshot` 输入，抑制没有结构依据的顺序和关键词变化；提示词版本升级与下述一次性质量重试
+会暂时移除旧结构锚点，让模型有机会修正已知的组织错误。
+
+一个候选可以身份完整却没有产生足够的组织价值。对于拥有 6 个以上 active family 的成熟项目，如果超过
+一半 family 仍留在独立工作，或者工作线名称同时堆叠多个阶段词、不能形成稳定能力记忆点，服务端允许一次
+有界的质量重试：重试只移除该轮无用的旧结构锚点并要求模型重新比较稳定事实，不机械造组，也不无限重试；
+Codex 的这一次修复调用可使用更强模型，普通后台梳理仍使用低成本模型。第二份仍判断保守时按其结果接受。
+一个此前没有工作线的项目首次得到有效工作线时可以立即展示，因为此时不存在需要保护的旧工作线空间记忆。
 
 项目顺序先表达长期职责和真实交付影响，再比较同类项目的阻塞、决策与实质推进。临时问答、消费咨询、
 占位会话或偶发兴趣不能只凭最近活跃、Card 数量或一次打开压过持续工程工作；最近活动仍只用于同等处境
@@ -322,12 +367,18 @@ stale ──AI 失败或结果过时──> stale（保留旧解释，事实视�
 - family 节点单行显示弱化的 `subject_label`、分隔符和突出的 `action_phrase`，而不是 Card 名；精确 Card 名保留在 tooltip 和下方 Card 行，不再增加共享信息透镜；
 - 项目节点点击只定位到下方看板；Card 与子卡入口始终一击进入，脑图没有原地展开模式；
 - 展开项目沿用既有主卡行与嵌套子卡行。扫描文案只有三级：脑图显示 `subject_label｜action_phrase`；项目主卡行在真实 Card 名旁复用 `action_phrase`，子卡行优先显示单卡分诊 `scan_line`；展开态与 tooltip 保留完整 `progress / next_step / diagnosis`；
+- 项目主卡行以弱标签显示 `phase`；phase 可以随评审、开发、测试和发版进展更新，但不能成为工作线分组依据，也不能触发 Card 换位；
 - `scan_line` 只压缩最新实质进展，不能根据 Stop、一次 Turn 完成或机械 `status` 猜测“任务已经完成”；缺少证据时省略，由 UI 回退到有界的进展首句；
-- 只有多个 family 的真实聚合才形成“工作线”；独立 family 和单卡项目直接显示 Card，不为形式统一制造低信息量的“任务线”说明；
+- 只有多个 family 的真实聚合才形成“工作线”；当同项目已有工作线时，其余 family 进入一个弱化的
+  “其他 · 独立工作”分组，单卡项目或完全没有工作线的项目仍直接显示 Card，不为形式统一制造低信息量的“任务线”说明；
 - 所有 family Card 使用同一固定缩进，不能因是否参与聚类而改变层级深度；
 - 用户拖拽排序高于 AI 项目顺序；Workbench 当前项目只决定默认展开，不改变项目排名；
 - 项目、工作线、family 与子卡读取同一 `ordering`；脑图直接复用主看板排好序的数据，不另算一次；
-- 颜色只编码 Card 机械状态（橙色等你、青色运行、绿色待查看）和带文字的弱提示，AI 不生成无解释的综合色阶；
+- 两个视图使用同一套低压状态语言：绿色表示已经返回、可在方便时继续的 `needs_user`，黄色表示尚未查看的
+  `done_unread`，青色表示正在运行；只有正在运行使用持续动画，待续与新结果不铺整行状态底色，也不脉冲催促；
+- “按状态”与“工作脉络”必须复用同一个 family Card 内容组件：两者都优先展示同一条
+  `action_phrase / scan_line / progress`，生命周期只作为图标和弱标签；按状态视图只改变分带与顺序，不能用
+  “待你决定下一步 / 处理中 / 有新结果”覆盖 Card 的实质摘要；
 - 关系只在展开详情或诊断短句中按需解释，避免默认绘制蜘蛛网；
 - 另保留严格的“按状态”事实视图；AI 离线时退回 `项目 → family`，不显示空白或旧结论冒充事实。
 
@@ -391,6 +442,7 @@ Normalizer 在权威身份边界内补齐，再由 Validator 整份校验。自�
 - “主动暂缓、外部阻塞、等待决策、长期无推进”得到不同且有证据的诊断；
 - AI 诊断不能修改 DD-059 状态，用户确认后才执行处置；
 - 相同事实重新梳理时沿用上一份快照的目标身份与 `subject_label`，不会无故改名或抖动；
+- 普通进展只更新 family 的 phase 与扫描短语；同一工作线标题保持稳定，结构迁移只有连续两轮 AI 候选一致才生效；
 - 主看板沿用脑图 + 单列项目的原生语法，不出现重复 Atlas、双列卡墙、目标套娃或关系蜘蛛网；项目看起来是章节而不是大号 Card；
 - 典型 11–14 个 family 时，只有当前项目展开，其他项目保持一行且仍露出父子状态；
 - 全局 AI 至少通过“共同目标 → 工作线分组 → 共同处境 / 关系”改变一次可见的信息组织；若没有可靠共同目标则保持独立任务，不输出装饰性 AI 文案；
@@ -398,6 +450,7 @@ Normalizer 在权威身份边界内补齐，再由 Validator 整份校验。自�
 - 工作面任一父卡或子卡都能一次点击进入，Workbench 顺序和成员仍由用户拥有；
 - AI 离线时 `项目 → family` 与“按状态”事实视图完整可用；
 - 主看板与工作面对同一 family 使用同一目标、角色和关系；Card 完整进展仍只来自单卡分诊，表面只能选择 `scan_line / action_phrase / progress` 的披露密度，不能各自重算；
+- 按状态与工作脉络中的同一 family Card 使用同一条扫描正文；切换视图只改变组织方式，不改变或覆盖正文；
 - 灵动岛实现与测试保持本次分支起点（当前 `main`）原状，本阶段不展示 Work Map 新语义；
 - 项目、family、子卡与脑图顺序来自同一低频 ordering revision；状态变化不触发跳位，用户显式覆盖仍优先；
 

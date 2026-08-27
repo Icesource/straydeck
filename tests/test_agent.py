@@ -581,6 +581,19 @@ def test_run_worker_codex_uses_codex_mini():
     assert "--ephemeral" in sp.argv
 
 
+def test_run_worker_can_override_only_one_call_model():
+    stream = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n' \
+             '{"type":"turn.completed","usage":{}}'
+    sp = _FakeSP(_FakeProc(0, stream))
+
+    env, text, rc, _ = run_worker(
+        CodexAgent(), "p", timeout=60, model="gpt-5.4", subprocess_mod=sp)
+
+    assert rc == 0 and text == "ok"
+    assert "gpt-5.4" in sp.argv
+    assert "gpt-5.4-mini" not in sp.argv
+
+
 def test_run_worker_nonzero_returns_error():
     sp = _FakeSP(_FakeProc(1, "", "boom"))
     env, text, rc, _ = run_worker(ClaudeAgent(), "p", timeout=60, subprocess_mod=sp)

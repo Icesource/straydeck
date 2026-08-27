@@ -512,6 +512,22 @@ except Exception as _work_map_error:
     print(f"[serve] work map unavailable: {_work_map_error}", file=sys.stderr)
     _WORK_MAP = None
 
+try:
+    import _workline_naming
+    _WORKLINE_NAMER = _workline_naming.WorklineNamingService(
+        enabled=(not _NO_BG
+                 and os.environ.get("STRAY_WORKLINE_NAME_AI", "1") != "0"),
+        # Naming a user-created group is a small global presentation task, not
+        # a continuation of either Card which happened to form the group.
+        worker_factory=lambda: _background_worker(),
+    )
+except Exception as _workline_naming_error:
+    print(
+        f"[serve] work-line naming unavailable: {_workline_naming_error}",
+        file=sys.stderr,
+    )
+    _WORKLINE_NAMER = None
+
 # A 'running' record whose transcript has been silent this long is a dead turn
 # (Ctrl-C interrupt / crash fire no Stop or SessionEnd) -> downgrade to idle
 # (an interrupted turn leaves the session alive and waiting). Above typical
@@ -6828,6 +6844,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         except Exception:
             data["project_layout"] = {}
             data["project_layout_revision"] = 0
+        try:
+            worklines = _control_store().workline_layout() if _control_store() else {}
+            data["workline_layout"] = worklines.get("structure") or {}
+            data["workline_layout_revision"] = worklines.get("revision", 0)
+        except Exception:
+            data["workline_layout"] = {}
+            data["workline_layout_revision"] = 0
         # DD-045: which agents are available + the default (for the 新建任务 selector)
         try: data["agents"] = _agent_state()
         except Exception: data["agents"] = {"available": ["claude"], "default": "claude"}
@@ -7642,6 +7665,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/cards/open": "_handle_card_open",
         "/api/cards/close": "_handle_card_close",
         "/api/project-layout": "_handle_project_layout",
+        "/api/workline-layout": "_handle_workline_layout",
     }
 
     def do_POST(self):
@@ -7732,6 +7756,46 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         return self._reply(200, {
             "ok": True, "project_layout": state.get("project_layout") or {},
             "revision": state["revision"],
+        })
+
+    def _handle_workline_layout(self, body: dict):
+        store = _control_store()
+        if store is None:
+            return self._reply(503, {"error": "control plane unavailable"})
+        intent = dict(body or {})
+        if intent.get("action") not in {
+                "move_family", "reorder_group", "rename_group"}:
+            return self._reply(400, {"error": "unsupported work-line action"})
+        # Group ids and async naming tokens are server-owned causal identity.
+        # The WebView supplies only the user's structural intent.
+        for internal_key in (
+                "new_group_id", "new_group_title", "naming_token",
+                "request_ai_name"):
+            intent.pop(internal_key, None)
+        intent["request_ai_name"] = bool(
+            _WORKLINE_NAMER is not None and _WORKLINE_NAMER.enabled)
+        try:
+            state = store.apply_workline_layout_intent(
+                intent,
+                seed_snapshot=_WORK_MAP.load() if _WORK_MAP else None,
+                expected_revision=body.get("expected_revision"),
+                event_id=body.get("event_id"),
+            )
+        except _control_plane.StaleRevisionError as error:
+            current = store.workline_layout()
+            return self._reply(409, {
+                "error": "stale_revision", "detail": str(error),
+                "workline_layout": current.get("structure") or {},
+                "revision": current["revision"],
+            })
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        naming_scheduled = _schedule_workline_name(state)
+        return self._reply(200, {
+            "ok": True, "workline_layout": state.get("structure") or {},
+            "revision": state["revision"],
+            "created_group_id": state.get("created_group_id"),
+            "naming_scheduled": naming_scheduled,
         })
 
     def _handle_reader_hide(self, body: dict):
@@ -9850,13 +9914,30 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 return self._reply(503, {"error": "work map AI unavailable"})
             try:
                 mindmap, workbench = _load_work_map_facts()
+                regroup_project_key = str(
+                    body.get("regroup_project_key") or "").strip()
+                request_id = "workline-regroup::" + str(uuid.uuid4())
+                on_commit = (
+                    (lambda snapshot: _finish_project_regroup(
+                        regroup_project_key, request_id, snapshot))
+                    if regroup_project_key else None
+                )
                 scheduled = _WORK_MAP.refresh(
                     mindmap,
                     workbench=workbench,
                     latest_source=_latest_work_map_source,
+                    rebuild_project_keys=(
+                        {regroup_project_key} if regroup_project_key else None),
+                    on_commit=on_commit,
                 )
+                if regroup_project_key and not scheduled:
+                    return self._reply(409, {
+                        "error": "全局 AI 正在梳理，请完成后再重新分组",
+                    })
                 return self._reply(202, {
                     "ok": True, "scheduled": scheduled,
+                    "rebuild_project_keys": (
+                        [regroup_project_key] if regroup_project_key else []),
                     "note": ("work map started in background" if scheduled
                              else "work map already running"),
                 })
@@ -10034,6 +10115,135 @@ def _load_work_map_facts() -> tuple[dict, dict]:
     _attach_resource_status(mindmap)
     store = _control_store()
     return mindmap, (store.workbench() if store is not None else {})
+
+
+def _finish_project_regroup(project_key: str, request_id: str,
+                            _snapshot: dict) -> None:
+    """Reveal one successful fresh AI grouping through the command stream.
+
+    The old durable layout remains visible while the worker runs. Only after a
+    complete snapshot has committed do we remove this project's override, so a
+    failed/stale AI run never destroys the user's current organization.
+    """
+    store = _control_store()
+    if store is None:
+        raise RuntimeError("control plane unavailable")
+    for _attempt in range(3):
+        current = store.workline_layout()
+        try:
+            store.apply_workline_layout_intent(
+                {"action": "reset_project", "project_key": project_key},
+                expected_revision=current.get("revision"),
+                event_id=f"{request_id}::commit",
+            )
+            return
+        except _control_plane.StaleRevisionError:
+            continue
+    raise RuntimeError(f"project regroup stayed stale for {project_key}")
+
+
+def _finish_workline_name(task: dict, title: str | None,
+                          error: str | None) -> None:
+    """Commit one exact async naming result if it still owns the group.
+
+    A manual rename removes the token, so a late worker can never overwrite
+    the user's newer decision. Revision races retry from the current SQLite
+    projection instead of using an in-memory layout snapshot.
+    """
+    store = _control_store()
+    if store is None:
+        return
+    token = str(task.get("token") or "")
+    project_key = str(task.get("project_key") or "")
+    group_id = str(task.get("group_id") or "")
+    if not token or not project_key or not group_id:
+        return
+    for _attempt in range(3):
+        current = store.workline_layout()
+        project = ((current.get("structure") or {}).get("projects") or {}).get(
+            project_key, {})
+        group = next((item for item in project.get("groups") or []
+                      if str(item.get("id") or "") == group_id), None)
+        if (group is None or group.get("naming_state") != "pending"
+                or str(group.get("naming_token") or "") != token):
+            return
+        action = "complete_group_naming" if title else "fail_group_naming"
+        intent = {
+            "action": action,
+            "project_key": project_key,
+            "group_id": group_id,
+            "naming_token": token,
+        }
+        if title:
+            intent["title"] = title
+        try:
+            store.apply_workline_layout_intent(
+                intent,
+                expected_revision=current.get("revision"),
+                event_id=f"{token}::{action}",
+            )
+            return
+        except _control_plane.StaleRevisionError:
+            continue
+        except (KeyError, ValueError) as exc:
+            print(f"[serve] work-line name result rejected: {exc}", file=sys.stderr)
+            return
+        except Exception as exc:
+            print(f"[serve] work-line name commit failed: {exc}", file=sys.stderr)
+            return
+    print(
+        f"[serve] work-line name commit stayed stale for {group_id}: "
+        f"{error or 'worker completed'}",
+        file=sys.stderr,
+    )
+
+
+def _schedule_workline_name(state: dict) -> bool:
+    """Queue the bounded name-only worker for a just-created group."""
+    if _WORKLINE_NAMER is None or not _WORKLINE_NAMER.enabled:
+        return False
+    group_id = str(state.get("created_group_id") or "")
+    token = str(state.get("naming_token") or "")
+    if not group_id or not token:
+        return False
+    structure = state.get("structure") or {}
+    for project_key, project in (structure.get("projects") or {}).items():
+        group = next((item for item in project.get("groups") or []
+                      if str(item.get("id") or "") == group_id), None)
+        if group is None:
+            continue
+        mindmap, _workbench = _load_work_map_facts()
+        families = _workline_naming.collect_family_facts(
+            mindmap, str(project_key), list(group.get("family_ids") or []))
+        return _WORKLINE_NAMER.schedule(
+            token=token,
+            project_key=str(project_key),
+            group_id=group_id,
+            families=families,
+            callback=_finish_workline_name,
+        )
+    return False
+
+
+def _resume_pending_workline_names() -> int:
+    """Requeue durable pending names after an ordinary serve restart."""
+    if _WORKLINE_NAMER is None or not _WORKLINE_NAMER.enabled:
+        return 0
+    store = _control_store()
+    if store is None:
+        return 0
+    current = store.workline_layout()
+    resumed = 0
+    for project in ((current.get("structure") or {}).get("projects") or {}).values():
+        for group in project.get("groups") or []:
+            if (group.get("naming_state") != "pending"
+                    or not group.get("naming_token")):
+                continue
+            state = dict(current)
+            state["created_group_id"] = group.get("id")
+            state["naming_token"] = group.get("naming_token")
+            resumed += int(_schedule_workline_name(state))
+    return resumed
 
 
 def _latest_work_map_source() -> dict:
@@ -11068,6 +11278,12 @@ def serve(open_browser: bool = True, lan: bool = False):
             name="ccw-attention-inbox",
         ).start()
         if not _NO_BG:
+            resumed_names = _resume_pending_workline_names()
+            if resumed_names:
+                print(
+                    f"[serve] work-line naming: resumed {resumed_names} pending task(s)",
+                    file=sys.stderr,
+                )
             sched_thread = threading.Thread(
                 target=_derived_scheduler_loop,
                 args=(stop_scheduler,),
@@ -11148,6 +11364,8 @@ def serve(open_browser: bool = True, lan: bool = False):
             stop_scheduler.set()
             if _WORK_MAP is not None:
                 _WORK_MAP.close()
+            if _WORKLINE_NAMER is not None:
+                _WORKLINE_NAMER.close(wait=False)
             httpd.server_close()
             print("[serve] stopped")
         return 0

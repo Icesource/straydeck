@@ -11,12 +11,13 @@ async function mount(page) {
     const initiatives = [
       { id: 'card-needs', name: '需要决策', sessions: ['sid-needs'],
         work_state: 'active', runtime_policy: 'active', agent_activity: 'needs_user',
-        activity_reason: 'next_step', card_revision: 3 },
+        activity_reason: 'next_step', scan_line: '等待发包门禁恢复后复跑验证', card_revision: 3 },
       { id: 'card-review', name: '新结果', sessions: ['sid-review'],
         work_state: 'active', runtime_policy: 'active', agent_activity: 'done_unread',
-        activity_reason: 'completed', activity_turn_id: 'turn::review', card_revision: 7 },
+        activity_reason: 'completed', scan_line: '已提交 MR，等待评审', activity_turn_id: 'turn::review', card_revision: 7 },
       { id: 'card-running', name: '正在执行', sessions: ['sid-running'],
-        work_state: 'active', runtime_policy: 'active', agent_activity: 'running', card_revision: 2 },
+        work_state: 'active', runtime_policy: 'active', agent_activity: 'running',
+        progress: '正在定位旧 Provider 残留的来源。', card_revision: 2 },
       { id: 'card-idle', name: '暂时不处理', sessions: ['sid-idle'],
         work_state: 'active', runtime_policy: 'active', agent_activity: 'idle', card_revision: 1 },
       { id: 'card-snoozed', name: '等待外部条件', sessions: ['sid-snoozed'],
@@ -66,7 +67,41 @@ test('Card states use action-oriented language and Archive is the only finishing
   await expect(page.locator('.band[data-band="idle"] .htxt')).toHaveText('闲置');
   await expect(page.locator('.band[data-band="parked"] .htxt')).toHaveText('挂起');
   await expect(page.locator('.band[data-band="archived"] .htxt')).toHaveText('已归档');
-  await expect(page.locator('.row[data-id="card-review"] .mid')).toContainText('有新结果，待你查看');
+  const needsMid=page.locator('.row[data-id="card-needs"] .mid');
+  await expect(needsMid.locator('.rtext')).toHaveText('等待发包门禁恢复后复跑验证');
+  await expect(needsMid.locator('.state-note')).toHaveText('· 待续');
+  await expect(needsMid).not.toContainText('待你决定下一步');
+  const reviewMid=page.locator('.row[data-id="card-review"] .mid');
+  await expect(reviewMid.locator('.rtext')).toHaveText('已提交 MR，等待评审');
+  await expect(reviewMid.locator('.state-note')).toHaveText('· 新结果');
+  await expect(reviewMid).not.toContainText('有新结果，待你查看');
+  const runningMid=page.locator('.row[data-id="card-running"] .mid');
+  await expect(runningMid.locator('.rtext')).toHaveText('正在定位旧 Provider 残留的来源。');
+  await expect(runningMid).not.toHaveText('处理中');
+  const palette = await page.evaluate(() => {
+    const needsRow = document.querySelector('.row[data-id="card-needs"]');
+    const reviewRow = document.querySelector('.row[data-id="card-review"]');
+    const doneProbe = document.createElement('i'); doneProbe.style.color = 'var(--done)';
+    const needsProbe = document.createElement('i'); needsProbe.style.color = 'var(--needs)';
+    document.body.append(doneProbe, needsProbe);
+    const value = {
+      needsBackground: getComputedStyle(needsRow).backgroundColor,
+      needsShadow: getComputedStyle(needsRow).boxShadow,
+      reviewBackground: getComputedStyle(reviewRow).backgroundColor,
+      reviewShadow: getComputedStyle(reviewRow).boxShadow,
+      needsIsGreen: getComputedStyle(needsRow.querySelector('.ndot .core')).backgroundColor === getComputedStyle(doneProbe).color,
+      unreadIsAmber: getComputedStyle(reviewRow.querySelector('.rdot'), '::before').backgroundColor === getComputedStyle(needsProbe).color,
+      needsAnimation: getComputedStyle(needsRow.querySelector('.ndot .ping')).animationName,
+      unreadAnimation: getComputedStyle(reviewRow.querySelector('.rdot'), '::after').animationName,
+    };
+    doneProbe.remove(); needsProbe.remove(); return value;
+  });
+  expect(palette).toEqual({
+    needsBackground: 'rgba(0, 0, 0, 0)', needsShadow: 'none',
+    reviewBackground: 'rgba(0, 0, 0, 0)', reviewShadow: 'none',
+    needsIsGreen: true, unreadIsAmber: true,
+    needsAnimation: 'none', unreadAnimation: 'none',
+  });
   expect(await page.evaluate(() => bandFor({
     id: 'reason-copy', work_state: 'active', agent_activity: 'needs_user',
     activity_reason: 'next_step', card_revision: 1,

@@ -159,7 +159,11 @@ test('a 12-family mainline uses one scan column without breaking details', async
     }));
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = url => String(url).includes('/api/data')
-      ? ok({ mindmap: { workspaces: [{ name: 'mainline', initiatives }] }, archived: [], config: { lang: 'zh' } })
+      ? ok({ mindmap: { workspaces: [{ name: 'mainline', initiatives }] }, archived: [], config: { lang: 'zh' },
+        // This fixture exercises a main-zone width contract, so declare the
+        // tier through the current revisioned user-layout projection instead
+        // of relying on the retired empty main_workspaces fallback.
+        project_layout: { tiers: { mainline: 'main' }, orders: {} }, project_layout_revision: 1 })
       : ok({ live: {}, terminals: [], sids: [], tabs: [] });
     window.EventSource = class { addEventListener() {} close() {} };
   });
