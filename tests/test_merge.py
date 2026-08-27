@@ -57,6 +57,16 @@ def test_land_failure_prefers_real_git_error_over_updating_banner():
     assert other["kind"] == "git_error"
     assert other["message"].startswith("fatal:")
 
+    chinese_wip = _subcard_api.classify_land_failure(
+        "错误：您对下列文件的本地修改将被合并操作覆盖：\n"
+        "\tbin/cockpit.html\n"
+        "请在合并前提交或储藏您的修改。\n"
+        "正在中止\n更新 aaa..bbb\n"
+    )
+    assert chinese_wip["kind"] == "wip_conflict"
+    assert chinese_wip["message"] == "主卡同文件改动挡住落地"
+    assert "本地修改" in chinese_wip["detail"]
+
 
 def test_serial_queue():
     with tempfile.TemporaryDirectory() as d:

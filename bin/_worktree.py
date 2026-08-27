@@ -19,11 +19,21 @@ def slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (s or "").strip().lower()).strip("-")[:40]
 
 
+def _git_env():
+    """Keep machine-readable Git diagnostics stable across macOS locales."""
+    env = os.environ.copy()
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    env.pop("LANGUAGE", None)
+    return env
+
+
 def _git(cwd, *args, timeout=3):
     """Run `git -C cwd <args>`; return stripped stdout, or None on any failure."""
     try:
         r = subprocess.run(["git", "-C", cwd, *args],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           env=_git_env())
         return r.stdout.strip() if r.returncode == 0 else None
     except Exception:
         return None
@@ -34,7 +44,8 @@ def _git2(cwd, *args, timeout=3):
     command failed (e.g. tell a WIP-conflict FF refusal apart from a stale base)."""
     try:
         r = subprocess.run(["git", "-C", cwd, *args],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           env=_git_env())
         if r.returncode == 0:
             return r.stdout.strip(), r.stderr
         return None, (r.stderr or "") + (r.stdout or "")

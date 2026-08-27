@@ -133,12 +133,20 @@ def classify_land_failure(blob: str) -> dict:
             "detail": next((line for line in lines if "index.lock" in line.lower()),
                            "Git index.lock exists"),
         }
-    if "would be overwritten" in lower or "local changes" in lower or "please commit" in lower:
+    localized_wip = (
+        ("本地修改" in text and "覆盖" in text)
+        or "请在合并前提交或储藏" in text
+        or "请在合并前提交或贮藏" in text
+    )
+    if ("would be overwritten" in lower or "local changes" in lower
+            or "please commit" in lower or localized_wip):
         return {
             "kind": "wip_conflict",
             "message": "主卡同文件改动挡住落地",
             "detail": next((line for line in lines if "local changes" in line.lower()
-                           or "would be overwritten" in line.lower()), text),
+                           or "would be overwritten" in line.lower()
+                           or "本地修改" in line or "提交或储藏" in line
+                           or "提交或贮藏" in line), text),
         }
     preferred = next(
         (line for line in lines if line.lower().startswith(("fatal:", "error:"))),
@@ -1222,9 +1230,7 @@ class SubcardAPI:
             # sub already contains target (readiness passed above), so a refusal
             # here is a same-file WIP conflict in the main checkout, NOT a
             # stale base. Record it on the job for the UI; do NOT nudge the sub.
-            blob_lower = blob.lower()
-            if ("would be overwritten" in blob_lower or
-                    "local changes" in blob_lower or "please commit" in blob_lower):
+            if failure["kind"] == "wip_conflict":
                 files = [l.strip().lstrip(". \t") for l in blob.splitlines()
                          if l.startswith("\t")]
                 S._merge.update_job(str(S.MERGE_JOBS_JSON), job["sub_sid"],
