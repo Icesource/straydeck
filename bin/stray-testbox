@@ -13,6 +13,8 @@
 #   stray-testbox --seed          # realistic 12-family visual fixture
 #   stray-testbox --snapshot <cache> --work-map <json>
 #                                 # sanitized real-data visual fixture
+#   stray-testbox --snapshot <cache> --work-map <json> --fresh-work-map
+#                                 # same Cards, but let isolated AI organize from zero
 #   stray-testbox --rebuild       # force-rebuild the env image
 #   stray-testbox --stop          # stop & remove the test-box
 #
@@ -33,6 +35,7 @@ PORT=19876
 SEED=0
 SNAPSHOT_CACHE=""
 WORK_MAP=""
+FRESH_WORK_MAP=0
 REBUILD=0
 STOP=0
 NAME="stray-testbox"
@@ -46,6 +49,7 @@ while [ $# -gt 0 ]; do
     --seed) SEED=1; shift ;;
     --snapshot) SNAPSHOT_CACHE="$2"; SEED=2; shift 2 ;;
     --work-map) WORK_MAP="$2"; shift 2 ;;
+    --fresh-work-map) FRESH_WORK_MAP=1; shift ;;
     --rebuild) REBUILD=1; shift ;;
     --stop) STOP=1; shift ;;
     -h|--help) sed -n '2,22p' "$SELF"; exit 0 ;;
@@ -56,6 +60,10 @@ done
 if [ "$SEED" -eq 2 ]; then
   [ -d "$SNAPSHOT_CACHE" ] || { echo "stray-testbox: snapshot cache not found: $SNAPSHOT_CACHE" >&2; exit 2; }
   [ -f "$WORK_MAP" ] || { echo "stray-testbox: --snapshot requires --work-map <analysis.json>" >&2; exit 2; }
+fi
+if [ "$FRESH_WORK_MAP" -eq 1 ] && [ "$SEED" -ne 2 ]; then
+  echo "stray-testbox: --fresh-work-map requires --snapshot" >&2
+  exit 2
 fi
 
 if [ "$STOP" -eq 1 ]; then
@@ -128,6 +136,12 @@ if [ "$SEED" -eq 1 ]; then
   python3 "$TESTBOX/seed.py" "$CACHE" >/dev/null
 elif [ "$SEED" -eq 2 ]; then
   python3 "$TESTBOX/seed_snapshot.py" "$SNAPSHOT_CACHE" "$CACHE" "$WORK_MAP" >/dev/null
+  if [ "$FRESH_WORK_MAP" -eq 1 ]; then
+    # The supplied snapshot is used only to select/sanitize the real Cards.
+    # Removing its derived Work Map guarantees the isolated provider receives
+    # no previous groups, names or membership as an organizing anchor.
+    rm -f "$CACHE/work-map.json" "$CACHE/work-map-status.json"
+  fi
 else
   # Keep all cards/history isolated, but mirror the host's selected Agent so a
   # real test-box does not silently fall back to Claude when production uses
@@ -227,7 +241,11 @@ echo "                   • edit serve.py     → re-run stray-testbox"
 if [ "$SEED" -eq 1 ]; then
   echo "  cache: isolated 12-family mock scenario"
 elif [ "$SEED" -eq 2 ]; then
-  echo "  cache: isolated sanitized visual snapshot (no Runtime/terminal/transcript/resources)"
+  if [ "$FRESH_WORK_MAP" -eq 1 ]; then
+    echo "  cache: isolated sanitized Card snapshot; Work Map intentionally blank for a fresh AI pass"
+  else
+    echo "  cache: isolated sanitized visual snapshot (no Runtime/terminal/transcript/resources)"
+  fi
 else
   echo "  cache: isolated real empty state"
 fi

@@ -16,6 +16,8 @@ bash bin/stray-testbox --port 19877    # choose another isolated port
 bash bin/stray-testbox --seed          # 12-family / 27-Card visual scenario
 bash bin/stray-testbox --snapshot /path/to/cache --work-map /tmp/analysis.json
                                         # sanitized real-data visual scenario
+bash bin/stray-testbox --snapshot /path/to/cache --work-map /tmp/analysis.json --fresh-work-map
+                                        # same Cards, no copied Work Map; AI starts from zero
 bash bin/stray-testbox --rebuild       # refetch the claude binary + rebuild image
 bash bin/stray-testbox --stop          # stop & remove (nothing persists)
 ```
@@ -31,6 +33,12 @@ summaries, Workbench order, and the supplied DD-060 Work Map. Runtime/Turn,
 terminal ownership, transcripts, resources, and command authority are never
 copied. The analysis file may remap Card families to logical projects; it must
 stay outside Git when it contains user data.
+
+Add `--fresh-work-map` when the supplied analysis is needed only to select and
+sanitize the real Card snapshot. The launcher discards the copied derived Work
+Map before first startup, so the isolated AI sees the Card/family facts and
+summaries but receives no previous group names, memberships, ordering, or
+manual work-line layout as an anchor.
 
 ## Requirements
 

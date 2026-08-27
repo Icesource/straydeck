@@ -58,6 +58,11 @@ the behavior on current `main`.
   masquerade as completion. Resumed SID aliases may share the stable Card's
   transcript, but only the current Conversation/Runtime/Turn tuple owns current
   Attention; an external SID alias never owns a UI band.
+- Codex Esc may append rollout `turn_aborted` without emitting a Stop Hook.
+  An embedded-terminal Esc may wake one exact current Card/Runtime/Turn check,
+  but the keypress is never authority: only the matching durable rollout row
+  commits `TurnInterrupted`. Never replace this causal path with global transcript
+  polling or let Esc stop the live Driver.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
   A blank interactive Codex card may therefore be terminal-ready while its
   conversation is still binding. Route its first prompt by the unique launch

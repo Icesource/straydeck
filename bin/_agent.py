@@ -518,6 +518,7 @@ def default_worker(config_path=None, which=shutil.which) -> Agent:
 
 
 def run_worker(agent: Agent, prompt: str, *, timeout: int, budget: str = "0.50",
+               model: str | None = None,
                subprocess_mod=None) -> tuple[dict | None, str, int, float]:
     """Run `agent`'s cheap headless worker on `prompt`; return (envelope, text,
     rc, duration_s). Shared by every background-AI caller (summarize / retranslate
@@ -531,7 +532,7 @@ def run_worker(agent: Agent, prompt: str, *, timeout: int, budget: str = "0.50",
     try:
         argv = ["perl", "-e", "alarm shift @ARGV; exec @ARGV", str(timeout),
                 agent.launcher()] + agent.headless_argv(
-            model=agent.worker_model(), budget=budget,
+            model=model or agent.worker_model(), budget=budget,
             disallowed_tools="Bash Edit Write Read Glob Grep")
         r = sp.run(
             argv, input=prompt, capture_output=True, text=True,

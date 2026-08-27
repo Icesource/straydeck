@@ -95,10 +95,13 @@
   .hud .n{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-.01em}
   .hud .lbl{font-size:12px;color:var(--ink-dim);white-space:nowrap}
   .hud .sep{color:var(--hair);font-size:16px}
-  .hud .k-needs .n,.hud .k-needs .lbl{color:var(--needs)} .hud .k-run .n{color:var(--run)} .hud .k-idle .n{color:var(--idle)} .hud .k-dun .n,.hud .k-dun .lbl{color:var(--done)}
+  .hud .k-needs .n,.hud .k-needs .lbl{color:var(--done)} .hud .k-run .n{color:var(--run)} .hud .k-idle .n{color:var(--idle)} .hud .k-dun .n,.hud .k-dun .lbl{color:var(--needs)}
   /* The HUD is ambient capacity, not an inbox alarm. A new result changes the
      count and colour, but never starts another animation asking to be cleared. */
-  .hud .k-dun.on{color:var(--done)}
+  .hud .k-dun.on{color:var(--needs)}
+  /* Both views share one calm read/unread language: green is an already-seen
+     thread that can be continued when convenient; amber is a new result which
+     has not been opened yet. Status grouping changes layout, not semantics. */
   .topbar .right{margin-left:auto;display:flex;align-items:center;gap:9px}
   .viewtog{display:flex;border:1px solid var(--hair);border-radius:6px;overflow:hidden}
   .viewtog button{font-family:var(--sans);font-size:12px;padding:5px 12px;background:transparent;color:var(--ink-dim);border:none;border-right:1px solid var(--hair);cursor:pointer;white-space:nowrap}
@@ -175,9 +178,8 @@
   .row>.sic{justify-self:center}
   .spin{animation:spin .9s linear infinite;transform-origin:center}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .ndot .core{position:absolute;inset:26%;border-radius:50%;background:var(--needs);box-shadow:0 0 6px 1px var(--needs-glow)}
-  .ndot .ping{position:absolute;inset:8%;border-radius:50%;border:1.5px solid var(--needs)}
-  body[data-view="attention"] .ndot .ping{animation:ping 1.7s cubic-bezier(0,0,.2,1) infinite}
+  .ndot .core{position:absolute;inset:26%;border-radius:50%;background:var(--done);box-shadow:0 0 5px color-mix(in srgb,var(--done) 38%,transparent)}
+  .ndot .ping{position:absolute;inset:8%;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--done) 72%,transparent)}
   @keyframes ping{0%{transform:scale(.5);opacity:.9}80%,100%{transform:scale(1.6);opacity:0}}
   .idot{border-radius:50%;border:1.6px solid var(--idle);box-sizing:border-box}
 
@@ -194,7 +196,7 @@
   .band-head .chev{font-size:11px;color:var(--ink-faint);transition:transform .15s}
   .band-head.clickable{cursor:pointer}
   .band.collapsed .chev{transform:rotate(-90deg)} .band.collapsed .rows{display:none}
-  .band[data-band="needs_you"] .band-head .glyph,.band[data-band="needs_you"] .band-head .htxt{color:var(--needs)}
+  .band[data-band="needs_you"] .band-head .glyph,.band[data-band="needs_you"] .band-head .htxt{color:var(--done)}
   .band[data-band="running"] .band-head .glyph,.band[data-band="running"] .band-head .htxt{color:var(--run)}
   .band[data-band="idle"] .band-head .glyph,.band[data-band="idle"] .band-head .htxt{color:var(--idle)}
   .band[data-band="done"] .band-head .glyph,.band[data-band="done"] .band-head .htxt{color:var(--done)}
@@ -202,16 +204,16 @@
   .band[data-band="paused"] .band-head .glyph,.band[data-band="paused"] .band-head .htxt{color:var(--paused)}
   .band[data-band="parked"] .band-head .glyph,.band[data-band="parked"] .band-head .htxt{color:var(--parked)}
   .band[data-band="parked"] .band-head .woke{color:var(--parked-wake);font-weight:600;margin-left:7px}
-  .band[data-band="done_unread"] .band-head .glyph,.band[data-band="done_unread"] .band-head .htxt{color:var(--done)}
+  .band[data-band="done_unread"] .band-head .glyph,.band[data-band="done_unread"] .band-head .htxt{color:var(--needs)}
   /* A new result is unread, not a completed Card.  Use a quiet notification
      ring instead of a checkmark so lifecycle and content are not conflated. */
-  .sic.rdot::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--done);box-shadow:0 0 6px color-mix(in srgb,var(--done) 55%,transparent)}
-  .sic.rdot::after{content:'';position:absolute;inset:1px;border:1px solid color-mix(in srgb,var(--done) 70%,transparent);border-radius:50%}
-  body[data-view="attention"] .sic.rdot::after{animation:dpulse 1.8s ease-in-out infinite}
+  .sic.rdot::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--needs);box-shadow:0 0 5px color-mix(in srgb,var(--needs) 38%,transparent)}
+  .sic.rdot::after{content:'';position:absolute;inset:1px;border:1px solid color-mix(in srgb,var(--needs) 72%,transparent);border-radius:50%}
   @keyframes dpulse{0%,100%{transform:scale(.75);opacity:.85}50%{transform:scale(1.2);opacity:.25}}
-  .mid.dunread{color:var(--done)}
-  .pcounts .gdone{color:var(--done)}
-  body[data-view="attention"] .row[data-band="done_unread"]{box-shadow:inset 3px 0 0 var(--done)}
+  .mid.dunread{color:var(--needs)}
+  .pcounts .gdone{color:var(--needs)}
+  .pcounts .amb{color:var(--done)}
+  body[data-view="attention"] .row[data-band="done_unread"]{background:transparent;box-shadow:none}
 
   /* DD-060 is an invisible attention lens.  The board keeps Stray's existing
      lifecycle bands and row grammar; judgment only changes order and the quiet
@@ -227,19 +229,53 @@
   /* A Work Map earns its place by changing structure, not by writing a second
      Card summary. Only a real multi-family relation gets a work-line heading.
      Independent Cards remain direct, but share the exact same Card depth. */
-  .work-thread{margin:12px 0 16px}
-  .work-thread-head{display:grid;grid-template-columns:auto minmax(140px,1fr) auto;align-items:baseline;gap:9px;margin:0 12px 7px 4px;padding:0 0 7px;border-bottom:1px solid color-mix(in srgb,var(--run) 24%,var(--hair-soft))}
+  .work-thread{position:relative;margin:12px 0 18px}
+  .work-thread::before{content:'';position:absolute;left:-19px;top:17px;width:19px;height:1px;background:var(--connector)}
+  .work-thread-head{display:grid;grid-template-columns:auto auto minmax(140px,1fr) auto auto;align-items:center;gap:8px;margin:0 12px 7px 4px;padding:0 0 7px;border-bottom:1px solid color-mix(in srgb,var(--run) 24%,var(--hair-soft));cursor:grab}
   .work-thread-label{font:8.5px var(--mono);letter-spacing:.08em;color:var(--run);white-space:nowrap}
+  .work-thread-titlebox{min-width:0;display:flex;align-items:baseline;gap:8px;overflow:hidden}
   .work-thread-title{font-size:12px;color:var(--ink);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .work-thread-name-state{flex:0 0 auto;font:8.5px var(--mono);color:var(--ink-faint);white-space:nowrap}
+  .work-thread-name-state.error{color:color-mix(in srgb,var(--needs) 58%,var(--ink-faint))}
   .work-thread-copy{font-size:11px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .work-thread-count{font:9.5px var(--mono);color:var(--ink-faint);white-space:nowrap}
+  .work-thread-dragh,.family-dragh,.work-thread-rename{appearance:none;border:0;background:transparent;color:var(--hair);font:11px var(--mono);padding:2px;cursor:grab;line-height:1}
+  .work-thread-rename{cursor:pointer;font-size:10px;opacity:0}
+  .work-thread-head:hover .work-thread-dragh,.family-board-item:hover>.family-dragh{color:var(--ink-faint)}
+  .work-thread-head:hover .work-thread-rename{opacity:1;color:var(--ink-faint)}
+  .family-board-item{position:relative;transition:padding-bottom .14s ease-out}
+  .family-board-item[data-family-id],.family-board-item[data-family-id]>.row,.family-board-item[data-family-id] .name,.family-board-item[data-family-id] .name .t,.family-board-item[data-family-id] .mid{cursor:grab}
+  .family-board-item[data-family-id].dragging,.family-board-item[data-family-id].dragging>.row{cursor:grabbing}
+  .work-thread.dragging>.work-thread-head{cursor:grabbing}
+  .family-board-item>.family-dragh{position:absolute;left:-16px;top:50%;z-index:3;transform:translateY(-50%);opacity:.6}
+  .family-board-item.dragging,.work-thread.dragging{opacity:.42}
+  .family-board-item.card-drop-target{padding-bottom:52px}
+  .family-board-item.card-drop-target>.row,.work-thread.workline-drop-target{outline:1px solid color-mix(in srgb,var(--run) 62%,transparent);outline-offset:-1px;background:color-mix(in srgb,var(--run) 7%,transparent)}
+  .family-board-item.card-drop-target::after{content:'';position:absolute;left:0;right:0;bottom:4px;height:42px;border:1px dashed color-mix(in srgb,var(--run) 54%,var(--hair));border-radius:5px;background:color-mix(in srgb,var(--run) 5%,transparent);pointer-events:none}
+  .family-board-item.card-drop-target>.row::after{content:attr(data-drop-label);position:absolute;left:50%;top:calc(100% + 27px);z-index:7;transform:translate(-50%,-50%);padding:4px 10px;background:var(--bg);color:var(--run);font:10px var(--mono);font-weight:600;letter-spacing:.025em;white-space:nowrap;pointer-events:none}
+  .family-drop-line,.workline-drop-line{height:17px;position:relative;margin:-8px 0;z-index:4}
+  .family-drop-line,.workline-drop-line{transition:height .13s ease-out}
+  .family-drop-line::after,.workline-drop-line::after{content:'';position:absolute;left:8px;right:8px;top:50%;height:1px;transform:translateY(-50%);background:transparent}
+  .family-drop-line.family-gap-target{height:33px}
+  .workline-drop-line.workline-gap-target{height:39px}
+  .family-drop-line.family-gap-target::after,.workline-drop-line.workline-gap-target::after{height:2px;background:var(--run);box-shadow:0 0 7px color-mix(in srgb,var(--run) 42%,transparent)}
+  .family-drop-line.family-gap-target::before,.workline-drop-line.workline-gap-target::before{content:attr(data-drop-label);position:absolute;right:12px;top:50%;z-index:1;transform:translateY(-50%);padding:2px 6px;background:var(--bg);color:var(--ink-faint);font:8px var(--mono);letter-spacing:.04em;white-space:nowrap;pointer-events:none}
+  .work-other.workline-drop-target .work-thread-head{border-bottom-color:var(--run)}
+  .work-other-empty{height:6px;margin:2px 0;overflow:hidden;border:1px dashed transparent;border-radius:7px;color:transparent;font:10px var(--mono);display:grid;place-items:center;transition:height .12s,border-color .12s,color .12s}
+  body.workline-family-drag .work-other-empty{height:34px;border-color:var(--hair);color:var(--ink-faint)}
+  body.workline-family-drag .work-other-empty.workline-drop-target{border-color:var(--run);color:var(--run);background:color-mix(in srgb,var(--run) 5%,transparent)}
   .work-thread-assessment{margin:0 12px 4px 4px;font-size:11.5px;line-height:1.5;color:var(--ink-dim)}
   .work-thread-cards,.work-direct-cards{margin:8px 0 0 28px;padding-left:17px;border-left:1px solid color-mix(in srgb,var(--run) 18%,var(--connector))}
   .work-direct-cards{margin-top:5px;margin-bottom:8px}
+  .work-thread.work-other{margin-top:22px;opacity:.9}
+  .work-thread.work-other .work-thread-head{border-bottom-color:var(--hair-soft)}
+  .work-thread.work-other .work-thread-label{color:var(--ink-faint)}
+  .work-thread.work-other .work-thread-title{color:var(--ink-dim);font-weight:550}
+  .work-thread.work-other .work-thread-cards{border-left-color:var(--connector)}
   .work-thread-relations{display:flex;align-items:baseline;gap:8px;margin:5px 12px 0 45px;font-size:11px;color:var(--ink-faint);white-space:nowrap;overflow:hidden}
   .work-thread-relations b{flex:none;font:8.5px var(--mono);letter-spacing:.06em;color:var(--run);font-weight:500}
   .work-thread-relations span{overflow:hidden;text-overflow:ellipsis}
-  @media(max-width:700px){.work-thread-head{grid-template-columns:auto minmax(0,1fr) auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:4px}.work-thread-cards,.work-direct-cards{margin-left:18px;padding-left:12px}.work-thread-relations{margin-left:31px}}
+  @media(max-width:700px){.work-thread-head{grid-template-columns:auto auto minmax(0,1fr) auto auto}.work-thread-copy{display:none}.work-thread-assessment{margin-left:4px}.work-thread-cards,.work-direct-cards{margin-left:18px;padding-left:12px}.work-thread-relations{margin-left:31px}}
   .row[data-attention-lane="keep"]{opacity:.94}
 
   /* tiers */
@@ -272,8 +308,10 @@
   .pkind{font:9.5px var(--mono);letter-spacing:.09em;color:var(--ink-faint);white-space:nowrap}
   .pnamecopy{display:flex;min-width:0;flex-direction:column;gap:1px}.pname{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .psummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--ink-faint)}
-  .pcounts{font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
-  .pcounts .amb{color:var(--needs)} .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
+  .pcounts{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--ink-faint);white-space:nowrap}
+  .pcounts .run{color:var(--run)} .pcounts .dim{color:var(--ink-faint)}
+  .project-regroup{appearance:none;border:0;border-left:1px solid var(--hair-soft);padding:1px 0 1px 9px;background:transparent;color:var(--ink-faint);font:9.5px var(--sans);cursor:pointer;white-space:nowrap}
+  .project-regroup:hover{color:var(--run)}.project-regroup:disabled{color:var(--ink-faint);cursor:default;opacity:.62}
   .pstrip{display:flex;width:100%;min-width:0;gap:6px;justify-self:end;flex-wrap:nowrap;justify-content:flex-end;align-items:center;overflow:hidden}
   .it-family{display:inline-flex;align-items:center;min-width:0;border:1px solid var(--hair);border-radius:5px;background:var(--bg-row);overflow:hidden}
   .it{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:140px;padding:3px 8px;border:0;background:transparent;
@@ -300,7 +338,7 @@
     padding:9px 14px;border-radius:7px;cursor:pointer;border:1px solid transparent;transition:background .12s}
   .row:hover{background:var(--bg-row-hover)}
   .dot{width:9px;height:9px;border-radius:50%;justify-self:center}
-  .dot.needs_you{background:var(--needs);box-shadow:0 0 6px 0 rgba(255,168,64,.4)}
+  .dot.needs_you{background:var(--done);box-shadow:0 0 5px color-mix(in srgb,var(--done) 38%,transparent)}
   .dot.running{background:var(--run);animation:pulse 1.9s ease-in-out infinite}
   .dot.idle{background:transparent;border:1.5px solid var(--idle)}
   .dot.done{background:var(--done)} .dot.paused{background:transparent;border:1.5px solid var(--paused)}
@@ -317,11 +355,14 @@
   .name .ws .agentbadge.claude{color:#d97757}  /* Claude 珊瑚 */
   body[data-view="project"] .name .ws{display:none}
   .mid{min-width:0;font-size:12.5px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px}
-  .mid.needs_you{color:var(--needs)} .mid.idle{color:var(--ink-faint)}
+  .mid.needs_you{color:var(--done)} .mid.idle{color:var(--ink-faint)}
   .mid .rtext{overflow:hidden;text-overflow:ellipsis}
+  .mid .phase-note{flex:none;font:9px var(--mono);letter-spacing:.04em;color:var(--ink-faint);border-left:1px solid var(--hair-soft);padding-left:8px}
   .mid .state-note{flex:none;font-size:10.5px;color:var(--ink-faint);font-weight:400}
-  .mid .state-note.unread{color:color-mix(in srgb,var(--done) 58%,var(--ink-faint))}
-  .mid .state-note.needs{color:color-mix(in srgb,var(--needs) 48%,var(--ink-faint))}
+  .mid .state-note.unread{color:color-mix(in srgb,var(--needs) 62%,var(--ink-faint))}
+  .mid .state-note.needs{color:color-mix(in srgb,var(--done) 58%,var(--ink-faint))}
+  .mid .state-note.child-running{color:color-mix(in srgb,var(--run) 58%,var(--ink-faint))}
+  .mid.card-scan.dunread{color:var(--ink-dim)}
   /* The board row is a scanning surface.  Its sentence is deliberately
      bounded; full progress remains in the native tooltip and expanded detail. */
   body[data-view="project"] .mid .rtext{max-width:min(100%,44em)}
@@ -351,11 +392,11 @@
   .res-ev.info{color:var(--ink-dim);background:color-mix(in srgb,var(--done) 8%,transparent);border-color:var(--hair)}
   .res-ev:hover{filter:brightness(1.15)}
   .timer{font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);text-align:right;justify-self:end}
-  .row[data-band="needs_you"] .timer{color:var(--needs)}
+  .row[data-band="needs_you"] .timer{color:var(--done)}
   .go{justify-self:center;width:26px;height:26px;border-radius:6px;border:1px solid var(--hair);color:var(--ink-faint);display:flex;align-items:center;justify-content:center;font-size:14px;transition:all .12s}
   .row:hover .go{border-color:var(--ink-faint);color:var(--ink);background:var(--bg-elev)}
-  body[data-view="attention"] .row[data-band="needs_you"]{background:var(--needs-bg);box-shadow:inset 3px 0 0 var(--needs-edge)}
-  body[data-view="attention"] .row[data-band="needs_you"]:hover{background:rgba(255,168,64,.11)}
+  body[data-view="attention"] .row[data-band="needs_you"]{background:transparent;box-shadow:none}
+  body[data-view="attention"] .row[data-band="needs_you"]:hover{background:var(--bg-row-hover)}
   body[data-view="project"] .row[data-band="needs_you"] .timer{color:var(--ink-faint)}
   body[data-view="project"] .row[data-band="needs_you"]:hover,
   body[data-view="project"] .row[data-band="done_unread"]:hover{background:var(--bg-row-hover)}
@@ -374,7 +415,7 @@
   /* expand */
   .detail{display:none;grid-column:1/-1;margin:2px 6px 10px 6px;padding:14px 16px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:8px;border-left:3px solid var(--hair)}
   .row.open + .detail{display:block}
-  .row[data-band="needs_you"].open + .detail{border-left-color:var(--needs-edge)}
+  .row[data-band="needs_you"].open + .detail{border-left-color:color-mix(in srgb,var(--done) 48%,var(--hair))}
   .row[data-band="running"].open + .detail{border-left-color:var(--run)}
   /* DD-025: sub-cards nested under a parent row */
   .subcards{margin:-1px 8px 9px 30px;display:flex;flex-direction:column;gap:3px}
@@ -1432,6 +1473,8 @@
   let WORKMAP_STATUS = {};  // global AI run health; never a lifecycle state
   let PROJECT_LAYOUT = {};  // revisioned user overrides over AI project tiers/order
   let PROJECT_LAYOUT_REVISION = 0;
+  let WORKLINE_LAYOUT = {}; // DD-060 durable ordered groups after first user edit
+  let WORKLINE_LAYOUT_REVISION = 0;
   let WORKER_OK = true;     // is the configured background-AI worker available?
   const NEEDS_RE = /待用户|待 ?user|用户确认|用户决定|用户反馈|需确认|待确认|权限确认|待你处理|等你/;
   function humanIdle(iso){ if(!iso) return ''; const u=Date.parse(iso); if(isNaN(u)) return '';
@@ -1776,7 +1819,8 @@
     // DD-037: include subtitle so the two-line 主标题/副标题 sidebar updates live.
     (r.children||[]).map(c=>[c.id,c.band,c.name,c.progress,c.scan_line,c.subtitle,ms(c)])]))+JSON.stringify(DATA.counts||{})+
       JSON.stringify(WORKMAP?[WORKMAP.run_id,WORKMAP.input_digest,WORKMAP.state,WORKMAP.memory_revision,WORKMAP.active_card_id,WORKMAP.ordering&&WORKMAP.ordering.revision]:null)+
-      JSON.stringify([WORKMAP_STATUS.state,WORKMAP_STATUS.updated_at])+
+      JSON.stringify([WORKMAP_STATUS.state,WORKMAP_STATUS.updated_at,WORKMAP_STATUS.rebuild_project_keys])+
+      JSON.stringify([WORKLINE_LAYOUT_REVISION,WORKLINE_LAYOUT])+
       JSON.stringify(TRIAGE?[TRIAGE.run_id,TRIAGE.input_digest,TRIAGE.state,TRIAGE.memory_revision,TRIAGE.focus_card_ids]:null)+
       JSON.stringify(CHAT_SID&&LIVE[CHAT_SID]?[CHAT_SID,LIVE[CHAT_SID].status,LIVE[CHAT_SID].status_since]:null)+
       (SYNC.state||'')+(SYNC.reason||'')+WORKER_OK; }
@@ -1844,6 +1888,8 @@
       WORKMAP_STATUS=(d&&d.work_map_status)||{};
       PROJECT_LAYOUT=(d&&d.project_layout)||{};
       PROJECT_LAYOUT_REVISION=Number(d&&d.project_layout_revision||0);
+      WORKLINE_LAYOUT=(d&&d.workline_layout)||{};
+      WORKLINE_LAYOUT_REVISION=Number(d&&d.workline_layout_revision||0);
       document.body.classList.toggle('triage-enabled',!!(TRIAGE&&Array.isArray(TRIAGE.items)));
       document.body.classList.toggle('workmap-enabled',!!(WORKMAP&&Array.isArray(WORKMAP.projects)));
       // DD-060 enriches the primary project view. Migrate once to that view
@@ -2039,7 +2085,7 @@
       if(project){project.textContent='全部 Card';project.title='全量库存 / Atlas · 快捷键 1';}
     }
   }
-  const BANDS=[{key:'needs_you',glyph:'⚠',label:'待你处理',collapse:false},{key:'done_unread',glyph:'●',label:'结果待查看',collapse:false},{key:'running',glyph:'◐',label:'处理中',collapse:false},
+  const BANDS=[{key:'needs_you',glyph:'○',label:'待你处理',collapse:false},{key:'done_unread',glyph:'●',label:'结果待查看',collapse:false},{key:'running',glyph:'◐',label:'处理中',collapse:false},
     {key:'idle',glyph:'○',label:'闲置',collapse:false},{key:'done',glyph:'·',label:'历史结果',collapse:true},
     {key:'archived',glyph:'□',label:'已归档',collapse:true},
     {key:'parked',glyph:'☾',label:'挂起',collapse:true},{key:'paused',glyph:'○',label:'长期闲置',collapse:true}];
@@ -2067,7 +2113,8 @@
     const legacy=(CFG||{}).main_workspaces;return Array.isArray(legacy)&&legacy.length?(legacy.includes(ws)?'main':'side'):'side';};
   const board=document.getElementById('board'), mini=document.getElementById('minimap');
 
-  // animated status icon (转圈=处理中 / 脉冲=待你处理 / 通知环=结果待查看 / 空心=闲置)
+  // Status icon: only active execution spins. Returned work and unread results
+  // stay ambient so several parallel Agent sessions do not become an alarm wall.
   function statusIcon(b,s){s=s||12;
     if(b==='running')return `<span class="sic" style="width:${s}px;height:${s}px"><svg class="spin" viewBox="0 0 24 24" width="${s}" height="${s}"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--run)" stroke-width="3" stroke-linecap="round" stroke-dasharray="40 18"/></svg></span>`;
     if(b==='needs_you')return `<span class="sic ndot" style="width:${s}px;height:${s}px"><span class="ping"></span><span class="core"></span></span>`;
@@ -2208,22 +2255,39 @@
   function firstSent(s,limit=80){s=(s||'').replace(/\s+/g,' ').trim();if(!s)return '';const i=s.search(/[。!?；]/);const out=i>0?s.slice(0,i+1):s;return out.length>limit?out.slice(0,limit)+'…':out;}
   function scanLimit(){return LANG==='en'?48:24;}
   function rowSentence(s){return firstSent(s,document.body.dataset.view==='project'?scanLimit():80);}
-  function projectScanLine(r){
-    if(document.body.dataset.view!=='project')return '';
+  function cardScanLine(r){
     const a=workMapFamilyAssessment(r&&r.id),line=a&&String(a.action_phrase||a.work_phrase||'').trim();
-    const fallback=r&&(r.scan_line||r.progress||r.next_step||r.reason)||'';
+    // Lifecycle copy belongs to the icon/band and must never replace useful
+    // Card content. Preserve a non-generic causal reason as the final fallback
+    // for legacy rows which do not yet carry scan_line/progress.
+    const reason=String(r&&r.reason||'').trim();
+    const generic=new Set([
+      t('reason_needs','待你决定下一步'), t('reason_dun','有新结果，待你查看'),
+      t('activity_running','处理中'), '待你决定下一步', '有新结果，待你查看',
+      '处理中', 'Choose the next step', 'New result to review', 'Working',
+    ]);
+    const fallback=r&&(r.scan_line||r.progress||r.next_step||(!generic.has(reason)&&reason))||'';
     return firstSent(line||fallback,scanLimit());
   }
-  function projectStateNote(r){
-    if(document.body.dataset.view!=='project')return '';
-    if(r.band==='needs_you')return `<span class="state-note needs" title="${esc(r.reason||t('reason_needs','待你决定下一步'))}">${LANG==='en'?'· when ready':'· 待续'}</span>`;
-    if(r.band==='done_unread')return `<span class="state-note unread" title="${esc(r.reason||t('reason_dun','有新结果，待你查看'))}">${LANG==='en'?'· new result':'· 新结果'}</span>`;
-    return '';
+  const WORK_PHASE_LABELS={exploration:'探索',review:'评审',development:'开发',testing:'测试',release:'发版',diagnosis:'排查',maintenance:'维护',wrapping_up:'收口'};
+  function cardPhaseNote(r){
+    const assessment=workMapFamilyAssessment(r&&r.id),phase=assessment&&String(assessment.phase||'');
+    const label=WORK_PHASE_LABELS[phase]||'';
+    return label?`<span class="phase-note" title="当前工作阶段；阶段变化不会移动工作线">${LANG==='en'?phase:label}</span>`:'';
   }
-  function projectScanMid(r){const line=projectScanLine(r);if(!line)return '';
+  function cardStateNote(r){
+    const notes=[];
+    if(r.band==='needs_you')notes.push(`<span class="state-note needs" title="${esc(r.reason||t('reason_needs','待你决定下一步'))}">${LANG==='en'?'· when ready':'· 待续'}</span>`);
+    if(r.band==='done_unread')notes.push(`<span class="state-note unread" title="${esc(r.reason||t('reason_dun','有新结果，待你查看'))}">${LANG==='en'?'· new result':'· 新结果'}</span>`);
+    const running=(r.children||[]).filter(child=>child.band==='running').length;
+    if(running)notes.push(`<span class="state-note child-running">${LANG==='en'?`· ${running} sub-card${running===1?'':'s'} working`:`· ${running} 个子卡处理中`}</span>`);
+    return notes.join('');
+  }
+  function cardScanMid(r){const line=cardScanLine(r);if(!line)return '';
     const cls=r.band==='running'?'running':r.band==='done_unread'?'dunread':r.band==='idle'?'idle':'';
-    const evidence=[line,r.progress,r.next_step,r.reason].filter(Boolean).join(LANG==='en'?' · ':' · ');
-    return `<div class="mid project-scan ${cls}" title="${esc(evidence)}"><span class="rtext">${esc(line)}</span>${projectStateNote(r)}</div>`;}
+    const assessment=workMapFamilyAssessment(r&&r.id),phase=assessment&&WORK_PHASE_LABELS[assessment.phase]||'';
+    const evidence=[line,phase&&('当前阶段：'+phase),r.progress,r.next_step,r.reason].filter(Boolean).join(LANG==='en'?' · ':' · ');
+    return `<div class="mid card-scan ${cls}" title="${esc(evidence)}"><span class="rtext">${esc(line)}</span>${cardPhaseNote(r)}${cardStateNote(r)}</div>`;}
   function progMid(cls,r,fallback){const p=r.scan_line?firstSent(r.scan_line,scanLimit()):(r.progress?rowSentence(r.progress):'');const tip=r.progress?` title="${esc(r.progress)}"`:'';
     return `<div class="mid ${cls}"${tip}><span class="rtext">${p?esc(p):fallback}</span></div>`;}
   function midCell(r){
@@ -2239,12 +2303,10 @@
       // 待开工(零对话)≠ 准备中(有对话,总结在路上)—— 语义分流。
       if(r.not_started)return `<div class="mid needs_you"><span class="rtext" title="${esc(t('mid_notstarted_title','Agent 已就绪,等你的第一句话;点行尾 ▸ 进终端'))}">${t('mid_notstarted','🆕 待开工 · 进终端说第一句')}</span></div>`;
       return `<div class="mid ${esc(r.band)}"><span class="rtext" title="${esc(t('mid_preparing_title','卡片已创建,AI 总结(进度/资源/语义名)稍后自动补充'))}">${t('mid_preparing','准备中…')}</span></div>`; }
-    // In the project Work Map, the family title already supplies identity and
-    // the state icon supplies lifecycle. Reuse the global AI's compact action
-    // phrase for the third question (“what is it doing now?”), instead of
-    // making the eye parse a second full progress paragraph. The attention
-    // view deliberately keeps its live per-card triage wording below.
-    const projectScan=projectScanMid(r);if(projectScan)return projectScan;
+    // Both board organizations render one Card component. The surrounding
+    // view may group by project/workline or lifecycle band, but it cannot
+    // replace the Card's compact action/progress phrase with state copy.
+    const cardScan=cardScanMid(r);if(cardScan)return cardScan;
     if(r.band==='needs_you'){const reason=r.reason||t('reason_needs','待你决定下一步');return `<div class="mid needs_you" title="${esc(reason)}"><span class="rtext">${esc(rowSentence(reason))}</span></div>`;}
     if(r.band==='running'){const p=r.pct||0;const bar=p>0?`<span class="bar"><i style="width:${p}%"></i></span><span class="pct">${p}%</span>`:'';return `<div class="mid running">${bar}<span class="rtext">${esc(r.activity||t('activity_running','处理中'))}</span></div>`;}
     if(r.band==='done_unread')return progMid('dunread', r, esc(r.reason||t('reason_dun','有新结果，待你查看')));
@@ -2407,7 +2469,7 @@
     if(la.length) parts.push(`<div class="sd-res">`+la.map(resChip).join('')+`</div>`);
     if(!parts.length) parts.push(`<div class="sd-prog" style="color:var(--ink-faint)">${t('no_progress','(还没有进度总结)')}</div>`);
     return `<div class="subdetail">${parts.join('')}</div>`;}
-  function rowEl(r){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
+  function rowEl(r,dragContext){const lv=LV[r.level]?`<span class="lv">${LV[r.level]}</span>`:'';
     // DD-045: agent 用各自 logo 小图标标(claude 珊瑚日芒 / codex OpenAI 花结),
     // 放工作区名后。都标,将来默认切换无歧义。
     const _ag=r.agent==='codex'?'codex':'claude';
@@ -2419,7 +2481,10 @@
     // DD-038: 到点的挂起卡给 .woke 类(暖色高亮);timer 列显示唤醒倒计时而非闲置时长。
     const wokeCls=(r.band==='parked'&&r.woke)?' woke':'';
     const timerTxt=r.band==='parked'?(r.woke?t('woke_due','⏰ 到点'):esc(humanWake(r.parked_until))):esc(r.idle);
-    return `<div class="family-board-item"><div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}" data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
+    const drag=dragContext?` draggable="true" data-family-id="${esc(r.id||'')}" data-project-key="${esc(dragContext.projectKey||'')}" data-group-id="${esc(dragContext.groupId||'')}" data-group-size="${Number(dragContext.groupSize||0)}"`:'';
+    const handle=dragContext?`<button class="family-dragh" type="button" title="拖到卡片正中另成一组；拖到工作线标题加入组；拖到卡片间隙排序">⠿</button>`:'';
+    const dropLabel=dragContext?` data-drop-label="${LANG==='en'?'Release: group only these two cards':'松开：两张卡单独组成新工作线'}"`:'';
+    return `<div class="family-board-item"${drag}>${handle}<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}"${dropLabel} data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
       `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children,r.id)+`</div>`;}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
@@ -2580,33 +2645,72 @@
     if(WORKMAP&&Array.isArray(WORKMAP.projects))return arr.slice().sort((a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
     return arr.slice().sort((a,b)=>(b.current?1:0)-(a.current?1:0)||b.urg-a.urg||a.recency-b.recency);}
   function workThreadGroups(p){
+    const durable=(WORKLINE_LAYOUT.projects||{})[p.ws];
+    if(durable&&Array.isArray(durable.groups)){
+      const claimed=new Set(),threads=[];
+      durable.groups.forEach(saved=>{
+        const ids=(saved.family_ids||[]).filter(id=>!claimed.has(id));
+        const byId=new Map(p.rows.map(row=>[row.id,row]));
+        const members=ids.map(id=>byId.get(id)).filter(Boolean);
+        if(!members.length)return; // retain empty memory in SQLite; hide it here
+        members.forEach(row=>claimed.add(row.id));
+        const prior=(p.map&&Array.isArray(p.map.goals)?p.map.goals:[]).find(goal=>goal.goal_id===saved.id)||{};
+        const goal={...prior,goal_id:saved.id,title:saved.title||prior.title||'新工作线',outcome:saved.outcome||prior.outcome||'',naming_state:saved.naming_state||''};
+        const memberSet=new Set(members.map(row=>row.id));
+        const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>memberSet.has(rel.from_family_id)&&memberSet.has(rel.to_family_id)):[];
+        threads.push({goal,rows:members,relations,hiddenCount:Math.max(0,ids.length-members.length),durable:true});
+      });
+      const independentIds=Array.isArray(durable.independent_family_ids)?durable.independent_family_ids:[];
+      const rank=new Map(independentIds.map((id,index)=>[id,index]));
+      const independent=p.rows.filter(row=>!claimed.has(row.id)).sort((a,b)=>{
+        const ah=rank.has(a.id),bh=rank.has(b.id);if(ah!==bh)return ah?-1:1;
+        return ah?rank.get(a.id)-rank.get(b.id):0;
+      });
+      return {threads,independent,durable:true};
+    }
     const claimed=new Set(),threads=[];
     const goals=p.map&&Array.isArray(p.map.goals)?p.map.goals:[];
     goals.forEach(goal=>{const memberIds=new Set((goal.members||[]).map(m=>m.family_id));const members=p.rows.filter(r=>memberIds.has(r.id)&&!claimed.has(r.id));
-      // A one-family goal is continuity data, not another visible explanation.
-      if(members.length<2)return;
+      // A one-member goal is continuity data, not another visible explanation.
+      // A multi-member goal remains a stable work line when only one live Card
+      // is left: sealed/delivered members are still real organizational context.
+      if(memberIds.size<2||members.length<1)return;
       members.forEach(r=>claimed.add(r.id));
       const ids=new Set(members.map(r=>r.id));
       const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>ids.has(rel.from_family_id)&&ids.has(rel.to_family_id)):[];
-      threads.push({goal,rows:members,relations});
+      threads.push({goal,rows:members,relations,hiddenCount:Math.max(0,memberIds.size-members.length)});
     });
     return {threads,independent:p.rows.filter(r=>!claimed.has(r.id))};
   }
+  function familyDropLine(projectKey,groupId,index,destination){return `<div class="family-drop-line" data-project-key="${esc(projectKey)}" data-group-id="${esc(groupId||'')}" data-index="${index}" data-destination="${esc(destination||'group')}" data-drop-label="${LANG==='en'?'Reorder':'调整顺序'}"></div>`;}
+  function worklineCardsEl(rows,p,groupId,destination){let html=familyDropLine(p.ws,groupId,0,destination);rows.forEach((row,index)=>{html+=rowEl(row,{projectKey:p.ws,groupId,groupSize:rows.length})+familyDropLine(p.ws,groupId,index+1,destination);});return html;}
   function workThreadEl(group,p){const goal=group.goal;
     // The project and Card rows already explain the work. Keep the line itself
     // as one orientation label; its richer assessment/relations remain in the
     // tooltip instead of becoming two more paragraphs to scan every time.
     const context=[goal.outcome,goal.assessment,...group.relations.slice(0,2).map(rel=>rel.text)].filter(Boolean).join(' · ');
-    return {rank:Math.min(...group.rows.map(r=>p.rows.indexOf(r))),html:`<section class="work-thread" data-goal-id="${esc(goal.goal_id||'')}" title="${esc(context)}"><div class="work-thread-head"><span class="work-thread-label">工作线</span><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span><span class="work-thread-count">${group.rows.length} 项</span></div>`+
-      `<div class="work-thread-cards">${group.rows.map(rowEl).join('')}</div></section>`};}
+    const count=LANG==='en'
+      ? `${group.rows.length} conversation${group.rows.length===1?'':'s'}${group.hiddenCount?` · ${group.hiddenCount} delivered`:''}`
+      : `${group.rows.length} 会话${group.hiddenCount?` · ${group.hiddenCount} 交付结果`:''}`;
+    const naming=goal.naming_state==='pending'?'<span class="work-thread-name-state">AI 命名中</span>':(goal.naming_state==='error'?'<span class="work-thread-name-state error">AI 命名失败</span>':'');
+    return `<section class="work-thread" data-project-key="${esc(p.ws)}" data-goal-id="${esc(goal.goal_id||'')}" title="${esc(context)}"><div class="work-thread-head" draggable="true" title="拖动到工作线之间调整顺序"><button class="work-thread-dragh" type="button" title="拖动工作线调整顺序">⠿</button><span class="work-thread-label">工作线</span><span class="work-thread-titlebox"><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span>${naming}</span><button class="work-thread-rename" type="button" title="重命名工作线">✎</button><span class="work-thread-count">${count}</span></div>`+
+      `<div class="work-thread-cards">${worklineCardsEl(group.rows,p,goal.goal_id,'group')}</div></section>`;}
+  function otherWorkEl(rows,p){
+    return `<section class="work-thread work-other" data-project-key="${esc(p.ws)}" title="这些 Card 暂无可靠的共同目标或依赖关系"><div class="work-thread-head"><span></span><span class="work-thread-label">其他</span><span class="work-thread-title">独立工作</span><span></span><span class="work-thread-count">${rows.length} 项</span></div>`+
+      `<div class="work-thread-cards">${worklineCardsEl(rows,p,'','independent')}</div></section>`;
+  }
   function projectRowsEl(p){
     const grouped=workThreadGroups(p);
-    const blocks=grouped.threads.map(group=>workThreadEl(group,p));
-    grouped.independent.forEach(row=>blocks.push({rank:p.rows.indexOf(row),html:`<div class="work-direct-cards" data-family-id="${esc(row.id||'')}">${rowEl(row)}</div>`}));
-    return blocks.sort((a,b)=>a.rank-b.rank).map(block=>block.html).join('');
+    if(!grouped.threads.length)return `<div class="work-direct-cards" data-project-key="${esc(p.ws)}">${worklineCardsEl(grouped.independent,p,'','independent')}</div>`;
+    const dropLine=(index,beforeId,afterId)=>`<div class="workline-drop-line" data-project-key="${esc(p.ws)}" data-index="${index}" data-before-group-id="${esc(beforeId||'')}" data-after-group-id="${esc(afterId||'')}" data-drop-label="${LANG==='en'?'Reorder work lines':'调整工作线顺序'}"></div>`;
+    let html=dropLine(0,grouped.threads[0].goal.goal_id,'');
+    grouped.threads.forEach((group,index)=>{const next=grouped.threads[index+1];html+=workThreadEl(group,p)+dropLine(index+1,next?next.goal.goal_id:'',next?'':group.goal.goal_id);});
+    return html+(grouped.independent.length?otherWorkEl(grouped.independent,p):`<div class="work-other-empty" data-project-key="${esc(p.ws)}">拖到这里变为独立工作</div>`);
   }
   function streamLine(p,open){
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','待你处理')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','结果待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'working':'处理中'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲置'}</span>`:'');
+    const regrouping=String(WORKMAP_STATUS&&WORKMAP_STATUS.state||'')==='running'&&new Set(WORKMAP_STATUS.rebuild_project_keys||[]).has(p.ws);
+    const regroup=`<button class="project-regroup" type="button" data-project-key="${esc(p.ws)}" data-project-name="${esc(p.map&&p.map.display_name||p.ws)}" ${regrouping?'disabled':''}>${regrouping?'AI 分组中':'重新分组'}</button>`;
     const bandText=r=>{const b=BANDS.find(x=>x.key===r.band);return b?bandLabel(b.key,b.label):(r.band||'闲置');};
     // A collapsed project is a summary, not another inventory. Keep one
     // stable scan line: the first two AI-ordered families plus a remainder.
@@ -2614,7 +2718,7 @@
       return `<span class="it-family"><button class="it" data-sid="${esc(sid)}" data-card-id="${esc(r.id||'')}" title="${esc((r.name||sid)+' · '+bandText(r))}">${statusIcon(r.band,9)}<span>${esc(r.name)}</span></button>${kids?`<span class="it-kids" title="子卡状态 · 可直接进入">${kids}</span>`:''}</span>`;}).join('')+(p.rows.length>2?`<span class="it more" title="展开查看其余 ${p.rows.length-2} 个 family">+${p.rows.length-2}</span>`:'');
     return `<section class="proj${open?'':' collapsed'}${p.current?' current':''}" data-ws="${esc(p.ws)}" draggable="true">`+
       `<div class="proj-head"><span class="dragh" title="拖拽调整项目顺序">⠿</span><span class="chev">▸</span><span class="pkind">项目</span>`+
-      `<span class="pnamecopy"><span class="pname">${esc(p.map&&p.map.display_name||p.ws)}</span>${p.map&&p.map.summary?`<span class="psummary">${esc(p.map.summary)}</span>`:''}</span><span class="pcounts">${counts}</span>`+
+      `<span class="pnamecopy"><span class="pname">${esc(p.map&&p.map.display_name||p.ws)}</span>${p.map&&p.map.summary?`<span class="psummary">${esc(p.map.summary)}</span>`:''}</span><span class="pcounts">${counts}${regroup}</span>`+
       `<span class="pstrip">${strip}</span></div><div class="rows">${projectRowsEl(p)}</div></section>`;}
   let _workMapManualPending=false;
   function workMapWaitLabel(seconds){
@@ -2664,6 +2768,27 @@
       _workMapManualPending=false;refreshUI(true);
     }
   }
+  async function regroupProject(event,button){
+    if(event){event.preventDefault();event.stopPropagation();}
+    if(!button||button.disabled||workMapStatusView().disabled)return;
+    const projectKey=button.dataset.projectKey||'',name=button.dataset.projectName||projectKey;
+    const accepted=await confirmBox({
+      title:`完整重新分组「${name}」？`,
+      sub:'AI 会重新判断这个项目的全部工作线、成员归属、名称和顺序。\n现有分组会保留到新结果成功完成；Card、会话与运行状态不会改变。',
+      ok:'交给 AI 重新分组',cancel:'取消',
+    });
+    if(!accepted)return;
+    button.disabled=true;button.textContent='AI 分组中';
+    try{
+      const response=await fetch(ORIGIN+'/api/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:'work_map',regroup_project_key:projectKey})});
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.error||('HTTP '+response.status));
+      WORKMAP_STATUS={...WORKMAP_STATUS,state:'running',rebuild_project_keys:body.rebuild_project_keys||[projectKey]};
+      refreshUI(true);toast('已开始重新分组；完成前继续保留当前结构',3200);setTimeout(loadData,600);
+    }catch(error){
+      button.disabled=false;button.textContent='重新分组';toast('重新分组触发失败：'+((error&&error.message)||error),4200);setTimeout(loadData,500);
+    }
+  }
   function renderProject(){
     if(!DATA.rows.length){mini.innerHTML='';board.innerHTML=emptyStateHTML();return;}
     const projs=projectAgg();
@@ -2693,7 +2818,7 @@
       let leaves=p.rows.map(r=>family(p,r)).join('');
       const projectName=String(p.map&&p.map.display_name||p.ws||''),unresolved=/待梳理|untriaged|unsorted/i.test(projectName);
       if(unresolved&&p.rows.length>3)leaves=`<button class="mleaf-unresolved" data-ws="${esc(p.ws)}" title="这些 Card 尚未形成可靠任务轮廓，定位到下方项目查看">${p.rows.length} 张待识别</button>`;
-      if(structured){const parts=[];grouped.threads.forEach(thread=>{const relation=thread.relations&&thread.relations[0],copy=relation&&relation.text||thread.goal.assessment||thread.goal.outcome||'';parts.push({rank:Math.min(...thread.rows.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head" title="${esc(copy)}"><b>工作线</b><span>${esc(thread.goal.title||'共同目标')}</span></span><div class="mline-leaves">${thread.rows.map(r=>family(p,r)).join('')}</div></div>`});});if(grouped.independent.length)parts.push({rank:Math.min(...grouped.independent.map(r=>p.rows.indexOf(r))),html:`<div class="mline"><span class="mline-head" title="这些 Card 暂无可靠的共同目标或依赖关系"><b>其他</b><span>独立 Card</span></span><div class="mline-leaves">${grouped.independent.map(r=>family(p,r)).join('')}</div></div>`});leaves=parts.sort((a,b)=>a.rank-b.rank).map(part=>part.html).join('');}
+      if(structured){const parts=[];grouped.threads.forEach(thread=>{const relation=thread.relations&&thread.relations[0],copy=relation&&relation.text||thread.goal.assessment||thread.goal.outcome||'';parts.push(`<div class="mline"><span class="mline-head" title="${esc(copy)}"><b>工作线</b><span>${esc(thread.goal.title||'共同目标')}</span></span><div class="mline-leaves">${thread.rows.map(r=>family(p,r)).join('')}</div></div>`);});if(grouped.independent.length)parts.push(`<div class="mline"><span class="mline-head" title="这些 Card 暂无可靠的共同目标或依赖关系"><b>其他</b><span>独立工作</span></span><div class="mline-leaves">${grouped.independent.map(r=>family(p,r)).join('')}</div></div>`);leaves=parts.join('');}
       return `<div class="mbranch" data-ws="${esc(p.ws)}"><button class="mnode" data-ws="${esc(p.ws)}" title="${esc([p.ws,p.map&&p.map.summary||goal,'定位到下方看板'].filter(Boolean).join(' · '))}"><span class="mnode-copy"><span class="mname">${esc(p.map&&p.map.display_name||p.ws)}</span>${goal?`<span class="mgoal">${esc(goal)}</span>`:''}</span><span class="mc">${p.rows.length}</span></button><div class="mleaves${structured?' mstructured':''}">${leaves}</div></div>`;};
     mini.className='minimap';
     const families=projectSequence.flatMap(p=>p.rows);
@@ -2828,10 +2953,11 @@
   (function(){const m=location.hash.match(/focus=([\w-]+)/); if(m)_pendingFocus=m[1];})();
   function wire(){
     board.querySelectorAll('.band-head.clickable').forEach(h=>h.addEventListener('click',()=>h.closest('.band').classList.toggle('collapsed')));
-    board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh,.pstrip button'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
+    board.querySelectorAll('.project-regroup').forEach(button=>button.addEventListener('click',e=>void regroupProject(e,button)));
+    board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh,.pstrip button,.project-regroup'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
     board.querySelectorAll('.pstrip button[data-sid]').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     board.querySelectorAll('.subrow').forEach(sr=>sr.addEventListener('click',e=>{if(e.target.closest('.sr-go')||e.target.closest('.sr-exp'))return;const s=sr.getAttribute('data-sid');if(s)openTerminal(e,s);}));
-    board.querySelectorAll('.row').forEach(row=>row.addEventListener('click',e=>{if(e.target.closest('a'))return;if(e.target.closest('.go')){e.stopPropagation();const sid=row.getAttribute('data-sid');if(sid)openTerminal(e,sid);else toast('该工作没有关联会话');return;}
+    board.querySelectorAll('.row').forEach(row=>row.addEventListener('click',e=>{if(Date.now()<_suppressCardClickUntil)return;if(e.target.closest('a'))return;if(e.target.closest('.go')){e.stopPropagation();const sid=row.getAttribute('data-sid');if(sid)openTerminal(e,sid);else toast('该工作没有关联会话');return;}
       // if you've selected text in this row (e.g. framing the card name to copy),
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
@@ -2848,24 +2974,73 @@
     board.querySelectorAll('.row[data-id]').forEach(row=>{if(OPEN.has(row.getAttribute('data-id')))row.classList.add('open');});
     if(_pendingFocus)applyFocus();   // DD-044: 桌面壳深链聚焦,渲染后兜底再试一次
   }
-  let dragEl=null;
+  let dragEl=null,dragKind='',dragInfo=null,_suppressCardClickUntil=0;
   async function persistProjectLayout(projectKey,tier,crossed){
     const main=[...board.querySelectorAll('.zone[data-tier="main"] .proj')].map(p=>p.dataset.ws);
     const side=[...board.querySelectorAll('.zone[data-tier="side"] .proj')].map(p=>p.dataset.ws);
     try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_key:crossed?projectKey:null,tier:crossed?tier:null,main_order:main,side_order:side,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout::'+Date.now()+'::'+Math.random()})});
-      const data=await response.json();if(!response.ok)throw new Error(data.error||'布局保存失败');PROJECT_LAYOUT=data.project_layout||{};PROJECT_LAYOUT_REVISION=Number(data.revision||0);refreshUI(true);
+      const data=await response.json();if(!response.ok)throw new Error(data.error||'布局保存失败');PROJECT_LAYOUT=data.project_layout||{};PROJECT_LAYOUT_REVISION=Number(data.revision||0);WORKLINE_LAYOUT=PROJECT_LAYOUT.worklines||WORKLINE_LAYOUT;WORKLINE_LAYOUT_REVISION=PROJECT_LAYOUT_REVISION;refreshUI(true);
     }catch(error){toast('项目布局保存失败：'+((error&&error.message)||error));await loadData();}}
   async function resetProjectLayout(event){if(event){event.preventDefault();event.stopPropagation();}
-    try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reset:true,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout-reset::'+Date.now()})});const data=await response.json();if(!response.ok)throw new Error(data.error||'恢复失败');PROJECT_LAYOUT={};PROJECT_LAYOUT_REVISION=Number(data.revision||0);refreshUI(true);toast('已恢复 AI 项目分类与排序');}catch(error){toast('恢复 AI 判断失败：'+((error&&error.message)||error));}}
+    try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reset:true,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout-reset::'+Date.now()})});const data=await response.json();if(!response.ok)throw new Error(data.error||'恢复失败');PROJECT_LAYOUT=data.project_layout||{};PROJECT_LAYOUT_REVISION=Number(data.revision||0);WORKLINE_LAYOUT=PROJECT_LAYOUT.worklines||WORKLINE_LAYOUT;WORKLINE_LAYOUT_REVISION=PROJECT_LAYOUT_REVISION;refreshUI(true);toast('已恢复 AI 项目分类与排序');}catch(error){toast('恢复 AI 判断失败：'+((error&&error.message)||error));}}
+  async function persistWorklineIntent(intent){
+    const eventId='workline-layout::'+Date.now()+'::'+Math.random();let expected=WORKLINE_LAYOUT_REVISION;
+    try{for(let attempt=0;attempt<3;attempt++){const response=await fetch(ORIGIN+'/api/workline-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...intent,expected_revision:expected,event_id:eventId})});
+      const data=await response.json();
+      if(response.status===409&&data.error==='stale_revision'&&attempt<2){WORKLINE_LAYOUT=data.workline_layout||WORKLINE_LAYOUT;expected=Number(data.revision||0);WORKLINE_LAYOUT_REVISION=expected;PROJECT_LAYOUT_REVISION=expected;continue;}
+      if(!response.ok)throw new Error(data.detail||data.error||'工作线保存失败');
+      WORKLINE_LAYOUT=data.workline_layout||{};WORKLINE_LAYOUT_REVISION=Number(data.revision||0);PROJECT_LAYOUT_REVISION=WORKLINE_LAYOUT_REVISION;refreshUI(true);return true;}
+      throw new Error('工作线版本持续变化，请重试');
+    }catch(error){toast('工作线保存失败：'+((error&&error.message)||error));await loadData();return false;}}
+  function clearWorklineDrag(){document.body.classList.remove('workline-family-drag','workline-group-drag');board.querySelectorAll('.dragging,.card-drop-target,.family-gap-target,.workline-gap-target,.workline-drop-target').forEach(node=>node.classList.remove('dragging','card-drop-target','family-gap-target','workline-gap-target','workline-drop-target'));dragEl=null;dragKind='';dragInfo=null;_suppressCardClickUntil=Date.now()+180;}
+  function alreadyExactPair(item){return !!(dragInfo&&dragInfo.groupId&&dragInfo.groupId===item.dataset.groupId&&Number(item.dataset.groupSize||0)===2);}
+  async function renameWorkline(group){
+    const title=group.querySelector('.work-thread-title')?.textContent||'';
+    const value=await promptBox({title:'重命名工作线',sub:'名称表达稳定能力域，不写评审、开发、测试等当前阶段。',placeholder:'工作线名称',value:title,ok:'保存'});
+    if(value&&value.trim()&&value.trim()!==title)void persistWorklineIntent({action:'rename_group',project_key:group.dataset.projectKey,group_id:group.dataset.goalId,title:value.trim()});
+  }
   function bindDnD(){
     board.querySelectorAll('.proj').forEach(p=>{
-      p.addEventListener('dragstart',()=>{dragEl=p;p.dataset.dragOriginTier=p.closest('.zone')?.dataset.tier||'';p.classList.add('dragging');});
-      p.addEventListener('dragend',()=>{p.classList.remove('dragging');board.querySelectorAll('.zone').forEach(z=>z.classList.remove('drag-target'));const z=p.closest('.zone');const key=p.dataset.ws,tier=z&&z.dataset.tier,crossed=!!z&&p.dataset.dragOriginTier!==tier;delete p.dataset.dragOriginTier;dragEl=null;if(z)void persistProjectLayout(key,tier,crossed);});
+      p.querySelector(':scope>.proj-head .dragh')?.addEventListener('pointerdown',()=>p.dataset.dragArmed='1');
+      p.addEventListener('dragstart',e=>{if(e.target!==p)return;if(dragKind){e.preventDefault();return;}dragKind='project';dragEl=p;p.dataset.dragOriginTier=p.closest('.zone')?.dataset.tier||'';p.classList.add('dragging');e.dataTransfer?.setData('text/plain',p.dataset.ws||'project');});
+      p.addEventListener('dragend',e=>{if(e.target!==p||dragKind!=='project')return;p.classList.remove('dragging');board.querySelectorAll('.zone').forEach(z=>z.classList.remove('drag-target'));const z=p.closest('.zone');const key=p.dataset.ws,tier=z&&z.dataset.tier,crossed=!!z&&p.dataset.dragOriginTier!==tier;delete p.dataset.dragOriginTier;delete p.dataset.dragArmed;dragEl=null;dragKind='';if(z)void persistProjectLayout(key,tier,crossed);});
     });
     board.querySelectorAll('.zone').forEach(z=>{
-      z.addEventListener('dragover',e=>{e.preventDefault();if(!dragEl)return;z.classList.add('drag-target');
+      z.addEventListener('dragover',e=>{if(dragKind!=='project')return;e.preventDefault();if(!dragEl)return;z.classList.add('drag-target');
         const after=dragAfter(z,e.clientY);if(after==null)z.appendChild(dragEl);else z.insertBefore(dragEl,after);});
       z.addEventListener('dragleave',e=>{if(!z.contains(e.relatedTarget))z.classList.remove('drag-target');});
+    });
+    board.querySelectorAll('.family-board-item[data-family-id]').forEach(item=>{
+      item.addEventListener('pointerdown',e=>{const control=e.target.closest('button,a,input,textarea,select,.go,.subrow,[contenteditable="true"]');item.dataset.dragBlocked=(control&&!control.classList.contains('family-dragh'))?'1':'0';});
+      item.addEventListener('dragstart',e=>{if(e.target!==item)return;if(item.dataset.dragBlocked==='1'||dragKind){e.preventDefault();return;}dragKind='family';dragEl=item;dragInfo={familyId:item.dataset.familyId,projectKey:item.dataset.projectKey,groupId:item.dataset.groupId||''};item.classList.add('dragging');document.body.classList.add('workline-family-drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragInfo.familyId);e.stopPropagation();});
+      item.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==item.dataset.projectKey||dragInfo.familyId===item.dataset.familyId||!e.target.closest('.row')||alreadyExactPair(item))return;e.preventDefault();e.stopPropagation();board.querySelectorAll('.card-drop-target').forEach(node=>{if(node!==item)node.classList.remove('card-drop-target');});board.querySelectorAll('.workline-drop-target,.family-gap-target').forEach(node=>node.classList.remove('workline-drop-target','family-gap-target'));item.classList.add('card-drop-target');e.dataTransfer.dropEffect='move';});
+      item.addEventListener('dragleave',e=>{if(!item.contains(e.relatedTarget))item.classList.remove('card-drop-target');});
+      item.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==item.dataset.projectKey||dragInfo.familyId===item.dataset.familyId||!e.target.closest('.row'))return;if(alreadyExactPair(item)){e.preventDefault();e.stopPropagation();clearWorklineDrag();return;}e.preventDefault();e.stopPropagation();void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,target_family_id:item.dataset.familyId});clearWorklineDrag();});
+      item.addEventListener('dragend',e=>{if(e.target===item&&dragKind==='family')clearWorklineDrag();delete item.dataset.dragBlocked;});
+    });
+    board.querySelectorAll('.family-drop-line').forEach(line=>{
+      line.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();board.querySelectorAll('.card-drop-target,.workline-drop-target').forEach(node=>node.classList.remove('card-drop-target','workline-drop-target'));if(!line.classList.contains('family-gap-target')){void line.offsetHeight;line.classList.add('family-gap-target');}e.dataTransfer.dropEffect='move';});
+      line.addEventListener('dragleave',e=>{if(!line.contains(e.relatedTarget))line.classList.remove('family-gap-target');});
+      line.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();const intent={action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,index:Number(line.dataset.index||0)};if(line.dataset.destination==='independent')intent.destination='independent';else intent.target_group_id=line.dataset.groupId;void persistWorklineIntent(intent);clearWorklineDrag();});
+    });
+    board.querySelectorAll('.work-thread[data-goal-id]').forEach(group=>{
+      const head=group.querySelector(':scope>.work-thread-head');
+      head?.addEventListener('pointerdown',e=>{head.dataset.dragBlocked=e.target.closest('.work-thread-rename')?'1':'0';});
+      head?.querySelector('.work-thread-rename')?.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();void renameWorkline(group);});
+      head?.addEventListener('dragstart',e=>{if(e.target!==head||head.dataset.dragBlocked==='1'||dragKind){e.preventDefault();return;}dragKind='group';dragEl=group;dragInfo={projectKey:group.dataset.projectKey,groupId:group.dataset.goalId};group.classList.add('dragging');document.body.classList.add('workline-group-drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragInfo.groupId);try{e.dataTransfer.setDragImage(group,24,18);}catch(_error){}e.stopPropagation();});
+      group.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();board.querySelectorAll('.card-drop-target,.family-gap-target').forEach(node=>node.classList.remove('card-drop-target','family-gap-target'));group.classList.add('workline-drop-target');});
+      group.addEventListener('dragleave',e=>{if(!group.contains(e.relatedTarget))group.classList.remove('workline-drop-target');});
+      group.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();e.stopPropagation();const count=group.querySelectorAll(':scope>.work-thread-cards>.family-board-item').length;void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,target_group_id:group.dataset.goalId,index:count});clearWorklineDrag();});
+      head?.addEventListener('dragend',e=>{if(e.target===head&&dragKind==='group')clearWorklineDrag();delete head.dataset.dragBlocked;});
+    });
+    board.querySelectorAll('.work-other,.work-other-empty').forEach(group=>{
+      group.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();group.classList.add('workline-drop-target');});
+      group.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();e.stopPropagation();void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,destination:'independent',index:9999});clearWorklineDrag();});
+    });
+    board.querySelectorAll('.workline-drop-line').forEach(line=>{
+      line.addEventListener('dragover',e=>{if(dragKind!=='group'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();if(!line.classList.contains('workline-gap-target')){void line.offsetHeight;line.classList.add('workline-gap-target');}e.dataTransfer.dropEffect='move';});
+      line.addEventListener('dragleave',e=>{if(!line.contains(e.relatedTarget))line.classList.remove('workline-gap-target');});
+      line.addEventListener('drop',e=>{if(dragKind!=='group'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();const intent={action:'reorder_group',project_key:dragInfo.projectKey,group_id:dragInfo.groupId,index:Number(line.dataset.index||0)};if(line.dataset.beforeGroupId)intent.before_group_id=line.dataset.beforeGroupId;else if(line.dataset.afterGroupId)intent.after_group_id=line.dataset.afterGroupId;void persistWorklineIntent(intent);clearWorklineDrag();});
     });
   }
   function dragAfter(zone,y){const els=[...zone.querySelectorAll('.proj:not(.dragging)')];
@@ -5300,9 +5475,14 @@
   // xterm WebLinksAddon activates inside the ttyd iframe. The patched ttyd page
   // relays that click here because iframe window.open is ignored by Tauri.
   window.addEventListener('message',function(e){
-    var d=e&&e.data;if(!d||d.type!=='stray-open-external'||!/^https?:\/\//i.test(d.url||''))return;
-    var trusted=[...document.querySelectorAll('iframe.termframe')].some(function(f){return f.contentWindow===e.source;});
-    if(trusted)openExternalUrl(d.url);
+    var d=e&&e.data;if(!d)return;
+    var frame=[...document.querySelectorAll('iframe.termframe')].find(function(f){return f.contentWindow===e.source;});
+    if(!frame)return;
+    if(d.type==='stray-open-external'&&/^https?:\/\//i.test(d.url||'')){openExternalUrl(d.url);return;}
+    if(d.type==='stray-turn-interrupt-candidate'){
+      var sid=frame.dataset.sid||'';if(!sid)return;
+      fetch(ORIGIN+'/api/cards/interrupt-candidate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:sid,event_id:'turn-interrupt::'+sid+'::'+Date.now()})}).catch(function(){});
+    }
   });
 
   // ── 桌宠 + tips 气泡引擎 (DD-006,从 render-html.py/classic 迁移) ─────────

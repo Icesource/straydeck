@@ -1,4 +1,5 @@
 import importlib.util
+import inspect
 import os
 
 
@@ -20,6 +21,15 @@ def test_ttyd_weblink_handler_relays_embedded_clicks():
 def test_ttyd_weblink_patch_degrades_if_bundle_shape_changes():
     src = "no matching loader here"
     assert serve._patch_ttyd_weblink_handler(src) == (src, False)
+
+
+def test_patched_ttyd_relays_escape_as_non_authoritative_candidate():
+    source = inspect.getsource(serve._ttyd_patched_index)
+    assert "stray-turn-interrupt-candidate" in source
+    assert "e.key==='Escape'" in source
+    cockpit = open(os.path.join(REPO, "bin", "cockpit.html")).read()
+    assert "/api/cards/interrupt-candidate" in cockpit
+    assert "f.contentWindow===e.source" in cockpit
 
 
 def test_embedded_ttyd_uses_common_loopback_writable_arguments():

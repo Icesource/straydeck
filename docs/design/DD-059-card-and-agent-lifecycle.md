@@ -443,6 +443,11 @@ snooze_due = work_state == snoozed
 | exact driver 退出 | supervisor 确认 | supervisor 确认 | `DriverExited` |
 | 后台 worker Hook | 祖先不是当前 driver | 同左 | quarantine；状态不变 |
 
+Codex 的 Esc 中断不保证发出 Stop Hook。内嵌终端可以把 Esc 作为精确的
+`TurnInterruptRequested` 唤醒提示，但它不是状态事实：serve 只核验该 Card 当前
+Runtime/Turn 对应 rollout 的 `turn_aborted`，匹配后才提交 `TurnInterrupted`。不得用
+全局 transcript 轮询，也不得由按键本身结束 Turn。
+
 completion Hook 丢失时，Adapter 可以把“匹配 transcript/rollout 的完成边界”或“当前 exact holder
 连续稳定返回输入面”提交为恢复证据；仍须通过 reducer。GET/read 路径不能临时改状态。
 

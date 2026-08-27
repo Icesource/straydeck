@@ -38,6 +38,17 @@ def mindmap(progress="正在收口导航结构。"):
     }]}
 
 
+def mature_mindmap():
+    value = mindmap()
+    for suffix in ("d", "e", "f", "g"):
+        value["workspaces"][0]["initiatives"].append({
+            "id": f"family-{suffix}", "name": f"长期方向 {suffix.upper()}",
+            "card_revision": 1, "work_state": "active",
+            "agent_activity": "idle", "progress": "持续推进稳定能力。",
+        })
+    return value
+
+
 def candidate():
     return {
         "project_order": ["stray", "desktop"],
@@ -57,13 +68,15 @@ def candidate():
             "independent_family_ids": [],
             "family_assessments": [{
                 "family_id": "family-a", "subject_label": "Stray 导航",
-                "action_phrase": "收口工作面直达", "child_order": ["child-a"],
+                "action_phrase": "收口工作面直达", "phase": "development",
+                "child_order": ["child-a"],
                 "contribution": "统一入口", "diagnosis": {
                     "kind": "advancing", "text": "原型已确认。", "confidence": .9,
                 },
             }, {
                 "family_id": "family-b", "subject_label": "生命周期",
-                "action_phrase": "验证父子状态隔离", "child_order": [],
+                "action_phrase": "验证父子状态隔离", "phase": "testing",
+                "child_order": [],
                 "contribution": "保护事实", "diagnosis": {
                     "kind": "wrapping_up", "text": "回归接近收口。", "confidence": .8,
                 },
@@ -76,7 +89,8 @@ def candidate():
             "independent_family_ids": ["family-c"],
             "family_assessments": [{
                 "family_id": "family-c", "subject_label": "灵动岛",
-                "action_phrase": "投影当前脉络", "child_order": [],
+                "action_phrase": "投影当前脉络", "phase": "exploration",
+                "child_order": [],
                 "contribution": "余光入口", "diagnosis": {
                     "kind": "quiet", "text": "等待后续验收。", "confidence": .7,
                 },
@@ -100,6 +114,7 @@ def test_input_keeps_card_families_and_resource_facts_intact():
     assert family["family_id"] == "family-a"
     assert [card["card_id"] for card in family["cards"]] == ["family-a", "child-a"]
     assert family["cards"][0]["resources"][0]["title"] == "DD-060"
+    assert family["cards"][0]["intent"] == ""
     assert family["cards"][1]["is_current"] is True
 
     changed = work_map.build_input(mindmap("摘要事实已变化。"))
@@ -125,6 +140,54 @@ def test_input_never_promotes_an_orphan_child_to_a_family():
         family["family_id"] != "orphan"
         for project in source["projects"] for family in project["families"]
     )
+
+
+def test_input_marks_sealed_delivery_as_historical_instead_of_active():
+    value = mindmap()
+    value["workspaces"][0]["initiatives"].append({
+        "id": "sealed::mr::42", "name": "历史 MR", "sealed": True,
+        "progress": "已经合入。", "artifacts": [{"type": "mr", "status": "merged"}],
+    })
+
+    source = work_map.build_input(value)
+    sealed = next(
+        family["cards"][0]
+        for project in source["projects"] for family in project["families"]
+        if family["family_id"] == "sealed::mr::42"
+    )
+
+    assert sealed["historical_delivery"] is True
+    assert sealed["work_state"] == "historical"
+
+
+def test_normalizer_keeps_historical_delivery_out_of_current_worklines():
+    value = mindmap()
+    value["workspaces"][0]["initiatives"].append({
+        "id": "sealed::mr::42", "name": "历史 MR", "sealed": True,
+        "progress": "已经合入。",
+    })
+    source = work_map.build_input(value)
+    raw = candidate()
+    stray = raw["projects"][0]
+    stray["family_order"].append("sealed::mr::42")
+    stray["goals"][0]["members"].append({
+        "family_id": "sealed::mr::42", "role": "提供历史交付证据",
+    })
+    stray["family_assessments"].append({
+        "family_id": "sealed::mr::42", "subject_label": "历史 MR",
+        "action_phrase": "保留交付证据", "phase": "wrapping_up",
+        "child_order": [], "contribution": "历史证据",
+        "diagnosis": {"kind": "wrapping_up", "text": "已经合入。", "confidence": 1},
+    })
+
+    normalized = work_map.normalize_candidate(
+        json.dumps(raw, ensure_ascii=False), source)
+    project = normalized["projects"][0]
+
+    assert [member["family_id"] for member in project["goals"][0]["members"]] == [
+        "family-a", "family-b",
+    ]
+    assert "sealed::mr::42" in project["independent_family_ids"]
 
 
 def test_auto_refresh_waits_five_minutes_and_only_runs_for_card_fact_activity():
@@ -156,7 +219,10 @@ def test_auto_refresh_waits_five_minutes_and_only_runs_for_card_fact_activity():
 
     # The successful snapshot clears dirty state. Workbench navigation is not
     # part of the digest and therefore cannot spend another AI run.
-    snapshot = {"input_digest": source["input_digest"]}
+    snapshot = {
+        "input_digest": source["input_digest"],
+        "prompt_version": work_map.PROMPT_VERSION,
+    }
     navigated = work_map.build_input(
         value, workbench={"active_card_id": "family-b"})
     ticks[0] = 900
@@ -189,6 +255,50 @@ def test_auto_refresh_ignores_old_startup_data_but_observes_a_new_card():
     # A digest transition observed by the running serve is activity even if a
     # producer omitted its timestamp. The previous cooldown has elapsed.
     assert gate.due(new_source, None) is True
+
+
+def test_auto_refresh_rebuilds_a_snapshot_from_an_old_prompt_version():
+    ticks = [0.0]
+    source = work_map.build_input(mindmap())
+    snapshot = {
+        "input_digest": source["input_digest"],
+        "prompt_version": work_map.PROMPT_VERSION - 1,
+    }
+    gate = work_map.AutoRefreshGate(
+        cooldown_seconds=300,
+        monotonic=lambda: ticks[0],
+    )
+
+    assert gate.due(source, snapshot) is False
+    pending = gate.schedule_status(source, snapshot)
+    assert pending["activity_pending"] is True
+    assert pending["next_refresh_in_seconds"] == 300
+
+    ticks[0] = 300
+    assert gate.due(source, snapshot) is True
+
+    current = {**snapshot, "prompt_version": work_map.PROMPT_VERSION}
+    assert gate.due(source, current) is False
+    assert gate.schedule_status(source, current)["activity_pending"] is False
+
+
+def test_prompt_upgrade_does_not_anchor_ai_to_the_obsolete_snapshot():
+    previous = {
+        "schema_version": work_map.SCHEMA_VERSION,
+        "prompt_version": work_map.PROMPT_VERSION - 1,
+        "projects": [{"project_key": "stray", "goals": [{
+            "goal_id": "goal::obsolete", "title": "交付证据收口",
+            "outcome": "按交付状态聚合。", "members": [],
+        }]}],
+    }
+
+    upgraded = work_map.build_input(mindmap(), previous=previous)
+    current = work_map.build_input(
+        mindmap(), previous={**previous, "prompt_version": work_map.PROMPT_VERSION})
+
+    assert upgraded["previous_snapshot"] is None
+    assert current["previous_snapshot"]["projects"][0]["goals"][0]["title"] == (
+        "交付证据收口")
 
 
 def test_prompt_prioritizes_unresolved_family_work_over_card_freshness(tmp_path):
@@ -233,6 +343,56 @@ def test_prompt_prioritizes_unresolved_family_work_over_card_freshness(tmp_path)
     assert "八天前已完成" in prompt
 
 
+def test_prompt_groups_by_stable_direction_and_keeps_phase_separate():
+    value = mindmap()
+    value["workspaces"][0]["initiatives"] = [{
+        "id": "feature-a", "name": "空闲连接功能",
+        "work_state": "active", "agent_activity": "idle",
+        "progress": "功能已完成，当前只在修正 CI 矩阵配置。",
+        "artifacts": [{"type": "mr", "title": "功能交付 MR"}],
+    }, {
+        "id": "feature-b", "name": "虚拟线程正式包",
+        "work_state": "active", "agent_activity": "idle",
+        "progress": "代码与主测试已通过，正在等外部门禁后发版。",
+        "next_step": "稳定后复跑发版门禁",
+    }, {
+        "id": "review-a", "name": "OpenAPI 方案评审",
+        "work_state": "active", "agent_activity": "idle",
+        "progress": "正在确认资源边界并回写设计文档。",
+    }, {
+        "id": "review-b", "name": "跨网关路由评审",
+        "work_state": "active", "agent_activity": "idle",
+        "progress": "正在收敛迁移门禁和评审口径。",
+    }]
+
+    prompt = work_map.WorkMapService._prompt(work_map.build_input(value))
+
+    assert "<workline-structure-input>" in prompt
+    assert "<current-phase-input>" in prompt
+    assert "工作线结构的唯一依据" in prompt
+    assert "按产品方向、能力域或持续交付对象组织" in prompt
+    assert "方案评审 / 开发 / 测试 / 发版 / 问题排查”是 `phase`" in prompt
+    assert "长期在增强 / 标准化 / 治理哪个产品对象或能力域" in prompt
+    assert "交付验证与兼容门禁" in prompt
+    assert "通常只更新 phase" in prompt
+    assert "同一稳定方向承担可解释的不同交付作用" in prompt
+    assert "一次改 CI、等门禁、补文档" in prompt
+    assert "不要求 family 之间存在直接依赖" in prompt
+    assert "分类的产品价值是压缩长列表" in prompt
+    assert "对外接入契约 / 资源与路由标准" in prompt
+    assert "核心运行时语义（线程、连接" in prompt
+    assert "CLI、本机调用、Probe 等操作工具" in prompt
+    assert "发包、CI 和兼容门禁只说明" in prompt
+    assert "比较所有 active family" in prompt
+    assert "已有 6 个以上 active family" in prompt
+    assert "超过一半" in prompt
+    assert "本机调用工具能力" in prompt
+    assert "已交付证据”是状态" in prompt
+    assert "连续出现两轮后才应用" in prompt
+    assert "功能已完成，当前只在修正 CI 矩阵配置" in prompt
+    assert "正在收敛迁移门禁和评审口径" in prompt
+
+
 def test_validator_owns_all_three_ordering_levels_and_stable_subjects():
     source = work_map.build_input(mindmap())
     previous = {
@@ -254,6 +414,128 @@ def test_validator_owns_all_three_ordering_levels_and_stable_subjects():
     assert snapshot["ordering"]["child_ids_by_family"]["family-a"] == ["child-a"]
     assert snapshot["memory_revision"] == 5
     assert snapshot["family_assessments"][0]["subject_label"] == "既有导航标签"
+    assert snapshot["family_assessments"][0]["phase"] == "development"
+
+
+def test_workline_title_is_frozen_when_membership_stays_the_same():
+    source = work_map.build_input(mindmap())
+    baseline = work_map.validate_candidate(
+        json.dumps(candidate(), ensure_ascii=False), source)
+    changed = candidate()
+    changed["projects"][0]["goals"][0].update(
+        title="AI 临时换的新名字",
+        outcome="AI 临时改写的新定义。",
+    )
+
+    snapshot = work_map.validate_candidate(
+        json.dumps(changed, ensure_ascii=False), source, previous=baseline)
+
+    goal = snapshot["projects"][0]["goals"][0]
+    assert goal["goal_id"] == baseline["projects"][0]["goals"][0]["goal_id"]
+    assert goal["title"] == "可靠导航"
+    assert goal["outcome"] == "导航便捷且不破坏生命周期。"
+
+
+def test_first_real_workline_is_not_delayed_by_an_empty_previous_map():
+    source = work_map.build_input(mindmap())
+    sparse = candidate()
+    sparse["projects"][0]["goals"] = []
+    sparse["projects"][0]["independent_family_ids"] = ["family-a", "family-b"]
+    baseline = work_map.validate_candidate(
+        json.dumps(sparse, ensure_ascii=False), source)
+
+    snapshot = work_map.validate_candidate(
+        json.dumps(candidate(), ensure_ascii=False), source, previous=baseline)
+
+    assert [goal["title"] for goal in snapshot["projects"][0]["goals"]] == [
+        "可靠导航",
+    ]
+    assert snapshot["structure_proposals"] == {}
+
+
+def test_phase_process_workline_title_gets_one_quality_reconsideration():
+    value = candidate()
+    value["projects"][0]["goals"][0]["title"] = "交付门禁与发布收口"
+
+    issues = work_map._candidate_quality_issues(
+        value, work_map.build_input(mindmap()))
+
+    assert len(issues) == 1
+    assert "durable product object or capability" in issues[0]
+
+
+def test_mature_project_with_more_than_half_independent_gets_reconsidered():
+    issues = work_map._candidate_quality_issues(
+        candidate(), work_map.build_input(mature_mindmap()))
+
+    assert len(issues) == 1
+    assert "leaves 4 of 6 active families independent" in issues[0]
+
+
+def test_prompt_upgrade_can_replace_a_bad_workline_name_immediately():
+    source = work_map.build_input(mindmap())
+    baseline = work_map.validate_candidate(
+        json.dumps(candidate(), ensure_ascii=False), source)
+    baseline["prompt_version"] = work_map.PROMPT_VERSION - 1
+    changed = candidate()
+    changed["projects"][0]["goals"][0].update(
+        title="Stray 导航与生命周期",
+        outcome="持续增强导航能力并守住 Card 生命周期边界。",
+    )
+
+    snapshot = work_map.validate_candidate(
+        json.dumps(changed, ensure_ascii=False), source, previous=baseline)
+
+    goal = snapshot["projects"][0]["goals"][0]
+    assert goal["title"] == "Stray 导航与生命周期"
+    assert goal["outcome"] == "持续增强导航能力并守住 Card 生命周期边界。"
+    assert snapshot["structure_proposals"] == {}
+
+
+def test_membership_change_requires_two_consecutive_structure_candidates():
+    value = mindmap()
+    value["workspaces"][0]["initiatives"].append({
+        "id": "family-d", "name": "提示词稳定性", "card_revision": 1,
+        "work_state": "active", "agent_activity": "idle",
+        "progress": "验证工作线结构不会每轮漂移。",
+    })
+    source = work_map.build_input(value)
+    initial = candidate()
+    stray = initial["projects"][0]
+    stray["family_order"].append("family-d")
+    stray["independent_family_ids"] = ["family-d"]
+    stray["family_assessments"].append({
+        "family_id": "family-d", "subject_label": "结构稳定",
+        "action_phrase": "验证分组迁移滞后", "phase": "testing",
+        "child_order": [], "contribution": "保护空间记忆",
+        "diagnosis": {"kind": "advancing", "text": "正在验证。", "confidence": .9},
+    })
+    baseline = work_map.validate_candidate(
+        json.dumps(initial, ensure_ascii=False), source)
+
+    proposed = json.loads(json.dumps(initial, ensure_ascii=False))
+    proposed_stray = proposed["projects"][0]
+    proposed_stray["goals"][0]["members"] = [
+        {"family_id": "family-b", "role": "验证稳定边界"},
+        {"family_id": "family-d", "role": "验证迁移滞后"},
+    ]
+    proposed_stray["independent_family_ids"] = ["family-a"]
+
+    first = work_map.validate_candidate(
+        json.dumps(proposed, ensure_ascii=False), source, previous=baseline)
+    assert [member["family_id"] for member in first["projects"][0]["goals"][0]["members"]] == [
+        "family-a", "family-b",
+    ]
+    assert first["projects"][0]["independent_family_ids"] == ["family-d"]
+    assert first["structure_proposals"]["stray"]["observations"] == 1
+
+    second = work_map.validate_candidate(
+        json.dumps(proposed, ensure_ascii=False), source, previous=first)
+    assert [member["family_id"] for member in second["projects"][0]["goals"][0]["members"]] == [
+        "family-b", "family-d",
+    ]
+    assert second["projects"][0]["independent_family_ids"] == ["family-a"]
+    assert second["structure_proposals"] == {}
 
 
 @pytest.mark.parametrize("mutation, message", [
@@ -320,8 +602,8 @@ def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_pat
     seen = {}
 
     def runner(prompt):
-        payload = json.loads(prompt.split("<work-map-input>\n", 1)[1]
-                             .split("\n</work-map-input>", 1)[0])
+        payload = json.loads(prompt.split("<workline-structure-input>\n", 1)[1]
+                             .split("\n</workline-structure-input>", 1)[0])
         seen.update(payload)
         return json.dumps(candidate(), ensure_ascii=False), 0
 
@@ -339,6 +621,69 @@ def test_service_commits_one_atomic_snapshot_and_passes_previous_context(tmp_pat
         assert service.status()["activity_pending"] is False
         assert service.status()["next_refresh_in_seconds"] is None
         assert seen["previous_snapshot"] is None
+    finally:
+        service.close()
+
+
+def test_service_rebuilds_one_project_without_erasing_other_project_memory(tmp_path):
+    source = work_map.build_input(mindmap())
+    baseline = work_map.validate_candidate(
+        json.dumps(candidate(), ensure_ascii=False), source)
+    (tmp_path / "work-map.json").write_text(
+        json.dumps(baseline, ensure_ascii=False))
+    changed = candidate()
+    changed["projects"][0]["goals"][0].update(
+        title="重新理解的导航能力",
+        outcome="按当前全部 Card 重新建立工作脉络。",
+    )
+    seen = {}
+    committed = []
+
+    def runner(prompt):
+        payload = json.loads(prompt.split("<workline-structure-input>\n", 1)[1]
+                             .split("\n</workline-structure-input>", 1)[0])
+        seen.update(payload)
+        return json.dumps(changed, ensure_ascii=False), 0
+
+    service = work_map.WorkMapService(tmp_path, runner=runner)
+    try:
+        assert service.refresh(
+            mindmap(), rebuild_project_keys={"stray"},
+            on_commit=lambda snapshot: committed.append(snapshot["run_id"]),
+        ) is True
+        assert service.wait_for_idle()
+        rebuilt = service.load()
+        assert rebuilt["projects"][0]["goals"][0]["title"] == "重新理解的导航能力"
+        assert [item["project_key"] for item in seen["previous_snapshot"]["projects"]] == [
+            "desktop",
+        ]
+        assert committed == [rebuilt["run_id"]]
+        assert service.status()["rebuild_project_keys"] == []
+    finally:
+        service.close()
+
+
+def test_service_reconsiders_an_all_independent_mature_project_once(tmp_path):
+    sparse = candidate()
+    sparse["projects"][0]["goals"] = []
+    sparse["projects"][0]["independent_family_ids"] = ["family-a", "family-b"]
+    calls = []
+
+    def runner(prompt):
+        calls.append(prompt)
+        value = sparse if len(calls) == 1 else candidate()
+        return json.dumps(value, ensure_ascii=False), 0
+
+    service = work_map.WorkMapService(tmp_path, runner=runner)
+    try:
+        assert service.refresh(mature_mindmap()) is True
+        assert service.wait_for_idle()
+        snapshot = service.load()
+        assert len(calls) == 2
+        assert "<candidate-quality-feedback>" in calls[1]
+        assert "previous_snapshot\": null" in calls[1]
+        assert snapshot["projects"][0]["goals"][0]["title"] == "可靠导航"
+        assert snapshot["quality_review"]["retried"] is True
     finally:
         service.close()
 

@@ -31,6 +31,7 @@ from _card_lifecycle import (
     LifecycleTransitionError,
     reduce_card,
 )
+import _workline_layout
 
 
 SCHEMA_VERSION = 12
@@ -2196,6 +2197,36 @@ class Store:
                 event_id=event_id, created_at=observed,
             )
 
+    def record_interrupt_candidate(self, *, card_id: str, sid: str,
+                                   generation: int, runtime_id: str,
+                                   turn_id: str, event_id: str | None = None) -> bool:
+        """Audit a UI Esc hint without treating it as a Turn boundary."""
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(card["generation"]) != int(generation):
+                raise StaleGenerationError("interrupt candidate generation is stale")
+            if (str(card["current_session_id"] or "") != sid
+                    or str(card["activity_runtime_id"] or "") != runtime_id
+                    or str(card["activity_turn_id"] or "") != turn_id
+                    or str(card["agent_activity"] or "") != "running"):
+                raise StaleGenerationError("interrupt candidate no longer owns the current Turn")
+            owner = con.execute(
+                "SELECT card_id FROM sessions WHERE sid=?", (sid,),
+            ).fetchone()
+            if not owner or owner["card_id"] != card_id:
+                raise ConflictError(f"session {sid} does not belong to {card_id}")
+            return self._event(
+                con, "TurnInterruptRequested", card_id=card_id,
+                attempt_id=card["current_attempt_id"], generation=generation,
+                payload={"sid": sid, "runtime_id": runtime_id, "turn_id": turn_id},
+                event_id=event_id,
+            )
+
     def upsert_terminal(self, *, terminal_id: str, card_id: str, generation: int,
                         attempt_id: str | None = None, session_id: str | None = None,
                         route_key: str | None = None, holder_phase: str = "unknown",
@@ -3353,7 +3384,12 @@ class Store:
             if expected_revision is not None and int(expected_revision) != revision:
                 raise StaleRevisionError(
                     f"expected revision {expected_revision}, current {revision}")
-            layout = {} if reset else _loads(row["project_layout_json"], {})
+            current_layout = _loads(row["project_layout_json"], {})
+            # Project tier reset must not erase the independently edited
+            # work-line structure which shares this revisioned layout stream.
+            layout = ({"worklines": current_layout.get("worklines")}
+                      if reset and current_layout.get("worklines") else
+                      ({} if reset else current_layout))
             if not reset:
                 key = str(project_key or "").strip()
                 if key:
@@ -3383,6 +3419,103 @@ class Store:
                 event_id=event_id,
             )
             return self._workbench_row(con, "default")
+
+    @staticmethod
+    def _workline_layout_row(con: sqlite3.Connection,
+                             profile: str = "default") -> dict[str, Any]:
+        row = con.execute(
+            "SELECT project_layout_json,revision FROM workbench_state WHERE profile=?",
+            (profile,),
+        ).fetchone()
+        if not row:
+            return {"profile": profile, "structure": {}, "revision": 0}
+        layout = _loads(row["project_layout_json"], {})
+        return {
+            "profile": profile,
+            "structure": layout.get("worklines") or {},
+            "revision": int(row["revision"]),
+        }
+
+    def workline_layout(self, profile: str = "default") -> dict[str, Any]:
+        self.initialize()
+        with self.connection() as con:
+            return self._workline_layout_row(con, profile)
+
+    def apply_workline_layout_intent(self, intent: dict[str, Any], *,
+                                     seed_snapshot: dict | None = None,
+                                     profile: str = "default",
+                                     expected_revision: int | None = None,
+                                     event_id: str | None = None) -> dict[str, Any]:
+        """Commit one ordered grouping command against the current revision.
+
+        The first command materializes the last validated AI snapshot in the
+        same transaction. Reads never seed or mutate this command stream.
+        """
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return self._workline_layout_row(con, profile)
+            current = self._workline_layout_row(con, profile)
+            revision = int(current["revision"])
+            if expected_revision is not None and int(expected_revision) != revision:
+                raise StaleRevisionError(
+                    f"expected revision {expected_revision}, current {revision}")
+            structure = current["structure"]
+            if not (structure or {}).get("projects"):
+                structure = _workline_layout.seed_from_snapshot(seed_snapshot)
+            command = dict(intent or {})
+            existing_group_ids = {
+                str(group.get("id") or "")
+                for project in (structure.get("projects") or {}).values()
+                for group in (project.get("groups") or [])
+            }
+            if (command.get("action") == "move_family"
+                    and command.get("target_family_id")
+                    and not command.get("new_group_id")):
+                command["new_group_id"] = "workline::" + str(uuid.uuid4())
+            if (command.get("action") == "move_family"
+                    and command.get("target_family_id")
+                    and command.get("request_ai_name")
+                    and not command.get("naming_token")):
+                command["naming_token"] = "workline-name::" + str(uuid.uuid4())
+                command.setdefault("new_group_title", "新工作线")
+            updated = _workline_layout.apply_intent(structure, command)
+            created_group_ids = [
+                str(group.get("id") or "")
+                for project in (updated.get("projects") or {}).values()
+                for group in (project.get("groups") or [])
+                if str(group.get("id") or "") not in existing_group_ids
+            ]
+            created_group_id = created_group_ids[0] if created_group_ids else None
+            new_revision = revision + 1
+            row = con.execute(
+                "SELECT project_layout_json FROM workbench_state WHERE profile=?",
+                (profile,),
+            ).fetchone()
+            layout = _loads(row["project_layout_json"], {}) if row else {}
+            layout["worklines"] = updated
+            con.execute(
+                "UPDATE workbench_state SET project_layout_json=?,revision=?,updated_at=? "
+                "WHERE profile=?",
+                (_json(layout), new_revision, _now(), profile),
+            )
+            self._event(
+                con, "WorklineLayoutChanged", card_id=None,
+                payload={
+                    "profile": profile, "revision": new_revision,
+                    "action": command.get("action"),
+                    "project_key": command.get("project_key"),
+                    "family_id": command.get("family_id"),
+                    "group_id": (created_group_id or command.get("group_id")
+                                 or command.get("target_group_id")),
+                },
+                event_id=event_id,
+            )
+            return {"profile": profile, "structure": updated,
+                    "revision": new_revision,
+                    "created_group_id": created_group_id,
+                    "naming_token": (command.get("naming_token")
+                                     if created_group_id else None)}
 
     def workbench_terminal_projection(self, profile: str = "default") -> dict[str, Any]:
         """Return the workbench plus the minimal terminal route per Card.
