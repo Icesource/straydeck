@@ -302,6 +302,15 @@ class CodexAgent(Agent):
     name = "codex"
     cli = "codex"
 
+    # A Codex release notification is an interactive menu shown before
+    # SessionStart and before the ordinary prompt surface.  In a Stray-owned
+    # terminal that leaves a blank Card permanently waiting for a Conversation
+    # and can consume the user's first input as a menu choice.  Testbox used to
+    # hide this production boundary through its global config; make every
+    # managed interactive launch deterministic without editing the user's
+    # ~/.codex/config.toml.
+    _MANAGED_TUI_FLAGS = ["-c", "check_for_update_on_startup=false"]
+
     def __init__(self, sessions_dir: Path | None = None):
         self.transcript = CodexTranscript(sessions_dir or (_CODEX_HOME / "sessions"))
 
@@ -322,6 +331,7 @@ class CodexAgent(Agent):
             argv.append("--dangerously-bypass-approvals-and-sandbox")
         if os.environ.get("STRAY_CODEX_BYPASS_HOOK_TRUST") == "1":
             argv.append("--dangerously-bypass-hook-trust")
+        argv += self._MANAGED_TUI_FLAGS
         argv += self.inject_identity_flags(identity)
         if prompt:
             argv.append(str(prompt))
@@ -333,7 +343,7 @@ class CodexAgent(Agent):
             argv.append("--dangerously-bypass-approvals-and-sandbox")
         if os.environ.get("STRAY_CODEX_BYPASS_HOOK_TRUST") == "1":
             argv.append("--dangerously-bypass-hook-trust")
-        return argv + ["resume", str(sid)]
+        return argv + self._MANAGED_TUI_FLAGS + ["resume", str(sid)]
 
     def inject_identity_flags(self, identity: str | None) -> list[str]:
         """Verified on 0.143.0: `-c developer_instructions=<text>` injects the

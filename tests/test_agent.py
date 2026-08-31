@@ -248,6 +248,7 @@ def test_codex_start_flags_have_no_session_id(codex):
     assert "some-sid" not in flags               # sid is intentionally unused
     assert flags == [
         "--dangerously-bypass-approvals-and-sandbox",
+        "-c", "check_for_update_on_startup=false",
         "-c", "developer_instructions=I am a sub-card",
         "go",
     ]
@@ -260,7 +261,17 @@ def test_codex_skip_perms_flag(codex):
 
 def test_codex_resume_uses_subcommand(codex):
     assert codex.resume_flags("SID7") == [
-        "--dangerously-bypass-approvals-and-sandbox", "resume", "SID7",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-c", "check_for_update_on_startup=false",
+        "resume", "SID7",
+    ]
+
+
+def test_codex_managed_tui_disables_upstream_update_prompt(codex):
+    expected = ["-c", "check_for_update_on_startup=false"]
+    assert codex.start_flags(None, skip_perms=False) == expected
+    assert codex.resume_flags("SID7", skip_perms=False) == [
+        *expected, "resume", "SID7",
     ]
 
 

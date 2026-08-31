@@ -171,6 +171,13 @@ class TestHolderAgentInputReady(unittest.TestCase):
             self.assertFalse(serve._holder_agent_input_ready(
                 ent, now=12, rows=rows, pane_pid=100,
                 captured_pane="OpenAI Codex is starting\n"))
+            self.assertFalse(serve._holder_agent_input_ready(
+                ent, now=12, rows=rows, pane_pid=100,
+                captured_pane=(
+                    "Update available! 0.149.0 -> 0.151.0\n"
+                    "> 1. Update now\n  2. Skip\n"
+                    "Press enter to continue\n"
+                )))
             self.assertTrue(serve._holder_agent_input_ready(
                 ent, now=12, rows=rows, pane_pid=100,
                 captured_pane="  › Implement {feature}\n"))
