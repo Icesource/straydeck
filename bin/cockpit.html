@@ -3662,7 +3662,7 @@
         // mistaken for the first terminal frame. A broken transport is a state
         // inside this tab, never user intent to close the tab. Keep navigation
         // stable and expose an explicit, retryable error in the current card.
-        if(text&&(/terminal not found|terminal not running/.test(text))){
+        if(text&&(/terminal not found|terminal not running|terminal connect failed/.test(text))){
           const brokenSid=f.dataset.sid;f.remove();renderTermTabs(brokenSid);
           showTermError(brokenSid,String(brokenSid).indexOf('new-')===0?'新会话终端未能启动':'终端连接已失效','卡片与会话仍已保留。请重试终端；若仍失败，可使用“↻ 视图”仅重建 ttyd 显示层。');
           return;
