@@ -201,6 +201,51 @@ class TestPidAlive(unittest.TestCase):
         kill.assert_called_once_with(42, 0)
 
 
+class TestTerminalAdapterConnect(unittest.TestCase):
+    def test_newborn_adapter_retries_refusal_until_ttyd_listens(self):
+        connected = mock.Mock(name="connected socket")
+        attempts = [
+            ConnectionRefusedError(serve.errno.ECONNREFUSED,
+                                   "Connection refused"),
+            ConnectionRefusedError(serve.errno.ECONNREFUSED,
+                                   "Connection refused"),
+            connected,
+        ]
+
+        def connect(*_args, **_kwargs):
+            result = attempts.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with mock.patch.object(serve.time, "time", return_value=100.0), \
+             mock.patch.object(serve.time, "monotonic", side_effect=[10.0, 10.1, 10.2]), \
+             mock.patch.object(serve.time, "sleep"), \
+             mock.patch.object(serve, "_pid_alive", return_value=True), \
+             mock.patch("socket.create_connection", side_effect=connect) as create:
+            result = serve._connect_terminal_adapter({
+                "port": 9010, "pid": 42, "spawned_at": 99.5,
+            })
+
+        self.assertIs(result, connected)
+        self.assertEqual(create.call_count, 3)
+
+    def test_established_adapter_does_not_mask_connection_refusal(self):
+        refusal = ConnectionRefusedError(
+            serve.errno.ECONNREFUSED, "Connection refused")
+        with mock.patch.object(serve.time, "time", return_value=100.0), \
+             mock.patch.object(serve.time, "monotonic", side_effect=[10.0, 10.0]), \
+             mock.patch.object(serve, "_pid_alive") as alive, \
+             mock.patch("socket.create_connection", side_effect=refusal) as create:
+            with self.assertRaises(ConnectionRefusedError):
+                serve._connect_terminal_adapter({
+                    "port": 9010, "pid": 42, "spawned_at": 90.0,
+                })
+
+        create.assert_called_once()
+        alive.assert_not_called()
+
+
 class TestTerminalStopAuthority(unittest.TestCase):
     def entry(self):
         return {

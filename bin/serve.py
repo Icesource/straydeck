@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import base64
+import errno
 import hashlib
 import io
 import json
@@ -1005,6 +1006,45 @@ def _port_listening(port, *, timeout: float = 0.25, attempts: int = 2) -> bool:
             if attempt + 1 < attempts:
                 time.sleep(0.025)
     return False
+
+
+def _connect_terminal_adapter(entry: dict, *, connect_timeout: float = 10.0,
+                              startup_timeout: float = 2.0):
+    """Connect to one published ttyd, tolerating only its newborn bind race.
+
+    Adapter publication is durable and intentionally happens immediately after
+    ``Popen``. Another work surface can therefore request ``/term/<route>/``
+    before ttyd has called ``listen(2)``. A loopback connect fails immediately
+    with ECONNREFUSED in that interval; returning that JSON response inside the
+    iframe strands an otherwise healthy Card until the user manually retries.
+
+    Retry is bounded by time since spawn and by exact process liveness. Older
+    adapters and errors other than connection refusal still fail immediately,
+    so this is launch readiness rather than a general masking retry.
+    """
+    import socket
+
+    port = int((entry or {}).get("port") or 0)
+    if not port:
+        raise ConnectionRefusedError(errno.ECONNREFUSED,
+                                     "terminal adapter has no port")
+    try:
+        age = max(0.0, time.time() - float(entry.get("spawned_at") or 0))
+    except (TypeError, ValueError):
+        age = float(startup_timeout)
+    retry_budget = max(0.0, float(startup_timeout) - age)
+    deadline = time.monotonic() + retry_budget
+    while True:
+        try:
+            return socket.create_connection(
+                ("127.0.0.1", port), timeout=max(0.05, float(connect_timeout)))
+        except OSError as error:
+            refused = error.errno in (errno.ECONNREFUSED, errno.EAGAIN)
+            remaining = deadline - time.monotonic()
+            if (not refused or remaining <= 0
+                    or not _pid_alive(entry.get("pid"))):
+                raise
+            time.sleep(min(0.025, remaining))
 
 
 _TERMINAL_REGISTRY_LOCK = threading.RLock()
@@ -7446,7 +7486,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         spawned with `-b /term/<key>` (emits prefixed client URLs); we strip the
         prefix and forward to its loopback port. Handles both the HTTP page load
         and the WebSocket upgrade by raw-pumping bytes both ways."""
-        import socket as _sock, select
+        import select
         from urllib.parse import parse_qsl, urlencode
         pu = urlparse(self.path)
         segs = pu.path.split("/", 3)          # ['', 'term', key, rest?]
@@ -7471,7 +7511,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         tgt = pu.path + (("?" + urlencode(q)) if q else "")
         is_ws = self.headers.get("Upgrade", "").lower() == "websocket"
         try:
-            up = _sock.create_connection(("127.0.0.1", int(tport)), timeout=10)
+            up = _connect_terminal_adapter(ent)
         except Exception as e:
             return self._reply(502, {"error": f"terminal connect failed: {e}"})
         try:

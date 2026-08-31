@@ -1150,6 +1150,27 @@ test('a cold foreground terminal starts before durable tab restore finishes', as
   expect(await page.evaluate(() => typeof window.__RESOLVE_TABS)).toBe('function');
 });
 
+test('a refused newborn ttyd is a retryable transport error, not a terminal frame', async ({ page }) => {
+  await mount(page, {
+    serverTerms: [{ sid: 'new-refused', url: 'about:blank#refused' }],
+    tabState: { sids: ['new-refused'], active: 'new-refused' },
+    hash: '#surface=new-refused',
+  });
+  await page.waitForFunction(() => document.querySelector('iframe[data-sid="new-refused"]'));
+  await page.evaluate(() => {
+    const frame = document.querySelector('iframe[data-sid="new-refused"]');
+    frame.contentDocument.body.textContent =
+      '{"error": "terminal connect failed: [Errno 61] Connection refused"}';
+    frame.dispatchEvent(new Event('load'));
+  });
+
+  await expect(page.locator('iframe[data-sid="new-refused"]')).toHaveCount(0);
+  await expect(page.locator('.term-loading')).toHaveClass(/is-error/);
+  await expect(page.locator('.term-loading .tl-msg')).toContainText('新会话终端未能启动');
+  await expect(page.locator('.term-loading .tl-action')).toBeVisible();
+  expect(await page.evaluate(() => WORKBENCH.tabs().sids)).toContain('new-refused');
+});
+
 test('fresh Opt 1 keeps background tabs cold after the requested terminal paints', async ({ page }) => {
   await mount(page, {
     serverTerms: [
