@@ -196,6 +196,7 @@ claude-stray/
 │   ├── _delivery_map_pipeline.py # Family signals, coalescing and one quiet fallback
 │   ├── _work_map.py              # DD-060 activity-cooled global organization + full-candidate validator
 │   ├── delivery-map-ui.js        # One dependency model projected into center and right rail
+│   ├── workline-ui.js            # DD-060 workline projection + revisioned drag controller
 │   ├── _updates.py               # Incremental card update feed
 │   ├── _cost_alarm.py            # Cost/rate alarm: snapshot(), warn/halt levels (DD-004 base)
 │   ├── _cost_log.py              # Shared cost-logger helper (appends to cost_log.jsonl)

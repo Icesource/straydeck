@@ -1211,6 +1211,7 @@
 </head>
 <script src="workbench-state.js"></script>
 <script src="delivery-map-ui.js"></script>
+<script src="workline-ui.js"></script>
 <body>
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
@@ -1847,7 +1848,7 @@
               : unread ? t('chat_unread','闲聊 · 有新进展待看')
               : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
   }
-  function refreshUI(force){ if(dragEl) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
+  function refreshUI(force){ if(projectDragEl||WORKLINE_UI.isDragging()) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
     const s=dataSig(); if(!force && s===lastSig) return;
     // Commit the rendered revision only after every owning renderer succeeds.
@@ -2116,6 +2117,19 @@
     const aiOrder=workMapOrdering().project_keys;if(Array.isArray(aiOrder)&&aiOrder.length)return aiOrder[0]===ws?'main':'side';
     const legacy=(CFG||{}).main_workspaces;return Array.isArray(legacy)&&legacy.length?(legacy.includes(ws)?'main':'side'):'side';};
   const board=document.getElementById('board'), mini=document.getElementById('minimap');
+  const WORKLINE_UI=StrayWorklineUI.createController({
+    board,document,origin:ORIGIN,
+    fetch:(...args)=>window.fetch(...args),
+    getLanguage:()=>LANG,
+    escapeHtml:esc,
+    renderRow:(row,context)=>rowEl(row,context),
+    getState:()=>({layout:WORKLINE_LAYOUT,revision:WORKLINE_LAYOUT_REVISION,workMap:WORKMAP}),
+    applyState:(layout,revision)=>{WORKLINE_LAYOUT=layout||{};WORKLINE_LAYOUT_REVISION=Number(revision||0);PROJECT_LAYOUT_REVISION=WORKLINE_LAYOUT_REVISION;},
+    refresh:()=>refreshUI(true),
+    reload:()=>loadData(),
+    toast,
+    prompt:promptBox,
+  });
 
   // Status icon: only active execution spins. Returned work and unread results
   // stay ambient so several parallel Agent sessions do not become an alarm wall.
@@ -2648,69 +2662,8 @@
     if(Array.isArray(ai)&&ai.length)return orderedCards(arr,ai,p=>p.ws,(a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
     if(WORKMAP&&Array.isArray(WORKMAP.projects))return arr.slice().sort((a,b)=>(a.mapIndex<0?999:a.mapIndex)-(b.mapIndex<0?999:b.mapIndex)||b.urg-a.urg||a.recency-b.recency);
     return arr.slice().sort((a,b)=>(b.current?1:0)-(a.current?1:0)||b.urg-a.urg||a.recency-b.recency);}
-  function workThreadGroups(p){
-    const durable=(WORKLINE_LAYOUT.projects||{})[p.ws];
-    if(durable&&Array.isArray(durable.groups)){
-      const claimed=new Set(),threads=[];
-      durable.groups.forEach(saved=>{
-        const ids=(saved.family_ids||[]).filter(id=>!claimed.has(id));
-        const byId=new Map(p.rows.map(row=>[row.id,row]));
-        const members=ids.map(id=>byId.get(id)).filter(Boolean);
-        if(!members.length)return; // retain empty memory in SQLite; hide it here
-        members.forEach(row=>claimed.add(row.id));
-        const prior=(p.map&&Array.isArray(p.map.goals)?p.map.goals:[]).find(goal=>goal.goal_id===saved.id)||{};
-        const goal={...prior,goal_id:saved.id,title:saved.title||prior.title||'新工作线',outcome:saved.outcome||prior.outcome||'',naming_state:saved.naming_state||''};
-        const memberSet=new Set(members.map(row=>row.id));
-        const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>memberSet.has(rel.from_family_id)&&memberSet.has(rel.to_family_id)):[];
-        threads.push({goal,rows:members,relations,hiddenCount:Math.max(0,ids.length-members.length),durable:true});
-      });
-      const independentIds=Array.isArray(durable.independent_family_ids)?durable.independent_family_ids:[];
-      const rank=new Map(independentIds.map((id,index)=>[id,index]));
-      const independent=p.rows.filter(row=>!claimed.has(row.id)).sort((a,b)=>{
-        const ah=rank.has(a.id),bh=rank.has(b.id);if(ah!==bh)return ah?-1:1;
-        return ah?rank.get(a.id)-rank.get(b.id):0;
-      });
-      return {threads,independent,durable:true};
-    }
-    const claimed=new Set(),threads=[];
-    const goals=p.map&&Array.isArray(p.map.goals)?p.map.goals:[];
-    goals.forEach(goal=>{const memberIds=new Set((goal.members||[]).map(m=>m.family_id));const members=p.rows.filter(r=>memberIds.has(r.id)&&!claimed.has(r.id));
-      // A one-member goal is continuity data, not another visible explanation.
-      // A multi-member goal remains a stable work line when only one live Card
-      // is left: sealed/delivered members are still real organizational context.
-      if(memberIds.size<2||members.length<1)return;
-      members.forEach(r=>claimed.add(r.id));
-      const ids=new Set(members.map(r=>r.id));
-      const relations=WORKMAP&&Array.isArray(WORKMAP.relations)?WORKMAP.relations.filter(rel=>ids.has(rel.from_family_id)&&ids.has(rel.to_family_id)):[];
-      threads.push({goal,rows:members,relations,hiddenCount:Math.max(0,memberIds.size-members.length)});
-    });
-    return {threads,independent:p.rows.filter(r=>!claimed.has(r.id))};
-  }
-  function familyDropLine(projectKey,groupId,index,destination){return `<div class="family-drop-line" data-project-key="${esc(projectKey)}" data-group-id="${esc(groupId||'')}" data-index="${index}" data-destination="${esc(destination||'group')}" data-drop-label="${LANG==='en'?'Reorder':'调整顺序'}"></div>`;}
-  function worklineCardsEl(rows,p,groupId,destination){let html=familyDropLine(p.ws,groupId,0,destination);rows.forEach((row,index)=>{html+=rowEl(row,{projectKey:p.ws,groupId,groupSize:rows.length})+familyDropLine(p.ws,groupId,index+1,destination);});return html;}
-  function workThreadEl(group,p){const goal=group.goal;
-    // The project and Card rows already explain the work. Keep the line itself
-    // as one orientation label; its richer assessment/relations remain in the
-    // tooltip instead of becoming two more paragraphs to scan every time.
-    const context=[goal.outcome,goal.assessment,...group.relations.slice(0,2).map(rel=>rel.text)].filter(Boolean).join(' · ');
-    const count=LANG==='en'
-      ? `${group.rows.length} conversation${group.rows.length===1?'':'s'}${group.hiddenCount?` · ${group.hiddenCount} delivered`:''}`
-      : `${group.rows.length} 会话${group.hiddenCount?` · ${group.hiddenCount} 交付结果`:''}`;
-    const naming=goal.naming_state==='pending'?'<span class="work-thread-name-state">AI 命名中</span>':(goal.naming_state==='error'?'<span class="work-thread-name-state error">AI 命名失败</span>':'');
-    return `<section class="work-thread" data-project-key="${esc(p.ws)}" data-goal-id="${esc(goal.goal_id||'')}" title="${esc(context)}"><div class="work-thread-head" draggable="true" title="拖动到工作线之间调整顺序"><button class="work-thread-dragh" type="button" title="拖动工作线调整顺序">⠿</button><span class="work-thread-label">工作线</span><span class="work-thread-titlebox"><span class="work-thread-title">${esc(goal.title||goal.outcome||'共同目标')}</span>${naming}</span><button class="work-thread-rename" type="button" title="重命名工作线">✎</button><span class="work-thread-count">${count}</span></div>`+
-      `<div class="work-thread-cards">${worklineCardsEl(group.rows,p,goal.goal_id,'group')}</div></section>`;}
-  function otherWorkEl(rows,p){
-    return `<section class="work-thread work-other" data-project-key="${esc(p.ws)}" title="这些 Card 暂无可靠的共同目标或依赖关系"><div class="work-thread-head"><span></span><span class="work-thread-label">其他</span><span class="work-thread-title">独立工作</span><span></span><span class="work-thread-count">${rows.length} 项</span></div>`+
-      `<div class="work-thread-cards">${worklineCardsEl(rows,p,'','independent')}</div></section>`;
-  }
-  function projectRowsEl(p){
-    const grouped=workThreadGroups(p);
-    if(!grouped.threads.length)return `<div class="work-direct-cards" data-project-key="${esc(p.ws)}">${worklineCardsEl(grouped.independent,p,'','independent')}</div>`;
-    const dropLine=(index,beforeId,afterId)=>`<div class="workline-drop-line" data-project-key="${esc(p.ws)}" data-index="${index}" data-before-group-id="${esc(beforeId||'')}" data-after-group-id="${esc(afterId||'')}" data-drop-label="${LANG==='en'?'Reorder work lines':'调整工作线顺序'}"></div>`;
-    let html=dropLine(0,grouped.threads[0].goal.goal_id,'');
-    grouped.threads.forEach((group,index)=>{const next=grouped.threads[index+1];html+=workThreadEl(group,p)+dropLine(index+1,next?next.goal.goal_id:'',next?'':group.goal.goal_id);});
-    return html+(grouped.independent.length?otherWorkEl(grouped.independent,p):`<div class="work-other-empty" data-project-key="${esc(p.ws)}">拖到这里变为独立工作</div>`);
-  }
+  function workThreadGroups(p){return WORKLINE_UI.groups(p);}
+  function projectRowsEl(p){return WORKLINE_UI.renderProjectRows(p);}
   function streamLine(p,open){
     const counts=(LANG==='en'?`${p.rows.length}`:`${p.rows.length} 件`)+(p.needs?` · <span class="amb">${p.needs} ${t('hud_needs','待你处理')}</span>`:'')+(p.dun?` · <span class="gdone">${p.dun} ${t('hud_review','结果待查看')}</span>`:'')+(p.run?` · <span class="run">${p.run} ${LANG==='en'?'working':'处理中'}</span>`:'')+(p.idleN?` · <span class="dim">${p.idleN} ${LANG==='en'?'idle':'闲置'}</span>`:'');
     const regrouping=String(WORKMAP_STATUS&&WORKMAP_STATUS.state||'')==='running'&&new Set(WORKMAP_STATUS.rebuild_project_keys||[]).has(p.ws);
@@ -2839,7 +2792,7 @@
     };
     html+=zone('main',t('tier_main','主线'),main);html+=zone('side',t('tier_side','支线 · 个人 / 兴趣'),side);
     html+=collapsedBand('done')+collapsedBand('paused');
-    board.innerHTML=html;wire();bindDnD();requestAnimationFrame(drawMindLinks);}
+    board.innerHTML=html;wire();bindProjectDnD();WORKLINE_UI.bind();requestAnimationFrame(drawMindLinks);}
 
   // wiring
   // DD-044 桌面壳:菜单栏 popover 点「等你」卡 → 壳设 location.hash='focus=<sid>' →
@@ -2961,7 +2914,7 @@
     board.querySelectorAll('.proj-head').forEach(h=>h.addEventListener('click',e=>{if(e.target.closest('.dragh,.pstrip button,.project-regroup'))return;const sec=h.closest('.proj');sec.classList.toggle('collapsed');PCOLLAPSE[sec.dataset.ws]=sec.classList.contains('collapsed')?'c':'o';}));
     board.querySelectorAll('.pstrip button[data-sid]').forEach(n=>n.addEventListener('click',e=>{e.stopPropagation();const sid=n.dataset.sid;if(sid)openTerminal(e,sid);}));
     board.querySelectorAll('.subrow').forEach(sr=>sr.addEventListener('click',e=>{if(e.target.closest('.sr-go')||e.target.closest('.sr-exp'))return;const s=sr.getAttribute('data-sid');if(s)openTerminal(e,s);}));
-    board.querySelectorAll('.row').forEach(row=>row.addEventListener('click',e=>{if(Date.now()<_suppressCardClickUntil)return;if(e.target.closest('a'))return;if(e.target.closest('.go')){e.stopPropagation();const sid=row.getAttribute('data-sid');if(sid)openTerminal(e,sid);else toast('该工作没有关联会话');return;}
+    board.querySelectorAll('.row').forEach(row=>row.addEventListener('click',e=>{if(WORKLINE_UI.suppressCardClick())return;if(e.target.closest('a'))return;if(e.target.closest('.go')){e.stopPropagation();const sid=row.getAttribute('data-sid');if(sid)openTerminal(e,sid);else toast('该工作没有关联会话');return;}
       // if you've selected text in this row (e.g. framing the card name to copy),
       // don't treat the mouse-up as a toggle — let the selection stand.
       const sel=window.getSelection();if(sel&&sel.toString()&&sel.anchorNode&&row.contains(sel.anchorNode))return;
@@ -2978,7 +2931,7 @@
     board.querySelectorAll('.row[data-id]').forEach(row=>{if(OPEN.has(row.getAttribute('data-id')))row.classList.add('open');});
     if(_pendingFocus)applyFocus();   // DD-044: 桌面壳深链聚焦,渲染后兜底再试一次
   }
-  let dragEl=null,dragKind='',dragInfo=null,_suppressCardClickUntil=0;
+  let projectDragEl=null;
   async function persistProjectLayout(projectKey,tier,crossed){
     const main=[...board.querySelectorAll('.zone[data-tier="main"] .proj')].map(p=>p.dataset.ws);
     const side=[...board.querySelectorAll('.zone[data-tier="side"] .proj')].map(p=>p.dataset.ws);
@@ -2987,64 +2940,16 @@
     }catch(error){toast('项目布局保存失败：'+((error&&error.message)||error));await loadData();}}
   async function resetProjectLayout(event){if(event){event.preventDefault();event.stopPropagation();}
     try{const response=await fetch(ORIGIN+'/api/project-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reset:true,expected_revision:PROJECT_LAYOUT_REVISION,event_id:'project-layout-reset::'+Date.now()})});const data=await response.json();if(!response.ok)throw new Error(data.error||'恢复失败');PROJECT_LAYOUT=data.project_layout||{};PROJECT_LAYOUT_REVISION=Number(data.revision||0);WORKLINE_LAYOUT=PROJECT_LAYOUT.worklines||WORKLINE_LAYOUT;WORKLINE_LAYOUT_REVISION=PROJECT_LAYOUT_REVISION;refreshUI(true);toast('已恢复 AI 项目分类与排序');}catch(error){toast('恢复 AI 判断失败：'+((error&&error.message)||error));}}
-  async function persistWorklineIntent(intent){
-    const eventId='workline-layout::'+Date.now()+'::'+Math.random();let expected=WORKLINE_LAYOUT_REVISION;
-    try{for(let attempt=0;attempt<3;attempt++){const response=await fetch(ORIGIN+'/api/workline-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...intent,expected_revision:expected,event_id:eventId})});
-      const data=await response.json();
-      if(response.status===409&&data.error==='stale_revision'&&attempt<2){WORKLINE_LAYOUT=data.workline_layout||WORKLINE_LAYOUT;expected=Number(data.revision||0);WORKLINE_LAYOUT_REVISION=expected;PROJECT_LAYOUT_REVISION=expected;continue;}
-      if(!response.ok)throw new Error(data.detail||data.error||'工作线保存失败');
-      WORKLINE_LAYOUT=data.workline_layout||{};WORKLINE_LAYOUT_REVISION=Number(data.revision||0);PROJECT_LAYOUT_REVISION=WORKLINE_LAYOUT_REVISION;refreshUI(true);return true;}
-      throw new Error('工作线版本持续变化，请重试');
-    }catch(error){toast('工作线保存失败：'+((error&&error.message)||error));await loadData();return false;}}
-  function clearWorklineDrag(){document.body.classList.remove('workline-family-drag','workline-group-drag');board.querySelectorAll('.dragging,.card-drop-target,.family-gap-target,.workline-gap-target,.workline-drop-target').forEach(node=>node.classList.remove('dragging','card-drop-target','family-gap-target','workline-gap-target','workline-drop-target'));dragEl=null;dragKind='';dragInfo=null;_suppressCardClickUntil=Date.now()+180;}
-  function alreadyExactPair(item){return !!(dragInfo&&dragInfo.groupId&&dragInfo.groupId===item.dataset.groupId&&Number(item.dataset.groupSize||0)===2);}
-  async function renameWorkline(group){
-    const title=group.querySelector('.work-thread-title')?.textContent||'';
-    const value=await promptBox({title:'重命名工作线',sub:'名称表达稳定能力域，不写评审、开发、测试等当前阶段。',placeholder:'工作线名称',value:title,ok:'保存'});
-    if(value&&value.trim()&&value.trim()!==title)void persistWorklineIntent({action:'rename_group',project_key:group.dataset.projectKey,group_id:group.dataset.goalId,title:value.trim()});
-  }
-  function bindDnD(){
+  function bindProjectDnD(){
     board.querySelectorAll('.proj').forEach(p=>{
       p.querySelector(':scope>.proj-head .dragh')?.addEventListener('pointerdown',()=>p.dataset.dragArmed='1');
-      p.addEventListener('dragstart',e=>{if(e.target!==p)return;if(dragKind){e.preventDefault();return;}dragKind='project';dragEl=p;p.dataset.dragOriginTier=p.closest('.zone')?.dataset.tier||'';p.classList.add('dragging');e.dataTransfer?.setData('text/plain',p.dataset.ws||'project');});
-      p.addEventListener('dragend',e=>{if(e.target!==p||dragKind!=='project')return;p.classList.remove('dragging');board.querySelectorAll('.zone').forEach(z=>z.classList.remove('drag-target'));const z=p.closest('.zone');const key=p.dataset.ws,tier=z&&z.dataset.tier,crossed=!!z&&p.dataset.dragOriginTier!==tier;delete p.dataset.dragOriginTier;delete p.dataset.dragArmed;dragEl=null;dragKind='';if(z)void persistProjectLayout(key,tier,crossed);});
+      p.addEventListener('dragstart',e=>{if(e.target!==p)return;if(projectDragEl){e.preventDefault();return;}projectDragEl=p;p.dataset.dragOriginTier=p.closest('.zone')?.dataset.tier||'';p.classList.add('dragging');e.dataTransfer?.setData('text/plain',p.dataset.ws||'project');});
+      p.addEventListener('dragend',e=>{if(e.target!==p||projectDragEl!==p)return;p.classList.remove('dragging');board.querySelectorAll('.zone').forEach(z=>z.classList.remove('drag-target'));const z=p.closest('.zone');const key=p.dataset.ws,tier=z&&z.dataset.tier,crossed=!!z&&p.dataset.dragOriginTier!==tier;delete p.dataset.dragOriginTier;delete p.dataset.dragArmed;projectDragEl=null;if(z)void persistProjectLayout(key,tier,crossed);});
     });
     board.querySelectorAll('.zone').forEach(z=>{
-      z.addEventListener('dragover',e=>{if(dragKind!=='project')return;e.preventDefault();if(!dragEl)return;z.classList.add('drag-target');
-        const after=dragAfter(z,e.clientY);if(after==null)z.appendChild(dragEl);else z.insertBefore(dragEl,after);});
+      z.addEventListener('dragover',e=>{if(!projectDragEl)return;e.preventDefault();z.classList.add('drag-target');
+        const after=dragAfter(z,e.clientY);if(after==null)z.appendChild(projectDragEl);else z.insertBefore(projectDragEl,after);});
       z.addEventListener('dragleave',e=>{if(!z.contains(e.relatedTarget))z.classList.remove('drag-target');});
-    });
-    board.querySelectorAll('.family-board-item[data-family-id]').forEach(item=>{
-      item.addEventListener('pointerdown',e=>{const control=e.target.closest('button,a,input,textarea,select,.go,.subrow,[contenteditable="true"]');item.dataset.dragBlocked=(control&&!control.classList.contains('family-dragh'))?'1':'0';});
-      item.addEventListener('dragstart',e=>{if(e.target!==item)return;if(item.dataset.dragBlocked==='1'||dragKind){e.preventDefault();return;}dragKind='family';dragEl=item;dragInfo={familyId:item.dataset.familyId,projectKey:item.dataset.projectKey,groupId:item.dataset.groupId||''};item.classList.add('dragging');document.body.classList.add('workline-family-drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragInfo.familyId);e.stopPropagation();});
-      item.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==item.dataset.projectKey||dragInfo.familyId===item.dataset.familyId||!e.target.closest('.row')||alreadyExactPair(item))return;e.preventDefault();e.stopPropagation();board.querySelectorAll('.card-drop-target').forEach(node=>{if(node!==item)node.classList.remove('card-drop-target');});board.querySelectorAll('.workline-drop-target,.family-gap-target').forEach(node=>node.classList.remove('workline-drop-target','family-gap-target'));item.classList.add('card-drop-target');e.dataTransfer.dropEffect='move';});
-      item.addEventListener('dragleave',e=>{if(!item.contains(e.relatedTarget))item.classList.remove('card-drop-target');});
-      item.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==item.dataset.projectKey||dragInfo.familyId===item.dataset.familyId||!e.target.closest('.row'))return;if(alreadyExactPair(item)){e.preventDefault();e.stopPropagation();clearWorklineDrag();return;}e.preventDefault();e.stopPropagation();void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,target_family_id:item.dataset.familyId});clearWorklineDrag();});
-      item.addEventListener('dragend',e=>{if(e.target===item&&dragKind==='family')clearWorklineDrag();delete item.dataset.dragBlocked;});
-    });
-    board.querySelectorAll('.family-drop-line').forEach(line=>{
-      line.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();board.querySelectorAll('.card-drop-target,.workline-drop-target').forEach(node=>node.classList.remove('card-drop-target','workline-drop-target'));if(!line.classList.contains('family-gap-target')){void line.offsetHeight;line.classList.add('family-gap-target');}e.dataTransfer.dropEffect='move';});
-      line.addEventListener('dragleave',e=>{if(!line.contains(e.relatedTarget))line.classList.remove('family-gap-target');});
-      line.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();const intent={action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,index:Number(line.dataset.index||0)};if(line.dataset.destination==='independent')intent.destination='independent';else intent.target_group_id=line.dataset.groupId;void persistWorklineIntent(intent);clearWorklineDrag();});
-    });
-    board.querySelectorAll('.work-thread[data-goal-id]').forEach(group=>{
-      const head=group.querySelector(':scope>.work-thread-head');
-      head?.addEventListener('pointerdown',e=>{head.dataset.dragBlocked=e.target.closest('.work-thread-rename')?'1':'0';});
-      head?.querySelector('.work-thread-rename')?.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();void renameWorkline(group);});
-      head?.addEventListener('dragstart',e=>{if(e.target!==head||head.dataset.dragBlocked==='1'||dragKind){e.preventDefault();return;}dragKind='group';dragEl=group;dragInfo={projectKey:group.dataset.projectKey,groupId:group.dataset.goalId};group.classList.add('dragging');document.body.classList.add('workline-group-drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragInfo.groupId);try{e.dataTransfer.setDragImage(group,24,18);}catch(_error){}e.stopPropagation();});
-      group.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();board.querySelectorAll('.card-drop-target,.family-gap-target').forEach(node=>node.classList.remove('card-drop-target','family-gap-target'));group.classList.add('workline-drop-target');});
-      group.addEventListener('dragleave',e=>{if(!group.contains(e.relatedTarget))group.classList.remove('workline-drop-target');});
-      group.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();e.stopPropagation();const count=group.querySelectorAll(':scope>.work-thread-cards>.family-board-item').length;void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,target_group_id:group.dataset.goalId,index:count});clearWorklineDrag();});
-      head?.addEventListener('dragend',e=>{if(e.target===head&&dragKind==='group')clearWorklineDrag();delete head.dataset.dragBlocked;});
-    });
-    board.querySelectorAll('.work-other,.work-other-empty').forEach(group=>{
-      group.addEventListener('dragover',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();group.classList.add('workline-drop-target');});
-      group.addEventListener('drop',e=>{if(dragKind!=='family'||dragInfo.projectKey!==group.dataset.projectKey||e.target.closest('.family-board-item,.family-drop-line'))return;e.preventDefault();e.stopPropagation();void persistWorklineIntent({action:'move_family',project_key:dragInfo.projectKey,family_id:dragInfo.familyId,destination:'independent',index:9999});clearWorklineDrag();});
-    });
-    board.querySelectorAll('.workline-drop-line').forEach(line=>{
-      line.addEventListener('dragover',e=>{if(dragKind!=='group'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();if(!line.classList.contains('workline-gap-target')){void line.offsetHeight;line.classList.add('workline-gap-target');}e.dataTransfer.dropEffect='move';});
-      line.addEventListener('dragleave',e=>{if(!line.contains(e.relatedTarget))line.classList.remove('workline-gap-target');});
-      line.addEventListener('drop',e=>{if(dragKind!=='group'||dragInfo.projectKey!==line.dataset.projectKey)return;e.preventDefault();e.stopPropagation();const intent={action:'reorder_group',project_key:dragInfo.projectKey,group_id:dragInfo.groupId,index:Number(line.dataset.index||0)};if(line.dataset.beforeGroupId)intent.before_group_id=line.dataset.beforeGroupId;else if(line.dataset.afterGroupId)intent.after_group_id=line.dataset.afterGroupId;void persistWorklineIntent(intent);clearWorklineDrag();});
     });
   }
   function dragAfter(zone,y){const els=[...zone.querySelectorAll('.proj:not(.dragging)')];

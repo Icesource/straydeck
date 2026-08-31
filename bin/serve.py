@@ -72,6 +72,7 @@ ARCHIVE_DIR = CACHE_DIR / "archive"
 COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real data)
 WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
 DELIVERY_MAP_UI_FILE = REPO_ROOT / "bin" / "delivery-map-ui.js"
+WORKLINE_UI_FILE = REPO_ROOT / "bin" / "workline-ui.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 ISLAND_FILE = REPO_ROOT / "desktop" / "island" / "index.html"
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
@@ -7620,6 +7621,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
         if path == "/delivery-map-ui.js":
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
+        if path == "/workline-ui.js":
+            return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/prototype/island":
