@@ -2272,6 +2272,62 @@ class Store:
                 (str(tab_ref),),
             ).fetchone())
 
+    def acknowledge_system_tab_activity(
+        self, tab_ref: str, session_id: str, *, observed_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Acknowledge the current completed result of a typed system tab.
+
+        Resident chat is not a Card, but its unread result is still durable
+        control-plane state.  Opening the exact current chat session moves only
+        ``done_unread`` to ``needs_user(next_step)``.  A concurrently-started
+        newer Turn therefore wins, and an old token cannot acknowledge a later
+        SID after Codex rekeys the tab.
+        """
+        tab_ref = str(tab_ref or "")
+        session_id = str(session_id or "").strip()
+        if tab_ref not in SYSTEM_TAB_REFS:
+            raise ValueError("invalid system tab ref")
+        if not session_id:
+            raise ValueError("system tab session id is required")
+        self.initialize()
+        now = _iso(observed_at)
+        with self.transaction() as con:
+            row = con.execute(
+                "SELECT * FROM system_tab_activity WHERE tab_ref=?", (tab_ref,),
+            ).fetchone()
+            if (not row or str(row["session_id"]) != session_id
+                    or str(row["phase"]) != "done_unread"):
+                return self._row(row)
+            revision = int(row["revision"]) + 1
+            con.execute(
+                "UPDATE system_tab_activity SET phase='needs_user',"
+                "reason='next_step',phase_since=?,observed_at=?,revision=?,"
+                "updated_at=? WHERE tab_ref=? AND session_id=? "
+                "AND phase='done_unread' AND revision=?",
+                (
+                    now, now, revision, now, tab_ref, session_id,
+                    int(row["revision"]),
+                ),
+            )
+            changed = con.execute("SELECT changes()").fetchone()[0] == 1
+            if changed:
+                self._event(
+                    con, "SystemTabActivityAcknowledged", card_id=None,
+                    payload={
+                        "tab_ref": tab_ref, "session_id": session_id,
+                        "phase": "needs_user", "reason": "next_step",
+                    },
+                    event_id=(
+                        "system-tab-ack::" + tab_ref + "::" + session_id
+                        + "::" + str(revision)
+                    ),
+                    created_at=now,
+                )
+            return self._row(con.execute(
+                "SELECT * FROM system_tab_activity WHERE tab_ref=?",
+                (tab_ref,),
+            ).fetchone())
+
     def system_tab_session_ids(self) -> list[str]:
         """Return the bounded current identities of typed non-Card tabs."""
         self.initialize()

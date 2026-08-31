@@ -174,8 +174,8 @@ test('newer revisioned SSE activity updates an authoritative Card immediately', 
 });
 
 // `serverTerms` seeds what /api/terminals returns (the server-owned open set).
-async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null } = {}) {
-  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse }) => {
+async function mount(page, { serverTerms = [], activeSeed = null, tabState = null, deferredSid = null, deferredRestore = false, deferredTabs = false, hash = '', nativeSurface = false, newSessionResponse = null, chatResponse = null } = {}) {
+  await page.addInitScript(({ serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse, chatResponse }) => {
     window.__SERVER_TERMS = serverTerms;
     window.__TAB_STATE = tabState || { sids: serverTerms.map(t => t.sid), active: activeSeed || '' };
     window.__TERMINAL_CALLS = [];
@@ -202,7 +202,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       const u = String(url);
       if (u.includes('/api/data')) { window.__DATA_URLS.push(u); return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } }); }
       if (u.includes('/api/live')) return okJson({ live: {} });
-      if (u.includes('/api/chat')) { window.__CHAT_CALLS++; return okJson({ url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true }); }
+      if (u.includes('/api/chat')) { window.__CHAT_CALLS++; return okJson(chatResponse || { url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true }); }
       if (u.includes('/api/new-session')) {
         const response = newSessionResponse || { url: 'about:blank#new-card', token: 'new-card' };
         const route = response.sid || response.token;
@@ -253,7 +253,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       emit(type) { for (const fn of this.handlers[type] || []) fn({ data: '[]' }); }
       close() {}
     };
-  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse });
+  }, { serverTerms, activeSeed, tabState, deferredSid, deferredRestore, deferredTabs, nativeSurface, newSessionResponse, chatResponse });
   await page.goto(COCKPIT + hash);
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
 }
@@ -790,6 +790,56 @@ test('resident chat stays inside the workset navigator without masquerading as a
   await page.locator('.termside .session-nav-group .family-nav-root').click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'chat-resident');
   expect(await page.locator('.termside .session-nav-group').getAttribute('data-card-id')).toBeNull();
+});
+
+test('opening unread resident chat applies its durable acknowledgement immediately', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await mount(page, {
+    serverTerms: [
+      { sid: 'card-session', url: 'about:blank#card' },
+      { sid: 'chat-resident', url: 'about:blank#chat' },
+    ],
+    tabState: {
+      sids: ['card-session', 'chat-resident'], active: 'card-session',
+      tabs: [
+        { sid: 'card-session', kind: 'card', card_id: 'card::root', name: '普通 Card', agent: 'codex' },
+        { sid: 'chat-resident', kind: 'chat', agent: 'codex' },
+      ],
+    },
+    chatResponse: {
+      url: 'about:blank#chat', sid: 'chat-resident', reused: true,
+      status: 'needs_you', status_since: '2026-08-31T08:00:00Z', status_revision: 3,
+    },
+  });
+  await page.evaluate(async () => {
+    await loadData();
+    const root = {
+      id: 'card::root', name: '普通 Card', ws: 'stray', agent: 'codex',
+      session: 'card-session', sessions: ['card-session'], band: 'idle', children: [],
+    };
+    DATA = { counts: {}, rows: [root], allRows: [root] };
+    LIVE = { 'chat-resident': {
+      status: 'done_unread', status_since: '2026-08-31T07:59:00Z', agent: 'codex',
+    } };
+    await serverTerminalTabs();
+    WORKBENCH.dispatch({
+      type: 'TABS_REPLACE', sids: ['card-session', 'chat-resident'], active: 'card-session',
+    });
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
+    const modal = getTermModal();
+    const card = addTerm('card-session', 'about:blank#card', true);
+    card.dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('card-session');
+  });
+
+  const chat = page.locator('.termside .session-nav-group');
+  await expect(chat).toContainText('结果待查看');
+  await chat.locator('.family-nav-root').click({ force: true });
+  await expect(chat).toContainText('待你处理');
+  await expect(chat.locator('.sic')).toHaveClass(/ndot/);
+  expect(await page.evaluate(() => LIVE['chat-resident'].status)).toBe('needs_you');
 });
 
 test('a fresh Claude card routes its first prompt to the pre-minted sid, never the previous card', async ({ page }) => {

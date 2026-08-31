@@ -672,7 +672,11 @@ class SubcardAPI:
             except Exception:
                 pass
         threading.Thread(target=_probe_trust_dialog, daemon=True).start()
-        url = ("http://127.0.0.1:" + str(port) + "/") if port else None
+        # ttyd was launched with ``-b /term/<term_key>``; its random-port root
+        # is therefore a permanent 404.  Return the same-origin proxy route
+        # used by every other Workbench terminal so local/LAN/native clients
+        # all attach to the registered base path.
+        url = self._term_url(term_key) if port else None
         payload = {"ok": True, "worktree_name": wt_name, "worktree": True,
                    "parent": attribution_parent, "url": url, "token": token,
                    "sid": child_sid, "agent": child_agent.name,

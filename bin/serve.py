@@ -8577,31 +8577,44 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         # blank terminal has an honest idle state before its first Hook, and a
         # Codex SessionStart can later rekey the same stable tab without losing
         # activity. This command deliberately creates no Card or Attention row.
-        chat_status = "idle"
         control = _control_store()
+        tab_ref = "chat::" + chat_agent.name
         if control is not None:
             changed = _control_best_effort(
                 lambda: control.bind_system_tab_session(
-                    "chat::" + chat_agent.name, term_key,
+                    tab_ref, term_key,
                 ),
                 context="bind resident chat activity",
             )
-            activity = _control_best_effort(
-                lambda: control.system_tab_activity(
-                    "chat::" + chat_agent.name,
-                ),
-                context="read resident chat activity",
-            ) or {}
-            chat_status = {
-                "needs_user": "needs_you",
-            }.get(str(activity.get("phase") or "idle"),
-                  str(activity.get("phase") or "idle"))
             if changed:
                 _publish_live_status_change()
-        chat_payload = {
-            "sid": sid, "token": token, "agent": chat_agent.name,
-            "status": chat_status,
-        }
+
+        def chat_payload() -> dict:
+            """Return post-open activity and durably acknowledge one result."""
+            activity = {}
+            if control is not None:
+                before = _control_best_effort(
+                    lambda: control.system_tab_activity(tab_ref),
+                    context="read resident chat activity",
+                ) or {}
+                if str(before.get("phase") or "") == "done_unread":
+                    activity = _control_best_effort(
+                        lambda: control.acknowledge_system_tab_activity(
+                            tab_ref, term_key,
+                        ),
+                        context="acknowledge resident chat activity",
+                    ) or before
+                    if str(activity.get("phase") or "") != "done_unread":
+                        _publish_live_status_change()
+                else:
+                    activity = before
+            phase = str(activity.get("phase") or "idle")
+            return {
+                "sid": sid, "token": token, "agent": chat_agent.name,
+                "status": {"needs_user": "needs_you"}.get(phase, phase),
+                "status_since": activity.get("phase_since"),
+                "status_revision": activity.get("revision"),
+            }
         ex = _TERMINALS.get(term_key)
         observation = _observe_terminal_chain(
             ex or {}, force_holder_probe=True, force_adapter_probe=True)
@@ -8612,7 +8625,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             and ex.get("based")
         ):
             return self._reply(200, {
-                "url": self._term_url(term_key), **chat_payload,
+                "url": self._term_url(term_key), **chat_payload(),
                 "reused": True,
             })
         if ex and observation.holder_alive:
@@ -8640,7 +8653,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             _persist_terminal_registry()
             time.sleep(0.4)
             return self._reply(200, {
-                "url": self._term_url(term_key), **chat_payload,
+                "url": self._term_url(term_key), **chat_payload(),
                 "reused": True, "reattached": True,
             })
         if ex:
@@ -8717,7 +8730,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(500, {"error": str(error)})
         time.sleep(0.4)
         return self._reply(200, {
-            "url": self._term_url(term_key), **chat_payload, "fresh": fresh,
+            "url": self._term_url(term_key), **chat_payload(), "fresh": fresh,
         })
 
     def _handle_new_session(self, body: dict):

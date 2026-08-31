@@ -673,6 +673,29 @@ def test_typed_chat_activity_is_durable_without_creating_a_card(store):
     current = store.system_tab_activity("chat::codex")
     assert current["phase"] == "running"
     assert current["session_id"] == "chat-sid"
+
+    assert store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="chat-sid",
+        phase="done_unread", observed_at="2026-08-27T08:00:04.000000Z",
+        event_id="chat-complete",
+    ) is True
+    acknowledged = store.acknowledge_system_tab_activity(
+        "chat::codex", "chat-sid",
+        observed_at="2026-08-27T08:00:05.000000Z",
+    )
+    assert acknowledged["phase"] == "needs_user"
+    assert acknowledged["reason"] == "next_step"
+    # A late completion from before the acknowledgement cannot make the result
+    # unread again; a different/stale public identity cannot acknowledge it.
+    assert store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="chat-sid",
+        phase="done_unread", observed_at="2026-08-27T08:00:04.500000Z",
+        event_id="chat-stale-complete-after-ack",
+    ) is False
+    assert store.acknowledge_system_tab_activity(
+        "chat::codex", "old-chat-token",
+        observed_at="2026-08-27T08:00:06.000000Z",
+    )["phase"] == "needs_user"
     assert store.snapshot()["counts"]["cards"] == 0
     assert store.snapshot()["counts"]["system_tab_activity"] == 1
     assert store.audit()["ok"] is True

@@ -3512,11 +3512,15 @@
       const chatKey=j.sid||j.token;
       if(r.ok&&j.url&&chatKey){
         CHAT_SID=chatKey; try{localStorage.setItem('strayChatSid',chatKey);localStorage.setItem('strayChatReadAt',String(Date.now()))}catch(_){}
+        // /api/chat commits the typed system-tab acknowledgement. Apply that
+        // returned authoritative phase immediately instead of waiting for the
+        // next live poll to overwrite the old done_unread snapshot.
+        const chatBand=['idle','running','needs_you','done_unread'].includes(j.status)?j.status:chatStatusBand(chatKey);
+        LIVE[chatKey]={...(LIVE[chatKey]||{}),session_id:chatKey,kind:'chat',status:chatBand,status_since:j.status_since||new Date().toISOString(),card_revision:j.status_revision||((LIVE[chatKey]||{}).card_revision)};
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
         WORKBENCH.dispatch({type:'TAB_OPEN',sid:chatKey,activate:current});persistTermIntent('open',chatKey);if(!current&&active)persistTermIntent('activate',active);
         updateChatBadge();   // 打开即已读 → 清掉未读点
         if(!current)return;
-        const chatBand=['idle','running','needs_you','done_unread'].includes(j.status)?j.status:chatStatusBand(chatKey);
         if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:chatBand}))return;
         const m=getTermModal();_revealTerm(m);
         if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
