@@ -142,3 +142,39 @@ test('closeSubcard: confirmed child disappears before cleanup resolves and retur
   await page.waitForFunction(() => DATA.allRows?.some(r => r.id === 'card-delete'));
   expect(await page.locator('.subrow[data-sid="sid-delete"]').count()).toBe(1);
 });
+
+test('blank Codex sub-card closes by stable Card id before it has a SID', async ({ page }) => {
+  await page.addInitScript(() => {
+    const initiatives = [
+      { id: 'parent-card', name: '主卡', sessions: ['sid-parent'], attention_phase: 'idle' },
+      { id: 'card-unbound', name: '尚未首聊的子卡', parent_id: 'parent-card',
+        sessions: [], current_session_id: null, attention_phase: 'needs_user',
+        attention_reason: 'first_prompt' },
+    ];
+    const okJson = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    window.__CLOSE_BODY = null;
+    window.fetch = (url, opts) => {
+      const u = String(url);
+      if (u.includes('/api/data')) return okJson({
+        mindmap: { workspaces: [{ name: 'delete-test', initiatives }] },
+        live: {}, archived: [], config: { lang: 'zh' },
+      });
+      if (u.includes('/api/live')) return okJson({ live: {} });
+      if (u.includes('/api/subcard-close')) {
+        window.__CLOSE_BODY = JSON.parse(opts.body);
+        return okJson({ ok: true, card_id: 'card-unbound' });
+      }
+      return okJson({});
+    };
+    window.EventSource = class { constructor() {} close() {} };
+  });
+  await page.goto(COCKPIT);
+  const close = page.locator('.subrow[data-card-id="card-unbound"] .sr-close');
+  await expect(close).toBeVisible();
+  await close.click();
+  await page.locator('#cfDlg #cfYes').click();
+  await page.waitForFunction(() => window.__CLOSE_BODY !== null);
+  expect(await page.evaluate(() => window.__CLOSE_BODY)).toMatchObject({
+    sid: '', id: 'card-unbound', force: false,
+  });
+});

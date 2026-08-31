@@ -196,7 +196,7 @@ def _drop_summary(sid: str) -> None:
 
 class SubcardAPI:
     def _subcard_identity(self, sid: str) -> dict:
-        """Resolve any Session/token alias through the authoritative Card.
+        """Resolve any Card/Session/token alias through the authoritative Card.
 
         A resumed Codex Card can own several physical Session rows.  Merge is a
         Card command, but the UI and the legacy merge queue still carry a SID;
@@ -214,15 +214,20 @@ class SubcardAPI:
             store = S._control_store()
             if store is None:
                 return identity
-            card_id = store.card_for_sid(sid) or store.card_for_token(sid)
+            card_id = store.resolve_card_id(sid)
             if not card_id:
                 return identity
             card = store.card(card_id)
             if not card:
                 return identity
             aliases = []
-            current = str(card.get("current_session_id") or sid)
-            for value in [current, sid, *[
+            # A blank Codex Card has no Session until its first prompt.  Its
+            # launch token is still the exact terminal route and must remain a
+            # valid command identity for close/delete and holder cleanup.
+            current = str(
+                card.get("current_session_id") or card.get("legacy_token") or sid
+            )
+            for value in [current, sid, card.get("legacy_token"), *[
                     row.get("sid") for row in (card.get("sessions") or [])
                     if isinstance(row, dict)]]:
                 value = str(value or "")
@@ -737,7 +742,10 @@ class SubcardAPI:
     def _handle_subcard_close(self, body: dict):
         """DD-025: close a sub-card — delete its git worktree + branch, unregister it
         from subcards.json, kill its terminal, and tombstone its card. (Merge-back is
-        done by the user beforehand; this is the cleanup.) Body: {sid, id?, force?}.
+        done by the user beforehand; this is the cleanup.) Body: {sid?, id?, force?}.
+
+        A pre-prompt Codex Card has no SID.  Its stable Card id is sufficient;
+        the API resolves the owned launch token exactly once at this boundary.
 
         Live-guard: a sub-card whose session is still running / has a live terminal /
         has uncommitted changes is NOT destroyed on the first request — we return
@@ -746,8 +754,13 @@ class SubcardAPI:
         sid = (body.get("sid") or "").strip()
         iid = (body.get("id") or "").strip()
         force = bool(body.get("force"))
-        if not sid:
-            return self._reply(400, {"error": "sid required"})
+        requested_identity = sid or iid
+        if not requested_identity:
+            return self._reply(400, {"error": "card identity required"})
+        identity = self._subcard_identity(requested_identity)
+        if identity.get("card_id"):
+            iid = str(identity["card_id"])
+        sid = str(identity.get("current_sid") or requested_identity)
         # resolve the worktree + main repo from the child's own cwd up front, so the
         # guard can inspect it and the removal below can reuse it.
         main_repo = wt_path = wt_branch = None
@@ -825,10 +838,24 @@ class SubcardAPI:
         # 3. unregister from the sub-card registry + drop its Layer-1 summary
         if S._created is not None:
             try:
-                S._created.remove_by_sid(str(S.CREATED_JSON), sid)
+                legacy_token = str(
+                    ((identity.get("card") or {}).get("legacy_token") or "")
+                )
+                if legacy_token:
+                    S._created.remove(str(S.CREATED_JSON), legacy_token)
+                for alias in identity.get("aliases") or [sid]:
+                    S._created.remove_by_sid(str(S.CREATED_JSON), alias)
             except Exception:
                 pass
-        _drop_summary(sid)
+        session_ids = [
+            str(row.get("sid") or "")
+            for row in ((identity.get("card") or {}).get("sessions") or [])
+            if isinstance(row, dict) and row.get("sid")
+        ]
+        for session_id in session_ids or [sid]:
+            # A launch token has no Layer-1 summary; unlinking it is a harmless
+            # no-op while keeping the legacy Session-only path compatible.
+            _drop_summary(session_id)
         # 4. finalize the authoritative tombstone, then project it to the
         # compatibility assembler guard and derived dashboard.
         if iid:
@@ -841,7 +868,11 @@ class SubcardAPI:
             except S._LifecycleCommandError as error:
                 return self._reply_lifecycle_error(error)
             try:
-                self._tombstone_card(iid, sid)
+                projection_sid = (
+                    sid if sid in session_ids
+                    else session_ids[0] if session_ids else ""
+                )
+                self._tombstone_card(iid, projection_sid)
             except Exception as error:
                 return self._reply_projection_error(error, control_card, "deleted")
         # 5. DD-031「中途放弃 → 手动关」:closing either side of a merge (the

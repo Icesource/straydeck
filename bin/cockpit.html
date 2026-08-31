@@ -3198,7 +3198,9 @@
       setTimeout(()=>loadData(),400);}catch(_){toast(t('to_dim_fail','操作失败'));}
   }
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
-  async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid)return;
+  // Blank Codex Cards intentionally have no SID before their first prompt.
+  // Keep the stable Card id as a complete close-command identity.
+  async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid&&!id)return;
     if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
       sub:LANG==='en'?'This deletes its git worktree + local branch and removes it from the board.\nMake sure its work was merged or pushed; local-only changes are lost.':'会删除它的 git worktree + 本地分支，并从看板移除。\n请确保代码已合并或推送；仅存在于本地的改动会丢失。',
       ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;

@@ -124,6 +124,46 @@ def test_subcard_close_orders_authority_cleanup_finalize_and_projection(
     ]
 
 
+def test_unbound_codex_subcard_closes_by_stable_card_id(
+        tmp_path, monkeypatch):
+    worktree = tmp_path / "child-worktree"
+    worktree.mkdir()
+    main_repo = tmp_path / "main"
+    main_repo.mkdir()
+    store = serve._control_plane.Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="尚未首聊的子卡", cwd=str(main_repo), worktree=str(worktree),
+        idempotency_key="close-unbound-card", launch_token="new-unbound-card",
+    )
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
+    monkeypatch.setattr(serve, "_created", None)
+    monkeypatch.setattr(serve, "_merge", None)
+    monkeypatch.setattr(serve, "SUMMARIES_DIR", tmp_path / "summaries")
+    monkeypatch.setattr(serve._worktree, "compute_code_location", lambda _cwd: {
+        "is_worktree": True, "main_repo": str(main_repo),
+        "worktree": str(worktree), "branch": "worktree-child",
+    })
+    monkeypatch.setattr(serve._worktree, "_git", lambda *_args, **_kwargs: "")
+    closed = []
+    projected = []
+    h = _handler()
+    h._close_terminal = lambda identity, **_kwargs: (
+        closed.append(identity) or True
+    )
+    h._tombstone_card = lambda iid, sid: projected.append((iid, sid))
+
+    status, payload = h._handle_subcard_close({
+        "id": created["card_id"], "force": True,
+        "event_id": "close-unbound-card",
+    })
+
+    assert status == 200
+    assert payload["card_id"] == created["card_id"]
+    assert closed == ["new-unbound-card"]
+    assert projected == [(created["card_id"], "")]
+    assert store.card(created["card_id"])["deleted_at"]
+
+
 if __name__ == "__main__":
     fns = [
         v for k, v in sorted(globals().items())
