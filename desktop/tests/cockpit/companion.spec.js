@@ -10,6 +10,7 @@ async function mount(page) {
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     const card = { id: 'card-1', name: 'MR 登录', agent: 'codex', status: 'active', level: 1, sessions: ['sid-1'], artifacts: [] };
     const remote = { id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url', resource_type: 'mr', title: '登录态 MR', subtitle: 'repo · !1', status: 'open', url: 'https://code.example/mr/1' };
+    const remoteDoc = { id: 'rid-doc', card_id: 'card-1', type: 'url', kind: 'url', resource_type: 'doc', title: '远程设计文档', status: 'open', url: 'https://docs.example/design/1' };
     const delivery = {
       root_card_id: 'card-1', map_state: 'ready', candidate_revision: 'one',
       summary: '登录态 MR', deliveries: [], resources: [{
@@ -29,7 +30,7 @@ async function mount(page) {
     window.fetch = url => {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card] }] }, archived: [], config: { lang: 'zh' } });
-      if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources: [remote], state: {} });
+      if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources: [remote, remoteDoc], state: {} });
       if (u.includes('/api/delivery-map/open-target')) return ok({
         state: 'ready', kind: 'remote', resource_id: remote.id,
         reader_resource_id: remote.id, url: remote.url,
@@ -50,16 +51,46 @@ async function mount(page) {
   await expect(page.locator('.dm-rail-mr', { hasText: '登录态 MR' })).toBeVisible();
 }
 
-test('browser mode keeps a remote resource inside the workbench reader', async ({ page }) => {
+test('browser mode opens an MR in a normal browser tab', async ({ page }) => {
   await mount(page);
   await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
-  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
-  await expect(page.locator('.readerpane')).toBeVisible();
-  await expect(page.locator('.readerframe')).toHaveCount(1);
-  await expect(page.locator('.readertab')).toContainText('登录态 MR');
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([
+    ['https://code.example/mr/1', '_blank', 'noopener'],
+  ]);
+  await expect(page.locator('.readerpane')).toBeHidden();
+  await expect(page.locator('.readerframe')).toHaveCount(0);
+  await expect(page.locator('.readertab')).toHaveCount(0);
 });
 
-test('an installed companion does not pull the resource out of the workbench', async ({ page }) => {
+test('the fallback resource rail also sends an MR to the browser', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__OPENED = [];
+    openReaderResource('rid-mr', 'https://code.example/mr/1/resolved');
+  });
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([
+    ['https://code.example/mr/1/resolved', '_blank', 'noopener'],
+  ]);
+  await expect(page.locator('.readerpane')).toBeHidden();
+  await expect(page.locator('.readertab')).toHaveCount(0);
+});
+
+test('a persisted MR Reader tab is retired without reopening either surface', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__OPENED = [];
+    restoreReader('card-1', {
+      open: ['rid-mr'], active: 'rid-mr', mode: 'split', ratio: .52,
+    });
+  });
+  expect(await page.evaluate(() => WORKBENCH.readerSnapshot('card-1'))).toEqual({
+    open: [], active: null, mode: 'split', ratio: .52,
+  });
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
+  await expect(page.locator('.readerpane')).toBeHidden();
+});
+
+test('an installed companion does not capture the system-browser MR route', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__COMPANION_MESSAGES = [];
@@ -77,11 +108,30 @@ test('an installed companion does not pull the resource out of the workbench', a
   await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   const sent = await page.evaluate(() => window.__COMPANION_MESSAGES);
   expect(sent).toHaveLength(0);
-  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
-  await expect(page.locator('.readerframe')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([
+    ['https://code.example/mr/1', '_blank', 'noopener'],
+  ]);
+  await expect(page.locator('.readerpane')).toBeHidden();
 });
 
-test('Mac desktop embeds a first-party native webview in the reader bounds', async ({ page }) => {
+test('Mac desktop sends an MR to the system opener instead of its native webview', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(() => {
+    window.__TAURI_INVOKES = [];
+    window.__TAURI__ = { core: { invoke(command, args) {
+      window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
+    } } };
+  });
+  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES)).toContainEqual({
+    command: 'plugin:opener|open_url', args: { url: 'https://code.example/mr/1' },
+  });
+  expect(await page.evaluate(() => window.__TAURI_INVOKES
+    .some(x => x.command === 'open_resource_viewer'))).toBe(false);
+  await expect(page.locator('.readerpane')).toBeHidden();
+});
+
+test('Mac desktop still embeds a non-review remote page in the reader bounds', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
@@ -98,18 +148,17 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
       }
       return Promise.resolve();
     } } };
+    openReaderResource('rid-doc');
   });
-  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer'))).toEqual(expect.objectContaining({
-    command: 'open_resource_viewer', args: expect.objectContaining({ url: 'https://code.example/mr/1' }),
+    command: 'open_resource_viewer', args: expect.objectContaining({ url: 'https://docs.example/design/1' }),
   }));
   const args = await page.evaluate(() => window.__TAURI_INVOKES.find(x => x.command === 'open_resource_viewer').args);
   expect(args.width).toBeGreaterThan(300); expect(args.height).toBeGreaterThan(300);
   expect(args.x).toBeGreaterThan(0); expect(args.y).toBeGreaterThan(0);
-  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await expect(page.locator('.readerframe')).toHaveCount(0);
   await expect(page.locator('.readerpane')).toBeVisible();
-  await expect(page.locator('.readertab')).toContainText('登录态 MR');
+  await expect(page.locator('.readertab')).toContainText('远程设计文档');
   const splitBounds = await page.evaluate(() => window.__NATIVE_BOUNDS);
   await page.locator('.readeractions button', { hasText: '聚焦' }).click();
   // Mirror the native epoch guard instead of trusting that a position command
@@ -127,29 +176,29 @@ test('Mac desktop embeds a first-party native webview in the reader bounds', asy
   await expect(page.locator('.readerpane')).toBeHidden();
 });
 
-test('a resolved delivery target stays in the native Reader and can change URL', async ({ page }) => {
+test('a resolved non-review target stays in the native Reader and can change URL', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
     window.__TAURI__ = { core: { invoke(command, args) {
       window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
     } } };
-    openReaderResource('rid-mr', 'https://code.example/mr/1/review-version');
+    openReaderResource('rid-doc', 'https://docs.example/design/1/review-version');
   });
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
-    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://code.example/mr/1/review-version');
+    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://docs.example/design/1/review-version');
 
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
-    openReaderResource('rid-mr', 'https://code.example/mr/1/canonical-version');
+    openReaderResource('rid-doc', 'https://docs.example/design/1/canonical-version');
   });
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES
-    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://code.example/mr/1/canonical-version');
+    .find(x => x.command === 'open_resource_viewer')?.args?.url)).toBe('https://docs.example/design/1/canonical-version');
   expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
   await expect(page.locator('.readerpane')).toBeVisible();
 });
 
-test('a delayed MR open cannot reappear after switching to another card', async ({ page }) => {
+test('a delayed remote page cannot reappear after switching to another card', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
     window.__TAURI_INVOKES = [];
@@ -158,7 +207,7 @@ test('a delayed MR open cannot reappear after switching to another card', async 
     window.__TAURI__ = { core: { invoke(command, args) {
       window.__TAURI_INVOKES.push({ command, args });
       if (command === 'open_resource_viewer') return new Promise(resolve => {
-        window.__RESOLVE_OLD_MR = () => {
+        window.__RESOLVE_OLD_PAGE = () => {
           if (args.requestId >= window.__NATIVE_EPOCH) { window.__NATIVE_EPOCH = args.requestId; window.__NATIVE_VISIBLE = true; }
           resolve();
         };
@@ -168,9 +217,9 @@ test('a delayed MR open cannot reappear after switching to another card', async 
       }
       return Promise.resolve();
     } } };
+    openReaderResource('rid-doc');
   });
-  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
-  await expect.poll(() => page.evaluate(() => typeof window.__RESOLVE_OLD_MR)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.__RESOLVE_OLD_PAGE)).toBe('function');
   await page.evaluate(() => { addTerm('other-card', 'about:blank#other', true); setActiveTerm('other-card'); });
 
   const ids = await page.evaluate(() => {
@@ -179,7 +228,7 @@ test('a delayed MR open cannot reappear after switching to another card', async 
     return { open: open.args.requestId, hide: hide.args.requestId };
   });
   expect(ids.hide).toBeGreaterThan(ids.open);
-  await page.evaluate(() => window.__RESOLVE_OLD_MR());
+  await page.evaluate(() => window.__RESOLVE_OLD_PAGE());
   await page.waitForTimeout(50);
   expect(await page.evaluate(() => NATIVE_RESOURCE_ID)).toBe('');
   expect(await page.evaluate(() => window.__NATIVE_VISIBLE)).toBe(false);
@@ -193,8 +242,8 @@ test('closing a workbench hides its native resource before dismissing the surfac
     window.__TAURI__ = { core: { invoke(command, args) {
       window.__TAURI_INVOKES.push({ command, args }); return Promise.resolve();
     } } };
+    openReaderResource('rid-doc');
   });
-  await page.locator('.dm-rail-mr', { hasText: '登录态 MR' }).click();
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'open_resource_viewer'))).toBe(true);
   await page.evaluate(() => hideTerm());
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES.some(x => x.command === 'hide_resource_viewer'))).toBe(true);

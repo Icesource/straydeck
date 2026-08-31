@@ -305,10 +305,37 @@ def test_artifact_due_terminal_urlless_fetches_once_for_link():
 
 def test_artifact_due_error_backoff():
     now = 1_000_000.0
-    sc = {"change:4": {"status": None, "error": "404", "fetched_at": iso_at(now)}}
-    # within backoff → not due; past backoff → due
-    assert S.artifact_due(_art("change:4", "cr"), sc, now + 3600, error_backoff_sec=86400) is False
-    assert S.artifact_due(_art("change:4", "cr"), sc, now + 90000, error_backoff_sec=86400) is True
+    artifact = _art("change:4", "cr")
+
+    # Transient provider/transport failures recover quickly enough for the
+    # foreground or board poll to repair an Unknown gate without user action.
+    for error in ("404", "timeout"):
+        sc = {"change:4": {
+            "status": None, "error": error, "fetched_at": iso_at(now),
+        }}
+        assert S.artifact_due(artifact, sc, now + 299) is False
+        assert S.artifact_due(artifact, sc, now + 300) is True
+
+    sc = {"change:4": {
+        "status": None, "error": "error", "fetched_at": iso_at(now),
+    }}
+    assert S.artifact_due(artifact, sc, now + 899) is False
+    assert S.artifact_due(artifact, sc, now + 900) is True
+
+    # Credentials need user repair, so auth failures remain a long-backoff
+    # condition instead of invoking a1 on every resource sweep.
+    sc = {"change:4": {
+        "status": None, "error": "auth", "fetched_at": iso_at(now),
+    }}
+    assert S.artifact_due(artifact, sc, now + 3600) is False
+    assert S.artifact_due(artifact, sc, now + 86400) is True
+
+    # Callers/tests may still impose one explicit policy for every error.
+    sc["change:4"]["error"] = "404"
+    assert S.artifact_due(
+        artifact, sc, now + 3600, error_backoff_sec=86400) is False
+    assert S.artifact_due(
+        artifact, sc, now + 90000, error_backoff_sec=86400) is True
 
 
 def test_effective_status_live_wins():

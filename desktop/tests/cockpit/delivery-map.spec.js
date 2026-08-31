@@ -203,10 +203,11 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
 
   await page.evaluate(() => { window.__OPENED = []; });
   await projectionRail.locator('.dm-rail-main').click();
-  await expect(page.locator('.readerpane')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('mr::197');
-  expect(await page.evaluate(() => window.__OPENED)).toEqual([]);
-  await nav.click();
+  await expect(page.locator('.readerpane')).toBeHidden();
+  expect(await page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBeNull();
+  expect(await page.evaluate(() => window.__OPENED)).toEqual([
+    'https://code.test/claude-stray/mr::197',
+  ]);
   await expect(page.locator('.delivery-map-pane')).toBeVisible();
 
   await page.locator('.delivery-map-pane [data-dm-select-mr="mr::158"]').click();
@@ -215,6 +216,7 @@ test('Delivery Map keeps the center quiet and renders the finalized resource rai
   await expect(page.locator('.dm-resource-menu')).toContainText('保留在右翼');
   await expect(page.locator('.dm-resource-menu')).toContainText('移出当前交付');
   await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.__OPENED = []; });
   await page.locator('.delivery-map-pane [data-dm-open-resource="doc::58"]').first().click();
   await expect(page.locator('.readerpane')).toBeVisible();
   await expect.poll(() => page.evaluate(() => WORKBENCH.readerSnapshot('card-root').active)).toBe('doc::58');

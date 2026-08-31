@@ -504,8 +504,22 @@ def _has_http_url(artifact: dict) -> bool:
     return (artifact.get("url") or "").strip().lower().startswith(("http://", "https://"))
 
 
+ERROR_BACKOFF_SECONDS = {
+    # Aone may briefly return 404 while its Code endpoint or repository binding
+    # is converging.  Treat that like a transport failure, not a day-long
+    # negative cache: an observed MR can become queryable again within minutes.
+    "404": 300.0,
+    "timeout": 300.0,
+    "error": 900.0,
+    # Re-running an unauthenticated CLI every poll cannot heal credentials and
+    # only adds noise, so authentication failures retain the long backoff.
+    "auth": 86400.0,
+}
+
+
 def artifact_due(artifact: dict, sidecar: dict, now_ts: float,
-                 ttl_sec: float = 1800.0, error_backoff_sec: float = 86400.0) -> bool:
+                 ttl_sec: float = 1800.0,
+                 error_backoff_sec: float | None = None) -> bool:
     """Is this artifact worth a live query right now?
       · must have a canonical identity (else no provider can dispatch),
       · a NON-terminal status → refresh on TTL (status may have moved),
@@ -523,7 +537,13 @@ def artifact_due(artifact: dict, sidecar: dict, now_ts: float,
         return (not terminal) or (not _has_http_url(artifact))
     age = now_ts - _parse_iso(ent.get("fetched_at") or "")
     if ent.get("error"):
-        return age >= error_backoff_sec
+        backoff = error_backoff_sec
+        if backoff is None:
+            backoff = ERROR_BACKOFF_SECONDS.get(
+                str(ent.get("error") or "").strip().lower(),
+                ERROR_BACKOFF_SECONDS["error"],
+            )
+        return age >= backoff
     if terminal:
         return False               # settled and already fetched once → done
     return age >= ttl_sec

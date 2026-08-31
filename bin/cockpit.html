@@ -4029,10 +4029,11 @@
       requestAnimationFrame(alignSurfaceResourceRail);return;
     }
     const row=findRowForSid(sid); const ea=row?extArts(row.artifacts):[], la=row?codeLocList(row):[];
-    // V3 has one click contract from its very first frame: every resource opens
-    // in the workbench reader.  Rendering the legacy target=_blank links while
-    // /api/reader/resources was still loading made fast clicks escape to the
-    // system browser, then silently changed behaviour a few seconds later.
+    // V3 has one stable click contract from its first frame: local materials
+    // open in the Reader, while code reviews resolve their Provider URL and go
+    // to the system browser. Rendering legacy target=_blank links while
+    // /api/reader/resources was still loading made fast clicks silently change
+    // behaviour a few seconds later.
     if(document.body.classList.contains('surface-mode')&&row&&row.id){
       res.hidden=false;
       const deliveryCached=DELIVERY_RAIL_CACHE[row.id],deliveryHtml=deliveryCached&&deliveryRailProjectionHtml(row.id,deliveryCached.map,la);
@@ -4245,7 +4246,8 @@
     const m=document.getElementById('termModal'),res=m&&m.querySelector('.termres'),row=(DATA.allRows||DATA.rows||[]).find(item=>item.id===card);
     if(!m||!res||!row)return null;delete READER_LOADS[card];return loadReaderResources(row,res,codeLocList(row),true);
   }
-  function restoreReader(card,state){if(!READER_CARDS[card])return;const valid=id=>!!READER_ITEMS[id],open=(state.open||[]).filter(valid),active=valid(state.active)?state.active:(open[0]||null);WORKBENCH.dispatch({type:'READER_RESTORE',card,state:{open,active,mode:state.mode||'split',ratio:state.ratio||.52}});renderReader(card);}
+  function isCodeReviewResource(resource){const type=String(resource&&(resource.resource_type||resource.type)||'').trim().toLowerCase();return type==='mr'||type==='pr';}
+  function restoreReader(card,state){if(!READER_CARDS[card])return;const valid=id=>!!READER_ITEMS[id]&&!isCodeReviewResource(READER_ITEMS[id]),open=(state.open||[]).filter(valid),active=valid(state.active)?state.active:(open[0]||null);WORKBENCH.dispatch({type:'READER_RESTORE',card,state:{open,active,mode:state.mode||'split',ratio:state.ratio||.52}});renderReader(card);}
 
   // Remote pages need the Chrome profile's first-party SSO session. A normal
   // Mac-IP:9876 iframe is third-party and can loop back to login forever. The
@@ -4279,7 +4281,7 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return;if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});}
+  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return false;const url=targetUrl||r.url;if(isCodeReviewResource(r)){READER_TARGETS.delete(rid);if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});return true;}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderIntent(card,{action:'close',rid});}
   function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderIntent(card,{action:'mode',mode:'hidden'});if(document.body.classList.contains('surface-mode'))restoreWorkSurfaceFocus();}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card),mode=s.mode==='focus'?'split':'focus';WORKBENCH.dispatch({type:'READER_MODE',card,mode});renderReader(card);saveReaderIntent(card,{action:'mode',mode});}
@@ -4508,6 +4510,7 @@
       const target=resource&&resource.target||{},url=target.url||resource&&resource.url;
       const localIds=[target.reader_resource_id,resource&&resource.reader_resource_id,target.resource_id,resource&&resource.id,...(target.alias_ids||[]),...(resource&&resource.alias_ids||[])].filter(Boolean);
       const localId=localIds.find(id=>READER_ITEMS[id]),local=localId&&READER_ITEMS[localId];
+      if(isCodeReviewResource(resource)||isCodeReviewResource(local)){if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}
       if(local){StrayDeliveryMap.deactivate();openReaderResource(local.id,url);return true;}
       if(url){openExternalUrl(url);return true;}
       return false;
