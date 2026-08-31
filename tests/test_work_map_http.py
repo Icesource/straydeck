@@ -21,6 +21,18 @@ def handler():
     return value
 
 
+def test_workline_ui_module_has_a_dedicated_static_route():
+    value = object.__new__(serve.Handler)
+    value.path = "/workline-ui.js"
+    value._authorized = lambda: True
+    value._serve_file = lambda path, content_type: (path, content_type)
+
+    assert value.do_GET() == (
+        serve.WORKLINE_UI_FILE,
+        "application/javascript",
+    )
+
+
 def test_project_layout_command_round_trips_revisioned_override(monkeypatch):
     captured = {}
 
@@ -83,7 +95,10 @@ def test_explicit_refresh_remains_a_non_blocking_diagnostic_command(
 
     assert status == 202
     assert payload == {
-        "ok": True, "scheduled": True, "note": "work map started in background",
+        "ok": True,
+        "scheduled": True,
+        "rebuild_project_keys": [],
+        "note": "work map started in background",
     }
     assert captured["workbench"]["active_card_id"] == "family-a"
     latest = captured["latest_source"]()

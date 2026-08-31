@@ -142,6 +142,11 @@ SID 与误失败 attempt；生产切换必须核对 serve/desktop/Hook build ide
 完成条件：`serve.py`/`cockpit.html` 不再是新增领域的默认落点，核心状态转换可在无 DOM/无
 HTTP 环境测试。
 
+**2026-08-31 进度**：DD-060 工作线的归组投影、结构 HTML、三种卡片投放语义、
+工作线排序以及 revision 冲突重放已从 `cockpit.html` 抽取至
+`workline-ui.js`，并用无 DOM 模块测试固定。`cockpit.html` 仍负责项目组装、
+通用 Card row 渲染和宿主副作用，没有引入新的前端状态权威。
+
 ### P3：可观测、性能与原生验收
 
 - 所有长加载展示阶段、耗时、owner、card id、generation 与最后错误；

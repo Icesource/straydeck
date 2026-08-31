@@ -4,6 +4,7 @@ const path = require('path');
 
 const HTML = fs.readFileSync(path.resolve(__dirname, '../../../bin/cockpit.html'), 'utf8');
 const WORKBENCH = fs.readFileSync(path.resolve(__dirname, '../../../bin/workbench-state.js'), 'utf8');
+const WORKLINE_UI = fs.readFileSync(path.resolve(__dirname, '../../../bin/workline-ui.js'), 'utf8');
 const LOCAL = 'http://local-stray.test:9876/';
 const REMOTE = 'http://mac-mini.test:9876/';
 
@@ -14,6 +15,9 @@ async function routeStray(page) {
     const url = new URL(route.request().url());
     if (url.pathname === '/workbench-state.js') {
       return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKBENCH });
+    }
+    if (url.pathname === '/workline-ui.js') {
+      return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKLINE_UI });
     }
     if (url.pathname === '/ping') {
       return route.fulfill({

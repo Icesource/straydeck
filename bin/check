@@ -25,7 +25,7 @@ else
 fi
 
 run "${PYTEST[@]}" -q tests desktop/tests/test_desktop_feed.py
-run node --test desktop/tests/workbench-state.test.js chrome-extension/background.test.js
+run node --test desktop/tests/workbench-state.test.js desktop/tests/workline-ui.test.js chrome-extension/background.test.js
 run npm --prefix desktop test -- --reporter=line
 run cargo test --manifest-path desktop/src-tauri/Cargo.toml --no-default-features
 run git diff --check
