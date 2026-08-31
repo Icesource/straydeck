@@ -443,6 +443,14 @@ snooze_due = work_state == snoozed
 | exact driver 退出 | supervisor 确认 | supervisor 确认 | `DriverExited` |
 | 后台 worker Hook | 祖先不是当前 driver | 同左 | quarantine；状态不变 |
 
+Codex 还可能在同一个 exact foreground driver 内运行无 rollout 的 system/helper thread。这类
+raw SID 即使通过 holder 校验，也不能拥有当前 Card 的 Attention。若它已经是 historical alias，
+Adapter 只在 canonical rollout 中找到相同 `turn_id` 的对应边界时接受：`UserPromptSubmit` 对应
+`task_started`，`Stop` 对应 `task_complete/turn_aborted`。边界可能比 Hook 晚写入，因此允许一个
+短暂有界确认窗；超时仍未匹配则写 `HistoricalAliasEventIgnored` 审计并消费 envelope，不进入
+reducer，也不放入 rejected quarantine。这样真实 resume alias 仍可收敛，内部线程则不能把
+用户 Turn 留在 running。
+
 Codex 的 Esc 中断不保证发出 Stop Hook。内嵌终端可以把 Esc 作为精确的
 `TurnInterruptRequested` 唤醒提示，但它不是状态事实：serve 只核验该 Card 当前
 Runtime/Turn 对应 rollout 的 `turn_aborted`，匹配后才提交 `TurnInterrupted`。不得用
@@ -605,6 +613,11 @@ Runtime/Turn 账本重建的持久投影；snoozed/archived Card 的值固定为
 
 命令返回提交后的 `card_revision + snapshot_revision`；WebView 拒绝旧 revision，慢请求和多窗口
 不能回滚 UI。`dashboard.json` 只允许作为兼容导出，不再是在线 API 基表。
+
+Attention Hook inbox 使用 `pending/` 目录 mtime 作为 serve owner 的低成本 generation 信号。
+Hook writer 必须先在同级 staging 目录写完并 fsync envelope，再把完整 JSON 原子 rename 进
+`pending/`；临时文件不得先修改 `pending/`。否则 owner 可能在 rename 前看到一次空 generation，
+随后因目录时间戳粒度没有变化而漏掉唯一 Stop，直到长周期 deferred retry 才恢复。
 
 实时 UI 允许把 `/api/events` 的轻量 Card activity 投影合并到较慢的 `/api/data` CardView，但
 这不是第二套状态源：实时行必须直接来自同一 `cards` 记录，并携带 `card_id + card_revision`。

@@ -58,6 +58,11 @@ the behavior on current `main`.
   masquerade as completion. Resumed SID aliases may share the stable Card's
   transcript, but only the current Conversation/Runtime/Turn tuple owns current
   Attention; an external SID alias never owns a UI band.
+- Codex may emit no-rollout system/helper SIDs through the same exact foreground
+  Driver as the user Conversation. Exact holder proof is therefore insufficient
+  for a historical raw alias: its UserPromptSubmit/Stop may affect Attention only
+  when its exact turn id has the corresponding boundary in the canonical rollout.
+  Unconfirmed helper events are audited and consumed, never rejected or projected.
 - Codex Esc may append rollout `turn_aborted` without emitting a Stop Hook.
   An embedded-terminal Esc may wake one exact current Card/Runtime/Turn check,
   but the keypress is never authority: only the matching durable rollout row
@@ -333,6 +338,11 @@ full-repository gate, not a default pre-commit hook.
   SSE or another UI read. Unbound facts from ordinary external Agent sessions
   stay durable but use a bounded retry cadence; they must neither be reparsed
   every second nor starve newer facts that already resolve to a Card.
+- The Attention pending directory mtime is the serve owner's cheap generation
+  signal. Hook writers must stage temporary envelopes outside `pending/` and
+  atomically rename only complete JSON into it. Mutating `pending/` before the
+  final file exists can make the owner observe and remember an empty generation,
+  delaying the sole Stop evidence until the long deferred retry cadence.
 - Hot compatibility projections query only the fields they render. In
   particular, workbench terminal tabs resolve the current Conversation/Runtime
   route in one Store projection; they must not rebuild each Card

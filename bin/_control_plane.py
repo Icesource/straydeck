@@ -2437,6 +2437,48 @@ class Store:
                 event_id=event_id, created_at=observed,
             )
 
+    def record_historical_alias_event(
+            self, *, card_id: str, sid: str, generation: int,
+            hook_event: str, turn_id: str | None,
+            terminal_state: str | None,
+            observed_at: str | None = None,
+            event_id: str | None = None) -> bool:
+        """Audit a raw Codex alias Hook which cannot own current Attention."""
+        self.initialize()
+        with self.transaction() as con:
+            if self._event_row(con, event_id):
+                return False
+            card = con.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+            if not card:
+                raise KeyError(card_id)
+            if int(generation) != int(card["generation"]):
+                raise StaleGenerationError(f"attention generation {generation} is stale")
+            owner = con.execute(
+                "SELECT card_id FROM sessions WHERE sid=?", (sid,),
+            ).fetchone()
+            if not owner or owner["card_id"] != card_id:
+                raise ConflictError(f"session {sid} does not belong to {card_id}")
+            current_sid = str(card["current_session_id"] or "")
+            if not current_sid or current_sid == sid:
+                raise StaleGenerationError(
+                    f"session {sid} is no longer a historical alias"
+                )
+            observed = _iso(observed_at) if observed_at is not None else _now()
+            return self._event(
+                con, "HistoricalAliasEventIgnored", card_id=card_id,
+                attempt_id=card["current_attempt_id"],
+                generation=int(card["generation"]),
+                payload={
+                    "sid": sid,
+                    "current_sid": current_sid,
+                    "hook_event": hook_event,
+                    "turn_id": turn_id,
+                    "terminal_state": terminal_state or "unconfirmed",
+                    "observed_at": observed,
+                },
+                event_id=event_id, created_at=observed,
+            )
+
     def record_interrupt_candidate(self, *, card_id: str, sid: str,
                                    generation: int, runtime_id: str,
                                    turn_id: str, event_id: str | None = None) -> bool:

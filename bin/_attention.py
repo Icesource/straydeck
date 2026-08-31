@@ -29,6 +29,7 @@ UNRESOLVED_TTL_SECS = 24 * 60 * 60
 CODEX_STOP_SETTLE_SECS = 3.0
 CODEX_STOP_CONFIRM_SECS = 15.0
 CODEX_STOP_RETRY_SECS = 1.0
+CODEX_HISTORICAL_ALIAS_CONFIRM_SECS = 3.0
 CODEX_TASK_TAIL_BYTES = 1024 * 1024
 _CODEX_TASK_STATE_CACHE: dict[tuple[str, int, int, str], str | None] = {}
 _CODEX_LATEST_TASK_CACHE: dict[str, dict[str, Any]] = {}
@@ -93,8 +94,17 @@ def enqueue(cache_dir: os.PathLike[str] | str, *, sid: str, agent: str,
     }
     pending = Path(cache_dir) / "hook-inbox" / "attention" / "pending"
     pending.mkdir(parents=True, exist_ok=True)
+    staging = pending.parent / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
     target = pending / _event_filename(eid)
-    fd, tmp = tempfile.mkstemp(prefix=".attention-", suffix=".tmp", dir=str(pending))
+    # The serve owner uses the pending directory mtime as its cheap generation
+    # signal. Creating the temporary file inside that directory lets it observe
+    # a new generation before the final JSON exists, then miss the atomic rename
+    # on filesystems with coarse directory timestamps. Stage beside ``pending``
+    # so its only mutation is the publish itself.
+    fd, tmp = tempfile.mkstemp(
+        prefix=".attention-", suffix=".tmp", dir=str(staging),
+    )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(envelope, handle, ensure_ascii=False, separators=(",", ":"))
@@ -319,6 +329,71 @@ def _system_tab_disposition(
     # SessionStart/SessionEnd remain identity/audit evidence. In particular,
     # neither is allowed to manufacture a user-visible idle transition.
     return {"action": "ignore"}
+
+
+def _codex_historical_alias_disposition(
+    envelope: dict[str, Any], card: dict[str, Any], *,
+    transcript_resolver: Callable[[str], str | None] | None = None,
+) -> dict[str, Any] | None:
+    """Keep a raw historical Codex SID from owning the current Card Turn.
+
+    Codex 0.150+ may run hidden system/helper threads through the same exact
+    foreground Driver as the user conversation.  Their Hooks carry a fresh raw
+    SID and turn id, but no rollout.  Holder proof therefore cannot distinguish
+    them from a resumed alias by itself.  Only an exact turn boundary in the
+    Card's canonical rollout lets such an alias affect current Attention.
+    """
+    if (str(envelope.get("agent") or "") != "codex"
+            or str(envelope.get("event") or "") not in {
+                "UserPromptSubmit", "Stop",
+            }
+            or str(envelope.get("transcript_path") or "")):
+        return None
+    sid = str(envelope.get("sid") or "")
+    current_sid = str(card.get("current_session_id") or "")
+    if not current_sid or sid == current_sid:
+        return None
+
+    transcript_path = ""
+    if transcript_resolver is not None:
+        try:
+            transcript_path = str(transcript_resolver(sid) or "")
+        except Exception:
+            transcript_path = ""
+    turn_id = str(envelope.get("turn_id") or "")
+    # A missing turn id must not turn the rollout's unrelated latest boundary
+    # into authority for this external alias.
+    terminal_state = (
+        codex_task_state(transcript_path, turn_id)
+        if transcript_path and turn_id else None
+    )
+    event = str(envelope.get("event") or "")
+    confirmed = (
+        event == "UserPromptSubmit" and terminal_state == "running"
+    ) or (
+        event == "Stop" and terminal_state in {"complete", "aborted"}
+    )
+    if confirmed:
+        return {
+            "action": "allow",
+            "transcript_path": transcript_path,
+            "terminal_state": terminal_state,
+        }
+
+    confirm_remaining = CODEX_HISTORICAL_ALIAS_CONFIRM_SECS - (
+        time.time() - _event_epoch(envelope)
+    )
+    if confirm_remaining > 0:
+        return {
+            "action": "defer",
+            "retry_after": min(CODEX_STOP_RETRY_SECS, confirm_remaining),
+            "terminal_state": terminal_state,
+        }
+    return {
+        "action": "ignore",
+        "transcript_path": transcript_path,
+        "terminal_state": terminal_state,
+    }
 
 
 def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
@@ -604,6 +679,42 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                 )
                 state = store.public_state(card_id) or state
                 card = state.get("card") or card
+            alias_disposition = _codex_historical_alias_disposition(
+                envelope, card, transcript_resolver=transcript_resolver,
+            )
+            confirmed_historical_alias = False
+            if alias_disposition is not None:
+                action = str(alias_disposition.get("action") or "")
+                if action == "defer":
+                    result["deferred"] += 1
+                    result["_deferred_files"].append(path.name)
+                    retry_after = float(
+                        alias_disposition.get("retry_after") or 0
+                    )
+                    current_retry = result.get("_retry_after")
+                    result["_retry_after"] = (
+                        retry_after if current_retry is None
+                        else min(float(current_retry), retry_after)
+                    )
+                    continue
+                if action == "ignore":
+                    store.record_historical_alias_event(
+                        card_id=card_id,
+                        sid=sid,
+                        generation=int(card.get("generation") or 0),
+                        hook_event=event,
+                        turn_id=turn_id or None,
+                        terminal_state=alias_disposition.get("terminal_state"),
+                        observed_at=str(envelope.get("observed_at") or _now()),
+                        event_id=event_id + "::historical-alias",
+                    )
+                    path.unlink(missing_ok=True)
+                    result["deduplicated"] += 1
+                    continue
+                transcript_path = str(
+                    alias_disposition.get("transcript_path") or ""
+                )
+                confirmed_historical_alias = True
             if (str(envelope.get("agent") or "") == "codex"
                     and event == "Stop"):
                 remaining = CODEX_STOP_SETTLE_SECS - (
@@ -633,14 +744,20 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     transcript_path, turn_id or None,
                 )
                 if terminal_state != "complete":
-                    store.record_candidate_stop(
-                        card_id=card_id,
-                        sid=sid,
-                        generation=int(card.get("generation") or 0),
-                        terminal_state=terminal_state,
-                        observed_at=str(envelope.get("observed_at") or _now()),
-                        event_id=event_id + "::candidate-stop",
-                    )
+                    # A durable abort on the canonical rollout already proved
+                    # this historical alias's exact turn. Candidate-stop
+                    # auditing normally requires the current raw SID, so do
+                    # not reclassify that confirmed boundary as stale.
+                    if not (confirmed_historical_alias
+                            and terminal_state == "aborted"):
+                        store.record_candidate_stop(
+                            card_id=card_id,
+                            sid=sid,
+                            generation=int(card.get("generation") or 0),
+                            terminal_state=terminal_state,
+                            observed_at=str(envelope.get("observed_at") or _now()),
+                            event_id=event_id + "::candidate-stop",
+                        )
                     if terminal_state == "aborted":
                         before_revision = int(card.get("revision") or 0)
                         interrupted = store.apply_lifecycle(
