@@ -1,6 +1,6 @@
 """DD-035 S2 test: live status refresh engine + providers (pure, injected run).
 Run: python3 tests/test_status_refresh.py
-JSON shapes below are the REAL a1 / gh outputs captured 2026-06-12.
+JSON shapes below are REAL a1 / gh outputs captured 2026-06-12 and 2026-08-31.
 """
 import json
 import os
@@ -22,6 +22,28 @@ def iso_at(ts: float) -> str:
 MR_JSON = json.dumps({"mergeRequest": {
     "id": 27800001, "state": "merged", "title": "feat: FQCN 查询",
     "detailUrl": "https://code.example.com/group/repo/codereview/27800001"}})
+AONE_MR_VIEW_CI_JSON = json.dumps({
+    "mergeRequest": {
+        "id": 29641397, "state": "opened", "title": "fix: cleanup handlers",
+        "detailUrl": "https://code.example.com/group/repo/codereview/29641397",
+    },
+    "ciTasks": [
+        {"id": 899332049, "name": "端到端测试", "state": "success"},
+        {"id": 899298718, "name": "Java单元测试", "state": "success"},
+        {"id": 899295858, "name": "config-client Java单元测试", "state": "skipped"},
+    ],
+})
+AONE_MR_STATUS_JSON = json.dumps({
+    "mrId": 29641397,
+    "checks": [
+        {"checkType": "changed_file", "checkResult": True},
+        {"checkType": "test", "checkResult": True},
+        {"checkType": "discussion", "checkResult": True},
+        {"checkType": "approver_number", "checkResult": False},
+        {"checkType": "code_owner", "checkResult": False},
+    ],
+    "readyToMerge": False,
+})
 CR_JSON = json.dumps({"crId": 34600001, "status": "CLOSED", "creator": "x"})
 WORKITEM_JSON = json.dumps({"id": "83100001", "title": "预发域名绑定",
     "url": "https://project.example.com/v2/project/1/task/83100001",
@@ -155,6 +177,29 @@ def test_aone_status_projects_only_explicit_gate_fields():
             "state": "open", "resolved": 4, "total": 5,
             "summary": "4 / 5 已处理",
         },
+    }
+
+
+def test_aone_projects_real_ci_tasks_despite_boolean_status_shape():
+    result = S.AoneProvider().parse(
+        _art("codereview:29641397", "mr"),
+        [AONE_MR_VIEW_CI_JSON, AONE_MR_STATUS_JSON],
+    )
+    assert result["gates"] == {
+        "ci": {"state": "passed", "summary": "2 通过 · 1 跳过"},
+        "review": {"state": "unknown"},
+        "comments": {"state": "unknown"},
+    }
+
+
+def test_aone_ci_task_aggregate_preserves_failure_and_running_states():
+    assert S._aone_ci_tasks_gate({"ciTasks": [
+        {"state": "success"}, {"state": "running"},
+    ]}) == {"state": "running", "summary": "1 进行中 · 1 通过"}
+    assert S._aone_ci_tasks_gate({"ciTasks": [
+        {"state": "success"}, {"state": "running"}, {"state": "failed"},
+    ]}) == {
+        "state": "failed", "summary": "1 失败 · 1 进行中 · 1 通过",
     }
 
 

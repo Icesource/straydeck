@@ -194,6 +194,9 @@ class AoneProvider:
                     # cannot return the optional merge-gate summary.
                     status_data = {}
             gates = _aone_mr_gates(status_data or data)
+            task_ci = _aone_ci_tasks_gate(data)
+            if task_ci is not None:
+                gates["ci"] = task_ci
             return _result(
                 _norm_mr(raw), raw,
                 url=mr.get("detailUrl") or mr.get("webUrl"),
@@ -371,6 +374,44 @@ def _named_gate(data: dict, kind: str, aliases: tuple[str, ...]) -> dict:
     elif "resolved" in out and "total" in out:
         out["summary"] = f"{out['resolved']} / {out['total']} 已处理"
     return out
+
+
+def _aone_ci_tasks_gate(data: dict) -> dict | None:
+    """Aggregate the real `a1 repo mr view --ci -f json` task rows.
+
+    Aone returns CI details under `ciTasks[].state`, while `mr status` returns
+    merge-readiness checks under a different boolean schema.  Prefer the task
+    rows whenever they exist because they distinguish running from failed.
+    """
+    tasks = data.get("ciTasks") if isinstance(data, dict) else None
+    if not isinstance(tasks, list) or not tasks:
+        return None
+    states = [
+        _gate_state(row.get("state"), "ci")
+        for row in tasks if isinstance(row, dict)
+    ]
+    if not states:
+        return None
+    counts = {state: states.count(state) for state in (
+        "failed", "running", "passed", "waived", "unknown")}
+    if counts["failed"]:
+        state = "failed"
+    elif counts["running"]:
+        state = "running"
+    elif counts["unknown"]:
+        state = "unknown"
+    elif counts["passed"]:
+        state = "passed"
+    else:
+        state = "waived"
+    labels = (
+        ("failed", "失败"), ("running", "进行中"),
+        ("passed", "通过"), ("waived", "跳过"), ("unknown", "未知"),
+    )
+    summary = " · ".join(
+        f"{counts[key]} {label}" for key, label in labels if counts[key]
+    )
+    return {"state": state, "summary": summary}
 
 
 def _aone_mr_gates(data: dict) -> dict:
