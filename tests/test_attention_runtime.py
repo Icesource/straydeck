@@ -41,6 +41,31 @@ def _proof(created, *, sid=None, pid=701, holder="holder::test"):
     return resolve
 
 
+def test_enqueue_mutates_pending_generation_only_when_json_is_published(
+        tmp_path, monkeypatch):
+    pending = tmp_path / "hook-inbox" / "attention" / "pending"
+    pending.mkdir(parents=True)
+    baseline_ns = 1_000_000_000
+    _attention.os.utime(pending, ns=(baseline_ns, baseline_ns))
+    real_replace = _attention.os.replace
+    observed = {}
+
+    def replace(source, target):
+        observed["pending_mtime_before_publish"] = pending.stat().st_mtime_ns
+        observed["source_parent"] = str(Path(source).parent)
+        return real_replace(source, target)
+
+    monkeypatch.setattr(_attention.os, "replace", replace)
+    _attention.enqueue(
+        tmp_path, sid="sid-atomic", agent="codex",
+        event="Stop", status="done_unread", event_id="atomic-publish",
+    )
+
+    assert observed["pending_mtime_before_publish"] == baseline_ns
+    assert observed["source_parent"] != str(pending)
+    assert len(list(pending.glob("*.json"))) == 1
+
+
 def test_unchanged_unbound_spool_is_not_reparsed(tmp_path):
     store = Store(tmp_path / "control-plane.sqlite")
     store.initialize()
@@ -285,6 +310,246 @@ def test_codex_stop_without_hook_path_uses_serve_transcript_resolver(
     state = store.public_state(created["card_id"])
     assert state["attention_phase"] == "done_unread"
     assert state["card"]["sessions"][0]["transcript_path"] == str(transcript)
+
+
+def test_codex_ephemeral_historical_alias_cannot_own_card_attention(
+        tmp_path, monkeypatch):
+    """0.150+ helper threads cannot replace the rollout-backed user Turn."""
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    monkeypatch.setattr(
+        _attention, "CODEX_HISTORICAL_ALIAS_CONFIRM_SECS", 0, raising=False,
+    )
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="内部线程隔离卡", agent="codex", cwd="/repo",
+        idempotency_key="codex-ephemeral-historical-alias",
+    )
+    transcript = tmp_path / "canonical-rollout.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-user"},
+    }) + "\n")
+    store.bind_session(
+        sid="sid-canonical", agent="codex", source="startup",
+        card_id=created["card_id"], transcript_path=str(transcript),
+        event_id="bind-canonical",
+    )
+    proof = _proof(created)
+    resolve_transcript = lambda _sid: str(transcript)
+
+    _attention.enqueue(
+        tmp_path, sid="sid-canonical", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="user-turn", turn_id="turn-user",
+        transcript_path=str(transcript),
+    )
+    assert _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+        transcript_resolver=resolve_transcript,
+    )["applied"] == 1
+
+    # Codex 0.150+ can run a hidden system/helper thread under the same exact
+    # foreground driver. Its raw SID has no rollout and its Hook turn id never
+    # appears in the canonical transcript.
+    _attention.enqueue(
+        tmp_path, sid="sid-helper", agent="codex",
+        event="SessionStart", status="idle", session_source="resume",
+        event_id="helper-session-start",
+    )
+    _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+        transcript_resolver=resolve_transcript,
+    )
+    assert store.card(created["card_id"])["current_session_id"] == "sid-canonical"
+
+    _attention.enqueue(
+        tmp_path, sid="sid-helper", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="helper-turn-start", turn_id="turn-helper",
+    )
+    started = _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+        transcript_resolver=resolve_transcript,
+    )
+    assert started["deduplicated"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "running"
+    assert state["card"]["activity_turn_id"] == "turn-user"
+    assert {row["id"] for row in state["card"]["turns"]} == {"turn-user"}
+
+    _attention.enqueue(
+        tmp_path, sid="sid-helper", agent="codex",
+        event="Stop", status="done_unread",
+        event_id="helper-turn-stop", turn_id="turn-helper",
+    )
+    stopped = _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+        transcript_resolver=resolve_transcript,
+    )
+    assert stopped["deduplicated"] == 1
+    assert not list(
+        (tmp_path / "hook-inbox" / "attention" / "rejected").glob("*.json")
+    )
+
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-user"},
+        }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-canonical", agent="codex",
+        event="Stop", status="done_unread",
+        event_id="user-turn-stop", turn_id="turn-user",
+    )
+    assert _attention.drain(
+        tmp_path, store, identity_resolver=proof,
+        transcript_resolver=resolve_transcript,
+    )["applied"] == 1
+
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "done_unread"
+    assert state["card"]["activity_turn_id"] == "turn-user"
+    events = store.events(created["card_id"], limit=30)
+    ignored = [
+        event for event in events
+        if event["type"] == "HistoricalAliasEventIgnored"
+    ]
+    assert {event["payload"]["hook_event"] for event in ignored} == {
+        "UserPromptSubmit", "Stop",
+    }
+
+
+def test_codex_historical_alias_waits_for_and_accepts_exact_rollout_turn(
+        tmp_path, monkeypatch):
+    """A real resumed alias remains valid once its exact boundary is durable."""
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="合法别名卡", agent="codex", cwd="/repo",
+        idempotency_key="codex-confirmed-historical-alias",
+    )
+    transcript = tmp_path / "confirmed-alias-rollout.jsonl"
+    transcript.write_text("")
+    store.bind_session(
+        sid="sid-canonical", agent="codex", source="startup",
+        card_id=created["card_id"], transcript_path=str(transcript),
+        event_id="bind-confirmed-canonical",
+    )
+    store.bind_session(
+        sid="sid-resumed-alias", agent="codex", source="resume",
+        card_id=created["card_id"], event_id="bind-confirmed-alias",
+    )
+    assert store.card(created["card_id"])["current_session_id"] == "sid-canonical"
+
+    _attention.enqueue(
+        tmp_path, sid="sid-resumed-alias", agent="codex",
+        event="UserPromptSubmit", status="running",
+        event_id="confirmed-alias-start", turn_id="turn-confirmed",
+    )
+    first = _attention.drain(
+        tmp_path, store, identity_resolver=_proof(created),
+        transcript_resolver=lambda _sid: str(transcript),
+    )
+    assert first["deferred"] == 1
+
+    transcript.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": "turn-confirmed"},
+    }) + "\n")
+    started = _attention.drain(
+        tmp_path, store, identity_resolver=_proof(created),
+        transcript_resolver=lambda _sid: str(transcript),
+    )
+    assert started["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "running"
+    assert state["card"]["activity_turn_id"] == "turn-confirmed"
+
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_complete", "turn_id": "turn-confirmed"},
+        }) + "\n")
+    _attention.enqueue(
+        tmp_path, sid="sid-resumed-alias", agent="codex",
+        event="Stop", status="done_unread",
+        event_id="confirmed-alias-stop", turn_id="turn-confirmed",
+    )
+    stopped = _attention.drain(
+        tmp_path, store, identity_resolver=_proof(created),
+        transcript_resolver=lambda _sid: str(transcript),
+    )
+    assert stopped["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "done_unread"
+    assert state["card"]["current_session_id"] == "sid-canonical"
+    assert not any(
+        event["type"] == "HistoricalAliasEventIgnored"
+        for event in store.events(created["card_id"], limit=30)
+    )
+
+
+def test_codex_historical_alias_accepts_exact_rollout_abort(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    store = Store(tmp_path / "control-plane.sqlite")
+    created = store.create_card(
+        name="合法中断别名卡", agent="codex", cwd="/repo",
+        idempotency_key="codex-confirmed-historical-alias-abort",
+    )
+    transcript = tmp_path / "confirmed-alias-abort.jsonl"
+    transcript.write_text("\n".join(json.dumps(row) for row in (
+        {
+            "type": "event_msg",
+            "payload": {"type": "task_started", "turn_id": "turn-abort"},
+        },
+        {
+            "type": "event_msg",
+            "payload": {"type": "turn_aborted", "turn_id": "turn-abort"},
+        },
+    )) + "\n")
+    store.bind_session(
+        sid="sid-canonical", agent="codex", source="startup",
+        card_id=created["card_id"], transcript_path=str(transcript),
+        event_id="bind-abort-canonical",
+    )
+    store.bind_session(
+        sid="sid-resumed-alias", agent="codex", source="resume",
+        card_id=created["card_id"], event_id="bind-abort-alias",
+    )
+    runtime = store.register_runtime(
+        card_id=created["card_id"], generation=created["generation"],
+        agent="codex", driver_pid=701,
+        driver_started_at="Mon Aug 11 10:00:01 2026",
+        holder_id="holder::test", runtime_nonce=exact_runtime_nonce(
+            generation=created["generation"], agent="codex", driver_pid=701,
+            driver_started_at="Mon Aug 11 10:00:01 2026",
+            holder_id="holder::test",
+        ),
+        event_id="runtime-abort-alias",
+    )
+    store.apply_lifecycle(
+        created["card_id"], "TurnStarted", runtime_id=runtime["id"],
+        turn_id="turn-abort", event_id="start-abort-alias",
+    )
+
+    _attention.enqueue(
+        tmp_path, sid="sid-resumed-alias", agent="codex",
+        event="Stop", status="done_unread",
+        event_id="confirmed-alias-abort", turn_id="turn-abort",
+    )
+    result = _attention.drain(
+        tmp_path, store, identity_resolver=_proof(created),
+        transcript_resolver=lambda _sid: str(transcript),
+    )
+
+    assert result["applied"] == 1
+    state = store.public_state(created["card_id"])
+    assert state["attention_phase"] == "needs_user"
+    assert state["card"]["activity_reason"] == "interrupted"
+    assert not list(
+        (tmp_path / "hook-inbox" / "attention" / "rejected").glob("*.json")
+    )
 
 
 def test_codex_aborted_turn_returns_card_to_needs_user(tmp_path, monkeypatch):
