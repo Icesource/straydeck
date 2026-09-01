@@ -52,6 +52,11 @@ the behavior on current `main`.
   identity repair, never another live alias or UI-only dedupe.
 - A Card has at most one current live Driver.  Resume only a dead Driver;
   inject or focus the existing live one.
+- A controlled Driver replacement (for example after a CLI upgrade or explicit
+  transcript resync) is allowed only between Turns. After the exact holder is
+  stopped, synchronously commit `DriverExited` for its Runtime before starting
+  the replacement; never rely on the periodic reaper to make a second Driver
+  safe, and never turn a running-Turn interruption into a reload operation.
 - A Codex `Stop` hook is only a candidate turn boundary. Persist its
   `turn_id + transcript_path`, and commit `done_unread` only after the matching
   rollout `task_complete`; an intermediate Stop or `turn_aborted` must never

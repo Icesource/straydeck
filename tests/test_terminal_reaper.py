@@ -451,6 +451,13 @@ class TestTerminalStopAuthority(unittest.TestCase):
             True, "authorized",
         )
         store.finish_terminal_holder.return_value = True
+        calls = []
+        store.record_driver_exit.side_effect = (
+            lambda holder_id, reason: calls.append(
+                ("runtime", holder_id, reason)))
+        store.finish_terminal_holder.side_effect = (
+            lambda holder_id, state, reason: calls.append(
+                ("holder", holder_id, state, reason)) or True)
         with mock.patch.object(serve, "_owns_terminal_registry",
                                return_value=True), \
              mock.patch.object(serve, "_control_store", return_value=store), \
@@ -468,7 +475,32 @@ class TestTerminalStopAuthority(unittest.TestCase):
         store.finish_terminal_holder.assert_called_once_with(
             "holder::one", state="stopped", reason="test close",
         )
+        self.assertEqual(calls, [
+            ("runtime", "holder::one", "test close"),
+            ("holder", "holder::one", "stopped", "test close"),
+        ])
         run.assert_not_called()
+
+    def test_holder_stop_does_not_publish_terminal_ledger_if_runtime_stop_fails(self):
+        store = mock.Mock()
+        store.authorize_terminal_holder_stop.return_value = (
+            True, "authorized",
+        )
+        store.record_driver_exit.side_effect = RuntimeError("sqlite busy")
+        with mock.patch.object(serve, "_owns_terminal_registry",
+                               return_value=True), \
+             mock.patch.object(serve, "_control_store", return_value=store), \
+             mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"), \
+             mock.patch.object(serve, "_tmux_sessions",
+                               return_value=frozenset()), \
+             mock.patch.object(serve.subprocess, "run"):
+            self.assertFalse(serve._stop_terminal_holder(
+                "card", self.holder_entry(), reason="Agent upgrade",
+            ))
+        store.record_driver_exit.assert_called_once_with(
+            "holder::one", reason="Agent upgrade",
+        )
+        store.finish_terminal_holder.assert_not_called()
 
     def test_foreign_tmux_namespace_never_reaches_process_command(self):
         store = mock.Mock()
@@ -507,6 +539,9 @@ class TestTerminalStopAuthority(unittest.TestCase):
             ))
         store.finish_terminal_holder.assert_called_once_with(
             "holder::one", state="failed", reason="observed absent",
+        )
+        store.record_driver_exit.assert_called_once_with(
+            "holder::one", reason="observed absent",
         )
         run.assert_not_called()
 
@@ -1385,6 +1420,28 @@ class TestTerminalTabIntent(unittest.TestCase):
         h._close_terminal.assert_called_once_with("card", kill_holder=True)
         remember.assert_called_once_with(["card"], "card")
         h._open_terminal.assert_called_once_with("card", {"sid": "card", "refreshed": True}, "/opt/ttyd")
+
+    def test_refresh_refuses_to_interrupt_an_open_turn(self):
+        h = object.__new__(serve.Handler)
+        h._reply = lambda status, payload: (status, payload)
+        h._close_terminal = mock.Mock()
+        h._open_terminal = mock.Mock()
+        store = mock.Mock()
+        store.resolve_card_id.return_value = "card::one"
+        store.card.return_value = {
+            "id": "card::one", "work_state": "active",
+            "agent_activity": "needs_user",
+            "turns": [{"id": "turn::permission", "finished_at": None}],
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/ttyd"), \
+             mock.patch.object(serve, "_rekey_captured_terminals"), \
+             mock.patch.object(serve, "_control_store", return_value=store):
+            status, payload = h._handle_terminal_refresh({"sid": "card"})
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "turn_running")
+        self.assertEqual(payload["turn_id"], "turn::permission")
+        h._close_terminal.assert_not_called()
+        h._open_terminal.assert_not_called()
 
     def test_api_accepts_actions_not_stale_full_snapshots(self):
         self.card("kept")

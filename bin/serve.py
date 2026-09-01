@@ -1868,6 +1868,22 @@ def _stop_terminal_holder(identity: str, entry: dict, *,
         print(f"[serve] holder stop failed ({reason}): {identity}",
               file=sys.stderr)
         return False
+    # The exact holder disappearing is the destructive boundary for its Agent
+    # driver, not merely a terminal-ledger detail.  Retire the DD-059 Runtime
+    # synchronously before a caller can start a replacement holder.  Leaving
+    # this to the 90-second reaper lets the replacement SessionStart race the
+    # stale live Runtime and be rejected as a second Driver.
+    try:
+        store.record_driver_exit(holder_id, reason=reason)
+    except Exception as error:
+        # The real holder is already gone, but retaining its active ledger row
+        # makes the failed convergence retryable.  Do not publish a replacement
+        # while SQLite still says the previous Driver is live.
+        print(
+            f"[serve] holder Runtime stop failed ({reason}): {identity}: {error}",
+            file=sys.stderr,
+        )
+        return False
     if not store.finish_terminal_holder(
             holder_id, state="stopped", reason=reason):
         print(f"[serve] holder stop state changed: {identity}", file=sys.stderr)
@@ -2106,6 +2122,15 @@ def _finish_absent_terminal_holder(identity: str, entry: dict, *,
     if _holder_session_alive(entry, force=True):
         print(f"[serve] holder reappeared before finish: {identity}",
               file=sys.stderr)
+        return False
+    try:
+        store.record_driver_exit(holder_id, reason=reason)
+    except Exception as error:
+        print(
+            f"[serve] absent holder Runtime stop failed ({reason}): "
+            f"{identity}: {error}",
+            file=sys.stderr,
+        )
         return False
     return store.finish_terminal_holder(
         holder_id, state="failed", reason=reason,
@@ -8182,6 +8207,48 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(400, {"error": "sid required"})
         _rekey_captured_terminals()
         with _term_lock(sid):
+            # Runtime replacement is allowed only between Turns.  Killing a
+            # holder while a Turn is executing (including a permission/input
+            # wait with an open Turn) is an interruption command, not an
+            # upgrade/reload operation.  Keep those user intents separate.
+            store = _control_store()
+            card = None
+            if store is not None:
+                try:
+                    card_id = store.resolve_card_id(sid)
+                    card = store.card(card_id) if card_id else None
+                except Exception as error:
+                    if _control_authoritative() or _control_required():
+                        return self._reply(503, {
+                            "error": "control_plane_unavailable",
+                            "detail": str(error),
+                            "retryable": True,
+                        })
+            if card and card.get("work_state") != "active":
+                return self._reply(409, {
+                    "error": "card_hibernated",
+                    "hint": "该卡片已休眠；先点击“继续”再重启 Agent。",
+                    "retryable": False,
+                    "card_id": card.get("id"),
+                    "work_state": card.get("work_state"),
+                })
+            open_turn = next((
+                turn for turn in ((card or {}).get("turns") or [])
+                if not turn.get("finished_at")
+            ), None)
+            if card and (
+                    card.get("agent_activity") == "running" or open_turn):
+                return self._reply(409, {
+                    "error": "turn_running",
+                    "hint": (
+                        "当前 Turn 仍在执行或等待输入；请先完成/中断这一轮，"
+                        "再重启 Agent。"
+                    ),
+                    "retryable": True,
+                    "card_id": card.get("id"),
+                    "turn_id": ((open_turn or {}).get("id")
+                                or card.get("activity_turn_id")),
+                })
             if not self._close_terminal(sid, kill_holder=True):
                 return self._reply(409, {
                     "error": "terminal changed",

@@ -4444,7 +4444,7 @@
       const bodyHtml=`<span class="ts-body"><span class="ts-name">${nm}</span>`+
         (subt?`<span class="ts-sub" title="${esc(subt)}">${esc(subt)}</span>`:'')+`</span>`;
       const tip=esc((r.name||'')+(subt?' · '+subt:'')+(r.reason?' · '+r.reason:''));
-      const reload=`<span class="ts-reload" title="从磁盘最新历史重新载入这张卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
+      const reload=`<span class="ts-reload" title="重启 Agent 并继续这张卡；Codex 升级后用它切换到新 CLI" onclick="event.stopPropagation();refreshCardSession(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">↻</span>`;
       const rename=r.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(r.id)}','${esc((r.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'';
       const deliveryOwnerOn=deliveryMapActive&&inCurrentFamily&&deliveryMapOwner===r.id;
       const click=deliveryMapActive&&inCurrentFamily?`StrayDeliveryMap.selectOwner(event,'${esc(r.id||'')}')`:`openTerminal(event,'${esc(s)}')`;
@@ -4470,7 +4470,7 @@
       const myPending=PENDING_SUB.filter(p=>p.parent===rootSid&&fam.kids.length<=p.baseKids);
       const nSub=fam.kids.length+myPending.length;
       const rootActions=worksetRemove(rootSid,root.name)+(inCurrentFamily?((root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(root.id)}','${esc((root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
-        `<span class="ts-reload" title="从磁盘最新历史重新载入主卡" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'');
+        `<span class="ts-reload" title="重启 Agent 并继续主卡；Codex 升级后用它切换到新 CLI" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'');
       const meta=inCurrentFamily?`主卡自身 · ${rootBand}${rootLive&&rootLive!==rootBand?' · '+rootLive:''}`:`${root.ws||'—'} · ${rootBand}`;
       const rootKey=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal(event,'${esc(rootSid)}')}`;
       let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
@@ -4842,25 +4842,29 @@
     if(e){e.preventDefault();e.stopPropagation();}
     endTermFamily(null,rootSid);
   }
-  // Explicit transcript re-sync. Unlike × (which only closes the ttyd view and
-  // keeps the live holder), this restarts Stray's Agent holder so Codex/Claude
-  // resumes from the newest JSONL written by an external CLI. The card and a
-  // sub-card's worktree/branch are deliberately left intact.
+  // Explicit Runtime replacement. Unlike × (which only closes the ttyd view
+  // and keeps the live holder), this restarts Stray's Agent holder with the
+  // currently installed CLI and resumes from the newest JSONL. The Card,
+  // Conversation, sub-card worktree and branch are deliberately left intact.
   async function refreshCardSession(e,sid,name){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
     const label=name||sid.slice(0,8);
-    if(!await confirmBox({title:`重新载入「${label}」？`,sub:'会重启这张卡在 Stray 里的终端和 Agent，再从磁盘上的最新会话历史恢复。\n\n如果你刚在命令行使用同一会话，请先退出外部 Codex / Claude，避免两个 Agent 同时写一份历史。',ok:'重新载入'}))return;
+    if(!await confirmBox({title:`重启「${label}」的 Agent？`,sub:'会结束 Stray 里的旧 Agent Runtime，再用当前安装的 Codex / Claude 继续同一段会话。Card、工作区、分支和历史都保留。\n\n适用于 CLI 刚升级，或你刚在外部命令行继续过同一会话。当前 Turn 必须已结束；外部 Agent 也请先退出。',ok:'重启并继续'}))return;
     const openToken=WORKBENCH.begin('terminal-open',sid);_closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
     const m=getTermModal();_revealTerm(m);
-    const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
     WORKBENCH.dispatch({type:'TAB_OPEN',sid});_termsSave();persistTermIntent('activate',sid);
-    addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在同步最新会话历史…','重启 Stray Agent · 从 JSONL resume',sid);
+    // Keep a live iframe until the server accepts the replacement. In
+    // particular, a running/open Turn is rejected before any process changes;
+    // removing its iframe first would turn a safe refusal into a lost view.
+    const current=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    if(!current)addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在重启 Agent…','使用当前 CLI · 继续同一 Conversation',sid);
     try{
       const r=await fetch(ORIGIN+'/api/terminal-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
       const j=await r.json().catch(()=>({}));
       if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
-      setTermLoadingStage(sid,'已读取最新历史 · 正在连接终端…','等待 Codex / Claude 首帧');
-      addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);announceTerminalsChanged();if(WORKBENCH.isCurrent(openToken))toast('✓ 已从最新历史重新载入');
-    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('重新载入失败：'+((err&&err.message)||err),5000);}
+      setTermLoadingStage(sid,'新 Agent 已启动 · 正在连接终端…','等待 Codex / Claude 首帧');
+      const stale=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(stale&&!stale.dataset.pending)stale.remove();
+      addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);announceTerminalsChanged();if(WORKBENCH.isCurrent(openToken))toast('✓ 已用当前 CLI 重启并继续会话');
+    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('Agent 重启失败：'+((err&&err.message)||err),5000);}
     finally{_closingTerms.delete(sid);if(btn&&btn.isConnected)btn.classList.remove('busy');renderTermSide(m.dataset.sid);}
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is

@@ -443,6 +443,12 @@ snooze_due = work_state == snoozed
 | exact driver 退出 | supervisor 确认 | supervisor 确认 | `DriverExited` |
 | 后台 worker Hook | 祖先不是当前 driver | 同左 | quarantine；状态不变 |
 
+受控 Driver 换代（例如 CLI 升级后显式重启，或从外部 CLI 写入新历史后重新同步）只能发生在
+Turn 之间。命令边界必须拒绝仍为 `running` 或仍有 open Turn 的 Card；精确 holder 停止后，
+serve 必须同步提交该 holder 所属 Runtime 的 `DriverExited`，再创建 replacement holder 并
+resume 同一 Conversation。周期性 reaper 只负责事故恢复，不能成为允许第二个 Driver 启动的
+正常时序；“中断当前 Turn”也不能伪装成“重载会话”。
+
 Codex 还可能在同一个 exact foreground driver 内运行无 rollout 的 system/helper thread。这类
 raw SID 即使通过 holder 校验，也不能拥有当前 Card 的 Attention。若它已经是 historical alias，
 Adapter 只在 canonical rollout 中找到相同 `turn_id` 的对应边界时接受：`UserPromptSubmit` 对应

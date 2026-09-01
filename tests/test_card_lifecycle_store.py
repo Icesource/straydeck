@@ -182,6 +182,30 @@ def test_exact_driver_exit_converges_running_to_needs_user(store, tmp_path):
     assert card["turns"][0]["outcome"] == "interrupted"
 
 
+def test_exact_holder_exit_allows_immediate_replacement_runtime(store, tmp_path):
+    card_id = make_card(store)
+    bind(store, card_id, "sid-upgrade", tmp_path / "rollout-upgrade.jsonl")
+    old_runtime = runtime(store, card_id)
+
+    assert store.record_driver_exit(
+        "holder::one", reason="explicit Agent upgrade",
+    ) == 1
+    card = store.card(card_id)
+    replacement = store.register_runtime(
+        card_id=card_id, generation=card["generation"], agent="codex",
+        driver_pid=5678, driver_started_at="Mon Aug 11 11:00:00 2026",
+        holder_id="holder::two", runtime_nonce="nonce::two",
+        event_id="runtime::replacement",
+    )
+
+    card = store.card(card_id)
+    assert old_runtime["id"] != replacement["id"]
+    assert card["runtimes"][0]["stopped_at"]
+    assert card["runtimes"][1]["stopped_at"] is None
+    assert card["agent_activity"] == "needs_user"
+    assert store.audit()["ok"] is True
+
+
 def test_failed_launch_attempt_returns_running_card_to_needs_user(store):
     created = store.create_card(
         name="failed launch", idempotency_key="failed-launch",
