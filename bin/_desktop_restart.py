@@ -79,13 +79,15 @@ def _role_owner(role: str, *, expected_exiting_pid: int | None = None) -> int | 
     except ValueError as error:
         raise RuntimeError(f"{role} role lock has invalid owner: {raw!r}") from error
     command = _pid_command(pid)
-    # A supervisor restart can leave the exact, already-verified old PID in a
-    # still-held role lock for a few milliseconds after ``ps`` stops exposing
-    # its command. Treat it as "still exiting" so the bounded waiter keeps
-    # observing it. This exception never authorizes a signal and applies only
-    # to the precise owner captured before restart; every other unknown holder
-    # remains an invariant error.
-    if not command and pid == expected_exiting_pid:
+    # A restart can leave the exact, already-verified old PID in a still-held
+    # role lock for a few milliseconds while macOS tears the process down.
+    # During that window ``ps`` returns either no command or the parenthesized
+    # ``(stray-desktop)`` tombstone observed after process death. Treat only
+    # that precise old PID as "still exiting" so the bounded waiter keeps
+    # observing it. This exception never authorizes a signal; every other
+    # unknown holder remains an invariant error.
+    exiting_tombstone = not command or command == "(stray-desktop)"
+    if pid == expected_exiting_pid and exiting_tombstone:
         return pid
     if Path(command.split(" ", 1)[0]).name != "stray-desktop":
         raise RuntimeError(
