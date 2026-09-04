@@ -7,6 +7,7 @@ test.use({ viewport: { width: 1600, height: 900 } });
 async function mount(page) {
   await page.addInitScript(() => {
     window.__OPENED = [];
+    window.__OPEN_TARGET_FETCHES = 0;
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     const card = { id: 'card-1', name: 'MR 登录', agent: 'codex', status: 'active', level: 1, sessions: ['sid-1'], artifacts: [] };
     const remote = { id: 'rid-mr', card_id: 'card-1', type: 'url', kind: 'url', resource_type: 'mr', title: '登录态 MR', subtitle: 'repo · !1', status: 'open', url: 'https://code.example/mr/1' };
@@ -16,10 +17,12 @@ async function mount(page) {
       summary: '登录态 MR', deliveries: [], resources: [{
         id: 'rid-mr', type: 'MR', title: '登录态 MR', status: 'open',
         repo: 'repo', repo_full: 'group/repo', url: remote.url,
+        open_target: { state: 'ready', kind: 'remote', url: remote.url },
       }],
       unplaced_mrs: [{
         id: 'rid-mr', type: 'MR', title: '登录态 MR', status: 'open',
         repo: 'repo', repo_full: 'group/repo', url: remote.url,
+        open_target: { state: 'ready', kind: 'remote', url: remote.url },
         merged: false, tone: 'warn', owner_card_ids: ['card-1'],
         gates: {
           ci: { state: 'unknown' }, review: { state: 'unknown' },
@@ -31,10 +34,13 @@ async function mount(page) {
       const u = String(url);
       if (u.includes('/api/data')) return ok({ mindmap: { workspaces: [{ name: 'ws', initiatives: [card] }] }, archived: [], config: { lang: 'zh' } });
       if (u.includes('/api/reader/resources')) return ok({ card_id: 'card-1', resources: [remote, remoteDoc], state: {} });
-      if (u.includes('/api/delivery-map/open-target')) return ok({
-        state: 'ready', kind: 'remote', resource_id: remote.id,
-        reader_resource_id: remote.id, url: remote.url,
-      });
+      if (u.includes('/api/delivery-map/open-target')) {
+        window.__OPEN_TARGET_FETCHES += 1;
+        return ok({
+          state: 'ready', kind: 'remote', resource_id: remote.id,
+          reader_resource_id: remote.id, url: remote.url,
+        });
+      }
       if (u.includes('/api/delivery-map')) return ok(delivery);
       if (u.includes('/api/terminals')) return ok({ terminals: [{ sid: 'sid-1', url: 'about:blank' }] });
       return ok({});
@@ -126,6 +132,7 @@ test('Mac desktop sends an MR to the system opener instead of its native webview
   await expect.poll(() => page.evaluate(() => window.__TAURI_INVOKES)).toContainEqual({
     command: 'plugin:opener|open_url', args: { url: 'https://code.example/mr/1' },
   });
+  expect(await page.evaluate(() => window.__OPEN_TARGET_FETCHES)).toBe(0);
   expect(await page.evaluate(() => window.__TAURI_INVOKES
     .some(x => x.command === 'open_resource_viewer'))).toBe(false);
   await expect(page.locator('.readerpane')).toBeHidden();

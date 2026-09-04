@@ -410,8 +410,9 @@
     const root = currentRailCardId();
     const state = conciseRailState(mr), rowTone = mr.merged ? 'done' : state.tone;
     const repo = mr.repo || '代码仓库', repoFull = mr.repo_full || repo;
+    const targetUrl = mr.open_target?.state === 'ready' ? mr.open_target.url || '' : '';
     const action = compact
-      ? `onclick="StrayDeliveryMap.openRailMr(event,'${esc(root)}','${esc(mr.id)}')"`
+      ? `data-dm-open-target="${esc(targetUrl)}" onclick="StrayDeliveryMap.openRailMr(event,'${esc(root)}','${esc(mr.id)}')"`
       : `data-dm-open-mr="${esc(mr.id)}"`;
     const depends = relatedNames(delivery, mr.id, 'depends');
     const impact = relatedNames(delivery, mr.id, 'impact');
@@ -654,14 +655,17 @@
     const row = rowOverride || resourceById(resourceId) || mrById(resourceId);
     if (!row || !rootId) return;
     try {
-      const url = `${callbacks.origin()}/api/delivery-map/open-target?card=${encodeURIComponent(rootId)}&resource=${encodeURIComponent(resourceId)}${mrContext ? `&mr=${encodeURIComponent(mrContext)}` : ''}`;
-      const response = await fetch(url, { cache: 'no-store' });
-      const body = await response.json().catch(() => ({}));
-      if (response.status === 409 && body.state === 'choose') {
-        if (!S.active || S.rootId !== rootId) open(rootId);
-        S.choice = { resourceId, row, options: body.options || [] }; render(); return;
+      let body = row.type === 'MR' && row.open_target?.state === 'ready' ? row.open_target : null;
+      if (!body) {
+        const url = `${callbacks.origin()}/api/delivery-map/open-target?card=${encodeURIComponent(rootId)}&resource=${encodeURIComponent(resourceId)}${mrContext ? `&mr=${encodeURIComponent(mrContext)}` : ''}`;
+        const response = await fetch(url, { cache: 'no-store' });
+        body = await response.json().catch(() => ({}));
+        if (response.status === 409 && body.state === 'choose') {
+          if (!S.active || S.rootId !== rootId) open(rootId);
+          S.choice = { resourceId, row, options: body.options || [] }; render(); return;
+        }
+        if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
       }
-      if (!response.ok) throw new Error(body.detail || body.error || `HTTP ${response.status}`);
       if (body.precision === 'mr') callbacks.notify('已打开对应代码评审；当前代码平台没有提供文档文件锚点');
       const opened = callbacks.openResource({ ...row, url: body.url || row.url || '', target: body });
       if (!opened && body.url) window.open(body.url, '_blank', 'noopener');
@@ -673,7 +677,11 @@
   function openMr(id) { return openTarget(id); }
   function openRailMr(event, rootId, id) {
     event?.stopPropagation?.(); hideRailOverlays();
-    return openTarget(id, '', rootId, { id, type: 'MR' });
+    const url = event?.currentTarget?.dataset?.dmOpenTarget || '';
+    return openTarget(id, '', rootId, {
+      id, type: 'MR', url,
+      open_target: url ? { state: 'ready', kind: 'remote', url } : null,
+    });
   }
   function openRailResource(event, rootId, id) {
     event?.stopPropagation?.(); hideRailOverlays();
