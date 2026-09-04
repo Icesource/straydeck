@@ -607,7 +607,7 @@ def log_cost(layer: str, envelope: dict | None, duration_s: float,
 
 def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> int:
     """Returns exit code: 0 success, 1 generic error, 2 not-dirty-skipped,
-    3 input missing, 4 AI call failed."""
+    3 input missing, 4 AI call failed. Policy skips also return 2."""
 
     extract_path = SESSIONS_DIR / f"{sid}.json"
     if not extract_path.exists():
@@ -624,13 +624,20 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
         print(f"[summarize] skip {sid} (is_automation)")
         return 0
 
-    # The global '闲聊' session never becomes a card (see _chat.py), so summarizing
-    # it would be wasted AI spend — its context lives in the jsonl and is read by
-    # `claude --resume` directly. Skip Layer-1 entirely.
+    # DD-059: Card identity comes only from SQLite after cutover. Any unbound
+    # Agent conversation is chat, regardless of cwd/content/entry point, so it
+    # must not spend an AI summary call or mint a derived card.
+    import _control_plane
+    owned_sessions = _control_plane.authoritative_session_card_map(CACHE_DIR)
+    if owned_sessions is not None and sid not in owned_sessions:
+        print(f"[summarize] skip {sid} (unbound conversation — never carded)")
+        return 2
+
+    # Before SQLite cutover, retain the explicit resident-chat exclusion.
     import _chat
     if sid in _chat.chat_sids(CACHE_DIR):
         print(f"[summarize] skip {sid} (chat session — never carded)")
-        return 0
+        return 2
 
     # DD-045 Phase 2: dispatch by the session's agent. codex transcripts live in
     # $CODEX_HOME/sessions (date-sharded) and are parsed by a codex-aware turn

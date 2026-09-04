@@ -696,6 +696,8 @@ def _control_authoritative() -> bool:
     Legacy sid/token endpoints remain available, but become command adapters
     instead of a second workbench writer.
     """
+    if _control_plane is not None:
+        return _control_plane.control_plane_authoritative(CACHE_DIR)
     return _control_config_flag(
         "STRAY_CONTROL_PLANE_AUTHORITATIVE", "control_plane_authoritative",
     )
@@ -5503,6 +5505,18 @@ def _attach_control_lifecycle(mindmap) -> None:
                 and not hidden_aliases.intersection(
                     str(sid) for sid in (init.get("sessions") or []) if sid
                 )
+            ]
+
+    # In authoritative mode a derived row must resolve to a real SQLite Card.
+    # Keep sealed delivery history, which is deliberately not a live Card.
+    if _control_authoritative():
+        for workspace in mindmap.get("workspaces") or []:
+            workspace["initiatives"] = [
+                init for init in (workspace.get("initiatives") or [])
+                if init.get("sealed")
+                or aliases.get(str(init.get("id") or "")) is not None
+                or any(aliases.get(str(sid)) is not None
+                       for sid in (init.get("sessions") or []))
             ]
 
     # dashboard.json is transcript-derived and can contain one row for every

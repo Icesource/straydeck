@@ -599,6 +599,23 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     for sid in _chat.chat_sids(c.CACHE_DIR):
         tomb_sids[sid] = "9999-12-31T23:59:59+00:00"
 
+    # DD-059: after SQLite cutover, summaries enrich existing Cards; they can
+    # never create one. Drop historical wild-session summaries as well as any
+    # matching PRIOR row so one forced refresh cleans old ghost cards.
+    import _control_plane
+    sid_to_card = _control_plane.authoritative_session_card_map(c.CACHE_DIR)
+    if sid_to_card is not None:
+        all_summaries = [row for row in all_summaries if row[0] in sid_to_card]
+        for workspace in prior.get("workspaces") or []:
+            for initiative in workspace.get("initiatives") or []:
+                if initiative.get("sealed"):
+                    continue
+                for sid in initiative.get("sessions") or []:
+                    if sid and sid not in sid_to_card:
+                        tomb_sids[sid] = "9999-12-31T23:59:59+00:00"
+    else:
+        sid_to_card = _cards.reverse_index(CARDS_JSON)
+
     # DD-045: per-session agent (claude / codex), read from the extract jsons
     # (which always carry it; default claude). Drives the card-face agent badge.
     sid_to_agent = {}
@@ -619,7 +636,7 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
                       deleted_ids, archived_ids, tomb_sids,
                       c.load_hidden_artifacts(), c.now_utc_iso(),
                       anchor_overrides=c.load_anchor_overrides(),
-                      sid_to_card=_cards.reverse_index(CARDS_JSON),
+                      sid_to_card=sid_to_card,
                       sid_to_agent=sid_to_agent,
                       sid_to_artifacts=sid_to_artifacts)
 

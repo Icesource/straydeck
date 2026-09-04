@@ -80,6 +80,44 @@ DEPENDENCY_OVERRIDE_DECISIONS = frozenset({
 })
 
 
+def control_plane_authoritative(cache_dir: str | Path) -> bool:
+    """Return the persisted/env SQLite cutover decision."""
+    raw = os.environ.get("STRAY_CONTROL_PLANE_AUTHORITATIVE")
+    if raw is not None:
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        config = json.loads((Path(cache_dir) / "config.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return False
+    return bool(config.get("control_plane_authoritative"))
+
+
+def authoritative_session_card_map(
+        cache_dir: str | Path) -> dict[str, str] | None:
+    """Read Card-owned Session ids without migrating the control plane.
+
+    ``None`` means the legacy projection still owns identity. Once SQLite is
+    authoritative, an empty mapping is meaningful: unbound Agent conversations
+    are chats, not Cards, and must not enter the AI content pipeline.
+    """
+    if not control_plane_authoritative(cache_dir):
+        return None
+    database = Path(cache_dir) / "control-plane.sqlite"
+    if not database.is_file():
+        return {}
+    con = sqlite3.connect(
+        database.resolve().as_uri() + "?mode=rw", uri=True, timeout=0.25,
+    )
+    try:
+        con.execute("PRAGMA query_only=ON")
+        return {
+            str(sid): str(card_id)
+            for sid, card_id in con.execute("SELECT sid,card_id FROM sessions")
+        }
+    finally:
+        con.close()
+
+
 class ControlPlaneError(RuntimeError):
     pass
 
