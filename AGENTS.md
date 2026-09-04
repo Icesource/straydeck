@@ -222,6 +222,10 @@ the behavior on current `main`.
   Never signal a supervised Overlay child and concurrently `Popen` another
   runner; KeepAlive will already be replacing it and the two launchers will
   race for the same role locks.
+- During bounded desktop retirement, macOS may report the exact previously
+  verified role PID as `(stray-desktop)` while its role flock is still held.
+  Treat that tombstone only as the captured PID continuing to exit; never
+  reinterpret an unknown PID or lock holder as permission to signal it.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.

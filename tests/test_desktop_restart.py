@@ -56,6 +56,25 @@ def test_exact_exiting_owner_may_temporarily_lose_its_ps_command(tmp_path):
             raise AssertionError("an untrusted unknown lock owner must be rejected")
 
 
+def test_exact_exiting_owner_accepts_macos_parenthesized_ps_tombstone(tmp_path):
+    mod = _load()
+    path = tmp_path / "board.lock"
+    path.write_text("102")
+
+    with (
+        mock.patch.object(mod, "_role_lock", return_value=path),
+        mock.patch.object(mod.fcntl, "flock", side_effect=BlockingIOError),
+        mock.patch.object(mod, "_pid_command", return_value="(stray-desktop)"),
+    ):
+        assert mod._role_owner("board", expected_exiting_pid=102) == 102
+        try:
+            mod._role_owner("board")
+        except RuntimeError as error:
+            assert "unexpected pid 102: (stray-desktop)" in str(error)
+        else:
+            raise AssertionError("an untrusted parenthesized lock owner must be rejected")
+
+
 def test_launchd_job_requires_exact_runner_identity():
     mod = _load()
     target = f"gui/{mod.os.getuid()}/com.claude-stray.desktop.manual"

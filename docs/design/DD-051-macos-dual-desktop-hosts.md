@@ -176,6 +176,10 @@ Crashes cannot create double writers:
 - a board crash loses only the board view; server state and overlay continue;
 - an overlay crash removes overlay windows and its managed peer/serve, matching
   the current desktop-owner lifecycle;
+- while a verified old role exits, macOS may temporarily render that exact PID
+  as `(stray-desktop)` before releasing its flock. The bounded replacement
+  waiter treats only the previously captured PID as still exiting; an unknown
+  holder remains an invariant failure and is never signalled;
 - a replacement role process must acquire the role lock before binding its
   socket or hotkeys;
 - both hosts report role, pid, binary identity and serve URL in diagnostics.
