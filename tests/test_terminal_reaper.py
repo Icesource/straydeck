@@ -201,7 +201,7 @@ class TestHolderAgentInputReady(unittest.TestCase):
                     f"running {n}" for n in range(10))))
             self.assertTrue(serve._holder_agent_input_ready(
                 ent, now=12, rows=rows, pane_pid=100, require_prompt=True,
-                captured_pane="request failed\n  › Ask Codex to do anything\nstatus"))
+                captured_pane="request failed\n  › Ask Codex to do anything\nstatus" + "\n" * 40))
 
 
 class TestPidAlive(unittest.TestCase):

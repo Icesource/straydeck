@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
+import pytest
 import _attention  # noqa: E402
 from _control_plane import Store  # noqa: E402
 from _driver_identity import exact_runtime_nonce  # noqa: E402
@@ -552,7 +553,13 @@ def test_codex_historical_alias_accepts_exact_rollout_abort(
     )
 
 
-def test_codex_aborted_turn_returns_card_to_needs_user(tmp_path, monkeypatch):
+@pytest.mark.parametrize("boundary,error,outcome,reason,event_type", [
+    ("turn_aborted", None, "interrupted", "interrupted", "TurnInterrupted"),
+    ("task_complete", {"message": "model requires newer Codex"},
+     "failed", "turn_failed", "TurnFailed"),
+])
+def test_codex_aborted_turn_returns_card_to_needs_user(
+        tmp_path, monkeypatch, boundary, error, outcome, reason, event_type):
     monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
     store = Store(tmp_path / "control-plane.sqlite")
     created = store.create_card(
@@ -579,7 +586,7 @@ def test_codex_aborted_turn_returns_card_to_needs_user(tmp_path, monkeypatch):
     transcript = tmp_path / "aborted-rollout.jsonl"
     transcript.write_text(json.dumps({
         "type": "event_msg",
-        "payload": {"type": "turn_aborted", "turn_id": turn_id},
+        "payload": {"type": boundary, "turn_id": turn_id, "error": error},
     }) + "\n")
     _attention.enqueue(
         tmp_path, sid="sid-aborted", agent="codex",
@@ -592,15 +599,15 @@ def test_codex_aborted_turn_returns_card_to_needs_user(tmp_path, monkeypatch):
     assert result["applied"] == 1
     state = store.public_state(created["card_id"])
     assert state["attention_phase"] == "needs_user"
-    assert state["card"]["activity_reason"] == "interrupted"
+    assert state["card"]["activity_reason"] == reason
     with store.connection() as con:
         turn = con.execute(
             "SELECT outcome,finished_at FROM turns WHERE id=?", (turn_id,),
         ).fetchone()
-    assert turn["outcome"] == "interrupted"
+    assert turn["outcome"] == outcome
     assert turn["finished_at"]
     assert any(
-        event["type"] == "TurnInterrupted"
+        event["type"] == event_type
         for event in store.events(created["card_id"], limit=20)
     )
 
@@ -949,8 +956,12 @@ def test_attention_holder_resolver_proves_typed_chat_without_a_card(
     assert store.snapshot()["counts"]["cards"] == 0
 
 
+@pytest.mark.parametrize("error,expected_status", [
+    (None, "done_unread"),
+    ({"message": "model requires newer Codex"}, "needs_you"),
+])
 def test_typed_chat_hooks_drive_status_and_keep_codex_stop_boundary(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, error, expected_status):
     store = Store(tmp_path / "control-plane.sqlite")
 
     def resolve(_envelope):
@@ -995,14 +1006,14 @@ def test_typed_chat_hooks_drive_status_and_keep_codex_stop_boundary(
     with rollout.open("a") as handle:
         handle.write(json.dumps({
             "type": "event_msg",
-            "payload": {"type": "task_complete", "turn_id": "turn-chat"},
+            "payload": {"type": "task_complete", "turn_id": "turn-chat", "error": error},
         }) + "\n")
     finished = _attention.drain(
         tmp_path, store, identity_resolver=resolve,
     )
     assert finished["changed_sids"] == ["chat-sid"]
     status = _attention.read_statuses(tmp_path, {"chat-sid"})["chat-sid"]
-    assert status["status"] == "done_unread"
+    assert status["status"] == expected_status
     assert status["tab_ref"] == "chat::codex"
     assert store.snapshot()["counts"]["cards"] == 0
 

@@ -2241,7 +2241,7 @@ def _holder_agent_input_ready(ent: dict, *, now: float | None = None,
             return False
     visible = captured_pane or ""
     if require_prompt:
-        visible = "\n".join(visible.splitlines()[-8:])
+        visible = "\n".join(visible.rstrip().splitlines()[-8:])
     return bool(re.search(r"(?m)^[ \t]*[›❯][ \t]+", visible))
 
 
@@ -8252,6 +8252,16 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     "card_id": card.get("id"),
                     "work_state": card.get("work_state"),
                 })
+            if (card and card.get("agent") == "codex"
+                    and card.get("agent_activity") == "running"):
+                try:
+                    card = _attention.reconcile_codex_turn(store, card)
+                except (_control_plane.StaleGenerationError,
+                        _control_plane.StaleRevisionError) as error:
+                    return self._reply(409, {
+                        "error": "terminal changed", "detail": str(error),
+                        "retryable": True,
+                    })
             open_turn = next((
                 turn for turn in ((card or {}).get("turns") or [])
                 if not turn.get("finished_at")

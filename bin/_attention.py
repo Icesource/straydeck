@@ -147,6 +147,8 @@ def _codex_boundary(line: str, wanted: str = "") -> str | None:
         return None
     if wanted and str(payload.get("turn_id") or "") != wanted:
         return None
+    if state == "complete" and payload.get("error"):
+        return "failed"
     return state
 
 
@@ -278,6 +280,27 @@ def _reject(path: Path, envelope: dict[str, Any], detail: str) -> None:
     path.unlink(missing_ok=True)
 
 
+def reconcile_codex_turn(store, card: dict[str, Any]) -> dict[str, Any]:
+    """A refresh command may recover a missing Stop from its exact Turn."""
+    turn_id = card.get("activity_turn_id")
+    runtime_id = card.get("activity_runtime_id")
+    if card.get("agent") != "codex" or not turn_id or not runtime_id:
+        return card
+    conversation = next((row for row in card.get("conversations", [])
+                         if row["id"] == card.get("current_conversation_id")), {})
+    boundary = codex_task_state(conversation.get("transcript_path"), turn_id)
+    event = {"complete": "TurnCompleted", "failed": "TurnFailed",
+             "aborted": "TurnInterrupted"}.get(boundary)
+    if not event:
+        return card
+    store.apply_lifecycle(
+        card["id"], event, runtime_id=runtime_id, turn_id=turn_id,
+        expected_generation=card["generation"], expected_revision=card["revision"],
+        event_id=f"refresh-boundary::{runtime_id}::{turn_id}::{boundary}",
+    )
+    return store.card(card["id"])
+
+
 def _system_tab_disposition(
     envelope: dict[str, Any], *,
     transcript_resolver: Callable[[str], str | None] | None = None,
@@ -304,10 +327,10 @@ def _system_tab_disposition(
         )
         if terminal_state == "complete":
             return {"action": "record", "phase": "done_unread", "reason": None}
-        if terminal_state == "aborted":
+        if terminal_state in {"aborted", "failed"}:
             return {
                 "action": "record", "phase": "needs_user",
-                "reason": "interrupted",
+                "reason": "turn_failed" if terminal_state == "failed" else "interrupted",
             }
         confirm_remaining = CODEX_STOP_CONFIRM_SECS - age
         if confirm_remaining > 0:
@@ -371,7 +394,7 @@ def _codex_historical_alias_disposition(
     confirmed = (
         event == "UserPromptSubmit" and terminal_state == "running"
     ) or (
-        event == "Stop" and terminal_state in {"complete", "aborted"}
+        event == "Stop" and terminal_state in {"complete", "aborted", "failed"}
     )
     if confirmed:
         return {
@@ -749,7 +772,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     # auditing normally requires the current raw SID, so do
                     # not reclassify that confirmed boundary as stale.
                     if not (confirmed_historical_alias
-                            and terminal_state == "aborted"):
+                            and terminal_state in {"aborted", "failed"}):
                         store.record_candidate_stop(
                             card_id=card_id,
                             sid=sid,
@@ -758,17 +781,20 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                             observed_at=str(envelope.get("observed_at") or _now()),
                             event_id=event_id + "::candidate-stop",
                         )
-                    if terminal_state == "aborted":
+                    if terminal_state in {"aborted", "failed"}:
                         before_revision = int(card.get("revision") or 0)
                         interrupted = store.apply_lifecycle(
-                            card_id, "TurnInterrupted",
-                            reason="interrupted",
+                            card_id, ("TurnFailed" if terminal_state == "failed"
+                                      else "TurnInterrupted"),
+                            reason=("turn_failed" if terminal_state == "failed"
+                                    else "interrupted"),
                             runtime_id=(str(card.get("activity_runtime_id") or "")
                                         or None),
                             turn_id=turn_id or None,
                             expected_generation=int(card.get("generation") or 0),
                             observed_at=str(envelope.get("observed_at") or _now()),
-                            event_id=event_id + "::interrupted",
+                            event_id=event_id + ("::failed" if terminal_state == "failed"
+                                                 else "::interrupted"),
                         )
                         path.unlink(missing_ok=True)
                         if int(interrupted.get("revision") or 0) != before_revision:

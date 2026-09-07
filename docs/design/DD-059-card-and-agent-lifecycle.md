@@ -449,6 +449,12 @@ serve 必须同步提交该 holder 所属 Runtime 的 `DriverExited`，再创建
 resume 同一 Conversation。周期性 reaper 只负责事故恢复，不能成为允许第二个 Driver 启动的
 正常时序；“中断当前 Turn”也不能伪装成“重载会话”。
 
+Codex 请求失败可能只写入带 `error` 的 `task_complete`，不发送 Stop Hook。
+显式刷新应先核验当前 Conversation 的持久 rollout 与精确 Turn id，以 Card revision / generation
+提交 `TurnFailed`（正常完成为 `TurnCompleted`，abort 为 `TurnInterrupted`），再检查是否允许
+换代。不能把带错误的完成边界标成成功，也不能借用其它 Turn 的结束记录解除 running。
+闲聊的输入面探测须先去除 tmux 屏幕底部空白，再检查末尾内容，避免大窗口漏掉实际输入框。
+
 Codex 还可能在同一个 exact foreground driver 内运行无 rollout 的 system/helper thread。这类
 raw SID 即使通过 holder 校验，也不能拥有当前 Card 的 Attention。若它已经是 historical alias，
 Adapter 只在 canonical rollout 中找到相同 `turn_id` 的对应边界时接受：`UserPromptSubmit` 对应
