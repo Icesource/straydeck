@@ -185,6 +185,24 @@ class TestHolderAgentInputReady(unittest.TestCase):
                 {**ent, "input_started": True},
                 now=12, rows=rows, pane_pid=100, captured_pane=""))
 
+    def test_runtime_refresh_requires_the_current_prompt_near_the_bottom(self):
+        rows = {
+            100: (1, ("bash",)),
+            101: (100, ("node", "/usr/local/bin/codex")),
+        }
+        ent = {
+            "holder": "tmux", "name": "stray-chat",
+            "agent": "codex", "spawned_at": 10,
+        }
+        with mock.patch.object(serve.shutil, "which", return_value="/opt/tmux"):
+            self.assertFalse(serve._holder_agent_input_ready(
+                ent, now=12, rows=rows, pane_pid=100, require_prompt=True,
+                captured_pane="› old prompt\n" + "\n".join(
+                    f"running {n}" for n in range(10))))
+            self.assertTrue(serve._holder_agent_input_ready(
+                ent, now=12, rows=rows, pane_pid=100, require_prompt=True,
+                captured_pane="request failed\n  › Ask Codex to do anything\nstatus"))
+
 
 class TestPidAlive(unittest.TestCase):
     def test_reaped_child_is_not_alive_even_while_pid_was_addressable(self):

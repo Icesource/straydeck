@@ -2176,7 +2176,8 @@ def _argv_is_agent(argv: tuple[str, ...], expected: str = "") -> bool:
 def _holder_agent_input_ready(ent: dict, *, now: float | None = None,
                               rows: dict | None = None,
                               pane_pid: int | None = None,
-                              captured_pane: str | None = None) -> bool:
+                              captured_pane: str | None = None,
+                              require_prompt: bool = False) -> bool:
     """The holder exists only after tmux starts; that is earlier than the TUI.
 
     Sending keys during this gap returns success but feeds the launch shell or
@@ -2220,7 +2221,9 @@ def _holder_agent_input_ready(ent: dict, *, now: float | None = None,
     )
     if not agent_found or age < 1.0:
         return False
-    if not (ent or {}).get("new_card") or (ent or {}).get("input_started"):
+    if (not require_prompt
+            and (not (ent or {}).get("new_card")
+                 or (ent or {}).get("input_started"))):
         return True
     # A process can exist while the full-screen TUI is still painting its
     # splash. For the first input on a new card, require the actual prompt
@@ -2236,7 +2239,10 @@ def _holder_agent_input_ready(ent: dict, *, now: float | None = None,
             captured_pane = capture.stdout
         except (OSError, subprocess.SubprocessError):
             return False
-    return bool(re.search(r"(?m)^[ \t]*[›❯][ \t]+", captured_pane or ""))
+    visible = captured_pane or ""
+    if require_prompt:
+        visible = "\n".join(visible.splitlines()[-8:])
+    return bool(re.search(r"(?m)^[ \t]*[›❯][ \t]+", visible))
 
 
 def _refresh_tmux_terminal(ent: dict) -> int:
@@ -8709,6 +8715,82 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             )
             if changed:
                 _publish_live_status_change()
+
+        if body.get("refresh"):
+            if control is None:
+                return self._reply(503, {
+                    "error": "control_plane_unavailable",
+                    "hint": "无法确认闲聊是否仍在生成，已保留原会话，请重试。",
+                    "retryable": True,
+                })
+            with _term_lock(term_key):
+                current = _TERMINALS.get(term_key)
+                if current and current.get("kind") not in (None, "chat"):
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "当前终端已不再属于闲聊，已拒绝重启，请重试。",
+                        "retryable": True,
+                    })
+                activity = _control_best_effort(
+                    lambda: control.system_tab_activity(tab_ref),
+                    context="check resident chat refresh boundary",
+                )
+                phase = str((activity or {}).get("phase") or "")
+                if (str((activity or {}).get("session_id") or "") != term_key
+                        or phase not in {
+                            "idle", "running", "needs_user", "done_unread",
+                        }):
+                    return self._reply(503, {
+                        "error": "control_plane_unavailable",
+                        "hint": "无法确认闲聊的当前状态，已保留原会话，请重试。",
+                        "retryable": True,
+                    })
+                at_prompt = bool(
+                    current and _holder_agent_input_ready(
+                        current, require_prompt=True)
+                )
+                if current and not at_prompt:
+                    return self._reply(409, {
+                        "error": "turn_running",
+                        "hint": "闲聊仍在生成内容；请先完成或中断这一轮，再刷新会话。",
+                        "retryable": True,
+                    })
+                if phase == "running":
+                    if not current:
+                        return self._reply(409, {
+                            "error": "turn_running",
+                            "hint": "闲聊仍在生成内容；请先完成或中断这一轮，再刷新会话。",
+                            "retryable": True,
+                        })
+                    _control_best_effort(
+                        lambda: control.record_system_tab_activity(
+                            tab_ref=tab_ref, session_id=term_key,
+                            phase="needs_user", reason="prompt_surface",
+                            event_id=("chat-refresh-prompt::"
+                                      + str(current.get("holder_id") or term_key)),
+                        ),
+                        context="recover resident chat prompt boundary",
+                    )
+                    recovered = _control_best_effort(
+                        lambda: control.system_tab_activity(tab_ref),
+                        context="confirm resident chat prompt boundary",
+                    ) or {}
+                    if (str(recovered.get("session_id") or "") != term_key
+                            or str(recovered.get("phase") or "") == "running"):
+                        return self._reply(503, {
+                            "error": "control_plane_unavailable",
+                            "hint": "闲聊状态尚未完成收敛，已保留原会话，请重试。",
+                            "retryable": True,
+                        })
+                    _publish_live_status_change()
+                if current and not self._close_terminal(
+                        term_key, kill_holder=True,
+                        reason="explicit resident chat refresh"):
+                    return self._reply(409, {
+                        "error": "terminal changed",
+                        "hint": "闲聊终端身份已变化，已拒绝重启过期进程，请重试。",
+                        "retryable": True,
+                    })
 
         def chat_payload() -> dict:
             """Return post-open activity and durably acknowledge one result."""

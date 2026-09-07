@@ -181,6 +181,7 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
     window.__TERMINAL_CALLS = [];
     window.__SEND_CALLS = [];
     window.__CHAT_CALLS = 0;
+    window.__CHAT_REFRESH_CALLS = [];
     window.__DATA_URLS = [];
     window.__REFRESH_CALLS = [];
     window.__ADAPTER_REFRESH_CALLS = [];
@@ -202,7 +203,15 @@ async function mount(page, { serverTerms = [], activeSeed = null, tabState = nul
       const u = String(url);
       if (u.includes('/api/data')) { window.__DATA_URLS.push(u); return okJson({ mindmap: { workspaces: [] }, live: {}, archived: [], config: { lang: 'zh' } }); }
       if (u.includes('/api/live')) return okJson({ live: {} });
-      if (u.includes('/api/chat')) { window.__CHAT_CALLS++; return okJson(chatResponse || { url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true }); }
+      if (u.includes('/api/chat')) {
+        const body = JSON.parse((opts && opts.body) || '{}');
+        if (body.refresh) {
+          window.__CHAT_REFRESH_CALLS.push(body.agent);
+          return okJson({ url: 'about:blank#refreshed-chat-resident', sid: 'chat-resident', agent: body.agent, status: 'needs_you' });
+        }
+        window.__CHAT_CALLS++;
+        return okJson(chatResponse || { url: 'about:blank#chat-resident', sid: 'chat-resident', reused: true });
+      }
       if (u.includes('/api/new-session')) {
         const response = newSessionResponse || { url: 'about:blank#new-card', token: 'new-card' };
         const route = response.sid || response.token;
@@ -790,6 +799,42 @@ test('resident chat stays inside the workset navigator without masquerading as a
   await page.locator('.termside .session-nav-group .family-nav-root').click({ force: true });
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'chat-resident');
   expect(await page.locator('.termside .session-nav-group').getAttribute('data-card-id')).toBeNull();
+});
+
+test('idle resident chat stays ready and can restart on the current CLI', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await mount(page, {
+    serverTerms: [{ sid: 'chat-resident', url: 'about:blank#chat' }],
+    tabState: {
+      sids: ['chat-resident'], active: 'chat-resident',
+      tabs: [{ sid: 'chat-resident', kind: 'chat', agent: 'codex' }],
+    },
+  });
+  await page.evaluate(async () => {
+    await serverTerminalTabs();
+    LIVE = { 'chat-resident': { status: 'idle', agent: 'codex' } };
+    WORKBENCH.dispatch({ type: 'TABS_REPLACE', sids: ['chat-resident'], active: 'chat-resident' });
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
+    const modal = getTermModal();
+    const chat = addTerm('chat-resident', 'about:blank#chat', true);
+    chat.dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('chat-resident');
+  });
+
+  const chat = page.locator('.termside .session-nav-group');
+  await expect(chat).toHaveClass(/chat-ready/);
+  await expect(chat).toHaveCSS('opacity', '1');
+  await expect(chat).toContainText('待你输入');
+  await chat.locator('.family-nav-root').hover();
+  await expect(chat.locator('.ts-reload')).toBeVisible();
+  await page.evaluate(() => { window.confirmBox = async () => true; });
+  await chat.locator('.ts-reload').click();
+
+  expect(await page.evaluate(() => window.__CHAT_REFRESH_CALLS)).toEqual(['codex']);
+  expect(await page.evaluate(() => window.__REFRESH_CALLS)).toEqual([]);
+  await expect(page.locator('iframe[data-sid="chat-resident"]')).toHaveAttribute('src', /refreshed-chat-resident/);
 });
 
 test('opening unread resident chat applies its durable acknowledgement immediately', async ({ page }) => {

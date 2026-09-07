@@ -397,6 +397,130 @@ def test_resident_chat_open_acknowledges_completed_result(
     assert store.snapshot()["counts"]["cards"] == 0
 
 
+def test_resident_chat_refresh_refuses_to_interrupt_running_output(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve.shutil, "which", lambda _name: "/usr/bin/tool")
+    monkeypatch.setattr(serve, "_rekey_captured_terminals", lambda: None)
+    monkeypatch.setattr(
+        serve, "_holder_agent_input_ready", lambda *_args, **_kwargs: False,
+    )
+    chat_agent = SimpleNamespace(
+        name="codex", cli="codex", available=lambda: True,
+    )
+    monkeypatch.setattr(serve._agent, "agent_for", lambda _name: chat_agent)
+    serve._chat.write_session(
+        tmp_path, "codex", sid="sid-resident-chat",
+        token="new-chat-token", cwd=str(tmp_path),
+    )
+    store = serve._control_store()
+    store.bind_system_tab_session("chat::codex", "sid-resident-chat")
+    store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="sid-resident-chat",
+        phase="running", event_id="chat-running-before-refresh",
+    )
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "sid-resident-chat": {
+            "kind": "chat", "holder": "tmux", "based": True,
+            "route_key": "sid-resident-chat",
+        },
+    })
+
+    status, payload = _handler()._handle_chat({
+        "agent": "codex", "refresh": True,
+    })
+
+    assert status == 409
+    assert payload["error"] == "turn_running"
+    assert store.system_tab_activity("chat::codex")["phase"] == "running"
+
+
+def test_resident_chat_refresh_restarts_from_a_recovered_prompt(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve.shutil, "which", lambda _name: "/usr/bin/tool")
+    monkeypatch.setattr(serve, "_rekey_captured_terminals", lambda: None)
+    monkeypatch.setattr(serve, "_publish_live_status_change", lambda: None)
+    monkeypatch.setattr(
+        serve, "_holder_agent_input_ready",
+        lambda _ent, **kwargs: kwargs.get("require_prompt") is True,
+    )
+    chat_agent = SimpleNamespace(
+        name="codex", cli="codex", available=lambda: True,
+        launcher=lambda **_kwargs: "codex",
+        resume_flags=lambda sid: ("resume", sid),
+        start_flags=lambda _sid: (),
+    )
+    monkeypatch.setattr(serve._agent, "agent_for", lambda _name: chat_agent)
+    serve._chat.write_session(
+        tmp_path, "codex", sid="sid-resident-chat",
+        token="new-chat-token", cwd=str(tmp_path),
+    )
+    store = serve._control_store()
+    store.bind_system_tab_session("chat::codex", "sid-resident-chat")
+    store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="sid-resident-chat",
+        phase="running", event_id="chat-stuck-before-refresh",
+    )
+    monkeypatch.setattr(serve, "_TERMINALS", {
+        "sid-resident-chat": {
+            "kind": "chat", "holder": "tmux", "based": True,
+            "holder_id": "holder::chat", "name": "stray-chat",
+            "agent": "codex", "route_key": "sid-resident-chat",
+        },
+    })
+    closed = []
+
+    def close_terminal(_self, sid, kill_holder=False, reason=None):
+        closed.append((sid, kill_holder, reason))
+        serve._TERMINALS.pop(sid, None)
+        return True
+
+    monkeypatch.setattr(serve.Handler, "_close_terminal", close_terminal)
+    monkeypatch.setattr(
+        serve, "_observe_terminal_chain",
+        lambda *_args, **_kwargs: SimpleNamespace(status="missing"),
+    )
+    monkeypatch.setattr(
+        serve, "_wrap_in_holder",
+        lambda term_key, inner: (inner, "stray-" + term_key[:8]),
+    )
+    monkeypatch.setattr(serve, "_ttyd_patched_index", lambda: None)
+    monkeypatch.setattr(
+        serve, "_reserve_terminal_adapter",
+        lambda sid, entry, port: {**entry, "route_key": sid, "port": port},
+    )
+    monkeypatch.setattr(
+        serve, "_publish_terminal_adapter",
+        lambda _sid, reserved, proc: {**reserved, "pid": proc.pid},
+    )
+    monkeypatch.setattr(serve, "_persist_terminal_registry", lambda: True)
+    monkeypatch.setattr(serve.time, "sleep", lambda _seconds: None)
+    launches = []
+
+    def popen(args, **_kwargs):
+        launches.append(args)
+        return SimpleNamespace(pid=777)
+
+    monkeypatch.setattr(serve.subprocess, "Popen", popen)
+
+    status, payload = _handler()._handle_chat({
+        "agent": "codex", "refresh": True,
+    })
+
+    assert status == 200
+    assert payload["sid"] == "sid-resident-chat"
+    assert payload["status"] == "needs_you"
+    assert closed == [(
+        "sid-resident-chat", True, "explicit resident chat refresh",
+    )]
+    assert launches and "sid-resident-chat" in launches[0][-1]
+    activity = store.system_tab_activity("chat::codex")
+    assert activity["phase"] == "needs_user"
+    assert activity["reason"] == "prompt_surface"
+    assert store.snapshot()["counts"]["cards"] == 0
+
+
 def test_terminal_tabs_hot_projection_does_not_expand_public_card_state(
         tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)

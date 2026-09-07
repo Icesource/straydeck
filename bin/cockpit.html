@@ -712,6 +712,8 @@
   body.surface-mode .family-nav-group:not(.current) :is(.ts-rename,.ts-reload,.ts-close,.ts-merge){display:none}
   body.surface-mode .family-nav-group.current .family-nav-children .tside-item:not(:hover):not(:focus-visible) :is(.ts-rename,.ts-reload,.ts-close){display:none}
   body.surface-mode .session-nav-group .family-nav-root{min-height:44px}
+  body.surface-mode .session-nav-group:not(.current){opacity:1}
+  body.surface-mode .session-nav-group.chat-ready .sic.idot{border-color:var(--run);box-shadow:0 0 0 2px color-mix(in srgb,var(--run) 12%,transparent)}
   body.surface-mode .session-nav-group.current .family-nav-root{background:color-mix(in srgb,var(--run) 12%,transparent)}
   body.surface-mode .family-nav-actions{display:flex;gap:5px;margin:4px 6px 1px 26px}
   body.surface-mode .family-nav-actions .tside-add{height:27px;margin:0;box-shadow:none;font-size:10.5px}
@@ -4513,10 +4515,11 @@
     };
     const chatHtml=chatSid=>{
       const chatBand=chatStatusBand(chatSid);
-      const chatLabel=(BANDS.find(b=>b.key===chatBand)||{}).label||'闲置',on=currentIsChat&&chatSid===sid;
+      const chatLabel=chatBand==='idle'?'待你输入':((BANDS.find(b=>b.key===chatBand)||{}).label||'待你输入'),on=currentIsChat&&chatSid===sid;
       const remove=`<span class="ts-workset-remove" role="button" tabindex="0" title="将闲聊移出工作集；保留常驻会话上下文" aria-label="将闲聊移出工作集" onclick="event.stopPropagation();endTermOne(event,'${esc(chatSid)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();endTermOne(event,'${esc(chatSid)}')}">移出</span>`;
+      const reload=`<span class="ts-reload" role="button" tabindex="0" aria-label="重启闲聊 Agent" title="重启闲聊 Agent 并继续原会话；Codex 升级后用它切换到新 CLI" onclick="event.stopPropagation();refreshCardSession(event,'${esc(chatSid)}','闲聊',true)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();refreshCardSession(event,'${esc(chatSid)}','闲聊',true)}">↻</span>`;
       const key=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openChat(event)}`;
-      return `<section class="family-nav-group session-nav-group${on?' current':''}" data-session-kind="chat"><div class="tside-h family-nav-root${on?' on':''}" aria-current="${on?'true':'false'}" role="button" tabindex="0" title="闲聊 · 常驻会话" onclick="openChat(event)" onkeydown="${key}">${statusIcon(chatBand,11)}<span class="fn-copy"><span class="fn-name">闲聊</span><span class="fn-meta">常驻会话 · ${esc(chatLabel)} · 上下文保留</span></span>${on?'<span class="ts-current">当前</span>':''}<span class="fn-count">会话</span>${remove}</div></section>`;
+      return `<section class="family-nav-group session-nav-group${chatBand==='idle'?' chat-ready':''}${on?' current':''}" data-session-kind="chat"><div class="tside-h family-nav-root${on?' on':''}" aria-current="${on?'true':'false'}" role="button" tabindex="0" title="闲聊 · 常驻会话" onclick="openChat(event)" onkeydown="${key}">${statusIcon(chatBand,11)}<span class="fn-copy"><span class="fn-name">闲聊</span><span class="fn-meta">常驻会话 · ${esc(chatLabel)} · 上下文保留</span></span>${on?'<span class="ts-current">当前</span>':''}<span class="fn-count">会话</span>${reload}${remove}</div></section>`;
     };
     const context=currentFam?workMapFamilyContext(currentFamilyKey):null;
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
@@ -4878,9 +4881,10 @@
   // and keeps the live holder), this restarts Stray's Agent holder with the
   // currently installed CLI and resumes from the newest JSONL. The Card,
   // Conversation, sub-card worktree and branch are deliberately left intact.
-  async function refreshCardSession(e,sid,name){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
+  async function refreshCardSession(e,sid,name,isChat){ if(e)e.stopPropagation();if(!sid||_closingTerms.has(sid))return;
     const label=name||sid.slice(0,8);
-    if(!await confirmBox({title:`重启「${label}」的 Agent？`,sub:'会结束 Stray 里的旧 Agent Runtime，再用当前安装的 Codex / Claude 继续同一段会话。Card、工作区、分支和历史都保留。\n\n适用于 CLI 刚升级，或你刚在外部命令行继续过同一会话。当前 Turn 必须已结束；外部 Agent 也请先退出。',ok:'重启并继续'}))return;
+    const kept=isChat?'闲聊上下文和历史都保留。':'Card、工作区、分支和历史都保留。';
+    if(!await confirmBox({title:`重启「${label}」的 Agent？`,sub:`会结束 Stray 里的旧 Agent Runtime，再用当前安装的 Codex / Claude 继续同一段会话。${kept}\n\n适用于 CLI 刚升级，或你刚在外部命令行继续过同一会话。当前 Turn 必须已结束；外部 Agent 也请先退出。`,ok:'重启并继续'}))return;
     const openToken=WORKBENCH.begin('terminal-open',sid);_closingTerms.add(sid);const btn=e&&e.currentTarget;if(btn)btn.classList.add('busy');
     const m=getTermModal();_revealTerm(m);
     WORKBENCH.dispatch({type:'TAB_OPEN',sid});_termsSave();persistTermIntent('activate',sid);
@@ -4890,9 +4894,11 @@
     const current=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
     if(!current)addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在重启 Agent…','使用当前 CLI · 继续同一 Conversation',sid);
     try{
-      const r=await fetch(ORIGIN+'/api/terminal-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
+      const agent=isChat&&((LIVE[sid]||{}).agent||newSessionAgent());
+      const r=await fetch(ORIGIN+(isChat?'/api/chat':'/api/terminal-refresh'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(isChat?{agent,refresh:true}:{sid})});
       const j=await r.json().catch(()=>({}));
       if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
+      if(isChat){const band=['idle','running','needs_you','done_unread'].includes(j.status)?j.status:'needs_you';LIVE[sid]={...(LIVE[sid]||{}),agent:j.agent||agent,status:band,status_since:j.status_since||new Date().toISOString()};}
       setTermLoadingStage(sid,'新 Agent 已启动 · 正在连接终端…','等待 Codex / Claude 首帧');
       const stale=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(stale&&!stale.dataset.pending)stale.remove();
       addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);announceTerminalsChanged();if(WORKBENCH.isCurrent(openToken))toast('✓ 已用当前 CLI 重启并继续会话');
