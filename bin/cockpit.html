@@ -3557,7 +3557,7 @@
         if(!current)return;
         if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:chatBand}))return;
         const m=getTermModal();_revealTerm(m);
-        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
+        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]:not([data-pending])`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
         addTerm(chatKey,j.url,!!j.reused);if(current)setActiveTerm(chatKey);else renderTermTabs(m.dataset.sid);return;
       }
       hideTermLoading();

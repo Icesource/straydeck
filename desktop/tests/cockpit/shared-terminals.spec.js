@@ -738,12 +738,16 @@ test('a persisted typed chat tab resumes through chat instead of Card terminal',
     localStorage.removeItem('strayChatSid');
     CHAT_SID = null;
     await serverTerminalTabs();
+    addPendingTerm('chat-resident');
     await openTerminal(null, 'chat-resident');
     return CHAT_SID;
   });
   expect(learned).toBe('chat-resident');
   expect(await page.evaluate(() => window.__CHAT_CALLS)).toBe(1);
   expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+  const frame = page.locator('.termstack iframe[data-sid="chat-resident"]');
+  await expect(frame).toHaveAttribute('src', 'about:blank#chat-resident');
+  await expect(frame).not.toHaveAttribute('data-pending');
 });
 
 test('resident chat stays inside the workset navigator without masquerading as a Card', async ({ page }) => {

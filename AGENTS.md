@@ -147,6 +147,9 @@ the behavior on current `main`.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move
   that tab.
+- A pending terminal iframe is only a view placeholder. Card and resident-chat
+  open paths must bind it to the returned terminal URL before reusing it; a
+  successful open API response alone does not prove a connected terminal view.
 - Workbench tabs and Reader layout are one revisioned SQLite command stream.
   `terminal-tabs.json` and `reader_state.json` are retired offline import
   inputs: ordinary serve/UI code must never read, write or project them.
