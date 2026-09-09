@@ -3425,9 +3425,11 @@
     toast(t('term_hint_once','提示:同一条会话别在两处同时对话(这里的终端 + 你自己的终端),两边会写同一份历史、可能冲突。'),7000);
   }
   function enterBoardSurface(sid){
-    document.body.classList.add('surface-mode','board-surface-mode');
-    document.documentElement.classList.remove('surface-host','web-surface-host');
-    document.body.classList.remove('web-surface-mode');
+    if(!document.documentElement.classList.contains('surface-host')){
+      document.body.classList.add('surface-mode','board-surface-mode');
+      document.documentElement.classList.remove('web-surface-host');
+      document.body.classList.remove('web-surface-mode');
+    }
     _surfaceRequestedSid=sid;
   }
   function exitBoardSurface(){

@@ -213,6 +213,14 @@ Board and work-surface cockpit documents must not run a second pet or poller.
 `make_*` and `configure_*` remain configuration-only. Explicit lifecycle
 operations remain the only code allowed to show/order/focus native windows.
 
+The native work-surface document also retains its transparent `surface-host`
+mode across Card creation. The shared browser loading-stage helper must not
+replace it with `board-surface-mode`: creating a sub-card previously exposed
+the work surface's own dashboard DOM, making later Opt-1 summons look as if
+they had raised the Board. The browser contract covers creation inside an
+existing native surface, hidden dashboard chrome and transparent background;
+it does not substitute for native window-order acceptance.
+
 ## Migration and compatibility
 
 There is no data migration. Both hosts use the same base URL and the same

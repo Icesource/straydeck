@@ -698,6 +698,22 @@ test('desktop chat and new-session terminals use the same native worksurface hos
   await expect(page.locator('#termModal')).toHaveCount(0);
 });
 
+test('creating a child in the native surface preserves its transparent host', async ({ page }) => {
+  await mount(page, {
+    nativeSurface: true, hash: '#surface=card-A',
+    serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],
+    tabState: { sids: ['card-A'], active: 'card-A' },
+  });
+  await expect(page.locator('html')).toHaveClass(/surface-host/);
+  await page.evaluate(() => window.startNewSession('/tmp', { parent: 'card-A', agent: 'codex' }));
+  await expect(page.locator('#termModal')).toBeVisible();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-card');
+  await expect(page.locator('html')).toHaveClass(/surface-host/);
+  await expect(page.locator('body')).not.toHaveClass(/board-surface-mode/);
+  await expect(page.locator('.topbar')).toBeHidden();
+  expect(await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+});
+
 test('new-task suggestions collapse generated worktrees to reusable project roots', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {

@@ -229,6 +229,9 @@ the behavior on current `main`.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.
+- A native work surface keeps its transparent host mode when creating Cards or
+  sub-cards. Browser loading-stage helpers must never replace `surface-host`
+  with `board-surface-mode` and expose a duplicate dashboard behind the terminal.
 - On cold start the hidden full-screen scrim must not be onscreen.  A transparent
   all-Space panel can intercept AppKit focus and make IME/mouse failures look
   like WebKit bugs.
