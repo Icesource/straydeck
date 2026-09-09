@@ -477,7 +477,7 @@ def test_merge_replaces_legacy_live_state_hook():
 
 def test_worker_models_are_each_agents_cheap_tier():
     assert ClaudeAgent().worker_model() == "claude-haiku-4-5-20251001"
-    assert CodexAgent().worker_model() == "gpt-5.4-mini"
+    assert CodexAgent().worker_model() == "gpt-5.6-luna"
 
 
 def test_worker_model_env_override(monkeypatch):
@@ -582,13 +582,13 @@ def test_background_worker_cannot_inherit_foreground_card_identity():
     assert clean["STRAY_BACKGROUND_WORKER"] == "1"
 
 
-def test_run_worker_codex_uses_codex_mini():
+def test_run_worker_codex_uses_codex_luna():
     stream = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n' \
              '{"type":"turn.completed","usage":{}}'
     sp = _FakeSP(_FakeProc(0, stream))
     env, text, rc, _ = run_worker(CodexAgent(), "p", timeout=60, subprocess_mod=sp)
     assert rc == 0 and text == "ok"
-    assert "codex" in sp.argv and "gpt-5.4-mini" in sp.argv
+    assert "codex" in sp.argv and "gpt-5.6-luna" in sp.argv
     assert "--ephemeral" in sp.argv
 
 
@@ -602,7 +602,7 @@ def test_run_worker_can_override_only_one_call_model():
 
     assert rc == 0 and text == "ok"
     assert "gpt-5.4" in sp.argv
-    assert "gpt-5.4-mini" not in sp.argv
+    assert "gpt-5.6-luna" not in sp.argv
 
 
 def test_run_worker_nonzero_returns_error():

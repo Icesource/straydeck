@@ -368,10 +368,7 @@ class CodexAgent(Agent):
         return argv
 
     def worker_model(self) -> str:
-        # codex's cheap tier for a ChatGPT-account plan (verified available:
-        # gpt-5.6-terra/luna, gpt-5.5, gpt-5.4-mini, codex-auto-review). Arbitrary
-        # API minis (gpt-5-mini/o4-mini) are rejected with a ChatGPT account.
-        return os.environ.get("CODEX_WORKTREE_MODEL", "gpt-5.4-mini")
+        return os.environ.get("CODEX_WORKTREE_MODEL", "gpt-5.6-luna")
 
     def parse_result(self, stdout: str) -> tuple[str, dict | None]:
         """codex `--json` is a JSONL event stream: the answer is in
