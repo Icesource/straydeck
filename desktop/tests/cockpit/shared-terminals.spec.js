@@ -1438,6 +1438,77 @@ test('generated-image filmstrip uses stable cached thumbnails and loads original
   expect(original).not.toContain('thumb=1');
 });
 
+test('workbench shortcuts switch warm terminals from inside their input without reordering tabs', async ({ page }) => {
+  await mount(page, {
+    serverTerms: ['card-A', 'card-B', 'card-C'].map(sid => ({ sid, url: 'about:blank#' + sid })),
+    tabState: { sids: ['card-A', 'card-B', 'card-C'], active: 'card-A' },
+    hash: '#surface=card-A', nativeSurface: true,
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-A');
+  await page.evaluate(async () => {
+    await openTerminal(null, 'card-B');
+    await openTerminal(null, 'card-C');
+    window.__SHORTCUT_FRAMES = [...document.querySelectorAll('.termstack iframe')];
+    for (const frame of window.__SHORTCUT_FRAMES) frame.srcdoc = '<textarea class="xterm-helper-textarea"></textarea>';
+  });
+  await page.waitForFunction(() => window.__SHORTCUT_FRAMES.every(frame => frame.contentDocument?.readyState === 'complete' && frame.contentDocument.querySelector('textarea')));
+  await page.evaluate(() => {
+    window.__SHORTCUT_LEAKS = [];
+    for (const frame of window.__SHORTCUT_FRAMES) {
+      frame.contentDocument.addEventListener('keydown', event => {
+        if (['Tab', 'PageDown', 'PageUp'].includes(event.key)) window.__SHORTCUT_LEAKS.push(event.key);
+      });
+    }
+  });
+  for (const [from, shortcut, to] of [
+    ['card-C', 'Control+Tab', 'card-B'],
+    ['card-B', 'Control+Tab', 'card-C'],
+    ['card-C', 'Control+PageDown', 'card-A'],
+    ['card-A', 'Control+PageDown', 'card-B'],
+    ['card-B', 'Control+PageDown', 'card-C'],
+    ['card-C', 'Control+PageUp', 'card-B'],
+  ]) {
+    await page.frameLocator(`iframe[data-sid="${from}"]`).locator('textarea').press(shortcut);
+    await expect(page.locator('#termModal')).toHaveAttribute('data-sid', to);
+    expect(await page.frameLocator(`iframe[data-sid="${to}"]`).locator('textarea').evaluate(input => input === input.ownerDocument.activeElement)).toBe(true);
+  }
+  expect(await page.evaluate(() => window.__SHORTCUT_LEAKS)).toEqual([]);
+  expect(await page.evaluate(() => WORKBENCH.tabs().sids)).toEqual(['card-A', 'card-B', 'card-C']);
+  expect(await page.evaluate(() => window.__SHORTCUT_FRAMES.every(frame => frame.isConnected && document.querySelector(`iframe[data-sid="${frame.dataset.sid}"]`) === frame))).toBe(true);
+});
+
+test('workbench shortcuts leave IME, ordinary fields and hidden frames alone', async ({ page }) => {
+  await mount(page, {
+    serverTerms: ['card-A', 'card-B'].map(sid => ({ sid, url: 'about:blank#' + sid })),
+    tabState: { sids: ['card-A', 'card-B'], active: 'card-A' },
+    hash: '#surface=card-A', nativeSurface: true,
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-A');
+  await page.evaluate(async () => {
+    await openTerminal(null, 'card-B');
+    document.querySelector('iframe[data-sid="card-B"]').srcdoc = '<textarea class="xterm-helper-textarea"></textarea>';
+  });
+  await expect(page.frameLocator('iframe[data-sid="card-B"]').locator('textarea')).toHaveCount(1);
+  const ignored = await page.evaluate(() => {
+    const active = document.querySelector('iframe[data-sid="card-B"]').contentDocument;
+    const input = active.querySelector('textarea');
+    const send = (target, options = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true, ...options }));
+    const result = [send(input, { isComposing: true }), send(input, { keyCode: 229 }), send(input, { key: 'c' })];
+    beginImeComposition();
+    result.push(send(input));
+    endImeComposition();
+    result.push(send(document.querySelector('iframe[data-sid="card-A"]').contentDocument.body));
+    const field = document.createElement('input');document.body.appendChild(field);
+    result.push(send(field));field.remove();
+    return result;
+  });
+  expect(ignored).toEqual([true, true, true, true, true, true]);
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-B');
+  await page.evaluate(() => document.querySelector('.termhead button').focus());
+  await page.keyboard.press('Control+Tab');
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-A');
+});
+
 test('reopening a reused Opt 1 surface restores the xterm input target', async ({ page }) => {
   await mount(page, {
     serverTerms: [{ sid: 'card-A', url: 'about:blank#A' }],

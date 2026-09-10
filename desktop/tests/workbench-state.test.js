@@ -23,6 +23,25 @@ test('activating or reopening an existing tab never changes its position', () =>
   assert.deepEqual(state.tabs(), { sids: ['a', 'b', 'c'], active: 'c' });
 });
 
+test('terminal shortcuts track stable Cards without changing durable tab order', () => {
+  const state = new WorkbenchStateKernel();
+  const views = ['card-a', 'card-b', 'card-c'].map(key => ({ key, route: key + '-session' }));
+  state.dispatch({ type: 'TABS_REPLACE', sids: views.map(view => view.route), active: views[2].route });
+  for (const view of views) state.rememberTerminal(view.key);
+  assert.equal(state.terminalShortcutTarget('recent', views, 'card-c'), views[1]);
+  state.rememberTerminal('card-b');
+  state.rememberTerminal('card-b');
+  views[2].route = 'resumed-session';
+  assert.equal(state.terminalShortcutTarget('recent', views, 'card-b').route, 'resumed-session');
+  assert.equal(state.terminalShortcutTarget('next', views, 'card-c'), views[0]);
+  assert.equal(state.terminalShortcutTarget('previous', views, 'card-a'), views[2]);
+  assert.equal(state.terminalShortcutTarget('recent', views.slice(0, 2), 'card-b'), views[0]);
+  assert.equal(state.terminalShortcutTarget('recent', [], 'card-b'), null);
+  assert.equal(state.terminalShortcutTarget('next', views.slice(0, 1), 'card-a'), null);
+  assert.equal(state.terminalShortcutTarget('previous', views, 'closed-card'), views[2]);
+  assert.deepEqual(state.tabs().sids, ['card-a-session', 'card-b-session', 'card-c-session']);
+});
+
 test('late asynchronous commits are rejected by scope and owner', () => {
   const state = new WorkbenchStateKernel();
   const old = state.begin('terminal-sync');

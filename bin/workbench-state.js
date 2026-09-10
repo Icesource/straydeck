@@ -77,6 +77,7 @@
       this._epochs = new Map();
       this._queues = new Map();
       this._listeners = new Set();
+      this._recentTerminalKeys = [];
       // Survives a page reload from the perspective of the native shell: a new
       // document starts above request ids issued by the previous document.
       this._requestId = Date.now() * 1000;
@@ -180,6 +181,22 @@
 
     tabs() {
       return this.state.tabs;
+    }
+
+    rememberTerminal(key) {
+      this._recentTerminalKeys = unique([key, ...this._recentTerminalKeys]).slice(0, 2);
+    }
+
+    terminalShortcutTarget(action, views, current) {
+      if (views.length < 2) return null;
+      if (action === 'recent') {
+        const previous = this._recentTerminalKeys.find(key => key !== current && views.some(view => view.key === key));
+        if (previous) return views.find(view => view.key === previous);
+      }
+      const index = views.findIndex(view => view.key === current);
+      if (index < 0) return views[action === 'next' ? 0 : views.length - 1];
+      const step = action === 'next' ? 1 : -1;
+      return views[(index + step + views.length) % views.length];
     }
 
     reader(card) {

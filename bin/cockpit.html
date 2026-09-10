@@ -3670,6 +3670,7 @@
     delete f.dataset.pending;
     delete f.dataset.ready;
     f.setAttribute('allow','clipboard-read; clipboard-write');
+    f.addEventListener('load',()=>{try{f.contentDocument?.addEventListener('keydown',onWorkbenchShortcut,true);}catch(_){}});
     f.addEventListener('load',()=>{WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'frame_connected',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',beginImeComposition,true);
@@ -4650,6 +4651,7 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    if(sid)WORKBENCH.rememberTerminal(terminalView(sid).key);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
     // A native child WebView sits above the DOM, so it must be hidden before a
@@ -4771,6 +4773,7 @@
     const m=getTermModal(); if(!m) return;
     const tabsEl=m.querySelector('.termtabs'); if(!tabsEl) return;
     const currentRow=findRowForSid(sid),titleEl=m.querySelector('.surface-card-title');
+    if(titleEl)titleEl.title='Ctrl+Tab：最近两张卡切换 · Ctrl+PageDown / PageUp：下一张 / 上一张';
     if(titleEl){const isChat=!!(CHAT_SID&&sid===CHAT_SID),fam=currentRow&&termFamily(sid),root=fam&&fam.root,isChild=!!(currentRow&&(currentRow.parent_id||currentRow.parent_session_id));
       titleEl.innerHTML=isChat?`<span class="sct-family">会话</span><span class="sct-sep">/</span><strong>闲聊</strong>`:(currentRow?`<span class="sct-family">${esc(isChild&&root?root.name:(currentRow.ws||'Card'))}</span><span class="sct-sep">/</span><strong>${esc(currentRow.name||sid)}</strong>`:'');}
     const frames=[...m.querySelectorAll('.termstack iframe')];
@@ -5261,6 +5264,22 @@
   (function(){ const b=document.getElementById('experienceBtn'); if(b)b.addEventListener('click',startExperience); })();
   (function(){ const b=document.getElementById('collapseAllBtn'); if(b)b.addEventListener('click',()=>{ OPEN.clear(); document.querySelectorAll('.row.open').forEach(r=>r.classList.remove('open')); toast(t('to_collapsed','已收起全部卡片')); }); })();
   // ── 键盘交互层 (交互优化) ──────────────────────────────────────────────
+  function onWorkbenchShortcut(event){
+    if(event.currentTarget!==document&&!isForegroundTermFrame(event.currentTarget?.defaultView?.frameElement))return;
+    if(!document.body.classList.contains('surface-mode')||_imeComposing||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+    if(!event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+    const action={Tab:'recent',PageDown:'next',PageUp:'previous'}[event.key];if(!action)return;
+    const m=document.getElementById('termModal');if(!m||!m.getClientRects().length||getComputedStyle(m).visibility==='hidden')return;
+    if(document.querySelector('#nsDlg,#kbdHelp,#suggModal,#histModal,.shotbox:not([hidden])'))return;
+    const target=event.target;
+    if(target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')&&!target.classList.contains('xterm-helper-textarea'))return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(action==='recent'&&event.repeat)return;
+    const views=[...m.querySelectorAll('.ttab[data-sid]')].map(tab=>({key:tab.dataset.cardId,route:tab.dataset.sid}));
+    const next=WORKBENCH.terminalShortcutTarget(action,views,terminalView(m.dataset.sid).key);
+    if(next)void openTerminal(null,next.route).catch(error=>toast(String(error.message||error)));
+  }
+  document.addEventListener('keydown',onWorkbenchShortcut,true);
   // Esc 关掉最上层的弹层;不打字 / 不在内嵌终端里时,单键直驱高频操作。
   // 注意:焦点在终端 iframe 内时,keydown 进不了父文档 —— 所以在终端里敲
   // Esc / 单键不会误触(vim 用户安全),要关终端就点「关闭」或背景。
@@ -5279,6 +5298,7 @@
     if(m){ m.remove(); return; }   // 再按一次 ? 关掉
     m=document.createElement('div'); m.id='kbdHelp'; m.className='histmask';
     const rows=[['n','新建任务'],['r','刷新(重新分析最近会话)'],['c','收起全部卡片'],
+      ['Ctrl+Tab','工作面：最近两张卡来回切换'],['Ctrl+PageDown / Ctrl+PageUp','工作面：按标签顺序切下一张 / 上一张'],
       ['t','切换昼夜'],['1 / 2 / 3','按项目 / 按注意力 / 归档'],
       ['Esc','关闭弹层(终端 / 对话 / 建议 / 新建)'],['?','显示 / 关闭本帮助']];
     m.innerHTML=`<div class="kbdbox"><div class="kbdhead"><span>键盘快捷键</span><button class="btn" onclick="document.getElementById('kbdHelp').remove()">关闭</button></div><div class="kbdbody">`+
