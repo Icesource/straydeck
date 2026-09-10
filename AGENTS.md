@@ -63,6 +63,11 @@ the behavior on current `main`.
   masquerade as completion. Resumed SID aliases may share the stable Card's
   transcript, but only the current Conversation/Runtime/Turn tuple owns current
   Attention; an external SID alias never owns a UI band.
+- Codex request failures can persist `task_complete.error` without a Stop hook.
+  Explicit refresh must reconcile the exact current Conversation/Turn boundary
+  through the revision-checked reducer before refusing a stale running state;
+  an error boundary is `TurnFailed`, never successful completion. Trim terminal
+  bottom padding before checking a resident chat's current prompt surface.
 - Codex may emit no-rollout system/helper SIDs through the same exact foreground
   Driver as the user Conversation. Exact holder proof is therefore insufficient
   for a historical raw alias: its UserPromptSubmit/Stop may affect Attention only
@@ -142,6 +147,9 @@ the behavior on current `main`.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move
   that tab.
+- A pending terminal iframe is only a view placeholder. Card and resident-chat
+  open paths must bind it to the returned terminal URL before reusing it; a
+  successful open API response alone does not prove a connected terminal view.
 - Workbench tabs and Reader layout are one revisioned SQLite command stream.
   `terminal-tabs.json` and `reader_state.json` are retired offline import
   inputs: ordinary serve/UI code must never read, write or project them.

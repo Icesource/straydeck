@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+import pytest
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -395,6 +396,62 @@ def test_resident_chat_open_acknowledges_completed_result(
     assert acknowledged["phase"] == "needs_user"
     assert acknowledged["reason"] == "next_step"
     assert store.snapshot()["counts"]["cards"] == 0
+
+
+@pytest.mark.parametrize("boundary,error,expected_status,outcome", [
+    ("task_complete", {"message": "model requires newer Codex"}, 200, "failed"),
+    ("task_complete", None, 200, "completed"),
+    ("turn_aborted", None, 200, "interrupted"),
+    ("task_started", None, 409, None),
+    ("stale", None, 409, None),
+])
+def test_card_refresh_reconciles_exact_rollout_without_stop(
+        tmp_path, monkeypatch, boundary, error, expected_status, outcome):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve.shutil, "which", lambda _name: "/usr/bin/tool")
+    monkeypatch.setattr(serve, "_rekey_captured_terminals", lambda: None)
+    store = serve._control_store()
+    made = store.create_card(name="failed request", agent="codex", cwd="/repo",
+                             idempotency_key="refresh-failed")
+    rollout = tmp_path / "rollout.jsonl"
+    store.bind_session(sid="sid-refresh", agent="codex", source="startup",
+                       card_id=made["card_id"], transcript_path=str(rollout))
+    runtime = store.register_runtime(
+        card_id=made["card_id"], generation=made["generation"], agent="codex",
+        driver_pid=42, driver_started_at="now", holder_id="holder::refresh",
+        runtime_nonce="refresh",
+    )
+    store.apply_lifecycle(made["card_id"], "TurnStarted",
+                          runtime_id=runtime["id"], turn_id="current-turn")
+    rollout.write_text("\n".join(json.dumps({
+        "type": "event_msg", "payload": payload,
+    }) for payload in [
+        {"type": boundary, "turn_id": "current-turn", "error": error},
+        {"type": "task_complete", "turn_id": "unrelated-turn"},
+    ]) + "\n")
+    handler = _handler()
+    closed = []
+    if boundary == "stale":
+        def changed_during_read(_path, _turn_id):
+            store.apply_lifecycle(made["card_id"], "TurnStarted",
+                                  runtime_id=runtime["id"], turn_id="new-turn")
+            return "complete"
+        monkeypatch.setattr(serve._attention, "codex_task_state", changed_during_read)
+
+    def close(sid, **kwargs):
+        # Completion must be committed before any destructive operation.
+        card = store.card(made["card_id"])
+        assert card["turns"][-1]["outcome"] == outcome
+        assert card["runtimes"][-1]["stopped_at"] is None
+        closed.append(sid)
+        return True
+
+    handler._close_terminal = close
+    handler._open_terminal = lambda *_args: (200, {"refreshed": True})
+    status, _payload = handler._handle_terminal_refresh({"sid": "sid-refresh"})
+    assert status == expected_status
+    assert closed == (["sid-refresh"] if expected_status == 200 else [])
+    assert store.card(made["card_id"])["turns"][-1]["outcome"] == outcome
 
 
 def test_resident_chat_refresh_refuses_to_interrupt_running_output(
