@@ -4773,7 +4773,7 @@
     const m=getTermModal(); if(!m) return;
     const tabsEl=m.querySelector('.termtabs'); if(!tabsEl) return;
     const currentRow=findRowForSid(sid),titleEl=m.querySelector('.surface-card-title');
-    if(titleEl)titleEl.title='Ctrl+Tab：最近两张卡切换 · Ctrl+PageDown / PageUp：下一张 / 上一张';
+    if(titleEl)titleEl.title='Ctrl+Tab：最近两张卡切换 · ⌘+Option+→ / ⌘+Option+←：下一张 / 上一张';
     if(titleEl){const isChat=!!(CHAT_SID&&sid===CHAT_SID),fam=currentRow&&termFamily(sid),root=fam&&fam.root,isChild=!!(currentRow&&(currentRow.parent_id||currentRow.parent_session_id));
       titleEl.innerHTML=isChat?`<span class="sct-family">会话</span><span class="sct-sep">/</span><strong>闲聊</strong>`:(currentRow?`<span class="sct-family">${esc(isChild&&root?root.name:(currentRow.ws||'Card'))}</span><span class="sct-sep">/</span><strong>${esc(currentRow.name||sid)}</strong>`:'');}
     const frames=[...m.querySelectorAll('.termstack iframe')];
@@ -5267,8 +5267,9 @@
   function onWorkbenchShortcut(event){
     if(event.currentTarget!==document&&!isForegroundTermFrame(event.currentTarget?.defaultView?.frameElement))return;
     if(!document.body.classList.contains('surface-mode')||_imeComposing||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
-    if(!event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
-    const action={Tab:'recent',PageDown:'next',PageUp:'previous'}[event.key];if(!action)return;
+    if(event.shiftKey)return;
+    const action=event.ctrlKey&&!event.metaKey&&!event.altKey&&event.key==='Tab'?'recent':
+      event.metaKey&&event.altKey&&!event.ctrlKey?{ArrowRight:'next',ArrowLeft:'previous'}[event.key]:null;if(!action)return;
     const m=document.getElementById('termModal');if(!m||!m.getClientRects().length||getComputedStyle(m).visibility==='hidden')return;
     if(document.querySelector('#nsDlg,#kbdHelp,#suggModal,#histModal,.shotbox:not([hidden])'))return;
     const target=event.target;
@@ -5298,7 +5299,7 @@
     if(m){ m.remove(); return; }   // 再按一次 ? 关掉
     m=document.createElement('div'); m.id='kbdHelp'; m.className='histmask';
     const rows=[['n','新建任务'],['r','刷新(重新分析最近会话)'],['c','收起全部卡片'],
-      ['Ctrl+Tab','工作面：最近两张卡来回切换'],['Ctrl+PageDown / Ctrl+PageUp','工作面：按标签顺序切下一张 / 上一张'],
+      ['Ctrl+Tab','工作面：最近两张卡来回切换'],['⌘+Option+→ / ⌘+Option+←','工作面：按标签顺序切下一张 / 上一张'],
       ['t','切换昼夜'],['1 / 2 / 3','按项目 / 按注意力 / 归档'],
       ['Esc','关闭弹层(终端 / 对话 / 建议 / 新建)'],['?','显示 / 关闭本帮助']];
     m.innerHTML=`<div class="kbdbox"><div class="kbdhead"><span>键盘快捷键</span><button class="btn" onclick="document.getElementById('kbdHelp').remove()">关闭</button></div><div class="kbdbody">`+

@@ -1456,17 +1456,17 @@ test('workbench shortcuts switch warm terminals from inside their input without 
     window.__SHORTCUT_LEAKS = [];
     for (const frame of window.__SHORTCUT_FRAMES) {
       frame.contentDocument.addEventListener('keydown', event => {
-        if (['Tab', 'PageDown', 'PageUp'].includes(event.key)) window.__SHORTCUT_LEAKS.push(event.key);
+        if (['Tab', 'ArrowRight', 'ArrowLeft'].includes(event.key)) window.__SHORTCUT_LEAKS.push(event.key);
       });
     }
   });
   for (const [from, shortcut, to] of [
     ['card-C', 'Control+Tab', 'card-B'],
     ['card-B', 'Control+Tab', 'card-C'],
-    ['card-C', 'Control+PageDown', 'card-A'],
-    ['card-A', 'Control+PageDown', 'card-B'],
-    ['card-B', 'Control+PageDown', 'card-C'],
-    ['card-C', 'Control+PageUp', 'card-B'],
+    ['card-C', 'Meta+Alt+ArrowRight', 'card-A'],
+    ['card-A', 'Meta+Alt+ArrowRight', 'card-B'],
+    ['card-B', 'Meta+Alt+ArrowRight', 'card-C'],
+    ['card-C', 'Meta+Alt+ArrowLeft', 'card-B'],
   ]) {
     await page.frameLocator(`iframe[data-sid="${from}"]`).locator('textarea').press(shortcut);
     await expect(page.locator('#termModal')).toHaveAttribute('data-sid', to);
@@ -1494,6 +1494,14 @@ test('workbench shortcuts leave IME, ordinary fields and hidden frames alone', a
     const input = active.querySelector('textarea');
     const send = (target, options = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true, ...options }));
     const result = [send(input, { isComposing: true }), send(input, { keyCode: 229 }), send(input, { key: 'c' })];
+    for (const options of [
+      { key: 'PageDown' },
+      { key: 'ArrowRight' },
+      { key: 'ArrowRight', ctrlKey: false, metaKey: true },
+      { key: 'ArrowRight', ctrlKey: false, altKey: true },
+      { key: 'ArrowRight', ctrlKey: false, metaKey: true, altKey: true, shiftKey: true },
+      { key: 'ArrowRight', ctrlKey: false, metaKey: true, altKey: true, isComposing: true },
+    ]) result.push(send(input, options));
     beginImeComposition();
     result.push(send(input));
     endImeComposition();
@@ -1502,11 +1510,14 @@ test('workbench shortcuts leave IME, ordinary fields and hidden frames alone', a
     result.push(send(field));field.remove();
     return result;
   });
-  expect(ignored).toEqual([true, true, true, true, true, true]);
+  expect(ignored).toEqual(Array(12).fill(true));
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-B');
   await page.evaluate(() => document.querySelector('.termhead button').focus());
   await page.keyboard.press('Control+Tab');
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-A');
+  await page.evaluate(() => document.querySelector('.termhead button').focus());
+  await page.keyboard.press('Meta+Alt+ArrowRight');
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-B');
 });
 
 test('reopening a reused Opt 1 surface restores the xterm input target', async ({ page }) => {
