@@ -303,12 +303,21 @@ def reconcile_codex_turn(store, card: dict[str, Any]) -> dict[str, Any]:
 
 def _system_tab_disposition(
     envelope: dict[str, Any], *,
+    current_session_id: str = "",
     transcript_resolver: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     """Reduce one exact-holder non-Card Hook without inventing Card state."""
     phase = str(envelope.get("phase") or "")
     event = str(envelope.get("event") or "")
     agent = str(envelope.get("agent") or "")
+    alias = _codex_historical_alias_disposition(
+        envelope, {"current_session_id": current_session_id},
+        transcript_resolver=transcript_resolver,
+    )
+    if alias is not None:
+        if alias["action"] != "allow":
+            return {**alias, "reason": "unconfirmed_alias"}
+        envelope = {**envelope, "transcript_path": alias["transcript_path"]}
     if agent == "codex" and event == "Stop":
         age = time.time() - _event_epoch(envelope)
         settle_remaining = CODEX_STOP_SETTLE_SECS - age
@@ -489,17 +498,12 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                     tab_ref = str(resolved.get("tab_ref") or "")
                     if tab_ref not in {"chat::claude", "chat::codex"}:
                         raise ValueError("resolved chat hook has no typed tab identity")
-                    bound = store.bind_system_tab_session(
-                        tab_ref, sid,
-                        observed_at=str(envelope.get("observed_at") or _now()),
-                    )
+                    activity_sid = str(resolved.get("session_id") or sid)
                     disposition = _system_tab_disposition(
-                        envelope, transcript_resolver=transcript_resolver,
+                        envelope, current_session_id=activity_sid,
+                        transcript_resolver=transcript_resolver,
                     )
                     if disposition.get("action") == "defer":
-                        if bound:
-                            result["applied"] += 1
-                            changed.append(sid)
                         result["deferred"] += 1
                         result["_deferred_files"].append(path.name)
                         retry_after = float(disposition.get("retry_after") or 0)
@@ -509,23 +513,31 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
                             else min(float(current_retry), retry_after)
                         )
                         continue
-                    changed_row = bool(bound)
+                    changed_row = False
                     if disposition.get("action") == "record":
                         changed_row = bool(
                             store.record_system_tab_activity(
-                                tab_ref=tab_ref, session_id=sid,
+                                tab_ref=tab_ref, session_id=activity_sid,
                                 phase=str(disposition["phase"]),
                                 reason=disposition.get("reason"),
                                 observed_at=str(
                                     envelope.get("observed_at") or _now()
                                 ),
                                 event_id=event_id + "::system-tab-activity",
-                            ) or changed_row
+                            )
+                        )
+                    else:
+                        store.record_system_tab_hook_ignored(
+                            tab_ref=tab_ref, sid=sid, hook_event=event,
+                            turn_id=envelope.get("turn_id"),
+                            reason=disposition.get("reason"),
+                            observed_at=envelope.get("observed_at"),
+                            event_id=event_id + "::system-tab-ignored",
                         )
                     path.unlink(missing_ok=True)
                     if changed_row:
                         result["applied"] += 1
-                        changed.append(sid)
+                        changed.append(activity_sid)
                     else:
                         result["deduplicated"] += 1
                     continue

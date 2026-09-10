@@ -257,6 +257,11 @@ Card family、注意力分带或资源归属。但只要它在当前工作集中
 token/SID 绑定。只有精确当前 holder 驱动的 Hook 能改变它，并复用 UI 的
 `idle/running/needs_you/done_unread` 词汇；该投影不得写 Card Attention、不得进入
 Card 分带统计，Codex Stop 仍必须等匹配 rollout `task_complete` 才能完成。
+同一闲聊 Driver 发出的临时 Codex SID 不等于真实用户回合：无 transcript 的别名
+UserPromptSubmit/Stop 复用普通 Card 的精确 turn 校验，先有匹配的 rollout 边界才能
+写状态；短暂缺失走有界重试，仍无证据则仅记审计并消费。忽略或等待的 Hook 不得
+重绑闲聊状态。已确认的别名事件也使用精确 holder 的公开 token/SID 写投影，避免
+再次打开闲聊时在原 SID 和别名间反复绑定、抬高 observed_at 或遗留假 running。
 
 ## 六、铁律(通宵恪守)
 

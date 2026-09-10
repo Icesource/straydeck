@@ -77,6 +77,9 @@ the behavior on current `main`.
   for a historical raw alias: its UserPromptSubmit/Stop may affect Attention only
   when its exact turn id has the corresponding boundary in the canonical rollout.
   Unconfirmed helper events are audited and consumed, never rejected or projected.
+- Resident chat follows the same no-rollout alias guard before any activity
+  write. Its activity session id remains the exact holder's public route, not
+  the raw Hook SID; ignored/deferred Hooks must not rebind that projection.
 - Codex Esc may append rollout `turn_aborted` without emitting a Stop Hook.
   An embedded-terminal Esc may wake one exact current Card/Runtime/Turn check,
   but the keypress is never authority: only the matching durable rollout row

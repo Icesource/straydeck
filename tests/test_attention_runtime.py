@@ -1018,6 +1018,84 @@ def test_typed_chat_hooks_drive_status_and_keep_codex_stop_boundary(
     assert store.snapshot()["counts"]["cards"] == 0
 
 
+def test_chat_helper_hooks_never_rebind_or_change_activity(tmp_path, monkeypatch):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.record_system_tab_activity(
+        tab_ref="chat::codex", session_id="chat-sid", phase="needs_user",
+    )
+    before = store.system_tab_activity("chat::codex")
+    resolve = lambda _event: {
+        "kind": "chat", "tab_ref": "chat::codex", "session_id": "chat-sid",
+        "proof": "current_holder", "agent": "codex",
+    }
+    for event, phase in [("SessionStart", "idle"), ("UserPromptSubmit", "running"),
+                         ("Stop", "done_unread")]:
+        _attention.enqueue(
+            tmp_path, sid="helper-sid", agent="codex", event=event,
+            status=phase, turn_id="helper-turn", event_id="helper-" + event,
+        )
+    result = _attention.drain(tmp_path, store, identity_resolver=resolve)
+    assert result["deferred"] == 2
+    assert store.system_tab_activity("chat::codex") == before
+    monkeypatch.setattr(_attention, "CODEX_HISTORICAL_ALIAS_CONFIRM_SECS", 0)
+    result = _attention.drain(tmp_path, store, identity_resolver=resolve)
+    assert result["deferred"] == result["rejected"] == result["applied"] == 0
+    assert store.system_tab_activity("chat::codex") == before
+    with store.connection() as connection:
+        audit = connection.execute(
+            "SELECT payload_json FROM events WHERE type='SystemTabHookIgnored'",
+        ).fetchall()
+    assert {json.loads(row[0])["hook_event"] for row in audit} == {
+        "SessionStart", "UserPromptSubmit", "Stop",
+    }
+    assert not list((tmp_path / "hook-inbox/attention/pending").glob("*.json"))
+    assert store.snapshot()["counts"]["cards"] == 0
+
+
+@pytest.mark.parametrize("boundary,phase", [
+    ("task_complete", "done_unread"), ("turn_aborted", "needs_user"),
+])
+def test_chat_resumed_alias_waits_for_exact_turn_and_keeps_public_route(
+        tmp_path, monkeypatch, boundary, phase):
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.bind_system_tab_session("chat::codex", "chat-sid")
+    before = store.system_tab_activity("chat::codex")
+    rollout = tmp_path / "rollout.jsonl"
+    rollout.write_text(json.dumps({"type": "event_msg", "payload": {
+        "type": "task_complete", "turn_id": "unrelated-turn",
+    }}) + "\n")
+    resolve = lambda _event: {
+        "kind": "chat", "tab_ref": "chat::codex", "session_id": "chat-sid",
+        "proof": "current_holder", "agent": "codex",
+    }
+    def drain():
+        return _attention.drain(tmp_path, store, identity_resolver=resolve,
+                                transcript_resolver=lambda _sid: str(rollout))
+    def append(kind):
+        with rollout.open("a") as handle:
+            handle.write(json.dumps({"type": "event_msg", "payload": {
+                "type": kind, "turn_id": "real-turn",
+            }}) + "\n")
+    _attention.enqueue(tmp_path, sid="resumed-sid", agent="codex",
+                       event="UserPromptSubmit", status="running",
+                       turn_id="real-turn", event_id="real-start")
+    assert drain()["deferred"] == 1
+    assert store.system_tab_activity("chat::codex") == before
+    append("task_started")
+    assert drain()["changed_sids"] == ["chat-sid"]
+    assert store.system_tab_activity("chat::codex")["phase"] == "running"
+    assert store.bind_system_tab_session("chat::codex", "chat-sid") is False
+    monkeypatch.setattr(_attention, "CODEX_STOP_SETTLE_SECS", 0)
+    _attention.enqueue(tmp_path, sid="resumed-sid", agent="codex", event="Stop",
+                       status="done_unread", turn_id="real-turn", event_id="real-stop")
+    assert drain()["deferred"] == 1
+    append(boundary)
+    assert drain()["changed_sids"] == ["chat-sid"]
+    after = store.system_tab_activity("chat::codex")
+    assert after["session_id"] == "chat-sid"
+    assert after["phase"] == phase
+
+
 def test_new_hook_and_migration_runtime_nonce_share_one_formula():
     expected = exact_runtime_nonce(
         generation=2, agent="codex", driver_pid=701,

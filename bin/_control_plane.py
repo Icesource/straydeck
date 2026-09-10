@@ -2300,6 +2300,24 @@ class Store:
             )
             return changed
 
+    def record_system_tab_hook_ignored(
+        self, *, tab_ref: str, sid: str, hook_event: str,
+        turn_id: str | None, reason: str | None, observed_at: str | None,
+        event_id: str,
+    ) -> None:
+        if tab_ref not in SYSTEM_TAB_REFS:
+            raise ValueError("invalid system tab ref")
+        self.initialize()
+        with self.transaction() as con:
+            if not self._event_row(con, event_id):
+                self._event(
+                    con, "SystemTabHookIgnored", card_id=None,
+                    payload={"tab_ref": tab_ref, "session_id": sid,
+                             "hook_event": hook_event, "turn_id": turn_id,
+                             "reason": reason},
+                    event_id=event_id, created_at=_iso(observed_at),
+                )
+
     def system_tab_activity(self, tab_ref: str) -> dict[str, Any] | None:
         if str(tab_ref or "") not in SYSTEM_TAB_REFS:
             return None
