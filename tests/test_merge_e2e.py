@@ -94,6 +94,9 @@ class Harness:
         self.sock = f"st-e2e-{os.getpid()}-{name}"
         for d in (self.cache, self.projects, self.shim, self.repo):
             os.makedirs(d)
+        os.makedirs(os.path.join(self.projects, "e2e"))
+        with open(os.path.join(self.projects, "e2e", "parent-e2e.jsonl"), "w") as parent:
+            parent.write(json.dumps({"cwd": self.repo}) + "\n")
         fake = os.path.join(self.shim, "claude")
         with open(fake, "w") as f:
             f.write(FAKE_CLAUDE)
@@ -283,11 +286,12 @@ def test_subcard_forks_off_parent_branch_not_main_head(h):
     _git(repo, "add", "-A"); _git(repo, "commit", "-q", "-m", "dev-work")
     assert _git(repo, "branch", "--show-current")[1] == "develop"
 
-    # spawn a sub-card FROM the parent's worktree (cwd = pwt).
+    with open(os.path.join(h.projects, "e2e", "parent-e2e.jsonl"), "w") as parent:
+        parent.write(json.dumps({"cwd": pwt}) + "\n")
     prompt = ("task fb\nDO:echo s > sub.txt\n"
               "DO:git add -A && git commit -q -m sub-work")
     st, j = h.post("/api/new-session", {
-        "cwd": pwt, "worktree": True, "name": "fb",
+        "cwd": repo, "worktree": True, "name": "fb",
         "parent": "parent-e2e", "prompt": prompt})
     assert st == 200 and j.get("ok"), (st, j)
     slug, sid = j["worktree_name"], j["sid"]

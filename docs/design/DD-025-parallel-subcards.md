@@ -118,6 +118,15 @@ task/name dialog and does not synthesize a first user message.  The Card is alre
 starts its first Turn.  Conversational/CLI fan-out remains the separate seeded-prompt
 path for cases where the task is already known.
 
+Ordinary sub-card creation resolves the immediate spawning parent's stable Card
+worktree on the server, even when the client supplies the repository's main
+checkout. It reads the branch from that worktree and records it as `base_branch`
+for later merge-back. Missing parent worktrees and detached/invalid parent
+branches fail closed; neither may silently select the main checkout's HEAD.
+Family flattening changes display attribution only, not this fork source.
+An explicit merge-agent `base` remains a separate supported input. Existing
+recorded targets are not rewritten automatically by this repair.
+
 ### 2026-08-12: parent/child is not a Git delivery policy
 
 Real use exposed an invalid coupling: every spawned child received an unconditional

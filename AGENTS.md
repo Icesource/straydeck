@@ -50,6 +50,10 @@ the behavior on current `main`.
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
   identity repair, never another live alias or UI-only dedupe.
+- Ordinary sub-card creation resolves the immediate parent's stable Card worktree
+  before reading its Git branch. A client-supplied repository root is not the
+  parent's checkout. Persist that exact fork branch for merge-back; missing
+  worktrees or detached parents must fail rather than fall back to main/master.
 - A Card has at most one current live Driver.  Resume only a dead Driver;
   inject or focus the existing live one.
 - A controlled Driver replacement (for example after a CLI upgrade or explicit

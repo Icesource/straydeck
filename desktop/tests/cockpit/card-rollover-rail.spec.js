@@ -311,7 +311,7 @@ test('one click creates a blank sub-card and opens its terminal', async ({ page 
     const parent = {
       id: 'card::parent', name: '主卡', agent: 'codex', status: 'active',
       sessions: ['parent'], current_session_id: 'parent',
-      code_location: { main_repo: '/repo', worktree: '/repo', branch: 'main' },
+      code_location: { main_repo: '/repo', worktree: '/repo/.claude/worktrees/parent', branch: 'docs/feature' },
       attention_phase: 'idle', last_activity_at: new Date().toISOString(), artifacts: [],
     };
     window.__SPAWN_BODY = null;
@@ -347,7 +347,7 @@ test('one click creates a blank sub-card and opens its terminal', async ({ page 
   await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
   const body = await page.evaluate(() => window.__SPAWN_BODY);
   expect(body).toMatchObject({
-    parent: 'parent', cwd: '/repo', worktree: true,
+    parent: 'parent', cwd: '/repo/.claude/worktrees/parent', worktree: true,
     name: '', prompt: '', agent: 'codex',
   });
   expect(body).not.toHaveProperty('delivery_mode');

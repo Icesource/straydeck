@@ -4598,7 +4598,7 @@
   async function spawnSubcardFromUI(e,rootSid){ if(e){e.preventDefault();e.stopPropagation();}
     if(!rootSid){toast(t('sc_no_parent','没有可作父卡的会话'));return;}
     const root=(DATA.rows||[]).find(r=>r.session===rootSid||(r.sessions||[]).includes(rootSid));
-    const cwd=(root&&root.code_location&&root.code_location.main_repo)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
+    const cwd=(root&&root.code_location&&root.code_location.worktree)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
     const button=e&&e.currentTarget;
     if(button&&button.disabled)return;
     if(button){button.disabled=true;button.textContent=t('ts_creating','创建中…');}

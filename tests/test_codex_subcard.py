@@ -1,8 +1,12 @@
 """DD-045: Codex parent sessions can create real stray sub-cards."""
 import importlib.util
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
@@ -55,27 +59,42 @@ def test_stray_cli_reads_codex_parent_id():
     assert "CODEX_THREAD_ID" in text
 
 
+@pytest.mark.parametrize("parent_ref", ["parent-session", "new-parent", "card"])
 def test_spawned_subcard_returns_registered_ttyd_base_route(
-        monkeypatch, tmp_path):
+        monkeypatch, tmp_path, parent_ref):
     """The random ttyd port root is a 404 when ``-b /term/<key>`` is set."""
     repo = tmp_path / "repo"
     repo.mkdir()
     cache = tmp_path / "cache"
     cache.mkdir()
+    def git(cwd, *args):
+        return subprocess.run(["git", "-C", str(cwd), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git(repo, "init", "-b", "master")
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+        "commit", "--allow-empty", "-m", "main checkout")
+    master_tip = git(repo, "rev-parse", "HEAD")
+    parent_wt = tmp_path / "parent worktree"
+    git(repo, "worktree", "add", "-b", "docs/feature", str(parent_wt))
+    git(parent_wt, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+        "commit", "--allow-empty", "-m", "parent-only work")
+    parent_tip = git(parent_wt, "rev-parse", "HEAD")
+    from _control_plane import Store
+    store = Store(cache / "control-plane.sqlite")
+    store.initialize()
+    parent = store.create_card(agent="codex", cwd=str(repo), worktree=str(parent_wt),
+                               launch_token="new-parent", idempotency_key="parent")
+    store.bind_session(sid="parent-session", agent="codex", launch_token="new-parent")
+    if parent_ref == "card":
+        parent_ref = parent["card_id"]
+    monkeypatch.setattr(serve, "_control_store", lambda: store)
     monkeypatch.setattr(serve, "CACHE_DIR", cache)
     monkeypatch.setattr(serve, "CONTROL_PLANE_DB", cache / "control-plane.sqlite")
     monkeypatch.setattr(serve, "CREATED_JSON", cache / "created-cards.json")
     monkeypatch.setattr(serve, "DASHBOARD_JSON", cache / "dashboard.json")
     monkeypatch.setattr(serve, "_TMUX_CONF", cache / "tmux.conf")
     monkeypatch.setattr(serve, "_TERMINALS", {})
-    monkeypatch.setattr(serve, "_created", None)
-    monkeypatch.setattr(serve, "_worktree", SimpleNamespace(
-        compute_code_location=lambda _cwd: {
-            "main_repo": str(repo), "branch": "main",
-        },
-        slugify=lambda _name: "task-route",
-        _git=lambda *_args, **_kwargs: "main",
-    ))
     agent = SimpleNamespace(
         name="codex", cli="codex", mint_session_id=lambda: None,
         start_flags=lambda _sid, identity=None, prompt=None: [],
@@ -86,13 +105,19 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
         serve.shutil, "which",
         lambda name: "/usr/bin/" + name if name in {"codex", "tmux", "ttyd"} else None,
     )
-    monkeypatch.setattr(
-        serve.subprocess, "run",
-        lambda *_args, **_kwargs: SimpleNamespace(returncode=0),
-    )
+    real_run = subprocess.run
+    def run(args, **kwargs):
+        if "new-session" in args:
+            command = shlex.split(args[-1])
+            return real_run(command[command.index("git"):command.index("2>/dev/null")],
+                            capture_output=True, text=True, check=True)
+        return real_run(args, **kwargs)
+    monkeypatch.setattr(serve.subprocess, "run", run)
+    real_popen = subprocess.Popen
     monkeypatch.setattr(
         serve.subprocess, "Popen",
-        lambda *_args, **_kwargs: SimpleNamespace(pid=4321),
+        lambda args, **kwargs: SimpleNamespace(pid=4321) if args[0] == "/usr/bin/ttyd"
+        else real_popen(args, **kwargs),
     )
     monkeypatch.setattr(serve, "_ttyd_patched_index", lambda: None)
     monkeypatch.setattr(
@@ -109,9 +134,30 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     handler = object.__new__(serve.Handler)
 
     status, payload = handler._spawn_subcard(
-        str(repo), "", "parent-session", "", agent_name="codex",
+        str(repo), "", parent_ref, "", agent_name="codex",
     )
 
     assert status == 200
     assert payload["token"].startswith("new-")
     assert payload["url"] == f"/term/{payload['token']}/"
+    child = serve._created.load(str(serve.CREATED_JSON))[payload["token"]]
+    assert child["cwd"] == str(parent_wt)
+    assert child["base_branch"] == "docs/feature"
+    assert git(child["worktree_path"], "rev-parse", "HEAD") == parent_tip
+    assert git(repo, "rev-parse", "master") == master_tip
+    assert handler._recorded_base_branch(payload["token"]) == "docs/feature"
+    assert store.card(payload["card_id"])["parent_id"] == parent["card_id"]
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_subcard_never_falls_back_to_main_checkout(monkeypatch, tmp_path, missing):
+    handler = object.__new__(serve.Handler)
+    parent_wt = tmp_path / "missing" if missing else tmp_path
+    handler._subcard_identity = lambda _parent: {"card": {"worktree": str(parent_wt)}}
+    monkeypatch.setattr(serve._worktree, "compute_code_location", lambda _cwd: {
+        "main_repo": str(tmp_path), "branch": "HEAD",
+    })
+    monkeypatch.setattr(serve.shutil, "which", lambda name: "/fake/" + name)
+    status, payload = handler._spawn_subcard(str(tmp_path), "", "parent", "", agent_name="codex")
+    assert status == 409
+    assert payload["error"] == ("parent_worktree_unavailable" if missing else "parent_branch_unavailable")

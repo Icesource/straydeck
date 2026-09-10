@@ -370,12 +370,15 @@ class SubcardAPI:
         the user types the first task.  Both shapes keep the same sole live Driver."""
         if S._worktree is None:
             return (500, {"error": "worktree helper unavailable"})
+        if parent and base is None:
+            identity = self._subcard_identity(parent)
+            parent_card = identity.get("card") or {}
+            parent = identity.get("current_sid") or parent
+            cwd = parent_card.get("worktree") or self._subcard_cwd(parent)
+            if not cwd or not os.path.isdir(cwd):
+                return (409, {"error": "parent_worktree_unavailable",
+                              "hint": "无法确认父卡工作目录，未创建子卡；请先恢复父卡工作区"})
         cl0 = S._worktree.compute_code_location(cwd)
-        if not cl0 and parent:
-            # UI spawn may not know the parent card's cwd — derive it from the
-            # parent session itself (its jsonl's first cwd), then retry.
-            cwd = S._resume_cwd_for(parent) or cwd
-            cl0 = S._worktree.compute_code_location(cwd)
         if not cl0:
             return (400, {"error": "not a git repo",
                                      "hint": "子卡要在一个 git 仓库目录里 spawn"})
@@ -431,16 +434,15 @@ class SubcardAPI:
         # checkout often sits on develop/main while the parent works a CR/feature
         # branch in its own worktree — forking (and later merging) off HEAD lands the
         # sub on the wrong branch entirely (用户 2026-06-18: 子卡合到了 develop 而非
-        # 主卡的 CR 分支). Fall back to main_repo HEAD only when the parent branch is
-        # unusable (detached / same as the new branch).
+        # 主卡的 CR 分支).
         parent_branch = (cl0.get("branch") or "").strip()
         if base is not None:
             fork_base = base
         elif parent_branch and parent_branch not in ("HEAD", branch):
             fork_base = parent_branch
         else:
-            fork_base = (S._worktree._git(main_repo, "rev-parse", "--abbrev-ref", "HEAD")
-                         or "").strip() or None
+            return (409, {"error": "parent_branch_unavailable",
+                          "hint": "父卡未处于可用的命名分支，未创建子卡；请先确认父卡分支"})
         base_arg = (" " + shlex.quote(fork_base)) if fork_base else ""
         child_env = S._terminal_child_env({
             k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
