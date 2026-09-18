@@ -153,7 +153,9 @@ the behavior on current `main`.
 - Workbench tab order is durable user layout, not most-recently-used order.
   Opening a new tab may append it; activating, reconnecting, restoring or
   reopening an existing tab may change only the active id and must never move
-  that tab.
+  that tab. Browser restoration and reducers must retain the complete durable
+  tab set; an iframe/connection budget must never truncate navigation or evict
+  an older resident chat on the next sync.
 - A pending terminal iframe is only a view placeholder. Card and resident-chat
   open paths must bind it to the returned terminal URL before reusing it; a
   successful open API response alone does not prove a connected terminal view.

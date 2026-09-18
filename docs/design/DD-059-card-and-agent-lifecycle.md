@@ -258,6 +258,8 @@ Card 的 `agent_activity` 表达。`acknowledged_at` 表示结果确实被查看
 ### 4.5 Workbench、父子卡和删除
 
 - Workbench 只保存 tab 顺序、active tab、左右翼、Reader 和比例，所有引用使用 `card_id`；
+- 浏览器恢复与 reducer 必须保留完整的持久 tab 集合；不能按“最后 12 个”截断，否则最早的
+  闲聊或 Card 会在同步时被移除并丢失当前选择。终端仍按用户选择惰性连接，连接预算不裁剪导航；
 - 子卡是带 `parent_card_id` 的普通 Card；
 - API 同时返回父卡自身 `agent_activity` 和 `family_attention` 计数，二者绝不互相覆盖；
 - Delete 立即写 `deleted_at` 并从所有 CardView 过滤，后台 cleanup job 重试清理 Runtime/holder；

@@ -99,7 +99,8 @@
       const tabs = this.state.tabs;
       switch (event.type) {
         case 'TABS_REPLACE': {
-          tabs.sids = unique(event.sids).slice(-12);
+          // Durable tabs are user layout; transport limits must not evict them.
+          tabs.sids = unique(event.sids);
           tabs.active = tabs.sids.includes(event.active)
             ? String(event.active) : (tabs.sids.at(-1) || '');
           break;
@@ -107,14 +108,14 @@
         case 'TAB_OPEN': {
           const sid = String(event.sid || '');
           if (!sid) return false;
-          tabs.sids = unique([...tabs.sids, sid]).slice(-12);
+          tabs.sids = unique([...tabs.sids, sid]);
           if (event.activate !== false) tabs.active = sid;
           break;
         }
         case 'TAB_ACTIVATE': {
           const sid = String(event.sid || '');
           if (!sid) return false;
-          if (event.remember !== false) tabs.sids = unique([...tabs.sids, sid]).slice(-12);
+          if (event.remember !== false) tabs.sids = unique([...tabs.sids, sid]);
           tabs.active = sid;
           break;
         }

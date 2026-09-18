@@ -23,6 +23,20 @@ test('activating or reopening an existing tab never changes its position', () =>
   assert.deepEqual(state.tabs(), { sids: ['a', 'b', 'c'], active: 'c' });
 });
 
+test('more than twelve durable tabs retain the oldest active chat across synchronization', () => {
+  const state = new WorkbenchStateKernel();
+  const sids = ['chat-resident', ...Array.from({ length: 12 }, (_, i) => 'card-' + i)];
+  state.dispatch({ type: 'TABS_REPLACE', sids, active: 'chat-resident' });
+  assert.deepEqual(state.tabs(), { sids, active: 'chat-resident' });
+  state.dispatch({ type: 'TAB_OPEN', sid: 'card-new' });
+  state.dispatch({ type: 'TAB_ACTIVATE', sid: 'chat-resident' });
+  state.dispatch({ type: 'TAB_OPEN', sid: 'chat-resident' });
+  const all = [...sids, 'card-new'];
+  assert.deepEqual(state.tabs(), { sids: all, active: 'chat-resident' });
+  state.dispatch({ type: 'TABS_REPLACE', sids: all, active: 'chat-resident' });
+  assert.deepEqual(state.tabs(), { sids: all, active: 'chat-resident' });
+});
+
 test('terminal shortcuts track stable Cards without changing durable tab order', () => {
   const state = new WorkbenchStateKernel();
   const views = ['card-a', 'card-b', 'card-c'].map(key => ({ key, route: key + '-session' }));

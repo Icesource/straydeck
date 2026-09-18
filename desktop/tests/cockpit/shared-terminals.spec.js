@@ -766,6 +766,38 @@ test('a persisted typed chat tab resumes through chat instead of Card terminal',
   await expect(frame).not.toHaveAttribute('data-pending');
 });
 
+test('oldest resident chat stays open after restoring and syncing more than twelve tabs', async ({ page }) => {
+  const sids = ['chat-resident', ...Array.from({ length: 12 }, (_, i) => 'card-' + i)];
+  await mount(page, {
+    hash: '#surface=card-11',
+    serverTerms: sids.map(sid => ({ sid, url: 'about:blank#' + sid })),
+    tabState: {
+      sids, active: 'card-11',
+      tabs: [{ sid: 'chat-resident', kind: 'chat', agent: 'codex' }],
+    },
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-11');
+  await page.evaluate(async () => {
+    await openChat(null);
+    await syncOpenTerminals();
+  });
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'chat-resident');
+  const frame = page.locator('.termstack iframe[data-sid="chat-resident"]');
+  await expect(frame).toHaveAttribute('src', 'about:blank#chat-resident');
+  await expect(frame).toBeVisible();
+  expect(await page.evaluate(async () => {
+    await restoreOpenTerminals('chat-resident');
+    _termsSave();
+    return { tabs: WORKBENCH.tabs(), saved: JSON.parse(localStorage.getItem('strayOpenTerms')) };
+  })).toEqual({
+    tabs: { sids, active: 'chat-resident' },
+    saved: { sids, active: 'chat-resident' },
+  });
+  // Restoring navigation must not eagerly attach every background terminal.
+  await expect(page.locator('.termstack iframe')).toHaveCount(2);
+  expect(await page.evaluate(() => window.__TERMINAL_CALLS)).toEqual([]);
+});
+
 test('resident chat stays inside the workset navigator without masquerading as a Card', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await mount(page, {

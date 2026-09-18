@@ -3758,7 +3758,7 @@
   // 是同一 serve 源的两个 webview,共用 WKWebsiteDataStore → 一处开的终端组另一处召唤即同步)。
   // 刷新/换窗后只恢复标签身份和当前终端；其余标签按点击重连。
   function _termsSave(){ try{ const m=document.getElementById('termModal'); if(!m)return;
-    const tabs=WORKBENCH.tabs(),state={sids:tabs.sids.slice(-12),active:tabs.active||m.dataset.sid||''};
+    const tabs=WORKBENCH.tabs(),state={sids:tabs.sids.slice(),active:tabs.active||m.dataset.sid||''};
     localStorage.setItem('strayOpenTerms',JSON.stringify(state));
   }catch(_){} }
   function termIntentTime(){return (performance&&performance.timeOrigin)?performance.timeOrigin+performance.now():Date.now();}
@@ -3830,7 +3830,7 @@
     if(liveRaw&&typeof onLive==='function')onLive(live);
     const state=await statePromise;
     if(!WORKBENCH.isCurrent(token))return{list:[],active:WORKBENCH.tabs().active||'',stale:true};
-    const sids=[...new Set(state.sids||[])].slice(-12);if(focusSid&&!sids.includes(focusSid))sids.push(focusSid);
+    const sids=[...new Set(state.sids||[])];if(focusSid&&!sids.includes(focusSid))sids.push(focusSid);
     WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:focusSid||state.active||''});
     // Saved tabs are navigation intent, not a command to resume every Agent.
     // Only already-live ttyds are attached here; focusSid is started lazily by surfaceOpen.
