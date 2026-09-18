@@ -93,6 +93,7 @@ test('resource rail groups by stable object type and sinks settled rows within e
     { id: 'mr-review-b', type: 'url', resource_type: 'mr', status: 'pending', importance: 'primary' },
     { id: 'mr-closed', type: 'url', resource_type: 'mr', status: 'closed' },
     { id: 'cr-done', type: 'url', resource_type: 'cr', status: 'closed' },
+    { id: 'ci-result', type: 'url', resource_type: 'ci', status: 'unknown', category: 'result' },
     { id: 'unknown-link', type: 'url', resource_type: 'wiki' },
     { id: 'guide', type: 'file', kind: 'markdown', importance: 'primary' },
     { id: 'diff', type: 'diff', kind: 'diff' },
@@ -107,6 +108,7 @@ test('resource rail groups by stable object type and sinks settled rows within e
     ['mr', ['mr-review-a', 'mr-approved', 'mr-review-b', 'mr-done', 'mr-closed']],
     ['issue', ['issue-open']],
     ['cr', ['cr-done']],
+    ['ci', ['ci-result']],
     ['other', ['unknown-link']],
   ]);
   assert.deepEqual(model.localMaterials.map(item => item.id), ['guide']);

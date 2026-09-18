@@ -8,6 +8,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "bin"))
 import _delivery_map as delivery_map
+import _assemble
+import _reader
 
 
 def family():
@@ -106,6 +108,43 @@ def answer(prompt):
         }],
         "unplaced_mr_ids": [],
     }, ensure_ascii=False)
+
+
+def test_mislabeled_ci_run_survives_as_validation_without_entering_mr_order(tmp_path):
+    url = "https://code.example.com/g/r/ci/jobs?pipelineId=56310&pipelineRunId=72775361"
+    prior = {"artifacts": [{
+        "type": "mr", "title": "JDK25 CI 结果", "ref_id": "56310/72775361",
+        "url": url, "status": "unknown", "provenance": ["delivery_declaration"],
+    }, {
+        "type": "other", "title": "Router 验证结果", "url": url,
+    }, {
+        "type": "mr", "title": "JDK25 CI 修复", "ref_id": "28908439",
+        "url": "https://code.example.com/g/r/codereview/28908439",
+        "provenance": ["delivery_declaration"],
+    }]}
+    artifacts = _assemble.merge_artifacts(prior, [], "", set())
+    assert len(artifacts) == 2
+    root = {"id": "root", "name": "JDK25 验证", "artifacts": artifacts}
+    resources = _reader.Registry(tmp_path / "cache").collect(root, str(tmp_path))["resources"]
+    by_type = {row["resource_type"]: row for row in resources}
+    ci_id, mr_id = by_type["ci"]["id"], by_type["mr"]["id"]
+    candidates = delivery_map.build_candidates(root, [root], {"root": resources})
+    snapshot = delivery_map.validate_snapshot(json.dumps({
+        "summary": "MR 实现修复，CI 验证结果。",
+        "deliveries": [{
+            "title": "JDK25", "summary": "兼容性验证", "mr_ids": [ci_id, mr_id],
+            "attachments": [{"resource_id": ci_id, "role": "validation",
+                             "scope": {"kind": "mrs", "mr_ids": [mr_id]}}],
+        }],
+        "unplaced_mr_ids": [ci_id],
+    }), root, [root], candidates, "revision")
+    projected = delivery_map.project(snapshot, root, [root], candidates, "ready")
+    assert [row["id"] for row in projected["deliveries"][0]["mrs"]] == [mr_id]
+    assert projected["unplaced_mrs"] == []
+    ci = next(row for row in projected["resources"] if row["id"] == ci_id)
+    assert ci["type"] == "CI"
+    assert ci["url"] == url
+    assert projected["deliveries"][0]["mrs"][0]["resource_ids"] == [ci_id]
 
 
 def test_summary_edges_directly_drive_the_validated_merge_order():

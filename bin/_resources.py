@@ -14,6 +14,7 @@ We resolve it mechanically, two layers (exact wins, reconstruct is fallback):
 Pure + injectable so it unit-tests without serve.py / git / disk.
 """
 import re
+from urllib.parse import parse_qs, urlsplit
 
 # URL shapes whose trailing numeric id IS the resource ref_id. Order = priority
 # within one mention; finditer order means a LATER (more recent) mention wins.
@@ -118,6 +119,24 @@ def canonical_from_url(url):
     u = url.strip()
     if not (u.startswith("http://") or u.startswith("https://")):
         return None
+    # CI runs share the code host with MRs, but are independent resources.
+    # Parse the path/query separately so a nested URL cannot supply the shape.
+    try:
+        parts = urlsplit(u)
+    except ValueError:
+        return None
+    m = re.fullmatch(r"/([^/\s]+(?:/[^/\s]+)+)/ci/jobs/?", parts.path)
+    if m and parts.netloc:
+        query = parse_qs(parts.query, keep_blank_values=True)
+        runs = query.get("pipelineRunId", [])
+        if len(runs) == 1 and re.fullmatch(r"[0-9]+", runs[0]):
+            repo, run = m.group(1), runs[0]
+            ctx = {"repo": repo, "run_id": run}
+            pipelines = query.get("pipelineId", [])
+            if len(pipelines) == 1 and re.fullmatch(r"[0-9]+", pipelines[0]):
+                ctx["pipeline_id"] = pipelines[0]
+            return ("ci-run", "ci", f"{parts.netloc.lower()}/{repo}/{run}", ctx)
+        return None
     # GitHub (public host, named explicitly) ----------------------------------
     m = re.search(r"github\.com/([^/\s]+/[^/\s]+?)(?:\.git)?/pull/(\d+)", u)
     if m:
@@ -171,13 +190,14 @@ def harvest_artifacts(text, mentioned_at=""):
         parsed = canonical_from_url(url)
         if not parsed:
             continue
-        pclass, typ, ref, ctx = parsed
+        pclass, typ, cid, ctx = parsed
+        ref = ctx.get("run_id", cid)
         art = {
             "type": typ,
             "ref_id": ref,
             "title": f"{_TYPE_TITLES.get(typ, typ.upper())} {ref}",
             "url": url,
-            "identity": f"{pclass}:{ref}",
+            "identity": f"{pclass}:{cid}",
             "res_ctx": ctx,
             "url_source": "harvested",
         }

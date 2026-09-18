@@ -2191,7 +2191,7 @@
   //   ② code location      — branch/tag/worktree, where the work lives
   // commit + local file paths are dropped at the source (summarize Rule 10), so
   // anything outside both sets is residual legacy noise → collapsed to a count.
-  const RES_EXTERNAL=new Set(['mr','pr','cr','issue','deployment','doc','other']);
+  const RES_EXTERNAL=new Set(['mr','pr','cr','issue','ci','deployment','doc','other']);
   const RES_CODELOC=new Set(['branch','tag','worktree']);
   // only an http(s) url is a real, openable external link. A local file path in
   // `url` (legacy data) is NOT — never render it as a link (it 404s on serve).

@@ -150,6 +150,38 @@ def test_canonicalize_overrides_type_and_stamps_identity():
     assert _resources.canonicalize(a) is False
 
 
+def test_ci_run_url_corrects_mr_type_and_harvests_one_run():
+    url = "https://code.example.com/g/r/ci/jobs?pipelineId=56310&pipelineRunId=72775361&createType=yaml"
+    reordered = "https://code.example.com/g/r/ci/jobs?pipelineRunId=72775361&pipelineId=56310#jobs"
+    artifact = {"type": "mr", "title": "JDK25 CI 结果", "url": url}
+    assert _resources.canonicalize(artifact)
+    assert artifact["type"] == "ci"
+    assert artifact["res_ctx"] == {"repo": "g/r", "run_id": "72775361", "pipeline_id": "56310"}
+    assert not _resources.canonicalize(artifact)
+    harvested = _resources.harvest_artifacts(url + "\n" + reordered)
+    assert len(harvested) == 1
+    assert harvested[0]["identity"] == artifact["identity"]
+    assert harvested[0]["ref_id"] == "72775361"
+    assert harvested[0]["title"] == "CI 72775361"
+    for distinct in (url.replace("g/r/", "g/other/"),
+                     url.replace("code.example.com", "other.example.com"),
+                     url.replace("72775361", "72775362")):
+        assert _resources.harvest_artifacts(distinct)[0]["identity"] != artifact["identity"]
+
+
+def test_ci_run_recognition_requires_an_unambiguous_run_on_the_ci_path():
+    base = "https://code.example.com/g/r/ci/jobs"
+    for suffix in ("", "?pipelineId=56310", "?pipelineRunId=", "?pipelineRunId=123abc",
+                   "?pipelineRunId=123&pipelineRunId=456", "#pipelineRunId=123"):
+        assert _resources.canonical_from_url(base + suffix) is None
+    assert _resources.canonical_from_url("https://example.com/?next=" + base + "?pipelineRunId=123") is None
+    # A real MR can mention or fix CI; its title/query does not change its type.
+    artifact = {"type": "ci", "title": "JDK25 CI 修复", "url":
+                "https://code.example.com/g/r/codereview/123?pipelineRunId=456"}
+    _resources.canonicalize(artifact)
+    assert artifact["type"] == "mr"
+
+
 def test_workitem_issue_shortlink_dedups_with_bug_link():
     # same work item, linked two ways: generic /issue/<id> short link and the
     # full /bug/<id> path. Both must collapse onto identity workitem:<id>.

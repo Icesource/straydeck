@@ -210,6 +210,9 @@ the behavior on current `main`.
   retryable error.  Never leave a non-200/timeout rendered as “正在整理”.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
+- A CI run URL is a CI resource even when it shares an MR's code host. URL
+  canonicalization must correct legacy AI types before dedupe and MR admission;
+  CI results can be validation attachments, never merge-dependency vertices.
 - Agent-produced local files and generated images belong to the stable Card and
   remain visible across its Conversation boundaries. Extraction may stay
   Session-scoped, but UI reads aggregate by `card_id`; a raw SID only scopes the

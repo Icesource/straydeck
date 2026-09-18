@@ -8,7 +8,7 @@
   const unique = values => [...new Set((values || []).filter(Boolean).map(String))];
   const clone = value => JSON.parse(JSON.stringify(value));
   const defaultReader = () => ({ open: [], active: null, mode: 'hidden', ratio: 0.52 });
-  const RESOURCE_TYPE_ORDER = Object.freeze(['mr', 'pr', 'issue', 'cr', 'deployment', 'doc', 'other']);
+  const RESOURCE_TYPE_ORDER = Object.freeze(['mr', 'pr', 'issue', 'cr', 'ci', 'deployment', 'doc', 'other']);
   const SETTLED_RESOURCE_STATUSES = Object.freeze([
     'merged', 'closed', 'wontfix', 'released', 'stale', 'live',
   ]);

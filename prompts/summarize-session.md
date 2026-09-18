@@ -198,7 +198,7 @@ weight that risks drift.)
     artifact types fall into two groups:
 
     - **External resources** (the follow-up endpoints): `cr` `mr` `pr`
-      `issue` `deployment` `doc` `other`.
+      `issue` `ci` `deployment` `doc` `other`.
     - **Code location** (anchors to re-enter the work): `branch` `tag`
       `worktree`.
 
@@ -230,6 +230,7 @@ weight that risks drift.)
     | `mr` | 代码评审 / merge request: `<code-host>/<group>/<repo>/codereview/<id>`, or `gitlab.*/-/merge_requests/<id>` (any GitLab host, incl. self-hosted) |
     | `cr` | 变更单 / change request (deploy-time): path `/cr/app/<appId>/<crId>` |
     | `pr` | `github.com/<org>/<repo>/pull/<id>` |
+    | `ci` | CI/build run: `<code-host>/<group>/<repo>/ci/jobs?...pipelineRunId=<id>`. A CI result is not an MR, even when hosted on the same code platform. |
     | `issue` | `github.com/<org>/<repo>/issues/<id>`; work-item platform paths (any internal DevOps host): `/req/<id>` (需求), `/bug/<id>`, `/task/<id>`, `/story/<id>`, `/workitem/<id>`; JIRA-style `[A-Z]+-\d+` |
     | `branch` | `git checkout <name>`, `branch=<name>` mentioned in plan or PR url |
     | `worktree` | a `git worktree` directory the work lives in (an absolute dir path stated as the worktree/checkout location). NOT an arbitrary edited file — only the worktree/checkout root. Put the dir path in `ref_id` (it has no URL). |
@@ -248,7 +249,7 @@ weight that risks drift.)
     | worktree | `active`, `removed`, `unknown` |
     | tag | `released`, `unknown` |
     | deployment | `pending`, `live`, `rolled-back`, `unknown` |
-    | doc/other | `unknown` |
+    | ci/doc/other | `unknown` |
 
     Hard rules for artifacts:
     - **NEVER synthesize a URL.** A `url` field is only valid if the
@@ -267,7 +268,7 @@ weight that risks drift.)
       drop a link just because its shape is unfamiliar.
     - **Minimum per entry: `type` + `status` + (`url` OR `ref_id`).**
     - **A semantic `title` is REQUIRED for external resources** (`cr`
-      `mr` `pr` `issue` `deployment` `doc` `other`). The title is what
+      `mr` `pr` `issue` `ci` `deployment` `doc` `other`). The title is what
       the user reads in the cockpit — a bare id like "CR 27810001" or
       "MR 27810002" is useless on its own. Write a short human-readable
       description of *what this resource is* from the conversation
