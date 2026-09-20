@@ -135,6 +135,10 @@ the behavior on current `main`.
   may overlay one on `/api/data` only when identity matches and its revision is
   not older. The hot read projects `cards` directly and must not disappear
   merely because a compatibility `attention` row has not been materialized.
+- Island and cockpit use the same activity colors: green for `needs_user`,
+  amber for `done_unread`, teal for `running`; only running animates continuously.
+  Generic lifecycle copy must not replace a Card's `scan_line/progress`, while
+  concrete failures and requests for user intervention remain visible.
 - One runtime cache directory has exactly one long-lived `serve.py` owner,
   regardless of HTTP port.  A second server with another in-memory terminal
   registry can kill the primary owner's ttyd adapters during its periodic

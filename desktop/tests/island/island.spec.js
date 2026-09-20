@@ -82,9 +82,9 @@ test('counts:只统计主卡 own band,待你处理2 处理中2 闲置3', async (
   expect(sum).toContain('待你处理 2');
   expect(sum).toContain('处理中 2');
   expect(sum).toContain('闲置 3');
-  // L1 head shows ⚠2 + 在跑转圈 spinner + 2(不再是静态 ◐ 字形)
+  // L1 head shows a quiet waiting count + running spinner.
   const head = await page.$eval('#head', e => e.textContent);
-  expect(head).toContain('⚠2');
+  expect(head).toContain('●2');
   expect(await page.locator('#head .rspin').count()).toBe(1);
   expect(await page.$eval('#head .runc', e => e.textContent)).toContain('2');
 });
@@ -222,6 +222,58 @@ test('控制面原因码不会作为 completed / next_step 裸露在岛上', asy
 
   await expect(page.locator('#l2list .row.review .note')).toHaveText('有新结果，待你查看');
   await expect(page.locator('#l2list .row.needs .note')).toHaveText('待你决定下一步');
+});
+
+test('18 张主卡：进展不被通用状态覆盖，颜色与看板一致，头部完整可读', async ({ page }) => {
+  await page.setViewportSize({ width: 548, height: 1100 });
+  const card = (id, agent_activity, activity_reason, rest = {}) => ({
+    id, name: id, sessions: [id], work_state: 'active', agent_activity, activity_reason, ...rest,
+  });
+  const initiatives = [
+    card('HSF 问题排查', 'needs_user', 'next_step', { scan_line: '可信度修复已推送，待 CI' }),
+    card('预热调用次数计算', 'needs_user', 'next_step', { parent_id: 'HSF 问题排查', scan_line: 'lifecycleLock 已移除，待压测确认' }),
+    card('子卡结果', 'done_unread', 'completed', { parent_id: 'HSF 问题排查', scan_line: '压测结果已返回' }),
+    card('AE 网关多租户校验', 'running', 'executing', { scan_line: '两个 MR 已推送，待远端验证' }),
+    card('执行失败', 'needs_user', 'turn_failed', { scan_line: '上轮已通过' }),
+    card('新结果', 'done_unread', 'completed', { progress: '测试通过，待合并\n完整明细' }),
+    card('挂起卡', null, null, { work_state: 'snoozed' }),
+    card('闲置卡', 'idle', 'user_deferred'),
+    ...Array.from({ length: 12 }, (_, i) => card(`其他主卡 ${i + 1}`, 'needs_user', 'next_step')),
+  ];
+  await mount(page, { data: { mindmap: { workspaces: [{ name: 'work', initiatives }] } }, live: {} });
+  await page.evaluate(() => window.__island.setLevel(3));
+  for (const [id, note] of [
+    ['HSF 问题排查', '可信度修复已推送，待 CI'],
+    ['AE 网关多租户校验', '两个 MR 已推送，待远端验证'],
+    ['执行失败', '执行遇到问题，待你处理'],
+    ['新结果', '测试通过，待合并'],
+  ]) {
+    await expect(page.locator(`#mind .leaf[data-sid="${id}"] .lnote2`)).toHaveText(note);
+    await expect(page.locator(`#l2list .row[data-sid="${id}"] .note`)).toHaveText(note);
+  }
+  await expect(page.locator('#mind .leaf.sub[data-sid="预热调用次数计算"] .lnote')).toHaveText('lifecycleLock 已移除，待压测确认');
+  for (const [band, color] of [['needs', 'rgb(116, 176, 127)'], ['review', 'rgb(255, 180, 84)']]) {
+    for (const selector of [`.seg.${band}`, `.subdot.${band}`, `.leaf.${band} .ld`, `.row.${band} .dot`]) {
+      const styles = await page.locator(selector).evaluateAll(nodes => nodes.map(n => {
+        const s = getComputedStyle(n); return [s.backgroundColor, s.animationName];
+      }));
+      expect(styles.length).toBeGreaterThan(0);
+      expect(styles.every(([c, animation]) => c === color && animation === 'none')).toBe(true);
+    }
+  }
+  await expect(page.locator('#mind .leaf.running .ld')).toHaveCSS('animation-name', 'ldspin');
+  await expect(page.locator('#l3all')).toHaveText('全部任务 · 18 张主卡');
+  await expect(page.locator('#l3sum .s-parked')).toHaveText('挂起 1');
+  const counts = await page.locator('#l3sum b').allTextContents();
+  expect(counts.reduce((sum, text) => sum + Number(text.split(' ').pop()), 0)).toBe(18);
+  const header = await page.locator('.L3 .h').evaluate(h => {
+    const title = h.querySelector('.all'), range = document.createRange(); range.selectNodeContents(title);
+    return { titleLines: range.getClientRects().length, width: h.clientWidth, scrollWidth: h.scrollWidth,
+      labels: [...h.querySelectorAll('.sum b')].map(b => b.getBoundingClientRect().top) };
+  });
+  expect(header.titleLines).toBe(1);
+  expect(header.scrollWidth).toBeLessThanOrEqual(header.width);
+  expect(new Set(header.labels).size).toBe(1);
 });
 
 test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小按钮 → 大看板定位卡', async ({ page }) => {

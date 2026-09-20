@@ -25,6 +25,11 @@
 - **L3** ⌥Space —— 完整脑图:顶层卡按工作区分组 + 含闲置 + **每卡带当前步骤/卡点**(等你卡点橙色)。单行。
 - **取代切片1的菜单栏 popover**(popover 本质是粗糙 L2/L3)。
 
+2026-09-20 展示修正（覆盖上述旧配色与脉冲约定）：L1–L3 与看板统一为绿色待续、黄色未读、
+青色运行，只有运行持续动画。单卡 `scan_line / progress / next_step` 优先于通用状态文案，
+执行失败、输入请求等具体原因仍优先显示。L3 标题和分类计数分行，计数包含挂起以与主卡总数对应。
+主卡自身状态、子卡归属和全量任务范围沿用既有规则；不接入 DD-060 Work Map。
+
 ### ② 召唤工作层 —— 工作面浮窗(grill 2026-06-27 定稿)
 
 **本质**:把 cockpit 既有的终端浮层(`.termmask`:左 `.termside` 子卡家族 / 中 `.termbox` 终端标签+ttyd / 右 `.termres` 资源+代码位置)**单独拎成一个桌面浮窗、藏掉后面的大看板**。不重写,复用 cockpit 的 `openTerminal / renderTermSide / renderTermRes / renderTermTabs / setActiveTerm` 那套渲染。

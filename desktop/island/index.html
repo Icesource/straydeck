@@ -11,7 +11,7 @@
     --bg-elev:#1b1b21; --bg-row:#191920;
     --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
     --hair:#2a2a32; --hair-soft:#232329;
-    --needs:#ffb454; --needs-edge:#ff9f43; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
+    --needs:#74b07f; --needs-edge:#8fc9a0; --review:#ffb454; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
     --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
     --mono:ui-monospace,"SF Mono",Menlo,monospace;
     --spring:cubic-bezier(.34,1.56,.64,1); --ease:cubic-bezier(.22,.61,.36,1);
@@ -19,7 +19,7 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:transparent;font-family:var(--sans);overflow:hidden;
     -webkit-user-select:none;user-select:none;cursor:default}
-  /* 岛壳:毛玻璃 + 暖橙边脉冲(待你处理时) */
+  /* 岛壳：毛玻璃，注意力状态由卡片颜色表达。 */
   .island{position:fixed;top:0;left:0;right:0;
     --glass-bg:rgba(20,20,24,.72);--glass-blur:34px;--glass-bd:rgba(255,255,255,.12);
     background:var(--glass-bg);backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
@@ -27,8 +27,6 @@
     border:.5px solid var(--glass-bd);border-radius:0 0 18px 18px;
     box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06);
     overflow:hidden;color:var(--ink)}
-  .island.warm{box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06),
-    0 0 0 .5px rgba(255,168,64,.35)}
   /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
      背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
   body.widget{cursor:move}
@@ -57,53 +55,44 @@
      主条 width:100% 随之伸长，不会再出现「点溢出主条」。 */
   .radar-card{display:grid;grid-template-rows:5px 4px;justify-items:center;align-items:center;gap:4px;min-width:22px}
   .seg{width:100%;min-width:22px;height:5px;border-radius:3px}
-  .seg.needs{background:var(--needs);box-shadow:0 0 7px rgba(255,168,64,.55);animation:pulse 2.4s var(--ease) infinite}
+  .seg.needs{background:var(--needs)}
   .seg.running{background:var(--run)} .seg.idle{background:#3a3a44} .seg.done{background:var(--done)}
-  .seg.parked{background:#8a7bc8} .seg.review{background:#8fc9a0;box-shadow:0 0 6px rgba(143,201,160,.5)}
+  .seg.parked{background:#8a7bc8} .seg.review{background:var(--review)}
   .subdots{display:flex;align-items:center;justify-content:center;gap:2px;height:4px;min-width:22px}
   .subdot{width:3px;height:3px;border-radius:50%;background:#3a3a44;flex:none}
-  .subdot.needs{background:var(--needs);box-shadow:0 0 4px rgba(255,168,64,.65)}
-  .subdot.running{background:var(--run)} .subdot.review{background:#8fc9a0}
+  .subdot.needs{background:var(--needs)}
+  .subdot.running{background:var(--run)} .subdot.review{background:var(--review)}
   .subdot.parked{background:#8a7bc8} .subdot.idle{background:#4a4a55}
   .subdot.done,.subdot.paused,.subdot.archived{background:var(--done);opacity:.7}
-  /* 状态实时跳变:某卡刚变「等你」→ 它的段闪一下 + 岛轻 bump(余光实时的体感) */
-  .seg.justneeds{animation:justneeds 1s var(--ease)}
-  @keyframes justneeds{0%{transform:scaleY(1)}22%{transform:scaleY(2.6) scaleX(1.25);filter:brightness(1.7)}100%{transform:scaleY(1);filter:none}}
-  .island.bump{animation:bump .55s var(--spring)}
-  @keyframes bump{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.06)}
-    45%{box-shadow:0 14px 44px rgba(0,0,0,.5),inset 0 .5px 0 rgba(255,255,255,.06),0 0 0 2px rgba(255,168,64,.55)}}
   .head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
     font-variant-numeric:tabular-nums;padding-left:5px;border-left:1px solid rgba(255,255,255,.08)}
-  .head .warn{color:var(--needs);filter:drop-shadow(0 0 6px rgba(255,168,64,.5))}
-  .head .reviewc{color:var(--done);display:inline-flex;align-items:center;gap:3px}
+  .head .needsc{color:var(--needs)}
+  .head .reviewc{color:var(--review);display:inline-flex;align-items:center;gap:3px}
   .head .runc{color:var(--run);display:inline-flex;align-items:center;gap:4px} .head .quiet{color:var(--ink-faint);font-weight:500}
   /* 在跑 = 转圈动画(和 leaf 的 running spinner 同款),比静态 ◐ 更「活」 */
   .head .rspin{width:9px;height:9px;border-radius:50%;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite;flex:none}
-  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
 
   /* L2 · 抬眼(单行) */
   .L2{padding:10px 12px 11px}
   .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 7px;display:flex;align-items:center;gap:8px}
   .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
   .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
-  .chip.n{color:var(--needs)} .chip.v{color:var(--done)} .chip.r{color:var(--run)}
+  .chip.n{color:var(--needs)} .chip.v{color:var(--review)} .chip.r{color:var(--run)}
   .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
   .row + .row{margin-top:1px}
   /* 明显的、按分带上色的 hover(挪到哪一行哪一行亮) */
   .row:hover,.row.jshover{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 var(--idle)}
-  .row.needs:hover,.row.needs.jshover{background:rgba(255,168,64,.24);box-shadow:inset 3px 0 0 var(--needs)}
-  .row.review:hover,.row.review.jshover{background:rgba(143,201,160,.18);box-shadow:inset 3px 0 0 var(--done)}
+  .row.needs:hover,.row.needs.jshover{background:rgba(116,176,127,.18);box-shadow:inset 3px 0 0 var(--needs)}
+  .row.review:hover,.row.review.jshover{background:rgba(255,168,64,.18);box-shadow:inset 3px 0 0 var(--review)}
   .row.running:hover,.row.running.jshover{background:rgba(86,211,182,.20);box-shadow:inset 3px 0 0 var(--run)}
   .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
-  .row.needs .dot{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5)}
-  .row.review .dot{background:var(--done);box-shadow:0 0 6px rgba(143,201,160,.42)}
+  .row.needs .dot{background:var(--needs)}
+  .row.review .dot{background:var(--review)}
   .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
   .row .nm{font-size:13px;font-weight:600;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .note{font-size:11.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-  .row.needs .note{color:var(--needs-edge);opacity:.92}
-  .row.review .note{color:var(--done);opacity:.92}
-  .row .sub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
+  .row .sub{font-size:10px;color:var(--needs-edge);background:rgba(116,176,127,.16);border-radius:5px;padding:1px 5px;flex:none}
   .row .tm{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
   .row .rdash{font:600 11px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:6px;padding:2px 6px;flex:none}
   .row .rdash:hover{color:var(--run);border-color:var(--run)}
@@ -111,14 +100,12 @@
 
   /* L3 · 完整脑图(单行,最全) */
   .L3{padding:13px 15px 14px}
-  .L3 .h{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
-  .L3 .h .all{font-size:13px;font-weight:600}
-  .L3 .h .sum{margin-left:auto;display:flex;gap:9px;font-size:11.5px}
-  .L3 .h .sum b{font-variant-numeric:tabular-nums}
-  /* 头部计数:只有「待你处理」(琥珀)有值时呼吸;其余状态保持安静。 */
-  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-review{color:var(--done)} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
-  .L3 .h .sum .s-needs.on{animation:sumbreath-n 2.3s ease-in-out infinite}
-  @keyframes sumbreath-n{0%,100%{opacity:.74;text-shadow:0 0 0 rgba(255,168,64,0)}50%{opacity:1;text-shadow:0 0 8px rgba(255,168,64,.5)}}
+  .L3 .h{display:grid;grid-template-columns:1fr repeat(4,max-content);align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
+  .L3 .h .all{font-size:13px;font-weight:600;white-space:nowrap}
+  .L3 .h .sum{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:9px;font-size:11.5px}
+  .L3 .h .sum b{font-variant-numeric:tabular-nums;white-space:nowrap}
+  /* 与看板一致：绿=待续，黄=未读，青=运行；只有运行持续动画。 */
+  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-review{color:var(--review)} .L3 .h .sum .s-parked{color:#8a7bc8} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
   /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
   .L3 .h .pin{flex:none;margin-left:4px;border:none;background:none;cursor:pointer;font-size:12px;line-height:1;
     padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
@@ -149,24 +136,21 @@
   .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
   .leaf{transition:background .12s ease,box-shadow .12s ease}
   .leaf:hover,.leaf.jshover{background:rgba(255,255,255,.15);box-shadow:inset 3px 0 0 var(--idle)}
-  .leaf.needs:hover,.leaf.needs.jshover{background:rgba(255,168,64,.22);box-shadow:inset 3px 0 0 var(--needs)}
-  .leaf.review:hover,.leaf.review.jshover{background:rgba(143,201,160,.16);box-shadow:inset 3px 0 0 var(--done)}
+  .leaf.needs:hover,.leaf.needs.jshover{background:rgba(116,176,127,.18);box-shadow:inset 3px 0 0 var(--needs)}
+  .leaf.review:hover,.leaf.review.jshover{background:rgba(255,168,64,.16);box-shadow:inset 3px 0 0 var(--review)}
   .leaf.running:hover,.leaf.running.jshover{background:rgba(86,211,182,.18);box-shadow:inset 3px 0 0 var(--run)}
   .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
-  /* 动效:待你处理 = 琥珀呼吸;处理中 = 转圈;结果待查看/闲置 = 静。 */
-  .leaf.needs .ld{background:var(--needs);box-shadow:0 0 6px rgba(255,168,64,.5);animation:ldpulse 2.1s ease-in-out infinite}
-  .leaf.review .ld{background:var(--done);box-shadow:0 0 5px rgba(143,201,160,.42)}
+  /* 运行转圈；待续和未读结果只显示静态颜色。 */
+  .leaf.needs .ld{background:var(--needs)}
+  .leaf.review .ld{background:var(--review)}
   .leaf.idle .ld{background:var(--idle)} .leaf.done .ld{background:var(--done)}
   .leaf.running .ld{width:8px;height:8px;background:none;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite}
   @keyframes ldspin{to{transform:rotate(360deg)}}
-  @keyframes ldpulse{0%,100%{box-shadow:0 0 0 0 rgba(255,168,64,0),0 0 5px rgba(255,168,64,.4)}
-    50%{box-shadow:0 0 8px 2px rgba(255,168,64,.55),0 0 5px rgba(255,168,64,.4)}}
   .leaf .ln{font-size:12.5px;font-weight:600;color:var(--ink);flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .leaf.idle .ln{color:var(--ink-dim);font-weight:500}
   .leaf .lnote{font-size:11px;color:var(--ink-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .leaf.needs .lnote{color:var(--needs-edge);opacity:.9}
-  .leaf .lsub{font-size:10px;color:var(--needs-edge);background:rgba(255,168,64,.16);border-radius:5px;padding:1px 5px;flex:none}
+  .leaf .lsub{font-size:10px;color:var(--needs-edge);background:rgba(116,176,127,.16);border-radius:5px;padding:1px 5px;flex:none}
   .leaf .lt{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
   .leaf .ldash{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
   .leaf:hover .ldash,.leaf.jshover .ldash{opacity:1}
@@ -178,8 +162,6 @@
   .leaf.top .ln{flex:1;min-width:0;max-width:none}
   .leaf.top .lnote2{font-size:10.5px;color:var(--ink-dim);padding-left:15px;line-height:1.35;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.1px}
-  .leaf.top.needs .lnote2{color:var(--needs-edge);opacity:.9}
-  .leaf.top.review .lnote2{color:var(--done);opacity:.9}
   /* 闲置/历史结果子卡默认收起,父卡下给一个虚线小胶囊,点开才展开。 */
   .submore{margin:0 0 2px 36px;font-size:10.5px;color:var(--ink-faint);cursor:pointer;width:fit-content;
     padding:2px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;border:1px dashed var(--hair);
@@ -191,7 +173,7 @@
   .leaf.sub .ln{font-weight:500;color:var(--ink-dim);max-width:150px}
   .leaf.sub.needs .ln,.leaf.sub.running .ln{color:var(--ink)}
   .gb{font-size:9px;font-weight:700;border-radius:4px;padding:1px 4px;flex:none}
-  .gb.a{color:var(--needs);background:rgba(255,168,64,.16)}
+  .gb.a{color:var(--review);background:rgba(255,168,64,.16)}
   .gb.m{color:var(--done);background:rgba(86,211,182,.14)}
   .l3link{color:var(--ink-dim);cursor:pointer;transition:color .12s}
   .l3link:hover{color:var(--run)}
@@ -335,7 +317,9 @@
     for(const it of inits){
       const bf = bandForCard(it, live);
       it._band = bf.band;
-      it._reason = bf.reason || it.next_step || (it.progress||'').split('\n')[0] || it.awaiting_user || '';
+      // Generic lifecycle copy is a fallback; keep concrete intervention reasons visible.
+      const generic = ['待你决定下一步','有新结果，待你查看','处理中'].includes(bf.reason);
+      it._reason = (!generic && bf.reason) || it.scan_line || (it.progress||'').split('\n')[0] || it.next_step || it.awaiting_user || bf.reason || '';
       it._time = relTime(it.last_activity_at) || it.t || '';
     }
     // 稳定 Card parent_id 是权威归属，parent_session_id 仅作兼容回退。
@@ -363,33 +347,24 @@
 
   // ───────── 渲染 ─────────
   let CARDS = { top:[], ws:[] };
-  function counts(){ const c={needs:0,review:0,running:0,idle:0,done:0};
+  function counts(){ const c={needs:0,review:0,running:0,parked:0,idle:0,done:0};
     for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
   function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
 
-  let _prevBands = {};
   function render(){
     const c = counts();
-    const island = document.getElementById('island');
-    island.classList.toggle('warm', c.needs>0);
-    // 检测「刚变待你处理」的卡(余光实时跳变 → 段闪 + 岛 bump)
-    const newlyNeeds = new Set();
-    for(const it of CARDS.top){ const id=sid0(it);
-      if(_prevBands[id] && _prevBands[id]!=='needs' && it._band==='needs') newlyNeeds.add(id);
-      _prevBands[id]=it._band; }
     // L1 两排光谱:上排只有主卡短条，下排小点是该主卡的子卡状态。
     document.getElementById('spectrum').innerHTML = byBand().map(g =>
       '<div class="ws-grp" title="'+g.label+'">'+
       g.tasks.map(t=>'<span class="radar-card">'+
-        '<span class="seg '+t._band+(newlyNeeds.has(sid0(t))?' justneeds':'')+'" title="主卡 · '+esc(t.name)+'"></span>'+
+        '<span class="seg '+t._band+'" title="主卡 · '+esc(t.name)+'"></span>'+
         '<span class="subdots" aria-label="'+(t._children||[]).length+' 张子卡">'+
           (t._children||[]).map(k=>'<i class="subdot '+k._band+'" title="子卡 · '+esc(k.name)+' · '+esc(BAND_LABEL[k._band]||k._band)+'"></i>').join('')+
         '</span></span>').join('')+'</div>').join('')
       || '<span style="color:var(--ink-faint);font-size:12px">无活动卡</span>';
-    if(newlyNeeds.size){ island.classList.remove('bump'); void island.offsetWidth; island.classList.add('bump'); }
     document.getElementById('head').innerHTML =
-      (c.needs>0?'<span class="warn">⚠'+c.needs+'</span>':'') +
+      (c.needs>0?'<span class="needsc">●'+c.needs+'</span>':'') +
       (c.review>0?'<span class="reviewc">●'+c.review+'</span>':'') +
       (c.running>0?'<span class="runc"><i class="rspin"></i>'+c.running+'</span>':'') +
       (c.needs===0&&c.review===0&&c.running===0?'<span class="quiet">·</span>':'');
@@ -399,7 +374,7 @@
     const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='review'||t._band==='running')
       .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
     document.getElementById('l2chips').innerHTML =
-      (c.needs>0?'<span class="chip n">⚠ '+c.needs+' 待你处理</span>':'')+
+      (c.needs>0?'<span class="chip n">● '+c.needs+' 待你处理</span>':'')+
       (c.review>0?'<span class="chip v">● '+c.review+' 结果待查看</span>':'')+
       (c.running>0?'<span class="chip r">◐ '+c.running+' 处理中</span>':'');
     document.getElementById('l2list').innerHTML = active.length ? active.map(rowHTML).join('')
@@ -413,6 +388,7 @@
       '<b class="s-needs'+(c.needs?' on':'')+'">待你处理 '+c.needs+'</b>'+
       '<b class="s-review">结果待查看 '+c.review+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">处理中 '+c.running+'</b>'+
+      '<b class="s-parked">挂起 '+c.parked+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
     document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g => {
       // 挂起/闲置分带默认收起；待你处理/结果待查看/处理中常展开。
@@ -427,7 +403,7 @@
       : '<div class="empty">无活动卡</div>';
     bindRows();
   }
-  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'#8fc9a0',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
+  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'var(--review)',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
   function rowHTML(t){ const sn=nSubNeeds(t);
     return '<div class="row '+t._band+'" data-sid="'+esc(sid0(t))+'">'+
       '<span class="dot"></span><span class="nm">'+esc(t.name)+'</span>'+
