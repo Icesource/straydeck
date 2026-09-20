@@ -1227,6 +1227,7 @@
 </style>
 </head>
 <script src="workbench-state.js"></script>
+<script src="../desktop/island/workset.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
 <body>
@@ -4441,22 +4442,13 @@
     const familyKey=r=>r&&(r.id||familyRootSid(route(r)))||'';
     const activeRow=findRowForSid(sid),activeKey=activeRow&&(activeRow.id||route(activeRow))||sid;
     const currentFamilyKey=currentFam?familyKey(currentFam.root):'';
-    const allFamilies=(DATA.rows||[]).map(root=>({root,kids:root.children||[]}));
-    if(currentFam&&!allFamilies.some(f=>familyKey(f.root)===currentFamilyKey))allFamilies.unshift(currentFam);
     // The Workbench remains the user's finite focus set. Show every represented
     // family in durable tab order, then all of that family's parent/children as
     // one-hop destinations. No parent-first reveal and no full inventory dump.
-    const focusSids=WORKBENCH.tabs().sids||[],focusKeys=new Set(),focusViewKeys=new Set(),navOrder=[];
-    const appendNav=key=>{if(key&&!navOrder.includes(key))navOrder.push(key);};
-    for(const focusSid of focusSids){
-      if(CHAT_SID&&focusSid===CHAT_SID){focusViewKeys.add(`chat:${focusSid}`);appendNav(`chat:${focusSid}`);continue;}
-      const row=findRowForSid(focusSid);if(!row)continue;
-      const cardKey=row.id||route(row);focusKeys.add(cardKey);focusViewKeys.add(cardKey);
-      const fam=termFamily(focusSid);if(!fam)continue;appendNav(`family:${familyKey(fam.root)}`);
-    }
-    if(currentIsChat){focusViewKeys.add(`chat:${sid}`);appendNav(`chat:${sid}`);}
-    if(currentFam)appendNav(`family:${currentFamilyKey}`);
-    const navEntries=navOrder.map(key=>key.startsWith('chat:')?{kind:'chat',sid:key.slice(5)}:{kind:'family',family:allFamilies.find(fam=>familyKey(fam.root)===key.slice(7))}).filter(entry=>entry.kind==='chat'||entry.family);
+    const navRows=(DATA.allRows||[]).slice();
+    if(currentFam&&!navRows.some(r=>r.id===currentFam.root.id))navRows.push(currentFam.root,...currentFam.kids);
+    const {entries:navEntries,focusKeys,focusViewKeys}=StrayWorkset.project(navRows,
+      {...WORKBENCH.tabs(),active:sid}, {chatSid:CHAT_SID,resolveRow:findRowForSid});
     const families=navEntries.filter(entry=>entry.kind==='family').map(entry=>entry.family);
     const deliveryMapActive=!!(currentFam&&window.StrayDeliveryMap&&StrayDeliveryMap.isActive(currentFam.root.id));
     const deliveryMapOwner=deliveryMapActive?(StrayDeliveryMap.state().ownerId||''):'';

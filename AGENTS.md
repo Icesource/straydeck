@@ -139,6 +139,12 @@ the behavior on current `main`.
   amber for `done_unread`, teal for `running`; only running animates continuously.
   Generic lifecycle copy must not replace a Card's `scan_line/progress`, while
   concrete failures and requests for user intervention remain visible.
+- Island L1–L3 project only the revisioned Workbench's resident chat and Card
+  families, using the same `workset.js` navigation projection as the left rail.
+  Durable tab order determines families and opened children; status changes
+  never reorder them. Empty/failed workset reads never fall back to all Cards.
+  Chat is a typed session outside Card counts; native menu-bar counts remain
+  the global Card feed's responsibility.
 - One runtime cache directory has exactly one long-lived `serve.py` owner,
   regardless of HTTP port.  A second server with another in-memory terminal
   registry can kill the primary owner's ttyd adapters during its periodic

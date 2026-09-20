@@ -14,7 +14,7 @@
     --needs:#74b07f; --needs-edge:#8fc9a0; --review:#ffb454; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
     --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
     --mono:ui-monospace,"SF Mono",Menlo,monospace;
-    --spring:cubic-bezier(.34,1.56,.64,1); --ease:cubic-bezier(.22,.61,.36,1);
+    --ease:cubic-bezier(.22,.61,.36,1);
   }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:transparent;font-family:var(--sans);overflow:hidden;
@@ -49,8 +49,6 @@
      子卡不再冒充主卡撑大计数。 */
   .L1{display:flex;align-items:center;gap:11px;padding:9px 15px;white-space:nowrap;justify-content:center}
   .spectrum{display:flex;align-items:flex-start;gap:3px}
-  .ws-grp{display:flex;align-items:flex-start;gap:2px;padding:0 3px}
-  .ws-grp + .ws-grp{border-left:1px solid rgba(255,255,255,.07)}
   /* 22px 是主卡的呼吸灯基线；grid 列由下排子卡点的内在宽度撑开，
      主条 width:100% 随之伸长，不会再出现「点溢出主条」。 */
   .radar-card{display:grid;grid-template-rows:5px 4px;justify-items:center;align-items:center;gap:4px;min-width:22px}
@@ -125,13 +123,11 @@
   /* 呼出工作面按钮(›_ 终端字形) */
   .L3 .h .l3ws{filter:none;font:600 11px/1 var(--mono);letter-spacing:-1px;color:var(--ink-dim)}
   .L3 .h .l3ws:hover{color:var(--run)}
-  .wsblk{padding:3px 0}
-  .wsh{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim);padding:3px 2px}
-  .wsh .wb{width:8px;height:8px;border-radius:50%;flex:none} .wsh .cnt{margin-left:auto;color:var(--ink-faint);font-variant-numeric:tabular-nums}
-  /* 可收起的分带头(挂起/闲置):点整行展开/收起 */
-  .wsh.bh-toggle{cursor:pointer;border-radius:7px;transition:background .12s,color .12s}
-  .wsh.bh-toggle:hover{background:rgba(255,255,255,.06);color:var(--ink)}
-  .wsh .bh-chev{margin-left:6px;color:var(--ink-faint);font-size:10px;flex:none}
+  .wsblk{padding:7px 0}.wsblk+.wsblk{border-top:1px solid var(--hair-soft)}
+  .leaf.current,.row.current{background:rgba(86,211,182,.10);box-shadow:inset 3px 0 0 var(--run)}
+  .current-label{font-size:10px;color:var(--run);flex:none}
+  .L3 .h .all{font-size:12px}
+  .leaf.parked .ld{background:#8a7bc8}
   .leaf{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 18px;border-radius:8px;position:relative;cursor:pointer}
   .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
   .leaf{transition:background .12s ease,box-shadow .12s ease}
@@ -162,11 +158,6 @@
   .leaf.top .ln{flex:1;min-width:0;max-width:none}
   .leaf.top .lnote2{font-size:10.5px;color:var(--ink-dim);padding-left:15px;line-height:1.35;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.1px}
-  /* 闲置/历史结果子卡默认收起,父卡下给一个虚线小胶囊,点开才展开。 */
-  .submore{margin:0 0 2px 36px;font-size:10.5px;color:var(--ink-faint);cursor:pointer;width:fit-content;
-    padding:2px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;border:1px dashed var(--hair);
-    transition:color .12s,border-color .12s,background .12s}
-  .submore:hover{color:var(--ink-dim);border-color:var(--hair-soft);background:rgba(255,255,255,.05)}
   /* L3 子卡:更深缩进 + 连接线;名字稍弱(从属主卡) */
   .leaf.sub{padding-left:36px}
   .leaf.sub::before{left:25px;width:8px}
@@ -187,7 +178,7 @@
       <div class="head" id="head"></div>
     </div>
     <div class="layer L2">
-      <div class="ttl">注意力 · 当前 <span class="chips" id="l2chips"></span></div>
+      <div class="ttl">当前工作集 <span class="chips" id="l2chips"></span></div>
       <div id="l2list"></div>
       <div class="more" id="l2more"></div>
     </div>
@@ -197,6 +188,7 @@
     </div>
   </div>
 
+<script src="workset.js"></script>
 <script>
   // ───────── Tauri / 沙箱 桥 ─────────
   const TAURI = window.__TAURI__;
@@ -205,13 +197,8 @@
   // 岛作为 Tauri App 页加载,location.origin=tauri://;真实 serve 地址向 Rust 要。
   let ORIGIN = location.origin && location.origin.startsWith('http') ? location.origin : '';
 
-  // ───────── 数据:顶层卡 + 子卡上卷(镜像 cockpit bandFor 的本质) ─────────
-  const BAND_RANK = {needs:0,review:1,running:2,parked:3,idle:4,done:5};
+  // ───────── Card facts + shared workset navigation ─────────
   const BAND_LABEL = {needs:'待你处理',review:'结果待查看',running:'处理中',parked:'挂起',idle:'闲置'};
-  // 顶层卡按分带分组(注意力分诊;不按工作区/目录)。
-  function byBand(){ const g={}; for(const t of CARDS.top){ (g[t._band]=g[t._band]||[]).push(t); }
-    return ['needs','review','running','parked','idle'].filter(b=>g[b]).map(b=>({band:b,label:BAND_LABEL[b],tasks:g[b]})); }
-  function mostBand(bands){ return bands.slice().sort((a,b)=>(BAND_RANK[a]??9)-(BAND_RANK[b]??9))[0]||'idle'; }
   // 卡的 band —— 忠实移植 cockpit 的 bandFor:band 多来自卡字段(awaiting_user /
   // resource_events / parked_until / dimmed / 7天陈旧 / status),不只是 live 状态。
   // (之前岛只看 live[session] → 真数据里多数卡 session 不在 live 或 band 来自字段 → 全 idle。)
@@ -229,7 +216,7 @@
     if(!Number.isFinite(liveRevision)||!Number.isFinite(cardRevision)||liveRevision<cardRevision)return null;
     const activity=live.status==='needs_you'?'needs_user':String(live.status||'');
     if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
-    return {activity,reason:live.reason||null};
+    return {activity,reason:live.reason||null,since:live.status_since||live.updated_at||null};
   }
   function displayActivityReason(activity, reason){
     const code=String(reason||'').trim();
@@ -310,7 +297,7 @@
     if(d<3600)return Math.max(1,Math.round(d/60))+'分'; if(d<864e2)return Math.round(d/3600)+'时'; return Math.round(d/864e2)+'天'; }
 
   // 把 /api/data + /api/live 算成顶层卡列表
-  function computeCards(data, live){
+  function computeCards(data, live, workbench){
     const inits = [];
     for(const ws of ((data&&data.mindmap&&data.mindmap.workspaces)||[]))
       for(const it of (ws.initiatives||[])) inits.push({...it, _ws: ws.name});
@@ -320,132 +307,100 @@
       // Generic lifecycle copy is a fallback; keep concrete intervention reasons visible.
       const generic = ['待你决定下一步','有新结果，待你查看','处理中'].includes(bf.reason);
       it._reason = (!generic && bf.reason) || it.scan_line || (it.progress||'').split('\n')[0] || it.next_step || it.awaiting_user || bf.reason || '';
-      it._time = relTime(it.last_activity_at) || it.t || '';
+      it._time = relTime((currentCardActivity(it,live)||{}).since || it.activity_since || it.last_activity_at) || it.t || '';
     }
-    // 稳定 Card parent_id 是权威归属，parent_session_id 仅作兼容回退。
-    // 只要有声明过父级，它就仍是子卡；父卡因完成宽限窗从当前投影
-    // 退场后，不得把这些历史子卡临时提升为岛上的主卡。
-    const byId = new Map();
-    for(const it of inits) if(it.id&&!byId.has(it.id)) byId.set(it.id,it);
-    const bySid = new Map();
-    for(const it of inits) for(const s of (it.sessions||[])) if(s) bySid.set(s, it);
-    const children = new Set();
-    for(const it of inits){
-      if(!(it.parent_id||it.parent_session_id)) continue;
-      children.add(it);
-      const par=(it.parent_id&&byId.get(it.parent_id)) ||
-        (it.parent_session_id&&bySid.get(it.parent_session_id));
-      if(par&&par!==it) (par._children=par._children||[]).push(it);
-    }
-    // 子卡只贡献家族计数，绝不覆盖父卡自己的注意力状态。
-    // 顶层卡:过滤子卡 + 过滤「已完成/已归档」(雷达只看在飞的活,done/archived 去大看板看)
-    // 注意力是一等公民、目录(工作区)是二等的 → 不按工作区分组,按分带排。
-    const top = inits.filter(it=>!children.has(it) && !['done','paused','archived'].includes(it._band) && it.status!=='archived')
-      .sort((a,b)=>(BAND_RANK[a._band]-BAND_RANK[b._band]));
-    return { top };
+    const projection=StrayWorkset.project(inits.filter(it=>it._band!=='archived'),workbench||{});
+    const top=projection.entries.map(entry=>{
+      if(entry.kind==='chat'){
+        const status=(live[entry.sid]||{}).status||'idle';
+        const band={needs_you:'needs',needs_user:'needs',done_unread:'review'}[status]||status;
+        return {name:'闲聊',session:entry.sid,_chat:true,
+          _band:band,
+          _reason:'常驻会话 · '+(band==='idle'?'待你输入':BAND_LABEL[band]||'待你输入')+' · 上下文保留',_time:'',_current:projection.activeKey==='chat:'+entry.sid};
+      }
+      const {root,kids}=entry.family;
+      for(const row of [root,...kids])row._current=row.id===projection.activeKey;
+      return {...root,_children:kids};
+    });
+    return {top,viewCount:projection.focusViewKeys.size,
+      familyCount:projection.entries.filter(e=>e.kind==='family').length};
   }
 
   // ───────── 渲染 ─────────
-  let CARDS = { top:[], ws:[] };
+  let CARDS = {top:[],viewCount:0,familyCount:0};
   function counts(){ const c={needs:0,review:0,running:0,parked:0,idle:0,done:0};
-    for(const it of CARDS.top) c[it._band]=(c[it._band]||0)+1; return c; }
+    for(const root of CARDS.top.filter(t=>!t._chat))for(const it of [root,...(root._children||[])])c[it._band]=(c[it._band]||0)+1;return c; }
   function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
-  function nSubNeeds(it){ return (it._children||[]).filter(c=>c._band==='needs').length; }
+  function nChildren(it){ return (it._children||[]).length; }
 
   function render(){
     const c = counts();
     // L1 两排光谱:上排只有主卡短条，下排小点是该主卡的子卡状态。
-    document.getElementById('spectrum').innerHTML = byBand().map(g =>
-      '<div class="ws-grp" title="'+g.label+'">'+
-      g.tasks.map(t=>'<span class="radar-card">'+
-        '<span class="seg '+t._band+'" title="主卡 · '+esc(t.name)+'"></span>'+
+    document.getElementById('spectrum').innerHTML = CARDS.top.map(t=>'<span class="radar-card">'+
+        '<span class="seg '+t._band+'" title="'+(t._chat?'会话':'主卡')+' · '+esc(t.name)+'"></span>'+
         '<span class="subdots" aria-label="'+(t._children||[]).length+' 张子卡">'+
           (t._children||[]).map(k=>'<i class="subdot '+k._band+'" title="子卡 · '+esc(k.name)+' · '+esc(BAND_LABEL[k._band]||k._band)+'"></i>').join('')+
-        '</span></span>').join('')+'</div>').join('')
-      || '<span style="color:var(--ink-faint);font-size:12px">无活动卡</span>';
+        '</span></span>').join('')
+      || '<span style="color:var(--ink-faint);font-size:12px">工作集为空</span>';
     document.getElementById('head').innerHTML =
       (c.needs>0?'<span class="needsc">●'+c.needs+'</span>':'') +
       (c.review>0?'<span class="reviewc">●'+c.review+'</span>':'') +
       (c.running>0?'<span class="runc"><i class="rspin"></i>'+c.running+'</span>':'') +
       (c.needs===0&&c.review===0&&c.running===0?'<span class="quiet">·</span>':'');
-    // 托盘计数以岛为准(岛的 band 是富规则 + 子卡上卷的顶层卡计数,和菜单栏对得上)。
-    invoke('sync_tray', {needs:c.needs+c.review, running:c.running, idle:c.idle});
-    // L2 把三类当前信号放在一起：待处理、待看结果、处理中。
-    const active = CARDS.top.filter(t=>t._band==='needs'||t._band==='review'||t._band==='running')
-      .sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
+    // Menu-bar counts remain owned by the native global Card feed. The island
+    // is now a workset view and must not overwrite that different scope.
+    // All three levels retain the workbench's family order.
+    const active = CARDS.top;
     document.getElementById('l2chips').innerHTML =
       (c.needs>0?'<span class="chip n">● '+c.needs+' 待你处理</span>':'')+
       (c.review>0?'<span class="chip v">● '+c.review+' 结果待查看</span>':'')+
       (c.running>0?'<span class="chip r">◐ '+c.running+' 处理中</span>':'');
     document.getElementById('l2list').innerHTML = active.length ? active.map(rowHTML).join('')
-      : '<div class="empty">◠ 全部平静 —— 当前没有待处理的卡</div>';
+      : '<div class="empty">工作集为空 · 在工作面打开卡片或闲聊</div>';
     const idleN = c.idle, doneN = c.done;
     document.getElementById('l2more').innerHTML =
-      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 历史结果 · '):'')+'<span class="l3link">⌥2 看全部 ⌄</span>';
+      (idleN?('+'+idleN+' 闲置 · '):'')+(doneN?(doneN+' 历史结果 · '):'')+'<span class="l3link">⌥2 看工作集 ⌄</span>';
     // L3 完整任务结构(主卡 + 子卡)
-    document.getElementById('l3all').textContent = '全部任务 · '+CARDS.top.length+' 张主卡';
+    document.getElementById('l3all').textContent = _worksetError || '当前工作集 · '+CARDS.viewCount+' 项 · '+CARDS.familyCount+' 个 family';
     document.getElementById('l3sum').innerHTML =
-      '<b class="s-needs'+(c.needs?' on':'')+'">待你处理 '+c.needs+'</b>'+
+      '<span title="包含工作集 family 的主卡和子卡；闲聊单独显示">卡片</span>'+'<b class="s-needs'+(c.needs?' on':'')+'">待你处理 '+c.needs+'</b>'+
       '<b class="s-review">结果待查看 '+c.review+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">处理中 '+c.running+'</b>'+
       '<b class="s-parked">挂起 '+c.parked+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
-    document.getElementById('mind').innerHTML = byBand().length ? byBand().map(g => {
-      // 挂起/闲置分带默认收起；待你处理/结果待查看/处理中常展开。
-      const collapsible = BAND_QUIET.has(g.band);
-      const open = !collapsible || _bandOpen.has(g.band);
-      return '<div class="wsblk"><div class="wsh'+(collapsible?' bh-toggle':'')+'"'+(collapsible?' data-band="'+g.band+'"':'')+'>'+
-        '<span class="wb" style="background:'+segColor(g.band)+'"></span>'+g.label+
-        '<span class="cnt">'+g.tasks.length+'</span>'+
-        (collapsible?'<span class="bh-chev">'+(open?'▾':'▸')+'</span>':'')+'</div>'+
-        (open?g.tasks.map(leafHTML).join(''):'')+'</div>';
-    }).join('')
-      : '<div class="empty">无活动卡</div>';
+    document.getElementById('mind').innerHTML = CARDS.top.length
+      ? CARDS.top.map(t=>'<div class="wsblk'+(t._chat?' chat':' family')+'">'+leafHTML(t)+'</div>').join('')
+      : '<div class="empty">工作集为空 · 在工作面打开卡片或闲聊</div>';
     bindRows();
   }
-  function segColor(b){ return {needs:'var(--needs)',running:'var(--run)',review:'var(--review)',done:'var(--done)',parked:'#8a7bc8',idle:'var(--idle)'}[b]||'var(--idle)'; }
-  function rowHTML(t){ const sn=nSubNeeds(t);
-    return '<div class="row '+t._band+'" data-sid="'+esc(sid0(t))+'">'+
+  function rowHTML(t){ const sn=nChildren(t);
+    return '<div class="row '+t._band+(t._current?' current':'')+'" data-sid="'+esc(sid0(t))+'">'+
       '<span class="dot"></span><span class="nm">'+esc(t.name)+'</span>'+
       '<span class="note">'+esc(t._reason||'')+'</span>'+
-      (sn?'<span class="sub">⑃'+sn+'</span>':'')+
+      (sn?'<span class="sub">'+sn+' 子</span>':'')+
       '<span class="tm">'+esc(t._time)+'</span>'+
       '<button class="rdash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(t))+'">▦</button></div>'; }
-  // L3 = 主卡-子卡任务结构:主卡两行(标题行 + 下一步一句话),其下嵌套它的子卡。
-  // 活跃子卡(待你处理/结果待查看/处理中)默认展开;闲置/历史结果默认收起。
-  const _subOpen = new Set(); // 记住哪些父卡的「闲置子卡」被展开了(re-render 不丢)
-  const BAND_QUIET = new Set(['parked','idle']); // 这些分带默认收起(挂起/闲置,不抢注意力)
-  const _bandOpen = new Set(); // 记住用户手动展开了哪些收起的分带(re-render 不丢)
-  const subActive = c => c._band==='needs'||c._band==='running'||c._band==='review';
-  function leafHTML(t){ const sn=nSubNeeds(t); const sid=sid0(t);
-    const main='<div class="leaf top '+t._band+'" data-sid="'+esc(sid)+'">'+
+  // The rail and island both show every child in each selected family.
+  function leafHTML(t){ const sn=nChildren(t); const sid=sid0(t);
+    const main='<div class="leaf top '+t._band+(t._current?' current':'')+'" data-sid="'+esc(sid)+'">'+
       '<div class="lhead"><span class="ld"></span>'+
         '<span class="ln">'+esc(t.name)+'</span>'+
-        (sn?'<span class="lsub">⑃'+sn+'</span>':'')+
-        '<span class="lt">'+esc(t._time)+'</span>'+
+        (sn?'<span class="lsub">'+sn+' 子</span>':'')+
+        (t._current?'<span class="current-label">当前</span>':'')+'<span class="lt">'+esc(t._time)+'</span>'+
         '<button class="ldash" title="在大看板中定位这张卡" data-dash="'+esc(sid)+'">▦</button></div>'+
       (t._reason?'<div class="lnote2">'+esc(t._reason)+'</div>':'')+
       '</div>';
-    const kids=(t._children||[]).slice().sort((a,b)=>BAND_RANK[a._band]-BAND_RANK[b._band]);
-    const act=kids.filter(subActive), quiet=kids.filter(c=>!subActive(c));
-    const open=_subOpen.has(sid);
-    let html = main + act.map(subLeafHTML).join('');
-    if(quiet.length){
-      html += '<div class="submore" data-parent="'+esc(sid)+'" title="闲置 / 历史结果子卡默认收起">'+
-        (open?'收起子卡 ▾':('+'+quiet.length+' 张闲置子卡 ▸'))+'</div>';
-      if(open) html += quiet.map(subLeafHTML).join('');
-    }
-    return html; }
+    return main+(t._children||[]).map(subLeafHTML).join(''); }
   function subLeafHTML(c){
-    return '<div class="leaf sub '+c._band+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
-      '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c._reason||'')+'</span>'+
-      gitBadge(c)+'<span class="lt">'+esc(c._time)+'</span>'+
+    return '<div class="leaf sub '+c._band+(c._current?' current':'')+'" data-sid="'+esc(sid0(c))+'"><span class="ld"></span>'+
+      '<span class="ln">'+esc(c.name)+'</span><span class="lnote">'+esc(c.subtitle||c._reason||'')+'</span>'+
+      (c._current?'<span class="current-label">当前</span>':'')+gitBadge(c)+'<span class="lt">'+esc(c._time)+'</span>'+
       '<button class="ldash" title="在大看板中定位这张卡" data-dash="'+esc(sid0(c))+'">▦</button></div>'; }
   function gitBadge(c){ const m=c.merge_status; if(!m) return '';
     if(m.dirty) return '<span class="gb a" title="未提交">✎</span>';
     if(m.ahead>0) return '<span class="gb a" title="'+m.ahead+' 个未合并提交">⎌'+m.ahead+'</span>';
     if(m.merged) return '<span class="gb m" title="已合并">✓</span>'; return ''; }
-  function sid0(t){ return (t.sessions||[])[0]||t.origin_session||t.id||''; }
+  function sid0(t){ return StrayWorkset.route(t)||t.id||''; }
 
   function bindRows(){
     // 三视图闭环(反转):点卡 = 呼出工作面(主操作,直接进去干活);点 ▦ 小按钮 = 在大看板中定位这张卡。
@@ -461,18 +416,6 @@
     document.querySelectorAll('.rdash,.ldash').forEach(b=>b.addEventListener('click', e=>{
       e.stopPropagation(); const sid=b.dataset.dash; if(!sid) return;
       invoke('open_dashboard', {sid}); setLevel(1);
-    }));
-    // 展开/收起某父卡的闲置子卡
-    document.querySelectorAll('.submore').forEach(s=>s.addEventListener('click', e=>{
-      e.stopPropagation(); const p=s.dataset.parent; if(!p) return;
-      if(_subOpen.has(p)) _subOpen.delete(p); else _subOpen.add(p);
-      render(); apply();
-    }));
-    // 展开/收起挂起/闲置分带
-    document.querySelectorAll('.wsh.bh-toggle').forEach(h=>h.addEventListener('click', e=>{
-      e.stopPropagation(); const b=h.dataset.band; if(!b) return;
-      if(_bandOpen.has(b)) _bandOpen.delete(b); else _bandOpen.add(b);
-      render(); apply();
     }));
   }
 
@@ -493,7 +436,7 @@
       invoke('island_resize', {w: Math.ceil(w), h: Math.ceil(h)});
     });
   }
-  function setLevel(lv){ level=lv; apply(); }
+  function setLevel(lv){ level=lv; apply(); if(lv>1&&!window.__ISLAND_MOCK)(_lastData?loadWorkset():load()); }
   window.__island = { setLevel, getLevel: () => level }; // 测试钩子(无害)
 
   // 鼠标移上岛 → 展开 L2;移开 → 收回 L1(全局 mouseMoved 追踪,经 Rust island-hover)。
@@ -576,25 +519,36 @@
   // ───────── 数据加载(data 周期拉,live 走 SSE 实时,缓存 data 避免每条 SSE 重拉)──
   // /api/data 在真 9876 上 2.3MB、慢(几秒~十几秒);不并发拉(否则自相竞争更慢),
   // 结构变化少,30s 一拉就够,实时性靠 SSE。
-  let _lastData = null, _lastLive = {}, _loading = false;
+  let _lastData = null, _lastLive = {}, _lastWorkset = {sids:[],tabs:[],active:''}, _loading = false, _worksetFlight = null, _worksetError = '';
+  function renderSnapshot(){if(_lastData){CARDS=computeCards(_lastData,_lastLive,_lastWorkset);render();apply();}}
+  async function readJson(path,options){const response=await fetch(ORIGIN+path,{...options,signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error(path+' '+response.status);return response.json();}
+  function loadWorkset(){
+    if(_worksetFlight)return _worksetFlight;
+    _worksetFlight=readJson('/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(state=>{const changed=_worksetError||JSON.stringify(state)!==JSON.stringify(_lastWorkset);_worksetError='';_lastWorkset=state;if(changed)renderSnapshot();})
+      .catch(()=>{_worksetError='工作集同步失败 · 再次展开重试';renderSnapshot();})
+      .finally(()=>{_worksetFlight=null;});
+    return _worksetFlight;
+  }
   async function load(){
     if(_loading) return; _loading = true;
     try{
       const [d,l] = await Promise.all([
-        fetch(ORIGIN+'/api/data').then(r=>r.json()),
-        fetch(ORIGIN+'/api/live').then(r=>r.json()),
+        readJson('/api/data'),readJson('/api/live'),loadWorkset(),
       ]);
       _lastData = d; _lastLive = l.live||{};
-      CARDS = computeCards(_lastData, _lastLive); render(); apply();
-    }catch(e){ /* 起始无服务时静默 */ }
+      renderSnapshot();
+    }catch(e){document.getElementById('l3all').textContent='工作集数据加载失败 · 再次展开重试';if(!_lastData)document.getElementById('spectrum').textContent='工作集加载失败 · 展开重试';}
     finally{ _loading = false; }
   }
   function subscribe(){
     try{
       const es = new EventSource(ORIGIN+'/api/events');
+      es.addEventListener('terminals',loadWorkset);
+      es.addEventListener('dashboard',load);
       es.onmessage = ev=>{
         try{ _lastLive = JSON.parse(ev.data);
-          if(_lastData){ CARDS = computeCards(_lastData, _lastLive); render(); apply(); }
+          renderSnapshot();loadWorkset();
         }catch(_){}
       };
       es.onerror = ()=>{ /* EventSource 自动重连 */ };
@@ -603,7 +557,7 @@
 
   // 沙箱注入(Playwright)/ 真实运行
   if(window.__ISLAND_MOCK){
-    CARDS = computeCards(window.__ISLAND_MOCK.data, window.__ISLAND_MOCK.live);
+    CARDS = computeCards(window.__ISLAND_MOCK.data, window.__ISLAND_MOCK.live, window.__ISLAND_MOCK.workbench);
     render(); apply();
   } else {
     // 首屏给个加载态,别让用户看到空岛以为坏了(/api/data 慢)。
@@ -614,7 +568,7 @@
         // 持久化的小组件模式:加载时读它决定要不要加 body.widget(更透 + 圆角)。
         try{ if(await invoke('get_widget_mode')) document.body.classList.add('widget'); }catch(_){}
       }
-      load(); subscribe(); setInterval(load, 30000); // 结构变化兜底轮询(实时性靠 SSE)
+      load(); subscribe(); setInterval(load, 30000); setInterval(loadWorkset,5000); // 结构变化兜底轮询(实时性靠 SSE)
     })();
   }
 </script>

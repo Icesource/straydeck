@@ -33,6 +33,18 @@ def test_workline_ui_module_has_a_dedicated_static_route():
     )
 
 
+def test_workset_projection_asset_is_shared_by_cockpit_and_island(monkeypatch):
+    monkeypatch.setattr(serve, "REPO_ROOT", REPO)
+    value = object.__new__(serve.Handler)
+    value._authorized = lambda: True
+    value._serve_file = lambda path, content_type: (path, content_type)
+    for route in ("/desktop/island/workset.js", "/prototype/workset.js"):
+        value.path = route
+        assert value.do_GET() == (
+            REPO / "desktop" / "island" / "workset.js", "application/javascript",
+        )
+
+
 def test_project_layout_command_round_trips_revisioned_override(monkeypatch):
     captured = {}
 

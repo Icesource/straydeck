@@ -7704,6 +7704,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(COCKPIT_FILE, "text/html")  # cockpit is the default page
         if path == "/workbench-state.js":
             return self._serve_file(WORKBENCH_STATE_FILE, "application/javascript")
+        if path in ("/desktop/island/workset.js", "/prototype/workset.js"):
+            return self._serve_file(REPO_ROOT / "desktop" / "island" / "workset.js", "application/javascript")
         if path == "/delivery-map-ui.js":
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path == "/workline-ui.js":
