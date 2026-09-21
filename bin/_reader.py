@@ -327,10 +327,14 @@ class Registry:
         card_id = card.get("id") or ""
         base = Path(root).expanduser().resolve()
         cache_key = f"{card_id}\0{base}"
+        # A new delivery fact must invalidate a warm snapshot immediately.
+        # TTL still bounds filesystem/git scans when the resource inputs agree.
+        artifact_signature = json.dumps(card.get("artifacts") or [], sort_keys=True)
         now = time.monotonic()
         with self._lock:
             cached = self._collect_cache.get(cache_key)
-        if cached and now - cached[0] < COLLECT_CACHE_SECONDS:
+        if (cached and cached[1] == artifact_signature
+                and now - cached[0] < COLLECT_CACHE_SECONDS):
             return cached[2]
         items: list[dict] = []
         seen: set[str] = set()
@@ -504,7 +508,7 @@ class Registry:
             # TTL starts when the expensive scan finishes.  Starting it before
             # a large workspace scan means a scan slower than the TTL is stale
             # the instant it completes, causing the next poll to loop forever.
-            self._collect_cache[cache_key] = (time.monotonic(), str(base), result)
+            self._collect_cache[cache_key] = (time.monotonic(), artifact_signature, result)
         return result
 
     def get(self, rid: str, card_id: str = "") -> dict | None:

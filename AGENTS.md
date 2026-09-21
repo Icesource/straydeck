@@ -225,6 +225,11 @@ the behavior on current `main`.
   change is a failed lifecycle command.
 - Resource loading has a bounded terminal state: ready, empty, or an explicit
   retryable error.  Never leave a non-200/timeout rendered as “正在整理”.
+- Resource cache TTLs apply only while their inputs are unchanged. Newly
+  received Card artifacts invalidate Reader and Delivery rail caches immediately,
+  including child Cards with unchanged progress text. An older in-flight read
+  must yield to the changed inputs and drain one coalesced follow-up; periodic
+  polling must not be the only path that reveals a newly collected MR.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
 - A CI run URL is a CI resource even when it shares an MR's code host. URL

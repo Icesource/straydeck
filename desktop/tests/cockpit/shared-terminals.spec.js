@@ -1766,7 +1766,7 @@ test('switching already-open terminal tabs reuses cached resource rails', async 
       {id:'card::a',session:'card-a',sessions:['card-a'],name:'A'},
       {id:'card::b',session:'card-b',sessions:['card-b'],name:'B'},
     ];
-    READER_CARDS['card::a']={loaded:true,resources:[]};READER_CARDS['card::b']={loaded:true,resources:[]};
+    for(const row of DATA.rows)READER_CARDS[row.id]={loaded:true,resources:[],inputSignature:readerInputSignature(row)};
     READER_HTML['card::a']='<div class="reader-rail-scroll">A rail</div>';READER_HTML['card::b']='<div class="reader-rail-scroll">B rail</div>';
     const m=getTermModal();document.body.classList.add('surface-mode');m.style.display='flex';
     setActiveTerm('card-a');setActiveTerm('card-b');setActiveTerm('card-a');

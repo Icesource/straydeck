@@ -109,6 +109,30 @@ def test_legacy_remote_resource_survives_missing_workspace(tmp_path):
     ]
 
 
+def test_changed_artifacts_invalidate_warm_collection_without_waiting(tmp_path, monkeypatch):
+    monkeypatch.setattr(_reader.time, "monotonic", lambda: 100)
+    reg = _reader.Registry(tmp_path / "cache")
+    card = {"id": "card::delivery", "artifacts": []}
+    root = str(tmp_path / "workspace")
+
+    def review(ref):
+        return {"type": "mr", "ref_id": ref, "title": "MR " + ref,
+                "identity": "codereview:" + ref, "status": "pending",
+                "url": "https://code.example.test/team/repo/codereview/" + ref}
+
+    card["artifacts"] = [review("10000000")]
+    first = reg.collect(card, root)
+    assert reg.collect(card, root) is first
+    card["artifacts"].extend(review(str(ref)) for ref in range(10000001, 10000005))
+    current = reg.collect(card, root)
+    assert len(current["resources"]) == 5
+    assert reg.collect(card, root) is current
+    card["artifacts"][0]["status"] = "merged"
+    assert reg.collect(card, root)["resources"][0]["status"] == "merged"
+    card["artifacts"] = []
+    assert reg.collect(card, root)["resources"] == []
+
+
 def test_overlapping_resource_polls_share_one_collection(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
