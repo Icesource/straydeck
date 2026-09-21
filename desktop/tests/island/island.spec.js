@@ -204,6 +204,33 @@ test('三视图闭环(反转):点卡 → 呼出工作面(terminal);点 ▦ 小�
   expect(dash.find(c => c.args.sid === 's1')).toBeTruthy();
 });
 
+test('顶部与浮动模式在明暗桌面上都保持小字可读对比度', async ({ page }) => {
+  await page.setViewportSize({ width: 548, height: 1100 });
+  await mount(page);
+  await page.evaluate(() => window.__island.setLevel(3));
+  for (const widget of [false, true]) {
+    const minimum = await page.evaluate(widget => {
+      document.body.classList.toggle('widget', widget);
+      const rgb = color => color.match(/[\d.]+/g).map(Number);
+      const luminance = channels => channels.slice(0, 3).map(n => {
+        n /= 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+      }).reduce((sum, n, i) => sum + n * [.2126, .7152, .0722][i], 0);
+      const bg = rgb(getComputedStyle(document.querySelector('.island')).backgroundColor);
+      const alpha = bg[3] ?? 1;
+      return Math.min(...[0, 255].flatMap(desktop => {
+        const background = luminance(bg.slice(0, 3).map(n => n * alpha + desktop * (1 - alpha)));
+        return [...document.querySelectorAll('#mind .ln, #mind .lnote, #mind .lnote2, #mind .lt, #l3sum b')]
+          .filter(node => node.textContent.trim())
+          .map(node => {
+            const foreground = luminance(rgb(getComputedStyle(node).color));
+            return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+          });
+      }));
+    }, widget);
+    expect(minimum).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test('L3 不把子卡 reason 伪装成父卡下一步', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => window.__island.setLevel(3));

@@ -9,8 +9,8 @@
      窗体由 Rust 按层级 resize+居中(只覆盖可见内容,避免透明区挡点击)。*/
   :root{
     --bg-elev:#1b1b21; --bg-row:#191920;
-    --ink:#eae8e2; --ink-dim:#9a9aa6; --ink-faint:#62626c;
-    --hair:#2a2a32; --hair-soft:#232329;
+    --ink:#e6e7eb; --ink-dim:#a9acb5; --ink-faint:#91959f;
+    --hair-soft:rgba(255,255,255,.07);
     --needs:#74b07f; --needs-edge:#8fc9a0; --review:#ffb454; --run:#56d3b6; --idle:#7c7c88; --done:#74b07f;
     --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
     --mono:ui-monospace,"SF Mono",Menlo,monospace;
@@ -18,24 +18,19 @@
   }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:transparent;font-family:var(--sans);overflow:hidden;
+    font-weight:400;line-height:1.5;-webkit-font-smoothing:antialiased;
     -webkit-user-select:none;user-select:none;cursor:default}
-  /* 岛壳：毛玻璃，注意力状态由卡片颜色表达。 */
+  /* 背景承担对比度，文字无需投影；浮动与顶部模式共享阅读样式。 */
   .island{position:fixed;top:0;left:0;right:0;
-    --glass-bg:rgba(20,20,24,.72);--glass-blur:34px;--glass-bd:rgba(255,255,255,.12);
-    background:var(--glass-bg);backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
-    -webkit-backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px))) saturate(1.35);
+    --glass-bg:rgba(24,25,29,.96);--glass-blur:24px;--glass-bd:rgba(255,255,255,.10);
+    background:var(--glass-bg);backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px)));
+    -webkit-backdrop-filter:blur(calc(var(--glass-blur) + var(--glass-nudge,0px)));
     border:.5px solid var(--glass-bd);border-radius:0 0 18px 18px;
-    box-shadow:0 14px 44px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.06);
+    box-shadow:0 8px 24px rgba(0,0,0,.22);
     overflow:hidden;color:var(--ink)}
-  /* 小组件模式:左上角浮动、可拖、背景更透 → 四角全圆、降不透明度、拖拽光标。
-     背景更透后灰字在浅色背景上看不清 → 提亮 dim/faint + 关键文字加暗投影(可读性)。 */
+  /* 小组件模式只改变位置、圆角与拖拽行为。 */
   body.widget{cursor:move}
-  /* 干净透明 + 可读:主要靠【提一档不透明度(底更实)+ 提亮灰字】拉对比,灰字再补一道【紧贴的
-     细投影】(1px,不是发散光晕,干净)。不动主文字配色。 */
-  body.widget .island{--glass-bg:rgba(19,19,23,.5);--glass-blur:40px;--ink-dim:#d8d8e1;--ink-faint:#c4c4d0;border-radius:18px}
-  body.widget .island .lnote,body.widget .island .lt,body.widget .island .wsh,body.widget .island .cnt,
-  body.widget .island .tside-sub-h,body.widget .island .note,body.widget .island .empty{
-    text-shadow:0 1px 1.5px rgba(0,0,0,.5)}
+  body.widget .island{border-radius:18px}
   body.widget .row,body.widget .leaf,body.widget .rdash,body.widget .ldash,body.widget .l3link{cursor:pointer}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
@@ -79,16 +74,12 @@
   .chip.n{color:var(--needs)} .chip.v{color:var(--review)} .chip.r{color:var(--run)}
   .row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
   .row + .row{margin-top:1px}
-  /* 明显的、按分带上色的 hover(挪到哪一行哪一行亮) */
-  .row:hover,.row.jshover{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 var(--idle)}
-  .row.needs:hover,.row.needs.jshover{background:rgba(116,176,127,.18);box-shadow:inset 3px 0 0 var(--needs)}
-  .row.review:hover,.row.review.jshover{background:rgba(255,168,64,.18);box-shadow:inset 3px 0 0 var(--review)}
-  .row.running:hover,.row.running.jshover{background:rgba(86,211,182,.20);box-shadow:inset 3px 0 0 var(--run)}
+  .row:hover,.row.jshover{background:rgba(255,255,255,.06)}
   .row .dot{width:7px;height:7px;border-radius:50%;flex:none}
   .row.needs .dot{background:var(--needs)}
   .row.review .dot{background:var(--review)}
   .row.running .dot{background:var(--run)} .row.idle .dot{background:var(--idle)}
-  .row .nm{font-size:13px;font-weight:600;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .nm{font-size:13px;font-weight:500;color:var(--ink);flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .note{font-size:11.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
   .row .sub{font-size:10px;color:var(--needs-edge);background:rgba(116,176,127,.16);border-radius:5px;padding:1px 5px;flex:none}
   .row .tm{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
@@ -99,11 +90,12 @@
   /* L3 · 完整脑图(单行,最全) */
   .L3{padding:13px 15px 14px}
   .L3 .h{display:grid;grid-template-columns:1fr repeat(4,max-content);align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
-  .L3 .h .all{font-size:13px;font-weight:600;white-space:nowrap}
+  .L3 .h .all{font-size:12px;font-weight:500;white-space:nowrap}
   .L3 .h .sum{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:9px;font-size:11.5px}
-  .L3 .h .sum b{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .L3 .h .sum{color:var(--ink-dim)}
+  .L3 .h .sum b{font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
   /* 与看板一致：绿=待续，黄=未读，青=运行；只有运行持续动画。 */
-  .L3 .h .sum .s-needs{color:var(--needs)} .L3 .h .sum .s-review{color:var(--review)} .L3 .h .sum .s-parked{color:#8a7bc8} .L3 .h .sum .s-run{color:var(--run)} .L3 .h .sum .s-idle{color:var(--idle)}
+  .L3 .h .sum .s-needs.on{color:var(--needs)} .L3 .h .sum .s-review.on{color:var(--review)} .L3 .h .sum .s-parked.on{color:#a99bd9} .L3 .h .sum .s-run.on{color:var(--run)}
   /* 图钉:钉住=不收起、一直展示。灰着=未钉,亮琥珀=已钉。 */
   .L3 .h .pin{flex:none;margin-left:4px;border:none;background:none;cursor:pointer;font-size:12px;line-height:1;
     padding:2px 5px;border-radius:6px;opacity:.45;filter:grayscale(1);transition:opacity .12s,background .12s,filter .12s}
@@ -123,18 +115,13 @@
   /* 呼出工作面按钮(›_ 终端字形) */
   .L3 .h .l3ws{filter:none;font:600 11px/1 var(--mono);letter-spacing:-1px;color:var(--ink-dim)}
   .L3 .h .l3ws:hover{color:var(--run)}
-  .wsblk{padding:7px 0}.wsblk+.wsblk{border-top:1px solid var(--hair-soft)}
-  .leaf.current,.row.current{background:rgba(86,211,182,.10);box-shadow:inset 3px 0 0 var(--run)}
+  .wsblk{padding:8px 0}.wsblk+.wsblk{border-top:1px solid var(--hair-soft)}
+  .leaf.current,.row.current{background:rgba(86,211,182,.07);box-shadow:inset 2px 0 0 rgba(86,211,182,.65)}
   .current-label{font-size:10px;color:var(--run);flex:none}
-  .L3 .h .all{font-size:12px}
   .leaf.parked .ld{background:#8a7bc8}
-  .leaf{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 18px;border-radius:8px;position:relative;cursor:pointer}
-  .leaf::before{content:'';position:absolute;left:7px;top:50%;width:7px;height:1px;background:var(--hair)}
+  .leaf{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px;position:relative;cursor:pointer}
   .leaf{transition:background .12s ease,box-shadow .12s ease}
-  .leaf:hover,.leaf.jshover{background:rgba(255,255,255,.15);box-shadow:inset 3px 0 0 var(--idle)}
-  .leaf.needs:hover,.leaf.needs.jshover{background:rgba(116,176,127,.18);box-shadow:inset 3px 0 0 var(--needs)}
-  .leaf.review:hover,.leaf.review.jshover{background:rgba(255,168,64,.16);box-shadow:inset 3px 0 0 var(--review)}
-  .leaf.running:hover,.leaf.running.jshover{background:rgba(86,211,182,.18);box-shadow:inset 3px 0 0 var(--run)}
+  .leaf:hover,.leaf.jshover{background:rgba(255,255,255,.06)}
   .leaf .ld{width:6px;height:6px;border-radius:50%;flex:none}
   /* 运行转圈；待续和未读结果只显示静态颜色。 */
   .leaf.needs .ld{background:var(--needs)}
@@ -143,27 +130,25 @@
   .leaf.running .ld{width:8px;height:8px;background:none;border:1.5px solid rgba(86,211,182,.28);
     border-top-color:var(--run);border-right-color:var(--run);animation:ldspin .72s linear infinite}
   @keyframes ldspin{to{transform:rotate(360deg)}}
-  .leaf .ln{font-size:12.5px;font-weight:600;color:var(--ink);flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .leaf .ln{font-size:13px;font-weight:500;color:var(--ink);flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .leaf.idle .ln{color:var(--ink-dim);font-weight:500}
-  .leaf .lnote{font-size:11px;color:var(--ink-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .leaf .lnote{font-size:11.5px;color:var(--ink-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .leaf .lsub{font-size:10px;color:var(--needs-edge);background:rgba(116,176,127,.16);border-radius:5px;padding:1px 5px;flex:none}
   .leaf .lt{font-size:11px;color:var(--ink-faint);font-variant-numeric:tabular-nums;flex:none}
   .leaf .ldash{font:600 10px/1.3 var(--mono);color:var(--ink-faint);border:1px solid var(--hair-soft);border-radius:5px;padding:1px 5px;flex:none;opacity:0;transition:opacity .12s}
   .leaf:hover .ldash,.leaf.jshover .ldash{opacity:1}
   .leaf .ldash:hover{color:var(--run);border-color:var(--run)}
   /* L3 主卡:两行呼吸 —— 标题行(名+徽章+时间+终端)在上,下一步一句话另起一行、缩进弱化 */
-  .leaf.top{flex-direction:column;align-items:stretch;gap:2px;padding:6px 8px 6px 18px}
-  .leaf.top::before{top:15px}
+  .leaf.top{flex-direction:column;align-items:stretch;gap:3px;padding:6px 8px}
   .leaf.top .lhead{display:flex;align-items:center;gap:9px;min-width:0}
   .leaf.top .ln{flex:1;min-width:0;max-width:none}
-  .leaf.top .lnote2{font-size:10.5px;color:var(--ink-dim);padding-left:15px;line-height:1.35;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.1px}
-  /* L3 子卡:更深缩进 + 连接线;名字稍弱(从属主卡) */
-  .leaf.sub{padding-left:36px}
-  .leaf.sub::before{left:25px;width:8px}
-  .leaf.sub .ln{font-weight:500;color:var(--ink-dim);max-width:150px}
+  .leaf.top .lnote2{font-size:11.5px;color:var(--ink-dim);padding-left:15px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* L3 子卡以缩进表达归属，用常规字重区分主卡。 */
+  .leaf.sub{padding-left:26px}
+  .leaf.sub .ln{font-size:12.5px;font-weight:400;color:var(--ink);max-width:170px}
   .leaf.sub.needs .ln,.leaf.sub.running .ln{color:var(--ink)}
-  .gb{font-size:9px;font-weight:700;border-radius:4px;padding:1px 4px;flex:none}
+  .gb{font-size:10px;font-weight:500;border-radius:4px;padding:1px 4px;flex:none}
   .gb.a{color:var(--review);background:rgba(255,168,64,.16)}
   .gb.m{color:var(--done);background:rgba(86,211,182,.14)}
   .l3link{color:var(--ink-dim);cursor:pointer;transition:color .12s}
@@ -364,9 +349,9 @@
     document.getElementById('l3all').textContent = _worksetError || '当前工作集 · '+CARDS.viewCount+' 项 · '+CARDS.familyCount+' 个 family';
     document.getElementById('l3sum').innerHTML =
       '<span title="包含工作集 family 的主卡和子卡；闲聊单独显示">卡片</span>'+'<b class="s-needs'+(c.needs?' on':'')+'">待你处理 '+c.needs+'</b>'+
-      '<b class="s-review">结果待查看 '+c.review+'</b>'+
+      '<b class="s-review'+(c.review?' on':'')+'">结果待查看 '+c.review+'</b>'+
       '<b class="s-run'+(c.running?' on':'')+'">处理中 '+c.running+'</b>'+
-      '<b class="s-parked">挂起 '+c.parked+'</b>'+
+      '<b class="s-parked'+(c.parked?' on':'')+'">挂起 '+c.parked+'</b>'+
       '<b class="s-idle">闲置 '+c.idle+'</b>';
     document.getElementById('mind').innerHTML = CARDS.top.length
       ? CARDS.top.map(t=>'<div class="wsblk'+(t._chat?' chat':' family')+'">'+leafHTML(t)+'</div>').join('')
@@ -565,7 +550,7 @@
     (async()=>{
       if(TAURI){
         try{ ORIGIN = await invoke('get_base_url') || ORIGIN; }catch(_){}
-        // 持久化的小组件模式:加载时读它决定要不要加 body.widget(更透 + 圆角)。
+        // 持久化的小组件模式:加载时读它决定要不要加 body.widget(圆角 + 拖拽)。
         try{ if(await invoke('get_widget_mode')) document.body.classList.add('widget'); }catch(_){}
       }
       load(); subscribe(); setInterval(load, 30000); setInterval(loadWorkset,5000); // 结构变化兜底轮询(实时性靠 SSE)
