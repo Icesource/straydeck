@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import importlib.util
+import copy
 import json
 import os
 import subprocess
 import sys
+import pytest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -114,3 +116,55 @@ def test_authoritative_hot_read_hides_stale_unbound_rows(
     assert {
         card["id"] for card in mindmap["workspaces"][0]["initiatives"]
     } == {"sealed::mr::1", created["card_id"]}
+
+
+@pytest.mark.parametrize("has_live_summary", [True, False])
+def test_sealed_segment_stays_with_its_exact_card_without_completing_work(
+        tmp_path, monkeypatch, has_live_summary):
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    store = serve._control_store()
+    created = store.create_card(
+        name="AE 网关多租户校验", agent="codex", idempotency_key="hsf",
+        launch_token="hsf-token", open_tab=False,
+    )
+    store.bind_session(sid="old-sid", agent="codex", launch_token="hsf-token")
+    store.bind_session(sid="current-sid", agent="codex",
+                       card_id=created["card_id"], source="resume")
+    before = store.card(created["card_id"])
+    mr = {"type": "cr", "ref_id": "29484703", "status": "open"}
+    doc = {"type": "doc", "title": "路由标准化设计", "url": "https://example.com/design"}
+    segment = {
+        "id": "sealed::tid::cr::29484703", "name": "HSF跨VPC路由标准化",
+        "sealed": True, "status": "done", "sessions": [],
+        "origin_session": "old-sid", "summary": "设计文档已推送",
+        "artifacts": [dict(mr, status="merged"), doc],
+    }
+    live = {"id": created["card_id"], "sessions": ["current-sid"],
+            "progress": "待核对 Router 接口兼容性", "artifacts": [mr]}
+    mindmap = {"workspaces": [{"initiatives": [segment] + ([live] if has_live_summary else [])}]}
+
+    serve._attach_control_lifecycle(mindmap)
+    cards = [c for w in mindmap["workspaces"] for c in w["initiatives"]]
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["id"] == created["card_id"]
+    assert card["name"] == "AE 网关多租户校验"
+    assert card["work_state"] == "active"
+    assert card["agent_activity"] == before["agent_activity"]
+    assert not card.get("sealed")
+    assert card["sealed_segments"] == [segment]
+    assert len(card["artifacts"]) == 2
+    if has_live_summary:
+        assert card["progress"] == live["progress"]
+        assert card["artifacts"][0]["status"] == "open"
+    projected = copy.deepcopy(mindmap)
+    serve._attach_control_lifecycle(mindmap)
+    assert mindmap == projected
+    assert store.card(created["card_id"])["revision"] == before["revision"]
+
+    # An archived owner's old segment must not return as a standalone Card.
+    store.set_work_state(created["card_id"], "archived")
+    archived = {"workspaces": [{"initiatives": [segment]}]}
+    serve._attach_control_lifecycle(archived)
+    assert not any(w["initiatives"] for w in archived["workspaces"])

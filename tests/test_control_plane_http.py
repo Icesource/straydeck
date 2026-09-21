@@ -1133,7 +1133,6 @@ def test_reader_keeps_artifacts_when_derived_row_uses_legacy_session_id(
         tmp_path, monkeypatch):
     """Reader and /api/data must resolve the same stable DD-048 Card."""
     sid = "019fa6d0-f4de-77d0-9112-ed737d9b7675"
-    card_id = "card::stable-resource-owner"
     artifact = {
         "type": "mr",
         "ref_id": "27472912",
@@ -1148,6 +1147,14 @@ def test_reader_keeps_artifacts_when_derived_row_uses_legacy_session_id(
     monkeypatch.setattr(serve, "ARCHIVE_DIR", tmp_path / "archive")
     monkeypatch.setattr(serve, "RESOURCE_STATUS_JSON", tmp_path / "resource-status.json")
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    # A compatibility JSON row enriches an existing SQLite Card; it cannot
+    # create one after the authoritative cutover.
+    store = serve._control_store()
+    card_id = store.create_card(
+        name="MR 与工作项梳理", cwd=str(tmp_path / "repo"),
+        idempotency_key="resource-owner", launch_token="new-card", open_tab=False,
+    )["card_id"]
+    store.bind_session(sid=sid, agent="claude", launch_token="new-card")
     (tmp_path / "created-cards.json").write_text(json.dumps({
         "new-card": {
             "sid": sid,

@@ -5443,6 +5443,7 @@ def _canonical_card_mindmap(mindmap, archived_sids: set | None = None):
     # newly appended placeholders. Running the same realpath-heavy repair
     # before and after the merge did not protect an additional invariant.
     _attach_parent_links(mindmap)
+    _attach_control_lifecycle(mindmap)
     return mindmap
 
 
@@ -5513,12 +5514,23 @@ def _attach_control_lifecycle(mindmap) -> None:
                 )
             ]
 
-    # In authoritative mode a derived row must resolve to a real SQLite Card.
-    # Keep sealed delivery history, which is deliberately not a live Card.
+    # A sealed summary is a past segment of its owning Card, not another Card
+    # whose "done" status can impersonate the still-active work. Resolve only
+    # exact persisted aliases; unowned legacy history remains independent.
+    sealed_by_card: dict[str, list[dict]] = {}
     if _control_authoritative():
         for workspace in mindmap.get("workspaces") or []:
+            retained = []
+            for init in workspace.get("initiatives") or []:
+                origin = str(init.get("origin_session") or "")
+                owner = aliases.get(origin) if init.get("sealed") else None
+                if owner is not None:
+                    sealed_by_card.setdefault(str(owner["id"]), []).append(init)
+                elif not (init.get("sealed") and origin in hidden_aliases):
+                    retained.append(init)
+            # In authoritative mode ordinary derived rows need a SQLite Card.
             workspace["initiatives"] = [
-                init for init in (workspace.get("initiatives") or [])
+                init for init in retained
                 if init.get("sealed")
                 or aliases.get(str(init.get("id") or "")) is not None
                 or any(aliases.get(str(sid)) is not None
@@ -5625,6 +5637,7 @@ def _attach_control_lifecycle(mindmap) -> None:
             "name": str(card.get("name") or ""),
             "agent": str(card.get("agent") or "claude"),
             "cwd": cwd,
+            "linked_cwds": [cwd] if cwd else [],
             "sessions": sessions_by_card.get(card_id, []),
             "progress": "",
             "next_step": None,
@@ -5637,6 +5650,23 @@ def _attach_control_lifecycle(mindmap) -> None:
             card = cards_by_id.get(str(init.get("id") or ""))
             if card is None:
                 continue
+            history = sealed_by_card.get(str(card["id"]), [])
+            if history:
+                from _resources import canonicalize, identity_key
+                init.setdefault("sealed_segments", []).extend(copy.deepcopy(history))
+                # Restore resources removed by the legacy segment splitter.
+                # Current resource facts win over an old segment's snapshot.
+                artifacts = init.setdefault("artifacts", [])
+                for artifact in artifacts:
+                    canonicalize(artifact)
+                keys = {identity_key(artifact) for artifact in artifacts}
+                for segment in history:
+                    for artifact in copy.deepcopy(segment.get("artifacts") or []):
+                        canonicalize(artifact)
+                        key = identity_key(artifact)
+                        if key and key not in keys:
+                            artifacts.append(artifact)
+                            keys.add(key)
             init["work_state"] = card.get("work_state") or "active"
             init["snoozed_until"] = card.get("snoozed_until")
             init["archived_at"] = card.get("archived_at")
@@ -6939,10 +6969,6 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         data["mindmap"] = _canonical_card_mindmap(
             data["mindmap"], archived_sids=archive_sids,
         )
-        try:
-            _attach_control_lifecycle(data.get("mindmap"))
-        except Exception:
-            pass
         # user-local config passthrough (lang, main_workspaces tier split …)
         try: data["config"] = json.load(open(CACHE_DIR / "config.json"))
         except Exception: data["config"] = {}
@@ -10404,7 +10430,6 @@ def _load_work_map_facts() -> tuple[dict, dict]:
     except Exception:
         pass
     mindmap = _canonical_card_mindmap(mindmap)
-    _attach_control_lifecycle(mindmap)
     _freshen_progress_from_summaries(mindmap)
     # These attach cached evidence only.  They never call a provider, mutate a
     # Card or turn a read loop into a resource command owner.

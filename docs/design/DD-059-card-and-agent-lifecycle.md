@@ -172,6 +172,10 @@ active，snoozed/archived/deleted Card 为 hibernated），后续兼容清理完
   此后仅明确的卡片编辑命令可改；`parent_card_id` 仅子卡命令可写；
 - `deleted_at`：仅 Delete 命令，写入后不可清除。
 
+旧摘要的 `sealed` 阶段成果按持久化 `origin_session` alias 归回所属 Card，
+保留阶段记录和资源；不得单独投影为“历史结果”卡，或用旧成果覆盖当前状态。
+看板、工作线整理与 Reader 共用此归属投影；无明确归属的旧历史记录不猜测合并。
+
 数据库必须有层级约束：
 
 ```text

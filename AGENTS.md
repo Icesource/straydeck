@@ -50,6 +50,10 @@ the behavior on current `main`.
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
   identity repair, never another live alias or UI-only dedupe.
+- A legacy AI `sealed` segment with an exact persisted origin alias belongs to
+  that Card's history and resources, never a separate completed Card. Dashboard,
+  work-map and Reader reads share this projection; an old segment cannot change
+  current Card activity or overwrite current resource facts.
 - Ordinary sub-card creation resolves the immediate parent's stable Card worktree
   before reading its Git branch. A client-supplied repository root is not the
   parent's checkout. Persist that exact fork branch for merge-back; missing
