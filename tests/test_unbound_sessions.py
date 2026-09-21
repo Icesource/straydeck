@@ -119,9 +119,13 @@ def test_authoritative_hot_read_hides_stale_unbound_rows(
 
 
 @pytest.mark.parametrize("has_live_summary", [True, False])
+@pytest.mark.parametrize("cutover_flag", ["1", None])
 def test_sealed_segment_stays_with_its_exact_card_without_completing_work(
-        tmp_path, monkeypatch, has_live_summary):
-    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+        tmp_path, monkeypatch, has_live_summary, cutover_flag):
+    if cutover_flag is None:
+        monkeypatch.delenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", raising=False)
+    else:
+        monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", cutover_flag)
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     store = serve._control_store()
     created = store.create_card(

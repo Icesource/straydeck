@@ -175,6 +175,7 @@ active，snoozed/archived/deleted Card 为 hibernated），后续兼容清理完
 旧摘要的 `sealed` 阶段成果按持久化 `origin_session` alias 归回所属 Card，
 保留阶段记录和资源；不得单独投影为“历史结果”卡，或用旧成果覆盖当前状态。
 看板、工作线整理与 Reader 共用此归属投影；无明确归属的旧历史记录不猜测合并。
+已有 SQLite alias 的明确归属不依赖旧切换开关，配置缺省也不能再生成该 Card 的历史影子。
 
 数据库必须有层级约束：
 

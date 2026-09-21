@@ -53,7 +53,8 @@ the behavior on current `main`.
 - A legacy AI `sealed` segment with an exact persisted origin alias belongs to
   that Card's history and resources, never a separate completed Card. Dashboard,
   work-map and Reader reads share this projection; an old segment cannot change
-  current Card activity or overwrite current resource facts.
+  current Card activity or overwrite current resource facts. Exact persisted
+  ownership still applies when the legacy cutover config flag is absent.
 - Ordinary sub-card creation resolves the immediate parent's stable Card worktree
   before reading its Git branch. A client-supplied repository root is not the
   parent's checkout. Persist that exact fork branch for merge-back; missing

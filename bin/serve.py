@@ -5516,18 +5516,21 @@ def _attach_control_lifecycle(mindmap) -> None:
 
     # A sealed summary is a past segment of its owning Card, not another Card
     # whose "done" status can impersonate the still-active work. Resolve only
-    # exact persisted aliases; unowned legacy history remains independent.
+    # exact persisted aliases, even without the legacy cutover flag; unowned
+    # legacy history remains independent.
     sealed_by_card: dict[str, list[dict]] = {}
-    if _control_authoritative():
-        for workspace in mindmap.get("workspaces") or []:
-            retained = []
-            for init in workspace.get("initiatives") or []:
-                origin = str(init.get("origin_session") or "")
-                owner = aliases.get(origin) if init.get("sealed") else None
-                if owner is not None:
-                    sealed_by_card.setdefault(str(owner["id"]), []).append(init)
-                elif not (init.get("sealed") and origin in hidden_aliases):
-                    retained.append(init)
+    authoritative = _control_authoritative()
+    for workspace in mindmap.get("workspaces") or []:
+        retained = []
+        for init in workspace.get("initiatives") or []:
+            origin = str(init.get("origin_session") or "")
+            owner = aliases.get(origin) if init.get("sealed") else None
+            if owner is not None:
+                sealed_by_card.setdefault(str(owner["id"]), []).append(init)
+            elif not (init.get("sealed") and origin in hidden_aliases):
+                retained.append(init)
+        workspace["initiatives"] = retained
+        if authoritative:
             # In authoritative mode ordinary derived rows need a SQLite Card.
             workspace["initiatives"] = [
                 init for init in retained
