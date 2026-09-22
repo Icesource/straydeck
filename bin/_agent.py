@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -155,9 +156,10 @@ class Agent:
     def worker_model(self) -> str:
         """The cheap model for background AI work (summarize / translate). Each
         agent has its own 'haiku' — a fast, cheap tier that keeps the primary
-        model's budget/quota for real coding. This is what makes stray's AI
-        worker layer decoupled: a codex-only user summarizes with codex, not
-        claude (DD-045)."""
+        model's budget/quota for real coding. Custom Codex providers instead use
+        their configured model unless CODEX_WORKTREE_MODEL names a compatible
+        worker tier. This is what makes stray's AI worker layer decoupled: a
+        codex-only user summarizes with codex, not claude (DD-045)."""
         raise NotImplementedError
 
     def parse_result(self, stdout: str) -> tuple[str, dict | None]:
@@ -311,8 +313,10 @@ class CodexAgent(Agent):
     # ~/.codex/config.toml.
     _MANAGED_TUI_FLAGS = ["-c", "check_for_update_on_startup=false"]
 
-    def __init__(self, sessions_dir: Path | None = None):
+    def __init__(self, sessions_dir: Path | None = None,
+                 config_path: Path | None = None):
         self.transcript = CodexTranscript(sessions_dir or (_CODEX_HOME / "sessions"))
+        self.config_path = config_path or (_CODEX_HOME / "config.toml")
 
     def mint_session_id(self) -> str | None:
         # codex has no --session-id (openai/codex#13242). The id is learned
@@ -368,7 +372,34 @@ class CodexAgent(Agent):
         return argv
 
     def worker_model(self) -> str:
-        return os.environ.get("CODEX_WORKTREE_MODEL", "gpt-5.6-luna")
+        override = os.environ.get("CODEX_WORKTREE_MODEL")
+        if override:
+            return override
+
+        # The built-in OpenAI provider accepts the cheap background model below,
+        # but a custom provider can expose an entirely different model namespace.
+        # Passing ``-m gpt-5.6-luna`` in that case overrides the user's working
+        # config and makes every summary/derived worker fail even though the
+        # interactive Codex session is healthy. Follow the configured model for
+        # non-OpenAI providers; CODEX_WORKTREE_MODEL remains the explicit way to
+        # select a separate worker model when that provider offers one.
+        try:
+            config = self.config_path.read_text()
+        except OSError:
+            config = ""
+        provider_match = re.search(
+            r'^\s*model_provider\s*=\s*["\']([^"\']+)["\']',
+            config, re.MULTILINE,
+        )
+        model_match = re.search(
+            r'^\s*model\s*=\s*["\']([^"\']+)["\']',
+            config, re.MULTILINE,
+        )
+        provider = provider_match.group(1).strip() if provider_match else "openai"
+        configured_model = model_match.group(1).strip() if model_match else ""
+        if provider != "openai" and configured_model:
+            return configured_model
+        return "gpt-5.6-luna"
 
     def parse_result(self, stdout: str) -> tuple[str, dict | None]:
         """codex `--json` is a JSONL event stream: the answer is in

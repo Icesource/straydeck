@@ -475,9 +475,10 @@ def test_merge_replaces_legacy_live_state_hook():
 # DD-045 — AI worker per-agent (each agent's cheap model + result parsing)
 # =========================================================================== #
 
-def test_worker_models_are_each_agents_cheap_tier():
+def test_worker_models_are_each_agents_cheap_tier(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_WORKTREE_MODEL", raising=False)
     assert ClaudeAgent().worker_model() == "claude-haiku-4-5-20251001"
-    assert CodexAgent().worker_model() == "gpt-5.6-luna"
+    assert CodexAgent(config_path=tmp_path / "missing.toml").worker_model() == "gpt-5.6-luna"
 
 
 def test_worker_model_env_override(monkeypatch):
@@ -582,11 +583,44 @@ def test_background_worker_cannot_inherit_foreground_card_identity():
     assert clean["STRAY_BACKGROUND_WORKER"] == "1"
 
 
-def test_run_worker_codex_uses_codex_luna():
+def test_codex_worker_uses_configured_model_for_custom_provider(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_WORKTREE_MODEL", raising=False)
+    config = tmp_path / "config.toml"
+    config.write_text(
+        'model = "provider-model-id"\n'
+        'model_provider = "tokenswitch"\n'
+        '[model_providers.tokenswitch]\n'
+        'base_url = "http://127.0.0.1:15722/v1"\n'
+    )
+
+    assert CodexAgent(config_path=config).worker_model() == "provider-model-id"
+
+
+def test_codex_worker_keeps_cheap_model_for_openai_provider(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_WORKTREE_MODEL", raising=False)
+    config = tmp_path / "config.toml"
+    config.write_text('model = "gpt-5.6-astra"\nmodel_provider = "openai"\n')
+
+    assert CodexAgent(config_path=config).worker_model() == "gpt-5.6-luna"
+
+
+def test_codex_worker_env_override_wins_for_custom_provider(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_WORKTREE_MODEL", "provider-cheap-model")
+    config = tmp_path / "config.toml"
+    config.write_text('model = "provider-default"\nmodel_provider = "tokenswitch"\n')
+
+    assert CodexAgent(config_path=config).worker_model() == "provider-cheap-model"
+
+
+def test_run_worker_codex_uses_codex_luna(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_WORKTREE_MODEL", raising=False)
     stream = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n' \
              '{"type":"turn.completed","usage":{}}'
     sp = _FakeSP(_FakeProc(0, stream))
-    env, text, rc, _ = run_worker(CodexAgent(), "p", timeout=60, subprocess_mod=sp)
+    env, text, rc, _ = run_worker(
+        CodexAgent(config_path=tmp_path / "missing.toml"), "p", timeout=60,
+        subprocess_mod=sp,
+    )
     assert rc == 0 and text == "ok"
     assert "codex" in sp.argv and "gpt-5.6-luna" in sp.argv
     assert "--ephemeral" in sp.argv

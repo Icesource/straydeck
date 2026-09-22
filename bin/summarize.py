@@ -570,9 +570,9 @@ def _guard_done_status(out: str, sid: str) -> str:
 
 def call_agent(agent, prompt: str) -> tuple[dict | None, str, int, float]:
     """Run the given agent's headless summarizer on `prompt`. DD-045: the AI
-    worker follows the CARD's agent, using that agent's cheap `worker_model`
-    (claude→haiku / codex→gpt-5.6-luna). Returns (envelope, result_text, rc,
-    duration_s). Self-recursion guard is per-agent (claude
+    worker follows the CARD's agent, using that agent's `worker_model`
+    (claude→haiku; Codex→its compatible cheap/configured model). Returns
+    (envelope, result_text, rc, duration_s). Self-recursion guard is per-agent (claude
     --no-session-persistence / codex --ephemeral, both in headless_argv).
 
     macOS lacks `timeout(1)`; the perl alarm is the portable trick. A per-call
