@@ -44,6 +44,25 @@ def test_resume_cwd_uses_created_registry_before_extract(tmp_path, monkeypatch):
     assert serve._resume_cwd_for("codex-sid") == "/repo/from-created"
 
 
+def test_resume_cwd_prefers_created_subcard_worktree(tmp_path, monkeypatch):
+    created = tmp_path / "created-cards.json"
+    created.write_text(json.dumps({
+        "new-token": {
+            "sid": "codex-subcard-sid",
+            "agent": "codex",
+            "cwd": "/repo/main-checkout",
+            "worktree_path": "/repo/.claude/worktrees/task-child",
+            "created_at": 1,
+        }
+    }))
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(serve, "CREATED_JSON", created)
+    monkeypatch.setattr(serve, "PROJECTS_DIR", tmp_path / "claude-projects")
+    monkeypatch.setattr(serve, "LOCATIONS_JSON", tmp_path / "locations.json")
+
+    assert serve._resume_cwd_for("codex-subcard-sid") == "/repo/.claude/worktrees/task-child"
+
+
 def test_session_exists_checks_codex_rollout_before_extract(tmp_path, monkeypatch):
     from _agent import CodexAgent
 

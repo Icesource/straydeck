@@ -4523,8 +4523,13 @@ def _resume_cwd_for(sid: str) -> str:
     try:
         doc = _created.load(str(CREATED_JSON)) if _created is not None else {}
         for ent in doc.values():
-            if isinstance(ent, dict) and ent.get("sid") == sid and ent.get("cwd"):
-                return ent["cwd"]
+            if isinstance(ent, dict) and ent.get("sid") == sid:
+                # Sub-card creation records the parent checkout as ``cwd`` and
+                # the isolated checkout separately as ``worktree_path``. When
+                # no newer session-location observation exists, resuming and
+                # Git enrichment must stay in that worktree rather than falling
+                # back to the parent/main checkout.
+                return ent.get("worktree_path") or ent.get("cwd") or ""
     except Exception:
         pass
     # DD-045: codex sessions aren't in claude's projects/ or session_locations.
