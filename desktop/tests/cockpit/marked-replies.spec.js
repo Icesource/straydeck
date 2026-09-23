@@ -38,7 +38,9 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
             : [{ source_index: 12, preview: '较新的回复' }] });
       }
       if (pathname === '/api/marked-replies/mark') {
-        if (!replies.length) replies.push({ id: 'reply-one', card_id: 'card-one', text: '先看入口，然后看状态机', created_at: '2026-09-23T12:00:00Z' });
+        if (!replies.length) replies.push({ id: 'reply-one', card_id: 'card-one',
+          text: '## 阅读顺序\n\n先看入口，然后看状态机。\n\n```js\nconst next = 1;\n```\n\n<img src=x onerror=alert(1)>',
+          created_at: '2026-09-23T12:00:00Z' });
         return ok({ reply: replies[0] });
       }
       if (pathname === '/api/marked-replies/unmark') { replies.splice(0); return ok({ removed: true }); }
@@ -57,11 +59,13 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice')).toHaveCount(2);
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
-  await expect(page.locator('.marked-panel pre')).toHaveText('先看入口，然后看状态机');
+  await expect(page.locator('.marked-item h2')).toHaveText('阅读顺序');
+  await expect(page.locator('.marked-item pre code')).toHaveText('const next = 1;');
+  await expect(page.locator('.marked-item img')).toHaveCount(0);
   await page.locator('.marked-panel-head button').click();
   await expect(page.locator('.marked-panel')).toBeHidden();
   await page.locator('.marked-open-btn').click();
-  await expect(page.locator('.marked-panel pre')).toHaveText('先看入口，然后看状态机');
+  await expect(page.locator('.marked-item .readerdoc')).toContainText('先看入口，然后看状态机');
   await page.locator('.marked-item button').click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
 });
