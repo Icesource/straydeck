@@ -45,12 +45,21 @@ def test_claude_groups_full_reply_and_skips_tool_output(tmp_path):
         {"source_index": 1, "text": "先读入口\n\n再读状态机"},
         {"source_index": 5, "text": "因为状态由 SQLite 拥有"},
     ]
-    assert _marked_replies.candidates(rows, "再读 状态机") == ([rows[0]], True)
+    assert _marked_replies.candidates(rows, "再读 状态机") == ([rows[0]], True, 1)
     duplicate = rows + [{"source_index": 9, "text": "再读状态机，继续"}]
-    matches, matched = _marked_replies.candidates(duplicate, "再读状态机")
-    assert matched and [row["source_index"] for row in matches] == [9, 1]
-    recent, matched = _marked_replies.candidates(duplicate, "终端格式与原文不同")
-    assert not matched and recent[0]["source_index"] == 9
+    matches, matched, total = _marked_replies.candidates(duplicate, "再读状态机")
+    assert matched and total == 2 and [row["source_index"] for row in matches] == [9, 1]
+    recent, matched, total = _marked_replies.candidates(duplicate, "终端格式与原文不同")
+    assert not matched and total == 3 and recent[0]["source_index"] == 9
+
+
+def test_reply_choices_page_back_to_the_first_answer():
+    rows = [{"source_index": i, "text": f"reply {i}"} for i in range(30)]
+    first, matched, total = _marked_replies.candidates(rows, "")
+    oldest, _, _ = _marked_replies.candidates(rows, "", offset=24)
+    assert not matched and total == 30
+    assert [row["source_index"] for row in first] == list(range(29, 17, -1))
+    assert [row["source_index"] for row in oldest] == list(range(5, -1, -1))
 
 
 def test_codex_visible_messages_exclude_response_item_and_dedupe(tmp_path):
@@ -86,6 +95,7 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     status, found = _handler()._marked_reply_candidates({
         "card_id": card_id, "selection": "状态机、资源、界面。"})
     assert status == 200 and found["matched"]
+    assert found["total"] == 1 and found["next_offset"] is None
     assert found["candidates"][0]["source_index"] == 1
     assert len(found["candidates"][0]["preview"]) == 500
 

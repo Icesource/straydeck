@@ -83,9 +83,12 @@ def _normalized(text: str) -> str:
     return re.sub(r"\s+", "", text).casefold()
 
 
-def candidates(rows: list[dict], selection: str) -> tuple[list[dict], bool]:
-    """Return matching replies or recent choices when the selection is unclear."""
+def candidates(rows: list[dict], selection: str, *, offset: int = 0,
+               limit: int = 12) -> tuple[list[dict], bool, int]:
+    """Page newest-first replies; selected text narrows the choices when possible."""
     needle = _normalized(selection)
     matches = ([row for row in rows if needle in _normalized(row["text"])]
                if len(needle) >= 4 else [])
-    return (matches[-12:][::-1], True) if matches else (rows[-12:][::-1], False)
+    choices = matches if matches else rows
+    page = choices[::-1][offset:offset + limit]
+    return page, bool(matches), len(choices)

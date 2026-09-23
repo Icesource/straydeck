@@ -4222,19 +4222,12 @@ def _ttyd_renderer() -> str:
 
 
 def _ttyd_patched_index():
-    """Path to a cached copy of ttyd's index.html with copy-on-select fixed for
-    the embedded (cross-origin iframe) case, or None.
+    """Path to a cached copy of ttyd's index.html with embedded input fixes.
 
-    Two problems the stock page has when embedded in the cockpit:
-      1. Copy. ttyd copies the selection with document.execCommand('copy'), which
-         browsers REFUSE inside a cross-origin iframe (cockpit is :9876, each ttyd
-         is a random port → different origins) — so selecting text never reaches
-         the clipboard. The cockpit iframe is granted clipboard-write, so we wire
-         copy-on-select to the async Clipboard API (navigator.clipboard.writeText),
-         which honors that delegation. ttyd exposes the xterm instance as
-         window.term, so we hook term.onSelectionChange directly.
-      2. Context menu. Right-click otherwise pops the page's default menu over the
-         selection (rightClickSelectsWord does NOT stop it), so we preventDefault.
+    ttyd is proxied at /term and keeps its own copy behavior. Stray handles
+    explicit keyboard/context-menu copy and paste. A second copy-on-select
+    handler must not focus a fallback textarea during a drag: that can steal
+    the xterm selection and snap its viewport to the prompt.
 
     ttyd's index is a single self-contained file, so we fetch it once from a
     throwaway ttyd, inject the script, cache it, and pass it via `-I`. Regenerated
@@ -4247,7 +4240,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "12-marked-reply-selection"
+    PATCH_REV = "13-selection-without-fallback-focus"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -4285,22 +4278,14 @@ def _ttyd_patched_index():
             "try{document.execCommand('copy');}catch(e){}document.body.removeChild(a);}catch(e){}}"
             "function cp(t){if(!t)return;try{if(navigator.clipboard&&navigator.clipboard.writeText){"
             "navigator.clipboard.writeText(t).catch(function(){fb(t);});return;}}catch(e){}fb(t);}"
-            # tmux runs with mouse OFF, so a drag is a real xterm selection. ttyd
-            # exposes the xterm instance as window.term; copy via the async Clipboard
-            # API (execCommand('copy') is blocked in this cross-origin iframe). Poll
-            # briefly until window.term exists.
+            # Poll briefly until window.term exists. Do not add a second
+            # onSelectionChange copy handler: its textarea fallback steals focus.
             "var n=0;(function h(){var t=window.term;"
-            "if(t&&t.onSelectionChange){"
-            # copy-on-select: the moment you finish a drag-selection it's on the
-            # browser clipboard (so a bare drag → ⌘V works, no extra step).
-            "t.onSelectionChange(function(){"
-            "var s='';try{s=t.getSelection();}catch(e){}if(s)cp(s);"
-            "if(window.parent&&window.parent!==window){"
-            "window.parent.postMessage({type:'stray-reply-selection',selection:s.slice(0,1000)},'*');}});"
+            "if(t&&t.attachCustomKeyEventHandler){"
             # ⌘C (or Ctrl-Shift-C) WITH a selection → copy + swallow, so it doesn't
             # reach the app. Plain Ctrl-C (no selection, or no shift) falls through to
             # claude as SIGINT — interrupt must keep working.
-            "if(t.attachCustomKeyEventHandler){t.attachCustomKeyEventHandler(function(e){"
+            "t.attachCustomKeyEventHandler(function(e){"
             "if(e.type==='keydown'&&e.key==='Escape'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){"
             "var now=Date.now();if(!window.__strayEscAt||now-window.__strayEscAt>750){"
             "window.__strayEscAt=now;if(window.parent&&window.parent!==window){"
@@ -6510,6 +6495,12 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(503, {"error": "reply reader unavailable"})
         card_id = str(body.get("card_id") or "")
         selection = str(body.get("selection") or "")[:1000]
+        try:
+            offset = int(body.get("offset") or 0)
+        except (TypeError, ValueError):
+            return self._reply(400, {"error": "bad offset"})
+        if offset < 0:
+            return self._reply(400, {"error": "bad offset"})
         store = _control_store()
         if not store:
             return self._reply(503, {"error": "control plane unavailable"})
@@ -6520,10 +6511,14 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             rows = _marked_replies.replies(source["transcript_path"], source["agent"])
         except OSError:
             return self._reply(404, {"error": "transcript not found"})
-        candidates, matched = _marked_replies.candidates(rows, selection)
+        candidates, matched, total = _marked_replies.candidates(
+            rows, selection, offset=offset)
         return self._reply(200, {"card_id": card_id,
                                  "conversation_id": source["conversation_id"],
                                  "matched": matched,
+                                 "total": total,
+                                 "next_offset": offset + len(candidates)
+                                 if offset + len(candidates) < total else None,
                                  "candidates": [{"source_index": row["source_index"],
                                                  "preview": row["text"][:500]}
                                                 for row in candidates]})

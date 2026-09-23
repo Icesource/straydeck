@@ -10,7 +10,7 @@ const DELIVERY_MAP = fs.readFileSync(path.resolve(__dirname, '../../../bin/deliv
 
 test.use({ viewport: { width: 1512, height: 945 } });
 
-test('terminal selection saves one reply and keeps it available in the Card', async ({ page }) => {
+test('choose an older AI reply without selecting terminal text', async ({ page }) => {
   await page.route('http://stray.test/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
@@ -31,7 +31,12 @@ test('terminal selection saves one reply and keeps it available in the Card', as
       if (pathname === '/api/terminals') return ok({ terminals: [{ sid: 'sid-one', url: 'about:blank#sid-one' }] });
       if (pathname === '/api/terminal') return ok({ url: 'about:blank#sid-one', sid: 'sid-one', reused: true });
       if (pathname === '/api/marked-replies') return ok({ card_id: 'card-one', replies });
-      if (pathname === '/api/marked-replies/candidates') return ok({ matched: true, conversation_id: 'conv-one', candidates: [{ source_index: 8, preview: '先看入口，然后看状态机' }] });
+      if (pathname === '/api/marked-replies/candidates') {
+        const { offset = 0 } = JSON.parse(options.body || '{}');
+        return ok({ matched: false, conversation_id: 'conv-one', next_offset: offset ? null : 1,
+          candidates: offset ? [{ source_index: 8, preview: '先看入口，然后看状态机' }]
+            : [{ source_index: 12, preview: '较新的回复' }] });
+      }
       if (pathname === '/api/marked-replies/mark') {
         if (!replies.length) replies.push({ id: 'reply-one', card_id: 'card-one', text: '先看入口，然后看状态机', created_at: '2026-09-23T12:00:00Z' });
         return ok({ reply: replies[0] });
@@ -45,10 +50,12 @@ test('terminal selection saves one reply and keeps it available in the Card', as
   await page.goto('http://stray.test/');
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
   await page.evaluate(() => window.openTerminal(null, 'sid-one'));
-  const frame = page.frameLocator('iframe.termframe[data-sid="sid-one"]');
-  await frame.locator('body').evaluate(() => parent.postMessage({ type: 'stray-reply-selection', selection: '然后看状态机' }, '*'));
   await expect(page.locator('.term-mark-btn')).toBeVisible();
   await page.locator('.term-mark-btn').click();
+  await expect(page.locator('.marked-choice')).toHaveCount(1);
+  await page.locator('.marked-more').click();
+  await expect(page.locator('.marked-choice')).toHaveCount(2);
+  await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
   await expect(page.locator('.marked-panel pre')).toHaveText('先看入口，然后看状态机');
   await page.locator('.marked-panel-head button').click();
