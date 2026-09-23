@@ -843,25 +843,27 @@
   .ws-cap .wsc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
   .ws-cap .wsc-hint{flex:none;font-size:14px;color:var(--ink-dim);line-height:1}
   .termbox{position:relative;background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
-  .marked-panel{position:absolute;z-index:15;top:44px;right:0;bottom:0;width:min(560px,70%);display:flex;flex-direction:column;background:var(--bg-elev);border-left:1px solid var(--hair);box-shadow:-18px 0 45px rgba(0,0,0,.28)}
+  .marked-panel{position:absolute;z-index:15;top:44px;right:0;bottom:0;width:min(760px,88%);display:flex;flex-direction:column;background:var(--bg-elev);border-left:1px solid var(--hair);box-shadow:-18px 0 45px rgba(0,0,0,.28)}
   .marked-panel[hidden]{display:none}
   .marked-panel-head{display:flex;align-items:center;justify-content:space-between;flex:none;padding:14px 22px;border-bottom:1px solid var(--hair);font-size:13px}
   .marked-panel-list{overflow-y:auto;overflow-x:hidden;flex:1;padding:24px 28px 44px;display:flex;flex-direction:column;gap:26px}
-  .marked-item{min-width:0;border:1px solid var(--hair);border-radius:12px;padding:22px 24px 28px;background:var(--bg-row)}
+  .marked-item{min-width:0;border:1px solid var(--hair);border-top:2px solid color-mix(in srgb,var(--run) 52%,var(--hair));border-radius:12px;padding:22px 24px 28px;background:var(--bg-row)}
   .marked-item-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding-bottom:16px;margin-bottom:18px;border-bottom:1px solid var(--hair-soft);color:var(--ink-dim);font-size:11px}
   .marked-item-head .marked-date{font-family:var(--mono);font-size:10px;letter-spacing:.01em}
   .marked-item .readerdoc{max-width:none;margin:0;padding:0;color:var(--ink);font:14px/1.82 var(--sans);overflow-wrap:anywhere}
   .marked-item .readerdoc p{margin:0 0 1.15em}
   .marked-item .readerdoc p:last-child{margin-bottom:0}
-  .marked-item .readerdoc h1,.marked-item .readerdoc h2,.marked-item .readerdoc h3{color:var(--ink);line-height:1.4;margin:1.55em 0 .65em}
+  .marked-item .readerdoc>p:first-child{padding:2px 0 2px 15px;border-left:2px solid var(--run);font-size:15px;font-weight:520;line-height:1.7}
+  .marked-item .readerdoc h1,.marked-item .readerdoc h2,.marked-item .readerdoc h3{color:var(--run);line-height:1.4;margin:1.55em 0 .65em}
   .marked-item .readerdoc h1:first-child,.marked-item .readerdoc h2:first-child,.marked-item .readerdoc h3:first-child{margin-top:0}
   .marked-item .readerdoc h1{font-size:20px}.marked-item .readerdoc h2{font-size:17px;padding-bottom:8px;border-bottom:1px solid var(--hair-soft)}.marked-item .readerdoc h3{font-size:15px}
-  .marked-item .readerdoc strong{color:var(--ink);font-weight:650}
+  .marked-item .readerdoc strong{color:var(--needs);font-weight:650}
   .marked-item .readerdoc ul,.marked-item .readerdoc ol{padding-left:1.45em;margin:0 0 1.15em}
   .marked-item .readerdoc li{padding-left:.15em;margin:.35em 0}
-  .marked-item .readerdoc code{font:12px/1.5 var(--mono);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent);border-radius:4px;padding:2px 5px}
+  .marked-item .readerdoc code{font:12px/1.5 var(--mono);color:var(--mr);background:color-mix(in srgb,var(--mr) 12%,transparent);border:1px solid color-mix(in srgb,var(--mr) 15%,transparent);border-radius:4px;padding:2px 5px}
   .marked-item .readerdoc pre{max-width:100%;overflow-x:auto;margin:1em 0 1.35em;padding:14px 16px;background:color-mix(in srgb,var(--bg) 83%,black);border:1px solid var(--hair);border-radius:8px;color:var(--ink);font:12px/1.6 var(--mono)}
-  .marked-item .readerdoc pre code{padding:0;background:none;color:inherit;white-space:pre}
+  .marked-item .readerdoc pre code{padding:0;border:0;background:none;color:inherit;white-space:pre}
+  .marked-item .readerdoc pre .tok-kw{color:var(--cr)}.marked-item .readerdoc pre .tok-str{color:var(--done)}.marked-item .readerdoc pre .tok-comment{color:var(--ink-faint)}.marked-item .readerdoc pre .tok-num{color:var(--needs)}
   .marked-item .readerdoc blockquote{margin:0 0 1.15em;padding-left:14px;border-left:2px solid var(--run);color:var(--ink-dim)}
   .marked-item .readerdoc a{color:var(--run);text-decoration:underline;text-underline-offset:2px}
   @media(max-width:1400px){.marked-panel{width:100%}}
@@ -3407,6 +3409,13 @@
     const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
   }
+  function markedReplyHtml(src){
+    const wrapper=document.createElement('div');wrapper.innerHTML=markdownHtml(src);
+    wrapper.querySelectorAll('pre code').forEach(code=>{
+      code.innerHTML=code.textContent.split('\n').map(codeTokens).join('\n');
+    });
+    return wrapper.innerHTML;
+  }
   async function loadMarkedReplies(){
     const m=document.getElementById('termModal'),cardId=currentReaderCard();if(!m)return;
     const requestSeq=++_markedLoadSeq;
@@ -3420,7 +3429,7 @@
       const rows=data.replies||[];button.hidden=!rows.length;
       button.querySelector('.marked-count').textContent=rows.length;
       panel.dataset.cardId=cardId;
-      list.innerHTML=rows.length?rows.map(row=>`<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${markdownHtml(row.text)}</article>`).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
+      list.innerHTML=rows.length?rows.map(row=>`<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${markedReplyHtml(row.text)}</article>`).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
       list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
       if(!rows.length)panel.hidden=true;
       return true;
