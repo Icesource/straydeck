@@ -88,5 +88,66 @@
     }).join(''));
     return `<pre class="marked-terminal">${rows.join('\n')}</pre>`;
   }
-  root.MarkedReplyTerminal = { attach, snapshot, render };
+  function ansi(snapshot) {
+    return '\x1b[?25l' + snapshot.rows.map(row => row.map(run => {
+      const [raw, fg, bg, bold, italic, underline] = run;
+      const rgb = value => [1, 3, 5].map(at => parseInt(value.slice(at, at + 2), 16));
+      const f = rgb(fg), b = rgb(bg);
+      const flags = [0, bold && 1, italic && 3, underline && 4].filter(x => x !== false);
+      return `\x1b[${flags.join(';')};38;2;${f.join(';')};48;2;${b.join(';')}m${raw.replace(/[\x00-\x1f\x7f]/g, '')}`;
+    }).join('') + '\x1b[0m').join('\r\n');
+  }
+  function cellWidth(value) {
+    let width = 0;
+    for (const char of value) {
+      const n = char.codePointAt(0);
+      width += n >= 0x2e80 && n <= 0x1ffff ? 2 : 1;
+    }
+    return width;
+  }
+  function mount(host, snapshot, sourceFrame) {
+    if (!host || host.__markedTerm || !snapshot?.rows?.length || !host.offsetWidth) return false;
+    let live, Terminal, term;
+    try { live = sourceFrame?.contentWindow?.term; Terminal = live?.constructor; }
+    catch (_) { return false; }
+    if (typeof Terminal !== 'function' || typeof live?.write !== 'function') return false;
+    try {
+      const sourceStyle = sourceFrame.contentDocument.querySelector('style');
+      if (sourceStyle && !document.getElementById('marked-xterm-css')) {
+        const style = document.createElement('style');
+        style.id = 'marked-xterm-css';
+        style.textContent = sourceStyle.textContent;
+        document.head.appendChild(style);
+      }
+      const fontSize = Number(live.options.fontSize) || 14;
+      const cols = Math.max(40, Math.floor(host.clientWidth / (fontSize * .62)));
+      const rows = Math.max(2, snapshot.rows.reduce((count, row) =>
+        count + Math.max(1, Math.ceil(cellWidth(row.map(run => run[0]).join('')) / cols)), 0) + 1);
+      if (rows > 500) return false;
+      host.style.height = '100px';
+      term = new Terminal({ cols, rows, disableStdin: true, scrollback: 0,
+        theme: live.options.theme, fontFamily: live.options.fontFamily,
+        fontSize, lineHeight: live.options.lineHeight,
+        letterSpacing: live.options.letterSpacing });
+      term.open(host);
+      host.__markedTerm = term;
+      const screen = host.querySelector('.xterm-screen');
+      if (screen) host.style.height = screen.style.height || `${rows * fontSize * 1.4}px`;
+      term.write(ansi(snapshot));
+      return true;
+    } catch (_) {
+      if (term) term.dispose();
+      host.replaceChildren();
+      host.style.height = '';
+      delete host.__markedTerm;
+      return false;
+    }
+  }
+  function dispose(host) {
+    if (host?.__markedTerm) {
+      host.__markedTerm.dispose();
+      delete host.__markedTerm;
+    }
+  }
+  root.MarkedReplyTerminal = { attach, snapshot, render, mount, dispose };
 })(window);

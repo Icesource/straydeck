@@ -36,7 +36,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
       if (pathname === '/api/marked-replies/candidates') {
         const { offset = 0 } = JSON.parse(options.body || '{}');
         return ok({ matched: false, conversation_id: 'conv-one', next_offset: offset ? null : 1,
-          candidates: offset ? [{ source_index: 8, preview: '先看入口，然后看状态机' }]
+          candidates: offset ? [{ source_index: 8, preview: '## 阅读顺序\n先看入口，然后看状态机' }]
             : [{ source_index: 12, preview: '较新的回复' }] });
       }
       if (pathname === '/api/marked-replies/mark') {
@@ -79,6 +79,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice')).toHaveCount(1);
   await page.locator('.marked-more').click();
   await expect(page.locator('.marked-choice')).toHaveCount(2);
+  await expect(page.locator('.marked-choice').last().locator('h2')).toHaveText('阅读顺序');
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
   await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
@@ -88,6 +89,23 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-panel')).toBeHidden();
   await page.locator('.marked-open-btn').click();
   await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
+  const replay = await page.evaluate(() => {
+    const frame = document.querySelector('#termModal .termstack iframe');
+    class ReadOnlyTerm {
+      constructor(options) { this.options = options; window.__markedReplay = this; }
+      open(host) { host.innerHTML = '<div class="xterm-screen" style="height:40px"></div>'; }
+      write(value) { this.ansi = value; }
+      dispose() { this.disposed = true; }
+    }
+    frame.contentWindow.term.constructor = ReadOnlyTerm;
+    frame.contentWindow.term.write = () => {};
+    mountMarkedReplyTerminals();
+    return { disabled: window.__markedReplay.options.disableStdin,
+      ansi: window.__markedReplay.ansi };
+  });
+  expect(replay.disabled).toBe(true);
+  expect(replay.ansi).toContain('\x1b[0;38;2;255;0;255;48;2;0;0;0m阅读顺序');
+  await expect(page.locator('.marked-item .marked-terminal-host .xterm-screen')).toHaveCount(1);
   await page.locator('.marked-item button').click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
 });

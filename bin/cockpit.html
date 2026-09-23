@@ -867,10 +867,20 @@
   .marked-item .readerdoc blockquote{margin:0 0 1.15em;padding-left:14px;border-left:2px solid var(--run);color:var(--ink-dim)}
   .marked-item .readerdoc a{color:var(--run);text-decoration:underline;text-underline-offset:2px}
   .marked-item .marked-terminal{margin:0;overflow:auto;white-space:pre;font:13px/1.55 var(--mono);background:#000;color:#e5e5e5;border-radius:6px;padding:18px 20px;tab-size:4}
+  .marked-item .marked-terminal-host{width:100%;min-height:20px;overflow:hidden;border-radius:6px}
+  .marked-item .marked-terminal-host:not(:empty)+.marked-terminal{display:none}
   .marked-item .marked-render-note{margin:0 0 12px;color:var(--ink-dim);font-size:11px}
+  .marked-choice .readerdoc{max-width:none;margin:0;padding:0;background:none;color:var(--ink);font:13px/1.6 var(--sans)}
+  .marked-choice .readerdoc p{margin:0 0 .7em}.marked-choice .readerdoc p:last-child{margin-bottom:0}
+  .marked-choice .readerdoc h1,.marked-choice .readerdoc h2,.marked-choice .readerdoc h3{margin:.5em 0;color:var(--run);font-size:14px}
+  .marked-choice .readerdoc pre{margin:.5em 0;padding:8px 10px;max-height:150px;overflow:hidden;font:11px/1.45 var(--mono)}
+  .marked-choice .readerdoc code{font:11px/1.5 var(--mono);color:var(--mr);background:color-mix(in srgb,var(--mr) 12%,transparent);border:1px solid color-mix(in srgb,var(--mr) 15%,transparent);border-radius:4px;padding:1px 4px}
+  .marked-choice .readerdoc pre code{padding:0;border:0;background:none;color:inherit}
+  .marked-choice .readerdoc ul{margin:.4em 0;padding-left:1.4em}
   @media(max-width:1400px){.marked-panel{width:100%}}
   @media(max-width:900px){.marked-panel-list{padding:18px}.marked-item{padding:18px}}
   .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
+  .marked-choice{white-space:normal}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
      terminal (mirror of the right resource dock) so the solid terminal keeps full size;
@@ -3412,12 +3422,24 @@
     const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
   }
-  function markedReplyHtml(src){
+  function markedReplyHtml(src,preview=false){
     const wrapper=document.createElement('div');wrapper.innerHTML=markdownHtml(src);
     wrapper.querySelectorAll('pre code').forEach(code=>{
       code.innerHTML=code.textContent.split('\n').map(codeTokens).join('\n');
     });
+    if(preview)wrapper.querySelectorAll('a').forEach(link=>{
+      const span=document.createElement('span');span.textContent=link.textContent;link.replaceWith(span);
+    });
     return wrapper.innerHTML;
+  }
+  function mountMarkedReplyTerminals(){
+    const m=document.getElementById('termModal'),panel=m?.querySelector('.marked-panel');
+    if(!panel||panel.hidden)return;
+    const sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'';
+    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    panel.querySelectorAll('.marked-terminal-host').forEach(host=>{
+      if(host.__markedSnapshot)MarkedReplyTerminal.mount(host,host.__markedSnapshot,frame);
+    });
   }
   async function loadMarkedReplies(){
     const m=document.getElementById('termModal'),cardId=currentReaderCard();if(!m)return;
@@ -3432,13 +3454,19 @@
       const rows=data.replies||[];button.hidden=!rows.length;
       button.querySelector('.marked-count').textContent=rows.length;
       panel.dataset.cardId=cardId;
+      list.querySelectorAll('.marked-terminal-host').forEach(MarkedReplyTerminal.dispose);
       list.innerHTML=rows.length?rows.map(row=>{
         let render='';
         try{render=MarkedReplyTerminal.render(JSON.parse(row.terminal_render_json),esc);}catch(_){}
-        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色</p>'+render:'<p class="marked-render-note">终端已没有这条回复的原色记录，以下按正文排版显示</p>'+markedReplyHtml(row.text)}</article>`;
+        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色 · 只读</p><div class="marked-terminal-host" data-render-id="'+esc(row.id)+'"></div>'+render:'<p class="marked-render-note">终端已没有这条回复的原色记录，以下按正文排版显示</p>'+markedReplyHtml(row.text)}</article>`;
       }).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
+      rows.forEach(row=>{
+        if(!row.terminal_render_json)return;
+        try{const host=list.querySelector(`[data-render-id="${cssEsc(row.id)}"]`);if(host)host.__markedSnapshot=JSON.parse(row.terminal_render_json);}catch(_){}
+      });
       list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
       if(!rows.length)panel.hidden=true;
+      requestAnimationFrame(mountMarkedReplyTerminals);
       return true;
     }catch(_){if(requestSeq===_markedLoadSeq){button.hidden=true;panel.hidden=true;}return false;}
   }
@@ -3459,21 +3487,24 @@
       const terminal_snapshot=MarkedReplyTerminal.snapshot(frame);
       const result=await markedRequest('/api/marked-replies/mark',
         {card_id:cardId,conversation_id:conversationId,source_index:index,terminal_snapshot});
-      if(currentReaderCard()===cardId){const m=document.getElementById('termModal');const loaded=await loadMarkedReplies();if(loaded&&currentReaderCard()===cardId)m.querySelector('.marked-panel').hidden=false;}
+      if(currentReaderCard()===cardId){const m=document.getElementById('termModal');const loaded=await loadMarkedReplies();if(loaded&&currentReaderCard()===cardId){m.querySelector('.marked-panel').hidden=false;requestAnimationFrame(mountMarkedReplyTerminals);}}
       toast(result.reply&&result.reply.terminal_render_json?'已标记，保留了终端原色':'已标记；终端已没有这条回复的原色记录');
     }catch(error){toast('标记失败：'+error.message);}
   }
   function chooseMarkedReply(cardId,selection,result){
     const dlg=document.createElement('div');dlg.id='markReplyDialog';dlg.className='histmask';
-    dlg.innerHTML=`<div class="histbox" style="max-width:600px"><div class="histhead"><b>${result.matched?'找到多条匹配回复':'请选择要标记的 AI 回复'}</b><button class="btn" id="markReplyClose">关闭</button></div><div class="histbody"><div class="marked-choices"></div><button class="btn marked-more" hidden>加载更早的回复</button></div></div>`;
+    dlg.innerHTML=`<div class="histbox" style="max-width:760px"><div class="histhead"><b>${result.matched?'找到多条匹配回复':'请选择要标记的 AI 回复'}</b><button class="btn" id="markReplyClose">关闭</button></div><div class="histbody"><div class="marked-choices"></div><button class="btn marked-more" hidden>加载更早的回复</button></div></div>`;
     document.body.appendChild(dlg);dlg.onclick=e=>{if(e.target===dlg)dlg.remove();};
     dlg.querySelector('#markReplyClose').onclick=()=>dlg.remove();
     const choices=dlg.querySelector('.marked-choices'),more=dlg.querySelector('.marked-more');
     function appendPage(page){
       for(const item of page.candidates){
-        const button=document.createElement('button');button.className='marked-choice';
-        button.textContent=item.preview+(item.preview.length>=500?'…':'');
-        button.onclick=()=>{dlg.remove();void saveMarkedReply(cardId,page.conversation_id,item.source_index);};
+        const button=document.createElement('div');button.className='marked-choice';
+        button.setAttribute('role','button');button.tabIndex=0;
+        button.innerHTML=markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true);
+        const pick=()=>{dlg.remove();void saveMarkedReply(cardId,page.conversation_id,item.source_index);};
+        button.onclick=pick;
+        button.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick();}};
         choices.appendChild(button);
       }
       more.hidden=page.next_offset==null;more.dataset.offset=page.next_offset??'';

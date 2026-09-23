@@ -149,6 +149,9 @@ def test_terminal_colors_are_saved_only_for_matching_complete_reply(tmp_path, mo
     assert _marked_reply_terminal.verified_snapshot("## 阅读顺序\n先看入口，再看状态机。", bad) is None
     bad["rows"][0][0][1] = "red;position:fixed"
     assert _marked_reply_terminal.verified_snapshot("different terminal text", bad) is None
+    bad["rows"][0][0][1] = "#ffffff"
+    bad["rows"][0][0][0] = "different\x1b[31m terminal text"
+    assert _marked_reply_terminal.verified_snapshot("different terminal text", bad) is None
     growing = {"source": "xterm-buffer", "rows": [
         [["先看入口", "#ffffff", "#000000", False, False, False]],
         [["先看入口，再看状态机。", "#ffcc00", "#000000", False, False, False]],

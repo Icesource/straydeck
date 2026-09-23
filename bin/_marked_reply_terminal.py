@@ -35,6 +35,7 @@ def verified_snapshot(reply_text: str, candidate: object) -> str | None:
         for run in row:
             if (not isinstance(run, list) or len(run) != 6
                     or not isinstance(run[0], str) or len(run[0]) > 500
+                    or any(ord(char) < 32 or ord(char) == 127 for char in run[0])
                     or not all(isinstance(x, str) and _COLOR.fullmatch(x)
                                for x in run[1:3])
                     or not all(type(x) is bool for x in run[3:])):
