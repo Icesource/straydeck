@@ -7,6 +7,7 @@ const WORKBENCH_STATE = fs.readFileSync(path.resolve(__dirname, '../../../bin/wo
 const WORKLINE_UI = fs.readFileSync(path.resolve(__dirname, '../../../bin/workline-ui.js'), 'utf8');
 const WORKSET = fs.readFileSync(path.resolve(__dirname, '../../island/workset.js'), 'utf8');
 const DELIVERY_MAP = fs.readFileSync(path.resolve(__dirname, '../../../bin/delivery-map-ui.js'), 'utf8');
+const TERMINAL_RENDER = fs.readFileSync(path.resolve(__dirname, '../../../bin/marked-reply-terminal.js'), 'utf8');
 
 test.use({ viewport: { width: 1512, height: 945 } });
 
@@ -18,6 +19,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
     if (pathname === '/workline-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKLINE_UI });
     if (pathname.endsWith('/workset.js')) return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKSET });
     if (pathname === '/delivery-map-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: DELIVERY_MAP });
+    if (pathname === '/marked-reply-terminal.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: TERMINAL_RENDER });
     return route.fulfill({ status: 204, body: '' });
   });
   await page.addInitScript(() => {
@@ -38,8 +40,10 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
             : [{ source_index: 12, preview: '较新的回复' }] });
       }
       if (pathname === '/api/marked-replies/mark') {
+        const submitted = JSON.parse(options.body || '{}');
         if (!replies.length) replies.push({ id: 'reply-one', card_id: 'card-one',
           text: '## 阅读顺序\n\n先看入口，然后看**状态机**。\n\n```js\nconst next = 1;\n```\n\n<img src=x onerror=alert(1)>',
+          terminal_render_json: submitted.terminal_snapshot ? JSON.stringify(submitted.terminal_snapshot) : null,
           created_at: '2026-09-23T12:00:00Z' });
         return ok({ reply: replies[0] });
       }
@@ -52,6 +56,21 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await page.goto('http://stray.test/');
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
   await page.evaluate(() => window.openTerminal(null, 'sid-one'));
+  await page.evaluate(() => {
+    const frame = document.querySelector('#termModal .termstack iframe');
+    const cell = (chars, color) => ({ getChars: () => chars, isFgRGB: () => true,
+      getFgColor: () => color, isFgPalette: () => false, isBgRGB: () => false,
+      isBgPalette: () => false, isBold: () => false, isItalic: () => false,
+      isUnderline: () => false });
+    const lines = [
+      [cell('阅读顺序', 0x00ff00)],
+      [cell('先看入口，然后看状态机。', 0xffcc00)],
+    ];
+    frame.contentWindow.term = { cols: 1, rows: 2, options: { theme: { background: '#000000' } },
+      onRender: () => ({ dispose() {} }),
+      buffer: { active: { viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
+    MarkedReplyTerminal.attach(frame);
+  });
   await expect(page.locator('.term-mark-btn')).toBeVisible();
   await page.locator('.term-mark-btn').click();
   await expect(page.locator('.marked-choice')).toHaveCount(1);
@@ -59,15 +78,13 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice')).toHaveCount(2);
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
-  await expect(page.locator('.marked-item h2')).toHaveText('阅读顺序');
-  await expect(page.locator('.marked-item pre code')).toHaveText('const next = 1;');
-  await expect(page.locator('.marked-item pre .tok-kw')).toHaveText('const');
-  await expect(page.locator('.marked-item strong')).toHaveText('状态机');
+  await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
+  await expect(page.locator('.marked-item .marked-terminal span').first()).toHaveCSS('color', 'rgb(0, 255, 0)');
   await expect(page.locator('.marked-item img')).toHaveCount(0);
   await page.locator('.marked-panel-head button').click();
   await expect(page.locator('.marked-panel')).toBeHidden();
   await page.locator('.marked-open-btn').click();
-  await expect(page.locator('.marked-item .readerdoc')).toContainText('先看入口，然后看状态机');
+  await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
   await page.locator('.marked-item button').click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
 });

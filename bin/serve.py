@@ -74,6 +74,7 @@ COCKPIT_FILE = REPO_ROOT / "bin" / "cockpit.html"  # DD-015 cockpit (live, real 
 WORKBENCH_STATE_FILE = REPO_ROOT / "bin" / "workbench-state.js"
 DELIVERY_MAP_UI_FILE = REPO_ROOT / "bin" / "delivery-map-ui.js"
 WORKLINE_UI_FILE = REPO_ROOT / "bin" / "workline-ui.js"
+MARKED_REPLY_TERMINAL_FILE = REPO_ROOT / "bin" / "marked-reply-terminal.js"
 MOBILE_FILE = REPO_ROOT / "bin" / "mobile.html"    # DD-040 mobile triage (/m)
 ISLAND_FILE = REPO_ROOT / "desktop" / "island" / "index.html"
 COMPANION_DIR = REPO_ROOT / "chrome-extension"
@@ -97,6 +98,10 @@ try:
     import _marked_replies
 except ImportError:
     _marked_replies = None
+try:
+    import _marked_reply_terminal
+except ImportError:
+    _marked_reply_terminal = None
 try:
     import _attention
 except Exception as _attention_import_error:
@@ -6546,8 +6551,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(404, {"error": "transcript not found"})
         if not row:
             return self._reply(409, {"error": "reply no longer available"})
+        terminal_render = (_marked_reply_terminal.verified_snapshot(
+            row["text"], body.get("terminal_snapshot"))
+            if _marked_reply_terminal is not None else None)
         saved = store.save_marked_reply(card_id, conversation_id,
-                                        source_index, row["text"])
+                                        source_index, row["text"], terminal_render)
         return self._reply(200, {"reply": saved}) if saved else self._reply(
             404, {"error": "card not found"})
 
@@ -7818,6 +7826,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path == "/workline-ui.js":
             return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
+        if path == "/marked-reply-terminal.js":
+            return self._serve_file(MARKED_REPLY_TERMINAL_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
             return self._serve_file(MOBILE_FILE, "text/html")  # DD-040 mobile triage view
         if path == "/prototype/island":
@@ -7913,6 +7923,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             if path == "/api/upload-image" and length > 12 * 1024 * 1024:
                 return self._reply(413, {"error": "image too large", "max_bytes": UPLOAD_MAX_BYTES})
+            if path == "/api/marked-replies/mark" and length > 2 * 1024 * 1024:
+                return self._reply(413, {"error": "terminal snapshot too large"})
             raw = self.rfile.read(length) if length else b""
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception:

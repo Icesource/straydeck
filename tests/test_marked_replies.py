@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
 import _marked_replies  # noqa: E402
+import _marked_reply_terminal  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("serve_marked_replies", ROOT / "bin" / "serve.py")
 serve = importlib.util.module_from_spec(_spec)
@@ -118,6 +119,44 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     assert store.marked_replies(card_id) == []
 
 
+def test_terminal_colors_are_saved_only_for_matching_complete_reply(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    card_id = store.create_card(agent="claude", idempotency_key="colored-mark",
+                                launch_token="colored-token", open_tab=False)["card_id"]
+    transcript = tmp_path / "colored.jsonl"
+    _write(transcript, [{"type": "user", "message": {"content": "read"}},
+                        {"type": "assistant", "message": {
+                            "content": "## 阅读顺序\n先看入口，再看状态机。"}}])
+    conversation_id = store.bind_session(
+        sid="colored-sid", agent="claude", launch_token="colored-token",
+        transcript_path=str(transcript))["conversation_id"]
+    snapshot = {"source": "xterm-buffer", "rows": [
+        [["阅读顺序", "#00ff00", "#000000", True, False, False]],
+        [["先看入口，再看状态机。", "#ffcc00", "#000000", False, False, False]],
+    ]}
+    body = {"card_id": card_id, "conversation_id": conversation_id,
+            "source_index": 1, "terminal_snapshot": snapshot}
+    status, result = _handler()._mark_reply(body)
+    assert status == 200
+    assert result["reply"]["terminal_render_json"]
+    assert "#00ff00" in store.marked_replies(card_id)[0]["terminal_render_json"]
+    assert store.marked_replies(card_id)[0]["text"] == "## 阅读顺序\n先看入口，再看状态机。"
+    bad = {"source": "xterm-buffer", "rows": [
+        [["different terminal text", "#00ff00", "#000000", False, False, False]]
+    ]}
+    assert _marked_reply_terminal.verified_snapshot("## 阅读顺序\n先看入口，再看状态机。", bad) is None
+    bad["rows"][0][0][1] = "red;position:fixed"
+    assert _marked_reply_terminal.verified_snapshot("different terminal text", bad) is None
+    growing = {"source": "xterm-buffer", "rows": [
+        [["先看入口", "#ffffff", "#000000", False, False, False]],
+        [["先看入口，再看状态机。", "#ffcc00", "#000000", False, False, False]],
+    ]}
+    complete = _marked_reply_terminal.verified_snapshot("先看入口，再看状态机。", growing)
+    assert complete and "#ffffff" not in complete and "#ffcc00" in complete
+
+
 def test_delete_tombstone_removes_saved_reply_bytes(tmp_path):
     from _control_plane import Store
 
@@ -153,5 +192,25 @@ def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
         assert False, "ordinary hooks must not migrate production schema"
     store.initialize(allow_migrate=True)
     with store.connection() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 15
         assert con.execute("SELECT count(*) FROM marked_replies").fetchone()[0] == 0
+
+
+def test_existing_marks_survive_terminal_render_column_migration(tmp_path):
+    from _control_plane import ControlPlaneError, Store
+
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize(allow_migrate=True)
+    with store.transaction() as con:
+        con.execute("ALTER TABLE marked_replies DROP COLUMN terminal_render_json")
+        con.execute("PRAGMA user_version=14")
+    try:
+        store.initialize()
+    except ControlPlaneError:
+        pass
+    else:
+        assert False, "ordinary hook must not migrate a live database"
+    store.initialize(allow_migrate=True)
+    with store.connection() as con:
+        columns = {row[1] for row in con.execute("PRAGMA table_info(marked_replies)")}
+        assert "terminal_render_json" in columns

@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -609,6 +609,7 @@ class Store:
                       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                       source_index INTEGER NOT NULL,
                       text TEXT NOT NULL,
+                      terminal_render_json TEXT,
                       created_at TEXT NOT NULL,
                       UNIQUE(card_id, conversation_id, source_index)
                     );
@@ -1283,6 +1284,17 @@ class Store:
                 """)
                 con.execute("PRAGMA user_version=14")
                 version = 14
+            if version < 15:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                columns = {row["name"] for row in con.execute(
+                    "PRAGMA table_info(marked_replies)")}
+                if "terminal_render_json" not in columns:
+                    con.execute("ALTER TABLE marked_replies ADD COLUMN terminal_render_json TEXT")
+                con.execute("PRAGMA user_version=15")
+                version = 15
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -4227,7 +4239,8 @@ class Store:
                 "ORDER BY m.created_at DESC,m.id DESC", (card_id,))]
 
     def save_marked_reply(self, card_id: str, conversation_id: str,
-                          source_index: int, text: str) -> dict[str, Any] | None:
+                          source_index: int, text: str,
+                          terminal_render_json: str | None = None) -> dict[str, Any] | None:
         self.initialize()
         with self.transaction() as con:
             owner = con.execute(
@@ -4240,10 +4253,18 @@ class Store:
             reply_id = "reply::" + str(uuid.uuid4())
             con.execute(
                 "INSERT OR IGNORE INTO marked_replies "
-                "(id,card_id,conversation_id,source_index,text,created_at) "
-                "VALUES(?,?,?,?,?,?)",
-                (reply_id, card_id, conversation_id, source_index, text, _now()),
+                "(id,card_id,conversation_id,source_index,text,terminal_render_json,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (reply_id, card_id, conversation_id, source_index, text,
+                 terminal_render_json, _now()),
             )
+            if terminal_render_json:
+                con.execute(
+                    "UPDATE marked_replies SET terminal_render_json=? "
+                    "WHERE card_id=? AND conversation_id=? AND source_index=? "
+                    "AND terminal_render_json IS NULL",
+                    (terminal_render_json, card_id, conversation_id, source_index),
+                )
             row = con.execute(
                 "SELECT * FROM marked_replies WHERE card_id=? AND conversation_id=? "
                 "AND source_index=?", (card_id, conversation_id, source_index),

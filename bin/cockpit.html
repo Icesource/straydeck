@@ -866,6 +866,8 @@
   .marked-item .readerdoc pre .tok-kw{color:var(--cr)}.marked-item .readerdoc pre .tok-str{color:var(--done)}.marked-item .readerdoc pre .tok-comment{color:var(--ink-faint)}.marked-item .readerdoc pre .tok-num{color:var(--needs)}
   .marked-item .readerdoc blockquote{margin:0 0 1.15em;padding-left:14px;border-left:2px solid var(--run);color:var(--ink-dim)}
   .marked-item .readerdoc a{color:var(--run);text-decoration:underline;text-underline-offset:2px}
+  .marked-item .marked-terminal{margin:0;overflow:auto;white-space:pre;font:13px/1.55 var(--mono);background:#000;color:#e5e5e5;border-radius:6px;padding:18px 20px;tab-size:4}
+  .marked-item .marked-render-note{margin:0 0 12px;color:var(--ink-dim);font-size:11px}
   @media(max-width:1400px){.marked-panel{width:100%}}
   @media(max-width:900px){.marked-panel-list{padding:18px}.marked-item{padding:18px}}
   .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
@@ -1257,6 +1259,7 @@
 <script src="../desktop/island/workset.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
+<script src="marked-reply-terminal.js"></script>
 <body>
   <div class="connbar" id="connbar" hidden>⚠ 与 serve 失联 —— 卡片状态可能已过期(stale)。重启 serve 后自动恢复。</div>
   <div class="topbar">
@@ -3429,7 +3432,11 @@
       const rows=data.replies||[];button.hidden=!rows.length;
       button.querySelector('.marked-count').textContent=rows.length;
       panel.dataset.cardId=cardId;
-      list.innerHTML=rows.length?rows.map(row=>`<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${markedReplyHtml(row.text)}</article>`).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
+      list.innerHTML=rows.length?rows.map(row=>{
+        let render='';
+        try{render=MarkedReplyTerminal.render(JSON.parse(row.terminal_render_json),esc);}catch(_){}
+        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色</p>'+render:markedReplyHtml(row.text)}</article>`;
+      }).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
       list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
       if(!rows.length)panel.hidden=true;
       return true;
@@ -3447,9 +3454,13 @@
   }
   async function saveMarkedReply(cardId,conversationId,index){
     try{
-      await markedRequest('/api/marked-replies/mark',{card_id:cardId,conversation_id:conversationId,source_index:index});
+      const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'';
+      const frame=m&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+      const terminal_snapshot=MarkedReplyTerminal.snapshot(frame);
+      const result=await markedRequest('/api/marked-replies/mark',
+        {card_id:cardId,conversation_id:conversationId,source_index:index,terminal_snapshot});
       if(currentReaderCard()===cardId){const m=document.getElementById('termModal');const loaded=await loadMarkedReplies();if(loaded&&currentReaderCard()===cardId)m.querySelector('.marked-panel').hidden=false;}
-      toast('已标记这次 AI 回复');
+      toast(result.reply&&result.reply.terminal_render_json?'已标记，保留了终端原色':'已标记；终端渲染内容不足，显示排版版本');
     }catch(error){toast('标记失败：'+error.message);}
   }
   function chooseMarkedReply(cardId,selection,result){
@@ -3816,7 +3827,7 @@
           showTermError(brokenSid,String(brokenSid).indexOf('new-')===0?'新会话终端未能启动':'终端连接已失效','卡片与会话仍已保留。请重试终端；若仍失败，可使用“↻ 视图”仅重建 ttyd 显示层。');
           return;
         }
-        if(text){f.dataset.ready='1';WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
+        if(text){f.dataset.ready='1';MarkedReplyTerminal.attach(f);WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
           // Durable tabs are navigation identities, not an instruction to
           // attach every ttyd at startup. Once the user explicitly connects a
           // frame, keep that display client warm for this workbench lifetime.

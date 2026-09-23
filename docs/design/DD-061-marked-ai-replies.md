@@ -1,6 +1,6 @@
 # DD-061 卡片内标记 AI 回复
 
-**Status**: Implemented in feature worktree; reply picker accepted in isolated testbox
+**Status**: Implemented in feature worktree; terminal color capture ready for a new-reply acceptance pass
 **Date**: 2026-09-23
 **Depends on**: DD-059 的稳定 Card/Conversation 身份与 SQLite 控制面
 
@@ -22,12 +22,14 @@
 - **用户选择回复**：列表显示正文预览，保存时由服务端按 Conversation 和源位置重新读取全文。没有可见 AI 回复时明确失败。
 - **Card 拥有快照**：`marked_replies` 保存 `card_id + conversation_id + source_index`、完整正文和时间；来源组合唯一，重复标记幂等。快照使旧 transcript 不可读时仍可查看。删除卡片的墓碑命令同事务清理快照。
 
-`GET /api/marked-replies?card_id=…` 读取固定区；`POST /api/marked-replies/candidates` 接收卡片与选区；`POST /api/marked-replies/mark` 接收卡片、Conversation 和候选位置；`POST /api/marked-replies/unmark` 接收卡片与标记 id。保存接口不接受客户端正文作为事实。
+`GET /api/marked-replies?card_id=…` 读取固定区；`POST /api/marked-replies/candidates` 接收卡片与选区；`POST /api/marked-replies/mark` 接收卡片、Conversation、候选位置和可选终端渲染快照；`POST /api/marked-replies/unmark` 接收卡片与标记 id。保存接口不接受客户端正文作为事实。
 
 ## 3. 展示与失败处理
 
-工作面头部始终提供标记动作，在有快照时显示「已标记」数量。固定面板与 Reader 分开，切换卡片后重新读取对应卡片的数据。回复按安全转义后的 Markdown 段落、标题、列表和代码块排版，并用工作面的颜色 token 区分标题、强调、行内代码和代码语法；原始 transcript 不含终端 ANSI 着色，固定区按文本语义重新上色。面板只有一层纵向滚动，宽屏阅读区可占 760px，较窄工作面以整块阅读区呈现。transcript 不可读时无法新增标记，已有快照仍可读；接口失败显示错误，不留下仅存在于浏览器内存的假标记。
+工作面头部始终提供标记动作，在有快照时显示「已标记」数量。固定面板与 Reader 分开，切换卡片后重新读取对应卡片的数据。嵌入式 ttyd 的 xterm 渲染事件把近期屏幕字符、前景色、背景色及字形记录在有限的浏览器内存里；新标记时连同来源位置提交。服务端仅保留与原回复文字充分吻合的行，按来源顺序组成终端原色快照，颜色字段只接受十六进制色值。旧标记、终端未连接或覆盖不完整时，仍显示安全转义的 Markdown 排版版本，并明确提示颜色未保存；不能把推测颜色称为终端原色。快照不代替 SQLite 中的 transcript 正文，不跨浏览器刷新回填旧回复。
+
+固定面板只有一层纵向滚动，宽屏阅读区可占 760px，较窄工作面以整块阅读区呈现。transcript 不可读时无法新增标记，已有快照仍可读；接口失败显示错误，不留下仅存在于浏览器内存的假标记。
 
 ## 4. 验证
 
-Python 测试覆盖两种 Agent 的可见回复、工具输出排除、分页到最早回复、长正文、幂等、`/clear` 后保留、归档及删除；Playwright 覆盖无终端选区时选择较早回复并保存到固定区。隔离 Docker 看板使用一条复制的真实 Codex 会话验收；未触及生产 `9876`。
+Python 测试覆盖两种 Agent 的可见回复、工具输出排除、分页到最早回复、长正文、幂等、颜色验证、schema 迁移、`/clear` 后保留、归档及删除；Playwright 覆盖无终端选区时选择较早回复、采集 xterm 色值并保存到固定区。隔离 Docker 看板用于新回复的实际配色验收；未触及生产 `9876`。
