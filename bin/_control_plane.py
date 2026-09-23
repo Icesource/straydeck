@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -602,6 +602,18 @@ class Store:
                       updated_at TEXT NOT NULL,
                       PRIMARY KEY(card_id, resource_id)
                     );
+
+                    CREATE TABLE marked_replies (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                      source_index INTEGER NOT NULL,
+                      text TEXT NOT NULL,
+                      created_at TEXT NOT NULL,
+                      UNIQUE(card_id, conversation_id, source_index)
+                    );
+                    CREATE INDEX marked_replies_card_idx
+                      ON marked_replies(card_id, created_at);
 
                     CREATE TABLE resource_dependency_overrides (
                       card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -1251,6 +1263,26 @@ class Store:
                 )
                 con.execute("PRAGMA user_version=13")
                 version = 13
+            if version < 14:
+                if not allow_migrate:
+                    raise ControlPlaneError(
+                        f"control plane schema {version} requires explicit "
+                        f"migration to {SCHEMA_VERSION}")
+                con.executescript("""
+                    CREATE TABLE IF NOT EXISTS marked_replies (
+                      id TEXT PRIMARY KEY,
+                      card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                      source_index INTEGER NOT NULL,
+                      text TEXT NOT NULL,
+                      created_at TEXT NOT NULL,
+                      UNIQUE(card_id, conversation_id, source_index)
+                    );
+                    CREATE INDEX IF NOT EXISTS marked_replies_card_idx
+                      ON marked_replies(card_id, created_at);
+                """)
+                con.execute("PRAGMA user_version=14")
+                version = 14
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1553,6 +1585,8 @@ class Store:
                 self._write_projection(con, card_id, next_projection, now)
 
             if event_type == "CardDeleted":
+                if next_projection.deleted_at:
+                    con.execute("DELETE FROM marked_replies WHERE card_id=?", (card_id,))
                 con.execute(
                     "INSERT OR IGNORE INTO cleanup_jobs"
                     "(card_id,state,attempts,created_at,updated_at) "
@@ -4171,6 +4205,64 @@ class Store:
         with self.connection() as con:
             row = con.execute("SELECT card_id FROM sessions WHERE sid=?", (sid,)).fetchone()
             return row["card_id"] if row else None
+
+    def marked_reply_source(self, card_id: str, conversation_id: str | None = None) -> dict[str, Any] | None:
+        """Resolve only a live Card's persisted Conversation transcript."""
+        self.initialize()
+        with self.connection() as con:
+            row = con.execute(
+                "SELECT v.id AS conversation_id,v.agent,v.transcript_path "
+                "FROM cards c JOIN conversations v ON v.id=COALESCE(?,c.current_conversation_id) "
+                "AND v.card_id=c.id WHERE c.id=? AND c.deleted_at IS NULL",
+                (conversation_id, card_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def marked_replies(self, card_id: str) -> list[dict[str, Any]]:
+        self.initialize()
+        with self.connection() as con:
+            return [dict(row) for row in con.execute(
+                "SELECT m.* FROM marked_replies m JOIN cards c ON c.id=m.card_id "
+                "WHERE m.card_id=? AND c.deleted_at IS NULL "
+                "ORDER BY m.created_at DESC,m.id DESC", (card_id,))]
+
+    def save_marked_reply(self, card_id: str, conversation_id: str,
+                          source_index: int, text: str) -> dict[str, Any] | None:
+        self.initialize()
+        with self.transaction() as con:
+            owner = con.execute(
+                "SELECT 1 FROM conversations v JOIN cards c ON c.id=v.card_id "
+                "WHERE c.id=? AND v.id=? AND c.deleted_at IS NULL",
+                (card_id, conversation_id),
+            ).fetchone()
+            if not owner:
+                return None
+            reply_id = "reply::" + str(uuid.uuid4())
+            con.execute(
+                "INSERT OR IGNORE INTO marked_replies "
+                "(id,card_id,conversation_id,source_index,text,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (reply_id, card_id, conversation_id, source_index, text, _now()),
+            )
+            row = con.execute(
+                "SELECT * FROM marked_replies WHERE card_id=? AND conversation_id=? "
+                "AND source_index=?", (card_id, conversation_id, source_index),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def remove_marked_reply(self, card_id: str, reply_id: str) -> bool:
+        self.initialize()
+        with self.transaction() as con:
+            row = con.execute(
+                "SELECT 1 FROM cards WHERE id=? AND deleted_at IS NULL",
+                (card_id,),
+            ).fetchone()
+            if not row:
+                return False
+            return con.execute(
+                "DELETE FROM marked_replies WHERE id=? AND card_id=?",
+                (reply_id, card_id),
+            ).rowcount > 0
 
     def card_session_ids(self, identity: str) -> tuple[str, list[str]] | None:
         """Resolve a Card/Session alias and return only its ordered Session ids.

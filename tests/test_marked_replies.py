@@ -1,0 +1,147 @@
+"""A saved reply belongs to its Card and comes from visible transcript text."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "bin"))
+import _marked_replies  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("serve_marked_replies", ROOT / "bin" / "serve.py")
+serve = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(serve)
+
+
+def _write(path, rows):
+    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n")
+
+
+def _handler(path="/"):
+    handler = object.__new__(serve.Handler)
+    handler.path = path
+    handler._reply = lambda status, body: (status, body)
+    return handler
+
+
+def test_claude_groups_full_reply_and_skips_tool_output(tmp_path):
+    path = tmp_path / "claude.jsonl"
+    _write(path, [
+        {"type": "user", "message": {"content": "走读代码"}},
+        {"type": "assistant", "uuid": "a1", "message": {"content": [
+            {"type": "text", "text": "先读入口"}, {"type": "tool_use", "name": "Read"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "secret"}]}},
+        {"type": "assistant", "uuid": "a2", "message": {"content": [
+            {"type": "text", "text": "再读状态机"}]}},
+        {"type": "user", "message": {"content": "为什么？"}},
+        {"type": "assistant", "uuid": "a3", "message": {"content": [
+            {"type": "text", "text": "因为状态由 SQLite 拥有"}]}},
+    ])
+    rows = _marked_replies.replies(path, "claude")
+    assert rows == [
+        {"source_index": 1, "text": "先读入口\n\n再读状态机"},
+        {"source_index": 5, "text": "因为状态由 SQLite 拥有"},
+    ]
+    assert _marked_replies.candidates(rows, "再读 状态机") == ([rows[0]], True)
+    duplicate = rows + [{"source_index": 9, "text": "再读状态机，继续"}]
+    matches, matched = _marked_replies.candidates(duplicate, "再读状态机")
+    assert matched and [row["source_index"] for row in matches] == [9, 1]
+    recent, matched = _marked_replies.candidates(duplicate, "终端格式与原文不同")
+    assert not matched and recent[0]["source_index"] == 9
+
+
+def test_codex_visible_messages_exclude_response_item_and_dedupe(tmp_path):
+    path = tmp_path / "rollout.jsonl"
+    _write(path, [
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "带我走读"}},
+        {"type": "event_msg", "payload": {"type": "agent_message", "message": "先看入口"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": "不应重复"}]}},
+        {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+            "type": "AgentMessage", "content": [{"type": "Text", "text": "先看入口"}]}}},
+        {"type": "event_msg", "payload": {"type": "agent_message", "message": "然后看状态"}},
+    ])
+    assert _marked_replies.replies(path, "codex") == [
+        {"source_index": 1, "text": "先看入口\n\n然后看状态"}]
+
+
+def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    created = store.create_card(agent="claude", idempotency_key="mark-reply",
+                                launch_token="mark-token", open_tab=False)
+    card_id = created["card_id"]
+    path = tmp_path / "original.jsonl"
+    full = "阅读顺序：\n" + "状态机、资源、界面。\n" * 180
+    _write(path, [{"type": "user", "message": {"content": "走读"}},
+                  {"type": "assistant", "uuid": "reply-one", "message": {
+                      "content": [{"type": "text", "text": full}]}}])
+    bound = store.bind_session(sid="conversation-one", agent="claude",
+                               launch_token="mark-token", transcript_path=str(path))
+    conversation_id = bound["conversation_id"]
+    status, found = _handler()._marked_reply_candidates({
+        "card_id": card_id, "selection": "状态机、资源、界面。"})
+    assert status == 200 and found["matched"]
+    assert found["candidates"][0]["source_index"] == 1
+    assert len(found["candidates"][0]["preview"]) == 500
+
+    body = {"card_id": card_id, "conversation_id": conversation_id, "source_index": 1,
+            "text": "client text must not be stored"}
+    assert _handler()._mark_reply(body)[0] == 200
+    assert _handler()._mark_reply(body)[0] == 200
+    saved = store.marked_replies(card_id)
+    assert len(saved) == 1 and saved[0]["text"] == full
+
+    second = tmp_path / "cleared.jsonl"
+    _write(second, [{"type": "user", "message": {"content": "新话题"}}])
+    store.bind_session(sid="conversation-two", agent="claude", card_id=card_id,
+                       source="clear", transcript_path=str(second))
+    assert store.marked_replies(card_id)[0]["text"] == full
+    store.set_work_state(card_id, "archived")
+    assert store.marked_replies(card_id)[0]["text"] == full
+    assert _handler()._unmark_reply({"card_id": card_id,
+                                     "reply_id": saved[0]["id"]}) == (200, {"removed": True})
+    assert store.marked_replies(card_id) == []
+
+
+def test_delete_tombstone_removes_saved_reply_bytes(tmp_path):
+    from _control_plane import Store
+
+    store = Store(tmp_path / "control-plane.sqlite")
+    card_id = store.create_card(agent="claude", idempotency_key="delete-mark",
+                                launch_token="delete-mark-token", open_tab=False)["card_id"]
+    transcript = tmp_path / "reply.jsonl"
+    _write(transcript, [{"type": "user", "message": {"content": "hi"}},
+                        {"type": "assistant", "message": {"content": "keep this"}}])
+    conversation_id = store.bind_session(
+        sid="delete-mark-sid", agent="claude", launch_token="delete-mark-token",
+        transcript_path=str(transcript))["conversation_id"]
+    store.save_marked_reply(card_id, conversation_id, 1, "keep this")
+    store.set_work_state(card_id, "deleted")
+    with store.connection() as con:
+        assert con.execute("SELECT count(*) FROM marked_replies WHERE card_id=?",
+                           (card_id,)).fetchone()[0] == 0
+
+
+def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
+    from _control_plane import ControlPlaneError, Store
+
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize(allow_migrate=True)
+    with store.transaction() as con:
+        con.execute("DROP TABLE marked_replies")
+        con.execute("PRAGMA user_version=13")
+    try:
+        store.initialize()
+    except ControlPlaneError:
+        pass
+    else:
+        assert False, "ordinary hooks must not migrate production schema"
+    store.initialize(allow_migrate=True)
+    with store.connection() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert con.execute("SELECT count(*) FROM marked_replies").fetchone()[0] == 0

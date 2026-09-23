@@ -94,6 +94,10 @@ except Exception as _control_plane_import_error:
     print(f"[serve] control plane unavailable: {_control_plane_import_error}", file=sys.stderr)
     _control_plane = None
 try:
+    import _marked_replies
+except ImportError:
+    _marked_replies = None
+try:
     import _attention
 except Exception as _attention_import_error:
     print(f"[serve] attention inbox unavailable: {_attention_import_error}", file=sys.stderr)
@@ -4243,7 +4247,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "11-turn-interrupt-candidate"
+    PATCH_REV = "12-marked-reply-selection"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -4290,7 +4294,9 @@ def _ttyd_patched_index():
             # copy-on-select: the moment you finish a drag-selection it's on the
             # browser clipboard (so a bare drag → ⌘V works, no extra step).
             "t.onSelectionChange(function(){"
-            "var s='';try{s=t.getSelection();}catch(e){}if(s)cp(s);});"
+            "var s='';try{s=t.getSelection();}catch(e){}if(s)cp(s);"
+            "if(window.parent&&window.parent!==window){"
+            "window.parent.postMessage({type:'stray-reply-selection',selection:s.slice(0,1000)},'*');}});"
             # ⌘C (or Ctrl-Shift-C) WITH a selection → copy + swallow, so it doesn't
             # reach the app. Plain Ctrl-C (no selection, or no shift) falls through to
             # claude as SIGINT — interrupt must keep working.
@@ -6486,6 +6492,78 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                 t["text"] = t["text"][:2000] + " …(截断)"
         return self._reply(200, {"sid": sid, "turns": turns})
 
+    def _handle_marked_replies(self):
+        card_id = (parse_qs(urlparse(self.path).query).get("card_id") or [""])[0]
+        store = _control_store()
+        if not store:
+            return self._reply(503, {"error": "control plane unavailable"})
+        if not store.marked_reply_source(card_id):
+            # A card without its first Conversation may still have no marks.
+            card = store.card(card_id)
+            if not card or card.get("deleted_at"):
+                return self._reply(404, {"error": "card not found"})
+        return self._reply(200, {"card_id": card_id,
+                                 "replies": store.marked_replies(card_id)})
+
+    def _marked_reply_candidates(self, body: dict):
+        if _marked_replies is None:
+            return self._reply(503, {"error": "reply reader unavailable"})
+        card_id = str(body.get("card_id") or "")
+        selection = str(body.get("selection") or "")[:1000]
+        store = _control_store()
+        if not store:
+            return self._reply(503, {"error": "control plane unavailable"})
+        source = store.marked_reply_source(card_id)
+        if not source:
+            return self._reply(404, {"error": "conversation not found"})
+        try:
+            rows = _marked_replies.replies(source["transcript_path"], source["agent"])
+        except OSError:
+            return self._reply(404, {"error": "transcript not found"})
+        candidates, matched = _marked_replies.candidates(rows, selection)
+        return self._reply(200, {"card_id": card_id,
+                                 "conversation_id": source["conversation_id"],
+                                 "matched": matched,
+                                 "candidates": [{"source_index": row["source_index"],
+                                                 "preview": row["text"][:500]}
+                                                for row in candidates]})
+
+    def _mark_reply(self, body: dict):
+        if _marked_replies is None:
+            return self._reply(503, {"error": "reply reader unavailable"})
+        card_id = str(body.get("card_id") or "")
+        conversation_id = str(body.get("conversation_id") or "")
+        try:
+            source_index = int(body.get("source_index"))
+        except (ValueError, TypeError):
+            return self._reply(400, {"error": "bad source_index"})
+        store = _control_store()
+        if not store:
+            return self._reply(503, {"error": "control plane unavailable"})
+        source = store.marked_reply_source(card_id, conversation_id)
+        if not source:
+            return self._reply(404, {"error": "conversation not found"})
+        try:
+            row = next((r for r in _marked_replies.replies(
+                source["transcript_path"], source["agent"])
+                if r["source_index"] == source_index), None)
+        except OSError:
+            return self._reply(404, {"error": "transcript not found"})
+        if not row:
+            return self._reply(409, {"error": "reply no longer available"})
+        saved = store.save_marked_reply(card_id, conversation_id,
+                                        source_index, row["text"])
+        return self._reply(200, {"reply": saved}) if saved else self._reply(
+            404, {"error": "card not found"})
+
+    def _unmark_reply(self, body: dict):
+        store = _control_store()
+        if not store:
+            return self._reply(503, {"error": "control plane unavailable"})
+        card_id = str(body.get("card_id") or "")
+        reply_id = str(body.get("reply_id") or "")
+        return self._reply(200, {"removed": store.remove_marked_reply(card_id, reply_id)})
+
     @staticmethod
     def _parse_weekly_report(text):
         """从 DD-006 周报 markdown 提取 (一句话总结, [亮点标题...])。
@@ -7554,6 +7632,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/reader/resources": "_handle_reader_resources",
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
+        "/api/marked-replies": "_handle_marked_replies",
         "/api/delivery-map": "_handle_delivery_map",
         "/api/delivery-map/open-target": "_handle_delivery_open_target",
     }
@@ -7817,6 +7896,9 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/happy-register": "_handle_happy_register",
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
+        "/api/marked-replies/candidates": "_marked_reply_candidates",
+        "/api/marked-replies/mark": "_mark_reply",
+        "/api/marked-replies/unmark": "_unmark_reply",
         "/api/delivery-map/dependency": "_handle_delivery_dependency",
         "/api/delivery-map/resource": "_handle_delivery_resource",
         "/api/upload-image": "_handle_upload_image",

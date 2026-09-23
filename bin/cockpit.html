@@ -841,7 +841,15 @@
   .ws-cap .wsc-dot.needs{background:var(--needs)} .ws-cap .wsc-dot.idle{background:#3a3a44}
   .ws-cap .wsc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
   .ws-cap .wsc-hint{flex:none;font-size:14px;color:var(--ink-dim);line-height:1}
-  .termbox{background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
+  .termbox{position:relative;background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
+  .marked-panel{position:absolute;z-index:15;top:44px;right:0;bottom:0;width:min(430px,100%);display:flex;flex-direction:column;background:var(--bg-elev);border-left:1px solid var(--hair);box-shadow:-18px 0 45px rgba(0,0,0,.28)}
+  .marked-panel[hidden]{display:none}
+  .marked-panel-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--hair);font-size:13px}
+  .marked-panel-list{overflow:auto;flex:1;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .marked-item{border:1px solid var(--hair);border-radius:9px;padding:12px;background:var(--bg-row)}
+  .marked-item-head{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:8px;color:var(--ink-dim);font-size:11px}
+  .marked-item pre{white-space:pre-wrap;word-break:break-word;font:12px/1.6 var(--sans);color:var(--ink);margin:0;max-height:45vh;overflow:auto}
+  .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
      terminal (mirror of the right resource dock) so the solid terminal keeps full size;
@@ -3377,6 +3385,64 @@
     if(!tabs||tabs.dataset.dragWired)return; tabs.dataset.dragWired='1';
     tabs.addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){tabs.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
   }
+  let _selectedReplyText='';
+  let _markedLoadSeq=0;
+  async function markedRequest(path,body){
+    const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
+  }
+  async function loadMarkedReplies(){
+    const m=document.getElementById('termModal'),cardId=currentReaderCard();if(!m)return;
+    const requestSeq=++_markedLoadSeq;
+    const button=m.querySelector('.marked-open-btn'),panel=m.querySelector('.marked-panel'),list=m.querySelector('.marked-panel-list');
+    if(!cardId){button.hidden=true;panel.hidden=true;return false;}
+    try{
+      const r=await fetch(ORIGIN+'/api/marked-replies?card_id='+encodeURIComponent(cardId));
+      if(!r.ok)throw 0;const data=await r.json();
+      if(currentReaderCard()!==cardId||requestSeq!==_markedLoadSeq)return;
+      const rows=data.replies||[];button.hidden=!rows.length;
+      button.querySelector('.marked-count').textContent=rows.length;
+      panel.dataset.cardId=cardId;
+      list.innerHTML=rows.length?rows.map(row=>`<article class="marked-item"><div class="marked-item-head"><span>${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div><pre>${esc(row.text)}</pre></article>`).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
+      list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
+      if(!rows.length)panel.hidden=true;
+      return true;
+    }catch(_){if(requestSeq===_markedLoadSeq){button.hidden=true;panel.hidden=true;}return false;}
+  }
+  function toggleMarkedReplies(){
+    const m=document.getElementById('termModal'),panel=m&&m.querySelector('.marked-panel');
+    if(!panel||!currentReaderCard())return;
+    panel.hidden=!panel.hidden;
+    if(!panel.hidden)void loadMarkedReplies();
+  }
+  async function unmarkReply(cardId,replyId){
+    try{await markedRequest('/api/marked-replies/unmark',{card_id:cardId,reply_id:replyId});await loadMarkedReplies();}
+    catch(error){toast('取消标记失败：'+error.message);}
+  }
+  async function saveMarkedReply(cardId,conversationId,index){
+    try{
+      await markedRequest('/api/marked-replies/mark',{card_id:cardId,conversation_id:conversationId,source_index:index});
+      if(currentReaderCard()===cardId){_selectedReplyText='';const m=document.getElementById('termModal');m.querySelector('.term-mark-btn').hidden=true;const loaded=await loadMarkedReplies();if(loaded&&currentReaderCard()===cardId)m.querySelector('.marked-panel').hidden=false;}
+      toast('已标记这次 AI 回复');
+    }catch(error){toast('标记失败：'+error.message);}
+  }
+  function chooseMarkedReply(cardId,conversationId,candidates,matched){
+    const dlg=document.createElement('div');dlg.id='markReplyDialog';dlg.className='histmask';
+    dlg.innerHTML=`<div class="histbox" style="max-width:600px"><div class="histhead"><b>${matched?'找到多条匹配回复':'请选择要标记的 AI 回复'}</b><button class="btn" id="markReplyClose">关闭</button></div><div class="histbody">${candidates.map((item,i)=>`<button class="marked-choice" data-choice="${i}">${esc(item.preview)}${item.preview.length>=500?'…':''}</button>`).join('')}</div></div>`;
+    document.body.appendChild(dlg);dlg.onclick=e=>{if(e.target===dlg)dlg.remove();};
+    dlg.querySelector('#markReplyClose').onclick=()=>dlg.remove();
+    dlg.querySelectorAll('[data-choice]').forEach(button=>button.onclick=()=>{const item=candidates[Number(button.dataset.choice)];dlg.remove();void saveMarkedReply(cardId,conversationId,item.source_index);});
+  }
+  async function markSelectedReply(){
+    const cardId=currentReaderCard(),selection=_selectedReplyText;if(!cardId||!selection)return;
+    try{
+      const result=await markedRequest('/api/marked-replies/candidates',{card_id:cardId,selection});
+      if(currentReaderCard()!==cardId)return;
+      if(!result.candidates.length){toast('当前对话没有可标记的 AI 回复');return;}
+      if(result.matched&&result.candidates.length===1){await saveMarkedReply(cardId,result.conversation_id,result.candidates[0].source_index);return;}
+      chooseMarkedReply(cardId,result.conversation_id,result.candidates,result.matched);
+    }catch(error){toast('查找回复失败：'+error.message);}
+  }
   function getTermModal(){
     let m=document.getElementById('termModal');
     if(!m){ m=document.createElement('div'); m.id='termModal'; m.className='termmask';
@@ -3384,7 +3450,7 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="surface-card-title"></span><span class="tsp"></span><span class="reader-count"></span><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden aria-live="polite"><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div><button class="tl-action" hidden onclick="retryTermFromLoading()">重试终端</button></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="surface-card-title"></span><span class="tsp"></span><span class="reader-count"></span><button class="btn term-mark-btn" hidden${_dn} onclick="markSelectedReply()">标记选中回复</button><button class="btn marked-open-btn" hidden${_dn} onclick="toggleMarkedReplies()">已标记 <span class="marked-count">0</span></button><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden aria-live="polite"><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div><button class="tl-action" hidden onclick="retryTermFromLoading()">重试终端</button></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div><section class="marked-panel" hidden><div class="marked-panel-head"><b>已标记的 AI 回复</b><button class="btn" onclick="toggleMarkedReplies()">收起</button></div><div class="marked-panel-list"></div></section></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       // Side rails are real parts of the work surface. Keep all blank/header
       // clicks inside them so neither the DOM backdrop nor native shell can
@@ -4660,6 +4726,7 @@
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    if(changed){_selectedReplyText='';m.querySelector('.term-mark-btn').hidden=true;m.querySelector('.marked-panel').hidden=true;}
     if(sid)WORKBENCH.rememberTerminal(terminalView(sid).key);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
@@ -4673,6 +4740,7 @@
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
+    void loadMarkedReplies();
     // Header = the user's focus set in durable order. Family context stays in
     // the left rail and each tab's small disclosure menu.
     renderTermTabs(sid);
@@ -5471,6 +5539,12 @@
     var d=e&&e.data;if(!d)return;
     var frame=[...document.querySelectorAll('iframe.termframe')].find(function(f){return f.contentWindow===e.source;});
     if(!frame)return;
+    if(d.type==='stray-reply-selection'){
+      var modal=document.getElementById('termModal'),button=modal&&modal.querySelector('.term-mark-btn');
+      if(!button||modal.dataset.sid!==frame.dataset.sid)return;
+      _selectedReplyText=String(d.selection||'').slice(0,1000);
+      button.hidden=!(_selectedReplyText&&currentReaderCard());return;
+    }
     if(d.type==='stray-open-external'&&/^https?:\/\//i.test(d.url||'')){openExternalUrl(d.url);return;}
     if(d.type==='stray-turn-interrupt-candidate'){
       var sid=frame.dataset.sid||'';if(!sid)return;
