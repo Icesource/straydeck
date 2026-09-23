@@ -70,6 +70,9 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
       onRender: () => ({ dispose() {} }),
       buffer: { active: { viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
     MarkedReplyTerminal.attach(frame);
+    // The final repaint can arrive after attachment without another onRender.
+    // Saving must read the current buffer, not just cached render events.
+    lines[0][0] = cell('阅读顺序', 0xff00ff);
   });
   await expect(page.locator('.term-mark-btn')).toBeVisible();
   await page.locator('.term-mark-btn').click();
@@ -79,7 +82,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
   await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
-  await expect(page.locator('.marked-item .marked-terminal span').first()).toHaveCSS('color', 'rgb(0, 255, 0)');
+  await expect(page.locator('.marked-item .marked-terminal span').first()).toHaveCSS('color', 'rgb(255, 0, 255)');
   await expect(page.locator('.marked-item img')).toHaveCount(0);
   await page.locator('.marked-panel-head button').click();
   await expect(page.locator('.marked-panel')).toBeHidden();

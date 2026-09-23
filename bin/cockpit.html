@@ -3435,7 +3435,7 @@
       list.innerHTML=rows.length?rows.map(row=>{
         let render='';
         try{render=MarkedReplyTerminal.render(JSON.parse(row.terminal_render_json),esc);}catch(_){}
-        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色</p>'+render:markedReplyHtml(row.text)}</article>`;
+        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色</p>'+render:'<p class="marked-render-note">终端已没有这条回复的原色记录，以下按正文排版显示</p>'+markedReplyHtml(row.text)}</article>`;
       }).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
       list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
       if(!rows.length)panel.hidden=true;
@@ -3460,7 +3460,7 @@
       const result=await markedRequest('/api/marked-replies/mark',
         {card_id:cardId,conversation_id:conversationId,source_index:index,terminal_snapshot});
       if(currentReaderCard()===cardId){const m=document.getElementById('termModal');const loaded=await loadMarkedReplies();if(loaded&&currentReaderCard()===cardId)m.querySelector('.marked-panel').hidden=false;}
-      toast(result.reply&&result.reply.terminal_render_json?'已标记，保留了终端原色':'已标记；终端渲染内容不足，显示排版版本');
+      toast(result.reply&&result.reply.terminal_render_json?'已标记，保留了终端原色':'已标记；终端已没有这条回复的原色记录');
     }catch(error){toast('标记失败：'+error.message);}
   }
   function chooseMarkedReply(cardId,selection,result){

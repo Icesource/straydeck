@@ -66,6 +66,7 @@
           if (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value);
         }
       };
+      state.capture = capture;
       state.dispose = term.onRender(capture);
       records.set(frame, state);
       capture();
@@ -75,6 +76,7 @@
   function snapshot(frame) {
     if (!frame || !attach(frame)) return null;
     const state = records.get(frame);
+    state.capture();
     return { rows: Array.from(state.rows.values()), source: 'xterm-buffer' };
   }
   function render(snapshot, escapeHtml) {
