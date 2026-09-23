@@ -843,33 +843,36 @@
   .ws-cap .wsc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
   .ws-cap .wsc-hint{flex:none;font-size:14px;color:var(--ink-dim);line-height:1}
   .termbox{position:relative;background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px;width:min(1120px,95vw);height:min(80vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.5)}
-  .marked-panel{position:absolute;z-index:15;top:44px;right:0;bottom:0;width:min(760px,88%);display:flex;flex-direction:column;background:var(--bg-elev);border-left:1px solid var(--hair);box-shadow:-18px 0 45px rgba(0,0,0,.28)}
+  .marked-panel{position:absolute;z-index:15;top:44px;right:0;bottom:0;width:min(760px,88%);display:flex;flex-direction:column;background:#1a1b26;color:#c0caf5;border-left:1px solid #414868;box-shadow:-18px 0 45px rgba(0,0,0,.28)}
   .marked-panel[hidden]{display:none}
   .marked-panel-head{display:flex;align-items:center;justify-content:space-between;flex:none;padding:14px 22px;border-bottom:1px solid var(--hair);font-size:13px}
-  .marked-panel-list{overflow-y:auto;overflow-x:hidden;flex:1;padding:24px 28px 44px;display:flex;flex-direction:column;gap:26px}
-  .marked-item{min-width:0;border:1px solid var(--hair);border-top:2px solid color-mix(in srgb,var(--run) 52%,var(--hair));border-radius:12px;padding:22px 24px 28px;background:var(--bg-row)}
-  .marked-item-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding-bottom:16px;margin-bottom:18px;border-bottom:1px solid var(--hair-soft);color:var(--ink-dim);font-size:11px}
+  .marked-panel-list{overflow-y:auto;overflow-x:hidden;flex:1;padding:0 28px 44px;display:flex;flex-direction:column;gap:0}
+  .marked-item{min-width:0;border-bottom:1px solid var(--hair);padding:20px 0 26px;background:transparent}
+  .marked-item-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding-bottom:10px;margin-bottom:10px;color:#8787af;font-size:11px}
   .marked-item-head .marked-date{font-family:var(--mono);font-size:10px;letter-spacing:.01em}
-  .marked-item .readerdoc{max-width:none;margin:0;padding:0;color:var(--ink);font:14px/1.82 var(--sans);overflow-wrap:anywhere}
-  .marked-item .readerdoc p{margin:0 0 1.15em}
+  .marked-item .readerdoc{max-width:none;margin:0;padding:0;color:#c0caf5;font:13px/1.65 var(--mono),"PingFang SC",sans-serif;overflow-wrap:anywhere}
+  .marked-terminal-fallback.transcript{display:flex;gap:10px}
+  .marked-terminal-fallback.transcript:before{content:'•';flex:none;color:#9ece6a;font:14px/1.65 var(--mono)}
+  .marked-terminal-fallback.transcript .readerdoc{min-width:0;flex:1}
+  .marked-item .readerdoc p{margin:0 0 1em}
   .marked-item .readerdoc p:last-child{margin-bottom:0}
-  .marked-item .readerdoc>p:first-child{padding:2px 0 2px 15px;border-left:2px solid var(--run);font-size:15px;font-weight:520;line-height:1.7}
-  .marked-item .readerdoc h1,.marked-item .readerdoc h2,.marked-item .readerdoc h3{color:var(--run);line-height:1.4;margin:1.55em 0 .65em}
+  .marked-item .readerdoc>p:first-child{padding:0;font-size:13px;font-weight:normal;line-height:1.72}
+  .marked-item .readerdoc h1,.marked-item .readerdoc h2,.marked-item .readerdoc h3{color:#7aa2f7;line-height:1.4;margin:1.2em 0 .55em}
   .marked-item .readerdoc h1:first-child,.marked-item .readerdoc h2:first-child,.marked-item .readerdoc h3:first-child{margin-top:0}
-  .marked-item .readerdoc h1{font-size:20px}.marked-item .readerdoc h2{font-size:17px;padding-bottom:8px;border-bottom:1px solid var(--hair-soft)}.marked-item .readerdoc h3{font-size:15px}
-  .marked-item .readerdoc strong{color:var(--needs);font-weight:650}
+  .marked-item .readerdoc h1{font-size:17px}.marked-item .readerdoc h2{font-size:15px;padding-bottom:5px;border-bottom:1px solid #414868}.marked-item .readerdoc h3{font-size:14px}
+  .marked-item .readerdoc strong{color:#e0af68;font-weight:650}
   .marked-item .readerdoc ul,.marked-item .readerdoc ol{padding-left:1.45em;margin:0 0 1.15em}
   .marked-item .readerdoc li{padding-left:.15em;margin:.35em 0}
-  .marked-item .readerdoc code{font:12px/1.5 var(--mono);color:var(--mr);background:color-mix(in srgb,var(--mr) 12%,transparent);border:1px solid color-mix(in srgb,var(--mr) 15%,transparent);border-radius:4px;padding:2px 5px}
-  .marked-item .readerdoc pre{max-width:100%;overflow-x:auto;margin:1em 0 1.35em;padding:14px 16px;background:color-mix(in srgb,var(--bg) 83%,black);border:1px solid var(--hair);border-radius:8px;color:var(--ink);font:12px/1.6 var(--mono)}
+  .marked-item .readerdoc code{font:12px/1.5 var(--mono);color:#7aa2f7;background:#24283b;border:0;border-radius:3px;padding:1px 4px}
+  .marked-item .readerdoc pre{max-width:100%;overflow-x:auto;margin:1em 0 1.3em;padding:12px 14px;background:#24283b;border:0;border-radius:4px;color:#c0caf5;font:12px/1.55 var(--mono)}
   .marked-item .readerdoc pre code{padding:0;border:0;background:none;color:inherit;white-space:pre}
   .marked-item .readerdoc pre .tok-kw{color:var(--cr)}.marked-item .readerdoc pre .tok-str{color:var(--done)}.marked-item .readerdoc pre .tok-comment{color:var(--ink-faint)}.marked-item .readerdoc pre .tok-num{color:var(--needs)}
-  .marked-item .readerdoc blockquote{margin:0 0 1.15em;padding-left:14px;border-left:2px solid var(--run);color:var(--ink-dim)}
-  .marked-item .readerdoc a{color:var(--run);text-decoration:underline;text-underline-offset:2px}
+  .marked-item .readerdoc blockquote{margin:0 0 1em;padding-left:12px;border-left:2px solid #414868;color:#a9b1d6}
+  .marked-item .readerdoc a{color:#7aa2f7;text-decoration:underline;text-underline-offset:2px}
   .marked-item .marked-terminal{margin:0;overflow:auto;white-space:pre;font:13px/1.55 var(--mono);background:#000;color:#e5e5e5;border-radius:6px;padding:18px 20px;tab-size:4}
-  .marked-item .marked-terminal-host{width:100%;min-height:20px;overflow:hidden;border-radius:6px}
-  .marked-item .marked-terminal-host:not(:empty)+.marked-terminal{display:none}
-  .marked-item .marked-render-note{margin:0 0 12px;color:var(--ink-dim);font-size:11px}
+  .marked-item .marked-terminal-host{width:100%;overflow:hidden}
+  .marked-item .marked-terminal-host:not(:empty)+.marked-terminal-fallback{display:none}
+  .marked-item .marked-render-note{margin:0 0 12px;color:#8787af;font-size:11px}
   .marked-choice .readerdoc{max-width:none;margin:0;padding:0;background:none;color:var(--ink);font:13px/1.6 var(--sans)}
   .marked-choice .readerdoc p{margin:0 0 .7em}.marked-choice .readerdoc p:last-child{margin-bottom:0}
   .marked-choice .readerdoc h1,.marked-choice .readerdoc h2,.marked-choice .readerdoc h3{margin:.5em 0;color:var(--run);font-size:14px}
@@ -878,7 +881,7 @@
   .marked-choice .readerdoc pre code{padding:0;border:0;background:none;color:inherit}
   .marked-choice .readerdoc ul{margin:.4em 0;padding-left:1.4em}
   @media(max-width:1400px){.marked-panel{width:100%}}
-  @media(max-width:900px){.marked-panel-list{padding:18px}.marked-item{padding:18px}}
+  @media(max-width:900px){.marked-panel-list{padding:0 18px 30px}.marked-item{padding:16px 0 22px}}
   .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
   .marked-choice{white-space:normal}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
@@ -3437,9 +3440,11 @@
     if(!panel||panel.hidden)return;
     const sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'';
     const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    let mounted=false;
     panel.querySelectorAll('.marked-terminal-host').forEach(host=>{
-      if(host.__markedSnapshot)MarkedReplyTerminal.mount(host,host.__markedSnapshot,frame);
+      if(host.__markedSnapshot&&MarkedReplyTerminal.mount(host,host.__markedSnapshot,frame))mounted=true;
     });
+    try{panel.style.background=frame.contentWindow.term.options.theme.background||'';}catch(_){if(!mounted)panel.style.background='';}
   }
   async function loadMarkedReplies(){
     const m=document.getElementById('termModal'),cardId=currentReaderCard();if(!m)return;
@@ -3454,15 +3459,17 @@
       const rows=data.replies||[];button.hidden=!rows.length;
       button.querySelector('.marked-count').textContent=rows.length;
       panel.dataset.cardId=cardId;
+      panel.style.background='';
       list.querySelectorAll('.marked-terminal-host').forEach(MarkedReplyTerminal.dispose);
       list.innerHTML=rows.length?rows.map(row=>{
         let render='';
         try{render=MarkedReplyTerminal.render(JSON.parse(row.terminal_render_json),esc);}catch(_){}
-        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${render?'<p class="marked-render-note">终端原色 · 只读</p><div class="marked-terminal-host" data-render-id="'+esc(row.id)+'"></div>'+render:'<p class="marked-render-note">终端已没有这条回复的原色记录，以下按正文排版显示</p>'+markedReplyHtml(row.text)}</article>`;
+        const note=render?'终端原色 · 只读':'终端式重排 · 原色未记录';
+        return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div><p class="marked-render-note">${note}</p><div class="marked-terminal-host" data-render-id="${esc(row.id)}"></div><div class="marked-terminal-fallback${render?'':' transcript'}">${render||markedReplyHtml(row.text)}</div></article>`;
       }).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
       rows.forEach(row=>{
-        if(!row.terminal_render_json)return;
-        try{const host=list.querySelector(`[data-render-id="${cssEsc(row.id)}"]`);if(host)host.__markedSnapshot=JSON.parse(row.terminal_render_json);}catch(_){}
+        const host=list.querySelector(`[data-render-id="${cssEsc(row.id)}"]`);if(!host)return;
+        if(row.terminal_render_json)try{host.__markedSnapshot=JSON.parse(row.terminal_render_json);}catch(_){}
       });
       list.querySelectorAll('[data-reply-id]').forEach(b=>b.addEventListener('click',()=>unmarkReply(cardId,b.dataset.replyId)));
       if(!rows.length)panel.hidden=true;
