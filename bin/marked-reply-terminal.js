@@ -120,10 +120,14 @@
         document.head.appendChild(style);
       }
       const fontSize = Number(live.options.fontSize) || 14;
-      const cols = Math.max(40, Math.floor(host.clientWidth / (fontSize * .62)));
-      const rows = Math.max(2, snapshot.rows.reduce((count, row) =>
-        count + Math.max(1, Math.ceil(cellWidth(row.map(run => run[0]).join('')) / cols)), 0) + 1);
-      if (rows > 500) return false;
+      const visibleCols = Math.max(40, Math.floor(host.clientWidth / (fontSize * .62)));
+      // The snapshot already consists of physical terminal lines. Reflowing
+      // them at the narrower saved-reply panel width breaks tables and lists.
+      const widestRow = Math.max(...snapshot.rows.map(row =>
+        cellWidth(row.map(run => run[0]).join(''))));
+      const cols = Math.max(visibleCols, widestRow + 1);
+      const rows = Math.max(2, snapshot.rows.length + 1);
+      if (rows > 500 || cols > 400) return false;
       host.style.height = '100px';
       term = new Terminal({ cols, rows, disableStdin: true, scrollback: 0,
         theme: live.options.theme, fontFamily: live.options.fontFamily,

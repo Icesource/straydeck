@@ -102,7 +102,10 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
     const frame = document.querySelector('#termModal .termstack iframe');
     class ReadOnlyTerm {
       constructor(options) { this.options = options; window.__markedReplay = this; }
-      open(host) { host.innerHTML = '<div class="xterm-screen" style="height:40px"></div>'; }
+      open(host) {
+        host.innerHTML = `<div class="xterm"><div class="xterm-screen" style="height:${this.options.rows * 20}px;width:${this.options.cols * 8}px"></div></div>`;
+        host.querySelector('.xterm').addEventListener('wheel', event => event.preventDefault());
+      }
       write(value) { this.ansi = value; }
       dispose() { this.disposed = true; }
     }
@@ -115,6 +118,26 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   expect(replay.disabled).toBe(true);
   expect(replay.ansi).toContain('\x1b[0;38;2;255;0;255;48;2;0;0;0m阅读顺序');
   await expect(page.locator('.marked-item .marked-terminal-host .xterm-screen')).toHaveCount(1);
+  const longReplay = await page.evaluate(() => {
+    const list = document.querySelector('.marked-panel-list');
+    const host = document.createElement('div'); host.className = 'marked-terminal-host';
+    list.appendChild(host);
+    const rows = Array.from({ length: 70 }, () => [[
+      '甲'.repeat(70), '#ffffff', '#000000', false, false, false,
+    ]]);
+    const frame = document.querySelector('#termModal .termstack iframe');
+    const mounted = MarkedReplyTerminal.mount(host, { rows }, frame);
+    list.scrollTop = 0;
+    host.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {
+      deltaY: 240, bubbles: true, cancelable: true,
+    }));
+    return { mounted, cols: host.__markedTerm.options.cols, rows: host.__markedTerm.options.rows,
+      horizontalOverflow: host.scrollWidth > host.clientWidth,
+      listScrollTop: list.scrollTop };
+  });
+  expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 71,
+    horizontalOverflow: true, listScrollTop: 240 });
+  expect(longReplay.cols).toBeGreaterThan(140);
   await page.locator('.marked-item button').click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
 });
