@@ -46,6 +46,8 @@ def test_claude_groups_full_reply_and_skips_tool_output(tmp_path):
         {"source_index": 1, "text": "先读入口\n\n再读状态机", "question": "走读代码"},
         {"source_index": 5, "text": "因为状态由 SQLite 拥有", "question": "为什么？"},
     ]
+    assert _marked_replies.questions_at_sources(path, "claude", {1, 5}) == {
+        1: "走读代码", 5: "为什么？"}
     assert _marked_replies.candidates(rows, "再读 状态机") == ([rows[0]], True, 1)
     duplicate = rows + [{"source_index": 9, "text": "再读状态机，继续"}]
     matches, matched, total = _marked_replies.candidates(duplicate, "再读状态机")
@@ -76,6 +78,7 @@ def test_codex_visible_messages_exclude_response_item_and_dedupe(tmp_path):
     ])
     assert _marked_replies.replies(path, "codex") == [
         {"source_index": 1, "text": "先看入口\n\n然后看状态", "question": "带我走读"}]
+    assert _marked_replies.questions_at_sources(path, "codex", {1}) == {1: "带我走读"}
 
 
 def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypatch):
@@ -109,11 +112,24 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     assert _handler()._mark_reply(body)[0] == 200
     saved = store.marked_replies(card_id)
     assert len(saved) == 1 and saved[0]["text"] == full
+    assert saved[0]["question_preview"] == "走读"
+
+    # Marks saved before question snapshots can still show the prompt while
+    # their original Conversation is readable; the GET does not write state.
+    with store.transaction() as con:
+        con.execute("UPDATE marked_replies SET question_preview=NULL WHERE id=?", (saved[0]["id"],))
+    status, listed = _handler(f"/api/marked-replies?card_id={card_id}")._handle_marked_replies()
+    assert status == 200 and listed["replies"][0]["question_preview"] == "走读"
+    assert store.marked_replies(card_id)[0]["question_preview"] is None
+    assert _handler()._mark_reply(body)[0] == 200
+    assert store.marked_replies(card_id)[0]["question_preview"] == "走读"
 
     second = tmp_path / "cleared.jsonl"
     _write(second, [{"type": "user", "message": {"content": "新话题"}}])
     store.bind_session(sid="conversation-two", agent="claude", card_id=card_id,
                        source="clear", transcript_path=str(second))
+    path.unlink()
+    assert store.marked_replies(card_id)[0]["question_preview"] == "走读"
     assert store.marked_replies(card_id)[0]["text"] == full
     store.set_work_state(card_id, "archived")
     assert store.marked_replies(card_id)[0]["text"] == full
@@ -229,8 +245,34 @@ def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
         assert False, "ordinary hooks must not migrate production schema"
     store.initialize(allow_migrate=True)
     with store.connection() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 16
         assert con.execute("SELECT count(*) FROM marked_replies").fetchone()[0] == 0
+
+
+def test_schema_15_adds_question_snapshot_only_at_serve_migration(tmp_path):
+    from _control_plane import ControlPlaneError, Store
+
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize(allow_migrate=True)
+    with store.transaction() as con:
+        con.execute("DROP TABLE marked_replies")
+        con.execute("""CREATE TABLE marked_replies (
+            id TEXT PRIMARY KEY, card_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+            source_index INTEGER NOT NULL, text TEXT NOT NULL,
+            terminal_render_json TEXT, created_at TEXT NOT NULL,
+            UNIQUE(card_id, conversation_id, source_index))""")
+        con.execute("PRAGMA user_version=15")
+    try:
+        store.initialize()
+    except ControlPlaneError:
+        pass
+    else:
+        assert False, "ordinary hooks must not migrate the question column"
+    store.initialize(allow_migrate=True)
+    with store.connection() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert "question_preview" in {row["name"] for row in con.execute(
+            "PRAGMA table_info(marked_replies)")}
 
 
 def test_existing_marks_survive_terminal_render_column_migration(tmp_path):

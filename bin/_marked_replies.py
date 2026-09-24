@@ -90,6 +90,41 @@ def question_preview(question: str) -> str:
     return compact[:110].rstrip() + " … " + compact[-60:].lstrip()
 
 
+def questions_at_sources(path: str | Path, agent: str,
+                         source_indices: set[int]) -> dict[int, str]:
+    """Recover questions for older marks without reading past their last reply."""
+    if not source_indices:
+        return {}
+    found: dict[int, str] = {}
+    question = ""
+    previous_codex = None
+    last = max(source_indices)
+    with Path(path).open(encoding="utf-8", errors="replace") as stream:
+        for index, line in enumerate(stream):
+            if index > last:
+                break
+            try:
+                row = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if agent == "codex":
+                candidate = _visible_message(row, index)
+                if not candidate or _transition_duplicate(candidate, previous_codex):
+                    continue
+                previous_codex = candidate
+                role, _, value, _, _ = candidate
+            else:
+                candidate = _claude_message(row, index)
+                if not candidate:
+                    continue
+                role, value, _, _ = candidate
+            if role == "user":
+                question = value
+            elif index in source_indices:
+                found[index] = question_preview(question)
+    return found
+
+
 def _normalized(text: str) -> str:
     return re.sub(r"\s+", "", text).casefold()
 

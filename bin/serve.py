@@ -6492,8 +6492,25 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             card = store.card(card_id)
             if not card or card.get("deleted_at"):
                 return self._reply(404, {"error": "card not found"})
-        return self._reply(200, {"card_id": card_id,
-                                 "replies": store.marked_replies(card_id)})
+        replies = store.marked_replies(card_id)
+        old_by_conversation = {}
+        for reply in replies:
+            if reply["question_preview"] is None:
+                old_by_conversation.setdefault(reply["conversation_id"], set()).add(
+                    reply["source_index"])
+        for conversation_id, indices in old_by_conversation.items():
+            source = store.marked_reply_source(card_id, conversation_id)
+            if not source or not source["transcript_path"] or _marked_replies is None:
+                continue
+            try:
+                found = _marked_replies.questions_at_sources(
+                    source["transcript_path"], source["agent"], indices)
+            except OSError:
+                continue
+            for reply in replies:
+                if reply["conversation_id"] == conversation_id and reply["source_index"] in found:
+                    reply["question_preview"] = found[reply["source_index"]]
+        return self._reply(200, {"card_id": card_id, "replies": replies})
 
     def _marked_reply_candidates(self, body: dict):
         if _marked_replies is None:
@@ -6561,7 +6578,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             row["text"], body.get("terminal_snapshot"))
             if _marked_reply_terminal is not None else None)
         saved = store.save_marked_reply(card_id, conversation_id,
-                                        source_index, row["text"], terminal_render)
+                                        source_index, row["text"], terminal_render,
+                                        _marked_replies.question_preview(row["question"]))
         return self._reply(200, {"reply": saved}) if saved else self._reply(
             404, {"error": "card not found"})
 
