@@ -82,12 +82,12 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice')).toHaveCount(1);
   await expect(page.locator('.marked-order-note')).toContainText('从新到旧');
   await expect(page.locator('.marked-choice').first().locator('.marked-choice-meta')).toHaveText('第 2 / 2 条回复最新');
-  await expect(page.locator('.marked-choice').first().locator('.marked-choice-question')).toHaveText('你问：先看开头 <img src=x onerror=alert(1)> … 再看结尾');
+  await expect(page.locator('.marked-choice').first().locator('.marked-choice-question')).toHaveText('先看开头 <img src=x onerror=alert(1)> … 再看结尾');
   await expect(page.locator('.marked-choice').first().locator('.marked-choice-question img')).toHaveCount(0);
   await page.locator('.marked-more').click();
   await expect(page.locator('.marked-choice')).toHaveCount(2);
   await expect(page.locator('.marked-choice').last().locator('.marked-choice-meta')).toHaveText('第 1 / 2 条回复');
-  await expect(page.locator('.marked-choice').last().locator('.marked-choice-question')).toHaveText('你问：带我走读代码');
+  await expect(page.locator('.marked-choice').last().locator('.marked-choice-question')).toHaveText('带我走读代码');
   await expect(page.locator('.marked-choice').last().locator('h2')).toHaveText('阅读顺序');
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();

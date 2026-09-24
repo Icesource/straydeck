@@ -889,7 +889,6 @@
   .marked-choice-index{color:var(--run);font-weight:700}
   .marked-choice-newest{padding:2px 6px;border-radius:4px;background:color-mix(in srgb,var(--run) 12%,transparent);color:var(--run)}
   .marked-choice-question{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--run);background:color-mix(in srgb,var(--run) 5%,transparent);color:var(--ink-dim);font:12px/1.55 var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
-  .marked-choice-question b{color:var(--run);font-weight:600}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
      terminal (mirror of the right resource dock) so the solid terminal keeps full size;
@@ -3520,8 +3519,7 @@
         button.innerHTML=position;
         if(item.question_preview){
           const question=document.createElement('div');question.className='marked-choice-question';
-          const label=document.createElement('b');label.textContent='你问：';question.appendChild(label);
-          question.appendChild(document.createTextNode(item.question_preview));button.appendChild(question);
+          question.textContent=item.question_preview;button.appendChild(question);
         }
         button.insertAdjacentHTML('beforeend',markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true));
         const pick=()=>{dlg.remove();void saveMarkedReply(cardId,page.conversation_id,item.source_index);};
