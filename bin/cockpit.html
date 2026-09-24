@@ -888,6 +888,8 @@
   .marked-choice-meta{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:0 0 8px;border-bottom:1px solid var(--hair);color:var(--ink-dim);font:11px/1.3 var(--mono)}
   .marked-choice-index{color:var(--run);font-weight:700}
   .marked-choice-newest{padding:2px 6px;border-radius:4px;background:color-mix(in srgb,var(--run) 12%,transparent);color:var(--run)}
+  .marked-choice-question{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--run);background:color-mix(in srgb,var(--run) 5%,transparent);color:var(--ink-dim);font:12px/1.55 var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
+  .marked-choice-question b{color:var(--run);font-weight:600}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
      terminal (mirror of the right resource dock) so the solid terminal keeps full size;
@@ -3515,7 +3517,13 @@
         const number=Number(item.reply_number),count=Number(page.reply_count);
         const position=Number.isInteger(number)&&number>0&&Number.isInteger(count)&&count>=number
           ?`<div class="marked-choice-meta"><span class="marked-choice-index">第 ${number} / ${count} 条回复</span>${number===count?'<span class="marked-choice-newest">最新</span>':''}</div>`:'';
-        button.innerHTML=position+markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true);
+        button.innerHTML=position;
+        if(item.question_preview){
+          const question=document.createElement('div');question.className='marked-choice-question';
+          const label=document.createElement('b');label.textContent='你问：';question.appendChild(label);
+          question.appendChild(document.createTextNode(item.question_preview));button.appendChild(question);
+        }
+        button.insertAdjacentHTML('beforeend',markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true));
         const pick=()=>{dlg.remove();void saveMarkedReply(cardId,page.conversation_id,item.source_index);};
         button.onclick=pick;
         button.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick();}};

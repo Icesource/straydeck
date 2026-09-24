@@ -6529,6 +6529,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                                  if offset + len(candidates) < total else None,
                                  "candidates": [{"source_index": row["source_index"],
                                                  "reply_number": reply_numbers[row["source_index"]],
+                                                 "question_preview": _marked_replies.question_preview(
+                                                     row["question"]),
                                                  "preview": row["text"][:500]}
                                                 for row in candidates]})
 

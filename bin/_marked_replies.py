@@ -39,13 +39,15 @@ def replies(path: str | Path, agent: str) -> list[dict]:
     out: list[dict] = []
     parts: list[str] = []
     first = -1
+    question = ""
     seen_claude: set[str] = set()
     previous_codex = None
 
     def flush():
         nonlocal parts, first
         if parts:
-            out.append({"source_index": first, "text": "\n\n".join(parts)})
+            out.append({"source_index": first, "text": "\n\n".join(parts),
+                        "question": question})
         parts, first = [], -1
 
     with Path(path).open(encoding="utf-8", errors="replace") as stream:
@@ -71,12 +73,21 @@ def replies(path: str | Path, agent: str) -> list[dict]:
                     seen_claude.add(uuid)
             if role == "user":
                 flush()
+                question = value
             elif value:
                 if first < 0:
                     first = index
                 parts.append(value)
     flush()
     return out
+
+
+def question_preview(question: str) -> str:
+    """Keep both ends of a long prompt so the reply remains recognizable."""
+    compact = " ".join(question.split())
+    if len(compact) <= 180:
+        return compact
+    return compact[:110].rstrip() + " … " + compact[-60:].lstrip()
 
 
 def _normalized(text: str) -> str:

@@ -43,8 +43,8 @@ def test_claude_groups_full_reply_and_skips_tool_output(tmp_path):
     ])
     rows = _marked_replies.replies(path, "claude")
     assert rows == [
-        {"source_index": 1, "text": "先读入口\n\n再读状态机"},
-        {"source_index": 5, "text": "因为状态由 SQLite 拥有"},
+        {"source_index": 1, "text": "先读入口\n\n再读状态机", "question": "走读代码"},
+        {"source_index": 5, "text": "因为状态由 SQLite 拥有", "question": "为什么？"},
     ]
     assert _marked_replies.candidates(rows, "再读 状态机") == ([rows[0]], True, 1)
     duplicate = rows + [{"source_index": 9, "text": "再读状态机，继续"}]
@@ -75,7 +75,7 @@ def test_codex_visible_messages_exclude_response_item_and_dedupe(tmp_path):
         {"type": "event_msg", "payload": {"type": "agent_message", "message": "然后看状态"}},
     ])
     assert _marked_replies.replies(path, "codex") == [
-        {"source_index": 1, "text": "先看入口\n\n然后看状态"}]
+        {"source_index": 1, "text": "先看入口\n\n然后看状态", "question": "带我走读"}]
 
 
 def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypatch):
@@ -100,6 +100,7 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     assert found["reply_count"] == 1
     assert found["candidates"][0]["source_index"] == 1
     assert found["candidates"][0]["reply_number"] == 1
+    assert found["candidates"][0]["question_preview"] == "走读"
     assert len(found["candidates"][0]["preview"]) == 500
 
     body = {"card_id": card_id, "conversation_id": conversation_id, "source_index": 1,
@@ -129,8 +130,10 @@ def test_candidate_numbers_follow_conversation_order_after_filtering(tmp_path, m
                                 launch_token="numbered-token", open_tab=False)["card_id"]
     transcript = tmp_path / "numbered.jsonl"
     rows = []
+    long_question = "请先确认入口 " + "中间说明 " * 50 + "最后说明资源边界"
     for number, text in enumerate(("走读步骤：入口", "解释状态", "走读步骤：资源"), start=1):
-        rows.extend(({"type": "user", "message": {"content": f"问题 {number}"}},
+        question = long_question if number == 3 else f"问题 {number}"
+        rows.extend(({"type": "user", "message": {"content": question}},
                      {"type": "assistant", "message": {"content": text}}))
     _write(transcript, rows)
     store.bind_session(sid="numbered-conversation", agent="claude",
@@ -142,6 +145,12 @@ def test_candidate_numbers_follow_conversation_order_after_filtering(tmp_path, m
     assert result["total"] == 2 and result["reply_count"] == 3
     assert [(item["reply_number"], item["preview"]) for item in result["candidates"]] == [
         (3, "走读步骤：资源"), (1, "走读步骤：入口")]
+    assert result["candidates"][1]["question_preview"] == "问题 1"
+    question_preview = result["candidates"][0]["question_preview"]
+    assert len(question_preview) < 180
+    assert question_preview.startswith("请先确认入口")
+    assert " … " in question_preview
+    assert question_preview.endswith("最后说明资源边界")
 
 
 def test_terminal_colors_are_saved_only_for_matching_complete_reply(tmp_path, monkeypatch):

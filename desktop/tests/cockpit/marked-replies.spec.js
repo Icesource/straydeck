@@ -37,8 +37,10 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
         const { offset = 0 } = JSON.parse(options.body || '{}');
         return ok({ matched: false, conversation_id: 'conv-one', reply_count: 2,
           next_offset: offset ? null : 1,
-          candidates: offset ? [{ source_index: 8, reply_number: 1, preview: '## 阅读顺序\n先看入口，然后看状态机' }]
-            : [{ source_index: 12, reply_number: 2, preview: '较新的回复' }] });
+          candidates: offset ? [{ source_index: 8, reply_number: 1,
+            question_preview: '带我走读代码', preview: '## 阅读顺序\n先看入口，然后看状态机' }]
+            : [{ source_index: 12, reply_number: 2,
+              question_preview: '先看开头 <img src=x onerror=alert(1)> … 再看结尾', preview: '较新的回复' }] });
       }
       if (pathname === '/api/marked-replies/mark') {
         const submitted = JSON.parse(options.body || '{}');
@@ -80,9 +82,12 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice')).toHaveCount(1);
   await expect(page.locator('.marked-order-note')).toContainText('从新到旧');
   await expect(page.locator('.marked-choice').first().locator('.marked-choice-meta')).toHaveText('第 2 / 2 条回复最新');
+  await expect(page.locator('.marked-choice').first().locator('.marked-choice-question')).toHaveText('你问：先看开头 <img src=x onerror=alert(1)> … 再看结尾');
+  await expect(page.locator('.marked-choice').first().locator('.marked-choice-question img')).toHaveCount(0);
   await page.locator('.marked-more').click();
   await expect(page.locator('.marked-choice')).toHaveCount(2);
   await expect(page.locator('.marked-choice').last().locator('.marked-choice-meta')).toHaveText('第 1 / 2 条回复');
+  await expect(page.locator('.marked-choice').last().locator('.marked-choice-question')).toHaveText('你问：带我走读代码');
   await expect(page.locator('.marked-choice').last().locator('h2')).toHaveText('阅读顺序');
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
