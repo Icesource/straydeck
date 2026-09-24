@@ -6518,13 +6518,17 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._reply(404, {"error": "transcript not found"})
         candidates, matched, total = _marked_replies.candidates(
             rows, selection, offset=offset)
+        reply_numbers = {row["source_index"]: number
+                         for number, row in enumerate(rows, start=1)}
         return self._reply(200, {"card_id": card_id,
                                  "conversation_id": source["conversation_id"],
                                  "matched": matched,
                                  "total": total,
+                                 "reply_count": len(rows),
                                  "next_offset": offset + len(candidates)
                                  if offset + len(candidates) < total else None,
                                  "candidates": [{"source_index": row["source_index"],
+                                                 "reply_number": reply_numbers[row["source_index"]],
                                                  "preview": row["text"][:500]}
                                                 for row in candidates]})
 

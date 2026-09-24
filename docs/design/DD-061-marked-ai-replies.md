@@ -19,7 +19,7 @@
 
 - **无需终端选字**：标记按钮直接列出当前 Conversation 的 AI 回复，按新到旧分页，用户可翻到开头的阅读流程。
 - **服务端重新取证**：候选与保存均从 SQLite 绑定的当前 Conversation transcript 读取。Claude 以真实 user/assistant 文本分组并排除 tool result；Codex 复用可见消息适配，排除 `response_item` 的工具及注入内容。
-- **用户选择回复**：列表显示正文预览，保存时由服务端按 Conversation 和源位置重新读取全文。没有可见 AI 回复时明确失败。
+- **用户选择回复**：列表按时间从新到旧显示正文预览，并标出回复在当前 Conversation 中从最早一条起算的序号；筛选和翻页后序号保持不变。保存时由服务端按 Conversation 和源位置重新读取全文。没有可见 AI 回复时明确失败。
 - **Card 拥有快照**：`marked_replies` 保存 `card_id + conversation_id + source_index`、完整正文和时间；来源组合唯一，重复标记幂等。快照使旧 transcript 不可读时仍可查看。删除卡片的墓碑命令同事务清理快照。
 
 `GET /api/marked-replies?card_id=…` 读取固定区；`POST /api/marked-replies/candidates` 接收卡片与选区；`POST /api/marked-replies/mark` 接收卡片、Conversation、候选位置和可选终端渲染快照；`POST /api/marked-replies/unmark` 接收卡片与标记 id。保存接口不接受客户端正文作为事实。

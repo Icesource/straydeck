@@ -97,7 +97,9 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
         "card_id": card_id, "selection": "状态机、资源、界面。"})
     assert status == 200 and found["matched"]
     assert found["total"] == 1 and found["next_offset"] is None
+    assert found["reply_count"] == 1
     assert found["candidates"][0]["source_index"] == 1
+    assert found["candidates"][0]["reply_number"] == 1
     assert len(found["candidates"][0]["preview"]) == 500
 
     body = {"card_id": card_id, "conversation_id": conversation_id, "source_index": 1,
@@ -117,6 +119,29 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     assert _handler()._unmark_reply({"card_id": card_id,
                                      "reply_id": saved[0]["id"]}) == (200, {"removed": True})
     assert store.marked_replies(card_id) == []
+
+
+def test_candidate_numbers_follow_conversation_order_after_filtering(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
+    store = serve._control_store()
+    card_id = store.create_card(agent="claude", idempotency_key="numbered-replies",
+                                launch_token="numbered-token", open_tab=False)["card_id"]
+    transcript = tmp_path / "numbered.jsonl"
+    rows = []
+    for number, text in enumerate(("走读步骤：入口", "解释状态", "走读步骤：资源"), start=1):
+        rows.extend(({"type": "user", "message": {"content": f"问题 {number}"}},
+                     {"type": "assistant", "message": {"content": text}}))
+    _write(transcript, rows)
+    store.bind_session(sid="numbered-conversation", agent="claude",
+                       launch_token="numbered-token", transcript_path=str(transcript))
+
+    status, result = _handler()._marked_reply_candidates({
+        "card_id": card_id, "selection": "走读步骤"})
+    assert status == 200 and result["matched"]
+    assert result["total"] == 2 and result["reply_count"] == 3
+    assert [(item["reply_number"], item["preview"]) for item in result["candidates"]] == [
+        (3, "走读步骤：资源"), (1, "走读步骤：入口")]
 
 
 def test_terminal_colors_are_saved_only_for_matching_complete_reply(tmp_path, monkeypatch):

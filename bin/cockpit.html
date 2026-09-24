@@ -884,6 +884,10 @@
   @media(max-width:900px){.marked-panel-list{padding:0 18px 30px}.marked-item{padding:16px 0 22px}}
   .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
   .marked-choice{white-space:normal}
+  .marked-order-note{margin:0 0 12px;color:var(--ink-dim);font:12px/1.4 var(--sans)}
+  .marked-choice-meta{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:0 0 8px;border-bottom:1px solid var(--hair);color:var(--ink-dim);font:11px/1.3 var(--mono)}
+  .marked-choice-index{color:var(--run);font-weight:700}
+  .marked-choice-newest{padding:2px 6px;border-radius:4px;background:color-mix(in srgb,var(--run) 12%,transparent);color:var(--run)}
   /* DD-025: webterminal left「会话族」dock — the current main card's family (主卡 +
      子卡), live status, click to switch/open, + a 「+子卡」 button. Floats OUTSIDE the
      terminal (mirror of the right resource dock) so the solid terminal keeps full size;
@@ -3500,7 +3504,7 @@
   }
   function chooseMarkedReply(cardId,selection,result){
     const dlg=document.createElement('div');dlg.id='markReplyDialog';dlg.className='histmask';
-    dlg.innerHTML=`<div class="histbox" style="max-width:760px"><div class="histhead"><b>${result.matched?'找到多条匹配回复':'请选择要标记的 AI 回复'}</b><button class="btn" id="markReplyClose">关闭</button></div><div class="histbody"><div class="marked-choices"></div><button class="btn marked-more" hidden>加载更早的回复</button></div></div>`;
+    dlg.innerHTML=`<div class="histbox" style="max-width:760px"><div class="histhead"><b>${result.matched?'找到多条匹配回复':'请选择要标记的 AI 回复'}</b><button class="btn" id="markReplyClose">关闭</button></div><div class="histbody"><p class="marked-order-note">按时间从新到旧排列 · 第 1 条是当前会话中最早的回复</p><div class="marked-choices"></div><button class="btn marked-more" hidden>加载更早的回复</button></div></div>`;
     document.body.appendChild(dlg);dlg.onclick=e=>{if(e.target===dlg)dlg.remove();};
     dlg.querySelector('#markReplyClose').onclick=()=>dlg.remove();
     const choices=dlg.querySelector('.marked-choices'),more=dlg.querySelector('.marked-more');
@@ -3508,7 +3512,10 @@
       for(const item of page.candidates){
         const button=document.createElement('div');button.className='marked-choice';
         button.setAttribute('role','button');button.tabIndex=0;
-        button.innerHTML=markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true);
+        const number=Number(item.reply_number),count=Number(page.reply_count);
+        const position=Number.isInteger(number)&&number>0&&Number.isInteger(count)&&count>=number
+          ?`<div class="marked-choice-meta"><span class="marked-choice-index">第 ${number} / ${count} 条回复</span>${number===count?'<span class="marked-choice-newest">最新</span>':''}</div>`:'';
+        button.innerHTML=position+markedReplyHtml(item.preview+(item.preview.length>=500?'…':''),true);
         const pick=()=>{dlg.remove();void saveMarkedReply(cardId,page.conversation_id,item.source_index);};
         button.onclick=pick;
         button.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick();}};
