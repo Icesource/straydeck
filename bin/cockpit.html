@@ -881,6 +881,11 @@
   .marked-choice .readerdoc code{font:11px/1.5 var(--mono);color:var(--mr);background:color-mix(in srgb,var(--mr) 12%,transparent);border:1px solid color-mix(in srgb,var(--mr) 15%,transparent);border-radius:4px;padding:1px 4px}
   .marked-choice .readerdoc pre code{padding:0;border:0;background:none;color:inherit}
   .marked-choice .readerdoc ul{margin:.4em 0;padding-left:1.4em}
+  :is(.marked-item,.marked-choice) .md-table-scroll{max-width:100%;overflow-x:auto;margin:1em 0}
+  :is(.marked-item,.marked-choice) .readerdoc table{width:100%;border-collapse:collapse;text-align:left}
+  :is(.marked-item,.marked-choice) .readerdoc th,:is(.marked-item,.marked-choice) .readerdoc td{padding:8px 10px;min-width:8ch;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
+  :is(.marked-item,.marked-choice) .readerdoc th{color:var(--needs);font-weight:700;border-bottom-width:2px}
+  :is(.marked-item,.marked-choice) .readerdoc .md-local-file{color:var(--done);background:none;border:0;padding:0}
   @media(max-width:1400px){.marked-panel{width:100%}}
   @media(max-width:900px){.marked-item{padding:16px 0 22px}}
   .marked-choice{display:block;width:100%;text-align:left;margin:7px 0;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);cursor:pointer;white-space:pre-wrap;word-break:break-word}
@@ -3432,7 +3437,7 @@
     const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
   }
   function markedReplyHtml(src,preview=false){
-    const wrapper=document.createElement('div');wrapper.innerHTML=markdownHtml(src);
+    const wrapper=document.createElement('div');wrapper.innerHTML=markdownHtml(src,true);
     wrapper.querySelectorAll('pre code').forEach(code=>{
       code.innerHTML=code.textContent.split('\n').map(codeTokens).join('\n');
     });
@@ -4526,7 +4531,48 @@
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active],url=r&&(READER_TARGETS.get(r.id)||r.url);if(url)openExternalUrl(url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=readerDisplayResource(id);return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
     const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=s.mode==='focus'?'100%':Math.round((s.ratio||.52)*100)+'%';pane.style.width=s.mode==='focus'?'100%':'';showReaderResource(s.active,true,false);}else{pane.style.width='';hideNativeResource();const readerBody=body.querySelector('.readerbody');readerBody.innerHTML='<div class="readerempty">从右侧选择资料</div>';delete readerBody.dataset.readerRid;delete readerBody.dataset.readerStatus;}const active=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);if(active)refitTermFrame(active);requestAnimationFrame(()=>requestAnimationFrame(positionNativeResource));}
-  function markdownHtml(src){let s=esc(src||''),blocks=[];s=s.replace(/```[^\n]*\n([\s\S]*?)```/g,(_,x)=>`@@CODE${blocks.push('<pre><code>'+x+'</code></pre>')-1}@@`);s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,b));return '<div class="readerdoc"><p>'+s+'</p></div>'}
+  function markdownHtml(src,tables=false){
+    let s=esc(src||''),blocks=[];
+    const block=html=>`@@CODE${blocks.push(html)-1}@@`;
+    const inline=value=>{
+      // Local file references remain readable without exposing an unsupported
+      // navigation action. Their full path is available on hover.
+      const files=[];
+      if(tables)value=value.replace(/\[([^\]\n]+)\]\((\/[^)\n]+)\)/g,(_,label,file)=>`@@FILE${files.push(`<code class="md-local-file" title="${file}">${label}</code>`)-1}@@`);
+      value=value.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+      return value.replace(/@@FILE(\d+)@@/g,(token,index)=>files[index]??token);
+    };
+    const fence=tables?/```[^\n]*\n([\s\S]*?)(?:```|$)/g:/```[^\n]*\n([\s\S]*?)```/g;
+    s=s.replace(fence,(_,x)=>block('<pre><code>'+x+'</code></pre>'));
+    if(tables){
+      const cells=line=>{
+        const row=[];let cell='',text=line.trim();
+        if(text.startsWith('|'))text=text.slice(1);
+        for(let i=0;i<text.length;i++){
+          if(text[i]==='\\'&&(text[i+1]==='|'||text[i+1]==='\\')){cell+=text[++i];continue;}
+          if(text[i]==='|'){row.push(cell.trim());cell='';}else cell+=text[i];
+        }
+        // A final pipe closes the row; an escaped pipe belongs to the cell.
+        if(cell||!text.endsWith('|'))row.push(cell.trim());
+        return row;
+      };
+      const lines=s.split('\n'),out=[];
+      for(let i=0;i<lines.length;i++){
+        const head=cells(lines[i]),rules=cells(lines[i+1]||'');
+        if(!lines[i].includes('|')||!rules.length||head.length!==rules.length||!rules.every(c=>/^:?-{3,}:?$/.test(c))){out.push(lines[i]);continue;}
+        const align=rules.map(c=>c.startsWith(':')?(c.endsWith(':')?'center':'left'):(c.endsWith(':')?'right':'left'));
+        const row=(values,tag)=>'<tr>'+head.map((_,col)=>`<${tag} style="text-align:${align[col]}">${inline(values[col]||'')}</${tag}>`).join('')+'</tr>';
+        let html='<table><thead>'+row(head,'th')+'</thead><tbody>';i++;
+        while(i+1<lines.length&&lines[i+1].trim()&&lines[i+1].includes('|'))html+=row(cells(lines[++i]),'td');
+        out.push(block('<div class="md-table-scroll">'+html+'</tbody></table></div>'));
+      }
+      s=out.join('\n');
+    }
+    s=inline(s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>'))
+      .replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');
+    blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,()=>b));
+    return '<div class="readerdoc"><p>'+s+'</p></div>';
+  }
   function codeTokens(line){const re=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|^\s*#.*$|\b(?:abstract|async|await|boolean|break|case|catch|class|const|continue|def|do|else|enum|export|extends|false|final|finally|float|fn|for|from|function|go|if|implements|import|in|instanceof|interface|let|match|new|null|package|pass|private|protected|pub|public|raise|return|self|static|struct|super|switch|this|throw|trait|true|try|type|typeof|var|void|while|with|yield)\b|\b\d+(?:\.\d+)?\b)/g;let out='',at=0,m;while((m=re.exec(line))){out+=esc(line.slice(at,m.index));const v=m[0],t=v.trimStart(),c=t.startsWith('//')||t.startsWith('#')?'comment':/^["'`]/.test(t)?'str':/^\d/.test(t)?'num':'kw';out+=`<span class="tok-${c}">${esc(v)}</span>`;at=m.index+v.length;}return out+esc(line.slice(at));}
   function codeHtml(src,isDiff){const lines=String(src||'').replace(/\r\n?/g,'\n').split('\n');return `<pre class="readercode${isDiff?' readerdiff':''}"><code>`+lines.map(line=>{const cls=isDiff?(line.startsWith('+')&&!line.startsWith('+++')?' add':line.startsWith('-')&&!line.startsWith('---')?' del':line.startsWith('@@')?' hunk':''):'';return `<span class="code-line${cls}">${(isDiff?esc(line):codeTokens(line))||' '}</span>`;}).join('')+'</code></pre>'}
   function diffReaderHtml(d){const files=d.files||[],stats=`${d.file_count||files.length} files · +${d.additions||0} −${d.deletions||0}`,chips=files.map(f=>`<button class="diff-file" data-path="${esc(f.path)}" onclick="jumpReaderDiff(this.dataset.path)" title="${esc(f.path)}">${esc(f.status||'M')} ${esc(f.path)}<em>+${f.additions||0}</em><del>−${f.deletions||0}</del></button>`).join('');return `<div class="diff-index"><div class="diff-index-head"><b>工作区变更</b><span>${esc(stats)}</span></div><div class="diff-file-list">${chips}</div></div>`+codeHtml(d.text||'暂无可显示的文本变更',true)}
@@ -5554,7 +5600,9 @@
       // blank padding and section headers. This listener runs in capture phase,
       // before the rails' own stopPropagation handlers, so the containers
       // themselves must be part of the safe hit region.
-      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      // Modal choices live under body, outside .termbox. Their capture-phase
+      // mousedown must not dismiss the native surface before the click saves.
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。
