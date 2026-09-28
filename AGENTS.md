@@ -39,6 +39,10 @@ the behavior on current `main`.
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- Marked AI replies keep transcript text as authority and terminal layout as
+  presentation. Exact replay preserves one contiguous buffer region, blank cells,
+  repeated/decorative lines, saved columns, typography and Unicode cell widths;
+  never assemble it by deduplicating rows from different render events.
 - A Card's parent relation is task organization, not a Git delivery policy. A
   sub-card remains a normal Agent session in an isolated worktree: an explicit
   user instruction may either merge it back through Stray or push a confirmed

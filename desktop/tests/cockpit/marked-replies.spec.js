@@ -62,17 +62,18 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await page.evaluate(() => window.openTerminal(null, 'sid-one'));
   await page.evaluate(() => {
     const frame = document.querySelector('#termModal .termstack iframe');
-    const cell = (chars, color) => ({ getChars: () => chars, isFgRGB: () => true,
+    const cell = (chars, color) => ({ getChars: () => chars, getWidth: () => 1, isFgRGB: () => true,
       getFgColor: () => color, isFgPalette: () => false, isBgRGB: () => false,
       isBgPalette: () => false, isBold: () => false, isItalic: () => false,
-      isUnderline: () => false });
+      isUnderline: () => false, isDim: () => false, isInverse: () => false,
+      isInvisible: () => false, isStrikethrough: () => false });
     const lines = [
       [cell('阅读顺序', 0x00ff00)],
       [cell('先看入口，然后看状态机。', 0xffcc00)],
     ];
-    frame.contentWindow.term = { cols: 1, rows: 2, options: { theme: { background: '#000000' } },
+    frame.contentWindow.term = { cols: 60, rows: 2, options: { theme: { background: '#000000' } },
       onRender: () => ({ dispose() {} }),
-      buffer: { active: { viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
+      buffer: { active: { length: 2, viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
     MarkedReplyTerminal.attach(frame);
     // The final repaint can arrive after attachment without another onRender.
     // Saving must read the current buffer, not just cached render events.
@@ -131,14 +132,14 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
     const frame = document.querySelector('#termModal .termstack iframe');
     const mounted = MarkedReplyTerminal.mount(host, { rows }, frame);
     list.scrollTop = 0;
-    host.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {
-      deltaY: 240, bubbles: true, cancelable: true,
+    host.shadowRoot.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {
+      deltaY: 240, bubbles: true, composed: true, cancelable: true,
     }));
     return { mounted, cols: host.__markedTerm.options.cols, rows: host.__markedTerm.options.rows,
       horizontalOverflow: host.scrollWidth > host.clientWidth,
       listScrollTop: list.scrollTop };
   });
-  expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 71,
+  expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 70,
     horizontalOverflow: true, listScrollTop: 240 });
   expect(longReplay.cols).toBeGreaterThan(140);
   await page.locator('.marked-item button').click();

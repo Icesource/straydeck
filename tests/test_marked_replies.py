@@ -210,6 +210,51 @@ def test_terminal_colors_are_saved_only_for_matching_complete_reply(tmp_path, mo
     assert complete and "#ffffff" not in complete and "#ffcc00" in complete
 
 
+def test_physical_snapshot_keeps_final_table_spacing_blank_and_repeated_rows():
+    reply = "## 用法\n\n| 类型 | 行为 |\n| --- | --- |\n| Order | 正常还原 |\n\n重复说明\n\n重复说明"
+    def row(text, color="#ffffff"):
+        return [[text.ljust(60), color, "#101418", False, False, False,
+                 False, False, False, False]]
+    final = [row("  用法", "#ffcc00"), row(""), row("  类型          行为"),
+             row("  ─────────────────────────"), row("  Order         正常还原"),
+             row(""), row("  重复说明"), row(""), row("  重复说明")]
+    terminal = {"cols": 60, "fontFamily": "Menlo, monospace", "fontSize": 13,
+                "lineHeight": 1.2, "letterSpacing": 0, "fontWeight": "normal",
+                "fontWeightBold": "bold", "drawBoldTextInBrightColors": True,
+                "minimumContrastRatio": 1,
+                "theme": {"foreground": "#ffffff", "background": "#101418"}}
+    candidate = {"version": 2, "source": "xterm-buffer", "terminal": terminal,
+                 "rows": [row(line, "#777777") for line in reply.splitlines()]
+                         + [row("用户提问的其他内容")] + final + [row("下一条问题")]
+                 }
+    saved = json.loads(_marked_reply_terminal.verified_snapshot(reply, candidate))
+    assert saved == {"version": 2, "terminal": terminal, "rows": final}
+    # A partial or discontinuous screen cannot be called an exact rendering.
+    candidate["rows"] = final[:-1]
+    assert _marked_reply_terminal.verified_snapshot(reply, candidate) is None
+    candidate["rows"] = final[:5] + [row("无关的终端输出")] + final[5:]
+    assert _marked_reply_terminal.verified_snapshot(reply, candidate) is None
+    candidate["rows"] = final
+    terminal["fontSize"] = 1000000
+    assert _marked_reply_terminal.verified_snapshot(reply, candidate) is None
+    terminal["fontSize"] = 13
+    final[0][0][1] = "red;position:fixed"
+    assert _marked_reply_terminal.verified_snapshot(reply, candidate) is None
+
+
+def test_physical_snapshot_retains_table_outer_rules_and_displayed_link_label():
+    reply = "| 内容 |\n| --- |\n| [查看完整说明](https://example.com/doc) |"
+    def row(text):
+        return [[text, "#ffffff", "#000000", False, False, False,
+                 False, False, False, False]]
+    rows = [row("┌────────────┐"), row("│ 内容       │"), row("├────────────┤"),
+            row("│ 查看完整说明 │"), row("└────────────┘")]
+    candidate = {"version": 2, "source": "xterm-buffer", "rows": rows,
+                 "terminal": {"cols": 40, "theme": {
+                     "foreground": "#ffffff", "background": "#000000"}}}
+    assert json.loads(_marked_reply_terminal.verified_snapshot(reply, candidate))["rows"] == rows
+
+
 def test_delete_tombstone_removes_saved_reply_bytes(tmp_path):
     from _control_plane import Store
 
