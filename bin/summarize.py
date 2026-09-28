@@ -628,8 +628,8 @@ def summarize_one(sid: str, *, force: bool = False, dry_run: bool = False) -> in
     # Agent conversation is chat, regardless of cwd/content/entry point, so it
     # must not spend an AI summary call or mint a derived card.
     import _control_plane
-    owned_sessions = _control_plane.authoritative_session_card_map(CACHE_DIR)
-    if owned_sessions is not None and sid not in owned_sessions:
+    owned_sessions = _control_plane.managed_session_card_map(CACHE_DIR)
+    if sid not in owned_sessions:
         print(f"[summarize] skip {sid} (unbound conversation — never carded)")
         return 2
 

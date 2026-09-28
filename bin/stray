@@ -33,6 +33,9 @@ if [ "${1:-}" = "spawn" ]; then
   python3 - "${STRAY_PORT:-9876}" "$(pwd)" "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${CODEX_THREAD_ID:-}}}" "$SPAWN_NAME" "$SPAWN_WT" "$SPAWN_TASK" <<'PY'
 import json, sys, urllib.request
 port, cwd, parent, name, wt, task = sys.argv[1:7]
+if not parent:
+    print("spawn 失败：请在受 Stray 管理的 Agent 会话中创建子卡。", file=sys.stderr)
+    sys.exit(1)
 body = json.dumps({"cwd": cwd, "worktree": wt == "1", "name": name,
                    "parent": parent, "prompt": task}).encode()
 try:

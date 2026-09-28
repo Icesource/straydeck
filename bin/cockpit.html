@@ -2669,12 +2669,10 @@
     }
     if(st==='failed') return `<div class="empty-state err"><div class="es-t">${t('es_fail_t','⚠ 后台同步出问题了')}</div><div class="es-b">${esc(SYNC.reason||t('es_fail_b','同步失败。'))}</div>`+(SYNC.log_tail?`<pre class="es-log">${esc(SYNC.log_tail)}</pre>`:'')+`<div class="es-b">${t('es_fail_b2','确认当前 Agent CLI 已登录，然后直接重试。')}</div><div class="es-actions"><button class="es-btn primary" onclick="retryFirstSync()">${t('es_retry','重试首次同步')}</button></div></div>`;
     // no cards yet — honest empty state with real next steps (no mock data)
-    const days = +SYNC.window_days||10;
-    const body = (LANG==='en')
-      ? `No agent sessions in the last ${days} days. Start a task and a card shows up after a few messages.`
-      : `近 ${days} 天没有 Agent 会话。开一个新任务，几句话后就会出现一张卡片。`;
-    const look = SYNC.has_older ? `<button class="es-btn" onclick="extendWindow(30)">${t('es_look','载入更早(30 天)')}</button>` : '';
-    return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button>${look}</div></div>`;
+    const body = LANG==='en'
+      ? 'Create a task in Stray to begin. Sessions started outside Stray are not automatically added.'
+      : '在 Stray 中新建任务开始工作。命令行中单独启动的会话不会自动收录。';
+    return `<div class="empty-state"><div class="es-t">${t('es_empty_t','还没有卡片')}</div><div class="es-b">${body}</div><div class="es-actions"><button class="es-btn primary" onclick="document.getElementById('newTaskBtn').click()">${t('es_newtask','＋ 新建任务')}</button></div></div>`;
   }
   function triageItem(cardId){return TRIAGE&&Array.isArray(TRIAGE.items)?TRIAGE.items.find(item=>item.card_id===cardId):null;}
   function triageOrder(rows){

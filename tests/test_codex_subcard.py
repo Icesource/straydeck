@@ -19,6 +19,8 @@ def _handler(serve, monkeypatch, captured):
     monkeypatch.setattr(serve, "_worktree", SimpleNamespace(slugify=lambda _s: "child"))
     h = object.__new__(serve.Handler)
     h._reply = lambda status, payload: (status, payload)
+    monkeypatch.setattr(serve, "_control_store", lambda: SimpleNamespace(
+        resolve_card_id=lambda _sid: "parent-card", card=lambda _id: {"id": "parent-card"}))
 
     def spawn(cwd, name, parent, prompt, **kwargs):
         captured.update(cwd=cwd, name=name, parent=parent, prompt=prompt, **kwargs)

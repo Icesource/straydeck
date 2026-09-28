@@ -573,6 +573,11 @@ Snooze 离开 active 页面进入挂起页，可以到期高亮。二者都必�
 
 ### 8.2 `/clear`、`/new` 和 fork
 
+**2026-09-28 显式纳管边界**：新增 Card 只来自 Stray 看板命令，或已有受管 Agent
+调用 `stray spawn`。外部命令行会话、Hook 和历史扫描均不能成为建卡依据。已有导入卡片
+继续保留；内容提取、摘要和首次同步只处理 SQLite 已登记的主会话。缺失 Hook 的恢复
+仍可查找 rollout，但必须归属于已登记的启动请求，不能按 cwd 接管外部会话。
+
 - `/clear`/`/new`：同一 Card 追加持久 Conversation，旧 Conversation 保留；
 - open Turn 记为 interrupted，activity 进入 `needs_user(reason=first_prompt)`；
 - driver 未替换则沿用 Runtime；确实替换进程才创建新 generation；

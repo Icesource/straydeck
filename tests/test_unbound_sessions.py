@@ -172,3 +172,43 @@ def test_sealed_segment_stays_with_its_exact_card_without_completing_work(
     archived = {"workspaces": [{"initiatives": [segment]}]}
     serve._attach_control_lifecycle(archived)
     assert not any(w["initiatives"] for w in archived["workspaces"])
+
+@pytest.mark.parametrize('has_store', [False, True])
+def test_external_history_is_not_scanned_or_summarized(tmp_path, monkeypatch, has_store):
+    import extract
+    if has_store:
+        _control_plane.Store(tmp_path / 'control-plane.sqlite').initialize()
+    monkeypatch.setattr(extract, 'CACHE_DIR', tmp_path)
+    class ExternalHistory:
+        def iter_sessions(self):
+            raise AssertionError('external history must not be enumerated')
+        def find_session(self, sid):
+            raise AssertionError('unregistered SID must not be looked up')
+    monkeypatch.setattr(extract, '_TRANSCRIPT', ExternalHistory())
+    monkeypatch.setattr(extract, '_CODEX_TRANSCRIPT', ExternalHistory())
+    assert extract.main([]) == 0
+    assert extract.main(['--sid', 'external']) == 0
+    assert not (tmp_path / 'sessions').exists()
+
+
+def test_empty_board_does_not_start_history_sync(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, 'CACHE_DIR', tmp_path)
+    monkeypatch.setattr(serve, 'PIPELINE_RUN', REPO / 'bin' / 'pipeline-run.sh')
+    monkeypatch.setattr(serve, '_FIRST_SYNC_RUN_ACTIVE', False)
+    states = []
+    monkeypatch.setattr(serve, '_write_sync_status', lambda *a, **kw: states.append(a))
+    monkeypatch.setattr(serve, '_background_worker', lambda: pytest.fail('no worker needed'))
+    assert serve._start_window_sync(240) is False
+    assert states[0][0] == 'empty'
+
+
+def test_spawn_requires_an_enrolled_parent(tmp_path, monkeypatch):
+    store = _control_plane.Store(tmp_path / 'control-plane.sqlite')
+    store.initialize()
+    monkeypatch.setattr(serve, '_control_store', lambda: store)
+    handler = object.__new__(serve.Handler)
+    handler._reply = lambda status, payload: (status, payload)
+    status, payload = handler._handle_new_session({
+        'cwd': str(tmp_path), 'parent': 'external-session', 'worktree': True})
+    assert status == 409 and payload['error'] == 'unmanaged_parent'
+    assert store.cards() == []

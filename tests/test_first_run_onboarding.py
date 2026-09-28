@@ -18,6 +18,14 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
 import serve  # noqa: E402
+from _control_plane import Store
+
+def enroll(cache, sid, agent="codex", cwd=""):
+    store = Store(cache / "control-plane.sqlite")
+    card = store.create_card(agent=agent, cwd=str(cwd), idempotency_key=sid, name="First Codex card")
+    store.bind_session(sid=sid, card_id=card["card_id"], agent=agent)
+    return card
+
 
 
 def _free_port() -> int:
@@ -83,6 +91,7 @@ def test_partial_first_sync_with_summary_is_still_assemblable(tmp_path, monkeypa
     }))
     (summaries / "sid-partial.md").write_text(_summary("sid-partial", tmp_path, now))
     monkeypatch.setattr(serve, "CACHE_DIR", cache)
+    enroll(cache, "sid-partial")
 
     assert serve._dirty_hot_sessions(240) == []
     assert serve._has_recent_summarized(240) is True
@@ -144,7 +153,7 @@ def test_first_sync_accepts_a_clean_pipeline_log():
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_recent_agent_session_generates_first_card_in_isolated_cache(
+def test_enrolled_agent_session_generates_first_content_in_isolated_cache(
         tmp_path, agent):
     """Run the real extract -> summarize -> assemble -> HTTP chain.
 
@@ -223,6 +232,7 @@ def test_recent_agent_session_generates_first_card_in_isolated_cache(
         "codex_ingest": agent == "codex",
     }))
 
+    enroll(cache, sid, agent, work)
     port = _free_port()
     env = {
         **os.environ,

@@ -9112,6 +9112,13 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         wt_name = _worktree.slugify(body.get("name") or "") if _worktree else ""
         parent = (body.get("parent") or "").strip()        # DD-025: parent session id
         prompt = (body.get("prompt") or "").strip()        # DD-025: seed the child's task
+        if parent:
+            store = _control_store()
+            parent_id = store.resolve_card_id(parent) if store else None
+            parent_card = store.card(parent_id) if parent_id else None
+            if not parent_card or parent_card.get("deleted_at"):
+                return self._reply(409, {"error": "unmanaged_parent",
+                    "hint": "只有已受 Stray 管理的卡片可以创建子卡"})
         # A parent-spawned worktree is a nested sub-card. Its implementation is
         # agent-aware and lives in _subcard_api.
         if parent and want_wt:
@@ -10943,7 +10950,10 @@ def _dirty_hot_sessions(window_hours: int, cap: int = FIRST_SYNC_MAX,
     Needs extract.py to have populated cache/sessions/ first."""
     out = []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    enrolled = _control_plane.managed_session_card_map(CACHE_DIR)
     for p in (CACHE_DIR / "sessions").glob("*.json"):
+        if p.stem not in enrolled:
+            continue
         try:
             d = json.loads(p.read_text())
         except Exception:
@@ -10989,7 +10999,10 @@ def _has_recent_summarized(window_hours: int,
     an empty dirty queue as "no recent sessions" strands the install forever.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    enrolled = _control_plane.managed_session_card_map(CACHE_DIR)
     for p in (CACHE_DIR / "sessions").glob("*.json"):
+        if p.stem not in enrolled:
+            continue
         try:
             d = json.loads(p.read_text())
         except Exception:
@@ -11012,7 +11025,10 @@ def _has_older_dirty(beyond_hours: int) -> bool:
     """Any never-carded session whose last activity is OLDER than the window —
     i.e. work the empty-state 'look back further' button could still pull in."""
     cutoff = datetime.now(timezone.utc) - timedelta(hours=beyond_hours)
+    enrolled = _control_plane.managed_session_card_map(CACHE_DIR)
     for p in (CACHE_DIR / "sessions").glob("*.json"):
+        if p.stem not in enrolled:
+            continue
         try:
             d = json.loads(p.read_text())
         except Exception:
@@ -11054,6 +11070,12 @@ def _start_window_sync(window_hours: int) -> bool:
     The dashboard polls /api/data and shows progress from data["sync"]."""
     global _FIRST_SYNC_RUN_ACTIVE
     if not PIPELINE_RUN.exists():
+        return False
+    if _FIRST_SYNC_RUN_ACTIVE:
+        return True
+    if not _control_plane.managed_session_card_map(CACHE_DIR):
+        _write_sync_status("empty", "在 Stray 中创建任务开始工作；外部会话不会自动收录。",
+                           has_older=False)
         return False
     en = _ui_en()
     mode = _auth_mode()
@@ -11100,9 +11122,8 @@ def _start_window_sync(window_hours: int) -> bool:
         )
         if not sessions and not has_summarized:
             _write_sync_status("empty",
-                (f"No agent sessions in the last {window_days} days — start one and a "
-                 "card appears here." if en else
-                 f"近 {window_days} 天没有 Agent 会话 —— 开一个就会出卡。"),
+                ("No enrolled conversations to summarize. Create a task in Stray." if en else
+                 "暂无受管会话需要整理，请在 Stray 中创建任务。"),
                 has_older=_has_older_dirty(window_hours), mode=mode, window_days=window_days)
             return
         title_by_sid = {s["sid"]: s["label"] for s in sessions}

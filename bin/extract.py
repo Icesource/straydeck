@@ -370,6 +370,13 @@ def main(argv=None) -> int:
 
 
 def _extract_targets(target_sids: list[str]) -> int:
+    from _control_plane import managed_session_card_map
+    enrolled = managed_session_card_map(CACHE_DIR)
+    target_sids = ([sid for sid in target_sids if sid in enrolled]
+                   if target_sids else list(enrolled))
+    if not target_sids:
+        print("scanned 0 files: no enrolled Card conversations")
+        return 0
     state = load_state()
     # Real Claude Code sessions live under cwd-encoded project dirs (the abs path
     # with '/'→'-', so they start with '-'). Claude Code's teammate / subagent
@@ -396,7 +403,7 @@ def _extract_targets(target_sids: list[str]) -> int:
     # DD-045 Phase 2: also ingest codex rollouts (opt-in). Codex sids never
     # collide with claude's, so summaries land in distinct cache/sessions files.
     codex_files: list = []
-    if _codex_ingest_enabled():
+    if target_sids:
         codex_files = (_target_files(_CODEX_TRANSCRIPT, target_sids)
                        if target_sids else _CODEX_TRANSCRIPT.iter_sessions())
         for f in codex_files:

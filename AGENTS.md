@@ -37,6 +37,11 @@ the behavior on current `main`.
 
 - Card, launch attempt, Conversation, Runtime, Turn, terminal and workbench are separate
   axes.  A `sid`, process, ttyd URL or DOM tab must not stand in for a card.
+- New Cards require an explicit Stray creation command (board or an enrolled
+  Agent's `stray spawn`). External CLI sessions never enroll through discovery,
+  Hooks, extraction or first sync. Preserve existing imported Cards; content
+  pipelines process only SQLite-enrolled Card Sessions. Recovery may resolve
+  an enrolled launch, never adopt an external session merely by cwd.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
 - A Card's parent relation is task organization, not a Git delivery policy. A

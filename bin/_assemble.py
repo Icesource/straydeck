@@ -603,7 +603,7 @@ def assemble_main(output_path=None, *, consume_overrides: bool | None = None):
     # never create one. Drop historical wild-session summaries as well as any
     # matching PRIOR row so one forced refresh cleans old ghost cards.
     import _control_plane
-    sid_to_card = _control_plane.authoritative_session_card_map(c.CACHE_DIR)
+    sid_to_card = _control_plane.managed_session_card_map(c.CACHE_DIR)
     if sid_to_card is not None:
         all_summaries = [row for row in all_summaries if row[0] in sid_to_card]
         for workspace in prior.get("workspaces") or []:

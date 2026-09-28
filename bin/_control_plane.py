@@ -102,6 +102,16 @@ def authoritative_session_card_map(
     """
     if not control_plane_authoritative(cache_dir):
         return None
+    return managed_session_card_map(cache_dir)
+
+
+def managed_session_card_map(cache_dir: str | Path) -> dict[str, str]:
+    """Content admission is explicit enrollment, independent of cutover flags.
+
+    Existing imported Cards remain enrolled. External transcripts and auxiliary
+    fork sessions have no Card Session row and cannot enter the content pipeline.
+    This reader never creates a database or migrates its schema.
+    """
     database = Path(cache_dir) / "control-plane.sqlite"
     if not database.is_file():
         return {}
@@ -112,7 +122,9 @@ def authoritative_session_card_map(
         con.execute("PRAGMA query_only=ON")
         return {
             str(sid): str(card_id)
-            for sid, card_id in con.execute("SELECT sid,card_id FROM sessions")
+            for sid, card_id in con.execute(
+                "SELECT s.sid,s.card_id FROM sessions s JOIN cards c ON c.id=s.card_id "
+                "WHERE c.deleted_at IS NULL")
         }
     finally:
         con.close()
