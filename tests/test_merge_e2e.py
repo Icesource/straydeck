@@ -110,6 +110,14 @@ class Harness:
             f.write("line-one\n")
         _git(self.repo, "add", "-A")
         _git(self.repo, "commit", "-q", "-m", "seed")
+        # A raw CLI transcript is no longer a Card creation request. Enroll the
+        # fixture parent explicitly before exercising the ordinary child flow.
+        sys.path.insert(0, os.path.join(REPO, 'bin'))
+        from _control_plane import Store
+        store = Store(os.path.join(self.cache, 'control-plane.sqlite'))
+        parent = store.create_card(agent='claude', cwd=self.repo, worktree=self.repo,
+                                   idempotency_key='parent-e2e')
+        store.bind_session(sid='parent-e2e', card_id=parent['card_id'], agent='claude')
         self.port = _free_port()
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("TMUX", "ZELLIJ", "STRAY_", "CLAUDE"))}
@@ -288,6 +296,12 @@ def test_subcard_forks_off_parent_branch_not_main_head(h):
 
     with open(os.path.join(h.projects, "e2e", "parent-e2e.jsonl"), "w") as parent:
         parent.write(json.dumps({"cwd": pwt}) + "\n")
+    from _control_plane import Store
+    store = Store(os.path.join(h.cache, 'control-plane.sqlite'))
+    parent_id = store.card_for_sid('parent-e2e')
+    with store.transaction() as con:
+        con.execute('UPDATE cards SET cwd=?,worktree=? WHERE id=?',
+                    (pwt, pwt, parent_id))
     prompt = ("task fb\nDO:echo s > sub.txt\n"
               "DO:git add -A && git commit -q -m sub-work")
     st, j = h.post("/api/new-session", {

@@ -631,7 +631,7 @@ def _with_launch_token(inner: str, name: str, value: str | None) -> str:
 
 _TERMINAL_IDENTITY_ENV = (
     "STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN", "STRAY_CARD_ID",
-    "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN", "STRAY_GENERATION",
+    "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN", "STRAY_GENERATION", "STRAY_FORK_ID",
 )
 
 
@@ -1157,6 +1157,12 @@ def _prepare_terminal_runtime_entry(identity: str, raw: dict) -> dict:
     store = _control_store()
     if store is None:
         raise RuntimeError("control plane unavailable for terminal reservation")
+    if ent.get("kind") == "fork":
+        from _fork_sessions import Repository
+        row = Repository(store).get(identity)
+        if not row or row["card_id"] != ent.get("card_id"):
+            raise RuntimeError("unregistered fork terminal")
+        return ent
     card_id = (
         ent.get("card_id")
         or store.resolve_card_id(identity)
@@ -1286,6 +1292,10 @@ def _control_terminal_observed(identity: str, ent: dict, *,
     store = _control_store()
     if store is None or not isinstance(ent, dict):
         return
+    if ent.get("kind") == "fork":
+        if holder_phase == "exited":
+            _fork_api.observe_exit(identity, ent)
+        return
 
     def observe():
         card_id = (ent.get("card_id") or store.resolve_card_id(identity)
@@ -1332,7 +1342,7 @@ def _control_terminal_observed(identity: str, ent: dict, *,
 def _control_fail_unbound_attempt(identity: str, ent: dict, *, reason: str) -> None:
     """Make a lost pre-SessionStart launch explicit instead of spinning forever."""
     store = _control_store()
-    if store is None:
+    if store is None or ent.get("kind") == "fork":
         return
 
     def fail():
@@ -2032,6 +2042,12 @@ def _stop_card_runtimes(card_id: str, *,
                 return False, identities
             if route and route not in identities:
                 identities.append(route)
+        from _fork_sessions import Repository
+        forks = Repository(store)
+        with store.connection() as con:
+            ids = [r[0] for r in con.execute("SELECT id FROM fork_sessions WHERE card_id=?", (card_id,))]
+        for fid in ids:
+            forks.update(fid, ended=1, phase="ended", reason="所属卡片已停止")
         return True, identities
 
 
@@ -2673,6 +2689,7 @@ def _terminal_for_live_session(sid: str) -> dict | None:
     matches = [
         entry for entry in _TERMINALS.values()
         if str((entry or {}).get("card_id") or "") == card_id
+        and (entry or {}).get("kind") != "fork"
     ]
     drivers: dict[tuple, list[dict]] = {}
     for entry in matches:
@@ -2998,9 +3015,9 @@ def _attention_holder_identity_resolver(store):
             ambiguous: set[str] = set()
             for runtime in store.terminal_runtimes():
                 kind = str(runtime.get("kind") or "")
-                if kind not in ("card", "chat"):
+                if kind not in ("card", "chat", "fork"):
                     continue
-                if kind == "card" and not runtime.get("card_id"):
+                if kind in ("card", "fork") and not runtime.get("card_id"):
                     continue
                 holder = holders.get(str(runtime.get("holder_id") or ""))
                 name = str(runtime.get("holder_name") or "")
@@ -3014,7 +3031,7 @@ def _attention_holder_identity_resolver(store):
                     and str(holder.get("holder_name") or "") == name
                     and str(holder.get("kind") or "") == kind
                 )
-                if kind == "card":
+                if kind in ("card", "fork"):
                     exact_owner = (
                         str(holder.get("card_id") or "")
                         == str(runtime.get("card_id") or "")
@@ -3040,7 +3057,7 @@ def _attention_holder_identity_resolver(store):
                     "agent": str(runtime.get("agent") or ""),
                     "proof": "current_holder",
                 }
-                if kind == "card":
+                if kind in ("card", "fork"):
                     identity.update({
                         "card_id": str(runtime["card_id"]),
                         "generation": int(runtime["generation"]),
@@ -3170,6 +3187,7 @@ def _drain_attention_inbox(*, retry_deferred: bool = False) -> dict:
                     skip_files=_ATTENTION_DRAIN_STATE["deferred_files"],
                     identity_resolver=identity_resolver,
                     transcript_resolver=_session_jsonl_path,
+                    auxiliary_handler=_fork_api.apply_hook,
                 )
                 deferred_files = result.pop("_deferred_files", [])
                 processed = int(result.pop("_processed", 0))
@@ -3513,7 +3531,7 @@ def _rekey_bound_card_terminals(store=None) -> list[tuple[str, str]]:
 
     rekeyed: list[tuple[str, str]] = []
     for identity, ent in list(_TERMINALS.items()):
-        if identity not in _TERMINALS:
+        if identity not in _TERMINALS or (ent or {}).get("kind") == "fork":
             continue
         card_id = str((ent or {}).get("card_id") or "")
         current_sid = current_by_card.get(card_id, "")
@@ -3591,7 +3609,7 @@ def _adopt_live_card_terminal(identity: str, store=None) \
 
     candidates = [
         (key, entry) for key, entry in list(_TERMINALS.items())
-        if str((entry or {}).get("card_id") or "") == card_id and live(entry)
+        if str((entry or {}).get("card_id") or "") == card_id and (entry or {}).get("kind") != "fork" and live(entry)
     ]
     drivers: dict[tuple, list[tuple[str, dict]]] = {}
     for key, entry in candidates:
@@ -4358,6 +4376,8 @@ def _holder_attach_command(ent: dict) -> str | None:
         return None
     if holder == "tmux":
         _ensure_tmux_conf()
+        if ent.get("kind") == "fork":
+            return "tmux -L " + shlex.quote(_TMUX_SOCKET) + " attach-session -t " + shlex.quote(name)
         return (
             "tmux -L " + _TMUX_SOCKET + " -f " + shlex.quote(str(_TMUX_CONF))
             + " new-session -A -s " + shlex.quote(name)
@@ -4585,6 +4605,8 @@ class _LiveGlobals:
 
 
 _subcard_api.install(_LiveGlobals())
+import _fork_api
+_fork_api.install(_LiveGlobals())
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
 _RES_REMOTE_CACHE: dict = {}   # cwd -> (epoch, remote_url)
@@ -6240,7 +6262,7 @@ def _redact_http_log(message: str) -> str:
     return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
 
 
-class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
     server_version = "ccw-helper/2"
 
     def log_message(self, fmt, *args):
@@ -6352,6 +6374,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         self.end_headers()
         last_sig = None
         last_term_sig = None
+        last_fork_seq = -1
         last_git_seq = _CODELOC_EVENT_SEQ[0]
         with _LIVE_STATUS_CONDITION:
             last_live_seq = _LIVE_STATUS_SEQ[0]
@@ -6370,6 +6393,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
                     self.wfile.flush()
                     last_sig = sig
                     last_keepalive = now
+                fork_seq = _fork_api.CHANGE_SEQ
+                if fork_seq != last_fork_seq:
+                    self.wfile.write(("event: fork-sessions\ndata: " + str(fork_seq) + "\n\n").encode())
+                    self.wfile.flush()
+                    last_fork_seq = fork_seq
                 # Named event: every dashboard/work-surface fetches the canonical
                 # list immediately. Hidden Tauri webviews throttle JS timers, so
                 # polling alone cannot keep their terminal tabs in lockstep.
@@ -7850,6 +7878,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path == "/workline-ui.js":
             return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
+        if path == "/fork-sessions-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "fork-sessions-ui.js", "application/javascript")
         if path == "/marked-reply-terminal.js":
             return self._serve_file(MARKED_REPLY_TERMINAL_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):
@@ -7909,6 +7939,7 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         "/api/terminal-tabs": "_handle_terminal_tabs",
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
+        "/api/fork-sessions": "_handle_fork_sessions",
         "/api/terminal-close": "_handle_terminal_close",
         "/api/terminal-adapter-refresh": "_handle_terminal_adapter_refresh",
         "/api/terminal-refresh": "_handle_terminal_refresh",
@@ -8186,8 +8217,11 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         store = _control_store()
         if store is not None:
             try:
-                card_id = store.resolve_card_id(sid)
+                fork = _fork_api.Repository(store).get(sid)
+                card_id = fork["card_id"] if fork else store.resolve_card_id(sid)
                 card = store.card(card_id) if card_id else None
+                if fork and (fork["ended"] or not card or card.get("deleted_at")):
+                    return self._reply(409, {"error": "fork_ended", "hint": "请先继续该附属会话"})
             except Exception as error:
                 if _control_authoritative() or _control_required():
                     return self._reply(503, {
@@ -8481,6 +8515,8 @@ class Handler(_subcard_api.SubcardAPI, BaseHTTPRequestHandler):
         holder = _terminal_holder()
         out = []
         for sid, ent in list(_TERMINALS.items()):
+            if ent.get("kind") == "fork":
+                continue
             if _terminal_visible(
                     ent, holder=holder, pid_alive=_pid_alive,
                     holder_alive=_holder_session_alive):

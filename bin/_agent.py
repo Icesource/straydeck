@@ -50,7 +50,7 @@ from pathlib import Path
 # first safety boundary.  The serve-owned RuntimeIdentityGuard remains the
 # authoritative boundary if a future launch path forgets to sanitize.
 FOREGROUND_IDENTITY_ENV = frozenset({
-    "STRAY_CARD_ID", "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN",
+    "STRAY_FORK_ID", "STRAY_CARD_ID", "STRAY_ATTEMPT_ID", "STRAY_LAUNCH_TOKEN",
     "STRAY_GENERATION", "STRAY_CREATED_TOKEN", "STRAY_CHAT_TOKEN",
     "STRAY_RUNTIME_ID", "STRAY_RUNTIME_NONCE", "STRAY_HOLDER_ID",
     "STRAY_HOOK_DRIVER_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
@@ -348,6 +348,11 @@ class CodexAgent(Agent):
         if os.environ.get("STRAY_CODEX_BYPASS_HOOK_TRUST") == "1":
             argv.append("--dangerously-bypass-hook-trust")
         return argv + self._MANAGED_TUI_FLAGS + ["resume", str(sid)]
+
+    def fork_flags(self, sid, *, cwd, identity=None, skip_perms=True):
+        """Fork exact history into a new thread in Stray's shared directory."""
+        return self.start_flags(None, skip_perms=skip_perms, identity=identity) + [
+            "fork", str(sid), "--cd", str(cwd)]
 
     def inject_identity_flags(self, identity: str | None) -> list[str]:
         """Verified on 0.143.0: `-c developer_instructions=<text>` injects the

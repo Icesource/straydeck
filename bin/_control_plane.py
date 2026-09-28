@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -67,7 +67,7 @@ SESSION_SOURCES = frozenset({
     "startup", "resume", "clear", "fork", "compact", "external", "import",
 })
 READER_MODES = frozenset({"hidden", "split", "focus"})
-TERMINAL_RUNTIME_KINDS = frozenset({"card", "chat"})
+TERMINAL_RUNTIME_KINDS = frozenset({"card", "chat", "fork"})
 TERMINAL_ADAPTER_STATES = frozenset({
     "reserved", "active", "retiring", "stopped", "failed",
 })
@@ -469,7 +469,7 @@ class Store:
                       id TEXT PRIMARY KEY,
                       identity_key TEXT NOT NULL,
                       route_key TEXT NOT NULL,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
                       generation INTEGER,
                       pid INTEGER,
@@ -492,7 +492,7 @@ class Store:
                       id TEXT PRIMARY KEY,
                       identity_key TEXT NOT NULL,
                       route_key TEXT NOT NULL,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
                       generation INTEGER,
                       session_id TEXT,
@@ -518,7 +518,7 @@ class Store:
                     CREATE TABLE terminal_runtime (
                       identity_key TEXT PRIMARY KEY,
                       route_key TEXT NOT NULL UNIQUE,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       adapter_id TEXT REFERENCES terminal_adapter_instances(id)
                         ON DELETE SET NULL,
                       holder_id TEXT REFERENCES terminal_holder_instances(id)
@@ -646,6 +646,8 @@ class Store:
                     );
                     """
                 )
+                from _fork_sessions import install_schema
+                install_schema(con)
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 version = SCHEMA_VERSION
             if version < 2:
@@ -760,7 +762,7 @@ class Store:
                     CREATE TABLE IF NOT EXISTS terminal_runtime (
                       identity_key TEXT PRIMARY KEY,
                       route_key TEXT NOT NULL UNIQUE,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       terminal_id TEXT,
                       card_id TEXT REFERENCES cards(id) ON DELETE CASCADE,
                       generation INTEGER,
@@ -802,7 +804,7 @@ class Store:
                       id TEXT PRIMARY KEY,
                       identity_key TEXT NOT NULL,
                       route_key TEXT NOT NULL,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
                       generation INTEGER,
                       pid INTEGER,
@@ -876,7 +878,7 @@ class Store:
                       id TEXT PRIMARY KEY,
                       identity_key TEXT NOT NULL,
                       route_key TEXT NOT NULL,
-                      kind TEXT NOT NULL CHECK(kind IN ('card','chat')),
+                      kind TEXT NOT NULL CHECK(kind IN ('card','chat','fork')),
                       card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
                       generation INTEGER,
                       session_id TEXT,
@@ -1319,6 +1321,18 @@ class Store:
                     con.execute("ALTER TABLE marked_replies ADD COLUMN question_preview TEXT")
                 con.execute("PRAGMA user_version=16")
                 version = 16
+            if version < 17:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                # SQLite requires foreign_keys to be disabled outside a transaction
+                # when replacing referenced tables. No process cleanup runs here.
+                con.commit()
+                con.execute("PRAGMA foreign_keys=OFF")
+                con.execute("BEGIN IMMEDIATE")
+                if int(con.execute("PRAGMA user_version").fetchone()[0]) < 17:
+                    from _fork_sessions import migrate_terminal_kinds
+                    migrate_terminal_kinds(con)
+                    con.execute("PRAGMA user_version=17")
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -2929,7 +2943,7 @@ class Store:
             generation = (
                 int(raw["generation"]) if raw.get("generation") is not None else None
             )
-            if kind == "card" and (not card_id or generation is None):
+            if kind in ("card", "fork") and (not card_id or generation is None):
                 raise ValueError("card runtime requires card_id and generation")
             if kind == "chat" and card_id:
                 raise ValueError("chat runtime cannot own a card")
@@ -2990,6 +3004,10 @@ class Store:
             by_route = {row["route_key"]: row for row in current.values()}
             now = _now()
             for identity, item in normalized.items():
+                if item["kind"] == "fork":
+                    fork = con.execute("SELECT card_id FROM fork_sessions WHERE id=?", (identity,)).fetchone()
+                    if not fork or fork[0] != item["card_id"]:
+                        raise ConflictError("fork terminal has no enrolled auxiliary owner")
                 if item["kind"] == "card":
                     card = con.execute(
                         "SELECT generation FROM cards WHERE id=?", (item["card_id"],)
@@ -4433,7 +4451,7 @@ class Store:
                       "launch_attempts", "terminal_instances",
                       "terminal_runtime", "terminal_adapter_instances",
                       "terminal_holder_instances",
-                      "attention", "system_tab_activity", "resource_overrides",
+                      "fork_sessions", "fork_aliases", "attention", "system_tab_activity", "resource_overrides",
                       "resource_dependency_overrides", "events")
             counts = {name: int(con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                       for name in tables}
@@ -4498,7 +4516,7 @@ class Store:
                 errors.append({"code": "terminal_runtime_generation", **dict(row)})
             for row in con.execute(
                 "SELECT identity_key,kind,card_id FROM terminal_runtime "
-                "WHERE (kind='card' AND card_id IS NULL) "
+                "WHERE (kind IN ('card','fork') AND card_id IS NULL) "
                 "OR (kind='chat' AND card_id IS NOT NULL)"
             ):
                 errors.append({"code": "terminal_runtime_owner", **dict(row)})

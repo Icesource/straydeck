@@ -957,6 +957,16 @@
     .termside{position:static;transform:none;right:auto;top:auto;flex:none;width:208px;
       height:min(80vh,880px);max-height:none;margin-right:14px;padding:4px 6px}
   }
+  .fork-tabs{position:absolute;right:10px;top:10px;z-index:8;display:flex;flex-direction:column;gap:5px;max-width:180px;max-height:45%;overflow:auto;padding:8px;background:var(--panel,#171c20);border:1px solid var(--hair);border-radius:8px}
+  .fork-tabs[hidden],.fork-message[hidden]{display:none}
+  .fork-caption{font-size:10px;color:var(--ink-dim)}
+  .fork-tab{display:flex;gap:3px;position:relative}.fork-tab>.btn:first-child{min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fork-tab .selected{border-color:var(--run);color:var(--ink)}
+  .fork-tab [data-phase="running"]::before{content:'● ';color:var(--run)}
+  .fork-tab [data-phase="done_unread"]::before{content:'● ';color:#d6a34a}
+  .fork-tab [data-phase="needs_user"]::before{content:'● ';color:#83b992}
+  .fork-menu{position:absolute;right:0;top:100%;z-index:10;background:var(--panel,#171c20);display:flex;padding:4px;gap:4px}
+  .fork-message{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg);color:var(--ink-dim)}
   .termhead{display:flex;align-items:center;gap:9px;padding:10px 15px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--ink-dim);font-family:var(--mono);min-width:0;overflow:hidden}
   .termhead .tdot{width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 3px var(--run-bg);flex:none}
   .termhead code{color:var(--ink);font-size:11.5px}
@@ -1364,6 +1374,7 @@
     </div>
   </div>
 
+  <script src="fork-sessions-ui.js"></script>
   <script>
   const ORIGIN = location.origin;
   // DD-047: every workbench host (board overlay, Opt-1 native surface and LAN)
@@ -1992,6 +2003,7 @@
     try{ const es=new EventSource(withK(ORIGIN+'/api/events')); _es=es;  // DD-040: token for remote
       es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{};_liveSnapshotReady=true;_liveSnapshotVersion++;buildRows();refreshUI(); }catch(error){console.error('[cockpit] live render failed',error);}};
       if(es.addEventListener) es.addEventListener('terminals',()=>syncOpenTerminals());
+      if(es.addEventListener) es.addEventListener('fork-sessions',()=>window.StrayForkUI?.refresh());
       if(es.addEventListener) es.addEventListener('git-status',()=>{
         clearTimeout(_gitReloadTimer);_gitReloadTimer=setTimeout(loadData,80);
       });
@@ -2930,7 +2942,7 @@
       // WebSocket, xterm buffer, scroll position and IME client. The old path
       // unconditionally inserted a pending state before consulting the DOM,
       // so a perfectly live terminal flashed "阶段 1/3" and looked reloaded.
-      const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+      const existing=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
       if(existing&&!existing.dataset.pending){
         // Keep the foreground intent until /api/terminal-tabs causally orders
         // the command. Clearing it merely because an iframe already exists lets
@@ -2952,7 +2964,7 @@
         // Durable tab persistence is navigation metadata, not part of opening a
         // terminal. Start the missing foreground ttyd as soon as the ~50ms live
         // probe answers; never wait behind another window's tab-state request.
-        if(!hadExisting&&!foregroundStarted){foregroundStarted=true;const pending=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`);if(pending)pending.remove();void openTerminal(null,sid);}
+        if(!hadExisting&&!foregroundStarted){foregroundStarted=true;const pending=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"][data-pending]`);if(pending)pending.remove();void openTerminal(null,sid);}
         return;
       }
       // The live registry is sufficient to attach. Do not keep the user behind
@@ -2967,7 +2979,7 @@
     if(!WORKBENCH.isCurrent(token))return;
     if(restored.stale){if(attachedLive)return;return;}
     reconcileTermFrames(m,prioritizeTerminalList(m,list));
-    const target = sid && m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const target = sid && m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
     const connected = target && !target.dataset.pending;
     const ready = connected && target.dataset.ready;
     if(sid&&ready){ setActiveTerm(sid); hideTermLoading(sid); }
@@ -3407,7 +3419,7 @@
     const reader=new FileReader();reader.onload=async()=>{try{
       const response=await fetch(ORIGIN+'/api/upload-image',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:file.name,type:file.type,data:String(reader.result||'').split(',',2)[1]||''})});
       const result=await response.json().catch(()=>({}));if(!response.ok||!result.path)throw new Error(result.error||'上传失败');
-      const modal=document.getElementById('termModal'),frame=modal&&modal.querySelector(`.termstack iframe[data-sid="${cssEsc(modal.dataset.sid||'')}"]`);
+      const modal=document.getElementById('termModal'),frame=activeTerminalFrame();
       const prompt=`请查看截图 ${result.path}：`;
       try{const term=frame&&frame.contentWindow&&frame.contentWindow.term;if(term&&term.paste){term.paste(prompt);term.focus();}else throw 0;}
       catch(_){await copyText(prompt);toast('截图已传到 Mac，路径已复制');return;}
@@ -3443,7 +3455,7 @@
     const m=document.getElementById('termModal'),panel=m?.querySelector('.marked-panel');
     if(!panel||panel.hidden)return;
     const sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'';
-    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const frame=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
     let mounted=false;
     panel.querySelectorAll('.marked-terminal-host').forEach(host=>{
       if(host.__markedSnapshot&&MarkedReplyTerminal.mount(host,host.__markedSnapshot,frame))mounted=true;
@@ -3495,7 +3507,7 @@
   async function saveMarkedReply(cardId,conversationId,index){
     try{
       const m=document.getElementById('termModal'),sid=WORKBENCH.tabs().active||(m&&m.dataset.sid)||'';
-      const frame=m&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+      const frame=m&&m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
       const terminal_snapshot=MarkedReplyTerminal.snapshot(frame);
       const result=await markedRequest('/api/marked-replies/mark',
         {card_id:cardId,conversation_id:conversationId,source_index:index,terminal_snapshot});
@@ -3584,7 +3596,7 @@
         m._termstackResizeObserver=new ResizeObserver(entries=>{
           const width=Math.round((entries[0]&&entries[0].contentRect.width)||termstack.getBoundingClientRect().width);
           if(width===lastWidth)return;lastWidth=width;
-          const active=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);
+          const active=activeTerminalFrame();
           if(active)refitTermFrame(active);
         });
         m._termstackResizeObserver.observe(termstack);
@@ -3594,7 +3606,7 @@
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
       // wsFocusTerm(伸进 xterm textarea),board 用 focusTerm(main 的通用聚焦)。
       m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('button')||ev.target.closest('a'))return;
-        const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);
+        const act=activeTerminalFrame();
         if(act) document.body.classList.contains('surface-mode')?wsFocusTerm(act):focusTerm(act); }); }
     return m;
   }
@@ -3675,7 +3687,7 @@
     // binds a SID. The server resolves that token to the stable Card, so an
     // explicit reopen must be persisted just like a bound Session.
     WORKBENCH.dispatch({type:'TAB_OPEN',sid});persistTermIntent('open',sid);
-    const existing=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const existing=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
     if(existing&&existing.dataset.pending){
       _revealTerm(m);setActiveTerm(sid);showTermLoading(t('tt_resuming','正在恢复会话 · 启动终端…'),t('tt_resuming_sub','阶段 1/3 · 等待服务端 / 其他工作面'),sid);
       if(_openingTerminals.has(sid))return; // a real fetch owns this placeholder
@@ -3697,7 +3709,7 @@
         // → [exited](用户 2026-07-09:新建卡片打不开)。
         const p=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,probe:true})});
         if(p.status!==404) return;                       // 还活着 → 原样复用,零代价
-        const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+        const old=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
         if(old) old.remove();                            // 死的 → 换一个真的
         const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
         const j=await r.json().catch(()=>({}));
@@ -3713,9 +3725,9 @@
       const r=await fetch(ORIGIN+'/api/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,force:!!force})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){ setTermLoadingStage(sid,t('tt_connecting','终端已启动 · 正在建立连接…'),t('tt_connecting_sub','阶段 2/3 · ttyd / WebSocket'));addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);return; }
-      m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
+      m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);
       if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端未能启动',String(j.error||'').indexOf('ttyd')>=0?t('tt_no_ttyd','未装 ttyd:brew install ttyd'):(j.hint||j.error||t('tt_open_fail','打开终端失败')));
-    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端连接请求失败',(err&&err.message)||t('tt_open_fail','打开终端失败'));}
+    }catch(err){m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();renderTermTabs(sid);if(WORKBENCH.isCurrent(openToken))showTermError(sid,'终端连接请求失败',(err&&err.message)||t('tt_open_fail','打开终端失败'));}
     finally{_openingTerminals.delete(sid);}
   }
   // 💬 闲聊:打开那条全局常驻、不出卡的会话(服务端钉死 sid,永远 resume 同一条)。
@@ -3740,7 +3752,7 @@
         if(!current)return;
         if(await presentWorkbench(chatKey,{view:'existing',name:t('chat_tab_label','闲聊'),band:chatBand}))return;
         const m=getTermModal();_revealTerm(m);
-        if(m.querySelector(`.termstack iframe[data-sid="${cssEsc(chatKey)}"]:not([data-pending])`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
+        if(m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(chatKey)}"]:not([data-pending])`)){ hideTermLoading(chatKey);if(current)setActiveTerm(chatKey);return; }
         addTerm(chatKey,j.url,!!j.reused);if(current)setActiveTerm(chatKey);else renderTermTabs(m.dataset.sid);return;
       }
       hideTermLoading();
@@ -3843,16 +3855,17 @@
     if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
     menu.hidden=true; }
 
+  function activeTerminalFrame(){const m=document.getElementById('termModal');return window.StrayForkUI?.selected()?StrayForkUI.frame():m?.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(m.dataset.sid||'')}"]`);}
   function isForegroundTermFrame(f){
     const m=f&&f.closest&&f.closest('#termModal');
-    return !!(m&&m.dataset.sid===f.dataset.sid&&!f.classList.contains('off'));
+    return !!(m&&activeTerminalFrame()===f&&!f.classList.contains('off'));
   }
   function bindTermFrame(f,url,reused){
     delete f.dataset.pending;
     delete f.dataset.ready;
     f.setAttribute('allow','clipboard-read; clipboard-write');
     f.addEventListener('load',()=>{try{f.contentDocument?.addEventListener('keydown',onWorkbenchShortcut,true);}catch(_){}});
-    f.addEventListener('load',()=>{WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'frame_connected',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));
+    f.addEventListener('load',()=>{if(!f.dataset.fork)WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'frame_connected',url});setTermLoadingStage(f.dataset.sid,t('tt_agent_frame','终端已连接 · 等待 Agent 首帧…'),t('tt_agent_frame_sub','阶段 3/3 · tmux / Codex'));
       try{ const d=f.contentDocument; if(d){
         d.addEventListener('compositionstart',beginImeComposition,true);
         d.addEventListener('compositionend',endImeComposition,true);
@@ -3881,11 +3894,12 @@
         // inside this tab, never user intent to close the tab. Keep navigation
         // stable and expose an explicit, retryable error in the current card.
         if(text&&(/terminal not found|terminal not running|terminal connect failed/.test(text))){
+          if(f.dataset.fork){StrayForkUI.error(f,'附属会话连接已失效，请继续会话重连');return;}
           const brokenSid=f.dataset.sid;f.remove();renderTermTabs(brokenSid);
           showTermError(brokenSid,String(brokenSid).indexOf('new-')===0?'新会话终端未能启动':'终端连接已失效','卡片与会话仍已保留。请重试终端；若仍失败，可使用“↻ 视图”仅重建 ttyd 显示层。');
           return;
         }
-        if(text){f.dataset.ready='1';MarkedReplyTerminal.attach(f);WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
+        if(text){f.dataset.ready='1';MarkedReplyTerminal.attach(f);if(f.dataset.fork){StrayForkUI.ready(f);return;}WORKBENCH.dispatch({type:'TERMINAL_PHASE',sid:f.dataset.sid,phase:'ready',url});renderTermIdentity(f.dataset.sid);hideTermLoading(f.dataset.sid);
           // Durable tabs are navigation identities, not an instruction to
           // attach every ttyd at startup. Once the user explicitly connects a
           // frame, keep that display client warm for this workbench lifetime.
@@ -4036,11 +4050,11 @@
     const preferred=preferredActive&&live.has(preferredActive)?preferredActive:'';
     // serve 是唯一真源。只加不减会让大看板与隐藏工作面永久保留不同旧快照。
     let changed=false;
-    m.querySelectorAll('.termstack iframe').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
+    m.querySelectorAll('.termstack iframe:not([data-fork])').forEach(f=>{if(!f.dataset.pending&&!live.has(f.dataset.sid)){f.remove();changed=true;}});
     const opened=[],targetSid=preferred||_foregroundTerminalPending||m.dataset.sid||WORKBENCH.tabs().active||'';
     const target=list.find(t=>t&&t.sid===targetSid&&!_closingTerms.has(t.sid)&&t.url);
-    if(target){const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(target.sid)}"]`);if(!f||f.dataset.pending){addTerm(target.sid,target.url,true);opened.push(target.sid);changed=true;}}
-    const frames=[...m.querySelectorAll('.termstack iframe')],durable=new Set(WORKBENCH.tabs().sids||[]);
+    if(target){const f=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(target.sid)}"]`);if(!f||f.dataset.pending){addTerm(target.sid,target.url,true);opened.push(target.sid);changed=true;}}
+    const frames=[...m.querySelectorAll('.termstack iframe:not([data-fork])')],durable=new Set(WORKBENCH.tabs().sids||[]);
     if(!frames.length){renderTermTabs(preferredActive||m.dataset.sid||WORKBENCH.tabs().active||'');return opened;}
     const hasPreferred=preferred&&frames.some(f=>f.dataset.sid===preferred);
     const hadActive=frames.some(f=>f.dataset.sid===m.dataset.sid);
@@ -4110,7 +4124,7 @@
     WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:preferred});
     const allowed=new Set(WORKBENCH.tabs().sids);const list=live.filter(t=>allowed.has(t.sid));
     const m=document.getElementById('termModal');if(!m)return list;reconcileTermFrames(m,prioritizeTerminalList(m,list),preferred);
-    if(requested&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(requested)}"]`)){
+    if(requested&&m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(requested)}"]`)){
       if(m.dataset.sid!==requested)setActiveTerm(requested);else renderTermTabs(requested);
       // A blank Codex route is not yet a stable session identity. Even when
       // serve acknowledges the token, retain the local input owner until
@@ -4169,7 +4183,7 @@
       if(m.dataset.sid)renderTermTabs(m.dataset.sid);
       return;
     }
-    const frames=[...m.querySelectorAll('.termstack iframe')];
+    const frames=[...m.querySelectorAll('.termstack iframe:not([data-fork])')];
     if(frames.length){ setActiveTerm(frames.some(f=>f.dataset.sid===active)?active:frames[0].dataset.sid); hideTermLoading(); }
     else if(WORKBENCH.tabs().sids.length){ renderTermTabs(active||WORKBENCH.tabs().sids[0]);m.style.display='none';m.style.visibility='';m.style.pointerEvents=''; }
     else { m.style.display='none'; m.style.visibility=''; m.style.pointerEvents=''; }
@@ -4522,7 +4536,7 @@
   function toggleReaderSource(){const card=currentReaderCard(),s=readerState(card),rid=s.active;if(!rid)return;READER_SOURCE.has(rid)?READER_SOURCE.delete(rid):READER_SOURCE.add(rid);showReaderResource(rid,true,true);}
   function openReaderOriginal(){const s=readerState(currentReaderCard()),r=READER_ITEMS[s.active],url=r&&(READER_TARGETS.get(r.id)||r.url);if(url)openExternalUrl(url);}
   function renderReader(card){const m=document.getElementById('termModal');if(!m||currentReaderCard()!==card)return;const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody'),tabs=m.querySelector('.readertabs'),count=m.querySelector('.reader-count'),s=readerState(card);count.textContent=s.open.length?`资料 ${s.open.length}`:'';tabs.innerHTML=s.open.map(id=>{const r=readerDisplayResource(id);return r?`<button class="readertab${id===s.active?' on':''}" onclick="showReaderResource('${esc(id)}')"><span>${esc(readerKindLabel(r.kind))}</span><span class="rrn">${esc(r.title)}</span><span class="rrx" onclick="closeReaderResource(event,'${esc(id)}')">×</span></button>`:''}).join('');
-    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=s.mode==='focus'?'100%':Math.round((s.ratio||.52)*100)+'%';pane.style.width=s.mode==='focus'?'100%':'';showReaderResource(s.active,true,false);}else{pane.style.width='';hideNativeResource();const readerBody=body.querySelector('.readerbody');readerBody.innerHTML='<div class="readerempty">从右侧选择资料</div>';delete readerBody.dataset.readerRid;delete readerBody.dataset.readerStatus;}const active=m.querySelector(`.termstack iframe[data-sid="${cssEsc(m.dataset.sid||'')}"]`);if(active)refitTermFrame(active);requestAnimationFrame(()=>requestAnimationFrame(positionNativeResource));}
+    const visible=s.mode!=='hidden'&&s.active&&READER_ITEMS[s.active];pane.hidden=!visible;body.classList.toggle('reader-open',!!visible);body.classList.toggle('reader-focus',s.mode==='focus');if(visible){pane.style.flexBasis=s.mode==='focus'?'100%':Math.round((s.ratio||.52)*100)+'%';pane.style.width=s.mode==='focus'?'100%':'';showReaderResource(s.active,true,false);}else{pane.style.width='';hideNativeResource();const readerBody=body.querySelector('.readerbody');readerBody.innerHTML='<div class="readerempty">从右侧选择资料</div>';delete readerBody.dataset.readerRid;delete readerBody.dataset.readerStatus;}const active=activeTerminalFrame();if(active)refitTermFrame(active);requestAnimationFrame(()=>requestAnimationFrame(positionNativeResource));}
   function markdownHtml(src){let s=esc(src||''),blocks=[];s=s.replace(/```[^\n]*\n([\s\S]*?)```/g,(_,x)=>`@@CODE${blocks.push('<pre><code>'+x+'</code></pre>')-1}@@`);s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>').replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/^(?:[-*] .+(?:\n|$))+/gm,x=>'<ul>'+x.trim().split('\n').map(y=>'<li>'+y.slice(2)+'</li>').join('')+'</ul>').replace(/\n{2,}/g,'</p><p>').replace(/\n/g,'<br>');blocks.forEach((b,i)=>s=s.replace(`@@CODE${i}@@`,b));return '<div class="readerdoc"><p>'+s+'</p></div>'}
   function codeTokens(line){const re=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|^\s*#.*$|\b(?:abstract|async|await|boolean|break|case|catch|class|const|continue|def|do|else|enum|export|extends|false|final|finally|float|fn|for|from|function|go|if|implements|import|in|instanceof|interface|let|match|new|null|package|pass|private|protected|pub|public|raise|return|self|static|struct|super|switch|this|throw|trait|true|try|type|typeof|var|void|while|with|yield)\b|\b\d+(?:\.\d+)?\b)/g;let out='',at=0,m;while((m=re.exec(line))){out+=esc(line.slice(at,m.index));const v=m[0],t=v.trimStart(),c=t.startsWith('//')||t.startsWith('#')?'comment':/^["'`]/.test(t)?'str':/^\d/.test(t)?'num':'kw';out+=`<span class="tok-${c}">${esc(v)}</span>`;at=m.index+v.length;}return out+esc(line.slice(at));}
   function codeHtml(src,isDiff){const lines=String(src||'').replace(/\r\n?/g,'\n').split('\n');return `<pre class="readercode${isDiff?' readerdiff':''}"><code>`+lines.map(line=>{const cls=isDiff?(line.startsWith('+')&&!line.startsWith('+++')?' add':line.startsWith('-')&&!line.startsWith('---')?' del':line.startsWith('@@')?' hunk':''):'';return `<span class="code-line${cls}">${(isDiff?esc(line):codeTokens(line))||' '}</span>`;}).join('')+'</code></pre>'}
@@ -4833,8 +4847,9 @@
     }
     const isChat=!!(CHAT_SID&&sid===CHAT_SID),row=isChat?null:findRowForSid(sid),name=isChat?t('chat_tab_label','闲聊'):((row&&row.name)||t('term_unknown_card','当前卡片'));
     const agent=((isChat&&LIVE[CHAT_SID]&&LIVE[CHAT_SID].agent)||(row&&row.agent)||'agent').toLowerCase();
-    const frame=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
+    const frame=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
     bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span><button class="term-adapter-refresh" onclick="refreshTerminalAdapter(event)" title="重建 ttyd 显示层；保留当前 Agent、会话和 tab">↻ 视图</button>`;
+    if(row&&row.agent==='codex'&&row.id){const button=document.createElement('button');button.className='btn fork-create';button.textContent='⑂ 分叉会话';button.title='继承当前会话历史，共用当前工作区';button.onclick=()=>StrayForkUI.create();bar.appendChild(button);}
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){
@@ -4848,7 +4863,7 @@
     // until the next card's async resource snapshot arrives.
     if(changed){hideNativeResource();const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody');if(pane)pane.hidden=true;if(body)body.classList.remove('reader-open','reader-focus');}
     if(sid)WORKBENCH.dispatch({type:'TAB_ACTIVATE',sid,remember:sid.indexOf('new-')!==0});
-    const frames=[...m.querySelectorAll('.termstack iframe')];
+    const frames=[...m.querySelectorAll('.termstack iframe:not([data-fork])')];
     // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
     // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
@@ -4857,7 +4872,7 @@
     // Header = the user's focus set in durable order. Family context stays in
     // the left rail and each tab's small disclosure menu.
     renderTermTabs(sid);
-    const act=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
+    const act=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`), nt=m.querySelector('.ttnew');
     // Loading is global DOM but opening is per session. Once the requested
     // iframe exists, a stale async chat/card spinner must not cover it.
     const loading=m.querySelector('.term-loading');if(act&&!act.dataset.pending&&loading&&!loading.hidden&&(!loading.dataset.sid||loading.dataset.sid!==String(sid)))hideTermLoading();
@@ -4877,6 +4892,7 @@
         focusTerm(act);  // main:board 切 tab / 点子卡族后也要把键盘焦点交回终端
       }
     }
+    window.StrayForkUI?.activate(sid);
     _termsSave();
   }
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
@@ -4932,7 +4948,7 @@
     _wsInputGeneration=generation;
     if(_imeComposing){_wsPendingInputGeneration=generation;return false;}
     const m=document.getElementById('termModal'),sid=m&&m.dataset.sid||'';
-    const f=m&&m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const f=activeTerminalFrame();
     if(!f||f.dataset.pending||!wsFocusTerm(f,true)){_wsPendingInputGeneration=generation;return false;}
     _wsPendingInputGeneration=0;refitTermFrame(f);return true;
   }
@@ -4966,7 +4982,7 @@
     if(titleEl)titleEl.title='Ctrl+Tab：最近两张卡切换 · ⌘+Option+→ / ⌘+Option+←：下一张 / 上一张';
     if(titleEl){const isChat=!!(CHAT_SID&&sid===CHAT_SID),fam=currentRow&&termFamily(sid),root=fam&&fam.root,isChild=!!(currentRow&&(currentRow.parent_id||currentRow.parent_session_id));
       titleEl.innerHTML=isChat?`<span class="sct-family">会话</span><span class="sct-sep">/</span><strong>闲聊</strong>`:(currentRow?`<span class="sct-family">${esc(isChild&&root?root.name:(currentRow.ws||'Card'))}</span><span class="sct-sep">/</span><strong>${esc(currentRow.name||sid)}</strong>`:'');}
-    const frames=[...m.querySelectorAll('.termstack iframe')];
+    const frames=[...m.querySelectorAll('.termstack iframe:not([data-fork])')];
     const views=[],seen=new Set();
     const push=raw=>{if(!raw)return;const v=terminalView(raw);if(seen.has(v.key))return;seen.add(v.key);views.push(v);};
     for(const saved of WORKBENCH.tabs().sids)push(saved);
@@ -5004,7 +5020,7 @@
   // are one view, so × closes aliases of this stable Card only, never siblings.
   function endTermCardView(e,cardKey){if(e)e.stopPropagation();
     const m=document.getElementById('termModal');if(!m)return;
-    const candidates=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
+    const candidates=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe:not([data-fork])')].map(x=>typeof x==='string'?x:x.dataset.sid))]
       .filter(s=>terminalView(s).key===cardKey);
     candidates.forEach(s=>endTermOne(null,s));
   }
@@ -5012,7 +5028,7 @@
   // exactly one view and never tears down sibling views in the Card family.
   function endTermFamily(e,rootSid){ if(e)e.stopPropagation();
     const m=document.getElementById('termModal'); if(!m)return;
-    const sids=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe')].map(x=>typeof x==='string'?x:x.dataset.sid))]
+    const sids=[...new Set([...WORKBENCH.tabs().sids,...m.querySelectorAll('.termstack iframe:not([data-fork])')].map(x=>typeof x==='string'?x:x.dataset.sid))]
       .filter(s=>familyRootSid(s)===rootSid);
     sids.forEach(s=>endTermOne(null,s));
   }
@@ -5035,7 +5051,7 @@
       const r=await fetch(ORIGIN+'/api/terminal-adapter-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid})});
       const j=await r.json().catch(()=>({}));
       if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
-      const old=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
+      const old=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);if(old)old.remove();
       setTermLoadingStage(sid,'终端视图已重建 · 正在连接…',`ttyd / ${j.renderer||'default'} renderer`);
       addTerm(sid,j.url,false);
       if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);
@@ -5056,9 +5072,9 @@
     if(_surfaceRequestedSid===sid)clearSurfaceRequest(sid);
     if(_foregroundTerminalPending===sid)_foregroundTerminalPending='';
     const issuedAt=termIntentTime();WORKBENCH.dispatch({type:'TAB_CLOSE',sid});const intentSaved=persistTermIntent('close',sid,issuedAt);
-    const f=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
+    const f=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`); if(f)f.remove();
     _termsSave();
-    const rest=[...m.querySelectorAll('.termstack iframe')];
+    const rest=[...m.querySelectorAll('.termstack iframe:not([data-fork])')];
     if(!rest.length){ try{localStorage.removeItem('strayOpenTerms');}catch(_){} m.remove(); }
     else setActiveTerm((m.dataset.sid===sid)?rest[0].dataset.sid:m.dataset.sid);
     try{
@@ -5086,7 +5102,7 @@
     // Keep a live iframe until the server accepts the replacement. In
     // particular, a running/open Turn is rejected before any process changes;
     // removing its iframe first would turn a safe refusal into a lost view.
-    const current=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);
+    const current=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);
     if(!current)addPendingTerm(sid);setActiveTerm(sid);showTermLoading('正在重启 Agent…','使用当前 CLI · 继续同一 Conversation',sid);
     try{
       const agent=isChat&&((LIVE[sid]||{}).agent||newSessionAgent());
@@ -5095,9 +5111,9 @@
       if(!r.ok||!j.url)throw new Error(j.hint||j.error||('HTTP '+r.status));
       if(isChat){const band=['idle','running','needs_you','done_unread'].includes(j.status)?j.status:'needs_you';LIVE[sid]={...(LIVE[sid]||{}),agent:j.agent||agent,status:band,status_since:j.status_since||new Date().toISOString()};}
       setTermLoadingStage(sid,'新 Agent 已启动 · 正在连接终端…','等待 Codex / Claude 首帧');
-      const stale=m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"]`);if(stale&&!stale.dataset.pending)stale.remove();
+      const stale=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`);if(stale&&!stale.dataset.pending)stale.remove();
       addTerm(sid,j.url,!!j.reused);if(WORKBENCH.isCurrent(openToken)&&WORKBENCH.tabs().active===sid)setActiveTerm(sid);else renderTermTabs(m.dataset.sid);announceTerminalsChanged();if(WORKBENCH.isCurrent(openToken))toast('✓ 已用当前 CLI 重启并继续会话');
-    }catch(err){m.querySelector(`.termstack iframe[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('Agent 重启失败：'+((err&&err.message)||err),5000);}
+    }catch(err){m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"][data-pending]`)?.remove();hideTermLoading(sid);renderTermTabs(sid);toast('Agent 重启失败：'+((err&&err.message)||err),5000);}
     finally{_closingTerms.delete(sid);if(btn&&btn.isConnected)btn.classList.remove('busy');renderTermSide(m.dataset.sid);}
   }
   // (DD-033: the DD-016 card-merge UI was retired — card = session, there is
@@ -5653,6 +5669,7 @@
     var frame=[...document.querySelectorAll('iframe.termframe')].find(function(f){return f.contentWindow===e.source;});
     if(!frame)return;
     if(d.type==='stray-open-external'&&/^https?:\/\//i.test(d.url||'')){openExternalUrl(d.url);return;}
+    if(d.type==='stray-turn-interrupt-candidate'&&frame.dataset.fork){StrayForkUI.interrupt(frame.dataset.fork);return;}
     if(d.type==='stray-turn-interrupt-candidate'){
       var sid=frame.dataset.sid||'';if(!sid)return;
       fetch(ORIGIN+'/api/cards/interrupt-candidate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:sid,event_id:'turn-interrupt::'+sid+'::'+Date.now()})}).catch(function(){});

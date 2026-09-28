@@ -433,6 +433,7 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
           identity_resolver: Callable[[dict[str, Any]], dict[str, Any] | None]
           | None = None,
           transcript_resolver: Callable[[str], str | None] | None = None,
+          auxiliary_handler=None,
           ) -> dict[str, Any]:
     """Apply pending envelopes through the serve-owned Store.
 
@@ -486,6 +487,18 @@ def drain(cache_dir: os.PathLike[str] | str, store, *, limit: int = 256,
             resolved: dict[str, Any] = {}
             if identity_resolver is not None:
                 resolved = identity_resolver(envelope) or {}
+                if resolved.get("kind") == "fork":
+                    if not auxiliary_handler or card_id or declared_card_id:
+                        raise ValueError("auxiliary Hook cannot own a Card Driver")
+                    disposition = auxiliary_handler(envelope, resolved)
+                    if disposition.get("action") == "defer":
+                        result["deferred"] += 1
+                        result["_deferred_files"].append(path.name)
+                        result["_retry_after"] = min(float(result["_retry_after"] or 1), float(disposition.get("retry_after") or 1))
+                        continue
+                    path.unlink(missing_ok=True)
+                    result["applied"] += 1
+                    continue
                 if resolved.get("kind") == "chat":
                     if (resolved.get("proof") != "current_holder"
                             or card_id or declared_card_id):

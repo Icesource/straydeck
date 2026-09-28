@@ -5,6 +5,8 @@ const path = require('path');
 const HTML = fs.readFileSync(path.resolve(__dirname, '../../../bin/cockpit.html'), 'utf8');
 const WORKBENCH_STATE = fs.readFileSync(path.resolve(__dirname, '../../../bin/workbench-state.js'), 'utf8');
 const WORKLINE_UI = fs.readFileSync(path.resolve(__dirname, '../../../bin/workline-ui.js'), 'utf8');
+const WORKSET = fs.readFileSync(path.resolve(__dirname, '../../island/workset.js'), 'utf8');
+const FORK_UI = fs.readFileSync(path.resolve(__dirname, '../../../bin/fork-sessions-ui.js'), 'utf8');
 const TARGET_URL = 'http://stray.test/?k=lan-token';
 
 // This suite verifies the three-pane Windows/LAN desktop experience. Narrow
@@ -17,6 +19,8 @@ test('LAN browser overlays the same V3-light workbench without leaving the board
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
     if (new URL(route.request().url()).pathname === '/workbench-state.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKBENCH_STATE });
     if (new URL(route.request().url()).pathname === '/workline-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKLINE_UI });
+    if (new URL(route.request().url()).pathname === '/desktop/island/workset.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKSET });
+    if (new URL(route.request().url()).pathname === '/fork-sessions-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: FORK_UI });
     return route.fulfill({ status: 204, body: '' });
   });
   await page.addInitScript(() => {
@@ -81,6 +85,8 @@ test('LAN chat also mounts the V3 workbench instead of creating a legacy termina
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
     if (new URL(route.request().url()).pathname === '/workbench-state.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKBENCH_STATE });
     if (new URL(route.request().url()).pathname === '/workline-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKLINE_UI });
+    if (new URL(route.request().url()).pathname === '/desktop/island/workset.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: WORKSET });
+    if (new URL(route.request().url()).pathname === '/fork-sessions-ui.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: FORK_UI });
     return route.fulfill({ status: 204, body: '' });
   });
   await page.addInitScript(() => {

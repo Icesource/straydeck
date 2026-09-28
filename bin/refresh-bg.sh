@@ -41,6 +41,12 @@ PAYLOAD="$(cat 2>/dev/null || true)"
 # the detached/coalesced pipeline trigger below.
 SID=$(printf '%s' "$PAYLOAD" | python3 "$REPO_ROOT/bin/lifecycle-hook.py" 2>>"$LOG" || true)
 
+# Auxiliary conversations emit lifecycle facts but do not own Card summaries
+# or resources. Do not enqueue a content worker for their SessionStart/Stop.
+if [ -n "${STRAY_FORK_ID:-}" ]; then
+  exit 0
+fi
+
 # Kill switch. Halts ONLY the expensive AI pipeline (the fork below) when cost
 # runs hot — the cheap, no-AI live-status + location recording ABOVE always runs,
 # so the cockpit's bands stay accurate even while the pipeline is paused (else a
@@ -57,7 +63,7 @@ fi
   # the foreground Card Driver and must not inherit the hook caller's identity
   # or tmux process context.  Keep STRAY_CACHE_DIR/STRAY_REPO_ROOT, which are
   # location configuration rather than ownership credentials.
-  unset STRAY_CARD_ID STRAY_ATTEMPT_ID STRAY_LAUNCH_TOKEN STRAY_GENERATION
+  unset STRAY_FORK_ID STRAY_CARD_ID STRAY_ATTEMPT_ID STRAY_LAUNCH_TOKEN STRAY_GENERATION
   unset STRAY_CREATED_TOKEN STRAY_CHAT_TOKEN STRAY_RUNTIME_ID
   unset STRAY_RUNTIME_NONCE STRAY_HOLDER_ID STRAY_HOOK_DRIVER_PID
   unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID TMUX TMUX_PANE

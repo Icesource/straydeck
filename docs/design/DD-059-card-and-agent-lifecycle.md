@@ -582,7 +582,23 @@ Snooze 离开 active 页面进入挂起页，可以到期高亮。二者都必�
 - open Turn 记为 interrupted，activity 进入 `needs_user(reason=first_prompt)`；
 - driver 未替换则沿用 Runtime；确实替换进程才创建新 generation；
 - Workbench tab、Card 名称和父子关系不变；
-- fork 若明确创建子卡，先创建新 Card，再把 fork Conversation 绑定到子卡。
+
+**2026-09-28 卡内分叉**：看板的「分叉会话」调用 Codex 原生 fork，继承当前所选
+会话历史，共享该 Card 的工作区。主 Agent、Card 数量、family 和生命周期保持原有模型；
+不提供独立 worktree 选项，不把分叉变成子卡。已有「+ 子卡」仍创建隔离工作区。
+
+附属会话由 `fork_sessions` 保存名称、来源、真实 SID、rollout 和独立运行状态，
+`fork_aliases` 保存恢复后的别名；它们不进入主 Agent 的 sessions/conversations/runtimes，
+不参与 Card activity、摘要和资源收集。右上角会话标签只切换终端视图，明确提示「共用文件」。
+选中项持久化在 Workbench；切换或关闭工作面不停止会话。重命名与结束仅作用于该附属会话，
+结束保留历史，继续时恢复同一 SID。主卡归档、休眠或删除会停止全部附属进程；恢复主卡不会
+自动重启附属会话。当前只支持 Codex，标记 AI 回复仍属于主会话。
+
+附属终端使用 `kind=fork` 的现有 adapter/holder ledger，归属稳定 Card，但不能成为其第二个
+主 Runtime。Hook 必须证明当前精确 holder，不能绑定到来源或覆盖主 Conversation。
+没有 SessionStart 时，仅在显式连接/刷新边界，用精确进程及唯一的
+`forked_from_id + cwd + 启动时间` rollout 恢复；歧义保持未绑定，禁止仅按 cwd 认领。
+Stop 仍须匹配持久 task_complete；旧 holder、旧 revision 与 helper turn 不得覆盖新状态。
 
 ### 8.3 idle、snooze、complete/archive、restore 和 delete
 

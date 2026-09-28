@@ -68,6 +68,8 @@ def _bind_codex_sid(sid: str, cwd: str) -> None:
     path as claude — once captured the card is card::<sid>, consistent with the
     _created placeholder id and _assemble's fallback (no separate _cards entry,
     which would mint a conflicting card::<uuid4>). Best-effort; caller swallows."""
+    if os.environ.get("STRAY_FORK_ID"):
+        return
     import _created
     import _chat
     cache = Path(os.environ.get("STRAY_CACHE_DIR") or (REPO_ROOT / "cache"))

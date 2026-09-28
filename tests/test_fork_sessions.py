@@ -1,0 +1,200 @@
+"""Auxiliary forks never become Card Sessions or a second main Runtime."""
+import json
+import sys
+import uuid
+from pathlib import Path
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
+from _control_plane import Store, ControlPlaneError, managed_session_card_map
+from _fork_sessions import Repository, ForkError
+from _agent import CodexAgent
+
+
+def rollout(root, sid=None, source=None):
+    sid = sid or str(uuid.uuid4())
+    path = root / f'rollout-test-{sid}.jsonl'
+    path.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': sid, 'cwd': str(root), 'forked_from_id': source}}) + '\n')
+    return sid, path
+
+
+@pytest.fixture
+def setup(tmp_path):
+    store = Store(tmp_path / 'control-plane.sqlite')
+    card = store.create_card(agent='codex', cwd=str(tmp_path), idempotency_key='main')
+    sid, path = rollout(tmp_path)
+    store.bind_session(sid=sid, card_id=card['card_id'], agent='codex', transcript_path=str(path))
+    repo = Repository(store)
+    card = store.card(card['card_id'])
+    return store, repo, card
+
+
+def create(repo, card, request='one', source=''):
+    return repo.create(card['id'], source, request, conversation_id=card['current_conversation_id'], generation=card['generation'])
+
+
+def test_fork_is_idempotent_auxiliary_record_not_a_card(setup):
+    store, repo, card = setup
+    row = create(repo, card)
+    assert create(repo, card)['id'] == row['id']
+    assert len(store.cards()) == 1
+    assert store.card(card['id']) == card
+    assert row['cwd'] == card['cwd']
+    assert row['session_id'] is None
+    repo.select(card['id'], row['id'])
+    assert repo.selection(card['id']) == row['id']
+    assert store.workbench()['open_card_ids'] == [card['id']]
+
+
+def test_fork_binds_new_history_without_rebinding_main(setup, tmp_path):
+    store, repo, card = setup
+    row = create(repo, card)
+    sid, path = rollout(tmp_path, source=row['source_session_id'])
+    proof = dict(kind='fork', proof='current_holder', identity_key=row['id'], card_id=card['id'],
+                 holder_id='holder-fork', driver_pid=100, driver_started_at='start')
+    event = dict(agent='codex', event='SessionStart', phase='unknown', sid=sid, transcript_path=str(path))
+    repo.hook(event, proof)
+    assert repo.get(row['id'])['session_id'] == sid
+    assert repo.get(sid)['id'] == row['id']
+    assert sid not in managed_session_card_map(tmp_path)
+    assert store.card(card['id']) == card
+    nested = create(repo, card, 'nested', row['id'])
+    assert nested['source_session_id'] == sid
+    assert len(store.cards()) == 1
+    assert store.audit()['ok']
+    with pytest.raises(ForkError):
+        repo.hook({**event, 'transcript_path': row['source_path']}, proof)
+
+
+def test_fork_rejects_stale_or_foreign_source(setup):
+    store, repo, card = setup
+    with pytest.raises(ForkError):
+        repo.create(card['id'], '', 'stale', conversation_id='stale', generation=card['generation'])
+    with pytest.raises(ForkError):
+        create(repo, card, source='unknown')
+    assert repo.list(card['id']) == []
+
+
+def test_fork_terminal_ledger_is_distinct_but_owned_for_cleanup(setup):
+    store, repo, card = setup
+    row = create(repo, card)
+    store.sync_terminal_runtime({row['id']: dict(kind='fork', card_id=card['id'], generation=1,
+        holder='tmux', name='fork-holder', holder_namespace='test', port=1234, pid=5678)})
+    holder = store.terminal_holders(card_id=card['id'])[0]
+    assert holder['kind'] == 'fork'
+    assert store.card(card['id'])['runtimes'] == []
+    assert store.audit()['ok']
+
+
+def test_fork_flags_use_exact_history_and_shared_cwd():
+    flags = CodexAgent().fork_flags('source-id', cwd='/shared worktree')
+    assert flags[-4:] == ['fork', 'source-id', '--cd', '/shared worktree']
+    assert '--worktree' not in flags
+    assert 'resume' not in flags
+
+
+def test_v16_migration_preserves_terminal_ledgers(tmp_path):
+    old = Store(tmp_path / 'control-plane.sqlite')
+    old.create_card(idempotency_key='old')
+    old.sync_terminal_runtime({'chat-old': dict(kind='chat', holder='tmux', name='old',
+                                              holder_namespace='test', port=1234, pid=5678)})
+    before = old.terminal_runtimes()
+    # Build the v16 boundary: identical ledger columns, Card/chat-only CHECK,
+    # no auxiliary tables or Workbench selection. No Git history dependency.
+    with old.connection() as con:
+        con.execute('PRAGMA foreign_keys=OFF')
+        con.execute('BEGIN IMMEDIATE')
+        indexes = []
+        tables = ('terminal_adapter_instances', 'terminal_holder_instances', 'terminal_runtime')
+        for table in tables:
+            sql = con.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
+            con.execute(sql.replace('CREATE TABLE ' + table, 'CREATE TABLE old_' + table, 1)
+                        .replace("('card','chat','fork')", "('card','chat')"))
+            con.execute(f'INSERT INTO old_{table} SELECT * FROM {table}')
+            indexes.extend(r[0] for r in con.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,)))
+        for table in reversed(tables):
+            con.execute(f'DROP TABLE {table}')
+        for table in tables:
+            con.execute(f'ALTER TABLE old_{table} RENAME TO {table}')
+        for sql in indexes:
+            con.execute(sql)
+        con.execute('DROP TABLE fork_aliases')
+        con.execute('DROP TABLE fork_sessions')
+        con.execute('ALTER TABLE workbench_state DROP COLUMN fork_selection_json')
+        con.execute('PRAGMA user_version=16')
+        con.commit()
+    current = Store(old.path)
+    with pytest.raises(ControlPlaneError):
+        current.initialize()
+    current.initialize(allow_migrate=True)
+    assert current.terminal_runtimes() == before
+    assert current.audit()['ok']
+
+
+def test_stale_holder_and_completion_cannot_overwrite_auxiliary_state(setup, tmp_path):
+    store, repo, card = setup
+    row = create(repo, card)
+    repo.update(row['id'], holder_id='holder-current')
+    sid, path = rollout(tmp_path, source=row['source_session_id'])
+    identity = dict(proof='current_holder', identity_key=row['id'], card_id=card['id'],
+                    holder_id='holder-old', driver_pid=100, driver_started_at='start')
+    event = dict(agent='codex', event='SessionStart', sid=sid, transcript_path=str(path))
+    with pytest.raises(ForkError):
+        repo.hook(event, identity)
+    assert repo.get(row['id'])['session_id'] is None
+    repo.hook(event, {**identity, 'holder_id':'holder-current'})
+    revision = repo.get(row['id'])['revision']
+    repo.update(row['id'], ended=1, phase='ended')
+    repo.update(row['id'], expected_revision=revision, phase='done_unread')
+    assert repo.get(row['id'])['phase'] == 'ended'
+    assert store.card(card['id']) == card
+
+
+def test_unconfirmed_helper_turn_cannot_change_fork_attention(setup, tmp_path):
+    _, repo, card = setup
+    row = create(repo, card)
+    sid, path = rollout(tmp_path, source=row['source_session_id'])
+    identity = dict(proof='current_holder', identity_key=row['id'], card_id=card['id'],
+                    holder_id='holder', driver_pid=100, driver_started_at='start')
+    repo.hook(dict(agent='codex', event='SessionStart', sid=sid, transcript_path=str(path)), identity)
+    before = repo.get(row['id'])
+    repo.hook(dict(agent='codex', event='UserPromptSubmit', phase='running',
+                   sid=str(uuid.uuid4()), turn_id='helper-turn'), identity)
+    assert repo.get(row['id']) == before
+
+
+def test_clear_resets_only_auxiliary_conversation(setup, tmp_path):
+    store, repo, card = setup
+    row = create(repo, card)
+    sid, path = rollout(tmp_path, source=row['source_session_id'])
+    identity = dict(proof='current_holder', identity_key=row['id'], card_id=card['id'],
+                    holder_id='holder', driver_pid=100, driver_started_at='start')
+    repo.hook(dict(agent='codex', event='SessionStart', sid=sid, transcript_path=str(path)), identity)
+    repo.update(row['id'], phase='running', turn_id='old-turn')
+    new_sid, new_path = rollout(tmp_path)
+    repo.hook(dict(agent='codex', event='SessionStart', sid=new_sid, transcript_path=str(new_path), session_source='clear'), identity)
+    current = repo.get(row['id'])
+    assert (current['session_id'], current['phase'], current['turn_id']) == (new_sid, 'needs_user', None)
+    assert repo.get(sid)['id'] == row['id']
+    assert store.card(card['id']) == card
+
+
+def test_end_cleans_retained_holder_even_without_current_view(setup, monkeypatch):
+    import _fork_api
+    from types import SimpleNamespace
+    store, repo, card = setup
+    row = create(repo, card)
+    store.sync_terminal_runtime({row['id']: dict(kind='fork', card_id=card['id'], generation=1,
+        holder='tmux', name='detached-fork', holder_namespace='test', port=1234, pid=5678)})
+    holder = store.terminal_holders(card_id=card['id'])[0]
+    closed = []
+    runtime = {}
+    def close(fid, **kwargs):
+        closed.append((fid, dict(runtime[fid]), kwargs))
+        return True
+    monkeypatch.setattr(_fork_api, 'S', SimpleNamespace(_TERMINALS=runtime,
+        _close_terminal_runtime=close, _stop_terminal_adapter=lambda *a, **kw: True))
+    _fork_api._end(row, repo)
+    assert closed[0][1]['holder_id'] == holder['id']
+    assert closed[0][2]['kill_holder'] is True
+    assert repo.get(row['id'])['ended'] == 1

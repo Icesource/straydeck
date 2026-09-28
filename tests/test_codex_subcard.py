@@ -15,6 +15,13 @@ serve = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(serve)
 
 
+@pytest.fixture(autouse=True)
+def own_serve_adapter(monkeypatch):
+    # Other test modules load isolated serve modules during collection.
+    import _subcard_api
+    monkeypatch.setattr(_subcard_api, 'S', serve._LiveGlobals())
+
+
 def _handler(serve, monkeypatch, captured):
     monkeypatch.setattr(serve, "_worktree", SimpleNamespace(slugify=lambda _s: "child"))
     h = object.__new__(serve.Handler)

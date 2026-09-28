@@ -230,7 +230,7 @@ def test_delete_tombstone_removes_saved_reply_bytes(tmp_path):
 
 
 def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
-    from _control_plane import ControlPlaneError, Store
+    from _control_plane import ControlPlaneError, Store, SCHEMA_VERSION
 
     store = Store(tmp_path / "control-plane.sqlite")
     store.initialize(allow_migrate=True)
@@ -245,12 +245,12 @@ def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
         assert False, "ordinary hooks must not migrate production schema"
     store.initialize(allow_migrate=True)
     with store.connection() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert con.execute("SELECT count(*) FROM marked_replies").fetchone()[0] == 0
 
 
 def test_schema_15_adds_question_snapshot_only_at_serve_migration(tmp_path):
-    from _control_plane import ControlPlaneError, Store
+    from _control_plane import ControlPlaneError, Store, SCHEMA_VERSION
 
     store = Store(tmp_path / "control-plane.sqlite")
     store.initialize(allow_migrate=True)
@@ -270,7 +270,7 @@ def test_schema_15_adds_question_snapshot_only_at_serve_migration(tmp_path):
         assert False, "ordinary hooks must not migrate the question column"
     store.initialize(allow_migrate=True)
     with store.connection() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert "question_preview" in {row["name"] for row in con.execute(
             "PRAGMA table_info(marked_replies)")}
 

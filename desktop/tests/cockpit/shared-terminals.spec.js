@@ -1544,10 +1544,12 @@ test('workbench shortcuts leave IME, ordinary fields and hidden frames alone', a
   });
   expect(ignored).toEqual(Array(12).fill(true));
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-B');
-  await page.evaluate(() => document.querySelector('.termhead button').focus());
+  // The first header button can be the hidden reply marker. Focus a visible
+  // control so the next key belongs to the parent, not the now-hidden iframe.
+  await page.locator('.termhead .term-image-btn').focus();
   await page.keyboard.press('Control+Tab');
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-A');
-  await page.evaluate(() => document.querySelector('.termhead button').focus());
+  await page.locator('.termhead .term-image-btn').focus();
   await page.keyboard.press('Meta+Alt+ArrowRight');
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'card-B');
 });
@@ -1774,4 +1776,37 @@ test('switching already-open terminal tabs reuses cached resource rails', async 
   });
   expect(requests).toBe(0);
   await expect(page.locator('.termres')).toContainText('A rail');
+});
+
+test('auxiliary fork tabs share one Card and keep terminal input on the selected conversation', async ({page}) => {
+  await page.setViewportSize({width:1500,height:1000});
+  await mount(page, {serverTerms:[{sid:'fork-main',url:'about:blank#main'}],tabState:{sids:['fork-main'],active:'fork-main'}});
+  await page.evaluate(() => {
+    MINDMAP={workspaces:[{name:'fixture',initiatives:[{id:'fork-owner',name:'Fork owner',agent:'codex',sessions:['fork-main'],current_session_id:'fork-main',current_conversation_id:'conversation-main',generation:1,work_state:'active',agent_activity:'needs_user'}]}]};buildRows();
+    const original=window.fetch;let sessions=[],selected='';window.__FORK_CALLS=[];
+    window.fetch=(url,opts)=>{
+      if(!String(url).includes('/api/fork-sessions'))return original(url,opts);
+      const body=JSON.parse(opts.body);window.__FORK_CALLS.push(body);
+      if(body.action==='create'){sessions=[{id:'fork-fixture',name:'分叉 1',phase:'needs_user'}];selected='fork-fixture';}
+      if(body.action==='select'||body.action==='open')selected=body.fork_id;
+      return Promise.resolve({ok:true,json:async()=>({card_id:'fork-owner',sessions,selected,fork_id:body.action==='create'?'fork-fixture':body.fork_id,url:['create','open','attach'].includes(body.action)?'about:blank#fork':undefined})});
+    };
+    const m=getTermModal();enterBoardSurface('fork-main');_revealTerm(m);
+    addTerm('fork-main','about:blank#main',true);setActiveTerm('fork-main');
+  });
+  await page.getByRole('button',{name:'⑂ 分叉会话'}).click();
+  await expect(page.locator('.fork-tabs')).toBeVisible();
+  await expect(page.locator('iframe[data-fork="fork-fixture"]')).toBeVisible();
+  await page.evaluate(() => {
+    const f=activeTerminalFrame();f.contentDocument.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea>';
+    f.dataset.ready='1';StrayForkUI.present(true);
+  });
+  await expect.poll(()=>page.evaluate(()=>activeTerminalFrame().contentDocument.activeElement?.tagName)).toBe('TEXTAREA');
+  expect(await page.evaluate(()=>({tabs:WORKBENCH.tabs().sids,active:WORKBENCH.tabs().active,card:document.getElementById('termModal').dataset.sid,frame:activeTerminalFrame().dataset.sid})))
+    .toEqual({tabs:['fork-main'],active:'fork-main',card:'fork-main',frame:'fork-fixture'});
+  await page.getByRole('button',{name:'主会话',exact:true}).click();
+  await expect(page.locator('iframe[data-fork="fork-fixture"]')).toHaveClass(/off/);
+  expect(await page.evaluate(()=>activeTerminalFrame().dataset.sid)).toBe('fork-main');
+  expect(await page.evaluate(()=>window.__FORK_CALLS.some(x=>x.action==='end'))).toBe(false);
+  expect(await page.evaluate(()=>window.__FORK_CALLS.find(x=>x.action==='create'))).toMatchObject({card_id:'fork-owner',conversation_id:'conversation-main',generation:1,fork_id:''});
 });

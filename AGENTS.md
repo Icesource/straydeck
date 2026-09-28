@@ -66,6 +66,11 @@ the behavior on current `main`.
   worktrees or detached parents must fail rather than fall back to main/master.
 - A Card has at most one current live Driver.  Resume only a dead Driver;
   inject or focus the existing live one.
+- A Codex fork is an auxiliary conversation inside the existing Card and
+  shares its workspace. It never enters the main Driver's Session/Conversation/
+  Runtime or content pipeline. Its typed fork holder/adapter ledger belongs to
+  the Card for cleanup; switching conversation views never stops either Agent.
+  External hooks cannot enroll a Card or bind a fork to its main Conversation.
 - A controlled Driver replacement (for example after a CLI upgrade or explicit
   transcript resync) is allowed only between Turns. After the exact holder is
   stopped, synchronously commit `DriverExited` for its Runtime before starting

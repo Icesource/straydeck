@@ -330,6 +330,10 @@ def test_targeted_main_never_enumerates_unrelated_rollouts(tmp_path, monkeypatch
     monkeypatch.setattr(extract_mod, "_TRANSCRIPT", NoClaudeTranscript())
     monkeypatch.setattr(extract_mod, "_CODEX_TRANSCRIPT", TargetCodexTranscript())
     monkeypatch.setattr(extract_mod, "_codex_ingest_enabled", lambda: True)
+    from _control_plane import Store
+    store = Store(cache / 'control-plane.sqlite')
+    card = store.create_card(agent='codex', cwd='/work', idempotency_key='target')
+    store.bind_session(sid='target', card_id=card['card_id'], agent='codex')
 
     assert extract_mod.main(["--sid", "target"]) == 0
     assert (cache / "sessions" / "target.json").exists()
@@ -347,10 +351,16 @@ def test_codex_only_main_does_not_require_claude_projects_dir(tmp_path, monkeypa
     cache = tmp_path / "cache"
 
     class EmptyClaudeTranscript:
+        def find_session(self, sid):
+            return None
+
         def iter_sessions(self):
             return []
 
     class OneCodexTranscript:
+        def find_session(self, sid):
+            return rollout if sid == 'SID-CODEX-ONLY' else None
+
         def iter_sessions(self):
             return [rollout]
 
@@ -361,6 +371,10 @@ def test_codex_only_main_does_not_require_claude_projects_dir(tmp_path, monkeypa
     monkeypatch.setattr(extract_mod, "_TRANSCRIPT", EmptyClaudeTranscript())
     monkeypatch.setattr(extract_mod, "_CODEX_TRANSCRIPT", OneCodexTranscript())
     monkeypatch.setattr(extract_mod, "_codex_ingest_enabled", lambda: True)
+    from _control_plane import Store
+    store = Store(cache / 'control-plane.sqlite')
+    card = store.create_card(agent='codex', cwd=str(tmp_path), idempotency_key='codex-only')
+    store.bind_session(sid='SID-CODEX-ONLY', card_id=card['card_id'], agent='codex')
 
     assert extract_mod.main() == 0
     saved = json.loads((cache / "sessions" / "SID-CODEX-ONLY.json").read_text())

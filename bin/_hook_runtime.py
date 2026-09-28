@@ -106,7 +106,7 @@ def dispatch(payload: dict, agent: str = "claude") -> list[str]:
         _load("_stray_live_state", "live-state.py").record_payload(payload, agent)
     except Exception:
         pass
-    if event == "UserPromptSubmit":
+    if event == "UserPromptSubmit" and not os.environ.get("STRAY_FORK_ID"):
         # DD-058: Delivery Map is a human-facing derived view. The former resource
         # context re-injected up to 20 artifacts every three turns and caused
         # unbounded transcript/token growth.  Agents can query the map or the

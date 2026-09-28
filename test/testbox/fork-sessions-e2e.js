@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Real Codex fork + independent input + exact teardown in the isolated testbox.
+const {chromium} = require('../../desktop/node_modules/playwright');
+const {terminalText} = require('./terminal-text');
+const {execFileSync} = require('node:child_process');
+const assert = require('node:assert/strict');
+const base = process.env.STRAY_TESTBOX_URL || 'http://127.0.0.1:19876';
+if (new URL(base).port === '9876') throw new Error('Production is not a fixture');
+const container = process.env.STRAY_TESTBOX_CONTAINER || 'stray-testbox';
+const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+async function poll(label,fn,ms=45000) {
+  const deadline=Date.now()+ms;let last;
+  while(Date.now()<deadline){last=await fn();if(last)return last;await delay(250);}
+  throw new Error(label+' timed out: '+JSON.stringify(last));
+}
+async function main(){
+ const browser=await chromium.launch({headless:true});
+ const context=await browser.newContext({viewport:{width:1500,height:1000}});
+ const timings=[];
+ const api=async(path,body)=>{const r=await context.request[body?'post':'get'](base+path,body?{data:body}:{});const value=await r.json();if(!r.ok())throw new Error(path+': '+JSON.stringify(value));return value;};
+ const timed=async(label,fn)=>{const at=Date.now();try{return await fn();}finally{timings.push({phase:label,ms:Date.now()-at});}};
+ let cardId;
+ try{
+  const marker='FORK_MEMORY_'+Date.now();
+  const created=await api('/api/new-session',{agent:'codex',cwd:'/workspace/sandbox',name:'Auxiliary fork E2E'});cardId=created.card_id;
+  const source=await context.newPage();await source.goto(base+created.url);
+  async function send(sid,text){await poll('input ready',async()=>{const r=await context.request.post(base+'/api/send',{data:{sid,text}});if(r.ok())return true;const v=await r.json();if(v.retryable)return false;throw new Error(JSON.stringify(v));});}
+  const state=()=>api('/api/card-state?card_id='+encodeURIComponent(cardId));
+  await timed('main history',async()=>{
+   await send(created.token,'Remember this exact token: '+marker+'. Reply only with that token. Do not modify files.');
+   await poll('main turn complete',async()=>{const s=await state();return s.card.agent_activity==='done_unread'&&s.card.current_conversation_id&&s;});
+  });
+  const dashboard=await context.newPage();await dashboard.goto(base);
+  await dashboard.waitForFunction(()=>typeof window.openTerminal==='function');
+  await dashboard.evaluate(sid=>openTerminal(null,sid),(await state()).card.current_session_id);
+  await dashboard.getByRole('button',{name:'⑂ 分叉会话'}).waitFor();
+  await poll('main reply acknowledged by viewing',async()=> (await state()).card.agent_activity==='needs_user');
+  const before=(await state()).card;
+  const fork=await timed('fork from the real cockpit',async()=>{
+   const response=dashboard.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='create');
+   await dashboard.getByRole('button',{name:'⑂ 分叉会话'}).click();
+   const r=await response;assert.equal(r.status(),200);return r.json();
+  });
+  const fid=fork.fork_id;
+  await dashboard.locator('iframe[data-fork="'+fid+'"]').waitFor({state:'visible'});
+  assert.equal(await dashboard.evaluate(()=>WORKBENCH.tabs().sids.some(s=>s.startsWith('fork-'))),false);
+  // Continue process acceptance with one view so UI read acknowledgement is
+  // independent of the auxiliary turn completion assertions below.
+  await dashboard.close();
+  const child=await context.newPage();await child.goto(base+fork.url);
+  const forks=()=>api('/api/fork-sessions',{card_id:cardId});
+  let bound=await poll('fork bind',async()=>{const v=(await api('/api/fork-sessions',{action:'refresh',card_id:cardId,fork_id:fid})).sessions.find(r=>r.id===fid);return v.session_id&&v;});
+  assert.notEqual(bound.session_id,before.current_session_id);assert.equal(bound.cwd,'/workspace/sandbox');
+  await timed('inherited context and independent turn',async()=>{
+   await send(fid,'What exact token did I ask you to remember? Reply only with that token; do not use tools.');
+   await poll('fork result',async()=>{const v=(await forks()).sessions.find(r=>r.id===fid);const text=await terminalText(child);if(/not logged in|quota exceeded|usage limit reached/i.test(text))throw new Error('Agent environment: '+text.slice(-500));return v.phase==='done_unread'&&text.includes(marker);});
+  });
+  const after=(await state()).card;
+  assert.equal(after.current_session_id,before.current_session_id);
+  assert.equal(after.current_conversation_id,before.current_conversation_id);
+  assert.equal(after.agent_activity,before.agent_activity);
+  assert.equal(after.sessions.length,before.sessions.length);
+  const query=script=>execFileSync('docker',['exec','-u','stray',container,'python3','-c',script],{encoding:'utf8'}).trim();
+  const runtime=()=>JSON.parse(query("import sqlite3,json; c=sqlite3.connect('/app/cache/control-plane.sqlite'); c.row_factory=sqlite3.Row; print(json.dumps(dict(c.execute('select * from terminal_runtime where identity_key=?',('"+fid+"',)).fetchone())))"));
+  const initialRuntime=runtime();
+  await timed('reattach dead display without a second driver',async()=>{
+   query('import os,signal; os.kill('+Number(initialRuntime.pid)+',signal.SIGTERM)');
+   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});
+   await child.goto(base+opened.url);const current=runtime();assert.equal(current.holder_id,initialRuntime.holder_id);assert.notEqual(current.pid,initialRuntime.pid);
+  });
+  await timed('serve restart preserves fork ownership',async()=>{
+   execFileSync('docker',['kill','--signal=HUP',container]);
+   await poll('serve up',async()=>{try{return await api('/ping');}catch(_){return false;}});
+   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
+   assert.equal(runtime().holder_id,initialRuntime.holder_id);
+  });
+  await timed('end and explicitly resume same history',async()=>{
+   await api('/api/fork-sessions',{action:'end',card_id:cardId,fork_id:fid});
+   const ended=(await forks()).sessions[0];assert.equal(ended.ended,1);
+   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
+   await send(fid,'Reply exactly RESUMED_FORK. Do not use tools.');
+   await poll('resumed fork complete',async()=>{const r=(await forks()).sessions[0];return r.phase==='done_unread';});
+   assert.equal((await forks()).sessions[0].session_id,bound.session_id);
+   assert.notEqual(runtime().holder_id,initialRuntime.holder_id);
+  });
+  await timed('delete cleans every auxiliary holder',async()=>{
+   await api('/api/complete-card',{id:cardId});
+   assert.equal((await forks()).sessions[0].ended,1);
+   const blocked=await context.request.post(base+'/api/fork-sessions',{data:{action:'open',card_id:cardId,fork_id:fid}});
+   assert.equal(blocked.status(),409);
+   await api('/api/unarchive',{id:cardId});
+   assert.equal((await forks()).sessions[0].ended,1);
+   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
+   await api('/api/delete',{id:cardId});
+   await poll('owned holders gone',async()=>query("import sqlite3; c=sqlite3.connect('/app/cache/control-plane.sqlite'); print(c.execute(\"select count(*) from terminal_holder_instances where card_id=? and state in ('active','reserved')\",('"+cardId+"',)).fetchone()[0])")==='0');
+  });
+  const audit=await api('/api/control-plane');assert.equal(audit.audit.ok,true);
+  console.table(timings);console.log(JSON.stringify({ok:true,cardId,forkId:fid,sessionId:bound.session_id}));
+ }finally{await browser.close();}
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -657,6 +657,8 @@ class TestCardTerminalCleanup(unittest.TestCase):
             "pid": None, "port": 9010, "state": "reserved",
         }]
         store.finish_terminal_adapter.return_value = True
+        store.connection.return_value = mock.MagicMock()
+        store.connection.return_value.__enter__.return_value.execute.return_value = []
         old = serve._TERMINALS
         serve._TERMINALS = {}
         try:
