@@ -34,6 +34,7 @@ async function main(){
   await dashboard.waitForFunction(()=>typeof window.openTerminal==='function');
   await dashboard.evaluate(sid=>openTerminal(null,sid),(await state()).card.current_session_id);
   await dashboard.getByRole('button',{name:'＋ fork'}).waitFor();
+  assert.equal(await dashboard.locator('.fork-tabs').isVisible(),false);
   await poll('main reply acknowledged by viewing',async()=> (await state()).card.agent_activity==='needs_user');
   const before=(await state()).card;
   const fork=await timed('fork from the real cockpit',async()=>{
@@ -42,6 +43,8 @@ async function main(){
    const r=await response;assert.equal(r.status(),200);return r.json();
   });
   const fid=fork.fork_id;
+  await dashboard.locator('.termidentity > .fork-tabs').waitFor({state:'visible'});
+  assert.equal(await dashboard.locator('.termbox > .fork-tabs').count(),0);
   await dashboard.locator('iframe[data-fork="'+fid+'"]').waitFor({state:'visible'});
   assert.equal(await dashboard.evaluate(()=>WORKBENCH.tabs().sids.some(s=>s.startsWith('fork-'))),false);
   // Continue process acceptance with one view so UI read acknowledgement is

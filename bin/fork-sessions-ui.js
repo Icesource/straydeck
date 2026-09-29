@@ -23,13 +23,17 @@
   function ensure() {
     const m = modal();
     if (!m) return;
-    let tabs = m.querySelector('.fork-tabs');
+    const bar = m.querySelector('.termidentity');
+    if (!bar) return;
+    let tabs = bar.querySelector('.fork-tabs');
     if (!tabs) {
       tabs = document.createElement('div'); tabs.className = 'fork-tabs';
       tabs.setAttribute('aria-label', '卡内会话');
-      // A full-width navigation row leaves the terminal unobscured at every
-      // workbench width, including the native work surface.
-      m.querySelector('.termbox').insertBefore(tabs, m.querySelector('.termbody'));
+      // The identity bar owns the spare horizontal space. Keep Card status and
+      // fork creation fixed on the right while the conversation list scrolls.
+      bar.insertBefore(tabs, bar.querySelector('.term-agent'));
+    }
+    if (!m.querySelector('.fork-message')) {
       const panel = document.createElement('div'); panel.className = 'fork-message'; panel.hidden = true;
       m.querySelector('.termstack').appendChild(panel);
     }
@@ -59,9 +63,9 @@
     // fork's rendered selection with the main transcript's source indices.
     const mark = m.querySelector('.term-mark-btn'); if (mark) mark.disabled = !!selected;
     const refresh = m.querySelector('.term-adapter-refresh'); if (refresh) refresh.disabled = !!selected;
-    tabs.hidden = !owner || !rows.length;
+    tabs.hidden = !owner || !rows.length || current()?.id !== owner || !!window.StrayDeliveryMap?.isActive();
     tabs.replaceChildren();
-    if (menu && (!owner || !rows.some(r => r.id === menu.dataset.fork))) dismissMenu();
+    if (menu && (tabs.hidden || !rows.some(r => r.id === menu.dataset.fork))) dismissMenu();
     if (!owner || !rows.length) return;
     const label = document.createElement('span'); label.className = 'fork-caption'; label.textContent = '共享工作区'; tabs.appendChild(label);
     const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
