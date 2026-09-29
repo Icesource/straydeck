@@ -38,6 +38,18 @@
     }
     return tabs;
   }
+  function revealSelected(list) {
+    if (!list) return;
+    const active = list.querySelector('.fork-tab.selected');
+    if (!active) return;
+    const view = list.getBoundingClientRect(), item = active.getBoundingClientRect();
+    if (item.left < view.left) list.scrollLeft -= view.left - item.left;
+    else if (item.right > view.right) list.scrollLeft += item.right - view.right;
+  }
+  window.addEventListener('resize', () => {
+    const tabs = modal()?.querySelector('.fork-tabs');
+    if (tabs && !tabs.hidden) revealSelected(tabs.querySelector('.fork-list'));
+  });
   function present(focus = false) {
     const m = modal(), tabs = ensure(); if (!m || !tabs) return;
     m.querySelectorAll('iframe[data-fork]').forEach(f => f.classList.toggle('off', f.dataset.fork !== selected));
@@ -81,12 +93,12 @@
       if (item.id) {
         if (item.reason !== 'user_ending') {
           const rename = document.createElement('button'); rename.className = 'fork-action fork-rename';
-          rename.type = 'button'; rename.textContent = '改名'; rename.title = `重命名 ${item.name}`;
+          rename.type = 'button'; rename.textContent = '✎'; rename.title = `重命名 ${item.name}`;
           rename.setAttribute('aria-label', rename.title); rename.onclick = () => renameFork(item);
           line.appendChild(rename);
         }
         const end = document.createElement('button'); end.className = 'fork-action fork-end';
-        end.type = 'button'; end.textContent = item.reason === 'user_ending' ? '重试' : '结束';
+        end.type = 'button'; end.textContent = item.reason === 'user_ending' ? '↻' : '×';
         end.title = item.reason === 'user_ending' ? `重试结束 ${item.name}` : `结束 ${item.name}`;
         end.setAttribute('aria-label', end.title); end.onclick = () => endFork(item);
         line.appendChild(end);
@@ -95,14 +107,7 @@
     }
     list.scrollLeft = priorScroll;
     const key = `${owner}:${selected}`;
-    if (!tabs.hidden && priorSelection !== key) {
-      const active = list.querySelector('.fork-tab.selected');
-      if (active) {
-        const view = list.getBoundingClientRect(), item = active.getBoundingClientRect();
-        if (item.left < view.left) list.scrollLeft -= view.left - item.left;
-        else if (item.right > view.right) list.scrollLeft += item.right - view.right;
-      }
-    }
+    if (!tabs.hidden && priorSelection !== key) revealSelected(list);
     tabs.dataset.renderedSelection = tabs.hidden ? '' : key;
   }
   function mount(fid, url) {

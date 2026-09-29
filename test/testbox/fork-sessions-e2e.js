@@ -83,6 +83,18 @@ async function main(){
    await ending.evaluate(sid=>openTerminal(null,sid),before.current_session_id);
    await ending.locator('.fork-tabs').waitFor({state:'visible'});
    assert.equal(await ending.locator('.fork-more,.fork-menu').count(),0);
+   const inactive=ending.locator('.fork-tab').filter({has:ending.locator('.fork-rename')});
+   await ending.locator('.fork-switch').filter({hasText:'主会话'}).click();
+   await ending.locator('.fork-tab.selected .fork-switch').filter({hasText:'主会话'}).waitFor();
+   assert.equal(await inactive.locator('.fork-rename').evaluate(el=>getComputedStyle(el).display),'none');
+   await inactive.locator('.fork-switch').click();
+   await inactive.locator('.fork-action').first().waitFor({state:'visible'});
+   await ending.setViewportSize({width:1800,height:900});
+   await ending.setViewportSize({width:1100,height:900});
+   assert.equal(await ending.locator('.fork-list').evaluate(list=>{
+    const view=list.getBoundingClientRect(), tab=list.querySelector('.fork-tab.selected').getBoundingClientRect();
+    return tab.left>=view.left-1&&tab.right<=view.right+1;
+   }),true);
    await ending.locator('.fork-rename').first().click();
    await ending.locator('#cfIn').fill('E2E fork');
    const [renamed]=await Promise.all([
