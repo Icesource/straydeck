@@ -79,7 +79,6 @@
     tabs.hidden = !owner || !rows.length || current()?.id !== owner || !!window.StrayDeliveryMap?.isActive();
     tabs.replaceChildren();
     if (!owner || !rows.length) { tabs.dataset.renderedSelection = ''; return; }
-    const label = document.createElement('span'); label.className = 'fork-caption'; label.textContent = '共享工作区'; tabs.appendChild(label);
     const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
     const all = [{id: '', name: '主会话', phase: ''}, ...rows];
     for (const item of all) {
@@ -93,12 +92,17 @@
       if (item.id) {
         if (item.reason !== 'user_ending') {
           const rename = document.createElement('button'); rename.className = 'fork-action fork-rename';
-          rename.type = 'button'; rename.textContent = '✎'; rename.title = `重命名 ${item.name}`;
+          rename.type = 'button';
+          rename.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5 2.5 14l2.5-.5L12.8 5.7 10.3 3.2 3 11.5ZM9.8 3.7l1.5-1.5a1.3 1.3 0 0 1 1.8 0l.7.7a1.3 1.3 0 0 1 0 1.8l-1.5 1.5"/></svg>';
+          rename.title = `重命名 ${item.name}`;
           rename.setAttribute('aria-label', rename.title); rename.onclick = () => renameFork(item);
           line.appendChild(rename);
         }
         const end = document.createElement('button'); end.className = 'fork-action fork-end';
-        end.type = 'button'; end.textContent = item.reason === 'user_ending' ? '↻' : '×';
+        end.type = 'button';
+        end.innerHTML = item.reason === 'user_ending'
+          ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v3.2H9.8"/></svg>'
+          : '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
         end.title = item.reason === 'user_ending' ? `重试结束 ${item.name}` : `结束 ${item.name}`;
         end.setAttribute('aria-label', end.title); end.onclick = () => endFork(item);
         line.appendChild(end);

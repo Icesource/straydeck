@@ -45,6 +45,8 @@ async function main(){
   const fid=fork.fork_id;
   await dashboard.locator('.termidentity > .fork-tabs').waitFor({state:'visible'});
   assert.equal(await dashboard.locator('.termbox > .fork-tabs').count(),0);
+  assert.equal(await dashboard.locator('.fork-caption').count(),0);
+  assert.equal(await dashboard.locator('.fork-action svg').count(),2);
   await dashboard.locator('iframe[data-fork="'+fid+'"]').waitFor({state:'visible'});
   assert.equal(await dashboard.evaluate(()=>WORKBENCH.tabs().sids.some(s=>s.startsWith('fork-'))),false);
   // Continue process acceptance with one view so UI read acknowledgement is
@@ -96,14 +98,23 @@ async function main(){
     const view=list.getBoundingClientRect(), tab=list.querySelector('.fork-tab.selected').getBoundingClientRect();
     return tab.left>=view.left-1&&tab.right<=view.right+1;
    }),true);
+   assert.equal(await ending.locator('.termidentity').evaluate(bar=>{
+    const rect=selector=>bar.querySelector(selector).getBoundingClientRect();
+    const group=rect('.fork-tabs'),status=rect('.term-agent'),refresh=rect('.term-adapter-refresh'),create=rect('.fork-create'),row=bar.getBoundingClientRect();
+    return group.right<=status.left+1&&status.right<=refresh.left&&refresh.right<=create.left&&
+      create.right<=row.right&&[group,status,refresh,create].every(item=>item.top>=row.top&&item.bottom<=row.bottom);
+   }),true);
    await ending.locator('.fork-rename').first().click();
-   await ending.locator('#cfIn').fill('E2E fork');
+   const longName='E2E fork with a long session name 验证截断';
+   await ending.locator('#cfIn').fill(longName);
    const [renamed]=await Promise.all([
     ending.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='rename'),
     ending.locator('#cfYes').click()
    ]);
    assert.equal(renamed.status(),200);
-   await ending.locator('.fork-switch').filter({hasText:'E2E fork'}).waitFor();
+   const named=ending.locator('.fork-switch').filter({hasText:longName});
+   await named.waitFor();
+   assert.equal(await named.evaluate(el=>el.scrollWidth>el.clientWidth),true);
    const [response]=await Promise.all([
     ending.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='end'),
     ending.locator('.fork-end').first().click()
