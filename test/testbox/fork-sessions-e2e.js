@@ -89,7 +89,7 @@ async function main(){
    await ending.locator('.fork-switch').filter({hasText:'主会话'}).click();
    await ending.locator('.fork-tab.selected .fork-switch').filter({hasText:'主会话'}).waitFor();
    assert.deepEqual(await inactive.locator('.fork-action').evaluateAll(buttons=>buttons.map(el=>({display:getComputedStyle(el).display,width:el.getBoundingClientRect().width}))),
-    [{display:'flex',width:18},{display:'flex',width:18}]);
+    [{display:'none',width:0},{display:'none',width:0}]);
    await inactive.locator('.fork-switch').click();
    await inactive.locator('.fork-action').first().waitFor({state:'visible'});
    await ending.setViewportSize({width:1800,height:900});
