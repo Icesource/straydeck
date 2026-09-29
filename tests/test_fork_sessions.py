@@ -198,3 +198,48 @@ def test_end_cleans_retained_holder_even_without_current_view(setup, monkeypatch
     assert closed[0][1]['holder_id'] == holder['id']
     assert closed[0][2]['kill_holder'] is True
     assert repo.get(row['id'])['ended'] == 1
+    assert repo.get(row['id'])['reason'] == 'user_ended'
+    assert repo.list(card['id']) == []
+    with pytest.raises(ForkError):
+        create(repo, card, source=row['id'])
+    with pytest.raises(ForkError):
+        create(repo, card, request='one')
+
+
+def test_failed_end_stays_visible_for_exact_cleanup_retry(setup, monkeypatch):
+    import _fork_api
+    from types import SimpleNamespace
+    _, repo, card = setup
+    row = create(repo, card)
+    closed = []
+    def close(fid, **kwargs):
+        closed.append(fid)
+        return len(closed) > 1
+    monkeypatch.setattr(_fork_api, 'S', SimpleNamespace(_TERMINALS={},
+        _close_terminal_runtime=close, _stop_terminal_adapter=lambda *a, **kw: True))
+    with pytest.raises(ForkError):
+        _fork_api._end(row, repo)
+    assert repo.list(card['id'])[0]['reason'] == 'user_ending'
+    _fork_api._end(repo.get(row['id']), repo)
+    assert repo.list(card['id']) == []
+
+
+def test_older_ended_fork_without_reason_stays_removed(setup):
+    _, repo, card = setup
+    row = create(repo, card)
+    repo.update(row['id'], ended=1, phase='ended', reason=None)
+    assert repo.list(card['id']) == []
+    with pytest.raises(ForkError):
+        repo.select(card['id'], row['id'])
+    with pytest.raises(ForkError):
+        create(repo, card, source=row['id'])
+
+
+def test_ending_one_fork_keeps_other_forks_in_the_card(setup):
+    _, repo, card = setup
+    first = create(repo, card)
+    second = create(repo, card, request='two')
+    repo.update(first['id'], ended=1, phase='ended', reason='user_ended')
+    assert [row['id'] for row in repo.list(card['id'])] == [second['id']]
+    repo.select(card['id'], second['id'])
+    assert repo.selection(card['id']) == second['id']

@@ -78,6 +78,11 @@ class ForkError(ValueError):
         self.status = status
 
 
+def user_ended(row):
+    """Include rows ended before the explicit-dismissal marker was introduced."""
+    return bool(row['ended']) and row['reason'] in (None, 'user_ending', 'user_ended')
+
+
 def transcript_identity(path):
     """Accept only an actual Codex rollout's session_meta, never a raw Hook SID."""
     try:
@@ -109,16 +114,17 @@ class Repository:
         if not card or card.get('deleted_at'):
             raise ForkError('卡片不存在或已删除', 404)
         if active and card['work_state'] != 'active':
-            raise ForkError('请先继续这张卡片，再使用附属会话')
+            raise ForkError('请先继续这张卡片，再使用 fork')
         if card['agent'] != 'codex':
-            raise ForkError('目前仅支持 Codex 会话分叉', 400)
+            raise ForkError('目前仅支持 Codex fork', 400)
         return card
 
     def list(self, card_id):
         self.card(card_id)
         with self.store.connection() as con:
             return [dict(r) for r in con.execute(
-                'SELECT * FROM fork_sessions WHERE card_id=? ORDER BY created_at,id', (card_id,))]
+                "SELECT * FROM fork_sessions WHERE card_id=? AND (ended=0 OR (reason IS NOT NULL AND reason!='user_ended')) "
+                'ORDER BY created_at,id', (card_id,))]
 
     def selection(self, card_id):
         with self.store.connection() as con:
@@ -129,9 +135,11 @@ class Repository:
         from _control_plane import _now, _json
         self.card(card_id)
         with self.store.transaction() as con:
-            if fork_id and not con.execute('SELECT id FROM fork_sessions WHERE id=? AND card_id=?',
-                                          (fork_id, card_id)).fetchone():
-                raise ForkError('会话不属于这张卡片', 404)
+            if fork_id:
+                target = con.execute('SELECT * FROM fork_sessions WHERE id=? AND card_id=?',
+                                     (fork_id, card_id)).fetchone()
+                if not target or user_ended(target):
+                    raise ForkError('fork 不属于这张卡片或已结束', 404)
             row = con.execute("SELECT fork_selection_json FROM workbench_state WHERE profile='default'").fetchone()
             selected = json.loads(row[0])
             if selected.get(card_id, '') != (fork_id or ''):
@@ -151,13 +159,17 @@ class Repository:
             if old:
                 if old['card_id'] != card_id:
                     raise ForkError('创建请求属于另一张卡片')
+                if user_ended(old):
+                    raise ForkError('fork 已结束', 409)
                 return dict(old)
         if int(generation) != card['generation']:
             raise ForkError('卡片已变化，请刷新后重试')
         if source_id:
             source = self.get(source_id)
             if not source or source['card_id'] != card_id:
-                raise ForkError('分叉来源不属于这张卡片', 404)
+                raise ForkError('fork 来源不属于这张卡片', 404)
+            if user_ended(source):
+                raise ForkError('已结束的 fork 不能作为来源', 409)
             path = source['transcript_path']
         else:
             if not conversation_id or conversation_id != card['current_conversation_id']:
@@ -180,7 +192,7 @@ class Repository:
                 raise ForkError('主会话已变化，请刷新后重试')
             count = con.execute('SELECT COUNT(*) FROM fork_sessions WHERE card_id=?', (card_id,)).fetchone()[0]
             con.execute('INSERT INTO fork_sessions(id,card_id,request_id,name,source_session_id,source_path,cwd,created_at,updated_at) '
-                        'VALUES(?,?,?,?,?,?,?,?,?)', (fid, card_id, request_id, f'分叉 {count + 1}', proof['sid'], proof['path'], cwd, now, now))
+                        'VALUES(?,?,?,?,?,?,?,?,?)', (fid, card_id, request_id, f'fork {count + 1}', proof['sid'], proof['path'], cwd, now, now))
             self.store._event(con, 'AuxiliaryForkCreated', card_id=card_id,
                               payload={'fork_id': fid, 'source_session_id': proof['sid']})
         return self.get(fid)
@@ -204,18 +216,18 @@ class Repository:
         fid = identity['identity_key']
         row = self.get(fid)
         if not row or identity.get('proof') != 'current_holder':
-            raise ForkError('附属会话缺少精确进程证据')
+            raise ForkError('fork 缺少精确进程证据')
         self.card(row['card_id'], active=True)
         if identity.get('card_id') != row['card_id'] or row['ended']:
-            raise ForkError('附属会话归属已变化')
+            raise ForkError('fork 归属已变化')
         if row['holder_id'] and row['holder_id'] != identity['holder_id']:
-            raise ForkError('附属会话 holder 已变化')
+            raise ForkError('fork holder 已变化')
         incoming_path = str(envelope.get('transcript_path') or '')
         proof = transcript_identity(incoming_path) if incoming_path else None
         if proof and proof['sid'] == row['source_session_id']:
-            raise ForkError('分叉没有创建独立会话，拒绝绑定来源')
+            raise ForkError('fork 未创建独立会话，拒绝绑定来源')
         if proof and not row['session_id'] and proof['meta'].get('forked_from_id') != row['source_session_id']:
-            raise ForkError('会话历史没有匹配的分叉来源')
+            raise ForkError('会话历史没有匹配的 fork 来源')
         if (proof and row['session_id'] and proof['sid'] != row['session_id']
                 and not (envelope.get('event') == 'SessionStart' and envelope.get('session_source') == 'clear')):
             return {'action': 'ignore'}
@@ -231,7 +243,7 @@ class Repository:
                     raise ForkError('该对话已经属于主 Agent')
                 owner = con.execute('SELECT fork_id FROM fork_aliases WHERE sid=?', (proof['sid'],)).fetchone()
                 if owner and owner[0] != fid:
-                    raise ForkError('该对话已经属于另一个附属会话')
+                    raise ForkError('该对话已经属于另一个 fork')
                 con.execute('INSERT OR IGNORE INTO fork_aliases(sid,fork_id) VALUES(?,?)', (proof['sid'], fid))
                 cleared = envelope.get('event') == 'SessionStart' and envelope.get('session_source') == 'clear'
                 con.execute('UPDATE fork_sessions SET session_id=?,transcript_path=?,holder_id=?,driver_pid=?,driver_started_at=?,'
@@ -242,7 +254,7 @@ class Repository:
         if not row['session_id']:
             return {'action': 'defer', 'retry_after': 1.0}
         if row['holder_id'] and row['holder_id'] != identity['holder_id']:
-            raise ForkError('附属会话 holder 已变化')
+            raise ForkError('fork holder 已变化')
         # Resolve resumed raw aliases against this fork's canonical rollout only.
         disposition = _system_tab_disposition(envelope, current_session_id=row['session_id'],
             transcript_resolver=lambda _sid: row['transcript_path'])

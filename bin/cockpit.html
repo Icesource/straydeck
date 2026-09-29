@@ -957,15 +957,27 @@
     .termside{position:static;transform:none;right:auto;top:auto;flex:none;width:208px;
       height:min(80vh,880px);max-height:none;margin-right:14px;padding:4px 6px}
   }
-  .fork-tabs{position:absolute;right:10px;top:10px;z-index:8;display:flex;flex-direction:column;gap:5px;max-width:180px;max-height:45%;overflow:auto;padding:8px;background:var(--panel,#171c20);border:1px solid var(--hair);border-radius:8px}
+  .fork-tabs{height:38px;flex:none;display:flex;align-items:center;gap:12px;padding:0 13px;background:#15161c;border-bottom:1px solid var(--hair);min-width:0}
   .fork-tabs[hidden],.fork-message[hidden]{display:none}
-  .fork-caption{font-size:10px;color:var(--ink-dim)}
-  .fork-tab{display:flex;gap:3px;position:relative}.fork-tab>.btn:first-child{min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .fork-tab .selected{border-color:var(--run);color:var(--ink)}
-  .fork-tab [data-phase="running"]::before{content:'● ';color:var(--run)}
-  .fork-tab [data-phase="done_unread"]::before{content:'● ';color:#d6a34a}
-  .fork-tab [data-phase="needs_user"]::before{content:'● ';color:#83b992}
-  .fork-menu{position:absolute;right:0;top:100%;z-index:10;background:var(--panel,#171c20);display:flex;padding:4px;gap:4px}
+  .fork-caption{flex:none;font:10px var(--mono);color:var(--ink-dim);white-space:nowrap}
+  .fork-list{display:flex;align-self:stretch;align-items:stretch;gap:3px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+  .fork-list::-webkit-scrollbar{display:none}
+  .fork-tab{display:flex;align-items:center;flex:none;max-width:190px;border-bottom:2px solid transparent;border-radius:5px 5px 0 0}
+  .fork-tab:hover{background:rgba(255,255,255,.035)}
+  .fork-tab.selected{background:color-mix(in srgb,var(--run) 8%,transparent);border-bottom-color:var(--run)}
+  .fork-switch,.fork-more{border:0;background:none;color:var(--ink-dim);cursor:pointer;font:11px var(--sans);height:34px}
+  .fork-switch{min-width:0;max-width:148px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 9px;text-align:left}
+  .fork-tab.selected .fork-switch{color:var(--ink)}
+  .fork-more{flex:none;width:23px;padding:0;color:var(--ink-faint);font-size:16px;line-height:1;opacity:0}
+  .fork-tab:hover .fork-more,.fork-tab.selected .fork-more,.fork-more:focus-visible{opacity:1}
+  .fork-more:hover,.fork-switch:hover{color:var(--ink)}
+  .fork-tab[data-phase="running"] .fork-switch::before,.fork-tab[data-phase="done_unread"] .fork-switch::before,.fork-tab[data-phase="needs_user"] .fork-switch::before{content:'●';font-size:8px;margin-right:6px}
+  .fork-tab[data-phase="running"] .fork-switch::before{color:var(--run)}
+  .fork-tab[data-phase="done_unread"] .fork-switch::before{color:#d6a34a}
+  .fork-tab[data-phase="needs_user"] .fork-switch::before{color:#83b992}
+  .fork-menu{position:fixed;z-index:90;display:flex;flex-direction:column;min-width:126px;padding:4px;background:var(--bg-elev);border:1px solid var(--hair);border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .fork-menu button{height:31px;padding:0 9px;border:0;border-radius:5px;background:none;color:var(--ink);font:11px var(--sans);text-align:left;cursor:pointer}
+  .fork-menu button:hover{background:color-mix(in srgb,var(--run) 12%,transparent)}
   .fork-message{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg);color:var(--ink-dim)}
   .termhead{display:flex;align-items:center;gap:9px;padding:10px 15px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--ink-dim);font-family:var(--mono);min-width:0;overflow:hidden}
   .termhead .tdot{width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 3px var(--run-bg);flex:none}
@@ -1021,6 +1033,8 @@
   .termidentity b{color:#bfc0c8;font-weight:500}.termidentity .term-agent{margin-left:auto;color:var(--run)}
   .termidentity .term-adapter-refresh{margin-left:9px;padding:2px 6px;border:0;border-left:1px solid #2b2d35;background:transparent;color:#777984;font:10px var(--mono);cursor:pointer}
   .termidentity .term-adapter-refresh:hover{color:var(--run)}
+  .termidentity .fork-create{margin-left:9px;padding:4px 8px;border:1px solid color-mix(in srgb,var(--run) 35%,var(--hair));border-radius:5px;background:transparent;color:var(--run);font:10px var(--mono)}
+  .termidentity .fork-create:hover{background:color-mix(in srgb,var(--run) 10%,transparent)}
   .empty-state{max-width:560px;margin:64px auto;text-align:center;padding:28px;border:1px solid var(--hair-soft);border-radius:12px;background:var(--bg-row)}
   .empty-state.err{border-color:var(--needs-edge);background:var(--needs-bg)}
   .empty-state .es-t{font-size:15px;font-weight:600;color:var(--ink);margin-bottom:8px}
@@ -3894,7 +3908,7 @@
         // inside this tab, never user intent to close the tab. Keep navigation
         // stable and expose an explicit, retryable error in the current card.
         if(text&&(/terminal not found|terminal not running|terminal connect failed/.test(text))){
-          if(f.dataset.fork){StrayForkUI.error(f,'附属会话连接已失效，请继续会话重连');return;}
+          if(f.dataset.fork){StrayForkUI.error(f,'fork 连接已失效，请继续会话重连');return;}
           const brokenSid=f.dataset.sid;f.remove();renderTermTabs(brokenSid);
           showTermError(brokenSid,String(brokenSid).indexOf('new-')===0?'新会话终端未能启动':'终端连接已失效','卡片与会话仍已保留。请重试终端；若仍失败，可使用“↻ 视图”仅重建 ttyd 显示层。');
           return;
@@ -4849,7 +4863,7 @@
     const agent=((isChat&&LIVE[CHAT_SID]&&LIVE[CHAT_SID].agent)||(row&&row.agent)||'agent').toLowerCase();
     const frame=m.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(sid)}"]`),connected=!!(frame&&!frame.dataset.pending&&frame.dataset.ready);
     bar.innerHTML=`<span>webterminal · <b>${esc(name)}</b></span><span class="term-agent">${esc(agent)} · ${connected?'connected':'connecting'}</span><button class="term-adapter-refresh" onclick="refreshTerminalAdapter(event)" title="重建 ttyd 显示层；保留当前 Agent、会话和 tab">↻ 视图</button>`;
-    if(row&&row.agent==='codex'&&row.id){const button=document.createElement('button');button.className='btn fork-create';button.textContent='⑂ 分叉会话';button.title='继承当前会话历史，共用当前工作区';button.onclick=()=>StrayForkUI.create();bar.appendChild(button);}
+    if(row&&row.agent==='codex'&&row.id){const button=document.createElement('button');button.className='btn fork-create';button.textContent='＋ fork';button.title='从当前会话 fork，共用当前工作区';button.onclick=()=>StrayForkUI.create();bar.appendChild(button);}
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){

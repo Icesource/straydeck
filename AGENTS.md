@@ -71,6 +71,10 @@ the behavior on current `main`.
   Runtime or content pipeline. Its typed fork holder/adapter ledger belongs to
   the Card for cleanup; switching conversation views never stops either Agent.
   External hooks cannot enroll a Card or bind a fork to its main Conversation.
+- User-ending a fork closes its exact holder and removes it from Card navigation
+  only after cleanup succeeds; failed cleanup stays visible and retryable. Keep
+  history/ledger as audit evidence, reject reopening the ended fork, and never
+  let Card archive/snooze cleanup overwrite that dismissal or redisplay it.
 - A controlled Driver replacement (for example after a CLI upgrade or explicit
   transcript resync) is allowed only between Turns. After the exact holder is
   stopped, synchronously commit `DriverExited` for its Runtime before starting

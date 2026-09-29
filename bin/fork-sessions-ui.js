@@ -1,6 +1,7 @@
 /* Auxiliary sessions are views inside one Card, never Workbench/Card tabs. */
 (() => {
   let owner = '', mainSid = '', selected = '', rows = [], sequence = 0, busy = false;
+  let menu = null, menuTrigger = null;
   let flight = null, followup = false;
   const modal = () => document.getElementById('termModal');
   const current = () => {
@@ -26,7 +27,9 @@
     if (!tabs) {
       tabs = document.createElement('div'); tabs.className = 'fork-tabs';
       tabs.setAttribute('aria-label', '卡内会话');
-      m.querySelector('.termstack').appendChild(tabs);
+      // A full-width navigation row leaves the terminal unobscured at every
+      // workbench width, including the native work surface.
+      m.querySelector('.termbox').insertBefore(tabs, m.querySelector('.termbody'));
       const panel = document.createElement('div'); panel.className = 'fork-message'; panel.hidden = true;
       m.querySelector('.termstack').appendChild(panel);
     }
@@ -42,9 +45,12 @@
     const row = rows.find(r => r.id === selected);
     if (selected && !frame()) {
       message.hidden = false; message.replaceChildren();
-      const text = document.createElement('p'); text.textContent = row?.reason || (row?.ended ? '附属会话已结束，历史已保留' : '附属会话尚未连接');
-      const button = document.createElement('button'); button.className = 'btn'; button.textContent = '继续会话';
-      button.onclick = () => choose(selected); message.append(text, button);
+      const text = document.createElement('p'); text.textContent = row?.reason === 'user_ending' ? 'fork 正在结束，请重试' : (row?.reason || 'fork 尚未连接');
+      const button = document.createElement('button'); button.className = 'btn';
+      button.textContent = row?.reason === 'user_ending' ? '重试结束' : '继续会话';
+      button.onclick = () => row?.reason === 'user_ending'
+        ? command({action:'end',fork_id:selected}) : choose(selected);
+      message.append(text, button);
     }
     const active = frame() || (!selected && primary);
     if (active && focus && rows.length) { refitTermFrame(active); focusTerm(active); }
@@ -55,21 +61,25 @@
     const refresh = m.querySelector('.term-adapter-refresh'); if (refresh) refresh.disabled = !!selected;
     tabs.hidden = !owner || !rows.length;
     tabs.replaceChildren();
+    if (menu && (!owner || !rows.some(r => r.id === menu.dataset.fork))) dismissMenu();
     if (!owner || !rows.length) return;
-    const label = document.createElement('span'); label.className = 'fork-caption'; label.textContent = '会话 · 共用文件'; tabs.appendChild(label);
+    const label = document.createElement('span'); label.className = 'fork-caption'; label.textContent = '共享工作区'; tabs.appendChild(label);
+    const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
     const all = [{id: '', name: '主会话', phase: ''}, ...rows];
     for (const item of all) {
       const line = document.createElement('div'); line.className = 'fork-tab';
-      const b = document.createElement('button'); b.className = 'btn'; b.type = 'button';
-      b.classList.toggle('selected', item.id === selected); b.setAttribute('aria-pressed', String(item.id === selected));
+      line.classList.toggle('selected', item.id === selected);
+      const b = document.createElement('button'); b.className = 'fork-switch'; b.type = 'button';
+      b.setAttribute('aria-pressed', String(item.id === selected));
       const state = {starting:'启动中', running:'运行中', done_unread:'有新回复', needs_user:'待输入', ended:'已结束', failed:'启动失败'}[item.phase] || '';
       b.textContent = item.name; b.title = [item.name, state].filter(Boolean).join(' · ');
-      b.dataset.phase = item.phase; b.onclick = () => choose(item.id); line.appendChild(b);
+      line.dataset.phase = item.phase; b.onclick = () => choose(item.id); line.appendChild(b);
       if (item.id) {
-        const menu = document.createElement('button'); menu.className = 'btn fork-more'; menu.textContent = '⋯'; menu.title = '会话操作';
-        menu.onclick = () => showMenu(item, line); line.appendChild(menu);
+        const more = document.createElement('button'); more.className = 'fork-more'; more.textContent = '⋯';
+        more.type = 'button'; more.title = `${item.name} 操作`; more.setAttribute('aria-label', more.title);
+        more.onclick = () => showMenu(item, more); line.appendChild(more);
       }
-      tabs.appendChild(line);
+      list.appendChild(line);
     }
   }
   function mount(fid, url) {
@@ -84,7 +94,9 @@
   }
   function adopt(value) {
     if (value.card_id !== owner) return;
-    rows = value.sessions || []; selected = value.selected || '';
+    // Existing default labels predate the UI copy change. Custom names remain exact.
+    rows = (value.sessions || []).map(r => ({...r, name:r.name.replace(/^分叉 (\d+)$/, 'fork $1')}));
+    selected = rows.some(r => r.id === value.selected) ? value.selected : '';
     for (const row of rows) if (row.ended || row.connected === false) modal()?.querySelector(`iframe[data-fork="${cssEsc(row.id)}"]`)?.remove();
     present();
   }
@@ -137,21 +149,34 @@
     return command({action: 'create', fork_id: selected, request_id: crypto.randomUUID(),
       conversation_id: row.current_conversation_id, generation: row.generation});
   }
-  function showMenu(item, line) {
-    const prior = line.querySelector('.fork-menu'); if (prior) { prior.remove(); return; }
-    document.querySelectorAll('.fork-menu').forEach(e => e.remove());
-    const menu = document.createElement('div'); menu.className = 'fork-menu';
-    const rename = document.createElement('button'); rename.className = 'btn'; rename.textContent = '重命名';
-    rename.onclick = async () => {
-      menu.remove(); const value = await promptBox({title:'会话名称', value:item.name, placeholder:item.name});
-      if (value?.trim()) await command({action:'rename',fork_id:item.id,name:value.trim()});
-    };
-    const end = document.createElement('button'); end.className = 'btn'; end.textContent = '结束会话';
+  function dismissMenu() { menu?.remove(); menu = null; menuTrigger = null; }
+  document.addEventListener('pointerdown', event => {
+    if (menu && !menu.contains(event.target) && event.target !== menuTrigger) dismissMenu();
+  }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMenu(); });
+  function showMenu(item, trigger) {
+    if (menu?.dataset.fork === item.id) { dismissMenu(); return; }
+    dismissMenu();
+    menu = document.createElement('div'); menu.className = 'fork-menu'; menu.dataset.fork = item.id;
+    menuTrigger = trigger;
+    if (item.reason !== 'user_ending') {
+      const rename = document.createElement('button'); rename.type = 'button'; rename.textContent = '重命名';
+      rename.onclick = async () => {
+        dismissMenu(); const value = await promptBox({title:'fork 名称', value:item.name, placeholder:item.name});
+        if (value?.trim()) await command({action:'rename',fork_id:item.id,name:value.trim()});
+      };
+      menu.appendChild(rename);
+    }
+    const end = document.createElement('button'); end.type = 'button';
+    end.textContent = item.reason === 'user_ending' ? '重试结束' : '结束会话';
     end.onclick = async () => {
-      menu.remove(); const value = await command({action:'end',fork_id:item.id});
+      dismissMenu(); const value = await command({action:'end',fork_id:item.id});
       if (value) modal()?.querySelector(`iframe[data-fork="${cssEsc(item.id)}"]`)?.remove();
     };
-    menu.append(rename,end); line.appendChild(menu);
+    menu.appendChild(end); document.body.appendChild(menu);
+    const anchor = trigger.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(anchor.right - box.width, innerWidth - box.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(anchor.bottom + 5, innerHeight - box.height - 8))}px`;
   }
   function activate(sid) {
     const row = current();

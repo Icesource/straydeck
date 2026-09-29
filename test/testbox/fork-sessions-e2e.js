@@ -33,12 +33,12 @@ async function main(){
   const dashboard=await context.newPage();await dashboard.goto(base);
   await dashboard.waitForFunction(()=>typeof window.openTerminal==='function');
   await dashboard.evaluate(sid=>openTerminal(null,sid),(await state()).card.current_session_id);
-  await dashboard.getByRole('button',{name:'⑂ 分叉会话'}).waitFor();
+  await dashboard.getByRole('button',{name:'＋ fork'}).waitFor();
   await poll('main reply acknowledged by viewing',async()=> (await state()).card.agent_activity==='needs_user');
   const before=(await state()).card;
   const fork=await timed('fork from the real cockpit',async()=>{
    const response=dashboard.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='create');
-   await dashboard.getByRole('button',{name:'⑂ 分叉会话'}).click();
+   await dashboard.getByRole('button',{name:'＋ fork'}).click();
    const r=await response;assert.equal(r.status(),200);return r.json();
   });
   const fid=fork.fork_id;
@@ -74,23 +74,30 @@ async function main(){
    const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
    assert.equal(runtime().holder_id,initialRuntime.holder_id);
   });
-  await timed('end and explicitly resume same history',async()=>{
-   await api('/api/fork-sessions',{action:'end',card_id:cardId,fork_id:fid});
-   const ended=(await forks()).sessions[0];assert.equal(ended.ended,1);
-   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
-   await send(fid,'Reply exactly RESUMED_FORK. Do not use tools.');
-   await poll('resumed fork complete',async()=>{const r=(await forks()).sessions[0];return r.phase==='done_unread';});
-   assert.equal((await forks()).sessions[0].session_id,bound.session_id);
-   assert.notEqual(runtime().holder_id,initialRuntime.holder_id);
+  await timed('end removes fork from the card',async()=>{
+   const ending=await context.newPage();await ending.goto(base);
+   await ending.waitForFunction(()=>typeof window.openTerminal==='function');
+   await ending.evaluate(sid=>openTerminal(null,sid),before.current_session_id);
+   await ending.locator('.fork-tabs').waitFor({state:'visible'});
+   await ending.locator('.fork-more').first().click();
+   await ending.locator('.fork-menu').waitFor({state:'visible'});
+   const [response]=await Promise.all([
+    ending.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='end'),
+    ending.getByRole('button',{name:'结束会话'}).click()
+   ]);
+   assert.equal(response.status(),200);
+   await ending.locator('.fork-tabs').waitFor({state:'hidden'});
+   assert.equal((await forks()).sessions.length,0);
+   const reopen=await context.request.post(base+'/api/fork-sessions',{data:{action:'open',card_id:cardId,fork_id:fid}});
+   assert.equal(reopen.status(),404);
   });
-  await timed('delete cleans every auxiliary holder',async()=>{
+  await timed('card lifecycle does not resurrect ended fork',async()=>{
    await api('/api/complete-card',{id:cardId});
-   assert.equal((await forks()).sessions[0].ended,1);
+   assert.equal((await forks()).sessions.length,0);
    const blocked=await context.request.post(base+'/api/fork-sessions',{data:{action:'open',card_id:cardId,fork_id:fid}});
-   assert.equal(blocked.status(),409);
+   assert.equal(blocked.status(),404);
    await api('/api/unarchive',{id:cardId});
-   assert.equal((await forks()).sessions[0].ended,1);
-   const opened=await api('/api/fork-sessions',{action:'open',card_id:cardId,fork_id:fid});await child.goto(base+opened.url);
+   assert.equal((await forks()).sessions.length,0);
    await api('/api/delete',{id:cardId});
    await poll('owned holders gone',async()=>query("import sqlite3; c=sqlite3.connect('/app/cache/control-plane.sqlite'); print(c.execute(\"select count(*) from terminal_holder_instances where card_id=? and state in ('active','reserved')\",('"+cardId+"',)).fetchone()[0])")==='0');
   });

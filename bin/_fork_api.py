@@ -8,7 +8,7 @@ import socket
 import subprocess
 import time
 
-from _fork_sessions import Repository, ForkError
+from _fork_sessions import Repository, ForkError, user_ended
 
 S = None
 CHANGE_SEQ = 0
@@ -117,7 +117,7 @@ def _start(row, repo):
     repo.card(row['card_id'], active=True)
     ttyd, tmux, codex = (shutil.which(x) for x in ('ttyd', 'tmux', 'codex'))
     if not (ttyd and tmux and codex):
-        raise ForkError('分叉需要已安装 Codex、tmux 和 ttyd', 503)
+        raise ForkError('fork 需要已安装 Codex、tmux 和 ttyd', 503)
     fid = row['id']
     _restore_retained_holder(row, repo)
     ent = S._TERMINALS.get(fid)
@@ -183,7 +183,7 @@ def _start(row, repo):
     except Exception as error:
         S._discard_terminal_reservation(fid, reserved, keep_holder=True)
         repo.update(fid, phase='failed', reason=str(error)[:300])
-        raise ForkError('附属会话启动失败，可在标签中重试：' + str(error), 503)
+        raise ForkError('fork 启动失败，可在标签中重试：' + str(error), 503)
     return S._TERMINALS[fid]
 
 
@@ -208,7 +208,9 @@ def _end(row, repo):
     fid = row['id']
     if not row['session_id']:
         row = _reconcile(row, repo)
-    repo.update(fid, ended=1, phase='ended', reason=None)
+    # Keep a retryable row visible until every exact holder/adapter has closed.
+    # Only the final user_ended marker removes this fork from the card's list.
+    repo.update(fid, ended=1, phase='ended', reason='user_ending')
     _restore_retained_holder(row, repo)
     if not S._close_terminal_runtime(fid, kill_holder=True, reason='end auxiliary session'):
         raise ForkError('会话尚未结束，请重试')
@@ -222,6 +224,7 @@ def _end(row, repo):
         elif not S._stop_terminal_adapter(fid, {'adapter_id':adapter['id'], 'route_key':adapter['route_key'],
                                                'pid':adapter['pid'], 'port':adapter['port']}, reason='end auxiliary session'):
             raise ForkError('会话显示进程尚未结束，请重试')
+    repo.update(fid, reason='user_ended')
 
 
 def apply_hook(envelope, identity):
@@ -252,6 +255,8 @@ class ForkAPI:
             row = repo.get(fid) if fid else None
             if fid and (not row or row['card_id'] != card_id):
                 raise ForkError('会话不属于这张卡片', 404)
+            if row and user_ended(row) and action != 'end':
+                raise ForkError('fork 已结束', 404)
             repo.card(card_id)
             payload = {}
             with S._term_lock('fork-card::' + card_id):
@@ -267,13 +272,13 @@ class ForkAPI:
                 elif action == 'attach':
                     ent = S._TERMINALS.get(fid)
                     if not ent or row['ended'] or not S._holder_session_alive(ent, force=True):
-                        raise ForkError('附属会话未运行，请点击继续会话')
+                        raise ForkError('fork 未运行，请点击继续会话')
                     with S._TERMINAL_REGISTRY_LOCK:
                         _start(row, repo)
                     payload['url'] = self._term_url(fid)
                 elif action in ('refresh', 'interrupt'):
                     if not row:
-                        raise ForkError('请选择附属会话', 400)
+                        raise ForkError('请选择 fork', 400)
                     latest = _reconcile(row, repo)
                     if action == 'interrupt':
                         deadline = time.monotonic() + 2
@@ -295,7 +300,7 @@ class ForkAPI:
                     repo.update(fid, name=str(body['name']).strip()[:80])
                 elif action == 'end':
                     if not fid:
-                        raise ForkError('请选择附属会话', 400)
+                        raise ForkError('请选择 fork', 400)
                     with S._TERMINAL_REGISTRY_LOCK:
                         _end(row, repo)
                     repo.select(card_id, '')

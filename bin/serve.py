@@ -2042,11 +2042,14 @@ def _stop_card_runtimes(card_id: str, *,
                 return False, identities
             if route and route not in identities:
                 identities.append(route)
-        from _fork_sessions import Repository
+        from _fork_sessions import Repository, user_ended
         forks = Repository(store)
         with store.connection() as con:
             ids = [r[0] for r in con.execute("SELECT id FROM fork_sessions WHERE card_id=?", (card_id,))]
         for fid in ids:
+            row = forks.get(fid)
+            if user_ended(row):
+                continue  # Card cleanup must not redisplay a user-dismissed fork.
             forks.update(fid, ended=1, phase="ended", reason="所属卡片已停止")
         return True, identities
 
