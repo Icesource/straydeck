@@ -1029,9 +1029,9 @@
   .ttl-node.live .ttl-lbl{color:var(--ink)}
   .ttl-node.next .ttl-lbl{color:var(--needs)}
   .termidentity{height:34px;flex:none;display:flex;align-items:center;padding:0 13px;border-bottom:1px solid #282930;color:#777984;font:10px var(--mono);background:#111217;min-width:0}
-  .termidentity-title{flex:none;max-width:32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .termidentity-title{flex:none;max-width:32%;height:34px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:36px}
   .termidentity b{color:#bfc0c8;font-weight:500}.termidentity .term-agent{margin-left:auto;color:var(--run);flex:none;white-space:nowrap}
-  .termidentity .fork-tabs:not([hidden])+.term-agent{padding-left:10px}
+  .termidentity .fork-create+.term-agent{padding-left:10px}
   @media(max-width:1250px){.termidentity-title{display:none}.fork-tabs{margin-left:0;padding-left:0;border-left:0}}
   .termidentity .term-adapter-refresh{flex:none;white-space:nowrap;margin-left:9px;padding:2px 6px;border:0;border-left:1px solid #2b2d35;background:transparent;color:#777984;font:10px var(--mono);cursor:pointer}
   .termidentity .term-adapter-refresh:hover{color:var(--run)}
@@ -4874,7 +4874,8 @@
     status.textContent=`${agent} · ${connected?'connected':'connecting'}`;
     let button=bar.querySelector('.fork-create');
     if(row&&row.agent==='codex'&&row.id){
-      if(!button){button=document.createElement('button');button.className='btn fork-create';button.textContent='＋ fork';button.title='从当前会话 fork，共用当前工作区';button.onclick=()=>StrayForkUI.create();bar.appendChild(button);}
+      if(!button){button=document.createElement('button');button.className='btn fork-create';button.textContent='＋ fork';button.title='从当前会话 fork，共用当前工作区';button.onclick=()=>StrayForkUI.create();}
+      if(button.nextElementSibling!==status)bar.insertBefore(button,status);
     }else button?.remove();
     requestAnimationFrame(alignSurfaceResourceRail);
   }

@@ -45,6 +45,7 @@ async function main(){
   const fid=fork.fork_id;
   await dashboard.locator('.termidentity > .fork-tabs').waitFor({state:'visible'});
   assert.equal(await dashboard.locator('.termbox > .fork-tabs').count(),0);
+  assert.equal(await dashboard.locator('.fork-create').evaluate(button=>button.previousElementSibling?.classList.contains('fork-tabs')),true);
   assert.equal(await dashboard.locator('.fork-caption').count(),0);
   assert.equal(await dashboard.locator('.fork-action svg').count(),2);
   await dashboard.locator('iframe[data-fork="'+fid+'"]').waitFor({state:'visible'});
@@ -101,8 +102,8 @@ async function main(){
    assert.equal(await ending.locator('.termidentity').evaluate(bar=>{
     const rect=selector=>bar.querySelector(selector).getBoundingClientRect();
     const group=rect('.fork-tabs'),status=rect('.term-agent'),refresh=rect('.term-adapter-refresh'),create=rect('.fork-create'),row=bar.getBoundingClientRect();
-    return group.right<=status.left+1&&status.right<=refresh.left&&refresh.right<=create.left&&
-      create.right<=row.right&&[group,status,refresh,create].every(item=>item.top>=row.top&&item.bottom<=row.bottom);
+    return group.right<=create.left&&create.right<=status.left+1&&status.right<=refresh.left&&
+      refresh.right<=row.right&&[group,status,refresh,create].every(item=>item.top>=row.top&&item.bottom<=row.bottom);
    }),true);
    await ending.locator('.fork-rename').first().click();
    const longName='E2E fork with a long session name 验证截断';

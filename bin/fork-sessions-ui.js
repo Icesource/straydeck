@@ -28,9 +28,9 @@
     if (!tabs) {
       tabs = document.createElement('div'); tabs.className = 'fork-tabs';
       tabs.setAttribute('aria-label', '卡内会话');
-      // The identity bar owns the spare horizontal space. Keep Card status and
-      // fork creation fixed on the right while the conversation list scrolls.
-      bar.insertBefore(tabs, bar.querySelector('.term-agent'));
+      // Keep fork creation next to the session tabs; the Agent status remains
+      // at the right edge while the conversation list scrolls independently.
+      bar.insertBefore(tabs, bar.querySelector('.fork-create') || bar.querySelector('.term-agent'));
     }
     if (!m.querySelector('.fork-message')) {
       const panel = document.createElement('div'); panel.className = 'fork-message'; panel.hidden = true;
