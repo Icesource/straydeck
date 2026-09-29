@@ -11,7 +11,7 @@ const TERMINAL_RENDER = fs.readFileSync(path.resolve(__dirname, '../../../bin/ma
 
 test.use({ viewport: { width: 1512, height: 945 } });
 
-test('choose an older AI reply without selecting terminal text', async ({ page }) => {
+async function mount(page, { native = false, replyText = '' } = {}) {
   await page.route('http://stray.test/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
@@ -22,7 +22,12 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
     if (pathname === '/marked-reply-terminal.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: TERMINAL_RENDER });
     return route.fulfill({ status: 204, body: '' });
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(({ native, replyText }) => {
+    window.__NATIVE_CALLS = [];
+    if (native) window.__TAURI__ = {
+      core: { invoke: (cmd, args) => { window.__NATIVE_CALLS.push({ cmd, args }); return Promise.resolve(); } },
+      event: { listen: () => Promise.resolve(() => {}) },
+    };
     const replies = [];
     const ok = body => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     window.fetch = (url, options = {}) => {
@@ -40,13 +45,13 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
           candidates: offset ? [{ source_index: 8, reply_number: 1,
             question_preview: '带我走读代码', preview: '## 阅读顺序\n先看入口，然后看状态机' }]
             : [{ source_index: 12, reply_number: 2,
-              question_preview: '先看开头 <img src=x onerror=alert(1)> … 再看结尾', preview: '较新的回复' }] });
+              question_preview: '先看开头 <img src=x onerror=alert(1)> … 再看结尾', preview: replyText || '较新的回复' }] });
       }
       if (pathname === '/api/marked-replies/mark') {
         const submitted = JSON.parse(options.body || '{}');
         if (!replies.length) replies.push({ id: 'reply-one', card_id: 'card-one',
           question_preview: '带我走读代码 <img src=x onerror=alert(1)>',
-          text: '## 阅读顺序\n\n先看入口，然后看**状态机**。\n\n```js\nconst next = 1;\n```\n\n<img src=x onerror=alert(1)>',
+          text: replyText || '## 阅读顺序\n\n先看入口，然后看**状态机**。\n\n```js\nconst next = 1;\n```\n\n<img src=x onerror=alert(1)>',
           terminal_render_json: submitted.terminal_snapshot ? JSON.stringify(submitted.terminal_snapshot) : null,
           created_at: '2026-09-23T12:00:00Z' });
         return ok({ reply: replies[0] });
@@ -55,24 +60,30 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
-  });
+  }, { native, replyText });
 
-  await page.goto('http://stray.test/');
+  await page.goto('http://stray.test/' + (native ? '#surface=sid-one' : ''));
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
   await page.evaluate(() => window.openTerminal(null, 'sid-one'));
+  await expect(page.locator('.term-mark-btn')).toBeVisible();
+}
+
+test('choose an older AI reply without selecting terminal text', async ({ page }) => {
+  await mount(page);
   await page.evaluate(() => {
     const frame = document.querySelector('#termModal .termstack iframe');
-    const cell = (chars, color) => ({ getChars: () => chars, isFgRGB: () => true,
+    const cell = (chars, color) => ({ getChars: () => chars, getWidth: () => 1, isFgRGB: () => true,
       getFgColor: () => color, isFgPalette: () => false, isBgRGB: () => false,
       isBgPalette: () => false, isBold: () => false, isItalic: () => false,
-      isUnderline: () => false });
+      isUnderline: () => false, isDim: () => false, isInverse: () => false,
+      isInvisible: () => false, isStrikethrough: () => false });
     const lines = [
       [cell('阅读顺序', 0x00ff00)],
       [cell('先看入口，然后看状态机。', 0xffcc00)],
     ];
-    frame.contentWindow.term = { cols: 1, rows: 2, options: { theme: { background: '#000000' } },
+    frame.contentWindow.term = { cols: 60, rows: 2, options: { theme: { background: '#000000' } },
       onRender: () => ({ dispose() {} }),
-      buffer: { active: { viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
+      buffer: { active: { length: 2, viewportY: 0, getLine: y => ({ getCell: x => lines[y][x] }) } } };
     MarkedReplyTerminal.attach(frame);
     // The final repaint can arrive after attachment without another onRender.
     // Saving must read the current buffer, not just cached render events.
@@ -131,16 +142,80 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
     const frame = document.querySelector('#termModal .termstack iframe');
     const mounted = MarkedReplyTerminal.mount(host, { rows }, frame);
     list.scrollTop = 0;
-    host.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {
-      deltaY: 240, bubbles: true, cancelable: true,
+    host.shadowRoot.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {
+      deltaY: 240, bubbles: true, composed: true, cancelable: true,
     }));
     return { mounted, cols: host.__markedTerm.options.cols, rows: host.__markedTerm.options.rows,
       horizontalOverflow: host.scrollWidth > host.clientWidth,
       listScrollTop: list.scrollTop };
   });
-  expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 71,
+  expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 70,
     horizontalOverflow: true, listScrollTop: 240 });
   expect(longReplay.cols).toBeGreaterThan(140);
   await page.locator('.marked-item button').click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
+});
+
+test('tables render in the chooser and saved transcript without a terminal snapshot', async ({ page }, testInfo) => {
+  const replyText = [
+    '## 先建立最小模型', '',
+    '| 核心类 | 含义 | 主要回答 |', '| :--- | :---: | ---: |',
+    '| [WarmupPolicy](/Users/me/project/failover/WarmupPolicy.java) | **预热规则** | 哪些实例参与？ |',
+    '| `WarmupOperation` | `Map<A\\|B>` | 进行到哪一步？ |',
+    '| WarmupCoordinatorImpl | <img src=x onerror=alert(1)> | [说明](https://example.test/doc) |',
+    '', '这里是表格之后的段落。', '',
+    '```text', '| literal | code |', '| --- | --- |', '| one | two |', '```',
+  ].join('\n');
+  await mount(page, { replyText });
+  await page.locator('.term-mark-btn').click();
+  const choice = page.locator('.marked-choice').first();
+  await expect(choice.locator('table')).toHaveCount(1);
+  await expect(choice.locator('th')).toHaveText(['核心类', '含义', '主要回答']);
+  await expect(choice.locator('tbody tr')).toHaveCount(3);
+  await expect(choice.locator('a')).toHaveCount(0);
+  await choice.locator('td').first().click();
+  const saved = page.locator('.marked-item');
+  await expect(saved.locator('table')).toHaveCount(1);
+  await expect(saved.locator('tbody tr')).toHaveCount(3);
+  await expect(saved.locator('tbody tr').nth(1).locator('td')).toHaveText(['WarmupOperation', 'Map<A|B>', '进行到哪一步？']);
+  await expect(saved.locator('.md-local-file')).toHaveText('WarmupPolicy');
+  await expect(saved.locator('.md-local-file')).toHaveAttribute('title', '/Users/me/project/failover/WarmupPolicy.java');
+  await expect(saved.locator('th').nth(1)).toHaveCSS('text-align', 'center');
+  await expect(saved.locator('th').nth(2)).toHaveCSS('text-align', 'right');
+  await expect(saved.locator('pre')).toContainText('| --- | --- |');
+  await expect(saved.locator('img')).toHaveCount(0);
+  await expect(saved.locator('a')).toHaveAttribute('href', 'https://example.test/doc');
+  await expect(saved).toContainText('这里是表格之后的段落。');
+  await page.screenshot({ path: testInfo.outputPath('marked-tables.png') });
+  await page.setViewportSize({ width: 800, height: 900 });
+  expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('malformed tables and unfinished code fences stay text in reply previews', async ({ page }) => {
+  const replyText = [
+    '| not a table | two |', '| --- |', '| three | four |', '',
+    '```text', '| code | two |', '| --- | --- |', '| three | four |',
+  ].join('\n');
+  await mount(page, { replyText });
+  await page.locator('.term-mark-btn').click();
+  await expect(page.locator('.marked-choice table')).toHaveCount(0);
+  await expect(page.locator('.marked-choice pre')).toContainText('| code | two |');
+});
+
+test('marking and dismissing the chooser never issue a native surface hide command', async ({ page }) => {
+  await mount(page, { native: true });
+  const hideCalls = () => page.evaluate(() => window.__NATIVE_CALLS.filter(x => ['peek_work_surface', 'close_work_surface'].includes(x.cmd)));
+  await page.locator('.term-mark-btn').click();
+  await page.locator('#markReplyDialog .histhead b').click();
+  await page.locator('.marked-choice .readerdoc').first().click();
+  await expect(page.locator('.marked-panel')).toBeVisible();
+  expect(await hideCalls()).toEqual([]);
+  await page.locator('.term-mark-btn').click();
+  await page.locator('#markReplyDialog').click({ position: { x: 2, y: 2 } });
+  await expect(page.locator('#markReplyDialog')).toHaveCount(0);
+  expect(await hideCalls()).toEqual([]);
+  await expect(page.locator('.marked-panel')).toBeVisible();
+  // A real work-surface backdrop click still reaches the native hide boundary.
+  await page.mouse.click(2, 2);
+  await expect.poll(hideCalls).not.toEqual([]);
 });

@@ -44,6 +44,10 @@ the behavior on current `main`.
   an enrolled launch, never adopt an external session merely by cwd.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- Marked AI replies keep transcript text as authority and terminal layout as
+  presentation. Exact replay preserves one contiguous buffer region, blank cells,
+  repeated/decorative lines, saved columns, typography and Unicode cell widths;
+  never assemble it by deduplicating rows from different render events.
 - A Card's parent relation is task organization, not a Git delivery policy. A
   sub-card remains a normal Agent session in an isolated worktree: an explicit
   user instruction may either merge it back through Stray or push a confirmed
@@ -283,6 +287,10 @@ the behavior on current `main`.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.
+- Work-surface dialogs and their backdrops are internal hit regions even when
+  mounted under `body`. The global capture-phase outside-click handler must
+  exclude them before any native peek/hide command; closing a chooser must
+  never close its work surface.
 - A native work surface keeps its transparent host mode when creating Cards or
   sub-cards. Browser loading-stage helpers must never replace `surface-host`
   with `board-surface-mode` and expose a duplicate dashboard behind the terminal.
