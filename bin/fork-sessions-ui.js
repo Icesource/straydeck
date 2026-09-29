@@ -1,7 +1,6 @@
 /* Auxiliary sessions are views inside one Card, never Workbench/Card tabs. */
 (() => {
   let owner = '', mainSid = '', selected = '', rows = [], sequence = 0, busy = false;
-  let menu = null, menuTrigger = null;
   let flight = null, followup = false;
   const modal = () => document.getElementById('termModal');
   const current = () => {
@@ -63,10 +62,11 @@
     // fork's rendered selection with the main transcript's source indices.
     const mark = m.querySelector('.term-mark-btn'); if (mark) mark.disabled = !!selected;
     const refresh = m.querySelector('.term-adapter-refresh'); if (refresh) refresh.disabled = !!selected;
+    const priorScroll = tabs.querySelector('.fork-list')?.scrollLeft || 0;
+    const priorSelection = tabs.dataset.renderedSelection;
     tabs.hidden = !owner || !rows.length || current()?.id !== owner || !!window.StrayDeliveryMap?.isActive();
     tabs.replaceChildren();
-    if (menu && (tabs.hidden || !rows.some(r => r.id === menu.dataset.fork))) dismissMenu();
-    if (!owner || !rows.length) return;
+    if (!owner || !rows.length) { tabs.dataset.renderedSelection = ''; return; }
     const label = document.createElement('span'); label.className = 'fork-caption'; label.textContent = '共享工作区'; tabs.appendChild(label);
     const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
     const all = [{id: '', name: '主会话', phase: ''}, ...rows];
@@ -79,12 +79,31 @@
       b.textContent = item.name; b.title = [item.name, state].filter(Boolean).join(' · ');
       line.dataset.phase = item.phase; b.onclick = () => choose(item.id); line.appendChild(b);
       if (item.id) {
-        const more = document.createElement('button'); more.className = 'fork-more'; more.textContent = '⋯';
-        more.type = 'button'; more.title = `${item.name} 操作`; more.setAttribute('aria-label', more.title);
-        more.onclick = () => showMenu(item, more); line.appendChild(more);
+        if (item.reason !== 'user_ending') {
+          const rename = document.createElement('button'); rename.className = 'fork-action fork-rename';
+          rename.type = 'button'; rename.textContent = '改名'; rename.title = `重命名 ${item.name}`;
+          rename.setAttribute('aria-label', rename.title); rename.onclick = () => renameFork(item);
+          line.appendChild(rename);
+        }
+        const end = document.createElement('button'); end.className = 'fork-action fork-end';
+        end.type = 'button'; end.textContent = item.reason === 'user_ending' ? '重试' : '结束';
+        end.title = item.reason === 'user_ending' ? `重试结束 ${item.name}` : `结束 ${item.name}`;
+        end.setAttribute('aria-label', end.title); end.onclick = () => endFork(item);
+        line.appendChild(end);
       }
       list.appendChild(line);
     }
+    list.scrollLeft = priorScroll;
+    const key = `${owner}:${selected}`;
+    if (!tabs.hidden && priorSelection !== key) {
+      const active = list.querySelector('.fork-tab.selected');
+      if (active) {
+        const view = list.getBoundingClientRect(), item = active.getBoundingClientRect();
+        if (item.left < view.left) list.scrollLeft -= view.left - item.left;
+        else if (item.right > view.right) list.scrollLeft += item.right - view.right;
+      }
+    }
+    tabs.dataset.renderedSelection = tabs.hidden ? '' : key;
   }
   function mount(fid, url) {
     const m = modal(); if (!m) return;
@@ -153,34 +172,13 @@
     return command({action: 'create', fork_id: selected, request_id: crypto.randomUUID(),
       conversation_id: row.current_conversation_id, generation: row.generation});
   }
-  function dismissMenu() { menu?.remove(); menu = null; menuTrigger = null; }
-  document.addEventListener('pointerdown', event => {
-    if (menu && !menu.contains(event.target) && event.target !== menuTrigger) dismissMenu();
-  }, true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMenu(); });
-  function showMenu(item, trigger) {
-    if (menu?.dataset.fork === item.id) { dismissMenu(); return; }
-    dismissMenu();
-    menu = document.createElement('div'); menu.className = 'fork-menu'; menu.dataset.fork = item.id;
-    menuTrigger = trigger;
-    if (item.reason !== 'user_ending') {
-      const rename = document.createElement('button'); rename.type = 'button'; rename.textContent = '重命名';
-      rename.onclick = async () => {
-        dismissMenu(); const value = await promptBox({title:'fork 名称', value:item.name, placeholder:item.name});
-        if (value?.trim()) await command({action:'rename',fork_id:item.id,name:value.trim()});
-      };
-      menu.appendChild(rename);
-    }
-    const end = document.createElement('button'); end.type = 'button';
-    end.textContent = item.reason === 'user_ending' ? '重试结束' : '结束会话';
-    end.onclick = async () => {
-      dismissMenu(); const value = await command({action:'end',fork_id:item.id});
-      if (value) modal()?.querySelector(`iframe[data-fork="${cssEsc(item.id)}"]`)?.remove();
-    };
-    menu.appendChild(end); document.body.appendChild(menu);
-    const anchor = trigger.getBoundingClientRect(), box = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(anchor.right - box.width, innerWidth - box.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(anchor.bottom + 5, innerHeight - box.height - 8))}px`;
+  async function renameFork(item) {
+    const value = await promptBox({title:'fork 名称', value:item.name, placeholder:item.name});
+    if (value?.trim()) await command({action:'rename',fork_id:item.id,name:value.trim()});
+  }
+  async function endFork(item) {
+    const value = await command({action:'end',fork_id:item.id});
+    if (value) modal()?.querySelector(`iframe[data-fork="${cssEsc(item.id)}"]`)?.remove();
   }
   function activate(sid) {
     const row = current();

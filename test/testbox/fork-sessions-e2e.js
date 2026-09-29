@@ -82,11 +82,18 @@ async function main(){
    await ending.waitForFunction(()=>typeof window.openTerminal==='function');
    await ending.evaluate(sid=>openTerminal(null,sid),before.current_session_id);
    await ending.locator('.fork-tabs').waitFor({state:'visible'});
-   await ending.locator('.fork-more').first().click();
-   await ending.locator('.fork-menu').waitFor({state:'visible'});
+   assert.equal(await ending.locator('.fork-more,.fork-menu').count(),0);
+   await ending.locator('.fork-rename').first().click();
+   await ending.locator('#cfIn').fill('E2E fork');
+   const [renamed]=await Promise.all([
+    ending.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='rename'),
+    ending.locator('#cfYes').click()
+   ]);
+   assert.equal(renamed.status(),200);
+   await ending.locator('.fork-switch').filter({hasText:'E2E fork'}).waitFor();
    const [response]=await Promise.all([
     ending.waitForResponse(r=>r.url().endsWith('/api/fork-sessions')&&r.request().postDataJSON()?.action==='end'),
-    ending.getByRole('button',{name:'结束会话'}).click()
+    ending.locator('.fork-end').first().click()
    ]);
    assert.equal(response.status(),200);
    await ending.locator('.fork-tabs').waitFor({state:'hidden'});
