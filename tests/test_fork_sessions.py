@@ -2,7 +2,9 @@
 import json
 import sys
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
@@ -66,6 +68,43 @@ def test_fork_binds_new_history_without_rebinding_main(setup, tmp_path):
         repo.hook({**event, 'transcript_path': row['source_path']}, proof)
 
 
+def test_live_fork_recovers_rollout_before_prompt_is_ready(setup, tmp_path, monkeypatch):
+    import _fork_api
+    store, repo, card = setup
+    row = create(repo, card)
+    ledger = store.sync_terminal_runtime({row['id']: dict(
+        kind='fork', card_id=card['id'], generation=card['generation'],
+        holder='tmux', holder_namespace='test', name='fork-holder', port=1234, pid=5678)})
+    holder_id = ledger[row['id']]['holder_id']
+    child_sid = str(uuid.uuid4())
+    path = tmp_path / f'rollout-{child_sid}.jsonl'
+    path.write_text(json.dumps({'type': 'session_meta', 'payload': {
+        'id': child_sid, 'cwd': str(tmp_path),
+        'timestamp': datetime.now(timezone.utc).isoformat(),
+        'forked_from_id': row['source_session_id'],
+    }}) + '\n')
+    ent = {'holder_id': holder_id, 'name': 'fork-holder'}
+    proof = dict(kind='fork', proof='current_holder', identity_key=row['id'],
+                 card_id=card['id'], holder_id=holder_id,
+                 driver_pid=200, driver_started_at='now')
+    fake = SimpleNamespace(
+        _TERMINALS={row['id']: ent}, _TMUX_SOCKET='test',
+        _holder_session_alive=lambda _ent, force=False: True,
+        _process_rows=lambda: {100: (1, 'tmux'), 200: (100, 'codex')},
+        _argv_is_agent=lambda argv, agent: argv == agent,
+        _attention_holder_identity_resolver=lambda _store: lambda _raw: proof,
+        _agent=SimpleNamespace(CodexAgent=lambda: SimpleNamespace(
+            transcript=SimpleNamespace(iter_sessions=lambda: [path]))),
+        _persist_terminal_registry=lambda: None,
+    )
+    monkeypatch.setattr(_fork_api, 'S', fake)
+    monkeypatch.setattr(_fork_api.shutil, 'which', lambda _name: '/usr/bin/tmux')
+    monkeypatch.setattr(_fork_api.subprocess, 'run', lambda *_args, **_kw:
+                        SimpleNamespace(returncode=0, stdout='pane\t100\n'))
+    assert _fork_api._reconcile(row, repo)['session_id'] == child_sid
+    assert repo.get(row['id'])['transcript_path'] == str(path.resolve())
+
+
 def test_fork_rejects_stale_or_foreign_source(setup):
     store, repo, card = setup
     with pytest.raises(ForkError):
@@ -93,17 +132,34 @@ def test_fork_flags_use_exact_history_and_shared_cwd():
     assert 'resume' not in flags
 
 
-def test_fork_pins_launcher_for_later_resume(setup):
-    _, repo, card = setup
+def test_fork_copies_card_launcher_for_later_resume(setup):
+    store, repo, card = setup
+    with store.transaction() as con:
+        con.execute("UPDATE cards SET launcher='codex-home' WHERE id=?", (card['id'],))
     row = repo.create(card['id'], '', 'home-launch',
                       conversation_id=card['current_conversation_id'],
-                      generation=card['generation'], launcher='codex-home')
+                      generation=card['generation'])
     assert row['launcher'] == 'codex-home'
     assert repo.get(row['id'])['launcher'] == 'codex-home'
-    with pytest.raises(ForkError):
-        repo.create(card['id'], '', 'invalid-launch',
-                    conversation_id=card['current_conversation_id'],
-                    generation=card['generation'], launcher='custom-shell')
+    with store.transaction() as con:
+        con.execute("UPDATE cards SET launcher='codex' WHERE id=?", (card['id'],))
+    assert repo.get(row['id'])['launcher'] == 'codex-home'
+    assert create(repo, card, request='standard')['launcher'] == 'codex'
+
+
+def test_only_unbound_old_fork_can_align_with_card_command(setup, tmp_path):
+    store, repo, card = setup
+    stale = create(repo, card)
+    with store.transaction() as con:
+        con.execute("UPDATE fork_sessions SET launcher='codex-home' WHERE id=?", (stale['id'],))
+    assert repo.align_unbound_launcher(stale['id'])['launcher'] == 'codex'
+    sid, path = rollout(tmp_path, source=stale['source_session_id'])
+    repo.hook(dict(agent='codex', event='SessionStart', sid=sid, transcript_path=str(path)),
+              dict(kind='fork', proof='current_holder', identity_key=stale['id'], card_id=card['id'],
+                   holder_id='holder-fork', driver_pid=100, driver_started_at='now'))
+    with store.transaction() as con:
+        con.execute("UPDATE cards SET launcher='codex-home' WHERE id=?", (card['id'],))
+    assert repo.align_unbound_launcher(stale['id'])['launcher'] == 'codex'
 
 
 def test_v18_migration_pins_old_forks_to_codex(setup):
@@ -116,6 +172,19 @@ def test_v18_migration_pins_old_forks_to_codex(setup):
         Store(store.path).initialize()
     Store(store.path).initialize(allow_migrate=True)
     assert Repository(Store(store.path)).get(old['id'])['launcher'] == 'codex'
+
+
+def test_v19_migration_records_legacy_card_commands(tmp_path):
+    store = Store(tmp_path / 'control-plane.sqlite')
+    claude = store.create_card(agent='claude', idempotency_key='claude')
+    codex = store.create_card(agent='codex', idempotency_key='codex')
+    with store.transaction() as con:
+        con.execute('ALTER TABLE cards DROP COLUMN launcher')
+        con.execute('PRAGMA user_version=18')
+    migrated = Store(store.path)
+    migrated.initialize(allow_migrate=True)
+    assert migrated.card(claude['card_id'])['launcher'] == 'claude'
+    assert migrated.card(codex['card_id'])['launcher'] == 'codex'
 
 
 def test_v16_migration_preserves_terminal_ledgers(tmp_path):

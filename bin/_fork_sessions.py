@@ -157,13 +157,10 @@ class Repository:
             if fork_id:
                 con.execute("UPDATE fork_sessions SET phase='needs_user',revision=revision+1 WHERE id=? AND phase='done_unread'", (fork_id,))
 
-    def create(self, card_id, source_id, request_id, *, conversation_id, generation,
-               launcher='codex'):
+    def create(self, card_id, source_id, request_id, *, conversation_id, generation):
         from _control_plane import _now
         if not request_id or len(request_id) > 160:
             raise ForkError('缺少创建请求标识', 400)
-        if launcher not in ('codex', 'codex-home'):
-            raise ForkError('未知 fork 启动器', 400)
         card = self.card(card_id, active=True)
         with self.store.connection() as con:
             old = con.execute('SELECT * FROM fork_sessions WHERE request_id=?', (request_id,)).fetchone()
@@ -201,6 +198,10 @@ class Repository:
                 raise ForkError('卡片已变化，请刷新后重试')
             if not source_id and current['current_conversation_id'] != conversation_id:
                 raise ForkError('主会话已变化，请刷新后重试')
+            # The Card, not a mutable machine preference, owns the executable.
+            launcher = current['launcher'] or 'codex'
+            if launcher not in ('codex', 'codex-home'):
+                raise ForkError('卡片的 Codex 命令不可用', 409)
             count = con.execute('SELECT COUNT(*) FROM fork_sessions WHERE card_id=?', (card_id,)).fetchone()[0]
             con.execute('INSERT INTO fork_sessions(id,card_id,request_id,name,source_session_id,source_path,cwd,launcher,created_at,updated_at) '
                         'VALUES(?,?,?,?,?,?,?,?,?,?)', (fid, card_id, request_id, f'fork {count + 1}', proof['sid'], proof['path'], cwd, launcher, now, now))
@@ -219,6 +220,27 @@ class Repository:
             args = (*fields.values(), _now(), fid)
             con.execute(f'UPDATE fork_sessions SET {sql},revision=revision+1,updated_at=? WHERE id=?' + guard,
                         args if expected_revision is None else (*args, expected_revision))
+
+    def align_unbound_launcher(self, fid):
+        """Repair an old unbound fork only after its previous holder is gone.
+
+        A bound SID must keep the executable which created its rollout. The
+        caller owns the exact holder check before reaching this command.
+        """
+        from _control_plane import _now
+        with self.store.transaction() as con:
+            row = con.execute('SELECT * FROM fork_sessions WHERE id=?', (fid,)).fetchone()
+            if not row or row['ended'] or row['session_id']:
+                return dict(row) if row else None
+            card = con.execute('SELECT launcher FROM cards WHERE id=?', (row['card_id'],)).fetchone()
+            launcher = card['launcher'] if card else None
+            if launcher not in ('codex', 'codex-home'):
+                raise ForkError('卡片的 Codex 命令不可用', 409)
+            if row['launcher'] != launcher:
+                con.execute('UPDATE fork_sessions SET launcher=?,revision=revision+1,updated_at=? WHERE id=?',
+                            (launcher, _now(), fid))
+                row = con.execute('SELECT * FROM fork_sessions WHERE id=?', (fid,)).fetchone()
+            return dict(row)
 
     def hook(self, envelope, identity):
         """Exact-holder Hooks bind only auxiliary history; never Store.bind_session."""

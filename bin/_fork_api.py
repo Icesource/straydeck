@@ -46,7 +46,7 @@ def _reconcile(row, repo):
     """Read one exact holder at command boundaries; time is never completion."""
     ent = S._TERMINALS.get(row['id'])
     if row['phase'] not in ('ended', 'failed') and ent:
-        if not row['session_id'] and S._holder_agent_input_ready(ent):
+        if not row['session_id'] and S._holder_session_alive(ent, force=True):
             _recover_binding(row, ent, repo)
             row = repo.get(row['id'])
         if not S._holder_session_alive(ent, force=True) and row['session_id']:
@@ -143,6 +143,9 @@ def _start(row, repo):
         S._persist_terminal_registry()
     # A failed first launch has no conversation to resume; replay only the exact
     # fork request, never silently start a blank Codex or resume the main thread.
+    # Pre-change unbound forks may carry the old machine-wide launcher. Only
+    # after their exact holder is gone can they adopt their Card's command.
+    row = repo.align_unbound_launcher(fid)
     agent = S._agent.CodexAgent()
     try:
         argv = _fork_launcher.command(row, agent, S._codex_config_provider())
@@ -246,16 +249,16 @@ def apply_hook(envelope, identity):
 
 
 class ForkAPI:
-    def _handle_fork_launcher_get(self):
+    def _handle_card_command_get(self):
         return self._reply(200, _fork_launcher.settings(S.CACHE_DIR))
 
-    def _handle_fork_launcher(self, body):
+    def _handle_card_command(self, body):
         try:
-            value = _fork_launcher.save(S.CACHE_DIR, str(body.get('launcher') or ''), S._cache_lock)
+            value = _fork_launcher.save(S.CACHE_DIR, str(body.get('command') or ''), S._cache_lock)
         except ValueError as error:
-            return self._reply(400, {'error': 'invalid_fork_launcher', 'hint': str(error)})
+            return self._reply(400, {'error': 'invalid_card_command', 'hint': str(error)})
         except FileNotFoundError as error:
-            return self._reply(409, {'error': 'fork_launcher_unavailable', 'hint': str(error)})
+            return self._reply(409, {'error': 'card_command_unavailable', 'hint': str(error)})
         return self._reply(200, value)
 
     def _handle_fork_sessions(self, body):
@@ -274,8 +277,7 @@ class ForkAPI:
             with S._term_lock('fork-card::' + card_id):
                 if action == 'create':
                     row = repo.create(card_id, fid, str(body.get('request_id') or ''),
-                        conversation_id=body.get('conversation_id'), generation=body.get('generation'),
-                        launcher=_fork_launcher.configured(S.CACHE_DIR))
+                        conversation_id=body.get('conversation_id'), generation=body.get('generation'))
                     fid = row['id']
                     repo.select(card_id, fid)
                     if not row['ended']:

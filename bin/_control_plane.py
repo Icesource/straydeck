@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -310,6 +310,7 @@ class Store:
                       id TEXT PRIMARY KEY,
                       name TEXT NOT NULL DEFAULT '',
                       agent TEXT NOT NULL DEFAULT 'claude',
+                      launcher TEXT NOT NULL DEFAULT 'claude',
                       cwd TEXT NOT NULL DEFAULT '',
                       parent_id TEXT REFERENCES cards(id),
                       worktree TEXT,
@@ -1341,6 +1342,15 @@ class Store:
                 migrate_launcher(con)
                 con.execute("PRAGMA user_version=18")
                 version = 18
+            if version < 19:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                columns = {row['name'] for row in con.execute('PRAGMA table_info(cards)')}
+                if 'launcher' not in columns:
+                    con.execute("ALTER TABLE cards ADD COLUMN launcher TEXT NOT NULL DEFAULT 'claude'")
+                    con.execute("UPDATE cards SET launcher='codex' WHERE agent='codex'")
+                con.execute("PRAGMA user_version=19")
+                version = 19
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -1869,7 +1879,7 @@ class Store:
                 "SELECT * FROM cleanup_jobs WHERE card_id=?", (card_id,),
             ).fetchone())
 
-    def create_card(self, *, name: str = "", agent: str = "claude", cwd: str = "",
+    def create_card(self, *, name: str = "", agent: str = "claude", launcher: str | None = None, cwd: str = "",
                     parent_id: str | None = None, worktree: str | None = None,
                     idempotency_key: str, card_id: str | None = None,
                     launch_token: str | None = None, open_tab: bool = True,
@@ -1881,6 +1891,9 @@ class Store:
         """
         if not idempotency_key:
             raise ValueError("idempotency_key is required")
+        launcher = launcher or ("codex" if agent == "codex" else "claude")
+        if launcher not in (("codex", "codex-home") if agent == "codex" else ("claude",)):
+            raise ValueError("launcher does not match agent")
         self.initialize()
         now = created_at or _now()
         with self.transaction() as con:
@@ -1900,10 +1913,10 @@ class Store:
             token = launch_token or "launch::" + str(uuid.uuid4())
             con.execute(
                 "INSERT INTO cards"
-                "(id,name,agent,cwd,parent_id,worktree,work_state,agent_activity,"
+                "(id,name,agent,launcher,cwd,parent_id,worktree,work_state,agent_activity,"
                 "activity_reason,activity_since,generation,legacy_token,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?, 'active','needs_user','first_prompt',?,1,?,?,?)",
-                (cid, (name or "").strip(), agent or "claude", cwd or "", parent_id,
+                "VALUES(?,?,?,?,?,?,?, 'active','needs_user','first_prompt',?,1,?,?,?)",
+                (cid, (name or "").strip(), agent or "claude", launcher, cwd or "", parent_id,
                  worktree, now, token, now, now),
             )
             con.execute(

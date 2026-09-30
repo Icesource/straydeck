@@ -151,6 +151,36 @@ def test_launch_token_is_exported_inside_tmux_command():
     assert serve._with_launch_token("codex", "STRAY_CHAT_TOKEN", None) == "codex"
 
 
+def test_new_card_pins_codex_home_command_without_overriding_wrapper(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(serve, 'CACHE_DIR', tmp_path)
+    monkeypatch.setattr(serve, 'CONTROL_PLANE_DB', tmp_path / 'control-plane.sqlite')
+    monkeypatch.setattr(serve, '_created', None)
+    monkeypatch.setattr(serve, '_TERMINALS', {})
+    monkeypatch.setattr(serve.shutil, 'which', lambda name: '/bin/' + name)
+    monkeypatch.setattr(serve, '_wrap_in_holder', lambda _key, inner: (inner, ''))
+    monkeypatch.setattr(serve, '_ttyd_patched_index', lambda: None)
+    monkeypatch.setattr(serve, '_remember_terminal_tabs', lambda *_args: None)
+    monkeypatch.setattr(serve, '_reserve_terminal_adapter',
+                        lambda key, raw, port: {**raw, 'port': port})
+    monkeypatch.setattr(serve, '_publish_terminal_adapter',
+                        lambda key, reserved, proc: {**reserved, 'pid': proc.pid})
+    monkeypatch.setattr(serve.time, 'sleep', lambda _seconds: None)
+    launched = []
+    def popen(args, **_kwargs):
+        launched.append(args[-1])
+        return SimpleNamespace(pid=1234)
+    monkeypatch.setattr(serve.subprocess, 'Popen', popen)
+    handler = object.__new__(serve.Handler)
+    handler._reply = lambda status, payload: (status, payload)
+    handler._term_url = lambda key: '/term/' + key + '/'
+    status, payload = handler._handle_new_session({'cwd': str(tmp_path), 'command': 'codex-home'})
+    assert status == 200
+    assert serve._control_store().card(payload['card_id'])['launcher'] == 'codex-home'
+    assert '/bin/codex-home' in launched[0]
+    assert 'model_provider=' not in launched[0]
+
+
 def test_terminal_identity_scrubs_inherited_stray_tokens_before_exact_exports():
     inner = serve._with_terminal_identity(
         "codex resume old-sid",

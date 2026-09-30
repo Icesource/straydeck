@@ -68,9 +68,13 @@ def test_stray_cli_reads_codex_parent_id():
     assert "CODEX_THREAD_ID" in text
 
 
-@pytest.mark.parametrize("parent_ref", ["parent-session", "new-parent", "card"])
+@pytest.mark.parametrize("parent_ref,command_name,parent_launcher", [
+    ("parent-session", None, "codex"), ("new-parent", None, "codex"),
+    ("card", None, "codex"), ("parent-session", "codex-home", "codex"),
+    ("parent-session", None, "codex-home"),
+])
 def test_spawned_subcard_returns_registered_ttyd_base_route(
-        monkeypatch, tmp_path, parent_ref):
+        monkeypatch, tmp_path, parent_ref, command_name, parent_launcher):
     """The random ttyd port root is a 404 when ``-b /term/<key>`` is set."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -92,7 +96,7 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     from _control_plane import Store
     store = Store(cache / "control-plane.sqlite")
     store.initialize()
-    parent = store.create_card(agent="codex", cwd=str(repo), worktree=str(parent_wt),
+    parent = store.create_card(agent="codex", launcher=parent_launcher, cwd=str(repo), worktree=str(parent_wt),
                                launch_token="new-parent", idempotency_key="parent")
     store.bind_session(sid="parent-session", agent="codex", launch_token="new-parent")
     if parent_ref == "card":
@@ -112,11 +116,13 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     monkeypatch.setattr(serve._agent, "agent_for", lambda _name: agent)
     monkeypatch.setattr(
         serve.shutil, "which",
-        lambda name: "/usr/bin/" + name if name in {"codex", "tmux", "ttyd"} else None,
+        lambda name: "/usr/bin/" + name if name in {"codex", "codex-home", "tmux", "ttyd"} else None,
     )
     real_run = subprocess.run
+    launched = []
     def run(args, **kwargs):
         if "new-session" in args:
+            launched.append(args[-1])
             command = shlex.split(args[-1])
             return real_run(command[command.index("git"):command.index("2>/dev/null")],
                             capture_output=True, text=True, check=True)
@@ -143,7 +149,7 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     handler = object.__new__(serve.Handler)
 
     status, payload = handler._spawn_subcard(
-        str(repo), "", parent_ref, "", agent_name="codex",
+        str(repo), "", parent_ref, "", agent_name="codex", command_name=command_name,
     )
 
     assert status == 200
@@ -156,6 +162,9 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     assert git(repo, "rev-parse", "master") == master_tip
     assert handler._recorded_base_branch(payload["token"]) == "docs/feature"
     assert store.card(payload["card_id"])["parent_id"] == parent["card_id"]
+    expected_command = command_name or parent_launcher
+    assert store.card(payload["card_id"])["launcher"] == expected_command
+    assert ('/usr/bin/' + expected_command) in launched[0]
 
 
 @pytest.mark.parametrize("missing", [True, False])

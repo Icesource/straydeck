@@ -1356,18 +1356,19 @@
           <div class="settings-head">全局设置</div>
           <div class="settings-caption">仅对这台设备上的 Stray 生效</div>
           <div class="settings-tabs" role="tablist" aria-label="设置分类">
-            <button type="button" data-settings-tab="fork" class="active" role="tab" aria-selected="true">会话</button>
+            <button type="button" data-settings-tab="card" class="active" role="tab" aria-selected="true">新卡片</button>
             <button type="button" data-settings-tab="phone" role="tab" aria-selected="false">手机访问</button>
           </div>
-          <section id="settingsFork" role="tabpanel">
-            <div class="lh"><b>Fork 启动器</b></div>
-            <div class="desc">选择「＋ fork」新建会话时使用的 Codex 命令。</div>
-            <div class="fork-launch-options" role="group" aria-label="Fork 启动器">
-              <button type="button" data-fork-launcher="codex">codex</button>
-              <button type="button" data-fork-launcher="codex-home">codex-home</button>
+          <section id="settingsCard" role="tabpanel">
+            <div class="lh"><b>新卡默认命令</b></div>
+            <div class="desc">从看板新建卡片时默认使用；卡片创建后保留自己的命令，fork 跟随来源卡片。</div>
+            <div class="fork-launch-options" role="group" aria-label="新卡默认命令">
+              <button type="button" data-card-command="claude">claude</button>
+              <button type="button" data-card-command="codex">codex</button>
+              <button type="button" data-card-command="codex-home">codex-home</button>
             </div>
-            <div class="settings-note" id="forkLauncherNote">读取本机启动器…</div>
-            <div class="settings-error" id="forkLauncherErr" hidden></div>
+            <div class="settings-note" id="cardCommandNote">读取本机命令…</div>
+            <div class="settings-error" id="cardCommandErr" hidden></div>
           </section>
           <section id="settingsPhone" role="tabpanel" hidden>
           <div class="lh"><b>📱 手机访问</b>
@@ -1586,7 +1587,8 @@
   let MINDMAP = {workspaces:[]};
   // DD-045: available agents + default (from /api/data). newSessionAgent() picks
   // the remembered UI choice, else the configured default, else claude.
-  let AGENTS = {available:['claude'], default:'claude'};
+  let AGENTS = {available:['claude'], default:'claude', available_commands:['claude'], default_command:'claude'};
+  function newSessionCommand(){return AGENTS.default_command||AGENTS.default||'claude';}
   function newSessionAgent(){
     let saved=null; try{saved=localStorage.getItem('stray_new_agent');}catch(_){}
     if(saved && (AGENTS.available||[]).includes(saved)) return saved;
@@ -5354,57 +5356,58 @@
       document.addEventListener('keydown',e=>{ if(e.key==='Escape') tg.classList.remove('open'); });
     }
     resumeRetranslateIfRunning();})();
-  // Machine-wide settings: auxiliary fork launcher and DD-040 phone access.
+  // Machine-wide settings: new-Card command and DD-040 phone access.
   (function(){
     const btn=document.getElementById('settingsBtn'), panel=document.getElementById('settingsPanel');
     const tog=document.getElementById('lanToggle'), urls=document.getElementById('lanUrls');
     const mdns=document.getElementById('lanMdns'), ipc=document.getElementById('lanIp');
     const desc=document.getElementById('lanDesc'), err=document.getElementById('lanErr');
     if(!btn)return;
-    const launchButtons=[...panel.querySelectorAll('[data-fork-launcher]')];
-    const launchNote=document.getElementById('forkLauncherNote'), launchErr=document.getElementById('forkLauncherErr');
-    let launcher='codex', launcherBusy=false;
+    const launchButtons=[...panel.querySelectorAll('[data-card-command]')];
+    const launchNote=document.getElementById('cardCommandNote'), launchErr=document.getElementById('cardCommandErr');
+    let launcher='claude', launcherBusy=false;
     function paintLauncher(state){
-      launcher=state.launcher||'codex';
+      launcher=state.command||'claude';
       const available=state.available||{};
       launchButtons.forEach(b=>{
-        const name=b.dataset.forkLauncher;
+        const name=b.dataset.cardCommand;
         b.classList.toggle('active',name===launcher);
         b.setAttribute('aria-pressed',String(name===launcher));
         b.disabled=launcherBusy||!available[name];
         b.title=available[name]?'':`${name} 未安装或不可执行`;
       });
       launchNote.textContent=available['codex-home']
-        ? '新建 fork 会记住此选择；已有 fork 继续使用创建时的启动器。'
-        : 'codex-home 未安装或不可执行，暂不能选择。已有 fork 不受影响。';
+        ? '新卡创建后记住命令；fork 沿用对应卡片的命令。'
+        : 'codex-home 未安装或不可执行，暂不能选择。';
+      AGENTS.default_command=launcher;
     }
     function launcherError(message){launchErr.hidden=!message;launchErr.textContent=message||'';}
     async function loadLauncher(){
       try{
-        const r=await fetch(ORIGIN+'/api/fork-launcher');
+        const r=await fetch(ORIGIN+'/api/card-command');
         const value=await r.json();
         if(!r.ok)throw Error(value.hint||'读取失败');
         launcherError('');paintLauncher(value);
-      }catch(e){launcherError('读取 fork 设置失败：'+e.message);}
+      }catch(e){launcherError('读取新卡设置失败：'+e.message);}
     }
     launchButtons.forEach(b=>b.addEventListener('click',async()=>{
-      const next=b.dataset.forkLauncher;
+      const next=b.dataset.cardCommand;
       if(launcherBusy||next===launcher)return;
       launcherBusy=true;launchButtons.forEach(x=>x.disabled=true);launcherError('');
       try{
-        const r=await fetch(ORIGIN+'/api/fork-launcher',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({launcher:next})});
+        const r=await fetch(ORIGIN+'/api/card-command',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({command:next})});
         const value=await r.json();
         if(!r.ok)throw Error(value.hint||'保存失败');
         launcherBusy=false;paintLauncher(value);
-      }catch(e){launcherBusy=false;await loadLauncher();launcherError('保存 fork 设置失败：'+e.message);}
+      }catch(e){launcherBusy=false;await loadLauncher();launcherError('保存新卡设置失败：'+e.message);}
     }));
     function selectSettingsTab(name){
       panel.querySelectorAll('[data-settings-tab]').forEach(tab=>{
         const active=tab.dataset.settingsTab===name;
         tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));
       });
-      document.getElementById('settingsFork').hidden=name!=='fork';
+      document.getElementById('settingsCard').hidden=name!=='card';
       document.getElementById('settingsPhone').hidden=name!=='phone';
       if(name==='phone')load(); else loadLauncher();
     }
@@ -5462,7 +5465,7 @@
     btn.addEventListener('click',e=>{ e.stopPropagation();
       const show=!panel.classList.contains('on'); panel.classList.toggle('on',show);
       btn.setAttribute('aria-expanded',String(show));
-      if(show)selectSettingsTab('fork'); });  /* DD-041: loadHappy() 暂不调(Happy 入口已隐藏);JS 保留,删注释即恢复 */
+      if(show)selectSettingsTab('card'); });  /* DD-041: loadHappy() 暂不调(Happy 入口已隐藏);JS 保留,删注释即恢复 */
     panel.addEventListener('click',e=>e.stopPropagation());
     function closeSettings(){panel.classList.remove('on');btn.setAttribute('aria-expanded','false');}
     document.addEventListener('click',closeSettings);
@@ -5532,24 +5535,22 @@
       `<label>${LANG==='en'?'Working directory':'工作目录'}</label><input type="text" id="nsCwd" placeholder="~/Code/..." value="${esc(cwds[0]||'')}" spellcheck="false">`+
       (chips?`<div class="nschips">${chips}</div>`:'')+
       `<label class="nswtrow"><input type="checkbox" id="nsWt"> ${LANG==='en'?'Open in a new git worktree (task isolation, auto-named)':'在新 git worktree 里开(任务隔离,自动命名)'}</label>`+
-      // DD-045: agent 选择器 —— 仅当有 >1 个 agent 可用时显示(否则维持纯 claude UI)
-      ((AGENTS.available||[]).length>1?
-        `<label class="nswtrow" style="align-items:center">${LANG==='en'?'Agent':'驱动 Agent'}: <select id="nsAgent" style="margin-left:6px;background:var(--bg-elev);color:var(--ink);border:1px solid var(--hair);border-radius:6px;padding:2px 6px">`
-        + AGENTS.available.map(a=>`<option value="${a}"${a===newSessionAgent()?' selected':''}>${a==='codex'?'OpenAI Codex':'Claude Code'}</option>`).join('')
+      ((AGENTS.available_commands||[]).length>1?
+        `<label class="nswtrow" style="align-items:center">${LANG==='en'?'Command':'启动命令'}: <select id="nsCommand" style="margin-left:6px;background:var(--bg-elev);color:var(--ink);border:1px solid var(--hair);border-radius:6px;padding:2px 6px">`
+        + AGENTS.available_commands.map(a=>`<option value="${a}"${a===newSessionCommand()?' selected':''}>${a}</option>`).join('')
         + `</select></label>`:'')+
       `<div class="nsacts"><button class="btn" id="nsCancel">${t('sc_cancel','取消')}</button><button class="btn primary" id="nsGo">${LANG==='en'?'Start ▸':'开始 ▸'}</button></div></div>`;
     document.body.appendChild(dlg);
     const inp=dlg.querySelector('#nsCwd'); inp.focus(); inp.select();
     const wt=dlg.querySelector('#nsWt');
-    const agSel=dlg.querySelector('#nsAgent');
+    const commandSel=dlg.querySelector('#nsCommand');
     const close=()=>dlg.remove();
     dlg.querySelectorAll('.nschip').forEach(ch=>ch.addEventListener('click',()=>{inp.value=ch.dataset.cwd;inp.focus();}));
     dlg.addEventListener('click',e=>{ if(e.target===dlg)close(); });
     dlg.querySelector('#nsCancel').addEventListener('click',close);
     const go=()=>{ const cwd=inp.value.trim();
-      const ag=agSel?agSel.value:newSessionAgent();
-      try{localStorage.setItem('stray_new_agent',ag);}catch(_){}   // 记住偏好
-      const o={worktree:wt.checked,agent:ag}; close(); startNewSession(cwd,o); };
+      const command=commandSel?commandSel.value:newSessionCommand();
+      const o={worktree:wt.checked,command}; close(); startNewSession(cwd,o); };
     dlg.querySelector('#nsGo').addEventListener('click',go);
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter')go(); if(e.key==='Escape')close(); });
   }
@@ -5571,12 +5572,13 @@
     // its token. Browser/LAN can show the shared V3 stage immediately for loading.
     const nativeBoard=!!(window.__TAURI__&&window.__TAURI__.core&&!document.body.classList.contains('surface-mode'));
     let m=null;if(!nativeBoard){enterBoardSurface('');m=getTermModal();_revealTerm(m);}
-    const agentLabel=(opts.agent||newSessionAgent())==='codex'?'Codex':'Claude';
+    const command=opts.command||(opts.parent?'':(opts.agent||newSessionCommand()));
+    const agentLabel=(command||opts.agent)==='claude'?'Claude':(command||opts.agent||'Agent');
     const loadMsg=opts.parent?'正在创建空白子卡…':(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…'),
           loadSub=opts.parent?('准备独立 worktree 和 '+agentLabel+' 终端，第一条输入后开工'):(opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
     if(nativeBoard)toast(loadMsg,5000);else showTermLoading(loadMsg,loadSub);
     try{
-      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,parent:opts.parent||'',name:opts.name||'',agent:opts.agent||newSessionAgent(),prompt:opts.prompt||''})});
+      const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,parent:opts.parent||'',name:opts.name||'',command,agent:opts.agent||'',prompt:opts.prompt||''})});
       const j=await r.json().catch(()=>({}));
       if(r.ok&&j.url){
         // Claude pre-mints a durable session id, while `token` is only the

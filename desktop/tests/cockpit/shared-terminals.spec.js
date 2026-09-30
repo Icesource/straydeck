@@ -1811,27 +1811,42 @@ test('auxiliary fork tabs share one Card and keep terminal input on the selected
   expect(await page.evaluate(()=>window.__FORK_CALLS.find(x=>x.action==='create'))).toMatchObject({card_id:'fork-owner',conversation_id:'conversation-main',generation:1,fork_id:''});
 });
 
-test('global settings choose the launcher for future forks and retain phone access', async ({page}) => {
+test('global settings choose the default command for new Cards and retain phone access', async ({page}) => {
   await mount(page);
   await page.evaluate(() => {
     const original = window.fetch;
-    window.__FORK_LAUNCHER_SAVES = [];
-    let launcher = 'codex';
+    window.__CARD_COMMAND_SAVES = [];
+    let command = 'codex';
     window.fetch = (url, opts) => {
-      if (!String(url).includes('/api/fork-launcher')) return original(url, opts);
+      if (!String(url).includes('/api/card-command')) return original(url, opts);
       if (opts?.method === 'POST') {
-        launcher = JSON.parse(opts.body).launcher;
-        window.__FORK_LAUNCHER_SAVES.push(launcher);
+        command = JSON.parse(opts.body).command;
+        window.__CARD_COMMAND_SAVES.push(command);
       }
-      return Promise.resolve({ok:true,json:async()=>({launcher,available:{codex:true,'codex-home':true}})});
+      return Promise.resolve({ok:true,json:async()=>({command,available:{claude:true,codex:true,'codex-home':true}})});
     };
   });
   await page.getByRole('button', {name:'全局设置'}).click();
-  await expect(page.locator('#settingsFork')).toBeVisible();
+  await expect(page.locator('#settingsCard')).toBeVisible();
   await page.getByRole('button', {name:'codex-home'}).click();
   await expect(page.getByRole('button', {name:'codex-home'})).toHaveAttribute('aria-pressed','true');
-  expect(await page.evaluate(()=>window.__FORK_LAUNCHER_SAVES)).toEqual(['codex-home']);
+  expect(await page.evaluate(()=>window.__CARD_COMMAND_SAVES)).toEqual(['codex-home']);
   await page.getByRole('tab', {name:'手机访问'}).click();
   await expect(page.locator('#settingsPhone .lh')).toBeVisible();
-  await expect(page.locator('#settingsFork')).toBeHidden();
+  await expect(page.locator('#settingsCard')).toBeHidden();
+});
+
+test('new-task command defaults to the global setting and can be changed per Card', async ({page}) => {
+  await mount(page);
+  await page.evaluate(() => {
+    AGENTS = {available:['claude','codex'], default:'codex',
+      available_commands:['claude','codex','codex-home'], default_command:'codex-home'};
+    window.__NEW_CARD_CHOICES = [];
+    startNewSession = (_cwd, opts) => {window.__NEW_CARD_CHOICES.push(opts.command);};
+    newSession();
+  });
+  await expect(page.locator('#nsCommand')).toHaveValue('codex-home');
+  await page.locator('#nsCommand').selectOption('codex');
+  await page.locator('#nsGo').click();
+  expect(await page.evaluate(() => window.__NEW_CARD_CHOICES)).toEqual(['codex']);
 });

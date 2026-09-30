@@ -3406,6 +3406,7 @@ def _set_default_agent_config(name: str) -> str:
         except Exception:
             cfg = {}
         cfg["default_agent"] = norm
+        cfg["default_card_command"] = norm
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
     return norm
@@ -3440,13 +3441,14 @@ def _set_term_theme_config(key: str, palette: dict) -> None:
 
 
 def _agent_state() -> dict:
-    """State for the cockpit's agent selector: which agents are available
-    (CLI on PATH) and which is the current default."""
+    """Available Agents plus the command default for new Cards."""
     available = [name for name in ("claude", "codex") if shutil.which(name)]
     configured = _agent.default_agent_name(str(CACHE_DIR / "config.json"))
     return {
         "available": available,
         "default": configured if configured in available else (available[0] if available else configured),
+        "available_commands": [name for name in _fork_launcher.CHOICES if _fork_launcher.executable(name)],
+        "default_command": _fork_launcher.configured(CACHE_DIR),
     }
 
 
@@ -4609,6 +4611,7 @@ class _LiveGlobals:
 
 _subcard_api.install(_LiveGlobals())
 import _fork_api
+import _fork_launcher
 _fork_api.install(_LiveGlobals())
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
@@ -7677,7 +7680,7 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         "/api/subtasks": "_handle_subtasks",
         "/api/data": "_handle_data",
         "/api/lan": "_handle_lan_get",
-        "/api/fork-launcher": "_handle_fork_launcher_get",
+        "/api/card-command": "_handle_card_command_get",
         "/api/happy": "_handle_happy_get",
         "/api/agent": "_handle_agent_get",
         "/api/retranslate": "_handle_retranslate_get",
@@ -7944,7 +7947,7 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
         "/api/fork-sessions": "_handle_fork_sessions",
-        "/api/fork-launcher": "_handle_fork_launcher",
+        "/api/card-command": "_handle_card_command",
         "/api/terminal-close": "_handle_terminal_close",
         "/api/terminal-adapter-refresh": "_handle_terminal_adapter_refresh",
         "/api/terminal-refresh": "_handle_terminal_refresh",
@@ -8793,20 +8796,25 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         _ag = _agent.agent_for_identity(
             (resume_target or {}).get("agent") or _agent_for_sid(sid).name
         )
+        terminal_identity = _terminal_card_identity(sid)
         _launcher = _ag.launcher(happy=_happy_enabled())
         if _ag.name == "codex":
-            # Override the stale recorded provider with today's config default,
-            # else resume of a session made under a now-removed provider [exits].
-            _flags = ["-c", "model_provider=" + _codex_config_provider()] + \
-                list(_ag.resume_flags(resume_sid))
-            inner = _launcher + " " + " ".join(shlex.quote(f) for f in _flags)
+            # A Card's wrapper supplies its own profile/model/provider. Legacy
+            # Codex Cards retain the ordinary launcher and provider override.
+            owner_id = terminal_identity.get('card_id')
+            owner = _control_store() if owner_id else None
+            card = (owner.card(owner_id) or {}) if owner else {'agent': 'codex'}
+            try:
+                _argv = _fork_launcher.card_resume(card, _ag, resume_sid, _codex_config_provider())
+            except FileNotFoundError as error:
+                return self._reply(503, {"error": "card_command_unavailable", "hint": str(error)})
+            inner = " ".join(shlex.quote(f) for f in _argv)
             if cwd:
                 inner = "cd " + shlex.quote(cwd) + " && " + inner
         else:
             inner = _agent.launch_inner(_ag, cwd, sid=resume_sid, resume=True, launcher=_launcher) \
                 if cwd else (_launcher + " " + " ".join(
                     shlex.quote(f) for f in _ag.resume_flags(resume_sid)))
-        terminal_identity = _terminal_card_identity(sid)
         inner = _with_terminal_identity(inner, **terminal_identity)
         # Run inside a holder (abduco/tmux) if available, so a page refresh
         # re-attaches to the SAME claude instead of re-resuming. Graceful
@@ -9163,12 +9171,15 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         # A parent-spawned worktree is a nested sub-card. Its implementation is
         # agent-aware and lives in _subcard_api.
         if parent and want_wt:
-            requested_agent = (body.get("agent") or "").strip()
+            requested_command = (body.get("command") or "").strip()
+            if requested_command and requested_command not in _fork_launcher.CHOICES:
+                return self._reply(400, {"error": "invalid_card_command"})
+            requested_agent = ('codex' if requested_command in ('codex', 'codex-home') else requested_command) or (body.get("agent") or "").strip()
             if not requested_agent:
                 requested_agent = _agent_for_sid(parent).name
             return self._reply(*self._spawn_subcard(
                 cwd, body.get("name") or "", parent, prompt,
-                agent_name=requested_agent))
+                agent_name=requested_agent, command_name=requested_command or None))
         # Only the embedded-terminal path below needs ttyd — a sub-card spawn
         # (above) degrades gracefully without it, so don't gate it on ttyd.
         ttyd = shutil.which("ttyd")
@@ -9176,11 +9187,14 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
             return self._reply(503, {"error": "ttyd not installed", "hint": "brew install ttyd"})
         import uuid as _uuid
         token = "new-" + _uuid.uuid4().hex[:8]
-        # DD-045: which agent drives this new card. body.agent > configured
-        # default > claude. Unknown/missing-CLI falls back to claude.
-        new_agent = _agent.agent_for(
-            (body.get("agent") or "").strip()
-            or _agent.default_agent_name(str(CACHE_DIR / "config.json")))
+        # A new Card snapshots its exact executable. Explicit command (or the
+        # legacy agent field) outranks the machine's new-Card default.
+        command_name = (body.get("command") or "").strip() or (body.get("agent") or "").strip() or _fork_launcher.configured(CACHE_DIR)
+        if command_name not in _fork_launcher.CHOICES:
+            return self._reply(400, {"error": "invalid_card_command"})
+        if not _fork_launcher.executable(command_name):
+            return self._reply(503, {"error": "card_command_unavailable", "hint": command_name + " 未安装或不可执行"})
+        new_agent = _agent.agent_for('codex' if command_name in ('codex', 'codex-home') else 'claude')
         # Codex does not emit the Stop hook for a positional startup prompt.
         # Launch its real interactive TUI first, then make the caller deliver
         # the initial task through /api/send once the holder reports an input
@@ -9196,7 +9210,8 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         # sid for claude, the token for codex.
         child_sid = new_agent.mint_session_id()   # str for claude, None for codex
         term_key = child_sid or token
-        launcher_str = new_agent.launcher(happy=_happy_enabled())
+        launcher_str = (_fork_launcher.executable('codex-home') if command_name == 'codex-home'
+                        else new_agent.launcher(happy=_happy_enabled()))
         wt_path = ""   # the worktree dir we expect claude to create (for sid capture)
         branch = ""
         if want_wt:
@@ -9223,7 +9238,7 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
                               or control.card_for_token(parent)) if parent else None
             control_created = _control_best_effort(
                 lambda: control.create_card(
-                    name=(body.get("name") or "").strip(), agent=new_agent.name,
+                    name=(body.get("name") or "").strip(), agent=new_agent.name, launcher=command_name,
                     cwd=cwd, parent_id=parent_card_id, worktree=wt_path or None,
                     idempotency_key="new-session::" + token, launch_token=token,
                 ), context="create card")

@@ -358,7 +358,7 @@ class SubcardAPI:
 
     def _spawn_subcard(self, cwd: str, name: str, parent: str, prompt: str,
                        *, wt_name=None, branch=None, base=None, on_capture=None,
-                       agent_name=None):
+                       agent_name=None, command_name=None):
         """DD-025/045: fan out a sub-card with the parent/default Agent.
         DD-031: wt_name/branch/base let a MERGE-AGENT spawn on `merge-<slug>` off the
         target branch; on_capture(sid) fires when the child sid is captured (the
@@ -370,6 +370,7 @@ class SubcardAPI:
         the user types the first task.  Both shapes keep the same sole live Driver."""
         if S._worktree is None:
             return (500, {"error": "worktree helper unavailable"})
+        parent_card = {}
         if parent and base is None:
             identity = self._subcard_identity(parent)
             parent_card = identity.get("card") or {}
@@ -394,7 +395,13 @@ class SubcardAPI:
         # 经 CardCreated 成为 active+needs_user(first_prompt)。
         child_agent = S._agent.agent_for(
             agent_name or S._agent.default_agent_name(str(S.CACHE_DIR / "config.json")))
-        launcher = shutil.which(child_agent.cli)
+        import _fork_launcher
+        command_name = (command_name or (parent_card.get('launcher')
+                        if child_agent.name == parent_card.get('agent') else None)
+                        or child_agent.cli)
+        if command_name not in _fork_launcher.CHOICES or (command_name == 'codex-home' and child_agent.name != 'codex'):
+            return (400, {"error": "invalid_card_command"})
+        launcher = _fork_launcher.executable(command_name)
         if not launcher:
             return (503, {"error": child_agent.cli + " not found",
                           "hint": child_agent.cli + " 不在 PATH 上"})
@@ -462,7 +469,7 @@ class SubcardAPI:
                               or control.card_for_token(attribution_parent)) if attribution_parent else None
             control_created = S._control_best_effort(
                 lambda: control.create_card(
-                    name=card_name, agent=child_agent.name, cwd=cwd,
+                    name=card_name, agent=child_agent.name, launcher=command_name, cwd=cwd,
                     parent_id=parent_card_id, worktree=wt_path,
                     idempotency_key="subcard::" + token, launch_token=token,
                     open_tab=False,
