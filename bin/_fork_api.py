@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from _fork_sessions import Repository, ForkError, user_ended
+import _fork_launcher
 
 S = None
 CHANGE_SEQ = 0
@@ -115,9 +116,9 @@ def _recover_binding(row, ent, repo):
 def _start(row, repo):
     """Attach or explicitly resume one auxiliary holder under the registry lock."""
     repo.card(row['card_id'], active=True)
-    ttyd, tmux, codex = (shutil.which(x) for x in ('ttyd', 'tmux', 'codex'))
-    if not (ttyd and tmux and codex):
-        raise ForkError('fork 需要已安装 Codex、tmux 和 ttyd', 503)
+    ttyd, tmux = (shutil.which(x) for x in ('ttyd', 'tmux'))
+    if not (ttyd and tmux):
+        raise ForkError('fork 需要已安装 tmux 和 ttyd', 503)
     fid = row['id']
     _restore_retained_holder(row, repo)
     ent = S._TERMINALS.get(fid)
@@ -143,13 +144,12 @@ def _start(row, repo):
     # A failed first launch has no conversation to resume; replay only the exact
     # fork request, never silently start a blank Codex or resume the main thread.
     agent = S._agent.CodexAgent()
-    if row['session_id']:
-        flags = agent.resume_flags(row['session_id']) + ['--cd', row['cwd']]
-    else:
-        flags = agent.fork_flags(row['source_session_id'], cwd=row['cwd'])
-    flags = ['-c', 'model_provider=' + S._codex_config_provider()] + flags
+    try:
+        argv = _fork_launcher.command(row, agent, S._codex_config_provider())
+    except FileNotFoundError as error:
+        raise ForkError(str(error), 503) from error
     inner = S._clear_terminal_identity('export STRAY_FORK_ID=' + shlex.quote(fid) + '; cd ' + shlex.quote(row['cwd']) + ' && exec ' +
-             ' '.join(shlex.quote(x) for x in [codex, *flags]))
+             ' '.join(shlex.quote(x) for x in argv))
     name = 'stray-fork-' + fid[-16:]
     S._ensure_tmux_conf()
     with socket.socket() as sock:
@@ -246,6 +246,18 @@ def apply_hook(envelope, identity):
 
 
 class ForkAPI:
+    def _handle_fork_launcher_get(self):
+        return self._reply(200, _fork_launcher.settings(S.CACHE_DIR))
+
+    def _handle_fork_launcher(self, body):
+        try:
+            value = _fork_launcher.save(S.CACHE_DIR, str(body.get('launcher') or ''), S._cache_lock)
+        except ValueError as error:
+            return self._reply(400, {'error': 'invalid_fork_launcher', 'hint': str(error)})
+        except FileNotFoundError as error:
+            return self._reply(409, {'error': 'fork_launcher_unavailable', 'hint': str(error)})
+        return self._reply(200, value)
+
     def _handle_fork_sessions(self, body):
         try:
             repo = repository()
@@ -262,7 +274,8 @@ class ForkAPI:
             with S._term_lock('fork-card::' + card_id):
                 if action == 'create':
                     row = repo.create(card_id, fid, str(body.get('request_id') or ''),
-                        conversation_id=body.get('conversation_id'), generation=body.get('generation'))
+                        conversation_id=body.get('conversation_id'), generation=body.get('generation'),
+                        launcher=_fork_launcher.configured(S.CACHE_DIR))
                     fid = row['id']
                     repo.select(card_id, fid)
                     if not row['ended']:

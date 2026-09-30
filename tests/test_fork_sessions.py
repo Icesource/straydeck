@@ -93,6 +93,31 @@ def test_fork_flags_use_exact_history_and_shared_cwd():
     assert 'resume' not in flags
 
 
+def test_fork_pins_launcher_for_later_resume(setup):
+    _, repo, card = setup
+    row = repo.create(card['id'], '', 'home-launch',
+                      conversation_id=card['current_conversation_id'],
+                      generation=card['generation'], launcher='codex-home')
+    assert row['launcher'] == 'codex-home'
+    assert repo.get(row['id'])['launcher'] == 'codex-home'
+    with pytest.raises(ForkError):
+        repo.create(card['id'], '', 'invalid-launch',
+                    conversation_id=card['current_conversation_id'],
+                    generation=card['generation'], launcher='custom-shell')
+
+
+def test_v18_migration_pins_old_forks_to_codex(setup):
+    store, repo, card = setup
+    old = create(repo, card)
+    with store.transaction() as con:
+        con.execute('ALTER TABLE fork_sessions DROP COLUMN launcher')
+        con.execute('PRAGMA user_version=17')
+    with pytest.raises(ControlPlaneError):
+        Store(store.path).initialize()
+    Store(store.path).initialize(allow_migrate=True)
+    assert Repository(Store(store.path)).get(old['id'])['launcher'] == 'codex'
+
+
 def test_v16_migration_preserves_terminal_ledgers(tmp_path):
     old = Store(tmp_path / 'control-plane.sqlite')
     old.create_card(idempotency_key='old')

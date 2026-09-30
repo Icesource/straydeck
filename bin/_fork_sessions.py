@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS fork_sessions (
     source_session_id TEXT NOT NULL,
     source_path TEXT NOT NULL,
     cwd TEXT NOT NULL,
+    launcher TEXT NOT NULL DEFAULT 'codex' CHECK(launcher IN ('codex','codex-home')),
     session_id TEXT,
     transcript_path TEXT,
     phase TEXT NOT NULL DEFAULT 'starting',
@@ -43,6 +44,13 @@ def install_schema(con):
     columns = {r['name'] for r in con.execute('PRAGMA table_info(workbench_state)')}
     if 'fork_selection_json' not in columns:
         con.execute("ALTER TABLE workbench_state ADD COLUMN fork_selection_json TEXT NOT NULL DEFAULT '{}'")
+
+
+def migrate_launcher(con):
+    columns = {r['name'] for r in con.execute('PRAGMA table_info(fork_sessions)')}
+    if 'launcher' not in columns:
+        con.execute("ALTER TABLE fork_sessions ADD COLUMN launcher TEXT NOT NULL DEFAULT 'codex' "
+                    "CHECK(launcher IN ('codex','codex-home'))")
 
 
 def migrate_terminal_kinds(con):
@@ -149,10 +157,13 @@ class Repository:
             if fork_id:
                 con.execute("UPDATE fork_sessions SET phase='needs_user',revision=revision+1 WHERE id=? AND phase='done_unread'", (fork_id,))
 
-    def create(self, card_id, source_id, request_id, *, conversation_id, generation):
+    def create(self, card_id, source_id, request_id, *, conversation_id, generation,
+               launcher='codex'):
         from _control_plane import _now
         if not request_id or len(request_id) > 160:
             raise ForkError('缺少创建请求标识', 400)
+        if launcher not in ('codex', 'codex-home'):
+            raise ForkError('未知 fork 启动器', 400)
         card = self.card(card_id, active=True)
         with self.store.connection() as con:
             old = con.execute('SELECT * FROM fork_sessions WHERE request_id=?', (request_id,)).fetchone()
@@ -191,8 +202,8 @@ class Repository:
             if not source_id and current['current_conversation_id'] != conversation_id:
                 raise ForkError('主会话已变化，请刷新后重试')
             count = con.execute('SELECT COUNT(*) FROM fork_sessions WHERE card_id=?', (card_id,)).fetchone()[0]
-            con.execute('INSERT INTO fork_sessions(id,card_id,request_id,name,source_session_id,source_path,cwd,created_at,updated_at) '
-                        'VALUES(?,?,?,?,?,?,?,?,?)', (fid, card_id, request_id, f'fork {count + 1}', proof['sid'], proof['path'], cwd, now, now))
+            con.execute('INSERT INTO fork_sessions(id,card_id,request_id,name,source_session_id,source_path,cwd,launcher,created_at,updated_at) '
+                        'VALUES(?,?,?,?,?,?,?,?,?,?)', (fid, card_id, request_id, f'fork {count + 1}', proof['sid'], proof['path'], cwd, launcher, now, now))
             self.store._event(con, 'AuxiliaryForkCreated', card_id=card_id,
                               payload={'fork_id': fid, 'source_session_id': proof['sid']})
         return self.get(fid)

@@ -1276,16 +1276,30 @@
   @keyframes tipPop{0%{opacity:.4;transform:scale(.94)}100%{opacity:1;transform:scale(1)}}
   @media (max-width:900px){.tips-bubble{width:230px;left:14px}}
   /* 气泡默认常显：桌宠说话是环境信息，不应要求用户先猜到 hover。 */
-  /* DD-040 phone-access toggle + URL popover */
+  /* Machine-wide settings: fork launcher and DD-040 phone access. */
   .lanwrap{position:relative}
   .iconbtn.on{color:var(--run)}
-  #lanPanel{position:absolute;top:34px;right:0;width:330px;background:var(--bg-elev);
-    border:1px solid var(--hair);border-radius:12px;padding:15px;z-index:60;
+  #settingsPanel{position:absolute;top:34px;right:0;width:350px;max-width:calc(100vw - 24px);
+    max-height:calc(100vh - 92px);overflow:auto;background:var(--bg-elev);
+    border:1px solid var(--hair);border-radius:12px;padding:16px;z-index:60;
     box-shadow:0 12px 30px rgba(0,0,0,.4);display:none;font-size:13px}
-  #lanPanel.on{display:block}
-  #lanPanel .lh{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
-  #lanPanel .lh b{font-size:14px}
-  #lanPanel .desc{color:var(--ink-dim);font-size:12px;line-height:1.5;margin:6px 0 12px}
+  #settingsPanel.on{display:block}
+  .settings-head{font-size:14px;font-weight:650;color:var(--ink);margin-bottom:4px}
+  .settings-caption{font-size:11px;color:var(--ink-faint);margin-bottom:14px}
+  .settings-tabs{display:flex;border-bottom:1px solid var(--hair);gap:18px;margin-bottom:16px}
+  .settings-tabs button{border:0;border-bottom:2px solid transparent;background:none;color:var(--ink-dim);
+    padding:0 1px 9px;font:inherit;font-size:12px;cursor:pointer}
+  .settings-tabs button.active{color:var(--run);border-bottom-color:var(--run)}
+  #settingsPanel .lh{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  #settingsPanel .lh b{font-size:14px}
+  #settingsPanel .desc{color:var(--ink-dim);font-size:12px;line-height:1.5;margin:6px 0 12px}
+  .fork-launch-options{display:flex;gap:8px;margin-top:10px}
+  .fork-launch-options button{flex:1;padding:9px 8px;background:var(--bg-row);border:1px solid var(--hair);
+    border-radius:7px;color:var(--ink-dim);font:inherit;font-size:12px;cursor:pointer}
+  .fork-launch-options button.active{border-color:var(--run);color:var(--run);background:var(--bg-row)}
+  .fork-launch-options button:disabled{opacity:.4;cursor:not-allowed}
+  .settings-note{font-size:11px;line-height:1.5;color:var(--ink-faint);margin-top:11px}
+  .settings-error{color:var(--needs);font-size:12px;margin-top:9px}
   .switch{position:relative;width:44px;height:25px;flex:0 0 auto;cursor:pointer}
   .switch input{opacity:0;width:0;height:0}
   .switch .sl{position:absolute;inset:0;background:var(--hair);border-radius:999px;transition:.2s}
@@ -1302,8 +1316,8 @@
   .lanurl button{flex:0 0 auto;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink-dim);
     border-radius:7px;padding:7px 9px;font-size:11px;cursor:pointer}
   .lanurl button:hover{color:var(--ink)}
-  #lanPanel .warn{color:var(--needs);font-size:11px;line-height:1.5;margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:9px}
-  #lanPanel .err{color:var(--needs);font-size:12px;margin-top:8px}
+  #settingsPanel .warn{color:var(--needs);font-size:11px;line-height:1.5;margin-top:11px;border-top:1px solid var(--hair-soft);padding-top:9px}
+  #settingsPanel .err{color:var(--needs);font-size:12px;margin-top:8px}
 </style>
 </head>
 <script src="workbench-state.js"></script>
@@ -1329,7 +1343,7 @@
       <button class="newbtn" id="newTaskBtn" title="在选定目录里从头开始一条新的 Agent 会话(几句话之后会自动出现一张卡片) · 快捷键 n">＋ 新建任务</button>
       <button class="iconbtn" id="collapseAllBtn" title="收起所有展开的卡片 · 快捷键 c">⊟</button>
       <div class="toolswrap">
-        <button class="iconbtn" id="toolsMenuBtn" title="更多(刷新 / 昼夜 / 语言)" aria-label="更多">⚙</button>
+        <button class="iconbtn" id="toolsMenuBtn" title="快捷工具(刷新 / 昼夜 / 语言)" aria-label="快捷工具">☷</button>
         <div class="tools" id="toolsGroup">
           <button class="iconbtn" id="refreshBtn" title="刷新(增量):抓取新会话 + 最近更新的会话并重新分类 · 快捷键 r">⟳</button>
           <button class="iconbtn" id="themetog" title="切换昼夜模式 · 快捷键 t">☾</button>
@@ -1337,8 +1351,25 @@
         </div>
       </div>
       <div class="lanwrap">
-        <button class="iconbtn" id="lanBtn" title="手机访问:在同一 wifi 用手机看『谁在等我』">📱</button>
-        <div id="lanPanel">
+        <button class="iconbtn" id="settingsBtn" title="全局设置" aria-label="全局设置" aria-expanded="false">⚙</button>
+        <div id="settingsPanel">
+          <div class="settings-head">全局设置</div>
+          <div class="settings-caption">仅对这台设备上的 Stray 生效</div>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button type="button" data-settings-tab="fork" class="active" role="tab" aria-selected="true">会话</button>
+            <button type="button" data-settings-tab="phone" role="tab" aria-selected="false">手机访问</button>
+          </div>
+          <section id="settingsFork" role="tabpanel">
+            <div class="lh"><b>Fork 启动器</b></div>
+            <div class="desc">选择「＋ fork」新建会话时使用的 Codex 命令。</div>
+            <div class="fork-launch-options" role="group" aria-label="Fork 启动器">
+              <button type="button" data-fork-launcher="codex">codex</button>
+              <button type="button" data-fork-launcher="codex-home">codex-home</button>
+            </div>
+            <div class="settings-note" id="forkLauncherNote">读取本机启动器…</div>
+            <div class="settings-error" id="forkLauncherErr" hidden></div>
+          </section>
+          <section id="settingsPhone" role="tabpanel" hidden>
           <div class="lh"><b>📱 手机访问</b>
             <label class="switch"><input type="checkbox" id="lanToggle"><span class="sl"></span></label>
           </div>
@@ -1370,6 +1401,7 @@
             <div class="lanurl"><button id="prewarmBtn" style="flex:1;border:1px solid var(--hair);background:var(--bg-row);color:var(--ink);border-radius:7px;padding:8px;font-size:12px;cursor:pointer">🔥 预热活跃卡片终端</button></div>
             <div style="font-size:11px;color:var(--ink-faint);margin-top:5px">只新建、不动处理中的卡；跳过已归档/挂起的卡。</div>
           </div>
+          </section>
         </div>
       </div>
       <div class="viewtog" id="viewtog"><button data-v="project" title="按项目 · 快捷键 1">按项目</button><button data-v="attention" title="按注意力 · 快捷键 2">按注意力</button><button data-v="archive" title="归档 · 快捷键 3">归档</button></div>
@@ -5322,13 +5354,61 @@
       document.addEventListener('keydown',e=>{ if(e.key==='Escape') tg.classList.remove('open'); });
     }
     resumeRetranslateIfRunning();})();
-  // DD-040 手机访问开关 + URL
+  // Machine-wide settings: auxiliary fork launcher and DD-040 phone access.
   (function(){
-    const btn=document.getElementById('lanBtn'), panel=document.getElementById('lanPanel');
+    const btn=document.getElementById('settingsBtn'), panel=document.getElementById('settingsPanel');
     const tog=document.getElementById('lanToggle'), urls=document.getElementById('lanUrls');
     const mdns=document.getElementById('lanMdns'), ipc=document.getElementById('lanIp');
     const desc=document.getElementById('lanDesc'), err=document.getElementById('lanErr');
     if(!btn)return;
+    const launchButtons=[...panel.querySelectorAll('[data-fork-launcher]')];
+    const launchNote=document.getElementById('forkLauncherNote'), launchErr=document.getElementById('forkLauncherErr');
+    let launcher='codex', launcherBusy=false;
+    function paintLauncher(state){
+      launcher=state.launcher||'codex';
+      const available=state.available||{};
+      launchButtons.forEach(b=>{
+        const name=b.dataset.forkLauncher;
+        b.classList.toggle('active',name===launcher);
+        b.setAttribute('aria-pressed',String(name===launcher));
+        b.disabled=launcherBusy||!available[name];
+        b.title=available[name]?'':`${name} 未安装或不可执行`;
+      });
+      launchNote.textContent=available['codex-home']
+        ? '新建 fork 会记住此选择；已有 fork 继续使用创建时的启动器。'
+        : 'codex-home 未安装或不可执行，暂不能选择。已有 fork 不受影响。';
+    }
+    function launcherError(message){launchErr.hidden=!message;launchErr.textContent=message||'';}
+    async function loadLauncher(){
+      try{
+        const r=await fetch(ORIGIN+'/api/fork-launcher');
+        const value=await r.json();
+        if(!r.ok)throw Error(value.hint||'读取失败');
+        launcherError('');paintLauncher(value);
+      }catch(e){launcherError('读取 fork 设置失败：'+e.message);}
+    }
+    launchButtons.forEach(b=>b.addEventListener('click',async()=>{
+      const next=b.dataset.forkLauncher;
+      if(launcherBusy||next===launcher)return;
+      launcherBusy=true;launchButtons.forEach(x=>x.disabled=true);launcherError('');
+      try{
+        const r=await fetch(ORIGIN+'/api/fork-launcher',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({launcher:next})});
+        const value=await r.json();
+        if(!r.ok)throw Error(value.hint||'保存失败');
+        launcherBusy=false;paintLauncher(value);
+      }catch(e){launcherBusy=false;await loadLauncher();launcherError('保存 fork 设置失败：'+e.message);}
+    }));
+    function selectSettingsTab(name){
+      panel.querySelectorAll('[data-settings-tab]').forEach(tab=>{
+        const active=tab.dataset.settingsTab===name;
+        tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));
+      });
+      document.getElementById('settingsFork').hidden=name!=='fork';
+      document.getElementById('settingsPhone').hidden=name!=='phone';
+      if(name==='phone')load(); else loadLauncher();
+    }
+    panel.querySelectorAll('[data-settings-tab]').forEach(tab=>tab.addEventListener('click',()=>selectSettingsTab(tab.dataset.settingsTab)));
     function paint(s){
       const on=!!s.enabled; tog.checked=on; btn.classList.toggle('on',on);
       urls.style.display=on?'block':'none';
@@ -5380,9 +5460,13 @@
         if(!r.running){clearInterval(iv);} },4000);
     });
     btn.addEventListener('click',e=>{ e.stopPropagation();
-      const show=!panel.classList.contains('on'); panel.classList.toggle('on',show); if(show)load(); });  /* DD-041: loadHappy() 暂不调(Happy 入口已隐藏);JS 保留,删注释即恢复 */
+      const show=!panel.classList.contains('on'); panel.classList.toggle('on',show);
+      btn.setAttribute('aria-expanded',String(show));
+      if(show)selectSettingsTab('fork'); });  /* DD-041: loadHappy() 暂不调(Happy 入口已隐藏);JS 保留,删注释即恢复 */
     panel.addEventListener('click',e=>e.stopPropagation());
-    document.addEventListener('click',()=>panel.classList.remove('on'));
+    function closeSettings(){panel.classList.remove('on');btn.setAttribute('aria-expanded','false');}
+    document.addEventListener('click',closeSettings);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSettings();});
     tog.addEventListener('change',()=>set(tog.checked));
     const pw=document.getElementById('prewarmBtn');
     if(pw) pw.addEventListener('click',async()=>{

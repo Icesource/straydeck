@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -1333,6 +1333,14 @@ class Store:
                     from _fork_sessions import migrate_terminal_kinds
                     migrate_terminal_kinds(con)
                     con.execute("PRAGMA user_version=17")
+                version = 17
+            if version < 18:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                from _fork_sessions import migrate_launcher
+                migrate_launcher(con)
+                con.execute("PRAGMA user_version=18")
+                version = 18
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"

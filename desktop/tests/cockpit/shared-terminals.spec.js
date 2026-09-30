@@ -1794,7 +1794,7 @@ test('auxiliary fork tabs share one Card and keep terminal input on the selected
     const m=getTermModal();enterBoardSurface('fork-main');_revealTerm(m);
     addTerm('fork-main','about:blank#main',true);setActiveTerm('fork-main');
   });
-  await page.getByRole('button',{name:'⑂ 分叉会话'}).click();
+  await page.getByRole('button',{name:'＋ fork'}).click();
   await expect(page.locator('.fork-tabs')).toBeVisible();
   await expect(page.locator('iframe[data-fork="fork-fixture"]')).toBeVisible();
   await page.evaluate(() => {
@@ -1809,4 +1809,29 @@ test('auxiliary fork tabs share one Card and keep terminal input on the selected
   expect(await page.evaluate(()=>activeTerminalFrame().dataset.sid)).toBe('fork-main');
   expect(await page.evaluate(()=>window.__FORK_CALLS.some(x=>x.action==='end'))).toBe(false);
   expect(await page.evaluate(()=>window.__FORK_CALLS.find(x=>x.action==='create'))).toMatchObject({card_id:'fork-owner',conversation_id:'conversation-main',generation:1,fork_id:''});
+});
+
+test('global settings choose the launcher for future forks and retain phone access', async ({page}) => {
+  await mount(page);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.__FORK_LAUNCHER_SAVES = [];
+    let launcher = 'codex';
+    window.fetch = (url, opts) => {
+      if (!String(url).includes('/api/fork-launcher')) return original(url, opts);
+      if (opts?.method === 'POST') {
+        launcher = JSON.parse(opts.body).launcher;
+        window.__FORK_LAUNCHER_SAVES.push(launcher);
+      }
+      return Promise.resolve({ok:true,json:async()=>({launcher,available:{codex:true,'codex-home':true}})});
+    };
+  });
+  await page.getByRole('button', {name:'全局设置'}).click();
+  await expect(page.locator('#settingsFork')).toBeVisible();
+  await page.getByRole('button', {name:'codex-home'}).click();
+  await expect(page.getByRole('button', {name:'codex-home'})).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>window.__FORK_LAUNCHER_SAVES)).toEqual(['codex-home']);
+  await page.getByRole('tab', {name:'手机访问'}).click();
+  await expect(page.locator('#settingsPhone .lh')).toBeVisible();
+  await expect(page.locator('#settingsFork')).toBeHidden();
 });

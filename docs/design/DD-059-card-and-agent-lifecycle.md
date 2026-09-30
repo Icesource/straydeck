@@ -591,6 +591,10 @@ Snooze 离开 active 页面进入挂起页，可以到期高亮。二者都必�
 `fork_aliases` 保存恢复后的别名；它们不进入主 Agent 的 sessions/conversations/runtimes，
 不参与 Card activity、摘要和资源收集。终端身份栏中部的会话切换组只切换终端视图；
 「＋ fork」的提示说明新会话共享当前工作区，无需在身份栏重复显示。
+全局设置里的「Fork 启动器」默认是 `codex`，可改成已安装的 `codex-home`。
+选择只作用于之后创建的 fork；创建时把启动器写入该 fork 记录，后续继续会话沿用它。
+`codex-home` 自行提供 profile、模型和 provider，Stray 不再叠加普通 Codex 的 provider 覆盖；
+已有 fork 和主卡 Agent 不因全局设置切换而改变。
 选中项持久化在 Workbench；切换或关闭工作面不停止会话。重命名仅作用于该附属会话；
 用户主动结束会关闭精确进程，清理成功后从卡内列表移除且不可再继续。历史和别名保留为审计证据，
 进程清理失败时保留可重试的「结束中」条目。主卡归档、休眠或删除会停止全部附属进程；恢复主卡不会
