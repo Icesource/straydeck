@@ -106,7 +106,7 @@ step "[3/4] Running bin/install.sh"
 bash "$INSTALL_DIR/bin/install.sh" --lang "$LANG_CHOICE"
 
 # --- skill (opt-out via NO_SKILL=1) ------------------------------------------
-step "[4/4] Installing SKILL ($([ "$NO_SKILL" = "1" ] && echo skip || echo into ~/.claude/skills/stray))"
+step "[4/4] Installing SKILL ($([ "$NO_SKILL" = "1" ] && echo skip || echo for Claude Code and Codex))"
 if [ "$NO_SKILL" = "1" ]; then
   dim "  skipped (NO_SKILL=1). To install later: bash $INSTALL_DIR/bin/install-skill.sh"
 else

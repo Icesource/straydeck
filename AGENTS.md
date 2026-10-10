@@ -394,6 +394,11 @@ full-repository gate, not a default pre-commit hook.
 
 ## Hook and development-loop performance invariants
 
+- Stray skill installation covers Claude Code's `~/.claude/skills/` and Codex's
+  `~/.agents/skills/`. Managed usage instructions preserve other user text in
+  Claude's `CLAUDE.md` and the effective `$CODEX_HOME/AGENTS*.md`; reinstall is
+  idempotent and uninstall removes only Stray's block. Skills and instructions
+  are separate from lifecycle Hooks and do not restore repeated resource injection.
 - DD-052 owns workbench performance budgets. Embedded ttyd defaults to Canvas
   while selection/copy stays renderer-independent; DOM is a diagnostic
   fallback, not the normal path. Full dashboard snapshots are recovery

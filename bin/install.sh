@@ -275,48 +275,10 @@ if ! command -v ttyd >/dev/null 2>&1; then
   echo "      without ttyd you can browse cards but not enter sessions from the cockpit."
 fi
 
-# --- 4. Resource-collection global prompt (DD-021) --------------------------
-# Nudge Claude (globally) to print the FULL URL/path of any external resource it
-# creates (MR/PR/CR/ISSUE/deployment, or a doc), so claude-stray can collect them
-# and surface them next to the work. Written as a marked block in
-# ~/.claude/CLAUDE.md (user memory, loaded every session); removed on uninstall.
-# Skip with NO_RESOURCE_PROMPT=1.
+# --- 4. Managed Agent context (Claude Code + Codex) -------------------------
+# Keep resource capture and sub-card usage discoverable in both Agent hosts.
 if [ "${NO_RESOURCE_PROMPT:-0}" != "1" ]; then
-  python3 - "$HOME_DIR/.claude/CLAUDE.md" <<'PY'
-import sys, os
-path = sys.argv[1]
-START = "<!-- claude-stray:resource-prompt START -->"
-END = "<!-- claude-stray:resource-prompt END -->"
-body = ("When you create or reference an external resource through a CLI/skill "
-        "(e.g. `gh`, or your platform's own CLI) — an MR/PR, CR, ISSUE, deployment, or release — "
-        "print its **full URL** in your reply. When you create or substantially "
-        "edit a document, print its **full path**. One short line is enough. "
-        "(This lets claude-stray collect the resources a session produced and "
-        "surface them next to the work — do not invent URLs you don't have.)\n\n"
-        "When the user asks to start a **sub-card** (子卡 / 子任务 / fan out a "
-        "parallel sub-task) under claude-stray, start EACH one by running this "
-        "shell command: `stray spawn \"<task>\"` (one call per sub-task). "
-        "IMPORTANT: do NOT use your built-in Task / sub-agent tool, and do NOT use "
-        "`claude agents` background agents (Agent View) for this — those are "
-        "claude-stray-invisible and are NOT sub-cards. `stray spawn` is the only "
-        "thing that makes a real sub-card: it gives the sub-task its own git "
-        "worktree + a resumable session + a card nested under this one. Let the "
-        "USER decide the split — don't fan out on your own. Pull progress with "
-        "`stray subtasks`; relay a message into one with `stray send <session_id> "
-        "\"...\"`. On demand only — no autonomous loop.)")
-block = (START + "\n<!-- managed by claude-stray; removed on uninstall -->\n"
-         + body + "\n" + END + "\n")
-os.makedirs(os.path.dirname(path), exist_ok=True)
-txt = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
-if START in txt and END in txt:
-    txt = txt[:txt.index(START)] + block.rstrip("\n") + txt[txt.index(END) + len(END):]
-else:
-    if txt and not txt.endswith("\n\n"):
-        txt = txt.rstrip("\n") + "\n\n"
-    txt += block
-open(path, "w", encoding="utf-8").write(txt)
-PY
-  echo "[4/4] added resource-collection prompt to ~/.claude/CLAUDE.md (skip: NO_RESOURCE_PROMPT=1)"
+  python3 "$REPO_ROOT/bin/install-agent-context.py"
 fi
 
 # --- 5. Cleanup any pre-existing launchd timer ------------------------------

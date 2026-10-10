@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Install the stray SKILLs into ~/.claude/skills/ so the main Claude Code
-# Agent auto-activates them:
+# Install Stray skills for Claude Code and Codex, plus their managed context:
 #   stray           — dashboard management actions (open/refresh/pause/cost)
 #   stray-subcard   — delegate one task immediately
 #   stray-subcards  — fan out parallel sub-cards from a conversation (DD-032)
@@ -14,7 +13,6 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SKILLS_DIR="$HOME/.claude/skills"
 
 install_one() {
   local src="$1" name="$2"
@@ -22,9 +20,11 @@ install_one() {
     echo "Error: $src not found." >&2
     exit 1
   fi
-  mkdir -p "$SKILLS_DIR/$name"
-  cp "$src" "$SKILLS_DIR/$name/SKILL.md"
-  echo "[ok] installed: $SKILLS_DIR/$name/SKILL.md"
+  for skills_dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    mkdir -p "$skills_dir/$name"
+    cp "$src" "$skills_dir/$name/SKILL.md"
+    echo "[ok] installed: $skills_dir/$name/SKILL.md"
+  done
 }
 
 install_one "$REPO_ROOT/SKILL.md" "stray"
@@ -32,10 +32,10 @@ install_one "$REPO_ROOT/skills/stray-subcard/SKILL.md" "stray-subcard"
 install_one "$REPO_ROOT/skills/stray-subcards/SKILL.md" "stray-subcards"
 install_one "$REPO_ROOT/skills/stray-progress/SKILL.md" "stray-progress"
 
+if [ "${NO_RESOURCE_PROMPT:-0}" != "1" ]; then
+  python3 "$REPO_ROOT/bin/install-agent-context.py"
+fi
+
 echo
-echo "Activates automatically the next time you ask Claude Code about your"
-echo "current work / costs (stray), delegate one task (stray-subcard),"
-echo "or fan out / inspect sub-cards (stray-subcards / stray-progress)."
-echo
-echo "To remove later:"
-echo "  rm -rf $SKILLS_DIR/stray $SKILLS_DIR/stray-subcard $SKILLS_DIR/stray-subcards $SKILLS_DIR/stray-progress"
+echo "Stray skills installed for Claude Code and Codex."
+echo "Start a new Agent session to load the updated global instructions."

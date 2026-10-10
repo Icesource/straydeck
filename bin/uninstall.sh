@@ -8,12 +8,12 @@
 #   1. Slash commands       (~/.claude/commands/{stray,stray-refresh,
 #                            mindmap,mindmap-refresh}.md)
 #   2. Shell wrappers       (~/.local/bin/{stray,mindmap})
-#   3. SKILL                (~/.claude/skills/stray/)
+#   3. Stray skills         (~/.claude/skills/ and ~/.agents/skills/)
 #   4. Claude Code hooks    (Stop + SessionStart entries in
 #                            ~/.claude/settings.json — settings.json
 #                            backed up to .bak.<timestamp> first)
 #   5. Resource prompt      (the claude-stray marked block in
-#                            ~/.claude/CLAUDE.md added by install.sh;
+#                            ~/.claude/CLAUDE.md and $CODEX_HOME/AGENTS.md;
 #                            the rest of that file is left untouched)
 #   6. Legacy launchd plist (com.claude-code-worktree.plist /
 #                            com.claude-stray.plist if either still
@@ -76,13 +76,15 @@ for cli in stray mindmap; do
   fi
 done
 
-# 3. SKILL directories
-for skill_name in stray stray-subcard stray-subcards stray-progress; do
-  SKILL_DIR="$HOME_DIR/.claude/skills/$skill_name"
-  if [ -d "$SKILL_DIR" ]; then
-    rm -rf "$SKILL_DIR"
-    echo "[3/6] removed SKILL: $SKILL_DIR"
-  fi
+# 3. Stray skills in both Agent discovery directories.
+for skills_dir in "$HOME_DIR/.claude/skills" "$HOME_DIR/.agents/skills"; do
+  for skill_name in stray stray-subcard stray-subcards stray-progress; do
+    SKILL_DIR="$skills_dir/$skill_name"
+    if [ -d "$SKILL_DIR" ]; then
+      rm -rf "$SKILL_DIR"
+      echo "[3/6] removed SKILL: $SKILL_DIR"
+    fi
+  done
 done
 # Legacy SKILL name from before the rename — clean it up too.
 LEGACY_SKILL="$HOME_DIR/.claude/skills/mindmap"
@@ -123,30 +125,8 @@ else
   echo "[4/6] no settings.json found, skipping"
 fi
 
-# 5. Resource-collection global prompt (DD-021) — remove the marked block
-# from ~/.claude/CLAUDE.md that install.sh added. Leaves the rest of the
-# file (the user's own global memory) untouched.
-USER_CLAUDE_MD="$HOME_DIR/.claude/CLAUDE.md"
-if [ -f "$USER_CLAUDE_MD" ]; then
-  python3 - "$USER_CLAUDE_MD" <<'PY'
-import sys, os
-path = sys.argv[1]
-START = "<!-- claude-stray:resource-prompt START -->"
-END = "<!-- claude-stray:resource-prompt END -->"
-txt = open(path, encoding="utf-8").read()
-if START in txt and END in txt:
-    head = txt[:txt.index(START)]
-    tail = txt[txt.index(END) + len(END):]
-    new = (head.rstrip("\n") + "\n" + tail.lstrip("\n")).strip("\n")
-    new = (new + "\n") if new else ""
-    open(path, "w", encoding="utf-8").write(new)
-    print("[5/6] removed resource-collection prompt from ~/.claude/CLAUDE.md")
-else:
-    print("[5/6] no resource-collection prompt block found, skipping")
-PY
-else
-  echo "[5/6] no ~/.claude/CLAUDE.md found, skipping"
-fi
+# 5. Remove only the managed Stray context from both Agent hosts.
+python3 "$REPO_ROOT/bin/install-agent-context.py" --remove
 
 # 6. Legacy launchd plist cleanup
 if [ "$OS" = "Darwin" ]; then

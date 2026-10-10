@@ -28,6 +28,7 @@ def _copy_fixture(repo: Path) -> None:
         "bin/install.sh",
         "bin/_repo-root.sh",
         "bin/install-codex-hooks.py",
+        "bin/install-agent-context.py",
         "bin/_agent.py",
         "bin/stray",
         "commands/stray.md",
@@ -49,7 +50,8 @@ def _tool_path(fake_bin: Path, agents: tuple[str, ...]) -> str:
     return str(fake_bin)
 
 
-def _run_install(tmp_path: Path, agents: tuple[str, ...], existing=None) -> dict:
+def _run_install(tmp_path: Path, agents: tuple[str, ...], existing=None,
+                 *, context=False) -> dict:
     repo = tmp_path / "repo"
     home = tmp_path / "home"
     fake_bin = tmp_path / "fake-bin"
@@ -61,9 +63,10 @@ def _run_install(tmp_path: Path, agents: tuple[str, ...], existing=None) -> dict
     env = {
         **os.environ,
         "HOME": str(home),
+        "CODEX_HOME": str(home / ".codex"),
         "PATH": _tool_path(fake_bin, agents),
         "STRAY_REPO_ROOT": str(repo),
-        "NO_RESOURCE_PROMPT": "1",
+        "NO_RESOURCE_PROMPT": "0" if context else "1",
     }
     proc = subprocess.run(
         [str(fake_bin / "bash"), str(repo / "bin" / "install.sh"),
@@ -81,6 +84,15 @@ def test_codex_only_new_install_selects_codex(tmp_path):
     config = _run_install(tmp_path, ("codex",))
     assert config["default_agent"] == "codex"
     assert config["codex_ingest"] is True
+
+
+def test_main_installer_writes_context_for_both_agents(tmp_path):
+    _run_install(tmp_path, ("claude", "codex"), context=True)
+    home = tmp_path / "home"
+    for file in (home / ".claude/CLAUDE.md", home / ".codex/AGENTS.md"):
+        text = file.read_text()
+        assert 'stray spawn "<task>"' in text
+        assert "stray-progress" in text
 
 
 def test_both_agents_new_install_keeps_claude_default(tmp_path):

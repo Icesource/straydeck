@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Install/remove only Stray's marked context, preserving other user instructions."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import time
+
+
+START = "<!-- claude-stray:resource-prompt START -->"
+END = "<!-- claude-stray:resource-prompt END -->"
+BODY = """## Stray
+
+Stray manages Claude Code and Codex Cards, conversations and terminals. Use the
+installed `stray` skill for management, `stray-subcard` for one delegated task,
+`stray-subcards` for an agreed split, and `stray-progress` for child progress.
+Create a requested dashboard sub-card with `stray spawn "<task>" --name <slug>`
+from the parent session; built-in sub-agents are not Stray sub-cards. Existing
+user authorization carries into the child. `stray subtasks` reads progress;
+`stray send <session_id> "<text>"` relays an explicitly requested message.
+Use these on demand, without an autonomous polling/coordination loop.
+
+When producing or referencing an MR/PR, CR, issue, deployment or release, include
+its known full URL; for a created or substantially edited document, include its
+full path. Never invent a URL. Resource details are read on demand, not repeatedly
+injected into every prompt. Closing a terminal view does not delete its Card.
+"""
+
+
+def update(path: Path, *, remove: bool = False) -> None:
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if START in old or END in old:
+        if old.count(START) != 1 or old.count(END) != 1 or old.index(END) < old.index(START):
+            raise ValueError(f"Incomplete or duplicate Stray context markers: {path}")
+        begin, end = old.index(START), old.index(END) + len(END)
+        new = old[:begin] + ("" if remove else f"{START}\n{BODY}{END}") + old[end:]
+    elif remove:
+        return
+    else:
+        separator = "" if not old or old.endswith("\n\n") else "\n" if old.endswith("\n") else "\n\n"
+        new = old + separator + f"{START}\n{BODY}{END}\n"
+    if new == old:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        shutil.copy2(path, path.with_name(f"{path.name}.stray-backup-{time.time_ns()}"))
+    path.write_text(new, encoding="utf-8")
+    print(f"[ok] {'removed' if remove else 'installed'} Stray context: {path}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--remove", action="store_true")
+    args = parser.parse_args()
+    codex_dir = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    override = codex_dir / "AGENTS.override.md"
+    codex_file = override if override.exists() and override.read_text(encoding="utf-8").strip() else codex_dir / "AGENTS.md"
+    paths = [Path.home() / ".claude" / "CLAUDE.md", codex_file]
+    if args.remove:
+        paths = [paths[0], codex_dir / "AGENTS.md", override]
+    for path in paths:
+        update(path, remove=args.remove)
+
+
+if __name__ == "__main__":
+    main()

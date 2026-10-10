@@ -17,6 +17,18 @@ spawn/subtasks/send 三原语早已在 `stray` CLI 里,但「主会话懂得用�
   Stray skill 组(`stray` / `stray-subcard` / `stray-subcards` / `stray-progress`),
   uninstall 同步移除。
 
+### 2026-10-10 安装修复
+
+`bin/install-skill.sh` 同时安装到 Claude Code 的 `~/.claude/skills/` 与 Codex 的
+`~/.agents/skills/`。共用的 `install-agent-context.py` 在 Claude 的 `CLAUDE.md`
+和 Codex 当前 `$CODEX_HOME` 的有效 `AGENTS.md`/`AGENTS.override.md` 中维护短索引，
+详细委派规则仍由 skill 按需加载。标记块之外的用户偏好保留，已有文件变更前备份；
+重装幂等、卸载对称，`NO_RESOURCE_PROMPT=1` 可跳过常驻说明。
+
+此处修订 Q1 的“不注入任何全局说明”：只提供技能索引、CLI 入口和资源链接约定，
+不把完整 skill 或资源清单逐轮注入。用户已确认的拆分和实现授权随种子传入，
+不能因换到子卡或换用 Codex 而再要求同一轮确认。
+
 ### Q2 触发与自主边界 = 显式触发 + 可提议,拆分须确认
 - 用户说「子卡/拆出去/并行跑/fan out」才动手。
 - Claude 看到对话里出现明显可并行的独立事项,**可以提议一句**,但绝不

@@ -1,73 +1,43 @@
 ---
 name: stray-subcards
-description: |
-  Fan out parallel SUB-CARDS from the current Claude Code conversation via
-  claude-stray (`stray spawn`), pull their progress (`stray subtasks`), and
-  relay a message into one (`stray send`). Activate when the user says any
-  of: 子卡 / 子任务 / 拆成子卡 / 拆出去并行 / 并行子卡 / fan out / spawn a
-  sub-card / sub-task under stray — or asks how their sub-cards are doing.
-  Also activate to PROPOSE a split when the conversation just produced a
-  list of clearly independent work items (propose only — never spawn
-  without explicit user confirmation). Do NOT use the built-in Task /
-  sub-agent tools as a substitute: those are invisible to the stray
-  dashboard and are NOT sub-cards.
+description: >
+  Split explicitly requested parallel work into real Stray sub-cards from a
+  Claude Code or Codex conversation, or relay an authorized message to a child.
+  Use for "拆成几张子卡", "并行子卡", or "fan out sub-cards". For one task
+  use stray-subcard; for a progress summary use stray-progress.
 ---
 
-# stray-subcards — fan out parallel sub-cards from a conversation
+# Parallel Stray sub-cards
 
-## What a sub-card is
+A sub-card owns an isolated worktree, Agent session and visible dashboard Card.
+Built-in Task/sub-agent tools and Agent background jobs are not Stray sub-cards.
+A fork tab shares the existing Card's workspace and is a different operation.
 
-`stray spawn "<task>"` gives a sub-task its own **git worktree + branch +
-resumable Claude Code session + a card nested under the current card** on the
-stray dashboard (http://127.0.0.1:9876/). The user watches all of them there,
-opens any card's embedded terminal to drive it. Parent/child is task organization,
-not a Git delivery mode: the user may later merge a child back from the dashboard,
-or tell that child to push an explicit MR/source branch.
+## Workflow
 
-This is the ONLY way to create a real sub-card. The built-in Task tool /
-background agents are stray-invisible — never present them as sub-cards.
+1. Establish the split: Card names, independent scopes, shared contracts and
+   acceptance criteria. If the user already approved this split, proceed. If the
+   split is still undecided, show a short proposal and obtain their decision.
+   Do not proactively spawn merely because work could be parallelized.
+2. Seed each child with the context it needs, including confirmed decisions,
+   relevant paths and findings, validation and commit requirements. Carry forward
+   implementation authorization already given in this conversation.
+3. Run one `stray spawn "<task>" --name <slug>` per approved task from the parent
+   session in the relevant repo. The CLI uses `CLAUDE_CODE_SESSION_ID`,
+   `CLAUDE_SESSION_ID`, or `CODEX_THREAD_ID`; the server resolves the immediate
+   parent's worktree and fork branch. Never guess an identity or fall back to main.
+4. Report created Cards, and any specific failed creation, without automatically
+   retrying an ambiguous timeout. Check whether that Card exists first.
 
-## The three primitives
+## On-demand coordination
 
-| Action | Command | Notes |
-|---|---|---|
-| Fan out one sub-task | `stray spawn "<task>" [--name <slug>]` | One call per sub-task. Uses `$CLAUDE_CODE_SESSION_ID` as parent — run it via the Bash tool inside this session, from the repo directory the work belongs to. |
-| Pull progress digest | `stray subtasks` | Low-token JSON of this session's children (status/progress/blockers/next step). On demand only — never poll in a loop. |
-| Relay one message | `stray send <session_id> "<text>"` | Human-directed, one-shot nudge into a child's live terminal. |
+- `stray subtasks`: read this parent's child status and progress once.
+- `stray send <session_id> "<text>"`: relay an explicitly authorized message to
+  the exact child session. Use its returned identity, not a title guess.
+- The dashboard opens a child's existing terminal; do not launch a second Driver.
 
-## Workflow (the rules that matter)
-
-1. **The user decides the split.** Two entry shapes:
-   - The user explicitly asks ("把这三件事拆成子卡并行") → draft the split.
-   - You notice the conversation just produced N clearly independent items →
-     you MAY propose once: "这几件互相独立,要拆成子卡并行跑吗?" — and stop.
-2. **Show the split before spawning.** List the planned cards (name + the
-   exact task prompt each child will be seeded with) and get an explicit yes.
-   Adjust granularity to whatever the user says — they own the cut.
-3. **Spawn one `stray spawn` per item** (Bash tool). Each child starts
-   IMMEDIATELY in its own worktree; report the created card names back.
-4. **Write each task prompt self-contained**: the child session has no access
-   to this conversation. Include file paths, acceptance criteria, and the
-   instruction to commit its work. Do not add a blanket "never push" rule.
-5. **Progress on demand only.** When the user asks how the children are
-   doing, run `stray subtasks` and summarize. No autonomous polling loops.
-6. **The user's concrete instruction chooses delivery.** "合回主卡/落地" uses
-   the cockpit 合并 flow. "推进 MR/push 到某分支" lets the child use normal Git
-   after confirming the exact remote and source branch. Never guess a target or
-   push `main` by default. A pushed tip is safe to close locally; a later local-only
-   commit is not.
-
-## Failure modes
-
-- `spawn 失败(serve 没在跑?)` → the dashboard isn't up; ask the user to run
-  `stray --serve` (or check `STRAY_PORT` if they moved it off 9876).
-- "无 $CLAUDE_CODE_SESSION_ID" from `stray subtasks` → the command must run
-  inside a Claude Code session (Bash tool), not a plain shell.
-- spawn requires the cwd to be inside a git repository, and `tmux` installed.
-
-## What NOT to do
-
-- Never spawn without the user's explicit confirmation of the split.
-- Never substitute the built-in Task tool / `claude agents` for a sub-card.
-- Never run an autonomous coordination loop over the children — single
-  driver is the product's core principle; the human steers from the cockpit.
+Do not run an autonomous supervision/polling loop. A sub-card may be merged back
+through Stray or pushed to an explicit remote/source branch when the user asks.
+Parent/child does not imply either delivery action, and never authorizes pushing
+main by default. Missing Agent identity or a stopped server is a reported setup
+problem, not permission to substitute invisible built-in agents.

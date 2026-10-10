@@ -1,62 +1,44 @@
 ---
 name: stray-subcard
 description: >
-  One-shot delegation: spin the CURRENT conversation's small task off into a
-  single stray sub-card (own worktree + session + card), seeded with enough
-  context to run independently — freeing this main session immediately.
-  Activate on /stray-subcard <task>, or phrases like "拆个子卡去修这个,别占
-  主卡" / "这个小问题开张子卡去搞" / "delegate this to a sub-card". The
-  EXPLICIT invocation with a task IS the user's confirmation — spawn at once,
-  no extra confirm round (unlike stray-subcards, which drafts a multi-item
-  split and waits for approval). Do NOT use the built-in Task tool / background
-  agents as a substitute — those are invisible to the stray dashboard.
+  Delegate one requested task from the current Claude Code or Codex conversation
+  to a real Stray sub-card with its own worktree and Agent session. Use for
+  /stray-subcard, "开张子卡做这个", or "派一张子卡完成". Built-in sub-agents
+  do not create dashboard Cards and must not substitute for this workflow.
 ---
 
-# stray-subcard — 把当前对话里的一件事,一次性委派给一张子卡
+# Delegate one Stray sub-card
 
-## 核心差异(vs `stray-subcards`)
+A request naming the task authorizes creating one sub-card. Do not repeat the
+permission question. If the task is missing, ask what to delegate.
 
-| | stray-subcard(本 skill) | stray-subcards |
-|---|---|---|
-| 场景 | 对话中冒出的**单件**活,主卡不想久占 | 梳理出 **N 件**独立事项,fan out 并行 |
-| 确认 | **spawn 即确认**(用户带任务调用 = 同意派出去) | 先列切法,等用户点头才 spawn |
-| 产出 | 1 张子卡,立刻回到主线 | N 张子卡 |
+1. Write a self-contained seed: goal, relevant context and files, confirmed
+   decisions, known findings, scope and observable acceptance criteria. The child
+   does not inherit the parent conversation. Include the instruction to commit
+   its coherent work after proportionate validation.
+2. Carry forward the user's authorization. If implementation is already agreed,
+   instruct the child to implement and verify it. If a material product decision
+   remains open, ask for a brief proposal focused on that decision; do not add
+   another generic "may I continue" checkpoint.
+3. From the relevant repository in the parent Agent session, run:
 
-⚠️ **「spawn 即确认」只针对「派不派」这一步**;子卡**自己**该不该写码,默认是
-**设计先行、等用户在子卡终端确认后再实现**(见下「工作姿态」)。别把「调用即确认」
-误解成「让子卡立刻哗哗哗写代码」—— 那是两件事。
+   ```bash
+   stray spawn "<self-contained task>" --name <short-slug>
+   ```
 
-## 工作流
+   The CLI resolves the parent from `CLAUDE_CODE_SESSION_ID`,
+   `CLAUDE_SESSION_ID`, or `CODEX_THREAD_ID`. Do not invent a parent ID or unset
+   the current identity to force creation. Missing parent context must be fixed
+   before retrying. The server resolves the parent Card's actual worktree and
+   records its branch as the merge-back target.
+4. Report the created Card and return to the main conversation. Progress is
+   available through the dashboard or an on-demand `stray subtasks`; do not
+   create an autonomous polling loop.
 
-1. **写种子任务(这是本 skill 的全部价值)** —— 子卡看不到本对话,种子必须自包含:
-   - 一两句背景:这是什么系统/仓库,问题出现在哪;
-   - 问题陈述:症状原话、报错原文(有就带上)、复现方式;
-   - 指路:相关文件路径、函数名、相关的近期提交/设计文档;
-   - 已知信息:本对话里已经排查到/排除了什么(别让子卡重走弯路);
-   - 验收标准:什么算修好(测试绿、行为 X);
-   - **工作姿态(默认设计先行,除非 trivial 机械改)**:种子里**必须**写明 ——
-     「先出**极简**设计稿(≤1 屏:方案要点 + 你推荐哪个 + 取舍),在你自己的终端里
-     向用户呈现并**等用户确认后再写码**;不要一上来就哗哗哗实现」。**例外**:纯
-     机械的小修(改个判据、删段死代码)可直接做,种子里注明「这是 trivial,直接修」。
-   - **减负要求(重要,2026-06-12 用户原则:并发高了人会累)**:种子里写明 ——
-     「设计稿要**让用户 5 秒能拍板**:别铺长文,给『问题 / 选项 A·B / 我推荐 X 因为…』;
-     只在**真正有歧义或不可逆**的岔路才停下来问,其余自己往前走,**不要用『我要不要
-     继续?』这类 checkpoint 反复打断用户**」。
-   - 收尾要求:**把工作 commit 掉**,如适用跑全套测试。代码可以按用户后续
-     指令合回主卡或 push 到明确的远端分支;不要把「子卡」误解成禁止 push。
-2. **spawn 一张**(Bash 工具,在工作所属 repo 目录下):
-   `stray spawn "<种子任务>" --name <短slug>`
-   (它用 `$CLAUDE_CODE_SESSION_ID` 当父卡;一次调用只开一张。)
-3. **报告并退出**:告诉用户卡名 + 已开跑,然后**立刻回到主线话题**。不轮询、
-   不跟进 —— 用户从驾驶舱(http://127.0.0.1:9876/)看进展、按需 `stray subtasks` 拉摘要。
-4. 子卡没有预设交付模式:用户让它合回主卡时走驾驶舱合并/落地;用户让它
-   推进 MR/远端分支时,子卡确认目标 remote/branch 后正常 push。不要自行猜
-   目标,也不要默认 push main。
+Parent/child is task organization, not Git delivery permission. A later explicit
+instruction can merge back through Stray or push to a confirmed MR/source branch.
+Do not infer a remote target, default to pushing main, or prohibit a user-authorized
+push merely because the work lives in a sub-card.
 
-## 规则
-
-- args 为空 → 问一句「要委派哪件事?」,不要猜。
-- 一次调用 = 一张卡。用户一句话里有多件事 → 建议改用 /stray-subcards 拆分流程。
-- 种子里**不要**塞整段对话原文 —— 提炼成上面的结构化要点(子卡上下文宝贵)。
-- spawn 失败(serve 没起 / 不在 git 仓库 / 无 tmux)→ 把错误和修复提示带给用户。
-- 绝不用内置 Task 工具 / `claude agents` 代替 —— 那些对 stray 不可见,不是子卡。
+If spawn fails, report its actual error. Use `stray doctor` for runtime diagnosis;
+do not silently create a built-in background agent or a second server instead.

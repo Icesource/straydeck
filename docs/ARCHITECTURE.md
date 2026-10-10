@@ -167,7 +167,8 @@ claude-stray/
 │   ├── stray                     # User-facing CLI dispatcher (bash)
 │   ├── install.sh                # One-shot installer (slash + hook)
 │   ├── install-hook.sh           # Re-install only the hooks
-│   ├── install-skill.sh          # Install SKILL.md into ~/.claude/skills/
+│   ├── install-skill.sh          # Install skills for Claude Code + Codex
+│   ├── install-agent-context.py  # Managed global instructions for both Agents
 │   ├── uninstall.sh
 │   │
 │   ├── pipeline-run.sh           # 3-layer orchestrator (the "core")
