@@ -27,6 +27,7 @@ RUNTIME_SOURCE_FILES = (
     "bin/_attention.py",
     "bin/_driver_identity.py",
     "bin/_subcard_api.py",
+    "bin/_subcard_fork.py",
     "bin/_fork_sessions.py",
     "bin/_fork_api.py",
     "bin/_fork_launcher.py",

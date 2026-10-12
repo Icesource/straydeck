@@ -63,7 +63,8 @@ test('resumed stable Card keeps dashboard status and an empty child rail', async
   await expect(page.locator('.termside .tside-h')).toContainText('引擎与手感原型确认');
   await expect(page.locator('.termside .family-nav-group')).toHaveCount(1);
   await expect(page.locator('.termside .family-nav-children')).toHaveCount(0);
-  await expect(page.locator('.termside .tside-add')).toBeVisible();
+  await expect(page.locator('.termside').getByRole('button', {name:'＋ 子卡',exact:true})).toBeVisible();
+  await expect(page.locator('.termside .tside-inherit')).toBeEnabled();
   await expect(page.locator('.termtabs')).toBeHidden();
   await expect(page.locator('.ttab.on > .tt-status')).toHaveClass(/done_unread/);
   const resolved = await page.evaluate(() => {
@@ -303,8 +304,10 @@ test('a pushed child is safe to close but still offers optional merge-back', asy
   await expect(childRow.locator('.ts-merge')).toHaveText('合并');
 });
 
-test('one click creates a blank sub-card and opens its terminal', async ({ page }) => {
-  await page.addInitScript(() => {
+for (const [inheritContext, supported] of [[false, true], [true, true], [true, false]]) {
+test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub-card: server support ${supported}`, async ({ page }) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.addInitScript(({supported}) => {
     const ok = body => Promise.resolve({
       ok: true, status: 200, json: () => Promise.resolve(body),
     });
@@ -317,6 +320,7 @@ test('one click creates a blank sub-card and opens its terminal', async ({ page 
     window.__SPAWN_BODY = null;
     window.fetch = (url, options = {}) => {
       const value = String(url);
+      if (value.endsWith('/ping')) return ok(supported ? {subcard_context_fork:true} : {});
       if (value.includes('/api/data')) return ok({
         mindmap: { workspaces: [{ name: 'repo', initiatives: [parent] }] },
         archived: [], config: { lang: 'zh' },
@@ -335,20 +339,40 @@ test('one click creates a blank sub-card and opens its terminal', async ({ page 
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
-  });
+  }, {supported});
 
   await page.goto(COCKPIT);
   await page.waitForFunction(() => typeof window.spawnSubcardFromUI === 'function');
   await page.evaluate(async () => {
+    document.documentElement.classList.add('surface-host');
+    document.body.classList.add('surface-mode');
     await loadData();
-    await spawnSubcardFromUI(null, 'parent');
+    const modal = getTermModal();
+    addTerm('parent', 'about:blank', true).dataset.ready = '1';
+    _revealTerm(modal);
+    setActiveTerm('parent');
   });
+  const actions = page.locator('.family-nav-actions');
+  await expect(actions.locator('button')).toHaveCount(2);
+  const rects = await actions.locator('button').evaluateAll(buttons => buttons.map(b => {
+    const r = b.getBoundingClientRect(); return {x:r.x, y:r.y, width:r.width, right:r.right};
+  }));
+  expect(rects[0].width).toBeGreaterThan(50);
+  expect(Math.abs(rects[0].y - rects[1].y)).toBeLessThan(1);
+  expect(rects[0].right).toBeLessThan(rects[1].x);
+  await page.screenshot({path:test.info().outputPath('subcard-actions.png'), animations:'disabled'});
+  await actions.getByRole('button', {name: inheritContext ? '＋ 继承上下文' : '＋ 子卡', exact:true}).click();
+  if (!supported) {
+    await expect(page.getByText('服务尚未支持继承上下文，请更新并重启 Stray', {exact:true})).toBeVisible();
+    expect(await page.evaluate(() => window.__SPAWN_BODY)).toBeNull();
+    return;
+  }
   await expect(page.locator('#scDlg')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
   const body = await page.evaluate(() => window.__SPAWN_BODY);
   expect(body).toMatchObject({
     parent: 'parent', cwd: '/repo/.claude/worktrees/parent', worktree: true,
-    name: '', prompt: '', agent: 'codex',
+    name: '', prompt: '', agent: 'codex', inherit_context: inheritContext,
   });
   expect(body).not.toHaveProperty('delivery_mode');
   await expect(page.locator('#termModal')).toHaveAttribute('data-sid', 'new-plain-child');
@@ -358,3 +382,4 @@ test('one click creates a blank sub-card and opens its terminal', async ({ page 
   await expect(page.locator('#termModal .ttnew')).toHaveAttribute(
     'href', 'about:blank#plain-child');
 });
+}

@@ -1,5 +1,6 @@
 """DD-045: Codex parent sessions can create real stray sub-cards."""
 import importlib.util
+import json
 import shlex
 import subprocess
 import sys
@@ -73,8 +74,9 @@ def test_stray_cli_reads_codex_parent_id():
     ("card", None, "codex"), ("parent-session", "codex-home", "codex"),
     ("parent-session", None, "codex-home"),
 ])
+@pytest.mark.parametrize("inherit_context", [False, True])
 def test_spawned_subcard_returns_registered_ttyd_base_route(
-        monkeypatch, tmp_path, parent_ref, command_name, parent_launcher):
+        monkeypatch, tmp_path, parent_ref, command_name, parent_launcher, inherit_context):
     """The random ttyd port root is a 404 when ``-b /term/<key>`` is set."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -98,7 +100,13 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     store.initialize()
     parent = store.create_card(agent="codex", launcher=parent_launcher, cwd=str(repo), worktree=str(parent_wt),
                                launch_token="new-parent", idempotency_key="parent")
-    store.bind_session(sid="parent-session", agent="codex", launch_token="new-parent")
+    source_sid = "12345678-1234-4234-8234-123456789abc"
+    rollout = tmp_path / ("rollout-" + source_sid + ".jsonl")
+    rollout.write_text(json.dumps({"type": "session_meta", "payload": {"id": source_sid}}) + "\n")
+    store.bind_session(sid=source_sid, agent="codex", launch_token="new-parent",
+                       transcript_path=str(rollout))
+    if parent_ref == "parent-session":
+        parent_ref = source_sid
     if parent_ref == "card":
         parent_ref = parent["card_id"]
     monkeypatch.setattr(serve, "_control_store", lambda: store)
@@ -108,11 +116,7 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     monkeypatch.setattr(serve, "DASHBOARD_JSON", cache / "dashboard.json")
     monkeypatch.setattr(serve, "_TMUX_CONF", cache / "tmux.conf")
     monkeypatch.setattr(serve, "_TERMINALS", {})
-    agent = SimpleNamespace(
-        name="codex", cli="codex", mint_session_id=lambda: None,
-        start_flags=lambda _sid, identity=None, prompt=None: [],
-        resume_flags=lambda _sid: [],
-    )
+    agent = serve._agent.CodexAgent()
     monkeypatch.setattr(serve._agent, "agent_for", lambda _name: agent)
     monkeypatch.setattr(
         serve.shutil, "which",
@@ -150,9 +154,16 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
 
     status, payload = handler._spawn_subcard(
         str(repo), "", parent_ref, "", agent_name="codex", command_name=command_name,
+        inherit_context=inherit_context,
     )
 
-    assert status == 200
+    if inherit_context and command_name and command_name != parent_launcher:
+        assert status == 400
+        assert not launched
+        assert len(store.cards()) == 1
+        return
+
+    assert status == 200, payload
     assert payload["token"].startswith("new-")
     assert payload["url"] == f"/term/{payload['token']}/"
     child = serve._created.load(str(serve.CREATED_JSON))[payload["token"]]
@@ -165,6 +176,39 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     expected_command = command_name or parent_launcher
     assert store.card(payload["card_id"])["launcher"] == expected_command
     assert ('/usr/bin/' + expected_command) in launched[0]
+    argv = shlex.split(launched[0])
+    if inherit_context:
+        assert argv[argv.index('fork') + 1] == source_sid
+        assert argv[argv.index('--cd') + 1] == child['worktree_path']
+        assert payload['inherited_context'] is True
+        origin = next(e for e in store.events(payload['card_id'])
+                      if e['type'] == 'SubcardContextForkRequested')
+        assert origin['payload']['source_session_id'] == source_sid
+        assert store.card(parent['card_id'])['current_session_id'] == source_sid
+    else:
+        assert 'fork' not in argv
+
+
+def test_inherited_subcard_request_reaches_owned_spawn(monkeypatch, tmp_path):
+    captured = {}
+    monkeypatch.setattr(serve, "_agent_for_sid", lambda _sid: SimpleNamespace(name="codex"))
+    handler = _handler(serve, monkeypatch, captured)
+    status, _ = handler._handle_new_session({"cwd": str(tmp_path), "parent": "parent",
+        "worktree": True, "inherit_context": True})
+    assert status == 200
+    assert captured['inherit_context'] is True
+    assert captured['prompt'] == ''
+
+
+@pytest.mark.parametrize('body', [{"inherit_context": True},
+    {"parent": "parent", "inherit_context": True},
+    {"parent": "parent", "worktree": True, "inherit_context": "true"}])
+def test_context_inheritance_requires_explicit_child_request(monkeypatch, tmp_path, body):
+    captured = {}
+    handler = _handler(serve, monkeypatch, captured)
+    status, _ = handler._handle_new_session({"cwd": str(tmp_path), **body})
+    assert status == 400
+    assert not captured
 
 
 @pytest.mark.parametrize("missing", [True, False])

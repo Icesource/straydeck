@@ -358,7 +358,7 @@ class SubcardAPI:
 
     def _spawn_subcard(self, cwd: str, name: str, parent: str, prompt: str,
                        *, wt_name=None, branch=None, base=None, on_capture=None,
-                       agent_name=None, command_name=None):
+                       agent_name=None, command_name=None, inherit_context=False):
         """DD-025/045: fan out a sub-card with the parent/default Agent.
         DD-031: wt_name/branch/base let a MERGE-AGENT spawn on `merge-<slug>` off the
         target branch; on_capture(sid) fires when the child sid is captured (the
@@ -405,6 +405,13 @@ class SubcardAPI:
         if not launcher:
             return (503, {"error": child_agent.cli + " not found",
                           "hint": child_agent.cli + " 不在 PATH 上"})
+        origin = None
+        if inherit_context:
+            from _subcard_fork import source, ForkError
+            try:
+                origin = source(parent_card, agent=child_agent.name, launcher=command_name)
+            except ForkError as error:
+                return (error.status, {"error": "subcard_context_unavailable", "hint": str(error)})
         import uuid as _uuid
         wt_name = wt_name or S._worktree.slugify(name) or ("task-" + _uuid.uuid4().hex[:6])
         card_name = subcard_placeholder_name(name, wt_name)
@@ -454,9 +461,15 @@ class SubcardAPI:
         child_env = S._terminal_child_env({
             k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
         })
-        agent_parts = ([launcher]
-                       + child_agent.start_flags(child_sid, identity=ident or None,
-                                                 prompt=prompt or None))
+        if origin:
+            flags = child_agent.fork_flags(origin["source_session_id"], cwd=wt_path,
+                                           identity=ident or None)
+            if prompt:
+                flags.append(prompt)
+        else:
+            flags = child_agent.start_flags(child_sid, identity=ident or None,
+                                            prompt=prompt or None)
+        agent_parts = [launcher, *flags]
         inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
                  + " " + shlex.quote(wt_path) + base_arg + " 2>/dev/null || git -C " + shlex.quote(main_repo)
                  + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
@@ -479,6 +492,12 @@ class SubcardAPI:
                     lambda: control.advance_attempt(
                         control_created["attempt_id"], control_created["generation"],
                         "provisioning_worktree"), context="subcard worktree phase")
+        if origin:
+            if not control_created:
+                return (503, {"error": "control_plane_unavailable",
+                              "hint": "未能登记继承上下文的子卡，请重试"})
+            from _subcard_fork import record
+            record(control, control_created["card_id"], origin)
         control_payload = ({
             "card_id": control_created["card_id"],
             "attempt_id": control_created["attempt_id"],
@@ -573,7 +592,9 @@ class SubcardAPI:
                 # Codex has no sid until SessionStart. This command is only the
                 # tmux `-A` create fallback; while the original holder is alive,
                 # it is never executed. A later card open resumes by the bound sid.
-                resume_parts = [launcher]
+                # Preserve the exact fork if an inherited child has not bound
+                # its SID yet; a blank fallback would silently lose context.
+                resume_parts = agent_parts if origin else [launcher]
             resume_cmd = ("cd " + shlex.quote(wt_path) + " && exec "
                           + " ".join(shlex.quote(p) for p in resume_parts))
             resume_cmd = S._with_terminal_identity(
@@ -690,6 +711,8 @@ class SubcardAPI:
                    "parent": attribution_parent, "url": url, "token": token,
                    "sid": child_sid, "agent": child_agent.name,
                    "name": card_name, **control_payload}
+        if origin:
+            payload["inherited_context"] = True
         if child_agent.name == "claude" and not repo_probably_trusted(main_repo):
             payload["trust_warning"] = ("该仓库似乎还没被 Claude 信任过 —— 子卡可能停在 "
                                         "folder-trust 确认;若无进展,打开它的终端按一下回车")

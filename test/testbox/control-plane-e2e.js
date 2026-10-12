@@ -112,7 +112,7 @@ function assertAgentEnvironment(text) {
   }
   // Codex may advertise an available usage-limit reset in a healthy TUI.
   // Preserve real quota detection without treating that offer as exhaustion.
-  if (/usage limit(?!\s+reset available)|rate limit(?:ed)?|quota exceeded/i.test(text)) {
+  if (/usage limit(?!\s+resets? available)|rate limit(?:ed)?|quota exceeded/i.test(text)) {
     throw new Error(`${agent} testbox account cannot run the acceptance turn`);
   }
 }

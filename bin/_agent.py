@@ -350,7 +350,7 @@ class CodexAgent(Agent):
         return argv + self._MANAGED_TUI_FLAGS + ["resume", str(sid)]
 
     def fork_flags(self, sid, *, cwd, identity=None, skip_perms=True):
-        """Fork exact history into a new thread in Stray's shared directory."""
+        """Fork exact history into a new thread in the caller's chosen worktree."""
         return self.start_flags(None, skip_perms=skip_perms, identity=identity) + [
             "fork", str(sid), "--cd", str(cwd)]
 

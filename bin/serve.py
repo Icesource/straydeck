@@ -6754,6 +6754,7 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
             "terminal": shutil.which("ttyd") is not None,
             "ttyd": shutil.which("ttyd") is not None,
             "control_plane": control,
+            "subcard_context_fork": True,
         })
     def _handle_control_plane(self):
         store = _control_store()
@@ -9161,6 +9162,10 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         wt_name = _worktree.slugify(body.get("name") or "") if _worktree else ""
         parent = (body.get("parent") or "").strip()        # DD-025: parent session id
         prompt = (body.get("prompt") or "").strip()        # DD-025: seed the child's task
+        inherit_context = body.get("inherit_context", False)
+        if not isinstance(inherit_context, bool) or (inherit_context and not (parent and want_wt)):
+            return self._reply(400, {"error": "invalid_context_inheritance",
+                "hint": "继承上下文需要主卡和独立子卡工作区"})
         if parent:
             store = _control_store()
             parent_id = store.resolve_card_id(parent) if store else None
@@ -9179,7 +9184,8 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
                 requested_agent = _agent_for_sid(parent).name
             return self._reply(*self._spawn_subcard(
                 cwd, body.get("name") or "", parent, prompt,
-                agent_name=requested_agent, command_name=requested_command or None))
+                agent_name=requested_agent, command_name=requested_command or None,
+                inherit_context=inherit_context))
         # Only the embedded-terminal path below needs ttyd — a sub-card spawn
         # (above) degrades gracefully without it, so don't gate it on ttyd.
         ttyd = shutil.which("ttyd")
