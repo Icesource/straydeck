@@ -108,6 +108,10 @@ the behavior on current `main`.
   but the keypress is never authority: only the matching durable rollout row
   commits `TurnInterrupted`. Never replace this causal path with global transcript
   polling or let Esc stop the live Driver.
+- Generated ttyd input scripts must be executed in regression tests, including
+  delayed `window.term` readiness. Matching source strings cannot detect a
+  syntax error that disables Esc, copy and paste listeners together. Bump the
+  ttyd patch revision whenever the injected script changes.
 - Codex does not create a rollout/sid for a blank TUI before its first prompt.
   A blank interactive Codex card may therefore be terminal-ready while its
   conversation is still binding. Route its first prompt by the unique launch

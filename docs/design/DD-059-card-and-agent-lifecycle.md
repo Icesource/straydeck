@@ -475,6 +475,10 @@ Codex 的 Esc 中断不保证发出 Stop Hook。内嵌终端可以把 Esc 作为
 Runtime/Turn 对应 rollout 的 `turn_aborted`，匹配后才提交 `TurnInterrupted`。不得用
 全局 transcript 轮询，也不得由按键本身结束 Turn。
 
+2026-10-12 的回归证明：即使 rollout 已正确写入中断，ttyd 注入脚本的语法错误也会让
+Esc 提示完全丢失。该脚本的测试必须执行实际生成的 JavaScript，覆盖终端延迟就绪与
+Esc 原样透传；脚本修复须更新缓存版本，并在加载新页面后生效。
+
 completion Hook 丢失时，Adapter 可以把“匹配 transcript/rollout 的完成边界”或“当前 exact holder
 连续稳定返回输入面”提交为恢复证据；仍须通过 reducer。GET/read 路径不能临时改状态。
 

@@ -4268,7 +4268,7 @@ def _ttyd_patched_index():
     stamp = CACHE_DIR / "ttyd-index.ver"
     # bump when the injected script below changes, so an old cache regenerates
     # even on the same ttyd version
-    PATCH_REV = "13-selection-without-fallback-focus"
+    PATCH_REV = "14-restore-terminal-input-listeners"
     try:
         r = subprocess.run([ttyd, "--version"], capture_output=True, text=True)
         ver = (r.stdout + r.stderr).strip() + "|" + PATCH_REV
@@ -4320,7 +4320,7 @@ def _ttyd_patched_index():
             "window.parent.postMessage({type:'stray-turn-interrupt-candidate'},'*');}}}"
             "if(e.type==='keydown'&&(e.metaKey||(e.ctrlKey&&e.shiftKey))&&(e.key==='c'||e.key==='C')){"
             "var s='';try{s=t.getSelection();}catch(_){}if(s){cp(s);return false;}}"
-            "return true;});}"
+            "return true;});"
             "return;}"
             "if(n++<200)setTimeout(h,50);})();"
             # right-click on a selection copies it too (the native menu can't see
