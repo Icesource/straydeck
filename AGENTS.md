@@ -68,9 +68,10 @@ the behavior on current `main`.
   before reading its Git branch. A client-supplied repository root is not the
   parent's checkout. Persist that exact fork branch for merge-back; missing
   worktrees or detached parents must fail rather than fall back to main/master.
-- Context-inheriting sub-cards fork the parent's current owned Codex Conversation
-  into a new Card and independent worktree. Validate canonical rollout identity,
-  retain the parent's launcher, and record provenance on the child. Missing
+- Context-inheriting sub-cards let the user select the main Card or a sibling
+  as source, then fork its current owned Codex Conversation into a new Card and
+  independent worktree. Keep the source branch/launcher and root family
+  attribution; validate canonical rollout identity and record provenance. Missing
   history must fail explicitly; never substitute a blank launch or bind the
   parent's SID to the child. A fork may bind only after its first new input.
 - A Card has at most one current live Driver.  Resume only a dead Driver;

@@ -959,6 +959,15 @@
   .family-nav-actions .tside-add{flex:1;min-width:0;width:auto;white-space:nowrap}
   .tside-add:hover:not(:disabled){border-color:var(--run);color:var(--run)}
   .tside-add:disabled{opacity:.45;cursor:default}
+  .context-source-picker{margin:auto;max-height:calc(100vh - 40px);width:min(380px,calc(100vw - 40px));box-sizing:border-box;padding:18px;border:1px solid var(--hair);border-radius:14px;background:var(--bg-elev);color:var(--ink);box-shadow:0 18px 60px #0008}
+  .context-source-picker::backdrop{background:#0006}
+  .context-source-picker h3{margin:0 0 8px;font-size:15px}
+  .context-source-picker p{margin:0 0 14px;color:var(--ink-faint);font-size:12px;line-height:1.5}
+  .context-source-options{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;margin-bottom:14px}
+  .context-source-options button{text-align:left;padding:10px 12px;border:1px solid var(--hair);border-radius:8px;background:transparent;color:var(--ink);font:inherit;cursor:pointer;overflow-wrap:anywhere}
+  .context-source-options button:hover:not(:disabled),.context-source-options button:focus-visible{border-color:var(--run);background:color-mix(in srgb,var(--run) 10%,transparent)}
+  .context-source-options button:disabled{opacity:.45;cursor:default}
+  .context-source-options small{display:block;color:var(--ink-faint);font-size:11px;margin-bottom:3px}
   /* Narrow screens: no gutter to float in → dock both side panels beside a shrunk
      terminal (mirror of .termres). */
   @media (max-width:1640px){
@@ -2145,7 +2154,9 @@
     rc_copy:'Copy', rc_copy_tip:'Click to copy: ', rc_copied:'Copied ',
     ts_subhead:'Family members · one hop', ts_no_subs:'No sub-cards yet', ts_add:'＋ Sub-card',
     ts_add_t:'Create a blank sub-card now (separate worktree, inherits this card\'s Agent); type its first task in the terminal',
-    ts_inherit:'＋ With context', ts_inherit_t:'Inherit the main card’s current conversation in a child with its own workspace; type a task to begin',
+    ts_inherit:'＋ Inherit', ts_inherit_t:'Choose a main card or sub-card to inherit from',
+    ts_inherit_choose:'Inherit from which card?', ts_inherit_main:'Main card', ts_inherit_child:'Sub-card',
+    ts_inherit_note:'Create a sibling sub-card from the selected conversation and branch.',
     ts_inherit_unsupported:'Context inheritance currently supports Codex only',
     ts_inherit_update:'Update and restart Stray to enable context inheritance',
     ts_inherit_check_failed:'Could not check context inheritance support. Please try again',
@@ -4820,7 +4831,7 @@
       let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
         for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
-      if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button><button class="tside-add tside-inherit" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}',true)" ${root.agent==='codex'?'':'disabled'} title="${esc(root.agent==='codex'?t('ts_inherit_t','继承主卡当前对话，创建独立工作区的子卡，等待你输入任务'):t('ts_inherit_unsupported','继承上下文目前仅支持 Codex'))}">${t('ts_inherit','＋ 继承上下文')}</button></div>`;
+      if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button><button class="tside-add tside-inherit" onclick="chooseSubcardContext(event,'${esc(rootSid)}')" title="${esc(t('ts_inherit_t','选择主卡或子卡继承'))}">${t('ts_inherit','＋ 继承')}</button></div>`;
       return h+`</section>`;
     };
     const chatHtml=chatSid=>{
@@ -4898,12 +4909,39 @@
     const track=tl.querySelector('.ttl-track');
     if(track) track.scrollLeft=track.scrollWidth;
   }
-  // Both child buttons create a Card + worktree in one click. Context inheritance
-  // selects the parent's current conversation; the user's first terminal input
-  // starts the child's first Turn. CLI fan-out may still seed a task prompt.
+  function chooseSubcardContext(e,rootSid){
+    if(e){e.preventDefault();e.stopPropagation();}
+    const family=termFamily(rootSid);
+    if(!family){toast(t('sc_no_parent','没有可作父卡的会话'));return;}
+    document.querySelector('.context-source-picker')?.close();
+    const trigger=e&&e.currentTarget,dialog=document.createElement('dialog');
+    dialog.className='context-source-picker';
+    dialog.setAttribute('aria-labelledby','context-source-title');
+    dialog.innerHTML=`<h3 id="context-source-title">${esc(t('ts_inherit_choose','继承哪张卡？'))}</h3><p>${esc(t('ts_inherit_note','沿用所选卡片的对话和分支，新建同组子卡。'))}</p><div class="context-source-options"></div><button class="btn context-source-cancel">${esc(t('cancel','取消'))}</button>`;
+    const options=dialog.querySelector('.context-source-options');
+    for(const [index,row] of [family.root,...family.kids].entries()){
+      const button=document.createElement('button');
+      const kind=index?t('ts_inherit_child','子卡'):t('ts_inherit_main','主卡');
+      button.innerHTML=`<small>${esc(kind)}</small><span>${esc(row.name||row.id||'')}</span>`;
+      button.disabled=row.agent!=='codex'||!!row.deleted_at||!!(row.work_state&&row.work_state!=='active');
+      if(row.agent!=='codex')button.title=t('ts_inherit_unsupported','继承上下文目前仅支持 Codex');
+      button.onclick=()=>{
+        dialog.close();
+        // Use the selected stable Card as the immediate source. The existing
+        // spawn command keeps its branch and flattens attribution to the root.
+        spawnSubcardFromUI(null,row.id||row.current_session_id||row.session,true);
+      };
+      options.appendChild(button);
+    }
+    dialog.querySelector('.context-source-cancel').onclick=()=>dialog.close();
+    dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
+    dialog.addEventListener('close',()=>{dialog.remove();if(trigger&&trigger.isConnected)trigger.focus();},{once:true});
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
   async function spawnSubcardFromUI(e,rootSid,inheritContext=false){ if(e){e.preventDefault();e.stopPropagation();}
     if(!rootSid){toast(t('sc_no_parent','没有可作父卡的会话'));return;}
-    const root=findRowForSid(rootSid);
+    const root=(DATA.allRows||DATA.rows||[]).find(row=>row.id===rootSid)||findRowForSid(rootSid);
     const cwd=(root&&root.code_location&&root.code_location.worktree)||(LOCATIONS[rootSid]&&LOCATIONS[rootSid].cwd)||'';
     const button=e&&e.currentTarget;
     if(button&&button.disabled)return;
@@ -4925,7 +4963,7 @@
         name:'',prompt:'',inheritContext
       });
     }finally{
-      if(button&&button.isConnected){button.disabled=false;button.textContent=inheritContext?t('ts_inherit','＋ 继承上下文'):t('ts_add','＋ 子卡');}
+      if(button&&button.isConnected){button.disabled=false;button.textContent=inheritContext?t('ts_inherit','＋ 继承'):t('ts_add','＋ 子卡');}
     }
   }
   // the 一级卡片 (top-level parent) session id for any session in its family.
@@ -5592,7 +5630,7 @@
     const command=opts.command||(opts.parent?'':(opts.agent||newSessionCommand()));
     const agentLabel=(command||opts.agent)==='claude'?'Claude':(command||opts.agent||'Agent');
     const loadMsg=opts.parent?(opts.inheritContext?'正在创建继承上下文的子卡…':'正在创建空白子卡…'):(opts.worktree?'正在新建 worktree + 会话…':'正在新建会话 · 启动终端…'),
-          loadSub=opts.parent?(opts.inheritContext?'继承主卡当前对话，准备独立工作区和终端':('准备独立 worktree 和 '+agentLabel+' 终端，第一条输入后开工')):(opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
+          loadSub=opts.parent?(opts.inheritContext?'继承所选卡片对话，准备独立工作区和终端':('准备独立 worktree 和 '+agentLabel+' 终端，第一条输入后开工')):(opts.worktree?('在 '+(cwd||'~')+' 建一个 git worktree 并启动 '+agentLabel+'，稍等几秒'):('在 '+(cwd||'~')+' 里启动 '+agentLabel+'，稍等几秒'));
     if(nativeBoard)toast(loadMsg,5000);else showTermLoading(loadMsg,loadSub);
     try{
       const r=await fetch(ORIGIN+'/api/new-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd,worktree:!!opts.worktree,parent:opts.parent||'',name:opts.name||'',command,agent:opts.agent||'',prompt:opts.prompt||'',inherit_context:!!opts.inheritContext})});
@@ -5621,7 +5659,7 @@
           catch(error){toast((LANG==='en'?'Card created, but the first task was not sent: ':'卡片已创建，但首条任务尚未发送：')+(error.message||error),7000);loadData();return;}
         }
         loadData();
-        if(opts.parent)toast(j.trust_warning?((LANG==='en'?'✓ Sub-card ready; ⚠ ':'✓ 子卡已就绪;⚠ ')+j.trust_warning):(j.inherited_context?(LANG==='en'?'✓ Context inherited · type the child’s task':'✓ 已继承主卡上下文 · 输入子卡任务即开工'):(LANG==='en'?'✓ Sub-card ready · type its first task':'✓ 子卡已就绪 · 输入第一条任务即开工')),j.trust_warning?7000:undefined);
+        if(opts.parent)toast(j.trust_warning?((LANG==='en'?'✓ Sub-card ready; ⚠ ':'✓ 子卡已就绪;⚠ ')+j.trust_warning):(j.inherited_context?(LANG==='en'?'✓ Context inherited · type the child’s task':'✓ 已继承所选卡片上下文 · 输入子卡任务即开工'):(LANG==='en'?'✓ Sub-card ready · type its first task':'✓ 子卡已就绪 · 输入第一条任务即开工')),j.trust_warning?7000:undefined);
         return;
       }  // DD-027: 占位卡即时上板
       hideTermLoading();

@@ -74,9 +74,9 @@ def test_stray_cli_reads_codex_parent_id():
     ("card", None, "codex"), ("parent-session", "codex-home", "codex"),
     ("parent-session", None, "codex-home"),
 ])
-@pytest.mark.parametrize("inherit_context", [False, True])
+@pytest.mark.parametrize("inherit_context,source_is_child", [(False,False),(True,False),(True,True)])
 def test_spawned_subcard_returns_registered_ttyd_base_route(
-        monkeypatch, tmp_path, parent_ref, command_name, parent_launcher, inherit_context):
+        monkeypatch, tmp_path, parent_ref, command_name, parent_launcher, inherit_context, source_is_child):
     """The random ttyd port root is a 404 when ``-b /term/<key>`` is set."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -98,8 +98,14 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     from _control_plane import Store
     store = Store(cache / "control-plane.sqlite")
     store.initialize()
+    family_root = None
+    if source_is_child:
+        family_root = store.create_card(agent="codex", cwd=str(repo), worktree=str(repo),
+            launch_token="new-family-root", idempotency_key="family-root")
+        store.bind_session(sid="family-root", agent="codex", launch_token="new-family-root")
     parent = store.create_card(agent="codex", launcher=parent_launcher, cwd=str(repo), worktree=str(parent_wt),
-                               launch_token="new-parent", idempotency_key="parent")
+                               launch_token="new-parent", idempotency_key="parent",
+                               parent_id=family_root["card_id"] if family_root else None)
     source_sid = "12345678-1234-4234-8234-123456789abc"
     rollout = tmp_path / ("rollout-" + source_sid + ".jsonl")
     rollout.write_text(json.dumps({"type": "session_meta", "payload": {"id": source_sid}}) + "\n")
@@ -116,6 +122,11 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     monkeypatch.setattr(serve, "DASHBOARD_JSON", cache / "dashboard.json")
     monkeypatch.setattr(serve, "_TMUX_CONF", cache / "tmux.conf")
     monkeypatch.setattr(serve, "_TERMINALS", {})
+    if source_is_child:
+        serve._created.register(str(serve.CREATED_JSON), "new-parent", name="Source child",
+            cwd=str(repo),worktree_path=str(parent_wt),parent="family-root")
+        serve._created.capture_sid(str(serve.CREATED_JSON), "new-parent", source_sid)
+
     agent = serve._agent.CodexAgent()
     monkeypatch.setattr(serve._agent, "agent_for", lambda _name: agent)
     monkeypatch.setattr(
@@ -160,7 +171,7 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     if inherit_context and command_name and command_name != parent_launcher:
         assert status == 400
         assert not launched
-        assert len(store.cards()) == 1
+        assert len(store.cards()) == (2 if source_is_child else 1)
         return
 
     assert status == 200, payload
@@ -172,7 +183,7 @@ def test_spawned_subcard_returns_registered_ttyd_base_route(
     assert git(child["worktree_path"], "rev-parse", "HEAD") == parent_tip
     assert git(repo, "rev-parse", "master") == master_tip
     assert handler._recorded_base_branch(payload["token"]) == "docs/feature"
-    assert store.card(payload["card_id"])["parent_id"] == parent["card_id"]
+    assert store.card(payload["card_id"])["parent_id"] == (family_root or parent)["card_id"]
     expected_command = command_name or parent_launcher
     assert store.card(payload["card_id"])["launcher"] == expected_command
     assert ('/usr/bin/' + expected_command) in launched[0]

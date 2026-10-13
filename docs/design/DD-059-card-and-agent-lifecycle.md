@@ -613,28 +613,30 @@ fork 不单独选择命令，而是复制来源 Card 的命令到 fork 记录，
 `forked_from_id + cwd + 启动时间` rollout 恢复；歧义保持未绑定，禁止仅按 cwd 认领。
 Stop 仍须匹配持久 task_complete；旧 holder、旧 revision 与 helper turn 不得覆盖新状态。
 
-**2026-10-12 继承上下文的子卡**：族面板底部提供左右两个创建按钮，右侧复用
-Codex 原生 fork 复制主卡当前 Conversation；两种子卡都沿用普通子卡的独立工作区与
-父子关系。
+**2026-10-12 继承上下文的子卡**：族面板底部提供左右两个创建按钮，右侧「＋ 继承」先选择
+主卡或同组子卡，再用 Codex 原生 fork 复制所选卡当前 Conversation；两种子卡都沿用
+普通子卡的独立工作区与父子关系。
 
 | 入口 | 对话来源 | 工作区与归属 |
 | --- | --- | --- |
 | ＋ 子卡 | 空白对话 | 新 Card、独立 worktree |
-| ＋ 继承上下文 | 主卡当前对话 | 新 Card、独立 worktree |
+| ＋ 继承 | 所选主卡或子卡的当前对话 | 新 Card、独立 worktree |
 | ＋ fork | 当前所选主会话或附属会话 | 同一 Card、共享 worktree |
 
 继承创建由 `/api/new-session` 的 `inherit_context=true` 表达，来源只能是受管、active
-Codex 主卡当前持久 Conversation 的真实 rollout。服务端校验其 canonical identity，
-沿用主卡固定的启动命令，以原生 `fork <source_sid> --cd <child_worktree>` 启动，并将
+Codex 来源卡当前持久 Conversation 的真实 rollout。界面将所选稳定 Card id 作为
+`parent` 传给已有创建命令；服务端沿用来源卡分支与固定启动命令，组织归属仍展平到
+同组主卡。服务端校验其 canonical identity，以原生
+`fork <source_sid> --cd <child_worktree>` 启动，并将
 `SubcardContextForkRequested` 来源事件记在新子卡上。来源不可用时返回错误，不退回
 空白创建。界面先检查 `/ping.subcard_context_fork`；旧服务未声明能力时阻止请求，
-避免热更新的 HTML 被旧后端静默当成空白创建。父卡分支仍是子卡的 Git 起点；
-继承对话不会复制父卡未提交的文件改动。
+避免热更新的 HTML 被旧后端静默当成空白创建。来源卡分支仍是新子卡的 Git 起点；
+继承对话不会复制来源卡未提交的文件改动。
 
 新子卡默认等待用户输入任务。Codex 可能在首次新输入前不生成 fork rollout，此时
 新 Card 保持 `needs_user(first_prompt)`，首条输入按它自己的 launch token 路由；新 SID
 与 Conversation 只能绑定到该子卡，继承历史不能成为主卡的新活动。首发范围为 Codex，
-Claude 卡上的继承按钮展示为不可用。
+选择列表中的 Claude 卡展示为不可用。
 
 ### 8.3 idle、snooze、complete/archive、restore 和 delete
 

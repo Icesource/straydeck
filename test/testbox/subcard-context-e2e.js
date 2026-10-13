@@ -58,6 +58,7 @@ async function main() {
     await board.evaluate(sid => openTerminal(null, sid), before.current_session_id);
     const response = board.waitForResponse(r => r.url().endsWith('/api/new-session') && r.request().method() === 'POST');
     await board.locator('.family-nav-actions .tside-inherit').click();
+    await board.getByRole('dialog', {name:'继承哪张卡？'}).getByRole('button', {name:'主卡 Context parent',exact:true}).click();
     child = await (await response).json();
     assert.equal(child.inherited_context, true);
     await board.close();

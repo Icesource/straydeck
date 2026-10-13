@@ -304,8 +304,8 @@ test('a pushed child is safe to close but still offers optional merge-back', asy
   await expect(childRow.locator('.ts-merge')).toHaveText('合并');
 });
 
-for (const [inheritContext, supported] of [[false, true], [true, true], [true, false]]) {
-test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub-card: server support ${supported}`, async ({ page }) => {
+for (const [inheritContext, supported, sourceChild] of [[false, true, false], [true, true, false], [true, false, false], [true, true, true]]) {
+test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub-card: server support ${supported}, child source ${sourceChild}`, async ({ page }) => {
   await page.setViewportSize({width: 1440, height: 900});
   await page.addInitScript(({supported}) => {
     const ok = body => Promise.resolve({
@@ -317,12 +317,17 @@ test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub
       code_location: { main_repo: '/repo', worktree: '/repo/.claude/worktrees/parent', branch: 'docs/feature' },
       attention_phase: 'idle', last_activity_at: new Date().toISOString(), artifacts: [],
     };
+    const child = {...parent, id:'card::source-child', name:'漏洞修复', sessions:['child-old'], current_session_id:'child-new',
+      parent_id:parent.id, parent_session_id:'parent',
+      code_location:{main_repo:'/repo',worktree:'/repo/.claude/worktrees/source-child',branch:'fix/security'}};
+    const claude = {...child, id:'card::claude-child', name:'Claude 排查', agent:'claude', sessions:['claude-child'],current_session_id:'claude-child'};
+    const unrelated = {...parent,id:'card::unrelated',name:'其他组',sessions:['unrelated'],current_session_id:'unrelated'};
     window.__SPAWN_BODY = null;
     window.fetch = (url, options = {}) => {
       const value = String(url);
       if (value.endsWith('/ping')) return ok(supported ? {subcard_context_fork:true} : {});
       if (value.includes('/api/data')) return ok({
-        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent] }] },
+        mindmap: { workspaces: [{ name: 'repo', initiatives: [parent,child,claude,unrelated] }] },
         archived: [], config: { lang: 'zh' },
       });
       if (value.includes('/api/new-session')) {
@@ -361,7 +366,25 @@ test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub
   expect(Math.abs(rects[0].y - rects[1].y)).toBeLessThan(1);
   expect(rects[0].right).toBeLessThan(rects[1].x);
   await page.screenshot({path:test.info().outputPath('subcard-actions.png'), animations:'disabled'});
-  await actions.getByRole('button', {name: inheritContext ? '＋ 继承上下文' : '＋ 子卡', exact:true}).click();
+  await actions.getByRole('button', {name: inheritContext ? '＋ 继承' : '＋ 子卡', exact:true}).click();
+  if (inheritContext) {
+    const dialog=page.getByRole('dialog', {name:'继承哪张卡？'});
+    await expect(dialog).toBeVisible();
+    const box=await dialog.boundingBox();
+    expect(Math.abs(box.x+box.width/2-720)).toBeLessThan(2);
+    expect(Math.abs(box.y+box.height/2-450)).toBeLessThan(2);
+    await expect(dialog.getByRole('button', {name:'子卡 Claude 排查'})).toBeDisabled();
+    await expect(dialog.getByText('其他组', {exact:true})).toHaveCount(0);
+    expect(await page.evaluate(() => window.__SPAWN_BODY)).toBeNull();
+    // Cancel leaves the Card set unchanged and restores the entry for a new choice.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(await page.evaluate(() => window.__SPAWN_BODY)).toBeNull();
+    await actions.getByRole('button', {name:'＋ 继承',exact:true}).click();
+    await page.screenshot({path:test.info().outputPath('context-source-picker.png'),animations:'disabled'});
+    await dialog.getByRole('button', {name:sourceChild?'子卡 漏洞修复':'主卡 主卡',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+  }
   if (!supported) {
     await expect(page.getByText('服务尚未支持继承上下文，请更新并重启 Stray', {exact:true})).toBeVisible();
     expect(await page.evaluate(() => window.__SPAWN_BODY)).toBeNull();
@@ -371,7 +394,8 @@ test(`one click creates a ${inheritContext ? 'context-inheriting' : 'blank'} sub
   await expect.poll(() => page.evaluate(() => window.__SPAWN_BODY)).not.toBeNull();
   const body = await page.evaluate(() => window.__SPAWN_BODY);
   expect(body).toMatchObject({
-    parent: 'parent', cwd: '/repo/.claude/worktrees/parent', worktree: true,
+    parent: inheritContext?(sourceChild?'card::source-child':'card::parent'):'parent',
+    cwd: '/repo/.claude/worktrees/'+(sourceChild?'source-child':'parent'), worktree: true,
     name: '', prompt: '', agent: 'codex', inherit_context: inheritContext,
   });
   expect(body).not.toHaveProperty('delivery_mode');
