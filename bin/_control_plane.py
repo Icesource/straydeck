@@ -4166,7 +4166,9 @@ class Store:
         """Return the small control-plane projection, not transcript content."""
         self.initialize()
         where = "" if include_deleted else "WHERE c.deleted_at IS NULL"
+        from _card_activity import forks_by_card, project
         with self.connection() as con:
+            con.execute("BEGIN")
             rows = [dict(row) for row in con.execute(
                 "SELECT c.*,a.phase AS attempt_phase,a.phase_since,a.error_code,a.error_detail,"
                 "n.phase AS attention_phase,n.reason AS attention_reason,"
@@ -4177,6 +4179,9 @@ class Store:
                 "LEFT JOIN attention n ON n.card_id=c.id " + where +
                 " ORDER BY c.updated_at DESC,c.id"
             )]
+            forks = forks_by_card(con, [row["id"] for row in rows])
+            for row in rows:
+                row.update(project(row, forks[row["id"]]))
         by_parent: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
             if row.get("parent_id"):

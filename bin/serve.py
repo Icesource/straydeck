@@ -5715,6 +5715,8 @@ def _attach_control_lifecycle(mindmap) -> None:
             # relation to keep that row classified as a sub-card.
             init["parent_id"] = card.get("parent_id")
             init["agent_activity"] = card.get("agent_activity")
+            for key in ("display_activity", "display_reason", "display_since", "activity_revision"):
+                init[key] = card.get(key)
             init["activity_reason"] = card.get("activity_reason")
             init["activity_since"] = card.get("activity_since")
             # Result acknowledgement is Turn-scoped.  A WebView must echo this

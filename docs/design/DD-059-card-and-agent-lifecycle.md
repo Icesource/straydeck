@@ -593,8 +593,19 @@ Snooze 离开 active 页面进入挂起页，可以到期高亮。二者都必�
 
 附属会话由 `fork_sessions` 保存名称、来源、真实 SID、rollout 和独立运行状态，
 `fork_aliases` 保存恢复后的别名；它们不进入主 Agent 的 sessions/conversations/runtimes，
-不参与 Card activity、摘要和资源收集。终端身份栏中部的会话切换组只切换终端视图；
+不改写主 Driver 的 activity，不参与摘要和资源收集。终端身份栏中部的会话切换组只切换终端视图；
 「＋ fork」的提示说明新会话共享当前工作区，无需在身份栏重复显示。
+**2026-10-15 工作面会话状态**：主会话和各 fork 标签分别显示自己的状态，运行时使用
+旋转图标。卡片显示状态由后端 `_card_activity.py` 统一读取主 Driver 与未结束 fork：
+`running > done_unread > needs_user > idle`，启动中的 fork 按 running 展示。
+已结束或正在结束的 fork 不参与，休眠、归档和删除优先；同组子卡不参与这张卡的汇总。
+
+`display_activity/reason/since` 是只读展示字段，`cards.agent_activity` 和 Runtime/Turn
+仍只描述主 Driver。完整 Card 读模型与 SSE 共用同一投影；`activity_revision` 为主卡 revision
+加所有保留 fork 的 revision（包括已结束记录），因此结束 fork 不会使版本倒退。
+客户端同时检查 `card_revision` 与 `activity_revision`。主会话回执仍校验自己的 Turn，
+选中某个 fork 仅确认该 fork 的结果；不能用汇总状态清除其他会话的未读状态。
+
 全局设置选择「新建任务」的默认命令（`claude`、`codex` 或已安装的 `codex-home`）；
 创建时将实际命令写入 Card。普通子卡继续继承父卡的 Agent；同 Agent 时也继承其命令。
 fork 不单独选择命令，而是复制来源 Card 的命令到 fork 记录，
@@ -676,9 +687,10 @@ snapshot_revisions    // 多 WebView/SSE 单调读取水位
 cleanup_jobs          // 删除后的可重试资源清理
 ```
 
-对 active Card，`cards.agent_activity` 是 UI 的唯一当前注意力值，也是可由 events +
+对 active Card，`cards.agent_activity` 是主 Driver 的当前注意力值，也是可由 events +
 Runtime/Turn 账本重建的持久投影；snoozed/archived Card 的值固定为 NULL。Runtime/Turn 不再
-保存与它重复的 current status enum，因此不存在多套状态相互覆盖。
+保存与它重复的 current status enum。工作面按 §8.2 的只读 `display_activity` 汇总卡内会话；
+该投影不回写主 Driver 状态。
 
 禁止：
 
@@ -698,7 +710,8 @@ Hook writer 必须先在同级 staging 目录写完并 fsync envelope，再把�
 随后因目录时间戳粒度没有变化而漏掉唯一 Stop，直到长周期 deferred retry 才恢复。
 
 实时 UI 允许把 `/api/events` 的轻量 Card activity 投影合并到较慢的 `/api/data` CardView，但
-这不是第二套状态源：实时行必须直接来自同一 `cards` 记录，并携带 `card_id + card_revision`。
+这不是第二套状态源：实时行来自同一 SQLite 快照的 `cards` 与 `fork_sessions`，携带
+`card_id + card_revision + activity_revision`。
 仅当身份相同且实时 revision 不小于页面中的 Card revision 时，WebView 才采用实时行；缺失或
 更旧的 revision 一律拒绝。实时读取不能依赖兼容 `attention` 行已经物化，否则新建 Card 会在
 两个投影的时间窗内漏掉状态事件，重新退化成等待整板轮询。

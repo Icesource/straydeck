@@ -81,6 +81,12 @@ the behavior on current `main`.
   Runtime or content pipeline. Its typed fork holder/adapter ledger belongs to
   the Card for cleanup; switching conversation views never stops either Agent.
   External hooks cannot enroll a Card or bind a fork to its main Conversation.
+- Workbench Card display activity folds the main Driver and non-ended forks in
+  the backend: running > done_unread > needs_user > idle. Keep each session's
+  indicator and result acknowledgement independent. Never write the aggregate
+  into the main Driver's activity/Turn; child Cards are outside this fold.
+  Full and live reads share the projection and its monotonic activity_revision
+  (Card revision plus all retained fork revisions), alongside card_revision.
 - User-ending a fork closes its exact holder and removes it from Card navigation
   only after cleanup succeeds; failed cleanup stays visible and retryable. Keep
   history/ledger as audit evidence, reject reopening the ended fork, and never

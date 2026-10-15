@@ -990,10 +990,10 @@
   .fork-rename:hover{color:var(--run);background:var(--run-bg)}
   .fork-end:hover{color:var(--needs);background:var(--needs-bg)}
   .fork-switch:hover{color:var(--ink)}
-  .fork-tab[data-phase="running"] .fork-switch::before,.fork-tab[data-phase="done_unread"] .fork-switch::before,.fork-tab[data-phase="needs_user"] .fork-switch::before{content:'●';font-size:8px;margin-right:6px}
-  .fork-tab[data-phase="running"] .fork-switch::before{color:var(--run)}
-  .fork-tab[data-phase="done_unread"] .fork-switch::before{color:#d6a34a}
-  .fork-tab[data-phase="needs_user"] .fork-switch::before{color:#83b992}
+  .fork-switch{display:flex;align-items:center;gap:6px}
+  .fork-switch .sic{flex:none}
+  .fork-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
   .fork-message{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg);color:var(--ink-dim)}
   .termhead{display:flex;align-items:center;gap:9px;padding:10px 15px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--ink-dim);font-family:var(--mono);min-width:0;overflow:hidden}
   .termhead .tdot{width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 3px var(--run-bg);flex:none}
@@ -1670,9 +1670,10 @@
     if(!live||live.card_id!==init.id||live.card_revision==null||init.card_revision==null)return null;
     const liveRevision=Number(live.card_revision), cardRevision=Number(init.card_revision);
     if(!Number.isFinite(liveRevision)||!Number.isFinite(cardRevision)||liveRevision<cardRevision)return null;
+    if(init.activity_revision!=null&&live.activity_revision!=null&&Number(live.activity_revision)<Number(init.activity_revision))return null;
     const activity=live.status==='needs_you'?'needs_user':String(live.status||'');
     if(!['idle','running','needs_user','done_unread'].includes(activity))return null;
-    return {activity,reason:live.reason||null,
+    return {activity,main_activity:live.main_activity||activity,reason:live.reason||null,
             since:live.status_since||live.updated_at||null};
   }
   function displayActivityReason(activity,reason){
@@ -1705,11 +1706,11 @@
     if(init.work_state==='archived') return {band:'archived'};
     if(init.work_state==='active'&&init.agent_activity){
       const fresh=currentCardActivity(init);
-      const activity=fresh?fresh.activity:String(init.agent_activity);
+      const activity=fresh?fresh.activity:String(init.display_activity||init.agent_activity);
       const band=activity==='needs_user'?'needs_you':activity;
-      const rawReason=fresh?fresh.reason:(init.activity_reason||null);
+      const rawReason=fresh?fresh.reason:(init.display_activity!=null?init.display_reason:(init.activity_reason||null));
       return {band, reason:displayActivityReason(activity,rawReason),
-              since:(fresh&&fresh.since)||init.activity_since||init.last_activity_at,
+              since:(fresh&&fresh.since)||init.display_since||init.activity_since||init.last_activity_at,
               activity:activity==='running'?t('activity_running','处理中'):null};
     }
     // DD-030: "准备中" is an ORTHOGONAL badge (a card with no AI summary yet), NOT a
@@ -1844,6 +1845,7 @@
         agent:init.agent||'claude',   // DD-045: 驱动卡的 CLI(claude / codex)
         work_state:init.work_state||'active', runtime_policy:init.runtime_policy||'active',
         agent_activity:init.agent_activity||null,
+        activity_revision:init.activity_revision??null,
         activity_reason:init.activity_reason||null,
         activity_since:init.activity_since||null,
         activity_turn_id:init.activity_turn_id||null,
@@ -1996,6 +1998,7 @@
               : t('chat_title','闲聊 · 一条不出卡的常驻会话(上下文一直保留)');
   }
   function refreshUI(force){ if(projectDragEl||WORKLINE_UI.isDragging()) return;   // never rebuild the board mid-drag (it'd destroy the element you're dragging → drag "breaks")
+    window.StrayForkUI?.present();
     updateChatBadge();   // 闲聊状态:不依赖看板 sig,每 tick 都更新(在下面早退之前)
     const s=dataSig(); if(!force && s===lastSig) return;
     // Commit the rendered revision only after every owning renderer succeeds.
@@ -3374,7 +3377,7 @@
   const _resultAcked=new Set(),_resultAcking=new Set();
   async function acknowledgeRenderedResult(row){
     const cardId=row&&row.id,turnId=row&&row.activity_turn_id;
-    if(!cardId||!turnId||row.band!=='done_unread')return false;
+    if(!cardId||!turnId||(currentCardActivity(row)?.main_activity||row.agent_activity||row.band)!=='done_unread')return false;
     const key=cardId+'::'+turnId;
     if(_resultAcked.has(key)||_resultAcking.has(key))return false;
     _resultAcking.add(key);

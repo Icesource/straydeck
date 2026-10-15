@@ -950,6 +950,7 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         con = sqlite3.connect(uri, uri=True, timeout=0.05)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA query_only=ON")
+        con.execute("BEGIN")
         columns = {
             row[1] for row in con.execute("PRAGMA table_info(attention)").fetchall()
         }
@@ -994,6 +995,8 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
             + from_sql + where,
             args,
         ).fetchall()
+        from _card_activity import forks_by_card, project
+        forks = forks_by_card(con, [row["card_id"] for row in rows])
         system_rows = []
         has_system_activity = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' "
@@ -1025,17 +1028,23 @@ def read_statuses(cache_dir: os.PathLike[str] | str,
         sid = str(row["sid"] or "")
         if not sid:
             continue
+        display = project({'agent_activity': row['phase'], 'activity_reason': row['reason'],
+                           'activity_since': row['phase_since'], 'revision': row['card_revision'],
+                           'work_state': 'active'}, forks[row['card_id']])
         out[sid] = {
+            **display,
+            "main_activity": row['phase'],
+            "main_reason": row['reason'],
             "session_id": sid,
             "card_id": row["card_id"],
             "card_revision": row["card_revision"],
             "agent": row["agent"] or "",
             "transcript_path": row["transcript_path"] or "",
             "cwd": row["cwd"] or "",
-            "status": PHASE_TO_STATUS.get(row["phase"], row["phase"]),
-            "reason": row["reason"],
+            "status": PHASE_TO_STATUS.get(display["display_activity"], display["display_activity"]),
+            "reason": display["display_reason"],
             "updated_at": row["updated_at"],
-            "status_since": row["phase_since"],
+            "status_since": display["display_since"],
             "observed_at": row["observed_at"],
             "started_at": row["started_at"] or row["phase_since"],
         }

@@ -1850,3 +1850,57 @@ test('new-task command defaults to the global setting and can be changed per Car
   await page.locator('#nsGo').click();
   expect(await page.evaluate(() => window.__NEW_CARD_CHOICES)).toEqual(['codex']);
 });
+
+test('main and fork tabs show independent activity while the Card uses the server aggregate', async ({page}) => {
+  await page.setViewportSize({width:1500,height:1000});
+  await mount(page,{serverTerms:[{sid:'fork-main',url:'about:blank#main'}],tabState:{sids:['fork-main'],active:'fork-main'}});
+  await page.evaluate(()=>{
+    MINDMAP={workspaces:[{name:'fixture',initiatives:[{id:'fork-owner',name:'Fork owner',agent:'codex',sessions:['fork-main'],current_session_id:'fork-main',card_revision:4,activity_revision:10,current_conversation_id:'conversation-main',generation:1,work_state:'active',agent_activity:'needs_user'}]}]};
+    window.__FORK_STATES=[{id:'fork-a',name:'Review',phase:'running'},{id:'fork-b',name:'Fix',phase:'done_unread'}];
+    window.__MAIN_ACKS=[];
+    const original=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(String(url).includes('/api/cards/acknowledge-result')){window.__MAIN_ACKS.push(JSON.parse(opts.body));return Promise.resolve({ok:true,json:async()=>({})});}
+      if(!String(url).includes('/api/fork-sessions'))return original(url,opts);
+      return Promise.resolve({ok:true,json:async()=>({card_id:'fork-owner',sessions:window.__FORK_STATES,selected:''})});
+    };
+    LIVE={'fork-main':{card_id:'fork-owner',card_revision:4,activity_revision:10,status:'running',main_activity:'needs_user'}};
+    buildRows();const m=getTermModal();enterBoardSurface('fork-main');_revealTerm(m);
+    addTerm('fork-main','about:blank#main',true);setActiveTerm('fork-main');
+  });
+  const tabs=page.locator('.fork-tabs');
+  const main=tabs.locator('.fork-tab').filter({has:page.getByRole('button',{name:'主会话',exact:true})});
+  const review=tabs.locator('.fork-tab').filter({has:page.getByRole('button',{name:'Review',exact:true})});
+  await expect(review.locator('.spin')).toBeVisible();
+  expect(await review.locator('.spin').evaluate(el=>getComputedStyle(el).animationName)).not.toBe('none');
+  await expect(main.locator('.ndot')).toBeVisible();
+  await expect(page.locator('.family-nav-root .spin')).toBeVisible();
+  await page.evaluate(async()=>{
+    window.__FORK_STATES[0].phase='needs_user';
+    LIVE['fork-main']={...LIVE['fork-main'],status:'done_unread',activity_revision:11};
+    buildRows();refreshUI();await StrayForkUI.refresh();
+  });
+  await expect(review.locator('.spin')).toHaveCount(0);
+  await expect(page.locator('.family-nav-root .rdot')).toBeVisible();
+  expect(await page.evaluate(()=>acknowledgeRenderedResult({...findRowForSid('fork-main'),activity_turn_id:'old-turn'}))).toBe(false);
+  expect(await page.evaluate(()=>window.__MAIN_ACKS)).toEqual([]);
+  await expect(main.locator('.ndot')).toBeVisible();
+  // Even when the Card remains running, the main tab must follow its own Turn.
+  await page.evaluate(()=>{
+    LIVE['fork-main']={...LIVE['fork-main'],status:'running',main_activity:'running',activity_revision:12};
+    buildRows();refreshUI();
+  });
+  await expect(main.locator('.spin')).toBeVisible();
+  await page.evaluate(async()=>{
+    window.__FORK_STATES[0].phase='running';
+    LIVE['fork-main']={...LIVE['fork-main'],main_activity:'done_unread',activity_revision:13};
+    buildRows();refreshUI();await StrayForkUI.refresh();
+  });
+  await expect(main.locator('.rdot')).toBeVisible();
+  await expect(page.locator('.family-nav-root .spin')).toBeVisible();
+  await page.screenshot({path:test.info().outputPath('fork-activity.png'),animations:'disabled'});
+  // A delayed SSE with the same main revision cannot roll back newer fork state.
+  const band=await page.evaluate(()=>bandFor({id:'fork-owner',current_session_id:'fork-main',card_revision:4,
+    activity_revision:14,work_state:'active',agent_activity:'needs_user',display_activity:'done_unread'}).band);
+  expect(band).toBe('done_unread');
+});

@@ -337,3 +337,55 @@ def test_ending_one_fork_keeps_other_forks_in_the_card(setup):
     assert [row['id'] for row in repo.list(card['id'])] == [second['id']]
     repo.select(card['id'], second['id'])
     assert repo.selection(card['id']) == second['id']
+
+
+def test_card_display_aggregates_forks_without_changing_main_turn(setup, tmp_path):
+    from _attention import read_statuses
+    store, repo, card = setup
+    first = create(repo, card)
+    second = create(repo, card, request='two')
+    # A separate child Card's activity must not enter this Card's aggregate.
+    store.create_card(agent='codex', parent_id=card['id'], idempotency_key='child')
+
+    def display():
+        item = next(c for c in store.cards() if c['id'] == card['id'])
+        live = read_statuses(tmp_path, [card['current_session_id']])[card['current_session_id']]
+        assert live['display_activity'] == item['display_activity']
+        assert live['activity_revision'] == item['activity_revision']
+        assert live['main_activity'] == card['agent_activity']
+        assert store.card(card['id']) == card
+        return live
+
+    repo.update(first['id'], phase='running')
+    repo.update(second['id'], phase='done_unread')
+    running = display()
+    assert running['status'] == 'running'
+    repo.update(first['id'], phase='done_unread')
+    unread = display()
+    assert unread['status'] == 'done_unread'
+    assert unread['activity_revision'] > running['activity_revision']
+    repo.select(card['id'], first['id'])
+    assert display()['status'] == 'done_unread'  # the other fork is still unread
+    repo.update(second['id'], ended=1, phase='ended', reason='user_ended')
+    final = display()
+    assert final['status'] == 'needs_you'
+    assert final['activity_revision'] > unread['activity_revision']
+    assert read_statuses(tmp_path, ['unrelated']) == {}
+
+
+@pytest.mark.parametrize('main,fork,ended,work,expected', [
+    ('running', 'done_unread', False, 'active', 'running'),
+    ('done_unread', 'running', False, 'active', 'running'),
+    ('idle', 'needs_user', False, 'active', 'needs_user'),
+    ('idle', 'running', True, 'active', 'idle'),
+    ('idle', 'starting', False, 'active', 'running'),
+    ('idle', 'failed', False, 'active', 'needs_user'),
+    (None, 'running', False, 'snoozed', None),
+    (None, 'done_unread', False, 'archived', None),
+])
+def test_card_display_priority_and_work_state(main, fork, ended, work, expected):
+    from _card_activity import project
+    card = dict(agent_activity=main, work_state=work, revision=4)
+    result = project(card, [dict(phase=fork, ended=ended, reason=None, updated_at='now', revision=7)])
+    assert result['display_activity'] == expected
+    assert result['activity_revision'] == 11

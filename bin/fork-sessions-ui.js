@@ -80,14 +80,18 @@
     tabs.replaceChildren();
     if (!owner || !rows.length) { tabs.dataset.renderedSelection = ''; return; }
     const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
-    const all = [{id: '', name: '主会话', phase: ''}, ...rows];
+    const card = current();
+    const mainPhase = (card && currentCardActivity(card)?.main_activity) || card?.agent_activity || '';
+    const all = [{id: '', name: '主会话', phase: mainPhase}, ...rows];
     for (const item of all) {
       const line = document.createElement('div'); line.className = 'fork-tab';
       line.classList.toggle('selected', item.id === selected);
       const b = document.createElement('button'); b.className = 'fork-switch'; b.type = 'button';
       b.setAttribute('aria-pressed', String(item.id === selected));
       const state = {starting:'启动中', running:'运行中', done_unread:'有新回复', needs_user:'待输入', ended:'已结束', failed:'启动失败'}[item.phase] || '';
-      b.textContent = item.name; b.title = [item.name, state].filter(Boolean).join(' · ');
+      const phase = item.phase === 'starting' ? 'running' : item.phase === 'needs_user' ? 'needs_you' : item.phase;
+      b.innerHTML = `<span aria-hidden="true">${statusIcon(phase, 10)}</span><span class="fork-name">${esc(item.name)}</span>`;
+      b.title = [item.name, state].filter(Boolean).join(' · ');
       line.dataset.phase = item.phase; b.onclick = () => choose(item.id); line.appendChild(b);
       if (item.id) {
         if (item.reason !== 'user_ending') {
