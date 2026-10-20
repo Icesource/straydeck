@@ -27,6 +27,8 @@ async function setup(page, attached = true) {
       groups: { tooling: { selection: 'explicit', description: '工具组', repositories: ['tool'] } },
     };
     window.__commands = [];
+    window.__requests = [];
+    window.__forks = []; window.__selectedFork = "";
     window.__native = [];
     window.__TAURI__ = { core: { invoke: async (name) => { window.__native.push(name); return {}; } } };
     window.EventSource = class { addEventListener() {} close() {} };
@@ -35,6 +37,11 @@ async function setup(page, attached = true) {
     });
     window.fetch = (url, options = {}) => {
       const u = new URL(url, 'http://stray.test'), body = JSON.parse(options.body || '{}');
+      window.__requests.push({ path: u.pathname, body });
+      if (u.pathname === '/api/fork-sessions') {
+        if (body.action === 'open' || body.action === 'select') window.__selectedFork = body.fork_id;
+        return ok({ card_id: body.card_id, sessions: window.__forks, selected: window.__selectedFork });
+      }
       if (u.pathname === '/api/workspace/diff') {
         if (window.__holdDiff) return new Promise(resolve => { window.__releaseDiff = () =>
           resolve({ ok: true, json: async () => ({ diff: '+STALE OLD CARD DIFF' }) }); });
@@ -42,13 +49,13 @@ async function setup(page, attached = true) {
       }
       if (u.pathname === '/api/workspace/attach') {
         window.__commands.push(body); window.__workspace.enabled = true;
-        return ok(structuredClone(window.__workspace));
+        return ok({ ...structuredClone(window.__workspace), card_id: body.card });
       }
       if (u.pathname === '/api/workspace/ensure') {
         window.__commands.push(body);
         const row = repositories.find(r => r.id === body.repo || body.group && r.id === 'tool');
         row.state = 'ready'; row.git = { ...git, files: [] };
-        return ok(structuredClone(window.__workspace));
+        return ok({ ...structuredClone(window.__workspace), card_id: body.card });
       }
       if (u.pathname === '/api/workspace') {
         const result = structuredClone(window.__workspace), card = u.searchParams.get('card');
@@ -75,16 +82,11 @@ async function setup(page, attached = true) {
   await page.goto(COCKPIT);
   await page.waitForFunction(() => window.StrayWorkspace && typeof loadData === 'function');
   await page.evaluate(() => loadData());
-  if (attached) {
-    const entry = page.locator('[data-workspace-card="root"]').first();
-    const project = page.locator('.proj').filter({ has: entry });
-    if (await project.count() && (await project.getAttribute('class')).includes('collapsed')) {
-      await project.locator('.proj-head').click();
-    }
-    await entry.click();
-  } else {
-    await page.evaluate(() => StrayWorkspace.open('root'));
-  }
+  await page.evaluate(() => {
+    const m = getTermModal(); enterBoardSurface('sid-root'); _revealTerm(m); setActiveTerm('sid-root');
+    showTermError('sid-root', '终端未能启动', '没有可恢复的会话');
+  });
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
   await expect(page.locator('.workspace-panel')).toBeVisible();
 }
 
@@ -92,10 +94,15 @@ test('real cockpit workspace panel prepares explicit branches, shows diff and ke
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await setup(page);
+  await expect(page.locator('dialog.workspace-panel')).toHaveCount(0);
+  await expect(page.locator('.termside [data-workspace-card]')).toHaveCount(0);
+  await expect(page.locator('.family-nav-root .fn-count').first()).toHaveText('1 子');
   await expect(page.locator('.wp-repo')).toHaveCount(4); // context + three current repositories
   await page.locator('[data-repo="failover"]').click();
   await expect(page.locator('.wp-detail')).toContainText('feature/warmup');
   await page.locator('[data-file="Warmup.java"]').click();
+  await expect(page.locator('.wp-diff')).toContainText('+after');
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
   await expect(page.locator('.wp-diff')).toContainText('+after');
   await page.locator('[data-repo="pandora-sar"]').click();
   await page.locator('.wp-ensure').click();
@@ -136,7 +143,7 @@ test('switching Cards ignores old diff and inherited repositories need no guesse
   expect((await page.evaluate(() => __commands))[0].card).toBe('child');
 });
 
-test('existing family attaches in place; dialog clicks and Escape do not dismiss the native surface', async ({ page }) => {
+test('existing family attaches in place; workspace input and Escape do not dismiss the native surface', async ({ page }) => {
   await setup(page, false);
   await page.evaluate(() => {
     document.documentElement.classList.add('surface-host');
@@ -152,4 +159,94 @@ test('existing family attaches in place; dialog clicks and Escape do not dismiss
   await page.locator('.wp-detail h3').click();
   await page.keyboard.press('Escape');
   expect(await page.evaluate(() => __native.filter(x => /peek|hide_work_surface/.test(x)))).toEqual([]);
+});
+
+
+test('workspace and conversation tabs keep the same live frames without Agent commands', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(async () => {
+    window.__forks = [{ id: 'fork-one', name: 'fork 1', phase: 'running' }];
+    window.__selectedFork = 'fork-one';
+    const stack = document.querySelector('.termstack');
+    for (const id of ['sid-root', 'fork-one']) {
+      const f = document.createElement('iframe'); f.className = 'termframe'; f.dataset.sid = id;
+      if (id === 'fork-one') f.dataset.fork = id;
+      stack.appendChild(f);
+      f.contentDocument.body.innerHTML = '<textarea class="xterm-helper-textarea"></textarea>';
+      f.dataset.ready = '1';
+    }
+    window.__originalFrames = [...stack.querySelectorAll('iframe')];
+    await StrayForkUI.refresh();
+    window.__requests = [];
+  });
+  await expect(page.locator('.fork-tabs')).toBeVisible();
+  await expect(page.locator('.fork-tab.selected')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '工作区', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'fork 1', exact: true }).click();
+  await expect(page.locator('.workspace-panel')).toBeHidden();
+  await expect(page.locator('iframe[data-fork="fork-one"]')).toBeVisible();
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
+  await page.getByRole('button', { name: '主会话', exact: true }).click();
+  await expect(page.locator('iframe[data-sid="sid-root"]')).toBeVisible();
+  expect(await page.evaluate(() => __originalFrames.every(f => f.isConnected))).toBe(true);
+  expect(await page.evaluate(() => __requests.filter(r => r.path === '/api/fork-sessions' && r.body.action)
+    .map(r => r.body.action))).toEqual(['select']); // explicit switch from fork to main only
+  expect(await page.evaluate(() => __requests.filter(r =>
+    /terminal|session-resume|ack/.test(r.path) && !['/api/terminals', '/api/terminal-tabs'].includes(r.path)))).toEqual([]);
+});
+
+test('workspace remains tied to the active Card and rejects a late previous Card response', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (url, options) => {
+      if (String(url).includes('/api/workspace?') && String(url).includes('card=root')) {
+        return new Promise(resolve => { window.__releaseRoot = () => resolve({ ok: true,
+          json: async () => ({ ...structuredClone(window.__workspace), name: 'STALE ROOT WORKSPACE' }) }); });
+      }
+      return original(url, options);
+    };
+  });
+  await page.locator('.wp-refresh').click();
+  await page.waitForFunction(() => window.__releaseRoot);
+  await page.evaluate(() => setActiveTerm('sid-child'));
+  await expect(page.locator('.wp-detail')).toContainText('/workspace/child');
+  await page.evaluate(() => window.__releaseRoot());
+  await expect(page.locator('.workspace-panel')).not.toContainText('STALE ROOT WORKSPACE');
+  await expect(page.getByLabel('查看卡片')).toHaveValue('child');
+  await page.evaluate(() => { CHAT_SID = 'chat-sid'; setActiveTerm(CHAT_SID); });
+  await expect(page.locator('.workspace-panel')).toBeHidden();
+  await expect(page.locator('.workspace-tabs')).toHaveCount(0);
+  expect(await page.evaluate(() => document.querySelector('.termstack').inert)).toBe(false);
+});
+
+test('background terminal readiness cannot steal workspace input or acknowledge an unseen result', async ({ page }) => {
+  await setup(page, false);
+  await page.evaluate(() => {
+    const f = document.createElement('iframe'); f.className = 'termframe'; f.dataset.sid = 'sid-root';
+    document.querySelector('.termstack').appendChild(f);
+    f.contentDocument.body.innerHTML = '<textarea class="xterm-helper-textarea"></textarea>';
+    f.dataset.ready = '1'; window.__frame = f; window.__requests = [];
+    Object.assign(findRowForSid('sid-root'), { agent_activity: 'done_unread', activity_turn_id: 'result-1' });
+    LIVE['sid-root'] = { status: 'done_unread', main_activity: 'done_unread' };
+  });
+  const pathInput = page.getByLabel('清单完整路径');
+  await pathInput.fill('/workspace/hsf/.workspace.yaml');
+  await page.evaluate(() => {
+    renderTermIdentity('sid-root'); StrayForkUI.present(true);
+    focusTerm(__frame); wsFocusTerm(__frame); acknowledgeForegroundTerminalResult(__frame);
+    setActiveTerm('sid-root');
+  });
+  await expect(pathInput).toBeFocused();
+  expect(await page.evaluate(() => __requests.filter(r => /ack/.test(r.path)))).toEqual([]);
+  expect(await page.evaluate(() => activeTerminalFrame())).toBe(null);
+  // Opening Workspace before the pending paint also cancels that acknowledgement.
+  await page.evaluate(async () => {
+    StrayWorkspace.deactivate(); acknowledgeForegroundTerminalResult(__frame);
+    void StrayWorkspace.open('root');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  expect(await page.evaluate(() => __requests.filter(r => /ack/.test(r.path)))).toEqual([]);
+  await page.getByRole('button', { name: '主会话', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => __requests.filter(r => /ack/.test(r.path)).length)).toBe(1);
 });

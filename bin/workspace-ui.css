@@ -1,15 +1,21 @@
-.workspace-link{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
-.workspace-link:hover{color:var(--run,#62c8b7);text-decoration:underline;text-underline-offset:3px}
-body[data-view="project"] .name .ws.workspace-meta{display:flex}
-.workspace-panel{--wp-bg:#171a1e;--wp-line:rgba(190,207,211,.12);--wp-dim:#969fa8;--wp-green:#69c7b5;box-sizing:border-box;width:min(1160px,94vw);height:min(790px,88vh);max-width:none;max-height:none;margin:auto;padding:0;border:1px solid #454d52;border-radius:16px;color:#dde3e5;background:var(--wp-bg);box-shadow:0 30px 100px #0009;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden}
-.workspace-panel::backdrop{background:rgba(4,7,10,.65)}
-.wp-head{height:82px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:15px 24px;border-bottom:1px solid var(--wp-line);background:linear-gradient(110deg,#24343280,transparent 65%)}
+.workspace-tabs{display:flex;align-items:stretch;gap:4px;flex:none;height:100%;margin-left:10px;padding-left:10px;border-left:1px solid var(--hair)}
+.workspace-tabs button,.termidentity>.workspace-conversation{display:flex;align-items:center;gap:7px;height:31px;margin-top:3px;padding:0 10px;border:1px solid transparent;border-bottom:2px solid transparent;border-radius:4px 4px 0 0;color:var(--ink-dim);background:transparent;font:11px var(--sans);cursor:pointer;white-space:nowrap}
+.workspace-tabs button[hidden],.termidentity>.workspace-conversation[hidden]{display:none}.workspace-tabs button:hover,.termidentity>.workspace-conversation:hover{background:var(--bg-row-hover);color:var(--ink)}
+.workspace-tabs button.selected,.termidentity>.workspace-conversation.selected{color:var(--run);border-color:var(--hair);border-bottom-color:var(--run);background:var(--run-bg)}
+.workspace-tabs button:focus-visible,.termidentity>.workspace-conversation:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
+.termidentity>.workspace-conversation{flex:none;margin-left:12px}
+.workspace-tabs svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linejoin:round}
+.workspace-open .termstack,.workspace-open .termwork>.readerpane{visibility:hidden;pointer-events:none}
+.workspace-open .termshots,.workspace-open .marked-panel,.workspace-open .term-mark-btn,.workspace-open .marked-open-btn,.workspace-open .term-image-btn,.workspace-open .termtheme,.workspace-open .ttnew,.workspace-open .term-adapter-refresh{display:none!important}
+.workspace-panel{--wp-bg:var(--bg-elev,#171a1e);--wp-line:var(--hair,rgba(190,207,211,.12));--wp-dim:var(--ink-dim,#969fa8);--wp-green:var(--run,#69c7b5);box-sizing:border-box;position:absolute;inset:0;z-index:4;padding:0;color:var(--ink,#dde3e5);background:var(--wp-bg);font:13px/1.5 var(--sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);overflow:hidden;container-type:inline-size}
+.workspace-panel[hidden]{display:none}
+.wp-head{height:76px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--wp-line);background:linear-gradient(110deg,color-mix(in srgb,var(--wp-green) 8%,transparent),transparent 65%)}
 .wp-heading{min-width:0;flex:1}.wp-heading small{display:block;color:var(--wp-green);font:10px var(--mono,monospace);letter-spacing:1.7px}.wp-heading h2{font-size:19px;font-weight:600;line-height:1.4;margin:4px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-panel button,.workspace-panel select,.workspace-panel input{font:inherit}
 .wp-head select{max-width:250px;min-width:100px;padding:8px 28px 8px 10px;color:#dbe3e4;background:#20272b;border:1px solid var(--wp-line);border-radius:7px}
 .wp-btn{padding:7px 11px;border:1px solid var(--wp-line);border-radius:7px;color:#bdc8ce;background:#ffffff05;cursor:pointer}
 .wp-btn:hover{background:#ffffff0e;color:#fff}.wp-btn:disabled{opacity:.5;cursor:wait}.wp-btn.primary{background:#79cebb;color:#112721;border-color:transparent;font-weight:600}
-.wp-body{display:grid;grid-template-columns:310px minmax(0,1fr);height:calc(100% - 114px);min-height:0}
+.wp-body{display:grid;grid-template-columns:clamp(215px,32%,310px) minmax(0,1fr);height:calc(100% - 108px);min-height:0}
 .wp-nav{border-right:1px solid var(--wp-line);display:flex;flex-direction:column;min-height:0;background:#10151966}
 .wp-filters{display:flex;gap:4px;padding:15px 16px 11px}
 .wp-filters button{border:0;background:none;color:var(--wp-dim);padding:5px 8px;border-radius:5px;font-size:11px;cursor:pointer}.wp-filters .selected{background:#33474277;color:#9ed8cc}
@@ -28,4 +34,5 @@ body[data-view="project"] .name .ws.workspace-meta{display:flex}
 .wp-diff{background:#10161b;border:1px solid var(--wp-line);border-radius:7px;padding:14px;margin-top:15px;overflow:auto;max-height:340px;font:11px/1.7 var(--mono,monospace);tab-size:4;white-space:pre}.wp-diff .add{color:#9dceb2}.wp-diff .del{color:#daaaa2}.wp-diff .hunk{color:#94b2cc}
 .wp-components{display:flex;flex-wrap:wrap;gap:7px}.wp-component{border:1px solid var(--wp-line);padding:4px 8px;border-radius:5px;color:#98b0b4;font:11px var(--mono,monospace)}
 .wp-foot{height:32px;box-sizing:border-box;padding:7px 20px;border-top:1px solid var(--wp-line);display:flex;justify-content:space-between;color:#74858d;font-size:10px}.wp-empty{color:#84939a;padding:30px 12px;line-height:1.8}.wp-attach{max-width:650px;margin:40px auto;padding:24px}
-@media(max-width:800px){.workspace-panel{width:96vw;height:92vh}.wp-body{grid-template-columns:220px minmax(0,1fr)}.wp-head{padding:12px 16px}.wp-heading h2{font-size:16px}.wp-head select{max-width:155px}.wp-detail{padding:18px 16px}.wp-facts{grid-template-columns:1fr;gap:3px}.wp-facts dd{margin-bottom:8px}}
+@container(max-width:800px){.wp-head{padding:12px 16px;gap:8px}.wp-heading h2{font-size:16px}.wp-head select{max-width:155px}.wp-detail{padding:18px 16px}.wp-facts{grid-template-columns:1fr;gap:3px}.wp-facts dd{margin-bottom:8px}.wp-filters{padding:12px 8px}.wp-repo{gap:5px;padding-right:6px}.wp-repo-state{font-size:9px}}
+@container(max-width:520px){.wp-head{height:108px;flex-wrap:wrap}.wp-heading{flex-basis:100%}.wp-body{height:calc(100% - 140px);grid-template-columns:180px minmax(0,1fr)}.wp-repo-state{display:none}.wp-detail{padding:16px 12px}.wp-detail h3{font-size:18px}.wp-foot{padding:7px 12px}.wp-foot>span:first-child{display:none}}

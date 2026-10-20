@@ -92,15 +92,9 @@ print('independent')
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
-    await page.goto(base);
+    await page.goto(base + '/?workbench=1#surface=' + encodeURIComponent(parent.sid || parent.token));
     await page.waitForFunction(() => window.StrayWorkspace);
-    const entry = page.locator(`[data-workspace-card="${parent.card_id}"]`).first();
-    await entry.waitFor({ state: 'attached' });
-    const project = page.locator('.proj').filter({ has: entry });
-    if ((await project.getAttribute('class')).includes('collapsed')) {
-      await project.locator('.proj-head').click();
-    }
-    await entry.click();
+    await page.getByRole('button', { name: '工作区', exact: true }).click();
     await page.getByLabel('查看卡片').selectOption(child.card_id);
     await page.locator('[data-repo="failover"]').click();
     await page.locator('[data-file="README.md"]').click();
@@ -109,6 +103,8 @@ print('independent')
       await page.setViewportSize({ width, height });
       const bounds = await page.locator('.workspace-panel').boundingBox();
       assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width);
+      const host = await page.locator('.termwork').boundingBox();
+      assert.ok(Math.abs(bounds.x - host.x) < 2 && Math.abs(bounds.width - host.width) < 2);
       await page.screenshot({ path: path.join(artifacts, `workspace-${width}.png`) });
     }
     // UI activation uses the same serve-owned command and inherits the parent on demand.

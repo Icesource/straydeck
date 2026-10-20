@@ -2630,8 +2630,7 @@
   // delivery risk, and exact containment by the recorded merge-back target.
   // compact=true → icon-only (for the dense webterminal side-list); full text
   // (for the roomier dashboard sub-row). Same tooltip either way.
-  function workspaceEntry(card,label){return `<button class="workspace-link" data-workspace-card="${esc(card.id)}" title="查看工作区目录与各仓库改动">${esc(label)}</button>`;}
-  function mergeBadge(c,compact){ if(c.workspace)return workspaceEntry(c,(c.workspace.active_repositories||0)+' 仓');const m=c.merge_status; if(!m)return '';
+  function mergeBadge(c,compact){ if(c.workspace)return '';const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
     if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' undelivered':' 未交付')}</span>`;
@@ -2680,7 +2679,7 @@
     const handle=dragContext?`<button class="family-dragh" type="button" title="拖到卡片正中另成一组；拖到工作线标题加入组；拖到卡片间隙排序">⠿</button>`:'';
     const dropLabel=dragContext?` data-drop-label="${LANG==='en'?'Release: group only these two cards':'松开：两张卡单独组成新工作线'}"`:'';
     return `<div class="family-board-item"${drag}>${handle}<div class="row${r.sealed?' is-sealed':''}${r.archived?' is-arch':''}${r.children?' has-subs':''}${wokeCls}"${dropLabel} data-band="${r.band}" data-id="${esc(r.id||'')}" data-sid="${esc(r.session||'')}">${statusIcon(r.band,12)}`+
-      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws${r.workspace?' workspace-meta':''}">${workspaceEntry(r,r.ws)} ${ag}${seal}${roll}</div></div>`+
+      `<div class="name"><div class="t">${esc(r.name)}${r.retrans_failed?` <span title="${esc(t('rt_fail_tip','这张卡上次翻译失败,仍是原语言;再点一次语言按钮可重试'))}" style="color:#d9694e;font-size:11px;font-weight:600">⚠ ${t('rt_fail','翻译失败')}</span>`:''}</div><div class="ws">${esc(r.ws)} ${ag}${seal}${roll}</div></div>`+
       midCell(r)+`<div class="timer">${timerTxt}</div><div class="go" title="在内嵌终端打开这条会话">▸</div></div>`+detail(r)+subRowsEl(r.children,r.id)+`</div>`;}
   function collapsedBand(key){const b=BANDS.find(x=>x.key===key),rows=DATA.rows.filter(r=>r.band===key);
     if(!rows.length)return '';
@@ -3399,12 +3398,12 @@
       return true;
     }catch(_){_resultAcking.delete(key);return false;}
   }
-  function acknowledgeResultAfterPaint(row){
+  function acknowledgeResultAfterPaint(row,stillVisible=()=>true){
     if(!row||document.hidden)return;
     // Two frames ensure the result DOM has crossed layout/paint before the
     // durable acknowledgement is sent. Merely opening/focusing never calls it.
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(!document.hidden)void acknowledgeRenderedResult(row);
+      if(!document.hidden&&stillVisible())void acknowledgeRenderedResult(row);
     }));
   }
   function acknowledgeForegroundTerminalResult(frame){
@@ -3412,7 +3411,7 @@
     if(!modal||!frame.dataset.ready||!isForegroundTermFrame(frame)||document.hidden)return;
     const style=getComputedStyle(modal);
     if(style.display==='none'||style.visibility==='hidden'||!frame.getClientRects().length)return;
-    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid));
+    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid),()=>isForegroundTermFrame(frame));
   }
   async function loadHist(sid){
     const m=document.getElementById('histModal'); if(!m)return;
@@ -3687,7 +3686,7 @@
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
       // wsFocusTerm(伸进 xterm textarea),board 用 focusTerm(main 的通用聚焦)。
-      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('button')||ev.target.closest('a'))return;
+      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('.workspace-panel')||ev.target.closest('button')||ev.target.closest('a'))return;
         const act=activeTerminalFrame();
         if(act) document.body.classList.contains('surface-mode')?wsFocusTerm(act):focusTerm(act); }); }
     return m;
@@ -3937,7 +3936,7 @@
     if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
     menu.hidden=true; }
 
-  function activeTerminalFrame(){const m=document.getElementById('termModal');return window.StrayForkUI?.selected()?StrayForkUI.frame():m?.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(m.dataset.sid||'')}"]`);}
+  function activeTerminalFrame(){if(window.StrayWorkspace?.isActive())return null;const m=document.getElementById('termModal');return window.StrayForkUI?.selected()?StrayForkUI.frame():m?.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(m.dataset.sid||'')}"]`);}
   function isForegroundTermFrame(f){
     const m=f&&f.closest&&f.closest('#termModal');
     return !!(m&&activeTerminalFrame()===f&&!f.classList.contains('off'));
@@ -4611,7 +4610,7 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return false;const url=targetUrl||r.url;if(isCodeReviewResource(r)){READER_TARGETS.delete(rid);if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});return true;}
+  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return false;const url=targetUrl||r.url;if(isCodeReviewResource(r)){READER_TARGETS.delete(rid);if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);window.StrayWorkspace?.deactivate();WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});return true;}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderIntent(card,{action:'close',rid});}
   function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderIntent(card,{action:'mode',mode:'hidden'});if(document.body.classList.contains('surface-mode'))restoreWorkSurfaceFocus();}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card),mode=s.mode==='focus'?'split':'focus';WORKBENCH.dispatch({type:'READER_MODE',card,mode});renderReader(card);saveReaderIntent(card,{action:'mode',mode});}
@@ -4672,10 +4671,10 @@
   // remembered by the native shell.  The multiplier leaves ample room for
   // same-millisecond open/hide transitions while staying a safe JS integer.
   let NATIVE_RESOURCE_ID='',NATIVE_RESOURCE_URL='',NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');
-  function readerViewCurrent(card,rid,token){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return WORKBENCH.isCurrent(token)&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
+  function readerViewCurrent(card,rid,token){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return !window.StrayWorkspace?.isActive()&&WORKBENCH.isCurrent(token)&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
   function hideNativeResource(){NATIVE_RESOURCE_TOKEN=WORKBENCH.invalidate('reader-visible');NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';const requestId=NATIVE_RESOURCE_TOKEN.requestId;try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer',{requestId}).catch(()=>{});}catch(_){}}
   function positionNativeResource(){const card=currentReaderCard(),r=readerDisplayResource(readerState(card).active),b=nativeResourceBounds(),requestId=NATIVE_RESOURCE_TOKEN.requestId;if(!b||!r||r.type!=='url'||NATIVE_RESOURCE_ID!==r.id||!WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN)||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',{...b,requestId}).catch(()=>{});}
-  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card)return;const same=NATIVE_RESOURCE_ID===rid&&NATIVE_RESOURCE_URL===r.url&&WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN),token=same?NATIVE_RESOURCE_TOKEN:(NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible')),requestId=token.requestId;const current=()=>readerViewCurrent(card,rid,token);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current()){NATIVE_RESOURCE_ID=rid;NATIVE_RESOURCE_URL=r.url;}}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
+  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card||window.StrayWorkspace?.isActive())return;const same=NATIVE_RESOURCE_ID===rid&&NATIVE_RESOURCE_URL===r.url&&WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN),token=same?NATIVE_RESOURCE_TOKEN:(NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible')),requestId=token.requestId;const current=()=>readerViewCurrent(card,rid,token);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current()){NATIVE_RESOURCE_ID=rid;NATIVE_RESOURCE_URL=r.url;}}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
   function showReaderResource(rid,noSave,forceReload){const r=readerDisplayResource(rid),card=r&&r.card_id;if(!r||currentReaderCard()!==card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid});document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
@@ -4835,7 +4834,7 @@
         `<span class="ts-reload" title="重启 Agent 并继续主卡；Codex 升级后用它切换到新 CLI" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'');
       const meta=inCurrentFamily?`主卡自身 · ${rootBand}${rootLive&&rootLive!==rootBand?' · '+rootLive:''}`:`${root.ws||'—'} · ${rootBand}`;
       const rootKey=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal(event,'${esc(rootSid)}')}`;
-      let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${workspaceEntry(root,meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
+      let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
         for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button><button class="tside-add tside-inherit" onclick="chooseSubcardContext(event,'${esc(rootSid)}')" title="${esc(t('ts_inherit_t','选择主卡或子卡继承'))}">${t('ts_inherit','＋ 继承')}</button></div>`;
@@ -4868,6 +4867,10 @@
   if(window.StrayWorkspace)StrayWorkspace.configure({
     origin:()=>ORIGIN,
     changed:()=>loadData().then(()=>refreshUI(true)),
+    current:()=>{const sid=document.getElementById('termModal')?.dataset.sid;return sid&&sid!==CHAT_SID?findRowForSid(sid):null;},
+    opening:()=>{hideNativeResource();window.StrayDeliveryMap?.deactivate();const sid=document.getElementById('termModal')?.dataset.sid;if(sid){renderTermSide(sid);renderTermRes(sid);}},
+    closed:()=>{if(!window.StrayDeliveryMap?.isActive())renderReader(currentReaderCard());},
+    conversation:()=>{const frame=activeTerminalFrame();if(frame){refitTermFrame(frame);acknowledgeForegroundTerminalResult(frame);document.body.classList.contains('surface-mode')?wsFocusTerm(frame):focusTerm(frame);}},
   });
   if(window.StrayDeliveryMap)StrayDeliveryMap.configure({
     origin:()=>ORIGIN,
@@ -4883,6 +4886,7 @@
       return false;
     },
     onStateChange:()=>{
+      if(StrayDeliveryMap.isActive())window.StrayWorkspace?.deactivate();
       const m=document.getElementById('termModal');
       if(m&&m.dataset.sid)renderTermSide(m.dataset.sid);
     },
@@ -5025,10 +5029,12 @@
       if(!button){button=document.createElement('button');button.className='fork-create';button.textContent='＋ fork';button.title='从当前会话 fork，共用当前工作区';button.onclick=()=>StrayForkUI.create();}
       if(button.nextElementSibling!==status)bar.insertBefore(button,status);
     }else button?.remove();
+    window.StrayWorkspace?.present();
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    window.StrayWorkspace?.present();
     if(changed)m.querySelector('.marked-panel').hidden=true;
     if(sid)WORKBENCH.rememberTerminal(terminalView(sid).key);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
@@ -5073,8 +5079,8 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f) return; if(_imeComposing){ return; }
-    requestAnimationFrame(()=>{ if(_imeComposing){ return; } try{
+  function focusTerm(f){ if(!f||window.StrayWorkspace?.isActive()) return; if(_imeComposing){ return; }
+    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayWorkspace?.isActive()){ return; } try{
     const d=f.contentDocument;
     if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
     const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
@@ -5100,7 +5106,7 @@
   // iframe 尚未加载时只记录 pending generation，由 load/setActiveTerm 消费；不再用
   // 80/250/600/1200ms 多轮定时 focus 干扰 NSTextInputContext。
   function wsFocusTerm(f,forceRebind){
-    if(!f||f.dataset.pending||_imeComposing)return false;
+    if(!f||f.dataset.pending||_imeComposing||window.StrayWorkspace?.isActive())return false;
     try{
       const d=f.contentDocument;
       if(!d){try{f.contentWindow&&f.contentWindow.focus();}catch(_){}return false;}

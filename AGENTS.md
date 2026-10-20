@@ -67,6 +67,9 @@ the behavior on current `main`.
   Manifest Cards reject legacy whole-Card merge/land commands; destructive close
   checks nested repos, stashes and local-only commits, and fails closed on unknown
   ownership or Git errors. Keep Git scans out of Hooks and dashboard hot reads.
+  The Workspace tab is a Card content view, not a Conversation or Workbench tab.
+  Keep terminal frames alive while it is visible; covered sessions cannot take
+  input focus or acknowledge unread results. A failed terminal cannot block it.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
