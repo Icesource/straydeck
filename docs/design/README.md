@@ -40,6 +40,7 @@ that defined competing lifecycle models were removed when DD-059 was written.
 | [DD-059](DD-059-card-and-agent-lifecycle.md) | The sole Card, Conversation, Runtime, Turn, Attention, deletion and family lifecycle model | **Implemented** |
 | [DD-060](DD-060-global-work-map.md) | AI-organized project goals, Card-family relations and one validated persistent snapshot | **Accepted — phase one implemented** |
 | [DD-061](DD-061-marked-ai-replies.md) | Pin a complete AI reply from the terminal to its stable Card | **Implemented in feature worktree** |
+| [DD-062](DD-062-manifest-workspaces.md) | Optional manifest snapshots, independent repository preparation and workspace panel | **Implemented in feature worktree; not deployed** |
 
 ## Template
 

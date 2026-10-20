@@ -634,6 +634,10 @@ Stop 仍须匹配持久 task_complete；旧 holder、旧 revision 与 helper tur
 | ＋ 继承 | 所选主卡或子卡的当前对话 | 新 Card、独立 worktree |
 | ＋ fork | 当前所选主会话或附属会话 | 同一 Card、共享 worktree |
 
+可选的多仓库工作区遵循 [DD-062](DD-062-manifest-workspaces.md)：清单快照和仓库登记
+归稳定 Card 所有。子卡记录所选来源卡已提交的仓库起点，按需创建独立副本；附属
+fork 共用所属卡的登记。外层 worktree 干净不能作为整个工作区的交付或安全删除证明。
+
 继承创建由 `/api/new-session` 的 `inherit_context=true` 表达，来源只能是受管、active
 Codex 来源卡当前持久 Conversation 的真实 rollout。界面将所选稳定 Card id 作为
 `parent` 传给已有创建命令；服务端沿用来源卡分支与固定启动命令，组织归属仍展平到

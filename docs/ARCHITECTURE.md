@@ -94,6 +94,14 @@ The content pipeline and runtime control plane have different ownership:
 - `cache/control-plane.sqlite` owns runtime identity and transitions. Its current
   Session-shaped schema is migration debt; DD-059 splits Conversation, Runtime,
   Turn and external AgentAlias.
+- [DD-062](design/DD-062-manifest-workspaces.md) adds optional project manifests.
+  `_card_workspace.py` owns immutable snapshots and per-Card repository records
+  in that same SQLite store; `_workspace_git.py` owns bounded Git operations.
+  `_workspace_api.py`, `_workspace_cli.py` and `workspace-ui.js` adapt the same
+  commands and read model. Child Cards prepare independent nested repos from
+  captured source commits; in-card forks share the Card. Reads of visible repos
+  use a short cache, while dashboard summaries use SQLite only. This does not
+  replace the existing workspace grouping used by the content pipeline.
 - A Card's `parent_id` is task organization, not Git delivery authority. A
   sub-card is a normal Agent session in an isolated worktree: the user's later
   instruction may merge it back through the cockpit or push a confirmed

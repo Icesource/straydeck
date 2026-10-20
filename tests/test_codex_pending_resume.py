@@ -167,7 +167,10 @@ def test_new_card_pins_codex_home_command_without_overriding_wrapper(tmp_path, m
                         lambda key, reserved, proc: {**reserved, 'pid': proc.pid})
     monkeypatch.setattr(serve.time, 'sleep', lambda _seconds: None)
     launched = []
-    def popen(args, **_kwargs):
+    real_popen = serve.subprocess.Popen
+    def popen(args, **kwargs):
+        if args[0] != '/bin/ttyd':
+            return real_popen(args, **kwargs)
         launched.append(args[-1])
         return SimpleNamespace(pid=1234)
     monkeypatch.setattr(serve.subprocess, 'Popen', popen)

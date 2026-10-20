@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -649,6 +649,8 @@ class Store:
                 )
                 from _fork_sessions import install_schema
                 install_schema(con)
+                from _card_workspace import migrate as migrate_workspaces
+                migrate_workspaces(con)
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 version = SCHEMA_VERSION
             if version < 2:
@@ -1351,6 +1353,13 @@ class Store:
                     con.execute("UPDATE cards SET launcher='codex' WHERE agent='codex'")
                 con.execute("PRAGMA user_version=19")
                 version = 19
+            if version < 20:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                from _card_workspace import migrate as migrate_workspaces
+                migrate_workspaces(con)
+                con.execute("PRAGMA user_version=20")
+                version = 20
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"

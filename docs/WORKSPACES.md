@@ -1,0 +1,75 @@
+# 清单工作区
+
+项目根目录存在 `.workspace.yaml` 时，新卡会保存一份固定清单。清单只描述项目
+仓库和目录；卡片、会话、分支起点等运行信息由 Stray 自己保存。没有清单的目录
+继续使用原有工作方式。
+
+## 在界面中使用
+
+点击看板上的工作目录名称，或工作面左侧主卡的目录／状态文字，打开工作区面板。
+已接入的子卡右侧会显示已启用仓库数量，点击也可打开面板。
+
+- 顶部切换主卡或子卡，查看它各自的副本。
+- 左侧显示项目目录，支持“已启用”“有改动”筛选；历史仓库默认隐藏。
+- 选择未启用仓库后点击“启用”。有来源卡时使用来源提交；没有来源时填写明确的远端分支。
+- 选择已启用仓库，查看分支、提交、源码入口及已暂存／未暂存／未跟踪文件，点击文件看 diff。
+- “刷新”重新检查本地 Git 状态；不会自动 fetch。领先／落后只表示本地已知的上游状态。
+
+已有卡点击“接入工作区”，指定清单完整路径即可登记同组卡各自目录中现存的仓库。
+接入保留原有分支和未提交改动；路径或仓库地址不匹配时显示错误，需先人工核对。
+清单不会动态更新已接入的卡。
+
+## 在 Agent 中使用
+
+```bash
+stray workspace show
+stray repo ensure failover
+stray repo ensure pandora-sar --base feature/warmup
+stray repo ensure --group client --base pandora-sar=feature/warmup --base application-warmup=main
+```
+
+从普通终端调用时，使用 `--card <card_id>` 明确指定卡片。`--json` 返回同一接口的
+结构化结果。接入旧卡可用：
+
+```bash
+stray workspace attach --card <card_id> --manifest /path/to/.workspace.yaml
+```
+
+“＋ 子卡”和“＋ 继承”都拥有独立目录。创建时记录来源卡已启用仓库的 HEAD，
+实际副本按需准备；后来才启用的仓库，在子卡首次准备时读取来源。未提交改动不会复制。
+卡内“＋ fork”共用所属卡的目录。
+`--base` 只用于来源卡尚无该仓库的情况，不覆盖已记录的提交。命令等待准备完成后
+返回；按组启用途中失败时，前面成功的仓库会保留，可直接重试。
+
+新准备的子仓库没有对来源卡 Git objects 的持久依赖。准备完成后，来源卡继续开发
+不会改变子卡的文件或索引。准备命令不会推送；交付仍由用户指定仓库和目标分支。
+旧的整卡合并入口不适用于清单工作区。
+
+## 最小清单
+
+```yaml
+schema_version: 1
+name: "Example workspace"
+repositories:
+  server:
+    path: "server"
+    url: "ssh://git@example.com/team/server.git"
+    description: "服务端"
+    components:
+      api:
+        path: "src/api"
+```
+
+`path` 相对工作区根目录；组件路径相对所属仓库。仓库目录需在外层 Git 中被忽略。
+嵌套独立仓库还必须声明 `parent: <仓库标识>`，并被该父仓库忽略。组件只用于展示
+源码入口，不会创建另一个 Git 仓库。可选 `archived: true` 标识历史仓库。
+仓库组必须声明 `selection: "explicit"` 和 `repositories: [...]`。
+
+YAML 采用简单数据子集：唯一字符串键、普通映射与列表、`true`／`false` 布尔值；
+不接受多文档、锚点、别名、合并键及自定义标签。建议字符串加引号。
+
+删除子卡前会检查内层仓库。未提交文件、stash 或只保存在该副本的提交需要明确确认；
+目录身份不明、未登记仓库或 Git 检查失败时拒绝清理，不能用 force 绕过。
+本期不提供自动归档回收或跨仓库合并。
+
+设计与接口契约见 [DD-062](design/DD-062-manifest-workspaces.md)。

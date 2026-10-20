@@ -375,7 +375,8 @@ class SubcardAPI:
             identity = self._subcard_identity(parent)
             parent_card = identity.get("card") or {}
             parent = identity.get("current_sid") or parent
-            cwd = parent_card.get("worktree") or self._subcard_cwd(parent)
+            cwd = (parent_card.get("worktree") or parent_card.get("cwd")
+                   or self._subcard_cwd(parent))
             if not cwd or not os.path.isdir(cwd):
                 return (409, {"error": "parent_worktree_unavailable",
                               "hint": "无法确认父卡工作目录，未创建子卡；请先恢复父卡工作区"})
@@ -461,20 +462,6 @@ class SubcardAPI:
         child_env = S._terminal_child_env({
             k: v for k, v in os.environ.items() if not k.startswith("ZELLIJ")
         })
-        if origin:
-            flags = child_agent.fork_flags(origin["source_session_id"], cwd=wt_path,
-                                           identity=ident or None)
-            if prompt:
-                flags.append(prompt)
-        else:
-            flags = child_agent.start_flags(child_sid, identity=ident or None,
-                                            prompt=prompt or None)
-        agent_parts = [launcher, *flags]
-        inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
-                 + " " + shlex.quote(wt_path) + base_arg + " 2>/dev/null || git -C " + shlex.quote(main_repo)
-                 + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
-                 + shlex.quote(wt_path) + " && exec "
-                 + " ".join(shlex.quote(p) for p in agent_parts))
         control = S._control_store()
         control_created = None
         if control is not None:
@@ -503,6 +490,30 @@ class SubcardAPI:
             "attempt_id": control_created["attempt_id"],
             "generation": control_created["generation"],
         } if control_created else {})
+        if control_created:
+            import _workspace_api
+            try:
+                if _workspace_api.launch(control, control_created["card_id"], cwd=cwd,
+                                         source=parent_card.get("id")):
+                    ident += _workspace_api.prompt(control, control_created["card_id"])
+            except _workspace_api.WorkspaceError as error:
+                control.advance_attempt(control_created["attempt_id"], control_created["generation"],
+                                        "failed", error_code=error.code, error_detail=str(error))
+                return (error.status, {"error": error.code, "hint": str(error), **control_payload})
+        if origin:
+            flags = child_agent.fork_flags(origin["source_session_id"], cwd=wt_path,
+                                           identity=ident or None)
+            if prompt:
+                flags.append(prompt)
+        else:
+            flags = child_agent.start_flags(child_sid, identity=ident or None,
+                                            prompt=prompt or None)
+        agent_parts = [launcher, *flags]
+        inner = ("git -C " + shlex.quote(main_repo) + " worktree add -b " + shlex.quote(branch)
+                 + " " + shlex.quote(wt_path) + base_arg + " 2>/dev/null || git -C " + shlex.quote(main_repo)
+                 + " worktree add " + shlex.quote(wt_path) + " 2>/dev/null ; cd "
+                 + shlex.quote(wt_path) + " && exec "
+                 + " ".join(shlex.quote(p) for p in agent_parts))
         inner = S._with_terminal_identity(
             inner,
             card_id=str(control_payload.get("card_id") or ""),
@@ -1264,6 +1275,18 @@ class SubcardAPI:
                         if j.get("sub_sid") == msid), None)
         if not job:
             return self._reply(404, {"error": "找不到合并任务"})
+        # A queued legacy job can predate attaching the workspace manifest.
+        # Resolve the job's real child, including when a separate merge SID was
+        # passed, before the old outer-repository fast-forward path.
+        control = S._control_store()
+        if control:
+            workspace = S._workspace_api.service(control)
+            identity = self._subcard_identity(job["sub_sid"])
+            if identity.get("card_id") and workspace.binding(identity["card_id"]):
+                return self._reply(409, {
+                    "error": "workspace_delivery_not_supported",
+                    "hint": "该卡已接入多仓库工作区，请按明确目标逐仓交付。",
+                })
         main_repo, target = job["main_repo"], job["target_branch"]
         sub_branch = "worktree-" + (job.get("sub_slug") or "")
         if S._worktree._git(main_repo, "rev-parse", "--verify", "--quiet", sub_branch) is None:

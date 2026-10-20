@@ -46,6 +46,8 @@ board or Option-1 for the work surface.
 - Reopens each session in its card with an embedded terminal.
 - Splits work into isolated git-worktree sub-cards; merge them back or let them
   push an explicit MR/source branch when you ask.
+- Uses an optional [workspace manifest](docs/WORKSPACES.md) to prepare independent
+  repositories on demand and inspect their branches, changes and diffs together.
 - Provides a global Mac work surface, board, attention island and desktop pet.
 
 `tmux` and `ttyd` are optional but required for embedded terminals and
