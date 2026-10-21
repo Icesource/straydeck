@@ -8,6 +8,7 @@
     "core:window:allow-start-dragging",
     "allow-get-base-url",
     "allow-island-resize",
+    "allow-hide-companion",
     "allow-open-work-surface",
     "allow-summon-work-surface",
     "allow-close-work-surface",

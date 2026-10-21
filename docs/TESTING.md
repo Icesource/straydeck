@@ -162,6 +162,31 @@ Current structural follow-ups:
   lifecycle change;
 - wire `bin/check` into CI once a repository runner is available.
 
+## Native companion visibility
+
+From an isolated checkout, build the debug shell and connect it to an already
+running isolated serve (the example uses port `19878`). Keep production's
+binary, port and hotkeys untouched:
+
+```bash
+cargo build --features custom-protocol --manifest-path desktop/src-tauri/Cargo.toml
+env STRAY_DESKTOP_INSTANCE=visibility-check STRAY_DESKTOP_ROLE=overlay \
+  STRAY_DESKTOP_MANAGE_SERVE=0 STRAY_PORTS=19878 \
+  STRAY_DESKTOP_VISIBILITY_PROBE=1 \
+  STRAY_HK_WORK=Ctrl+Alt+Shift+Digit7 STRAY_HK_ISLAND=Ctrl+Alt+Shift+Digit8 \
+  STRAY_HK_DASH=Ctrl+Alt+Shift+Digit9 STRAY_HK_RELOAD=Ctrl+Alt+Shift+KeyU \
+  desktop/src-tauri/target/debug/stray-desktop
+```
+
+The debug-only probe requires a `visibility-*` namespace and an external,
+non-production serve. It posts a real AppKit right-click to the pet, invokes
+both pages' Hide buttons through WKWebView IPC, checks native visibility and
+tray checkmarks, then exercises resize/reload while hidden and the shared
+tray/hotkey restoration commands. Success ends with `[visibility-probe] ALL PASS`.
+It closes its own Overlay/Board pair and leaves the external serve running.
+This complements `desktop/tests/cockpit/pet.spec.js` and
+`desktop/tests/island/island.spec.js`; it does not replace full-screen/IME tests.
+
 ## Hook performance regression
 
 High-frequency hook tests protect behavior and process shape rather than using

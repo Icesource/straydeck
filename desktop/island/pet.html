@@ -42,6 +42,14 @@
   .pet[data-kind="wisdom"] .balloon{background:#fef9e0}.pet[data-kind="wisdom"] .balloon::before{border-bottom-color:#fef9e0}.pet[data-kind="wisdom"] .lead{color:var(--needs)}
   .pet[data-kind="rest"] .balloon{background:#e6f9ee}.pet[data-kind="rest"] .balloon::before{border-bottom-color:#e6f9ee}.pet[data-kind="rest"] .lead{color:var(--rest)}
   .pet[data-kind="curiosity"] .balloon{background:#fdeef5}.pet[data-kind="curiosity"] .balloon::before{border-bottom-color:#fdeef5}.pet[data-kind="curiosity"] .lead{color:var(--curiosity)}
+  .pet-menu{position:fixed;z-index:10;min-width:140px;padding:5px;border:1px solid rgba(255,255,255,.14);
+    border-radius:9px;background:#202127;box-shadow:0 4px 18px rgba(0,0,0,.3);color:#e6e7eb}
+  .pet-menu[hidden]{display:none}
+  .pet-menu button{display:block;width:100%;padding:7px 10px;border:0;border-radius:5px;text-align:left;
+    background:transparent;color:inherit;font:12px/1.5 var(--sans);cursor:pointer}
+  .pet-menu button:hover,.pet-menu button:focus-visible{outline:0;background:rgba(86,211,182,.15)}
+  .pet-menu button:disabled{opacity:.55;cursor:default}
+  .pet-menu .error{max-width:180px;margin:4px 10px;color:#ffb454;font-size:11px}
 </style>
 </head>
 <body>
@@ -54,6 +62,10 @@
       <button class="source" id="source" hidden title="查看来源">↗</button>
     </section>
   </main>
+  <div class="pet-menu" id="pet-menu" role="menu" aria-label="桌宠" hidden>
+    <button id="hide-pet" role="menuitem">隐藏桌宠</button>
+    <div class="error" id="hide-error" role="alert" hidden>隐藏失败，请重试</div>
+  </div>
 <script>
   const TAURI=window.__TAURI__;
   const invoke=(command,args={})=>TAURI&&TAURI.core?TAURI.core.invoke(command,args):Promise.reject(new Error('native bridge unavailable'));
@@ -113,6 +125,28 @@
   document.getElementById('balloon').addEventListener('click',nextTip);
   document.getElementById('chat').addEventListener('click',openChat);
   source.addEventListener('click',event=>{event.stopPropagation();if(sourceUrl)invoke('open_external',{url:sourceUrl});});
+
+  // Keep the menu inside the small transparent panel, including right-clicks
+  // near its bottom/right edges. The native window owns whether the pet is hidden.
+  const menu=document.getElementById('pet-menu'),hidePet=document.getElementById('hide-pet');
+  const hideError=document.getElementById('hide-error');
+  function closeMenu(){menu.hidden=true;hideError.hidden=true;}
+  pet.addEventListener('contextmenu',event=>{
+    event.preventDefault();event.stopPropagation();clearTimeout(catClickTimer);
+    hideError.hidden=true;menu.hidden=false;
+    menu.style.left=Math.max(6,Math.min(event.clientX,innerWidth-menu.offsetWidth-6))+'px';
+    menu.style.top=Math.max(6,Math.min(event.clientY,innerHeight-menu.offsetHeight-6))+'px';
+    hidePet.focus({preventScroll:true});
+  });
+  document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target))closeMenu();},true);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){event.preventDefault();closeMenu();}});
+  window.addEventListener('blur',closeMenu);
+  hidePet.addEventListener('click',async event=>{
+    event.stopPropagation();hidePet.disabled=true;hideError.hidden=true;
+    try{await invoke('hide_companion');closeMenu();}
+    catch(_){hideError.hidden=false;menu.style.top=Math.min(parseFloat(menu.style.top),innerHeight-menu.offsetHeight-6)+'px';}
+    finally{hidePet.disabled=false;}
+  });
 
   // Reuse the work-surface/island two-phase native drag. startDragging and
   // setMovableByWindowBackground are unreliable on a borrowed non-activating

@@ -11,6 +11,7 @@ pub mod desktop_bus;
 pub mod desktop_role;
 pub mod feed;
 pub mod host;
+mod overlay_visibility;
 pub mod platform;
 pub mod tray;
 
@@ -485,7 +486,9 @@ pub fn run() {
                     if shortcut_capabilities.owns_work_hotkey && shortcut == &hk_work {
                         let _ = app.emit_to(ISLAND_LABEL, "island-open-top", ());
                     } else if shortcut_capabilities.owns_island_hotkey && shortcut == &hk_island {
-                        let _ = app.emit_to(ISLAND_LABEL, "island-toggle-l3", ());
+                        if let Err(error) = overlay_visibility::toggle_island(app) {
+                            eprintln!("[island] cannot toggle visibility: {error}");
+                        }
                     } else if shortcut_capabilities.owns_dash_hotkey && shortcut == &hk_dash {
                         if shortcut_role == DesktopRole::Board {
                             open_dashboard_local(app, None);
@@ -512,6 +515,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_base_url,
             island_resize,
+            overlay_visibility::hide_companion,
             open_work_surface,
             summon_work_surface,
             close_work_surface,
@@ -720,6 +724,7 @@ pub fn run() {
 
             if capabilities.owns_tray_feed {
                 tray::build(&handle, widget_on)?;
+                overlay_visibility::install_probe(&handle);
                 let bands = feed::Feed::spawn(handle.clone(), base_url);
                 app.manage(feed::SharedBands(bands));
             }

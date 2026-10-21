@@ -57,6 +57,34 @@ async function mount(page, { data = DATA, live = LIVE, workbench } = {}) {
   await page.waitForFunction(() => document.querySelector('#spectrum')?.children.length > 0);
 }
 
+test('island hide button is available in each layer without expanding, dragging or opening a Card', async ({ page }) => {
+  await mount(page);
+  const hide = page.getByRole('button', { name: '隐藏灵动岛' });
+  for (const [level, width] of [[1, 320], [2, 420], [3, 548]]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.evaluate(lv => { window.__island.setLevel(lv); document.body.classList.add('widget'); }, level);
+    await expect(hide).toBeVisible();
+    const position = await hide.boundingBox();
+    expect(position.x + position.width).toBeLessThanOrEqual(width);
+    expect(position.y).toBeLessThan(20);
+    await hide.click();
+    expect(await page.evaluate(() => window.__island.getLevel())).toBe(level);
+  }
+  const commands = await page.evaluate(() => window.__MOCK_CALLS.filter(call => call.cmd !== 'island_resize'));
+  expect(commands.filter(call => call.cmd === 'hide_companion')).toHaveLength(3);
+  expect(commands.some(call => /drag_|work_surface|open_dashboard/.test(call.cmd))).toBe(false);
+
+  // An IPC failure keeps the action available for retry instead of pretending
+  // the native window is hidden just because a DOM flag changed.
+  await page.evaluate(() => {
+    const invoke = window.__MOCK_INVOKE;
+    window.__MOCK_INVOKE = (cmd, args) => cmd === 'hide_companion' ? Promise.reject(new Error('native failure')) : invoke(cmd, args);
+  });
+  await hide.click();
+  await expect(hide).toBeEnabled();
+  await expect(hide).toHaveAttribute('title', '隐藏失败，请重试');
+});
+
 test('L1 主卡条有可读基线,并随子卡数自动伸长包住所有状态点', async ({ page }) => {
   const children = Array.from({ length: 8 }, (_, i) => ({
     id: `child-${i}`, name: `子卡${i + 1}`, parent_id: 'root', sessions: [`child-sid-${i}`],
