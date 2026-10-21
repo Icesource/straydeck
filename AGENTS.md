@@ -303,6 +303,10 @@ the behavior on current `main`.
 - Native `make_*` and `configure_*` helpers configure only.  They must never
   show, order, activate or focus a window.  Visibility belongs to explicit
   `show_*`/`hide_*` lifecycle operations.
+- Pet and island hiding is independent, session-local native window visibility.
+  Tray checkmarks project that visibility; Opt-2/tray activation can explicitly
+  restore the island. Geometry/resize, reload and feed updates must never show
+  a hidden companion, and native hover must ignore its old window rectangle.
 - Work-surface dialogs and their backdrops are internal hit regions even when
   mounted under `body`. The global capture-phase outside-click handler must
   exclude them before any native peek/hide command; closing a chooser must

@@ -3,13 +3,13 @@
 //! * Adaptive title driven by [`BandState`]: `⚠N` (warm) / `◐M` (soft) / icon-
 //!   only (quiet). See [`crate::bands`] for why the glyph (not color) carries
 //!   urgency — macOS renders the status-item title in the system menu-bar color.
-//! * Left-click → toggle the always-on island's L3 mind-map.
-//! * Right-click → the app menu (open dashboard / rebuild+restart / quit).
+//! * Left-click → show the island or toggle its L3 mind-map.
+//! * Right-click → the app menu, including independent island/pet visibility.
 
 use crate::bands::BandState;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 fn submit_restart() {
     let Some(repo) = std::env::var_os("STRAY_REPO_ROOT") else {
@@ -45,11 +45,20 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let restart_item = MenuItem::with_id(app, "restart", "重新构建并重启…", true, None::<&str>)?;
+    let (island_item, pet_item) = crate::overlay_visibility::menu_items(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 claude-stray", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open_item, &widget_item, &restart_item, &sep, &quit_item],
+        &[
+            &open_item,
+            &island_item,
+            &pet_item,
+            &widget_item,
+            &restart_item,
+            &sep,
+            &quit_item,
+        ],
     )?;
     // 切换小组件模式时回写勾选态(tauri 不自动翻)。
     let wi = widget_item.clone();
@@ -68,6 +77,16 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => crate::request_dashboard(app, None),
+            "show-island" | "show-pet" => {
+                let label = if event.id().as_ref() == "show-island" {
+                    crate::ISLAND_LABEL
+                } else {
+                    crate::PET_LABEL
+                };
+                if let Err(error) = crate::overlay_visibility::toggle(app, label) {
+                    eprintln!("[tray] cannot toggle {label}: {error}");
+                }
+            }
             "widget" => {
                 // 读 WidgetMode 真状态翻转(不读菜单 checked —— muda 在 macOS 上点击会自动翻它,
                 // 再 !is_checked() 就翻回去了 = 净零没反应)。
@@ -90,10 +109,9 @@ pub fn build(app: &AppHandle, widget_on: bool) -> tauri::Result<()> {
                 ..
             } = event
             {
-                // 左键托盘 = 切灵动岛 L3 脑图(岛常驻)。
-                let _ = tray
-                    .app_handle()
-                    .emit_to(crate::ISLAND_LABEL, "island-toggle-l3", ());
+                if let Err(error) = crate::overlay_visibility::toggle_island(tray.app_handle()) {
+                    eprintln!("[tray] cannot show island: {error}");
+                }
             }
         })
         .build(app)?;

@@ -6,6 +6,7 @@ fn main() {
     const COMMANDS: &[&str] = &[
         "get_base_url",
         "island_resize",
+        "hide_companion",
         "open_work_surface",
         "summon_work_surface",
         "close_work_surface",

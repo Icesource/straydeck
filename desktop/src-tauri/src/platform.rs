@@ -163,6 +163,22 @@ unsafe fn post_test_mouse_event(window_number: i64, event_type: u64, point: NSPo
     let _: () = msg_send![app, postEvent: event atStart: objc::runtime::NO];
 }
 
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub(crate) fn probe_pet_right_click(win: &tauri::WebviewWindow) {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(ptr) = win.ns_window() else { return };
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let number: i64 = msg_send![ptr as *mut Object, windowNumber];
+        let point = NSPoint { x: 40.0, y: 35.0 };
+        post_test_mouse_event(number, 3, point); // rightMouseDown
+        post_test_mouse_event(number, 4, point); // rightMouseUp
+    }
+}
+
 /// Debug-only native acceptance probe for the global pet.
 ///
 /// Unlike Playwright, this travels through AppKit -> NSPanel -> WKWebView before
@@ -1036,6 +1052,10 @@ fn emit_island_hover(app: &tauri::AppHandle, prev: &std::sync::atomic::AtomicBoo
     let info = (|| {
         let cur = app.cursor_position().ok()?;
         let win = app.get_webview_window(crate::ISLAND_LABEL)?;
+        if !win.is_visible().unwrap_or(false) {
+            prev.store(false, Ordering::Relaxed);
+            return None;
+        }
         let p = win.outer_position().ok()?;
         let s = win.outer_size().ok()?;
         let scale = win.scale_factor().unwrap_or(2.0);
@@ -1128,9 +1148,9 @@ struct NSRect {
 
 /// Smoothly resize+recenter the island to (w,h) logical points, anchored at the
 /// top-center of its screen, using NSWindow's native animated `setFrame:`. This
-/// is what makes the L1↔L2↔L3 morph feel silky instead of a hard snap. Also makes
-/// the panel key while expanded so WKWebView mouse-tracking (row :hover) works —
-/// a background non-activating panel otherwise gets no hover.
+/// is what makes the L1↔L2↔L3 morph feel silky instead of a hard snap. Geometry
+/// never changes visibility or focus: feed/hover updates may resize a hidden
+/// panel, but only an explicit user show command can bring it back.
 #[cfg(target_os = "macos")]
 pub fn island_set_frame(
     win: &tauri::WebviewWindow,
@@ -1178,7 +1198,6 @@ pub fn island_set_frame(
         // 不再 makeKeyWindow:行高亮已用 JS .jshover(全局 mouseMoved + elementFromPoint)实现,
         // 不靠 :hover;而岛抢 key 会让工作面失焦 → 触发失焦收起。岛保持永不抢焦点。
         let _ = expanded;
-        let _: () = msg_send![ns, orderFrontRegardless];
     }
 }
 

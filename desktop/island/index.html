@@ -32,6 +32,12 @@
   body.widget{cursor:move}
   body.widget .island{border-radius:18px}
   body.widget .row,body.widget .leaf,body.widget .rdash,body.widget .ldash,body.widget .l3link{cursor:pointer}
+  .hide-island{position:absolute;right:9px;top:8px;z-index:2;width:23px;height:23px;padding:4px;
+    display:grid;place-items:center;border:0;border-radius:6px;background:transparent;
+    color:var(--ink-faint);cursor:pointer}
+  .hide-island:hover,.hide-island:focus-visible{background:rgba(255,255,255,.08);color:var(--ink)}
+  .hide-island:disabled{opacity:.5;cursor:default}
+  .island[data-level="3"] .hide-island{top:12px}
 
   /* 内容过渡和窗口 resize(island_set_frame 里设了 0.3s)同时长、同 ease,不用 spring 过冲
      —— 过冲会被窗口 overflow:hidden 裁掉、看着顿。三者同步 = 丝滑。 */
@@ -42,7 +48,7 @@
 
   /* L1 · 注意力光谱。主卡是上排短条，子卡在各自主卡下方用小点显示；
      子卡不再冒充主卡撑大计数。 */
-  .L1{display:flex;align-items:center;gap:11px;padding:9px 15px;white-space:nowrap;justify-content:center}
+  .L1{display:flex;align-items:center;gap:11px;padding:9px 43px 9px 15px;white-space:nowrap;justify-content:center}
   .spectrum{display:flex;align-items:flex-start;gap:3px}
   /* 22px 是主卡的呼吸灯基线；grid 列由下排子卡点的内在宽度撑开，
      主条 width:100% 随之伸长，不会再出现「点溢出主条」。 */
@@ -68,7 +74,7 @@
 
   /* L2 · 抬眼(单行) */
   .L2{padding:10px 12px 11px}
-  .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 4px 7px;display:flex;align-items:center;gap:8px}
+  .L2 .ttl{font-size:11px;color:var(--ink-faint);letter-spacing:.06em;padding:0 29px 7px 4px;display:flex;align-items:center;gap:8px}
   .L2 .ttl .chips{margin-left:auto;display:flex;gap:6px;font-size:11px}
   .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--ink-faint)}
   .chip.n{color:var(--needs)} .chip.v{color:var(--review)} .chip.r{color:var(--run)}
@@ -89,7 +95,7 @@
 
   /* L3 · 完整脑图(单行,最全) */
   .L3{padding:13px 15px 14px}
-  .L3 .h{display:grid;grid-template-columns:1fr repeat(4,max-content);align-items:center;gap:10px;padding-bottom:10px;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
+  .L3 .h{display:grid;grid-template-columns:1fr repeat(4,max-content);align-items:center;gap:10px;padding:0 25px 10px 0;margin-bottom:4px;border-bottom:.5px solid var(--hair-soft)}
   .L3 .h .all{font-size:12px;font-weight:500;white-space:nowrap}
   .L3 .h .sum{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:9px;font-size:11.5px}
   .L3 .h .sum{color:var(--ink-dim)}
@@ -158,6 +164,7 @@
 </head>
 <body>
   <div class="island" id="island" data-level="1">
+    <button class="hide-island" id="hide-island" aria-label="隐藏灵动岛" title="隐藏灵动岛 · ⌥2 或菜单栏可重新显示"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
     <div class="layer L1">
       <div class="spectrum" id="spectrum"></div>
       <div class="head" id="head"></div>
@@ -444,10 +451,19 @@
     }
   }
   document.getElementById('island').addEventListener('click', e=>{
-    if(e.target.closest('.pin')) return; // 图钉自己处理
+    if(e.target.closest('button')) return;
     if(e.target.closest('.l3link')){ setLevel(level===3?1:3); return; }
     if(e.target.closest('.row')||e.target.closest('.leaf')||e.target.closest('.rdash')||e.target.closest('.ldash')) return;
     if(level===1) setLevel(3); // 点击兜底:展开即主子卡
+  });
+  document.getElementById('hide-island').addEventListener('click',async e=>{
+    e.stopPropagation();const button=e.currentTarget;button.disabled=true;
+    clearTimeout(_collapseT);clearJsHover();
+    try{
+      await invoke('hide_companion');
+      button.title='隐藏灵动岛 · ⌥2 或菜单栏可重新显示';
+    }catch(_){button.title='隐藏失败，请重试';}
+    finally{button.disabled=false;}
   });
   // 图钉:钉住 = 展开后不收起(hover 移开 / 点别处都不收),再点解除。
   document.getElementById('l3pin').addEventListener('click', e=>{

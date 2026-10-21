@@ -15,11 +15,56 @@ test('global pet owns the native commands used by every interaction', () => {
     'allow-get-base-url',
     'allow-open-work-surface',
     'allow-open-dashboard',
+    'allow-hide-companion',
     'allow-drag-begin',
     'allow-drag-to',
   ]) {
     expect(capability.permissions).toContain(permission);
   }
+});
+
+test('pet context menu stays in the panel and hides only after choosing Hide', async ({ page }) => {
+  await page.setViewportSize({ width: 440, height: 172 });
+  await page.addInitScript(() => {
+    window.__PET_INVOKES = [];
+    window.__FAIL_HIDE = false;
+    window.__TAURI__ = { core: { invoke(command) {
+      window.__PET_INVOKES.push(command);
+      if (command === 'hide_companion' && window.__FAIL_HIDE) return Promise.reject(new Error('native failure'));
+      return Promise.resolve(command === 'get_base_url' ? 'http://pet.test' : undefined);
+    } } };
+    window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ tips: { tips: [
+      { text: '右键不会换一句。' },
+    ] } }) });
+  });
+  await page.goto(PET);
+  await expect(page.locator('#text')).toHaveText('右键不会换一句。');
+  await page.locator('#cat').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '隐藏桌宠' })).toBeVisible();
+  expect(await page.evaluate(() => window.__PET_INVOKES)).toEqual(['get_base_url']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  // Bottom-right right-click must not clip the command outside the tiny panel.
+  await page.locator('#pet').click({ button: 'right', position: { x: 423, y: 150 } });
+  const bounds = await page.getByRole('menu').boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.y).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(440);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(172);
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  await page.locator('#cat').click({ button: 'right' });
+  await page.evaluate(() => { window.__FAIL_HIDE = true; });
+  await page.getByRole('menuitem', { name: '隐藏桌宠' }).click();
+  await expect(page.getByRole('alert')).toHaveText('隐藏失败，请重试');
+  await expect(page.getByRole('menuitem')).toBeEnabled();
+  await page.evaluate(() => { window.__FAIL_HIDE = false; });
+  await page.getByRole('menuitem', { name: '隐藏桌宠' }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(page.locator('#text')).toHaveText('右键不会换一句。');
+  expect(await page.evaluate(() => window.__PET_INVOKES)).toEqual(['get_base_url', 'hide_companion', 'hide_companion']);
 });
 
 test('browser fallback keeps the pet speech visible without hover', async ({ page }) => {
