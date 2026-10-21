@@ -5,6 +5,7 @@ import pytest
 
 from test_manifest_workspace import env
 from _workspace_api import WorkspaceAPI
+from test_manifest_workspace import repository
 
 
 class Legacy:
@@ -78,3 +79,22 @@ def test_workspace_blocks_all_legacy_delivery_routes_but_plain_cards_keep_behavi
     plain = store.create_card(cwd=str(root), idempotency_key="plain-legacy")["card_id"]
     assert handler._handle_subcard_merge({"id": plain}) == (200, {"legacy_merge": True})
     assert handler._handle_subcard_close({"id": plain}) == (200, {"legacy_close": True})
+
+
+def test_add_http_contract_adoption_and_diff(env, tmp_path):
+    from test_manifest_workspace import git
+    svc, _, card, root, *_ = env
+    remote = repository(tmp_path / "extra")
+    git(root, "clone", "-q", remote.as_uri(), "other")
+    handler = Handler(svc)
+    status, view = handler._handle_workspace_add({"card": card, "url": remote.as_uri(), "adopt": "other"})
+    assert status == 200
+    row = next(r for r in view["repositories"] if r["id"] == view["added_repo"])
+    assert row["absolute_path"] == str(root / "other") and row["supplemental"]
+    (root / "other/README.md").write_text("supplemental diff\n")
+    handler.path = "/api/workspace/diff?" + urlencode({"card": card, "repo": row["id"], "path": "README.md"})
+    assert "+supplemental diff" in handler._handle_workspace_diff()[1]["diff"]
+    status, result = handler._handle_subcard_close({"id": card})
+    assert status == 409 and result["needs_confirm"]
+    for field in ("card", "url", "base", "adopt"):
+        assert handler._handle_workspace_add({"card": card, "url": remote.as_uri(), field: []})[0] == 400

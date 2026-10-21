@@ -31,6 +31,9 @@ def prompt(store, card_id):
         f"本卡根目录：{binding['root']}。需要源码仓时，先执行 "
         f"`stray repo ensure <仓库标识> --card {card_id}`；没有来源时用 "
         "`--base <明确的远端分支>`。`stray workspace show` 查看目录和已启用仓。"
+        "清单外仓库用 `stray repo add <Git URL> --base <明确的远端分支>`，"
+        "统一准备到本卡 external/ 下并登记；已有来源可省略 --base。"
+        "已有清单外仓库用 `stray repo add <Git URL> --adopt <卡内相对目录>` 原地接入。"
         "只在返回的本卡仓库目录内开发；继承起点仅含已提交代码。"
         "准备仓库不授予推送权限，交付目标仍按用户指令确定。"
     )
@@ -65,6 +68,10 @@ class WorkspaceAPI:
         return self._workspace_result(lambda: self._workspace_service().ensure(
             body.get("card"), body.get("repo"), group=body.get("group"),
             bases=body.get("bases"), allow_archived=body.get("allow_archived") is True))
+
+    def _handle_workspace_add(self, body):
+        return self._workspace_result(lambda: self._workspace_service().add(
+            body.get("card"), body.get("url"), base=body.get("base"), adopt=body.get("adopt")))
 
     def _handle_subcard_close(self, body):
         try:

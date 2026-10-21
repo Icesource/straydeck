@@ -70,6 +70,13 @@ the behavior on current `main`.
   The Workspace tab is a Card content view, not a Conversation or Workbench tab.
   Keep terminal frames alive while it is visible; covered sessions cannot take
   input focus or acknowledge unread results. A failed terminal cannot block it.
+  Supplemental repos use a family catalog outside the immutable manifest and
+  per-Card checkouts under ignored `external/<host>/<group>/<repo>/` paths.
+  `repo add --adopt` may retain an existing Card-relative path after verifying
+  Git identity, ignore rules and exclusive ownership. Discovery is diagnostic,
+  never automatic adoption. Extras share manifest repos' committed-tip
+  inheritance, independent copies, diff reads and destructive cleanup checks;
+  ignored directories are not disposable caches. Plain Cards remain unchanged.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline

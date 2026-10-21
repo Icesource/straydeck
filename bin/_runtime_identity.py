@@ -32,6 +32,7 @@ RUNTIME_SOURCE_FILES = (
     "bin/_card_activity.py",
     "bin/_workspace_manifest.py",
     "bin/_workspace_git.py",
+    "bin/_workspace_extras.py",
     "bin/_card_workspace.py",
     "bin/_workspace_api.py",
     "bin/workspace-ui.js",

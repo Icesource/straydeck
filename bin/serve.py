@@ -7965,6 +7965,7 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/new-session": "_handle_new_session",
         "/api/workspace/attach": "_handle_workspace_attach",
         "/api/workspace/ensure": "_handle_workspace_ensure",
+        "/api/workspace/add": "_handle_workspace_add",
         "/api/fork-sessions": "_handle_fork_sessions",
         "/api/card-command": "_handle_card_command",
         "/api/terminal-close": "_handle_terminal_close",

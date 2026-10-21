@@ -15,7 +15,8 @@ def main():
     workspace = sub.add_parser("workspace").add_subparsers(dest="action", required=True)
     repo = sub.add_parser("repo").add_subparsers(dest="action", required=True)
     show, attach, ensure = workspace.add_parser("show"), workspace.add_parser("attach"), repo.add_parser("ensure")
-    for command in (show, attach, ensure):
+    add = repo.add_parser("add", help="登记并准备清单外的补充仓库")
+    for command in (show, attach, ensure, add):
         command.add_argument("--card", default=os.environ.get("STRAY_CARD_ID") or
                              os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID"))
         command.add_argument("--json", action="store_true")
@@ -24,6 +25,9 @@ def main():
     ensure.add_argument("--group")
     ensure.add_argument("--base", action="append", default=[], help="分支，或组内 repo=分支；可重复")
     ensure.add_argument("--allow-archived", action="store_true")
+    add.add_argument("url", help="明确的 Git URL")
+    add.add_argument("--base", help="没有来源副本时使用的明确远端分支")
+    add.add_argument("--adopt", help="原地接入已有仓库；路径相对本卡工作区根目录")
     args = parser.parse_args()
     if not args.card:
         parser.error("请在 Stray 卡片中执行，或使用 --card 明确卡片；不会按 cwd 猜测")
@@ -35,6 +39,10 @@ def main():
         route = "/api/workspace/attach"
         if args.manifest:
             body["manifest"] = os.path.abspath(args.manifest)
+        data = json.dumps(body).encode()
+    elif args.action == "add":
+        route = "/api/workspace/add"
+        body.update(url=args.url, base=args.base, adopt=args.adopt)
         data = json.dumps(body).encode()
     else:
         route = "/api/workspace/ensure"
@@ -71,6 +79,13 @@ def main():
                   f"{state.get('branch') or ''}  {state.get('changed_files', '—')} 个改动")
             if row.get("error") or state.get("error"):
                 print("    " + (row.get("error") or state["error"]))
+        if result.get("added_repo"):
+            row = next(r for r in result["repositories"] if r["id"] == result["added_repo"])
+            print(f"补充仓库：{row['id']}\n开发目录：{row['absolute_path']}")
+        for row in result.get("unregistered", []):
+            print(f"  未登记：{row['path']}（用 repo add <URL> --adopt <相对目录> 接入）")
+        for error in result.get("discovery_errors", []):
+            print("  目录检查：" + error)
     return 0
 
 

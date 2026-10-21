@@ -57,6 +57,14 @@ async function setup(page, attached = true) {
         row.state = 'ready'; row.git = { ...git, files: [] };
         return ok({ ...structuredClone(window.__workspace), card_id: body.card });
       }
+      if (u.pathname === '/api/workspace/add') {
+        window.__commands.push(body);
+        if(window.__addFail){window.__addFail=false;return ok({hint:'请明确远端分支'},400);}
+        const row={id:'extra:tools',name:'mstest',path:body.adopt||'external/code.test/team/mstest',
+          url:body.url,supplemental:true,state:'ready',git:{...git},start:{requires_base:false}};
+        repositories.push(row); window.__workspace.unregistered=[];
+        return ok({...structuredClone(window.__workspace),card_id:body.card,added_repo:row.id});
+      }
       if (u.pathname === '/api/workspace') {
         const result = structuredClone(window.__workspace), card = u.searchParams.get('card');
         result.card_id = card;
@@ -141,6 +149,36 @@ test('switching Cards ignores old diff and inherited repositories need no guesse
   await expect(page.locator('.wp-prepare input')).toHaveCount(0);
   await page.locator('.wp-ensure').click();
   expect((await page.evaluate(() => __commands))[0].card).toBe('child');
+});
+
+test('supplemental repository form preserves retry inputs and displays actual path without another rail badge', async ({ page }) => {
+  await setup(page);
+  await page.getByRole('button', {name:'＋ 补充仓库',exact:true}).click();
+  await page.getByLabel('Git 仓库地址').fill('git@code.test:team/mstest.git');
+  await page.evaluate(()=>{__addFail=true;});
+  await page.getByRole('button',{name:'添加仓库',exact:true}).click();
+  await expect(page.locator('.wp-error')).toContainText('请明确远端分支');
+  await expect(page.getByLabel('Git 仓库地址')).toHaveValue('git@code.test:team/mstest.git');
+  await page.getByLabel('起始分支',{exact:true}).fill('feature/testing');
+  await page.getByRole('button',{name:'重试',exact:true}).click();
+  await expect(page.locator('.wp-detail h3')).toHaveText('mstest');
+  await expect(page.locator('.wp-detail')).toContainText('/workspace/hsf/external/code.test/team/mstest');
+  await expect(page.locator('[data-repo="extra:tools"]')).toContainText('补充仓库');
+  expect((await page.evaluate(()=>__commands))[1]).toEqual({card:'root',url:'git@code.test:team/mstest.git',base:'feature/testing'});
+  await expect(page.locator('.family-nav-root .fn-count').first()).toHaveText('1 子');
+});
+
+test('unregistered repositories require explicit adoption and keep the existing relative directory', async ({page})=>{
+  await setup(page);
+  await page.evaluate(()=>{__workspace.unregistered=[{path:'mstest',absolute_path:'/workspace/hsf/mstest'}];});
+  await page.locator('.wp-refresh').click();
+  await page.locator('[data-adopt="mstest"]').click();
+  await expect(page.getByLabel('已有目录',{exact:false})).toHaveValue('mstest');
+  expect(await page.evaluate(()=>__commands)).toEqual([]);
+  await page.getByLabel('Git 仓库地址').fill('git@code.test:team/mstest.git');
+  await page.getByRole('button',{name:'添加仓库',exact:true}).click();
+  expect(await page.evaluate(()=>__commands)).toEqual([{card:'root',url:'git@code.test:team/mstest.git',adopt:'mstest'}]);
+  await expect(page.locator('.wp-detail')).toContainText('/workspace/hsf/mstest');
 });
 
 test('existing family attaches in place; workspace input and Escape do not dismiss the native surface', async ({ page }) => {

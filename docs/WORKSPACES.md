@@ -48,6 +48,38 @@ stray workspace attach --card <card_id> --manifest /path/to/.workspace.yaml
 不会改变子卡的文件或索引。准备命令不会推送；交付仍由用户指定仓库和目标分支。
 旧的整卡合并入口不适用于清单工作区。
 
+## 临时需要清单外的仓库
+
+让 Agent 使用补充仓库命令，无需修改 `.workspace.yaml`：
+
+```bash
+stray repo add git@code.example.com:team/tools.git --base feature/testing
+```
+
+命令返回实际开发目录，例如本卡根目录下的 `external/code.example.com/team/tools/`。
+同一主卡及其子卡可以看到该仓库，但各自按需准备独立副本。有来源卡的已提交版本时，
+可以省略 `--base`；重复添加不会覆盖已有文件或切换分支。已在清单中的仓库仍使用
+`stray repo ensure <id>`，不会再创建一份补充副本。
+
+`external/` 必须被外层 Git 忽略，项目 `.gitignore` 或个人全局 ignore 都有效。
+命令会核验规则，不自动修改项目文件。全局文件中使用 `/external/`，只匹配各
+Git 仓库根目录的这个目录；例如已配置 `core.excludesFile=~/.gitignore_global`
+时，把这一行加入该文件即可。
+
+已有仓库可原地接入，保留当前分支和改动：
+
+```bash
+stray repo add git@code.example.com:team/mstest.git --adopt mstest
+```
+
+`--adopt` 相对本卡工作区根目录，需已是匹配远端的独立仓库，并被外层 Git 忽略。
+其他卡片后来准备的新副本仍放在 `external/`，不照搬来源卡的旧目录布局。
+
+工作区界面提供“＋ 补充仓库”，添加后可以查看状态和 diff。“工作区文档”中会提示
+根目录直接子仓库和 `external/` 内发现的未登记仓库，点击后填写仓库地址接入。
+其他位置的已有仓库可以直接用 `--adopt` 指定。发现不会自动登记，清理检查仍覆盖
+整个待删除目录；补充仓库中的未提交文件、stash 和本地独有提交同样受保护。
+
 ## 最小清单
 
 ```yaml

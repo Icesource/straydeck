@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -1360,6 +1360,13 @@ class Store:
                 migrate_workspaces(con)
                 con.execute("PRAGMA user_version=20")
                 version = 20
+            if version < 21:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                from _workspace_extras import migrate as migrate_workspace_extras
+                migrate_workspace_extras(con)
+                con.execute("PRAGMA user_version=21")
+                version = 21
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"

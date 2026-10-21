@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 
 import _workspace_git as G
-from _workspace_manifest import WorkspaceError, digest, load, safe_path
+import _workspace_extras as E
+from _workspace_manifest import WorkspaceError, digest, load, remote_key, safe_path
 
 
 def migrate(con):
@@ -35,6 +36,7 @@ def migrate(con):
         );
         CREATE INDEX IF NOT EXISTS workspace_repository_path ON workspace_repositories(path);
     """)
+    E.migrate(con)
 
 
 class Workspaces:
@@ -78,6 +80,109 @@ class Workspaces:
         with self.store.connection() as con:
             rows = con.execute("SELECT * FROM workspace_repositories WHERE card_id=?", (card_id,)).fetchall()
         return {r["repo_id"]: {**dict(r), **json.loads(r["details_json"])} for r in rows}
+
+    def definitions(self, binding):
+        card = self.card(binding["card_id"])
+        with self.store.connection() as con:
+            rows = con.execute("SELECT repo_id,definition_json FROM workspace_extras WHERE family_id=? "
+                               "ORDER BY repo_id", (card["parent_id"] or card["id"],)).fetchall()
+        return {**binding["manifest"]["repositories"],
+                **{r["repo_id"]: json.loads(r["definition_json"]) for r in rows}}
+
+    def repository_path(self, binding, key, repo, records=None):
+        """Only an explicit adoption may override a supplemental repo's default path."""
+        record = (self.records(binding["card_id"]) if records is None else records).get(key)
+        relative = repo["path"]
+        if repo.get("supplemental") and record:
+            try:
+                relative = Path(record["path"]).relative_to(binding["root"]).as_posix()
+            except ValueError as error:
+                raise WorkspaceError("仓库目录越出所属卡片", "path_conflict") from error
+        return safe_path(binding["root"], relative)
+
+    def _check_extra_path(self, binding, key, path):
+        records = self.records(binding["card_id"])
+        for other, repo in self.definitions(binding).items():
+            if other == key:
+                continue
+            existing = self.repository_path(binding, other, repo, records)
+            if E.overlaps(str(path), str(existing)):
+                raise WorkspaceError(f"目录与已登记仓库重叠：{repo['path']}", "path_conflict")
+        # An arbitrary clone inside another independent repo must not be
+        # silently treated as an outer-workspace child.
+        root = Path(binding["root"])
+        for parent in path.parents:
+            if parent == root:
+                break
+            if (parent / ".git").exists():
+                raise WorkspaceError("补充仓库不能嵌入另一个 Git 仓库", "path_conflict")
+
+    @staticmethod
+    def _check_ignored(enclosing, path):
+        relative = str(path.relative_to(enclosing))
+        if G.git(enclosing, "ls-files", "--", relative).strip():
+            raise WorkspaceError("目标路径包含父仓库已跟踪的文件，不能准备另一个仓库", "path_conflict")
+        if G.git(enclosing, "check-ignore", "-q", "--no-index", "--", relative + "/", optional=True) is None:
+            raise WorkspaceError(f"父仓库尚未忽略子目录：{relative}；请配置项目或全局 Git ignore", "directory_not_ignored")
+
+    def add(self, identity, url, *, base=None, adopt=None):
+        if (base is not None and (not isinstance(base, str) or not base)
+                or adopt is not None and (not isinstance(adopt, str) or not adopt)):
+            raise WorkspaceError("起始分支和接入目录必须是非空字符串", "invalid_request", 400)
+        key, canonical, proposed = E.definition(url)
+        card = self.card(identity, active=True)
+        binding = self.binding(card["id"])
+        if not binding:
+            raise WorkspaceError("请先接入工作区清单", "workspace_not_attached")
+        with self.lock(card["id"]):
+            definitions = self.definitions(binding)
+            declared = [k for k, r in binding["manifest"]["repositories"].items()
+                        if remote_key(r["url"]) == canonical]
+            if declared:
+                raise WorkspaceError("仓库已在清单中，请用 stray repo ensure：" + ", ".join(declared),
+                                     "repository_declared", 400)
+            repo = definitions.get(key, proposed)
+            current = self.records(card["id"]).get(key)
+            path = safe_path(binding["root"], adopt) if adopt else self.repository_path(binding, key, repo)
+            if current and current["path"] != str(path):
+                raise WorkspaceError("这张卡已登记该仓库的其他目录，不会改绑或移动", "path_conflict")
+            self._check_extra_path(binding, key, path)
+            self._exclusive(card["id"], path)
+            self._check_ignored(Path(binding["root"]), path)
+            if adopt:
+                # No registration side effects when the requested directory is
+                # not the exact matching repository (including missing paths).
+                G.identity(path, repo["url"])
+                G.head(path)
+            elif not path.exists() and not self._source(binding, key, repo) and not base:
+                raise WorkspaceError("补充仓库没有来源，请明确远端分支", "base_required", 400)
+            family_id = card["parent_id"] or card["id"]
+            with self.store.transaction() as con:
+                active = con.execute("SELECT work_state,deleted_at FROM cards WHERE id=?", (card["id"],)).fetchone()
+                if not active or active["deleted_at"] or active["work_state"] != "active":
+                    raise WorkspaceError("卡片状态已改变", "card_changed")
+                # Cross-Card additions share this transaction, not just a
+                # per-Card filesystem lock. Compare canonical default paths too.
+                rows = con.execute("SELECT repo_id,definition_json FROM workspace_extras WHERE family_id=?",
+                                   (family_id,)).fetchall()
+                for row in rows:
+                    if row["repo_id"] != key and E.overlaps(json.loads(row["definition_json"])["path"], repo["path"]):
+                        raise WorkspaceError("补充仓库目录冲突", "path_conflict")
+                for declared_repo in binding["manifest"]["repositories"].values():
+                    if E.overlaps(declared_repo["path"], repo["path"]):
+                        raise WorkspaceError("补充仓库默认目录与清单重叠", "path_conflict")
+                inserted = con.execute("INSERT OR IGNORE INTO workspace_extras VALUES(?,?,?,?)",
+                    (family_id, key, canonical, json.dumps(repo, ensure_ascii=False))).rowcount
+                if inserted:
+                    con.execute("UPDATE card_workspaces SET revision=revision+1 WHERE card_id IN "
+                                "(SELECT id FROM cards WHERE id=? OR parent_id=?)", (family_id, family_id))
+                    self.store._event(con, "WorkspaceRepositoryAdded", card_id=card["id"],
+                                      payload={"repo_id": key, "family_id": family_id})
+            if adopt and not current:
+                self._adopt(card["id"], key, repo, path)
+            else:
+                self._ensure_one(card, binding, key, repo, base, False)
+        return {**self.view(card["id"], refresh=True), "added_repo": key}
 
     @contextlib.contextmanager
     def lock(self, card_id):
@@ -165,11 +270,13 @@ class Workspaces:
                 return False
             if not binding:
                 self.attach_new(source_card["id"])
+                binding = self.binding(source_card["id"])
             manifest, manifest_path = found
             seeds = {}
+            definitions = self.definitions(binding)
             for repo_id, record in self.records(source_card["id"]).items():
                 if record["state"] == "ready":
-                    self._verify(record, manifest["repositories"][repo_id])
+                    self._verify(record, definitions[repo_id])
                     seeds[repo_id] = {**G.head(record["path"]), "path": record["path"],
                                      "card_id": source_card["id"],
                                      "dirty": G.status(record["path"])["dirty"]}
@@ -264,8 +371,17 @@ class Workspaces:
                     return None
                 raise
             source_binding = self.binding(source_card["id"])
-            path = safe_path(source_binding["root"] if source_binding else
-                             source_card["worktree"] or source_card["cwd"], repo["path"])
+            if source_binding:
+                path = self.repository_path(source_binding, repo_id, repo)
+            else:
+                path = safe_path(source_card["worktree"] or source_card["cwd"], repo["path"])
+            if repo.get("supplemental"):
+                record = self.records(source_card["id"]).get(repo_id)
+                if not record:
+                    return None
+                if record["state"] != "ready":
+                    raise WorkspaceError("来源仓库尚未准备成功，请先重试", "repository_not_ready")
+                self._verify(record, repo)
             if path.exists():
                 G.identity(path, repo["url"])
                 return {**G.head(path), "path": str(path), "card_id": source_card["id"],
@@ -283,7 +399,7 @@ class Workspaces:
         binding = self.binding(card["id"])
         if not binding:
             raise WorkspaceError("请先接入工作区清单", "workspace_not_attached")
-        repos = binding["manifest"]["repositories"]
+        repos = self.definitions(binding)
         if bool(repo_id) == bool(group):
             raise WorkspaceError("请选择一个仓库或显式仓库组", "invalid_request", 400)
         if group:
@@ -296,7 +412,7 @@ class Workspaces:
         order = []
         def include(key):
             if key not in repos:
-                raise WorkspaceError("仓库不在清单中", "unknown_repository", 400)
+                raise WorkspaceError("仓库未登记；清单外仓库请用 stray repo add", "unknown_repository", 400)
             if repos[key].get("parent"):
                 include(repos[key]["parent"])
             if key not in order:
@@ -310,9 +426,12 @@ class Workspaces:
 
     def _ensure_one(self, card, binding, key, repo, base, allow_archived):
         self.card(card["id"], active=True)
-        path = safe_path(binding["root"], repo["path"])
+        path = self.repository_path(binding, key, repo)
         record = self.records(card["id"]).get(key)
         self._exclusive(card["id"], path)
+        if repo.get("supplemental"):
+            self._check_extra_path(binding, key, path)
+            self._check_ignored(Path(binding["root"]), path)
         if record and record["state"] == "ready":
             self._verify(record, repo)
             return
@@ -330,11 +449,7 @@ class Workspaces:
             raise WorkspaceError(f"{key} 没有来源，请明确远端分支", "base_required", 400)
         parent = repo.get("parent")
         enclosing = safe_path(binding["root"], binding["manifest"]["repositories"][parent]["path"]) if parent else Path(binding["root"])
-        if G.git(enclosing, "ls-files", "--", str(path.relative_to(enclosing))).strip():
-            raise WorkspaceError("目标路径包含父仓库已跟踪的文件，不能准备另一个仓库", "path_conflict")
-        if G.git(enclosing, "check-ignore", "-q", "--no-index", "--",
-                 str(path.relative_to(enclosing)) + "/", optional=True) is None:
-            raise WorkspaceError(f"父仓库尚未忽略子目录：{repo['path']}", "directory_not_ignored")
+        self._check_ignored(enclosing, path)
         path.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix="." + path.name + ".prepare-", dir=path.parent))
         details = {"kind": "created", "base_sha": source["sha"] if source else None,
@@ -353,7 +468,7 @@ class Workspaces:
             # adopting an unrelated directory or losing the original source SHA.
             self._write(card["id"], key, path, "preparing", **details)
             self.card(card["id"], active=True)
-            if path.exists() or safe_path(binding["root"], repo["path"]) != path:
+            if path.exists() or self.repository_path(binding, key, repo) != path:
                 raise WorkspaceError("准备期间目标目录发生变化", "path_conflict")
             os.rename(staging, path)
             self._write(card["id"], key, path, "ready", identity=G.identity(path, repo["url"]), **details)
@@ -427,15 +542,23 @@ class Workspaces:
                 if error.code != "card_not_found":
                     raise
         source_binding = self.binding(source_card["id"]) if source_card else None
+        source_records = self.records(source_card["id"]) if source_card else {}
         source_root = (source_binding["root"] if source_binding else
                        source_card["worktree"] or source_card["cwd"]) if source_card else None
         rows = []
-        for key, repo in binding["manifest"]["repositories"].items():
+        for key, repo in self.definitions(binding).items():
             record = records.get(key)
-            row = {"id": key, **repo, "state": record["state"] if record else "inactive"}
+            path = self.repository_path(binding, key, repo, records)
+            row = {"id": key, **repo, "path": path.relative_to(binding["root"]).as_posix(),
+                   "state": record["state"] if record else "inactive"}
             seed = binding["seeds"].get(key)
-            source_exists = bool(source_root and safe_path(source_root, repo["path"]).is_dir())
-            row["start"] = {"requires_base": not (seed or source_exists or safe_path(binding["root"], repo["path"]).exists()),
+            source_path = (self.repository_path(source_binding, key, repo, source_records) if source_binding
+                           else safe_path(source_root, repo["path"]) if source_root else None)
+            source_exists = bool(source_path and source_path.is_dir())
+            if repo.get("supplemental"):
+                source_record = source_records.get(key)
+                source_exists = bool(source_exists and source_record and source_record["state"] == "ready")
+            row["start"] = {"requires_base": not (seed or source_exists or path.exists()),
                             "sha": seed.get("sha") if seed else None,
                             "source_card_name": source_card["name"] if source_card else None,
                             "dirty": seed.get("dirty", False) if seed else False}
@@ -445,9 +568,19 @@ class Workspaces:
                 if record["state"] == "ready":
                     row["git"] = self.git_status(card["id"], key, record["path"], repo, record, refresh)
             rows.append(row)
+        discovery_key = (card["id"], "$discovery")
+        with self._cache_lock:
+            cached = self._cache.get(discovery_key)
+        if not cached or refresh or time.monotonic() - cached[0] >= 15:
+            discovered = E.discover(binding["root"], [str(Path(binding["root"]) / r["path"]) for r in rows])
+            with self._cache_lock:
+                self._cache[discovery_key] = (time.monotonic(), discovered)
+        else:
+            discovered = cached[1]
         return {**result, "name": binding["manifest"]["name"], "root": binding["root"],
                 "snapshot_id": binding["snapshot_id"], "revision": binding["revision"],
                 "repositories": rows, "groups": binding["manifest"].get("groups", {}),
+                "unregistered": discovered[0], "discovery_errors": discovered[1],
                 "context_git": self.git_status(card["id"], "$context", binding["root"], {}, refresh=refresh)}
 
     def file_diff(self, identity, repo_id, path, staged=False):
@@ -461,7 +594,9 @@ class Workspaces:
             record = self.records(card["id"]).get(repo_id)
             if not record or record["state"] != "ready":
                 raise WorkspaceError("仓库尚未准备", "repository_not_ready")
-            self._verify(record, binding["manifest"]["repositories"][repo_id])
+            repo = self.definitions(binding)[repo_id]
+            self.repository_path(binding, repo_id, repo)
+            self._verify(record, repo)
             root = record["path"]
         return {"card_id": card["id"], "repo_id": repo_id, "path": path, "diff": G.diff(root, path, staged)}
 
@@ -483,11 +618,14 @@ class Workspaces:
         with contextlib.nullcontext() if locked else self.lock(card["id"]):
             reasons, unknown = [], []
             known = self.records(card["id"])
+            definitions = self.definitions(binding)
             paths = set()
             for key, record in known.items():
                 try:
-                    repo = binding["manifest"]["repositories"][key]
-                    path = safe_path(binding["root"], repo["path"])
+                    repo = definitions.get(key)
+                    if not repo:
+                        raise WorkspaceError("仓库定义缺失，请先核验")
+                    path = self.repository_path(binding, key, repo, known)
                     if str(path) != record["path"]:
                         raise WorkspaceError("仓库目录已改变")
                     if record["state"] != "ready":

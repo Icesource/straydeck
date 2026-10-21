@@ -31,8 +31,8 @@ flowchart LR
 - **身份**：SQLite 的 `card_id` 拥有工作区绑定和仓库登记。主卡、子卡
   各有独立副本；卡内辅助 fork 共享同一卡片。会话 SID 只用于解析 Card。
 - **起点**：建子卡时记录来源卡已启用仓库的 HEAD；实际目录延迟准备。
-  后来引入的仓库在首次准备时读取来源卡当时的 HEAD。来源卡不存在或尚未拥有
-  该仓库时，必须给出远端分支。`--base` 只用于无来源情况，不覆盖已记录起点。
+  后来引入的仓库在首次准备时读取来源卡当时的 HEAD。尚未记录起点且来源卡
+  不存在或未拥有该仓库时，必须给出远端分支。`--base` 只用于无来源情况，不覆盖已记录起点。
   未提交改动不会复制；起点提交失效时失败，不悄悄换到更新版本。
 - **副本**：外层仍使用既有 worktree。新子源码仓拥有自己的 Git 对象、
   索引和引用，origin 指向清单远端。导入来源卡的本地提交不能伪装为
@@ -58,12 +58,27 @@ CLI 和 UI 共用 serve owner 的命令。CLI 使用 `stray workspace show/attac
 准备请求同步等待，成功返回登记为 ready 的当前工作区视图；错误返回明确原因。
 组内按顺序准备，失败保留前面成功的仓库，用户重试时跳过已核验的成功项。
 
+**补充仓库（2026-10-21 用户确认）**：清单外仓库通过
+`stray repo add <url> [--base <branch>]` 登记并按需准备，统一位于本卡
+`external/<host>/<group>/<repo>/`。该目录必须被外层 Git 忽略，可使用个人全局
+ignore；命令只检查有效规则，不自行改写项目文件。URL 归一化后在同组内去重，
+定义保存在 SQLite 的同组补充仓库表，清单快照不变。“同组”指一张主卡及其所有
+子卡，与清单中的显式仓库组（`--group`）无关。其他卡只获得可用定义，
+不会自动下载；所选来源卡的提交继承、独立副本、错误恢复与清理保护沿用清单仓库。
+
+已有仓库用 `stray repo add <url> --adopt <卡内相对目录>` 原地接入，先核验独立
+Git 根目录、远端、忽略规则和所有权。每张卡可保留自己的既有位置，新副本仍使用
+统一的 external 路径。目录树标识“补充仓库”，未登记目录只展示提示并允许显式
+接入；不依据发现结果自动认领。可见视图的发现限于根目录直接子仓库与 external
+区域，完整删除检查仍遍历待删除目录。忽略只影响外层 Git，不代表可以丢弃内层数据。
+
 | HTTP 接口 | 契约 |
 |---|---|
 | GET `/api/workspace?card=…` | 清单、同组卡、逐仓登记、缓存的 Git 状态 |
 | GET `/api/workspace/diff?card=…&repo=…&path=…&staged=…` | 已登记仓库内某文件的只读 diff |
 | POST `/api/workspace/attach` | `{card, manifest?}`；首次接入同组现有卡 |
 | POST `/api/workspace/ensure` | `{card, repo? , group?, bases?, allow_archived?}`；幂等准备 |
+| POST `/api/workspace/add` | `{card, url, base?, adopt?}`；登记补充仓库后准备，或接入已有相对目录；返回工作区视图及 `added_repo` |
 
 读取可见卡片时按需刷新 Git 缓存；不在 Hook、全看板热读或 SSE 中扫描仓库。
 Git 读取禁用 optional locks，失败显示 unknown，不能降级为 clean。
@@ -112,6 +127,13 @@ Git 读取禁用 optional locks，失败显示 unknown，不能降级为 clean�
 另在隔离服务复用已有主／子卡，实际读取仓库及 diff，检查 1440 / 1920 的完整
 工作面；无页面脚本错误。本次 UI 调整没有重跑后端与真实 Agent 生命周期矩阵。
 
+2026-10-21 补充仓库已实现：原有工作区／HTTP 36 项检查、新增补充仓库 21 项
+和补充 HTTP 1 项检查通过，8 项工作区浏览器契约通过。更新后的 `workspace-e2e.js`
+在隔离服务实际验证 CLI 添加、原地接入、独立子卡副本、来源未提交改动不复制、
+界面与 API diff、删除保护和 1440 / 1920 布局；版本 20 → 21 的迁移保留旧绑定。
+隔离服务反复读取 dashboard、live、workspace 后，三次采样均为 5 个 fd、0 个 SQLite fd。
+没有重跑整仓门禁或部署生产；下述旧验收限制仍然保留。
+
 `bin/check` 的 Python 阶段为 1001 通过、4 失败。其中新 Git 探测暴露的
 `Popen` 测试替身已修复并包含在上述专项重测；另三项在未改动的
 `f80e3eabc70ff24f112223c14f373518b16e7b7d` 上复现：
@@ -127,7 +149,8 @@ Git 读取禁用 optional locks，失败显示 unknown，不能降级为 clean�
 STRAY_TESTBOX_URL=http://127.0.0.1:19878 node test/testbox/workspace-e2e.js
 ```
 
-SQLite 从版本 19 升到 20，只新增工作区表；由 serve 启动迁移。
+SQLite 从版本 19 升到 20 新增工作区表，版本 21 新增同组补充仓库定义表；
+均由 serve 启动迁移，普通 Hook 和 CLI 不执行迁移。
 旧卡不会自动接入；新卡仅在发现清单时绑定。生产切换仍需按既有部署流程核对
 运行身份和备份，不能把功能分支的代码直接覆盖到正在使用的 Hook checkout。
 

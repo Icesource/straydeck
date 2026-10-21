@@ -32,13 +32,13 @@ root=Path(${JSON.stringify(root)})
 root.mkdir()
 def git(p,*args):
     return subprocess.check_output(['git','-c','core.hooksPath=/dev/null','-C',str(p),*args],stderr=subprocess.PIPE,text=True).strip()
-for name in ('remote','hsf-workspace'):
+for name in ('remote','tools-remote','test-remote','hsf-workspace'):
     p=root/name; p.mkdir()
     git(p,'init','-q','-b','main')
     git(p,'config','user.name','Workspace acceptance')
     git(p,'config','user.email','workspace@example.invalid')
     (p/'README.md').write_text('HSF workspace acceptance\\n')
-    (p/'.gitignore').write_text('failover/\\npandora-sar/\\nplugins/\\nlegacy/\\n.claude/\\n')
+    (p/'.gitignore').write_text('failover/\\npandora-sar/\\nplugins/\\nlegacy/\\n.claude/\\nexternal/\\nmstest/\\n')
 manifest={'schema_version':1,'name':'HSF 预热与自愈控制','repositories':{
     'failover':{'path':'failover','url':(root/'remote').as_uri(),'description':'预热调度与控制面'},
     'pandora-sar':{'path':'pandora-sar','url':(root/'remote').as_uri(),'description':'Pandora 插件与 HSF 客户端','components':{'hsf':{'path':'hsf/hsf-core'}}},
@@ -47,7 +47,7 @@ manifest={'schema_version':1,'name':'HSF 预热与自愈控制','repositories':{
     'legacy-client':{'path':'legacy/client','url':(root/'remote').as_uri(),'archived':True}
 },'groups':{'client':{'selection':'explicit','description':'客户端相关仓库','repositories':['pandora-sar','application-warmup']}}}
 (root/'hsf-workspace/.workspace.yaml').write_text(json.dumps(manifest,ensure_ascii=False))
-for name in ('remote','hsf-workspace'):
+for name in ('remote','tools-remote','test-remote','hsf-workspace'):
     git(root/name,'add','.'); git(root/name,'commit','-qm','fixture')
 `);
   const browser = await chromium.launch({ headless: true });
@@ -57,6 +57,27 @@ for name in ('remote','hsf-workspace'):
     const parent = await json(await request.post(base + '/api/new-session', { data: {
       cwd: root + '/hsf-workspace', name: '预热融合 MR 进展梳理 · 工作区验收', agent: 'codex',
     } }));
+    function cli(...args) {
+      return JSON.parse(execFileSync('docker', ['exec', '--user', 'stray', '-e',
+        'STRAY_PORT=' + new URL(base).port, container, 'bash', '/app/bin/stray', ...args, '--json'], {encoding:'utf8'}));
+    }
+    // Agent-facing CLI and UI share the live owner. Definitions are family-wide;
+    // checkouts are still prepared independently in each Card.
+    const toolsUrl='file://' + root + '/tools-remote', testUrl='file://' + root + '/test-remote';
+    const extraView=cli('repo','add',toolsUrl,'--base','main','--card',parent.card_id);
+    const toolsRepo=extraView.repositories.find(r=>r.id===extraView.added_repo);
+    assert.ok(toolsRepo.path.startsWith('external/'));
+    python(`
+import subprocess
+from pathlib import Path
+root=Path(${JSON.stringify(root)})
+subprocess.run(['git','clone','-q',${JSON.stringify(testUrl)},str(root/'hsf-workspace/mstest')],check=True)
+(root/'hsf-workspace/mstest/README.md').write_text('existing mstest uncommitted\\n')
+Path(${JSON.stringify(toolsRepo.absolute_path + '/README.md')}).write_text('parent extra dirty\\n')
+`);
+    const adopted=cli('repo','add',testUrl,'--adopt','mstest','--card',parent.card_id);
+    const adoptedRepo=adopted.repositories.find(r=>r.id===adopted.added_repo);
+    assert.equal(adoptedRepo.path,'mstest'); assert.equal(adoptedRepo.git.dirty,true);
     await json(await request.post(base + '/api/workspace/ensure', { data: {
       card: parent.card_id, repo: 'failover', bases: { failover: 'main' },
     } }));
@@ -76,6 +97,26 @@ for name in ('remote','hsf-workspace'):
       await new Promise(resolve => setTimeout(resolve, 200));
     }
     assert.ok(view, 'child workspace becomes available');
+    assert.equal(view.repositories.find(r=>r.id===toolsRepo.id).state,'inactive');
+    const extraChild=cli('repo','add',toolsUrl,'--card',child.card_id);
+    const childTools=extraChild.repositories.find(r=>r.id===extraChild.added_repo);
+    assert.notEqual(childTools.absolute_path,toolsRepo.absolute_path);
+    const adoptedChild=cli('repo','add',testUrl,'--card',child.card_id);
+    const childTest=adoptedChild.repositories.find(r=>r.id===adoptedChild.added_repo);
+    assert.ok(childTest.path.startsWith('external/'));
+    python(`
+from pathlib import Path
+for name in ${JSON.stringify([childTools.absolute_path,childTest.absolute_path])}:
+    p=Path(name)
+    assert (p/'README.md').read_text()=='HSF workspace acceptance\\n'
+    assert not (p/'.git/objects/info/alternates').exists()
+Path(${JSON.stringify(childTools.absolute_path + '/README.md')}).write_text('supplemental child changes\\n')
+`);
+    const extraDiff=await json(await request.get(base+'/api/workspace/diff?'+new URLSearchParams({card:child.card_id,repo:toolsRepo.id,path:'README.md'})));
+    assert.ok(extraDiff.diff.includes('+supplemental child changes'));
+    const extraGuard=await request.post(base+'/api/subcard-close',{data:{id:child.card_id}});
+    assert.equal(extraGuard.status(),409);
+    assert.ok((await extraGuard.json()).reasons.some(reason=>reason.includes(toolsRepo.id)));
     const repo = view.repositories.find(r => r.id === 'failover');
     assert.equal(repo.source_dirty, true);
     const check = python(`
@@ -96,6 +137,10 @@ print('independent')
     await page.waitForFunction(() => window.StrayWorkspace);
     await page.getByRole('button', { name: '工作区', exact: true }).click();
     await page.getByLabel('查看卡片').selectOption(child.card_id);
+    await page.locator('[data-repo="'+toolsRepo.id+'"]').click();
+    await page.locator('[data-file="README.md"]').click();
+    await page.waitForFunction(()=>document.querySelector('.wp-diff')?.textContent.includes('+supplemental child changes'));
+    await page.screenshot({path:path.join(artifacts,'workspace-supplemental-1440.png')});
     await page.locator('[data-repo="failover"]').click();
     await page.locator('[data-file="README.md"]').click();
     await page.waitForFunction(() => document.querySelector('.wp-diff')?.textContent.includes('+child workspace changes'));
@@ -117,10 +162,7 @@ print('independent')
     assert.equal((await closed.json()).error, 'workspace_cleanup_blocked');
     assert.deepEqual(errors, []);
     // Test the CLI adapter against the real owner too.
-    const cli = execFileSync('docker', ['exec', '--user', 'stray', '-e',
-      'STRAY_PORT=' + new URL(base).port, container, 'bash',
-      '/app/bin/stray', 'workspace', 'show', '--card', child.card_id, '--json'], { encoding: 'utf8' });
-    assert.equal(JSON.parse(cli).card_id, child.card_id);
+    assert.equal(cli('workspace','show','--card',child.card_id).card_id, child.card_id);
     const evidence = { parent: parent.card_id, child: child.card_id, root, artifacts, base };
     fs.writeFileSync(path.join(artifacts, 'workspace-e2e.json'), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({ passed: true, ...evidence }));
