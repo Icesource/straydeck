@@ -7708,6 +7708,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/marked-replies": "_handle_marked_replies",
         "/api/workspace": "_handle_workspace",
         "/api/workspace/diff": "_handle_workspace_diff",
+        "/api/workspace/projects": "_handle_workspace_projects",
+        "/api/workspace/project": "_handle_workspace_project",
         "/api/delivery-map": "_handle_delivery_map",
         "/api/delivery-map/open-target": "_handle_delivery_open_target",
     }
@@ -7898,6 +7900,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
         if path == "/workspace-ui.js":
             return self._serve_file(REPO_ROOT / "bin" / "workspace-ui.js", "application/javascript")
+        if path == "/project-ide-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "project-ide-ui.js", "application/javascript")
         if path == "/workspace-ui.css":
             return self._serve_file(REPO_ROOT / "bin" / "workspace-ui.css", "text/css")
         if path == "/workline-ui.js":
@@ -7966,6 +7970,7 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/workspace/attach": "_handle_workspace_attach",
         "/api/workspace/ensure": "_handle_workspace_ensure",
         "/api/workspace/add": "_handle_workspace_add",
+        "/api/workspace/open-idea": "_handle_workspace_open_idea",
         "/api/fork-sessions": "_handle_fork_sessions",
         "/api/card-command": "_handle_card_command",
         "/api/terminal-close": "_handle_terminal_close",

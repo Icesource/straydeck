@@ -2,8 +2,8 @@
 
 **状态：Accepted — 2026-10-20 用户确认方案并要求实现。**
 
-**实现：已在功能分支完成，未部署。** 工作区专项验收通过；整仓及真实 Agent
-验收的剩余失败见第 5 节，不能据此宣称全仓检查通过。
+**实现：已完成。** 工作区及 IDEA 专项验收通过；部署以运行实例的源摘要为准。
+整仓及真实 Agent 验收的剩余失败见第 5 节，不能据此宣称全仓检查通过。
 
 ## 1. 工作区目录与实际副本
 
@@ -79,6 +79,17 @@ Git 根目录、远端、忽略规则和所有权。每张卡可保留自己的�
 | POST `/api/workspace/attach` | `{card, manifest?}`；首次接入同组现有卡 |
 | POST `/api/workspace/ensure` | `{card, repo? , group?, bases?, allow_archived?}`；幂等准备 |
 | POST `/api/workspace/add` | `{card, url, base?, adopt?}`；登记补充仓库后准备，或接入已有相对目录；返回工作区视图及 `added_repo` |
+| GET `/api/workspace/projects?card=…` | 本卡已有项目目录、最近成功打开的相对路径；兼容未接入清单的旧卡 |
+| GET `/api/workspace/project?card=…&path=…` | 项目绝对路径、实际 Git 根、当前分支、最后修改该目录的提交；不 fetch |
+| POST `/api/workspace/open-idea` | `{card, path}`；路径相对当前 Card 根目录，`.` 表示根；调用本机 IDEA，成功后记录本卡选择 |
+
+IDEA 入口位于工作面顶部，首次选择仓库／模块，后续直接打开上次选择；下拉可重选。
+目录来自已有仓库、清单组件及 Maven 模块声明，也可手动指定卡内目录，不要求先接入清单。
+打开目录与 Git 根分开展示，最近提交按所选目录过滤，提交号可复制用于 IDEA Git Log 定位。
+启动命令使用独立参数传递，重新核验路径属于本卡；成功表示启动器接受请求，不表示已定位
+到某个提交。目录不存在／卡片已删除／IDEA 不可用时明确报错，失败保留上次选择。
+最近成功选择从 SQLite `ProjectOpenedInIDEA` 事件读取，不新增一套浏览器偏好存储。
+旧卡接入入口可从当前或同组原始 Git checkout 建议清单路径；读取不会自动接入或改写目录。
 
 读取可见卡片时按需刷新 Git 缓存；不在 Hook、全看板热读或 SSE 中扫描仓库。
 Git 读取禁用 optional locks，失败显示 unknown，不能降级为 clean。
@@ -153,5 +164,16 @@ SQLite 从版本 19 升到 20 新增工作区表，版本 21 新增同组补充�
 均由 serve 启动迁移，普通 Hook 和 CLI 不执行迁移。
 旧卡不会自动接入；新卡仅在发现清单时绑定。生产切换仍需按既有部署流程核对
 运行身份和备份，不能把功能分支的代码直接覆盖到正在使用的 Hook checkout。
+
+2026-10-22 IDEA 入口与主分支集成检查：工作区／项目入口 71 项 Python 检查、
+187 项浏览器契约、15 项 Node 检查及 29 项 Rust 检查通过。增加项目搜索后重跑
+12 项工作区浏览器契约通过。隔离 `workspace-e2e.js` 覆盖真实目录准备、差异、
+模块选择及浏览器 → HTTP → 启动器参数；容器中的记录器代替 IDEA 应用，不能据此
+声称已验证 IDEA 的 Git Log 自动跳转或 macOS 全屏／输入法行为。
+
+真实 Codex lifecycle、UI E2E 通过；recovery 与 missing-hook 在等待真实回合完成时
+超时，未通过。整仓 Python 阶段为 1039 通过、3 失败，仍是上述已记录的三个用例。
+另在生产 SQLite 的隔离副本上完成 19 → 21 迁移，核对旧卡真实模块目录、最近提交
+及原始 checkout 清单建议；该检查没有在生产控制面登记工作区。
 
 规范源：[HSF 清单 MR](https://code.alibaba-inc.com/middleware-container/hsf-workspace/codereview/30585200)。

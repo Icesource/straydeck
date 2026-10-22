@@ -236,6 +236,22 @@ class Workspaces:
         path = Path(root.strip() if root else cwd or ".") / ".workspace.yaml"
         return (load(path), str(path)) if path.is_file() else None
 
+    def manifest_candidate(self, card):
+        """Suggest the original checkout's manifest for old worktrees; do not bind it."""
+        for member in [card, *self.family(card)]:
+            cwd = member["worktree"] or member["cwd"]
+            found = self.discover(cwd)
+            if found:
+                return found[1]
+            if cwd and Path(cwd).is_dir():
+                common = G.git(cwd, "rev-parse", "--git-common-dir", optional=True)
+                if common:
+                    git_dir = (Path(cwd) / common.strip()).resolve()
+                    candidate = git_dir.parent / ".workspace.yaml"
+                    if git_dir.name == ".git" and candidate.is_file():
+                        return str(candidate)
+        return None
+
     def _bind(self, card, manifest, manifest_path, source=None, seeds=None):
         snapshot = digest(manifest)
         location = card["worktree"] or card["cwd"]
@@ -531,8 +547,7 @@ class Workspaces:
         result = {"card_id": card["id"], "card_name": card["name"], "enabled": bool(binding),
                   "family": self.family(card), "active": card["work_state"] == "active"}
         if not binding:
-            found = self.discover(card["worktree"] or card["cwd"])
-            return {**result, "manifest_candidate": found[1] if found else None}
+            return {**result, "manifest_candidate": self.manifest_candidate(card)}
         records = self.records(card["id"])
         source_card = None
         if binding["source_card_id"]:

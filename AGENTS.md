@@ -77,6 +77,11 @@ the behavior on current `main`.
   never automatic adoption. Extras share manifest repos' committed-tip
   inheritance, independent copies, diff reads and destructive cleanup checks;
   ignored directories are not disposable caches. Plain Cards remain unchanged.
+- IDEA project entries resolve the current Card's actual worktree, including
+  legacy Cards without a manifest. A module directory and its Git repository
+  are separate: show the last commit affecting the module, not an unrelated
+  repository HEAD. Discovering/opening an existing project never enrolls it as
+  a managed repository. Remember only successful opens in the Card event ledger.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline

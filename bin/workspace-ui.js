@@ -29,6 +29,7 @@
   // This is a view of the current Card, independent of its terminal connection.
   // A workspace selection never selects or starts an Agent Conversation.
   function present() {
+    window.StrayProjectIDE?.present();
     const m = host(), bar = m?.querySelector('.termidentity'); if (!bar) return;
     const row = config.current?.(), next = row?.id || '';
     if (next !== owner) {
@@ -190,7 +191,9 @@
     if(row.state!=='ready'){
       detail.insertAdjacentHTML('beforeend',preparation([row])); wireEnsure(detail,{repo:row.id,allow_archived:!!row.archived}); return;
     }
-    if(row.components) detail.insertAdjacentHTML('beforeend','<h4>源码入口</h4><div class="wp-components">'+Object.values(row.components).map(c=>`<span class="wp-component" title="${esc(c.description||'')}">${esc(c.path)}</span>`).join('')+'</div>');
+    detail.insertAdjacentHTML('beforeend',`<button class="wp-btn wp-idea" data-idea="${esc(row.path)}">在 IDEA 打开…</button>`);
+    if(row.components) detail.insertAdjacentHTML('beforeend','<h4>源码入口</h4><div class="wp-components">'+Object.values(row.components).map(c=>`<button class="wp-component" data-idea="${esc(row.path+'/'+c.path)}" title="${esc(c.description||'在 IDEA 打开')}">${esc(c.path)} ↗</button>`).join('')+'</div>');
+    detail.querySelectorAll('[data-idea]').forEach(b=>b.onclick=()=>window.StrayProjectIDE?.choose(card,b.dataset.idea));
     if(g.state==='unknown')return;
     const files=g.files||[];
     detail.insertAdjacentHTML('beforeend',`<h4>工作区改动 <span>${files.length}</span></h4>${!files.length?'<div class="wp-empty">工作目录干净<br><small>这只表示没有未提交文件；交付情况需按仓库确认。</small></div>':''}`);
@@ -235,6 +238,6 @@
   document.addEventListener('keydown', e => {
     if (isOpen() && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); showConversation(); }
   }, true);
-  window.StrayWorkspace = {configure: value => {config = value;}, open, present, deactivate,
+  window.StrayWorkspace = {configure: value => {config = value; window.StrayProjectIDE?.configure(value);}, open, present, deactivate,
     refresh: () => read(false), isOpen, isActive: () => active};
 })();

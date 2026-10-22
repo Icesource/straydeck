@@ -1335,6 +1335,7 @@
 <script src="workbench-state.js"></script>
 <script src="../desktop/island/workset.js"></script>
 <link rel="stylesheet" href="workspace-ui.css">
+<script src="project-ide-ui.js"></script>
 <script src="workspace-ui.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
@@ -4866,6 +4867,7 @@
   }
   if(window.StrayWorkspace)StrayWorkspace.configure({
     origin:()=>ORIGIN,
+    notify:message=>toast(message,2600),
     changed:()=>loadData().then(()=>refreshUI(true)),
     current:()=>{const sid=document.getElementById('termModal')?.dataset.sid;return sid&&sid!==CHAT_SID?findRowForSid(sid):null;},
     opening:()=>{hideNativeResource();window.StrayDeliveryMap?.deactivate();const sid=document.getElementById('termModal')?.dataset.sid;if(sid){renderTermSide(sid);renderTermRes(sid);}},
@@ -5079,8 +5081,8 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f||window.StrayWorkspace?.isActive()) return; if(_imeComposing){ return; }
-    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayWorkspace?.isActive()){ return; } try{
+  function focusTerm(f){ if(!f||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()) return; if(_imeComposing){ return; }
+    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()){ return; } try{
     const d=f.contentDocument;
     if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
     const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
@@ -5106,7 +5108,7 @@
   // iframe 尚未加载时只记录 pending generation，由 load/setActiveTerm 消费；不再用
   // 80/250/600/1200ms 多轮定时 focus 干扰 NSTextInputContext。
   function wsFocusTerm(f,forceRebind){
-    if(!f||f.dataset.pending||_imeComposing||window.StrayWorkspace?.isActive())return false;
+    if(!f||f.dataset.pending||_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen())return false;
     try{
       const d=f.contentDocument;
       if(!d){try{f.contentWindow&&f.contentWindow.focus();}catch(_){}return false;}
@@ -5802,7 +5804,7 @@
       // themselves must be part of the safe hit region.
       // Modal choices live under body, outside .termbox. Their capture-phase
       // mousedown must not dismiss the native surface before the click saves.
-      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.workspace-panel,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.workspace-panel,dialog[open],.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。

@@ -288,3 +288,114 @@ test('background terminal readiness cannot steal workspace input or acknowledge 
   await page.getByRole('button', { name: '主会话', exact: true }).click();
   await expect.poll(() => page.evaluate(() => __requests.filter(r => /ack/.test(r.path)).length)).toBe(1);
 });
+
+async function setupProjects(page) {
+  await setup(page, false);
+  await page.evaluate(() => {
+    StrayWorkspace.deactivate();
+    const fetchBase = window.fetch;
+    window.__ideOpened = []; window.__ideSelected = {};
+    Object.defineProperty(navigator, 'clipboard', {configurable:true,
+      value:{writeText:async text=>{window.__copiedCommit=text;}}});
+    window.fetch = (url, options = {}) => {
+      const u = new URL(url, 'http://stray.test'), body = JSON.parse(options.body || '{}');
+      const card = u.searchParams.get('card'), path = u.searchParams.get('path');
+      const ok = (value,status=200) => Promise.resolve({ok:status===200,status,json:async()=>value});
+      if (u.pathname === '/api/workspace/projects') return ok({card_id:card,root:'/cards/'+card,
+        selected:window.__ideSelected[card], projects:[
+          {path:'.',name:'hsf-workspace',kind:'directory'},
+          {path:'pandora-sar',name:'pandora-sar',kind:'repository'},
+          {path:'pandora-sar/duct-client',name:'duct-client',kind:'module'},
+        ]});
+      if (u.pathname === '/api/workspace/project') {
+        const detail = {card_id:card,path,absolute_path:'/cards/'+card+'/'+path,
+          repository:'/cards/'+card+'/pandora-sar',branch:'bugfix/production-endpoint',
+          commit:{sha:'97fffaa40fece1ba6d7b817235fe2c398d4fa33a',subject:'修复生产地址'}};
+        if(window.__holdProject){window.__holdProject=false;return new Promise(resolve=>{
+          window.__releaseProject=()=>resolve({ok:true,json:async()=>({...detail,commit:{sha:'old',subject:'迟到的旧项目'}})});
+        });}
+        return ok(detail);
+      }
+      if (u.pathname === '/api/workspace/open-idea') {
+        window.__ideOpened.push(body);
+        if(window.__ideaFail){window.__ideaFail=false;return ok({hint:'未找到 IDEA'},503);}
+        window.__ideSelected[body.card]=body.path;
+        return ok({card_id:body.card,path:body.path,opened:true});
+      }
+      return fetchBase(url,options);
+    };
+  });
+}
+
+test('IDEA chooses an old Card module, copies its commit and reuses the successful selection', async ({ page }) => {
+  const errors=[];page.on('pageerror',error=>errors.push(String(error)));
+  await setupProjects(page);
+  await page.getByRole('button',{name:'IDEA',exact:true}).click();
+  await page.getByLabel('搜索仓库或模块').fill('duct-client');
+  await expect(page.getByLabel('项目目录',{exact:true})).toHaveValue('pandora-sar/duct-client');
+  await expect(page.locator('.ide-facts')).toContainText('/cards/root/pandora-sar/duct-client');
+  await expect(page.locator('.ide-facts')).toContainText('bugfix/production-endpoint');
+  await page.locator('.ide-copy').click();
+  expect(await page.evaluate(()=>__copiedCommit)).toBe('97fffaa40fece1ba6d7b817235fe2c398d4fa33a');
+  await page.getByRole('button',{name:'在 IDEA 打开',exact:true}).click();
+  await expect(page.locator('.project-ide-dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'IDEA',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>__ideOpened.length)).toBe(2);
+  expect(await page.evaluate(()=>__ideOpened)).toEqual([
+    {card:'root',path:'pandora-sar/duct-client'},{card:'root',path:'pandora-sar/duct-client'},
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('IDEA launch failure remains retryable and closing the chooser preserves the work surface', async ({ page }) => {
+  await setupProjects(page);
+  await page.evaluate(()=>{window.__ideSelected.root='pandora-sar/duct-client';window.__ideaFail=true;});
+  await page.getByRole('button',{name:'IDEA',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('未找到 IDEA');
+  await page.getByRole('button',{name:'重试打开',exact:true}).click();
+  await expect(page.locator('.project-ide-dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'选择 IDEA 项目',exact:true}).click();
+  await expect(page.getByLabel('项目目录',{exact:true})).toHaveValue('pandora-sar/duct-client');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.project-ide-dialog')).toHaveCount(0);
+  await expect(page.locator('#termModal')).toBeVisible();
+  expect(await page.evaluate(()=>__native.filter(n=>/hide_work_surface|peek_work_surface/.test(n)))).toEqual([]);
+});
+
+test('IDEA chooser rejects stale previews and closes when switching Cards', async ({ page }) => {
+  await setupProjects(page);
+  await page.getByRole('button',{name:'选择 IDEA 项目',exact:true}).click();
+  await page.evaluate(()=>{window.__holdProject=true;});
+  await page.getByLabel('项目目录',{exact:true}).selectOption('pandora-sar');
+  await page.waitForFunction(()=>window.__releaseProject);
+  await page.getByLabel('项目目录',{exact:true}).selectOption('pandora-sar/duct-client');
+  await expect(page.locator('.ide-facts')).toContainText('修复生产地址');
+  await page.evaluate(()=>__releaseProject());
+  await expect(page.locator('.ide-facts')).not.toContainText('迟到的旧项目');
+  await page.evaluate(()=>setActiveTerm('sid-child'));
+  await expect(page.locator('.project-ide-dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'IDEA',exact:true}).click();
+  await page.getByLabel('项目目录',{exact:true}).selectOption('pandora-sar/duct-client');
+  await expect(page.locator('.ide-facts')).toContainText('/cards/child/pandora-sar/duct-client');
+});
+
+test('terminal readiness cannot steal an IDEA directory input and Esc keeps the workspace tab', async ({ page }) => {
+  await setupProjects(page);
+  await page.getByRole('button',{name:'选择 IDEA 项目',exact:true}).click();
+  await page.getByLabel('项目目录',{exact:true}).selectOption('$custom');
+  const input=page.getByLabel('本卡内的相对目录');
+  await input.fill('pandora-sar/duct-client');
+  await page.evaluate(()=>{
+    const f=document.createElement('iframe');f.className='termframe';f.dataset.sid='sid-root';
+    document.querySelector('.termstack').appendChild(f);
+    f.contentDocument.body.innerHTML='<textarea class="xterm-helper-textarea"></textarea>';
+    focusTerm(f);wsFocusTerm(f);renderTermIdentity('sid-root');
+  });
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'工作区',exact:true}).click();
+  await page.getByRole('button',{name:'选择 IDEA 项目',exact:true}).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.workspace-panel')).toBeVisible();
+  await expect(page.locator('#termModal')).toBeVisible();
+});

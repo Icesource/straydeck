@@ -39,6 +39,10 @@ for name in ('remote','tools-remote','test-remote','hsf-workspace'):
     git(p,'config','user.email','workspace@example.invalid')
     (p/'README.md').write_text('HSF workspace acceptance\\n')
     (p/'.gitignore').write_text('failover/\\npandora-sar/\\nplugins/\\nlegacy/\\n.claude/\\nexternal/\\nmstest/\\n')
+    if name == 'remote':
+        (p/'duct-client').mkdir()
+        (p/'duct-client/pom.xml').write_text('<project/>')
+        (p/'pom.xml').write_text('<project><modules><module>duct-client</module></modules></project>')
 manifest={'schema_version':1,'name':'HSF 预热与自愈控制','repositories':{
     'failover':{'path':'failover','url':(root/'remote').as_uri(),'description':'预热调度与控制面'},
     'pandora-sar':{'path':'pandora-sar','url':(root/'remote').as_uri(),'description':'Pandora 插件与 HSF 客户端','components':{'hsf':{'path':'hsf/hsf-core'}}},
@@ -53,6 +57,7 @@ for name in ('remote','tools-remote','test-remote','hsf-workspace'):
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const request = context.request;
+  let ideaFixture = false;
   try {
     const parent = await json(await request.post(base + '/api/new-session', { data: {
       cwd: root + '/hsf-workspace', name: '预热融合 MR 进展梳理 · 工作区验收', agent: 'codex',
@@ -157,6 +162,29 @@ print('independent')
     await page.getByLabel('pandora-sar 起始分支').fill('main');
     await page.locator('.wp-ensure').click();
     await page.waitForFunction(() => document.querySelector('.wp-detail')?.textContent.includes('工作目录干净'));
+    // Cross the real browser -> HTTP -> local launcher boundary. Docker has
+    // no desktop: an executable recorder stands in for IDEA, not for the API.
+    python(`
+from pathlib import Path
+import sys
+root=Path(${JSON.stringify(root)})
+launcher=Path.home()/'.local/bin/idea'
+launcher.parent.mkdir(parents=True,exist_ok=True)
+if launcher.exists() or launcher.is_symlink(): launcher.rename(root/'idea-backup')
+launcher.write_text('#!'+sys.executable+'\\nimport json,sys\\nfrom pathlib import Path\\nPath('+repr(str(root/'idea-opened.json'))+').write_text(json.dumps(sys.argv[1:]))\\n')
+launcher.chmod(0o755)
+`);
+    ideaFixture = true;
+    await page.locator('.wp-idea').click();
+    await page.getByLabel('项目目录', {exact:true}).selectOption('pandora-sar/duct-client');
+    await page.waitForFunction(() => !document.querySelector('.ide-launch')?.disabled);
+    await page.screenshot({path:path.join(artifacts,'workspace-idea-1920.png')});
+    await page.getByRole('button',{name:'在 IDEA 打开',exact:true}).click();
+    await page.waitForFunction(() => !document.querySelector('.project-ide-dialog'));
+    const ideaView=await json(await request.get(base+'/api/workspace/projects?'+new URLSearchParams({card:child.card_id})));
+    assert.equal(ideaView.selected,'pandora-sar/duct-client');
+    const opened=JSON.parse(python(`from pathlib import Path\nprint(Path(${JSON.stringify(root+'/idea-opened.json')}).read_text())`));
+    assert.deepEqual(opened,[ideaView.root+'/pandora-sar/duct-client']);
     const closed = await request.post(base + '/api/subcard-close', { data: { id: child.card_id } });
     assert.equal(closed.status(), 409);
     assert.equal((await closed.json()).error, 'workspace_cleanup_blocked');
@@ -167,6 +195,13 @@ print('independent')
     fs.writeFileSync(path.join(artifacts, 'workspace-e2e.json'), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({ passed: true, ...evidence }));
   } finally {
+    if(ideaFixture) python(`
+from pathlib import Path
+launcher=Path.home()/'.local/bin/idea'
+launcher.unlink(missing_ok=True)
+backup=Path(${JSON.stringify(root)})/'idea-backup'
+if backup.exists() or backup.is_symlink(): backup.rename(launcher)
+`);
     await browser.close();
   }
 }

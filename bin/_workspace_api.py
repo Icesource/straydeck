@@ -6,6 +6,7 @@ from pathlib import Path
 
 from _card_workspace import Workspaces
 from _workspace_manifest import WorkspaceError
+from _workspace_projects import Projects
 
 _services = {}
 
@@ -58,6 +59,22 @@ class WorkspaceAPI:
         return self._workspace_result(lambda: self._workspace_service().file_diff(
             query.get("card", [""])[0], query.get("repo", [""])[0],
             query.get("path", [""])[0], query.get("staged") == ["1"]))
+
+    def _handle_workspace_projects(self):
+        query = parse_qs(urlparse(self.path).query)
+        return self._workspace_result(lambda: Projects(self._workspace_service()).view(
+            query.get("card", [""])[0]))
+
+    def _handle_workspace_project(self):
+        query = parse_qs(urlparse(self.path).query)
+        return self._workspace_result(lambda: Projects(self._workspace_service()).detail(
+            query.get("card", [""])[0], query.get("path", [""])[0]))
+
+    def _handle_workspace_open_idea(self, body):
+        if not isinstance(body, dict):
+            return self._reply(400, {"error": "invalid_request", "hint": "需要卡片和项目目录"})
+        return self._workspace_result(lambda: Projects(self._workspace_service()).open(
+            body.get("card"), body.get("path")))
 
     def _handle_workspace_attach(self, body):
         return self._workspace_result(lambda: self._workspace_service().attach(body.get("card"), body.get("manifest")))
