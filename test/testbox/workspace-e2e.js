@@ -32,7 +32,7 @@ root=Path(${JSON.stringify(root)})
 root.mkdir()
 def git(p,*args):
     return subprocess.check_output(['git','-c','core.hooksPath=/dev/null','-C',str(p),*args],stderr=subprocess.PIPE,text=True).strip()
-for name in ('remote','tools-remote','test-remote','hsf-workspace'):
+for name in ('remote','tools-remote','test-remote','hsf-workspace','legacy-workspace'):
     p=root/name; p.mkdir()
     git(p,'init','-q','-b','main')
     git(p,'config','user.name','Workspace acceptance')
@@ -51,14 +51,49 @@ manifest={'schema_version':1,'name':'HSF 预热与自愈控制','repositories':{
     'legacy-client':{'path':'legacy/client','url':(root/'remote').as_uri(),'archived':True}
 },'groups':{'client':{'selection':'explicit','description':'客户端相关仓库','repositories':['pandora-sar','application-warmup']}}}
 (root/'hsf-workspace/.workspace.yaml').write_text(json.dumps(manifest,ensure_ascii=False))
-for name in ('remote','tools-remote','test-remote','hsf-workspace'):
+for name in ('remote','tools-remote','test-remote','hsf-workspace','legacy-workspace'):
     git(root/name,'add','.'); git(root/name,'commit','-qm','fixture')
+git(root/'legacy-workspace','worktree','add','-qb','old-card',str(root/'old-card'))
 `);
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const request = context.request;
   let ideaFixture = false;
   try {
+    // The Card predates the manifest; its linked worktree never receives that file.
+    const legacy = await json(await request.post(base + '/api/new-session', { data: {
+      cwd: root + '/old-card', name: '已有卡 · 自动读取清单', agent: 'codex',
+    } }));
+    python(`
+import shutil, subprocess
+from pathlib import Path
+root=Path(${JSON.stringify(root)})
+shutil.copyfile(root/'hsf-workspace/.workspace.yaml',root/'legacy-workspace/.workspace.yaml')
+subprocess.run(['git','clone','-q',(root/'remote').as_uri(),str(root/'old-card/failover')],check=True)
+(root/'old-card/failover/README.md').write_text('legacy Card changes\\n')
+`);
+    const legacyView = await json(await request.get(base + '/api/workspace?' + new URLSearchParams({card:legacy.card_id})));
+    assert.equal(legacyView.enabled, true);
+    assert.equal(legacyView.snapshot_id, null);
+    assert.equal(legacyView.root, root + '/old-card');
+    const legacyPage = await context.newPage();
+    const legacyCommands = [];
+    legacyPage.on('request', req => {
+      if(req.method()==='POST' && new URL(req.url()).pathname.startsWith('/api/workspace/')) legacyCommands.push(req.url());
+    });
+    await legacyPage.goto(base + '/?workbench=1#surface=' + encodeURIComponent(legacy.sid || legacy.token));
+    await legacyPage.getByRole('button', { name: '工作区', exact: true }).click();
+    await legacyPage.locator('[data-repo="failover"]').click();
+    await legacyPage.locator('[data-file="README.md"]').click();
+    await legacyPage.waitForFunction(()=>document.querySelector('.wp-diff')?.textContent.includes('+legacy Card changes'));
+    assert.equal(await legacyPage.getByRole('button', {name:'接入工作区',exact:true}).count(), 0);
+    assert.deepEqual(legacyCommands, []);
+    assert.equal((await json(await request.get(base+'/api/workspace?'+new URLSearchParams({card:legacy.card_id})))).snapshot_id, null);
+    await legacyPage.screenshot({path:path.join(artifacts,'workspace-old-card-1440.png')});
+    await legacyPage.close();
+    const registered = await json(await request.post(base+'/api/workspace/ensure', {data:{card:legacy.card_id,repo:'failover'}}));
+    assert.ok(registered.snapshot_id);
+    assert.equal(registered.repositories.find(r=>r.id==='failover').git.dirty, true);
     const parent = await json(await request.post(base + '/api/new-session', { data: {
       cwd: root + '/hsf-workspace', name: '预热融合 MR 进展梳理 · 工作区验收', agent: 'codex',
     } }));

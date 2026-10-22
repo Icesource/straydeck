@@ -21,8 +21,9 @@ async function setup(page, attached = true) {
       { id: 'tool', path: 'tools/tool', state: 'inactive', start: { requires_base: true } },
       { id: 'old', path: 'legacy', state: 'inactive', archived: true, start: { requires_base: true } },
     ];
+    if (!attached) { delete repositories[0].base_sha; delete repositories[0].kind; }
     window.__workspace = { card_id: 'root', card_name: family[0].name, family,
-      enabled: attached, active: true, name: 'HSF 工作区', root: '/workspace/hsf',
+      enabled: true, active: true, name: 'HSF 工作区', root: '/workspace/hsf',
       context_git: git, repositories,
       groups: { tooling: { selection: 'explicit', description: '工具组', repositories: ['tool'] } },
     };
@@ -46,10 +47,6 @@ async function setup(page, attached = true) {
         if (window.__holdDiff) return new Promise(resolve => { window.__releaseDiff = () =>
           resolve({ ok: true, json: async () => ({ diff: '+STALE OLD CARD DIFF' }) }); });
         return ok({ diff: '@@ -1 +1 @@\n-before\n+after' });
-      }
-      if (u.pathname === '/api/workspace/attach') {
-        window.__commands.push(body); window.__workspace.enabled = true;
-        return ok({ ...structuredClone(window.__workspace), card_id: body.card });
       }
       if (u.pathname === '/api/workspace/ensure') {
         window.__commands.push(body);
@@ -181,22 +178,37 @@ test('unregistered repositories require explicit adoption and keep the existing 
   await expect(page.locator('.wp-detail')).toContainText('/workspace/hsf/mstest');
 });
 
-test('existing family attaches in place; workspace input and Escape do not dismiss the native surface', async ({ page }) => {
+test('an existing family displays metadata and diff immediately without an attach command', async ({ page }) => {
   await setup(page, false);
   await page.evaluate(() => {
     document.documentElement.classList.add('surface-host');
     document.body.classList.add('surface-mode');
     __native.length = 0;
   });
-  await page.getByLabel('清单完整路径').fill('/workspace/hsf/.workspace.yaml');
-  await page.getByRole('button', { name: '接入工作区', exact: true }).click();
   await expect(page.locator('.wp-tree')).toBeVisible();
-  expect((await page.evaluate(() => __commands))[0]).toEqual({
-    card: 'root', manifest: '/workspace/hsf/.workspace.yaml',
-  });
+  await expect(page.getByRole('button', { name: '接入工作区', exact: true })).toHaveCount(0);
+  await page.locator('[data-repo="failover"]').click();
+  await expect(page.locator('.wp-detail')).toContainText('feature/warmup');
+  await expect(page.locator('.wp-detail')).not.toContainText('来源提交');
+  await page.locator('[data-file="Warmup.java"]').click();
+  await expect(page.locator('.wp-diff')).toContainText('+after');
+  expect(await page.evaluate(() => __commands)).toEqual([]);
+  expect(await page.evaluate(() => __requests.filter(r => r.path === '/api/workspace/attach'))).toEqual([]);
   await page.locator('.wp-detail h3').click();
   await page.keyboard.press('Escape');
   expect(await page.evaluate(() => __native.filter(x => /peek|hide_work_surface/.test(x)))).toEqual([]);
+});
+
+test('a Card without metadata shows an empty state with no enrollment gate', async ({ page }) => {
+  await setup(page, false);
+  await page.evaluate(async () => {
+    __workspace.enabled = false; delete __workspace.name;
+    StrayWorkspace.deactivate();
+    await StrayWorkspace.open('root');
+  });
+  await expect(page.locator('.wp-body')).toContainText('未找到 .workspace.yaml');
+  await expect(page.getByRole('button', { name: '接入工作区', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => __commands)).toEqual([]);
 });
 
 
@@ -268,8 +280,9 @@ test('background terminal readiness cannot steal workspace input or acknowledge 
     Object.assign(findRowForSid('sid-root'), { agent_activity: 'done_unread', activity_turn_id: 'result-1' });
     LIVE['sid-root'] = { status: 'done_unread', main_activity: 'done_unread' };
   });
-  const pathInput = page.getByLabel('清单完整路径');
-  await pathInput.fill('/workspace/hsf/.workspace.yaml');
+  await page.locator('[data-repo="pandora-sar"]').click();
+  const pathInput = page.getByLabel('pandora-sar 起始分支');
+  await pathInput.fill('feature/warmup');
   await page.evaluate(() => {
     renderTermIdentity('sid-root'); StrayForkUI.present(true);
     focusTerm(__frame); wsFocusTerm(__frame); acknowledgeForegroundTerminalResult(__frame);

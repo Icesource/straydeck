@@ -133,7 +133,8 @@ class Workspaces:
         card = self.card(identity, active=True)
         binding = self.binding(card["id"])
         if not binding:
-            raise WorkspaceError("请先接入工作区清单", "workspace_not_attached")
+            self.attach(card["id"])
+            binding = self.binding(card["id"])
         with self.lock(card["id"]):
             definitions = self.definitions(binding)
             declared = [k for k, r in binding["manifest"]["repositories"].items()
@@ -237,7 +238,7 @@ class Workspaces:
         return (load(path), str(path)) if path.is_file() else None
 
     def manifest_candidate(self, card):
-        """Suggest the original checkout's manifest for old worktrees; do not bind it."""
+        """Find metadata for old worktrees without changing their directories."""
         for member in [card, *self.family(card)]:
             cwd = member["worktree"] or member["cwd"]
             found = self.discover(cwd)
@@ -252,12 +253,30 @@ class Workspaces:
                         return str(candidate)
         return None
 
-    def _bind(self, card, manifest, manifest_path, source=None, seeds=None):
-        snapshot = digest(manifest)
+    @staticmethod
+    def root(card):
         location = card["worktree"] or card["cwd"]
         git_root = (G.git(location, "rev-parse", "--show-toplevel", optional=True)
                     if not card["worktree"] and Path(location).is_dir() else None)
-        root = str(Path(git_root.strip() if git_root else location).resolve())
+        return str(Path(git_root.strip() if git_root else location).resolve())
+
+    def resolve(self, card):
+        """Use a saved snapshot or discovered metadata; reads never enroll a Card."""
+        binding = self.binding(card["id"])
+        if binding:
+            return binding
+        parent = self.binding(card["parent_id"]) if card["parent_id"] else None
+        path = parent["source_path"] if parent else self.manifest_candidate(card)
+        if not path:
+            return None
+        return {"card_id": card["id"], "root": self.root(card), "source_path": path,
+                "manifest": parent["manifest"] if parent else load(path),
+                "snapshot_id": None, "revision": 0, "seeds": {},
+                "source_card_id": card["parent_id"]}
+
+    def _bind(self, card, manifest, manifest_path, source=None, seeds=None):
+        snapshot = digest(manifest)
+        root = self.root(card)
         for repo in manifest["repositories"].values():
             safe_path(root, repo["path"])
         with self.store.transaction() as con:
@@ -279,15 +298,13 @@ class Workspaces:
         card = self.card(card_id, active=True)
         if source:
             source_card = self.card(source)
-            binding = self.binding(source_card["id"])
-            found = ((binding["manifest"], binding["source_path"]) if binding
-                     else self.discover(source_card["worktree"] or source_card["cwd"]))
-            if not found:
-                return False
+            binding = self.resolve(source_card)
             if not binding:
+                return False
+            if not binding["snapshot_id"]:
                 self.attach_new(source_card["id"])
                 binding = self.binding(source_card["id"])
-            manifest, manifest_path = found
+            manifest, manifest_path = binding["manifest"], binding["source_path"]
             seeds = {}
             definitions = self.definitions(binding)
             for repo_id, record in self.records(source_card["id"]).items():
@@ -298,7 +315,10 @@ class Workspaces:
                                      "dirty": G.status(record["path"])["dirty"]}
             self._bind(card, manifest, manifest_path, source_card["id"], seeds)
         else:
-            found = self.discover(cwd or card["worktree"] or card["cwd"])
+            found = self.discover(cwd) if cwd else None
+            if not found:
+                binding = self.resolve(card)
+                found = (binding["manifest"], binding["source_path"]) if binding else None
             if not found:
                 return False
             self._bind(card, *found)
@@ -324,10 +344,10 @@ class Workspaces:
         elif existing:
             manifest, manifest_path = existing["manifest"], existing["source_path"]
         else:
-            found = self.discover(root_card["worktree"] or root_card["cwd"])
-            if not found:
+            manifest_path = self.manifest_candidate(card)
+            if not manifest_path:
                 raise WorkspaceError("工作区根目录没有 .workspace.yaml，请指定清单路径", "manifest_required", 400)
-            manifest, manifest_path = found
+            manifest = load(manifest_path)
         # Validate all snapshot conflicts before attaching any member.
         for member in family:
             binding = self.binding(member["id"])
@@ -412,9 +432,9 @@ class Workspaces:
                            for k, v in bases.items()))):
             raise WorkspaceError("仓库、组和起始分支必须是字符串", "invalid_request", 400)
         card = self.card(identity, active=True)
-        binding = self.binding(card["id"])
+        binding = self.resolve(card)
         if not binding:
-            raise WorkspaceError("请先接入工作区清单", "workspace_not_attached")
+            raise WorkspaceError("未找到 .workspace.yaml", "manifest_required", 400)
         repos = self.definitions(binding)
         if bool(repo_id) == bool(group):
             raise WorkspaceError("请选择一个仓库或显式仓库组", "invalid_request", 400)
@@ -435,6 +455,9 @@ class Workspaces:
                 order.append(key)
         for key in selected:
             include(key)
+        if not binding["snapshot_id"]:
+            self.attach(card["id"])
+            binding = self.binding(card["id"])
         with self.lock(card["id"]):
             for key in order:
                 self._ensure_one(card, binding, key, repos[key], (bases or {}).get(key), allow_archived)
@@ -533,6 +556,8 @@ class Workspaces:
         try:
             if record:
                 self._verify(record, repo)
+            elif repo:
+                G.identity(path, repo["url"])
             value = G.status(path, (record or {}).get("base_sha"))
         except (WorkspaceError, OSError) as error:
             value = {"state": "unknown", "error": str(error)}
@@ -543,11 +568,11 @@ class Workspaces:
 
     def view(self, identity, refresh=False):
         card = self.card(identity)
-        binding = self.binding(card["id"])
+        binding = self.resolve(card)
         result = {"card_id": card["id"], "card_name": card["name"], "enabled": bool(binding),
                   "family": self.family(card), "active": card["work_state"] == "active"}
         if not binding:
-            return {**result, "manifest_candidate": self.manifest_candidate(card)}
+            return result
         records = self.records(card["id"])
         source_card = None
         if binding["source_card_id"]:
@@ -582,6 +607,10 @@ class Workspaces:
                 row["absolute_path"] = record["path"]
                 if record["state"] == "ready":
                     row["git"] = self.git_status(card["id"], key, record["path"], repo, record, refresh)
+            elif path.exists():
+                row["absolute_path"] = str(path)
+                row["git"] = self.git_status(card["id"], key, str(path), repo, refresh=refresh)
+                row["state"] = "ready" if row["git"]["state"] == "ready" else "error"
             rows.append(row)
         discovery_key = (card["id"], "$discovery")
         with self._cache_lock:
@@ -600,19 +629,21 @@ class Workspaces:
 
     def file_diff(self, identity, repo_id, path, staged=False):
         card = self.card(identity)
-        binding = self.binding(card["id"])
+        binding = self.resolve(card)
         if not binding:
-            raise WorkspaceError("工作区未接入", "workspace_not_attached")
+            raise WorkspaceError("未找到 .workspace.yaml", "manifest_required", 400)
         if repo_id == "$context":
             root = binding["root"]
         else:
             record = self.records(card["id"]).get(repo_id)
-            if not record or record["state"] != "ready":
+            repo = self.definitions(binding).get(repo_id)
+            if not repo or record and record["state"] != "ready":
                 raise WorkspaceError("仓库尚未准备", "repository_not_ready")
-            repo = self.definitions(binding)[repo_id]
-            self.repository_path(binding, repo_id, repo)
-            self._verify(record, repo)
-            root = record["path"]
+            root = self.repository_path(binding, repo_id, repo)
+            if record:
+                self._verify(record, repo)
+            else:
+                G.identity(root, repo["url"])
         return {"card_id": card["id"], "repo_id": repo_id, "path": path, "diff": G.diff(root, path, staged)}
 
     def summaries(self):

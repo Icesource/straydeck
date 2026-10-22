@@ -42,9 +42,11 @@ workspace and is different from a sub-card.
 
 ## Manifest workspaces
 
-When the Card is attached to `.workspace.yaml`, use `stray workspace show` to
-read its directory tree and repository state, then `stray repo ensure <id>`
-to prepare a declared repo. For repos outside the manifest use
+When `.workspace.yaml` is available, use `stray workspace show` to read the
+Card's directory tree and repository state directly, then `stray repo ensure <id>`
+to prepare a declared repo. Old Cards discover metadata from their original
+checkout; reads stay read-only and preparation registers the snapshot internally.
+For repos outside the manifest use
 `stray repo add <Git URL> --base <remote-branch>`; omit `--base` when the selected
 source Card already supplies a committed starting point. Develop in the returned
 Card-local `external/<host>/<group>/<repo>/` directory. Each sub-card prepares

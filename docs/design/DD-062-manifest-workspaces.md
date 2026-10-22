@@ -13,12 +13,13 @@
 
 ```mermaid
 flowchart LR
-    M["项目 .workspace.yaml"] -->|首次接入| S["SQLite 不变清单快照"]
+    M["项目 .workspace.yaml"] -->|直接读取| U["真实工作面／看板内的工作区面板"]
+    M -->|建卡或首次准备仓库| S["SQLite 不变清单快照"]
     S --> P["主卡：仓库登记"]
     S --> C["子卡：仓库登记"]
     P -->|记录已提交起点| C
     C -->|repo ensure| G["子卡目录内的独立 Git 副本"]
-    G -->|只读 Git 检查| U["真实工作面／看板内的工作区面板"]
+    G -->|只读 Git 检查| U
     U -->|同一准备命令| C
 ```
 
@@ -40,9 +41,11 @@ flowchart LR
 - **目录**：仓库路径由清单计算，校验越界、符号链接、重叠、parent、
   Git 根目录、remote 和跨卡共用目录。嵌套仓先准备 parent 并确认忽略规则；
   components 只展示源码入口。显式组按依赖次序准备；历史仓需显式选择。
-- **旧卡**：用户接入清单后核验并登记各卡标准目录已有仓库，保持分支和
-  工作区改动。错误目录显示诊断，不搬动、不覆盖。接入时的 HEAD 是观察
-  基线，不声称是历史 fork 起点。
+- **旧卡**：发现清单就直接展示目录树和本卡已有仓库的 Git 状态、diff；
+  worktree 缺少清单时可使用同组或原始 checkout 的清单，路径始终相对本卡。
+  读取不登记仓库、不改变交付或清理策略。首次准备／补充仓库以及创建子卡时，
+  内部保存快照并核验已有目录，保留分支和改动。错误目录显示诊断，不搬动、不覆盖。
+  登记时的 HEAD 是观察基线，不声称是历史 fork 起点。
 - **失败**：准备操作按 Card 串行且持有文件锁，SQLite 记录 preparing、
   ready 或 error。重试检查已记录的路径与身份；已有用户目录不作为失败
   回滚对象。耗时 Git 操作不占用 SQLite 写事务。
@@ -74,10 +77,10 @@ Git 根目录、远端、忽略规则和所有权。每张卡可保留自己的�
 
 | HTTP 接口 | 契约 |
 |---|---|
-| GET `/api/workspace?card=…` | 清单、同组卡、逐仓登记、缓存的 Git 状态 |
-| GET `/api/workspace/diff?card=…&repo=…&path=…&staged=…` | 已登记仓库内某文件的只读 diff |
+| GET `/api/workspace?card=…` | 已保存快照或自动发现的清单、同组卡、本卡目录和缓存的 Git 状态；`enabled` 表示可展示清单，不表示已登记；读取不写 SQLite |
+| GET `/api/workspace/diff?card=…&repo=…&path=…&staged=…` | 清单内现有仓库某文件的只读 diff；未登记目录同样核验路径和 Git 身份 |
 | POST `/api/workspace/attach` | `{card, manifest?}`；首次接入同组现有卡 |
-| POST `/api/workspace/ensure` | `{card, repo? , group?, bases?, allow_archived?}`；幂等准备 |
+| POST `/api/workspace/ensure` | `{card, repo? , group?, bases?, allow_archived?}`；幂等准备，旧卡自动完成清单登记 |
 | POST `/api/workspace/add` | `{card, url, base?, adopt?}`；登记补充仓库后准备，或接入已有相对目录；返回工作区视图及 `added_repo` |
 | GET `/api/workspace/projects?card=…` | 本卡已有项目目录、最近成功打开的相对路径；兼容未接入清单的旧卡 |
 | GET `/api/workspace/project?card=…&path=…` | 项目绝对路径、实际 Git 根、当前分支、最后修改该目录的提交；不 fetch |
@@ -89,7 +92,8 @@ IDEA 入口位于工作面顶部，首次选择仓库／模块，后续直接打
 启动命令使用独立参数传递，重新核验路径属于本卡；成功表示启动器接受请求，不表示已定位
 到某个提交。目录不存在／卡片已删除／IDEA 不可用时明确报错，失败保留上次选择。
 最近成功选择从 SQLite `ProjectOpenedInIDEA` 事件读取，不新增一套浏览器偏好存储。
-旧卡接入入口可从当前或同组原始 Git checkout 建议清单路径；读取不会自动接入或改写目录。
+界面不要求先“接入工作区”。没有清单时显示空态并保留原有工作方式；
+显式 `workspace attach --manifest` 仅用于需要手动指定其他清单的场景。
 
 读取可见卡片时按需刷新 Git 缓存；不在 Hook、全看板热读或 SSE 中扫描仓库。
 Git 读取禁用 optional locks，失败显示 unknown，不能降级为 clean。
@@ -162,7 +166,7 @@ STRAY_TESTBOX_URL=http://127.0.0.1:19878 node test/testbox/workspace-e2e.js
 
 SQLite 从版本 19 升到 20 新增工作区表，版本 21 新增同组补充仓库定义表；
 均由 serve 启动迁移，普通 Hook 和 CLI 不执行迁移。
-旧卡不会自动接入；新卡仅在发现清单时绑定。生产切换仍需按既有部署流程核对
+旧卡自动展示，首次仓库命令才登记；新卡仅在发现清单时绑定。生产切换仍需按既有部署流程核对
 运行身份和备份，不能把功能分支的代码直接覆盖到正在使用的 Hook checkout。
 
 2026-10-22 IDEA 入口与主分支集成检查：工作区／项目入口 71 项 Python 检查、
@@ -175,5 +179,10 @@ SQLite 从版本 19 升到 20 新增工作区表，版本 21 新增同组补充�
 超时，未通过。整仓 Python 阶段为 1039 通过、3 失败，仍是上述已记录的三个用例。
 另在生产 SQLite 的隔离副本上完成 19 → 21 迁移，核对旧卡真实模块目录、最近提交
 及原始 checkout 清单建议；该检查没有在生产控制面登记工作区。
+
+2026-10-22 自动展示调整：78 项工作区 Python 检查及 13 项工作区浏览器检查通过。
+隔离 `workspace-e2e.js` 验证清单晚于 Card 出现、旧 worktree 从原始 checkout 发现清单、
+直接显示本卡目录及 diff、读取不写入登记、首次启用自动登记并保留改动。
+原手工接入 UI 用例由直接展示／空态用例替代，焦点与 Esc 断言保留；本轮未重跑整仓门禁。
 
 规范源：[HSF 清单 MR](https://code.alibaba-inc.com/middleware-container/hsf-workspace/codereview/30585200)。

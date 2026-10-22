@@ -67,6 +67,10 @@ the behavior on current `main`.
   Manifest Cards reject legacy whole-Card merge/land commands; destructive close
   checks nested repos, stashes and local-only commits, and fails closed on unknown
   ownership or Git errors. Keep Git scans out of Hooks and dashboard hot reads.
+  Existing Cards display discovered manifests and their own local Git state/diffs
+  directly, including metadata from the original checkout of an old worktree.
+  Viewing must not enroll repositories or change lifecycle/delivery policy;
+  preparation commands perform the necessary snapshot registration internally.
   The Workspace tab is a Card content view, not a Conversation or Workbench tab.
   Keep terminal frames alive while it is visible; covered sessions cannot take
   input focus or acknowledge unread results. A failed terminal cannot block it.

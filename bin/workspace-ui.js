@@ -112,17 +112,13 @@
   }
   function render() {
     diffEpoch++;
-    panel.querySelector('h2').textContent=model.name || '接入工作区';
+    panel.querySelector('h2').textContent=model.name || '工作区';
     panel.querySelector('.wp-card').innerHTML=(model.family||[]).map(c=>`<option value="${esc(c.id)}"${c.id===card?' selected':''}>${c.parent_id?'子卡 · ':'主卡 · '}${esc(c.name||'未命名')}</option>`).join('');
     panel.querySelector('.wp-observed').textContent='本地检查 '+new Date(lastRead).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     const body=panel.querySelector('.wp-body');
     if(!model.enabled) {
       body.style.display='block';
-      body.innerHTML=`<section class="wp-attach"><h3>接入项目清单</h3><p>选择 .workspace.yaml，登记这组卡片各自目录中已有的仓库。分支和未提交改动会保留。</p><label for="wp-manifest">清单完整路径</label><input id="wp-manifest" placeholder="/项目目录/.workspace.yaml" value="${esc(model.manifest_candidate||'')}"><button class="wp-btn primary wp-attach-btn"${model.active?'':' disabled'}>接入工作区</button></section>`;
-      body.querySelector('.wp-attach-btn').onclick=async()=>{
-        const manifest=body.querySelector('input').value.trim();
-        await command('/api/workspace/attach',{card,...(manifest?{manifest}:{})});
-      };
+      body.innerHTML='<div class="wp-empty">未找到 .workspace.yaml<br><small>添加项目清单后刷新即可查看目录树。已有项目仍可通过顶部 IDEA 打开。</small></div>';
       return;
     }
     body.style.display='';
@@ -177,7 +173,7 @@
     }
     const row=allRows().find(r=>r.id===selected) || allRows()[0]; selected=row.id;
     const g=row.git||{}, source=row.base_sha ? row.base_sha.slice(0,10) : '—';
-    detail.innerHTML=`<h3>${esc(row.context?model.name:row.name||row.id)}</h3><p>${esc(row.supplemental?'补充仓库 · 由同组卡片按需添加':row.description||'')}</p><dl class="wp-facts"><dt>目录</dt><dd>${esc(row.context?model.root:row.absolute_path||model.root+'/'+row.path)}</dd>${row.url?`<dt>仓库</dt><dd>${esc(row.url)}</dd>`:''}${row.state==='ready'?`<dt>当前分支</dt><dd>${esc(g.branch||'detached HEAD')}</dd><dt>当前提交</dt><dd>${esc(g.sha?.slice(0,10)||'未知')}</dd>${!row.context?`<dt>${row.kind==='adopted'?'接入时提交':'来源提交'}</dt><dd>${esc(source)}${g.base_ahead!=null?' · 新增 '+g.base_ahead+' 个提交':''}</dd>`:''}<dt>上游</dt><dd>${esc(g.upstream||'尚未关联远端分支')}${g.upstream?` · 领先 ${g.ahead} / 落后 ${g.behind}（本地已知）`:''}</dd>`:''}</dl>`;
+    detail.innerHTML=`<h3>${esc(row.context?model.name:row.name||row.id)}</h3><p>${esc(row.supplemental?'补充仓库 · 由同组卡片按需添加':row.description||'')}</p><dl class="wp-facts"><dt>目录</dt><dd>${esc(row.context?model.root:row.absolute_path||model.root+'/'+row.path)}</dd>${row.url?`<dt>仓库</dt><dd>${esc(row.url)}</dd>`:''}${row.state==='ready'?`<dt>当前分支</dt><dd>${esc(g.branch||'detached HEAD')}</dd><dt>当前提交</dt><dd>${esc(g.sha?.slice(0,10)||'未知')}</dd>${!row.context&&row.base_sha?`<dt>${row.kind==='adopted'?'接入时提交':'来源提交'}</dt><dd>${esc(source)}${g.base_ahead!=null?' · 新增 '+g.base_ahead+' 个提交':''}</dd>`:''}<dt>上游</dt><dd>${esc(g.upstream||'尚未关联远端分支')}${g.upstream?` · 领先 ${g.ahead} / 落后 ${g.behind}（本地已知）`:''}</dd>`:''}</dl>`;
     if(row.context){
       if(model.unregistered?.length){
         detail.insertAdjacentHTML('beforeend','<h4>未登记的仓库</h4><p>发现已有 Git 目录。接入后可查看改动，并保留当前分支和文件。</p><div class="wp-unregistered">'+model.unregistered.map(r=>`<button class="wp-file" data-adopt="${esc(r.path)}"${model.active?'':' disabled'}><span>${esc(r.path)}</span><span>接入 →</span></button>`).join('')+'</div>');
@@ -211,7 +207,7 @@
   }
   async function command(route, body) {
     const requested=card, ticket=++epoch; busy=true;
-    panel.querySelectorAll('.wp-ensure,.wp-attach-btn,.wp-add-submit').forEach(b=>{b.disabled=true;b.textContent='正在处理…';});
+    panel.querySelectorAll('.wp-ensure,.wp-add-submit').forEach(b=>{b.disabled=true;b.textContent='正在处理…';});
     try {
       const value=await request(route,body);
       busy=false;
@@ -220,7 +216,7 @@
     } catch(error) {
       if(isOpen() && ticket===epoch){
         message(error.message);
-        panel.querySelectorAll('.wp-ensure,.wp-attach-btn,.wp-add-submit').forEach(b=>{b.disabled=!model?.active;b.textContent='重试';});
+        panel.querySelectorAll('.wp-ensure,.wp-add-submit').forEach(b=>{b.disabled=!model?.active;b.textContent='重试';});
       }
     } finally {busy=false;if(isOpen()&&ticket!==epoch)read(true);}
   }

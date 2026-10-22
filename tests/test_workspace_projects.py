@@ -133,12 +133,14 @@ def test_manifest_components_and_adopted_paths_are_openable_without_preparing_an
     assert Projects(svc).detail(card, "code")["repository"] == str(root / "code")
 
 
-def test_old_worktree_suggests_original_manifest_without_attaching(env, tmp_path):
+def test_old_worktree_displays_original_manifest_without_attaching(env, tmp_path):
     svc, store, _, root, *_ = env
     old = tmp_path / "old-worktree"
     git(root, "worktree", "add", "-qb", "old", str(old))
     assert not (old / ".workspace.yaml").exists()
     card = store.create_card(cwd=str(root), worktree=str(old), idempotency_key="old")["card_id"]
     view = svc.view(card)
-    assert view["manifest_candidate"] == str(root / ".workspace.yaml")
-    assert not view["enabled"] and svc.binding(card) is None
+    assert view["enabled"] and view["name"] == "fixture"
+    assert view["root"] == str(old)
+    assert view["repositories"][0]["path"] == "code"
+    assert svc.binding(card) is None
