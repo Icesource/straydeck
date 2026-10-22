@@ -40,6 +40,25 @@ multi-task split, and `stray-progress` for an on-demand progress summary.
 sub-agents are not a substitute. A fork tab inside an existing Card shares its
 workspace and is different from a sub-card.
 
+## Manifest workspaces
+
+When the Card is attached to `.workspace.yaml`, use `stray workspace show` to
+read its directory tree and repository state, then `stray repo ensure <id>`
+to prepare a declared repo. For repos outside the manifest use
+`stray repo add <Git URL> --base <remote-branch>`; omit `--base` when the selected
+source Card already supplies a committed starting point. Develop in the returned
+Card-local `external/<host>/<group>/<repo>/` directory. Each sub-card prepares
+an independent copy; in-card forks share it. These commands do not grant push
+permission or select a delivery branch.
+
+Use `stray repo add <Git URL> --adopt <Card-relative-path>` to register an
+existing matching repository without moving it or changing branches/files.
+Directories must be ignored by the outer Git repository (project or global
+ignore is supported). Supplemental repos still receive status/diff and cleanup
+protection. Do not treat ignored repos as disposable. Outside an enrolled Card,
+pass `--card <card_id>` explicitly. Ordinary directories without a workspace
+manifest retain their existing behavior. See `docs/WORKSPACES.md` in the checkout.
+
 ## Installation and repair
 
 For an existing checkout:

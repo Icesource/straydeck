@@ -4613,6 +4613,7 @@ _subcard_api.install(_LiveGlobals())
 import _fork_api
 import _fork_launcher
 _fork_api.install(_LiveGlobals())
+import _workspace_api
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
 _RES_REMOTE_CACHE: dict = {}   # cwd -> (epoch, remote_url)
@@ -5150,8 +5151,12 @@ def _attach_code_location(mindmap: dict) -> int:
         return 0
     n = 0
     now = time.time()
+    workspace_summaries = _workspace_api.service(_control_store()).summaries() if _control_store() else {}
     for w in mindmap.get("workspaces", []) or []:
         for init in w.get("initiatives", []) or []:
+            if init.get("id") in workspace_summaries:
+                init["workspace"] = workspace_summaries[init["id"]]
+                init.pop("merge_status", None)
             sids = init.get("sessions") or (
                 [init["origin_session"]] if init.get("origin_session") else [])
             if not sids:
@@ -5171,7 +5176,7 @@ def _attach_code_location(mindmap: dict) -> int:
             if cl:
                 init["code_location"] = cl
                 n += 1
-                if ms:
+                if ms and not init.get("workspace"):
                     init["merge_status"] = ms
     return n
 
@@ -6270,7 +6275,10 @@ def _redact_http_log(message: str) -> str:
     return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
 
 
-class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+    def _workspace_service(self):
+        return _workspace_api.service(_control_store())
+
     server_version = "ccw-helper/2"
 
     def log_message(self, fmt, *args):
@@ -7698,6 +7706,10 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
         "/api/marked-replies": "_handle_marked_replies",
+        "/api/workspace": "_handle_workspace",
+        "/api/workspace/diff": "_handle_workspace_diff",
+        "/api/workspace/projects": "_handle_workspace_projects",
+        "/api/workspace/project": "_handle_workspace_project",
         "/api/delivery-map": "_handle_delivery_map",
         "/api/delivery-map/open-target": "_handle_delivery_open_target",
     }
@@ -7886,6 +7898,12 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
             return self._serve_file(REPO_ROOT / "desktop" / "island" / "workset.js", "application/javascript")
         if path == "/delivery-map-ui.js":
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
+        if path == "/workspace-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "workspace-ui.js", "application/javascript")
+        if path == "/project-ide-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "project-ide-ui.js", "application/javascript")
+        if path == "/workspace-ui.css":
+            return self._serve_file(REPO_ROOT / "bin" / "workspace-ui.css", "text/css")
         if path == "/workline-ui.js":
             return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
         if path == "/fork-sessions-ui.js":
@@ -7949,6 +7967,10 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
         "/api/terminal-tabs": "_handle_terminal_tabs",
         "/api/chat": "_handle_chat",
         "/api/new-session": "_handle_new_session",
+        "/api/workspace/attach": "_handle_workspace_attach",
+        "/api/workspace/ensure": "_handle_workspace_ensure",
+        "/api/workspace/add": "_handle_workspace_add",
+        "/api/workspace/open-idea": "_handle_workspace_open_idea",
         "/api/fork-sessions": "_handle_fork_sessions",
         "/api/card-command": "_handle_card_command",
         "/api/terminal-close": "_handle_terminal_close",
@@ -9255,6 +9277,15 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
             "attempt_id": control_created["attempt_id"],
             "generation": control_created["generation"],
         } if control_created else {})
+        workspace_identity = ""
+        if control_created:
+            try:
+                if _workspace_api.launch(control, control_created["card_id"], cwd=cwd):
+                    workspace_identity = _workspace_api.prompt(control, control_created["card_id"])
+            except _workspace_api.WorkspaceError as error:
+                control.advance_attempt(control_created["attempt_id"], control_created["generation"],
+                                        "failed", error_code=error.code, error_detail=str(error))
+                return self._reply(error.status, {"error": error.code, "hint": str(error), **control_payload})
         if want_wt:
             if control_created:
                 _control_best_effort(
@@ -9278,12 +9309,12 @@ class Handler(_fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler
                                          "hint": wt_error, "path": wt_path,
                                          **control_payload})
             parts = (launcher_str.split()
-                     + new_agent.start_flags(child_sid, prompt=launch_prompt))
+                     + new_agent.start_flags(child_sid, identity=workspace_identity or None, prompt=launch_prompt))
             inner = ("cd " + shlex.quote(wt_path) + " && "
                      + " ".join(shlex.quote(p) for p in parts))
         else:
             parts = (launcher_str.split()
-                     + new_agent.start_flags(child_sid, prompt=launch_prompt))
+                     + new_agent.start_flags(child_sid, identity=workspace_identity or None, prompt=launch_prompt))
             inner = "cd " + shlex.quote(cwd) + " && " + " ".join(shlex.quote(p) for p in parts)
         inner = _with_terminal_identity(
             inner,

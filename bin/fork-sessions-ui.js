@@ -78,7 +78,7 @@
     const priorSelection = tabs.dataset.renderedSelection;
     tabs.hidden = !owner || !rows.length || current()?.id !== owner || !!window.StrayDeliveryMap?.isActive();
     tabs.replaceChildren();
-    if (!owner || !rows.length) { tabs.dataset.renderedSelection = ''; return; }
+    if (!owner || !rows.length) { tabs.dataset.renderedSelection = ''; window.StrayWorkspace?.present(); return; }
     const list = document.createElement('div'); list.className = 'fork-list'; tabs.appendChild(list);
     const card = current();
     const mainPhase = (card && currentCardActivity(card)?.main_activity) || card?.agent_activity || '';
@@ -117,6 +117,7 @@
     const key = `${owner}:${selected}`;
     if (!tabs.hidden && priorSelection !== key) revealSelected(list);
     tabs.dataset.renderedSelection = tabs.hidden ? '' : key;
+    window.StrayWorkspace?.present();
   }
   function mount(fid, url) {
     const m = modal(); if (!m) return;
@@ -174,6 +175,9 @@
     finally { busy = false; void refresh(); }
   }
   async function choose(fid) {
+    const workspace = window.StrayWorkspace?.isActive();
+    window.StrayWorkspace?.deactivate();
+    if (workspace && fid === selected && (!selected || frame())) { present(true); return; }
     if (fid === '' && selected) {
       selected = ''; present(true);
       return command({action: 'select', fork_id: ''});
@@ -182,6 +186,7 @@
   }
   function create() {
     const row = current(); if (!row) return;
+    window.StrayWorkspace?.deactivate();
     return command({action: 'create', fork_id: selected, request_id: crypto.randomUUID(),
       conversation_id: row.current_conversation_id, generation: row.generation});
   }

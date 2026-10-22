@@ -234,3 +234,15 @@ def test_subcard_never_falls_back_to_main_checkout(monkeypatch, tmp_path, missin
     status, payload = handler._spawn_subcard(str(tmp_path), "", "parent", "", agent_name="codex")
     assert status == 409
     assert payload["error"] == ("parent_worktree_unavailable" if missing else "parent_branch_unavailable")
+
+
+def test_blank_parent_without_worktree_uses_its_recorded_card_cwd(monkeypatch, tmp_path):
+    handler = object.__new__(serve.Handler)
+    handler._subcard_identity = lambda _parent: {"card": {"cwd": str(tmp_path)}}
+    def location(cwd):
+        assert cwd == str(tmp_path)
+        return {"main_repo": cwd, "branch": "HEAD"}
+    monkeypatch.setattr(serve._worktree, "compute_code_location", location)
+    monkeypatch.setattr(serve.shutil, "which", lambda name: "/fake/" + name)
+    status, payload = handler._spawn_subcard("/wrong-client-cwd", "", "blank-parent", "", agent_name="codex")
+    assert status == 409 and payload["error"] == "parent_branch_unavailable"

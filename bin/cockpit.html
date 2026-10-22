@@ -1334,6 +1334,9 @@
 </head>
 <script src="workbench-state.js"></script>
 <script src="../desktop/island/workset.js"></script>
+<link rel="stylesheet" href="workspace-ui.css">
+<script src="project-ide-ui.js"></script>
+<script src="workspace-ui.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
 <script src="marked-reply-terminal.js"></script>
@@ -1857,7 +1860,7 @@
         idle:humanIdle(iso), idle_secs:idleSecs(iso),
         artifacts:init.artifacts||[], blockers:init.blockers||[], code_location:init.code_location||null,
         resource_events:init.resource_events||[],   // DD-035 S4: status-transition events
-        merge_status:init.merge_status||null,
+        merge_status:init.merge_status||null, workspace:init.workspace||null,
         tasks_total:tasksTotal, tasks_pending:tasksPending,
         sessions:init.sessions||[], n_sessions:(init.sessions||[]).length,
         // A blank Codex Card has no SID yet; its launch token remains the live
@@ -2087,7 +2090,7 @@
   // When the cockpit tab regains focus (you came back from the terminal/ghostty),
   // browsers throttle the background poll and may queue SSE — so live status can
   // look stale. Force an immediate refresh + SSE reconnect the instant you return.
-  function refreshForeground(){loadData();if(!_es)startLive();}
+  function refreshForeground(){loadData();window.StrayWorkspace?.refresh();if(!_es)startLive();}
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshForeground();});
   // A hidden Tauri window keeps its WKWebView alive. Native show/focus does not
   // reliably produce a browser visibility transition, so the host dispatches
@@ -2628,7 +2631,7 @@
   // delivery risk, and exact containment by the recorded merge-back target.
   // compact=true → icon-only (for the dense webterminal side-list); full text
   // (for the roomier dashboard sub-row). Same tooltip either way.
-  function mergeBadge(c,compact){ const m=c.merge_status; if(!m)return '';
+  function mergeBadge(c,compact){ if(c.workspace)return '';const m=c.merge_status; if(!m)return '';
     const k=compact?' compact':'';
     if(m.dirty)return `<span class="mbadge dirty${k}" title="${esc(t('merge_dirty_t','worktree 有未提交改动 — 关闭会丢失'))}">${compact?'✎':t('merge_dirty','✎ 未提交')}</span>`;
     if(m.ahead>0)return `<span class="mbadge ahead${k}" title="${esc(LANG==='en'?`${m.ahead} commit(s) exist only on this local branch — closing loses them`:`有 ${m.ahead} 个提交还只在当前本地分支 — 关闭会丢失`)}">⎌${m.ahead}${compact?'':(LANG==='en'?' undelivered':' 未交付')}</span>`;
@@ -3308,6 +3311,7 @@
   // DD-034 单按钮:点「合并」= 子卡把目标合进自己 → stray 自动 FF 回目标。
   // 一个按钮按 job 状态变成状态文字(合并中…/排队中/落地受阻),无需第二次点。
   function mergeOrLandBtn(c,sid){
+    if(c.workspace)return '';
     const mj=(MJOBS||[]).find(j=>j.sub_sid===sid);
     if(mj){
       if(mj.state==='queued') return `<span class="sr-merge busy" title="${esc(t('mj_queued_t','排队中 — 前面还有合并在进行(串行)'))}">${t('mj_queued','排队中…')}</span>`;
@@ -3395,12 +3399,12 @@
       return true;
     }catch(_){_resultAcking.delete(key);return false;}
   }
-  function acknowledgeResultAfterPaint(row){
+  function acknowledgeResultAfterPaint(row,stillVisible=()=>true){
     if(!row||document.hidden)return;
     // Two frames ensure the result DOM has crossed layout/paint before the
     // durable acknowledgement is sent. Merely opening/focusing never calls it.
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(!document.hidden)void acknowledgeRenderedResult(row);
+      if(!document.hidden&&stillVisible())void acknowledgeRenderedResult(row);
     }));
   }
   function acknowledgeForegroundTerminalResult(frame){
@@ -3408,7 +3412,7 @@
     if(!modal||!frame.dataset.ready||!isForegroundTermFrame(frame)||document.hidden)return;
     const style=getComputedStyle(modal);
     if(style.display==='none'||style.visibility==='hidden'||!frame.getClientRects().length)return;
-    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid));
+    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid),()=>isForegroundTermFrame(frame));
   }
   async function loadHist(sid){
     const m=document.getElementById('histModal'); if(!m)return;
@@ -3683,7 +3687,7 @@
       // 安全网(来自 main):点终端区域(非头部 tab/按钮/侧栏)时把焦点找回活跃 iframe,免得焦点
       // 丢了一直不收键(iframe 内部点击不冒泡到这,天然只兜 padding/chrome 误点)。surface 用
       // wsFocusTerm(伸进 xterm textarea),board 用 focusTerm(main 的通用聚焦)。
-      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('button')||ev.target.closest('a'))return;
+      m.addEventListener('mousedown',ev=>{ if(ev.target.closest('.termhead')||ev.target.closest('.termside')||ev.target.closest('.workspace-panel')||ev.target.closest('button')||ev.target.closest('a'))return;
         const act=activeTerminalFrame();
         if(act) document.body.classList.contains('surface-mode')?wsFocusTerm(act):focusTerm(act); }); }
     return m;
@@ -3933,7 +3937,7 @@
     if(!menu||menu.hidden)return; if(menu.contains(ev.target)){ document.addEventListener('click',_closeThemeMenu,{once:true}); return; }
     menu.hidden=true; }
 
-  function activeTerminalFrame(){const m=document.getElementById('termModal');return window.StrayForkUI?.selected()?StrayForkUI.frame():m?.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(m.dataset.sid||'')}"]`);}
+  function activeTerminalFrame(){if(window.StrayWorkspace?.isActive())return null;const m=document.getElementById('termModal');return window.StrayForkUI?.selected()?StrayForkUI.frame():m?.querySelector(`.termstack iframe:not([data-fork])[data-sid="${cssEsc(m.dataset.sid||'')}"]`);}
   function isForegroundTermFrame(f){
     const m=f&&f.closest&&f.closest('#termModal');
     return !!(m&&activeTerminalFrame()===f&&!f.classList.contains('off'));
@@ -4607,7 +4611,7 @@
   }
   setTimeout(detectStrayCompanion,0);
 
-  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return false;const url=targetUrl||r.url;if(isCodeReviewResource(r)){READER_TARGETS.delete(rid);if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});return true;}
+  function openReaderResource(rid,targetUrl){const r=READER_ITEMS[rid],card=r&&r.card_id;if(!r||!card)return false;const url=targetUrl||r.url;if(isCodeReviewResource(r)){READER_TARGETS.delete(rid);if(url)openExternalUrl(url);else toast('MR 链接不可用');return true;}if(targetUrl)READER_TARGETS.set(rid,targetUrl);else READER_TARGETS.delete(rid);window.StrayWorkspace?.deactivate();WORKBENCH.dispatch({type:'READER_OPEN',card,rid,mode:'split'});renderReader(card);saveReaderIntent(card,{action:'open',rid});return true;}
   function closeReaderResource(ev,rid){if(ev)ev.stopPropagation();const card=currentReaderCard();READER_TARGETS.delete(rid);WORKBENCH.dispatch({type:'READER_CLOSE',card,rid});renderReader(card);saveReaderIntent(card,{action:'close',rid});}
   function hideReader(){const card=currentReaderCard();WORKBENCH.dispatch({type:'READER_MODE',card,mode:'hidden'});hideNativeResource();renderReader(card);saveReaderIntent(card,{action:'mode',mode:'hidden'});if(document.body.classList.contains('surface-mode'))restoreWorkSurfaceFocus();}
   function toggleReaderFocus(){const card=currentReaderCard(),s=readerState(card),mode=s.mode==='focus'?'split':'focus';WORKBENCH.dispatch({type:'READER_MODE',card,mode});renderReader(card);saveReaderIntent(card,{action:'mode',mode});}
@@ -4668,10 +4672,10 @@
   // remembered by the native shell.  The multiplier leaves ample room for
   // same-millisecond open/hide transitions while staying a safe JS integer.
   let NATIVE_RESOURCE_ID='',NATIVE_RESOURCE_URL='',NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible');
-  function readerViewCurrent(card,rid,token){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return WORKBENCH.isCurrent(token)&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
+  function readerViewCurrent(card,rid,token){const m=document.getElementById('termModal'),s=readerState(card),pane=m&&m.querySelector('.readerpane');return !window.StrayWorkspace?.isActive()&&WORKBENCH.isCurrent(token)&&currentReaderCard()===card&&s.active===rid&&s.mode!=='hidden'&&pane&&!pane.hidden;}
   function hideNativeResource(){NATIVE_RESOURCE_TOKEN=WORKBENCH.invalidate('reader-visible');NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';const requestId=NATIVE_RESOURCE_TOKEN.requestId;try{window.__TAURI__&&window.__TAURI__.core&&window.__TAURI__.core.invoke('hide_resource_viewer',{requestId}).catch(()=>{});}catch(_){}}
   function positionNativeResource(){const card=currentReaderCard(),r=readerDisplayResource(readerState(card).active),b=nativeResourceBounds(),requestId=NATIVE_RESOURCE_TOKEN.requestId;if(!b||!r||r.type!=='url'||NATIVE_RESOURCE_ID!==r.id||!WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN)||!window.__TAURI__?.core)return;window.__TAURI__.core.invoke('position_resource_viewer',{...b,requestId}).catch(()=>{});}
-  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card)return;const same=NATIVE_RESOURCE_ID===rid&&NATIVE_RESOURCE_URL===r.url&&WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN),token=same?NATIVE_RESOURCE_TOKEN:(NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible')),requestId=token.requestId;const current=()=>readerViewCurrent(card,rid,token);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current()){NATIVE_RESOURCE_ID=rid;NATIVE_RESOURCE_URL=r.url;}}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
+  function showNativeResource(r){const body=document.querySelector('#termModal .readerbody'),card=r.card_id,rid=r.id;if(!body||currentReaderCard()!==card||window.StrayWorkspace?.isActive())return;const same=NATIVE_RESOURCE_ID===rid&&NATIVE_RESOURCE_URL===r.url&&WORKBENCH.isCurrent(NATIVE_RESOURCE_TOKEN),token=same?NATIVE_RESOURCE_TOKEN:(NATIVE_RESOURCE_TOKEN=WORKBENCH.begin('reader-visible')),requestId=token.requestId;const current=()=>readerViewCurrent(card,rid,token);if(!same)body.innerHTML='<div class="readerempty">正在打开页面…</div>';requestAnimationFrame(async()=>{if(!current())return;const b=nativeResourceBounds();if(!b)return;const cmd=same?'position_resource_viewer':'open_resource_viewer';let args={...b,requestId};if(!same){let cookies=[];try{const q=await fetch(ORIGIN+'/api/browser-cookies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get'})});const d=await q.json();cookies=d.cookies||[];}catch(_){}if(!current())return;args={url:r.url,cookies,...b,requestId};}try{await window.__TAURI__.core.invoke(cmd,args);if(current()){NATIVE_RESOURCE_ID=rid;NATIVE_RESOURCE_URL=r.url;}}catch(error){if(!current())return;NATIVE_RESOURCE_ID='';NATIVE_RESOURCE_URL='';body.innerHTML='<div class="readerempty">页面打开失败：'+esc(String(error||'未知错误'))+'</div>';}});}
   function showReaderResource(rid,noSave,forceReload){const r=readerDisplayResource(rid),card=r&&r.card_id;if(!r||currentReaderCard()!==card)return;WORKBENCH.dispatch({type:'READER_OPEN',card,rid});document.querySelectorAll('.readertab').forEach(x=>x.classList.toggle('on',x.getAttribute('onclick').includes(rid)));const body=document.querySelector('#termModal .readerbody');
     const srcBtn=document.querySelector('#termModal .reader-source'),sourceable=r.kind==='markdown'||r.kind==='html';if(srcBtn){srcBtn.hidden=!sourceable;srcBtn.textContent=READER_SOURCE.has(rid)?'预览':'源码';}
     const extBtn=document.querySelector('#termModal .reader-external');if(extBtn)extBtn.hidden=r.type!=='url';
@@ -4788,11 +4792,11 @@
       // DD-034 single button (same logic as the dashboard): merge / merging / queued / land-blocked
       let mrg='';
       const _mj=(MJOBS||[]).find(j=>j.sub_sid===s);
-      if(_mj){ const wb=(_mj.land||{}).wip_block;
+      if(_mj&&!r.workspace){ const wb=(_mj.land||{}).wip_block;
         mrg = _mj.state==='queued' ? `<span class="ts-merge" title="${esc(t('mj_queued_t','排队中(串行)'))}">${t('mj_queued','排队中…')}</span>`
             : wb ? `<span class="ts-merge" title="${esc(LANG==='en'?`the main card touched the same file (${wb}); land is blocked until you git stash on the main card`:`主卡改了同一文件(${esc(wb)})挡住落地 —— 主卡 git stash 后自动落地`)}">${t('mj_landblock','落地受阻')}</span>`
             : `<span class="ts-merge" title="${esc(LANG==='en'?'the sub-card is merging; it auto-lands when done':'子卡合并中,完成后自动落地回去')}">${t('mj_merging','合并中…')}</span>`;
-      } else { const _ms=r.merge_status;   // exact target already contains tip → no button
+      } else if(!r.workspace) { const _ms=r.merge_status;   // exact target already contains tip → no button
         const _ma=_ms?(_ms.target_branch?_ms.target_ahead:(_ms.local_ahead??_ms.ahead)):null;
         mrg = (_ms && _ma===0) ? ''
             : `<span class="ts-merge" title="${esc(LANG==='en'?'Merge this sub-card back to the trunk (auto-lands)':'合并这张子卡回主干(自动落地)')}" onclick="event.stopPropagation();mergeSubcard(event,'${esc(s)}','${esc((r.name||'').replace(/'/g,''))}')">${t('sub_merge','合并')}</span>`; }
@@ -4861,6 +4865,15 @@
     const m=document.getElementById('termModal');
     if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
   }
+  if(window.StrayWorkspace)StrayWorkspace.configure({
+    origin:()=>ORIGIN,
+    notify:message=>toast(message,2600),
+    changed:()=>loadData().then(()=>refreshUI(true)),
+    current:()=>{const sid=document.getElementById('termModal')?.dataset.sid;return sid&&sid!==CHAT_SID?findRowForSid(sid):null;},
+    opening:()=>{hideNativeResource();window.StrayDeliveryMap?.deactivate();const sid=document.getElementById('termModal')?.dataset.sid;if(sid){renderTermSide(sid);renderTermRes(sid);}},
+    closed:()=>{if(!window.StrayDeliveryMap?.isActive())renderReader(currentReaderCard());},
+    conversation:()=>{const frame=activeTerminalFrame();if(frame){refitTermFrame(frame);acknowledgeForegroundTerminalResult(frame);document.body.classList.contains('surface-mode')?wsFocusTerm(frame):focusTerm(frame);}},
+  });
   if(window.StrayDeliveryMap)StrayDeliveryMap.configure({
     origin:()=>ORIGIN,
     notify:(message)=>toast(message,2600),
@@ -4875,6 +4888,7 @@
       return false;
     },
     onStateChange:()=>{
+      if(StrayDeliveryMap.isActive())window.StrayWorkspace?.deactivate();
       const m=document.getElementById('termModal');
       if(m&&m.dataset.sid)renderTermSide(m.dataset.sid);
     },
@@ -5017,10 +5031,12 @@
       if(!button){button=document.createElement('button');button.className='fork-create';button.textContent='＋ fork';button.title='从当前会话 fork，共用当前工作区';button.onclick=()=>StrayForkUI.create();}
       if(button.nextElementSibling!==status)bar.insertBefore(button,status);
     }else button?.remove();
+    window.StrayWorkspace?.present();
     requestAnimationFrame(alignSurfaceResourceRail);
   }
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
+    window.StrayWorkspace?.present();
     if(changed)m.querySelector('.marked-panel').hidden=true;
     if(sid)WORKBENCH.rememberTerminal(terminalView(sid).key);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
@@ -5065,8 +5081,8 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f) return; if(_imeComposing){ return; }
-    requestAnimationFrame(()=>{ if(_imeComposing){ return; } try{
+  function focusTerm(f){ if(!f||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()) return; if(_imeComposing){ return; }
+    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()){ return; } try{
     const d=f.contentDocument;
     if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
     const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
@@ -5092,7 +5108,7 @@
   // iframe 尚未加载时只记录 pending generation，由 load/setActiveTerm 消费；不再用
   // 80/250/600/1200ms 多轮定时 focus 干扰 NSTextInputContext。
   function wsFocusTerm(f,forceRebind){
-    if(!f||f.dataset.pending||_imeComposing)return false;
+    if(!f||f.dataset.pending||_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen())return false;
     try{
       const d=f.contentDocument;
       if(!d){try{f.contentWindow&&f.contentWindow.focus();}catch(_){}return false;}
@@ -5544,7 +5560,7 @@
   const DATA_POLL_BOARD_MS=15000,DATA_POLL_SURFACE_MS=60000;
   function dataPollDelay(){return document.body.classList.contains('surface-mode')?DATA_POLL_SURFACE_MS:DATA_POLL_BOARD_MS;}
   function scheduleDataPoll(){
-    setTimeout(async()=>{if(!document.hidden)await loadData();scheduleDataPoll();},dataPollDelay());
+    setTimeout(async()=>{if(!document.hidden){await loadData();window.StrayWorkspace?.refresh();}scheduleDataPoll();},dataPollDelay());
   }
   loadData();scheduleDataPoll();startLive();setInterval(tickWorkMapStatus,1000);
   // ⟳ manual refresh — kicks the AI pipeline (summarize dirty sessions + classify);
@@ -5788,7 +5804,7 @@
       // themselves must be part of the safe hit region.
       // Modal choices live under body, outside .termbox. Their capture-phase
       // mousedown must not dismiss the native surface before the click saves.
-      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.workspace-panel,dialog[open],.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。

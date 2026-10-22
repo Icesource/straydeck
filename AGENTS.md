@@ -55,6 +55,33 @@ the behavior on current `main`.
   treats commits reachable from another local or remote ref as durable and still
   blocks later local-only commits. Only containment by the recorded fork/merge-back
   target may be presented as “merged”; another local or remote ref is merely delivered.
+- DD-062 manifest workspaces are optional. Snapshot `.workspace.yaml` in SQLite
+  once per Card family; never put Stray runtime metadata into the project or
+  add manifest watchers. Plain directories keep their existing behavior.
+  Child Cards inherit the selected source Card's committed repository tips,
+  prepare self-contained nested Git copies on demand, and retain independent
+  indexes/refs/objects. Auxiliary in-card forks share the Card's workspace.
+  CLI and UI must call the same serve-owned preparation command. Adopt existing
+  matching directories without changing branches/files; never overwrite or move
+  mismatches. A clean outer context repo does not prove delivery of nested repos.
+  Manifest Cards reject legacy whole-Card merge/land commands; destructive close
+  checks nested repos, stashes and local-only commits, and fails closed on unknown
+  ownership or Git errors. Keep Git scans out of Hooks and dashboard hot reads.
+  The Workspace tab is a Card content view, not a Conversation or Workbench tab.
+  Keep terminal frames alive while it is visible; covered sessions cannot take
+  input focus or acknowledge unread results. A failed terminal cannot block it.
+  Supplemental repos use a family catalog outside the immutable manifest and
+  per-Card checkouts under ignored `external/<host>/<group>/<repo>/` paths.
+  `repo add --adopt` may retain an existing Card-relative path after verifying
+  Git identity, ignore rules and exclusive ownership. Discovery is diagnostic,
+  never automatic adoption. Extras share manifest repos' committed-tip
+  inheritance, independent copies, diff reads and destructive cleanup checks;
+  ignored directories are not disposable caches. Plain Cards remain unchanged.
+- IDEA project entries resolve the current Card's actual worktree, including
+  legacy Cards without a manifest. A module directory and its Git repository
+  are separate: show the last commit affecting the module, not an unrelated
+  repository HEAD. Discovering/opening an existing project never enrolls it as
+  a managed repository. Remember only successful opens in the Card event ledger.
 - Conversation/Alias ownership outranks a later legacy `card::<sid>` projection. Explicit
   legacy import must seed its identity map from SQLite before reading derived
   dashboard/archive rows; `duplicate_session_card` requires the leased offline
