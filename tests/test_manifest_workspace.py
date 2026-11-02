@@ -104,6 +104,8 @@ def test_first_activation_requires_explicit_branch_and_is_idempotent(env):
     view = svc.ensure(card_id, "code", bases={"code": "main"})
     row = view["repositories"][0]
     assert row["state"] == "ready"
+    assert row["git"]["upstream"] == "origin/main"
+    assert row["git"]["ahead"] == row["git"]["behind"] == 0
     assert git(root / "code", "rev-parse", "HEAD") == git(remote, "rev-parse", "HEAD")
     (root / "code" / "README.md").write_text("keep user changes")
     branch = git(root / "code", "branch", "--show-current")
@@ -113,7 +115,7 @@ def test_first_activation_requires_explicit_branch_and_is_idempotent(env):
 
 
 def test_child_uses_captured_source_commit_without_fabricating_remote_refs(env, tmp_path):
-    svc, _, parent, root, _, _ = env
+    svc, _, parent, root, remote, _ = env
     svc.ensure(parent, "code", bases={"code": "main"})
     source = root / "code"
     git(source, "config", "user.email", "test@example.invalid")
@@ -131,7 +133,10 @@ def test_child_uses_captured_source_commit_without_fabricating_remote_refs(env, 
     assert git(target, "rev-parse", "HEAD") == expected
     assert (target / "README.md").read_text() == "initial\n"
     assert view["repositories"][0]["source_dirty"] is True
-    assert git(target, "for-each-ref", "refs/remotes") == ""
+    assert git(target, "rev-parse", "origin/main") == git(remote, "rev-parse", "HEAD")
+    assert view["repositories"][0]["git"]["upstream"] == "origin/main"
+    assert view["repositories"][0]["git"]["ahead"] == 1
+    assert view["repositories"][0]["git"]["behind"] == 0
     assert not (target / ".git/objects/info/alternates").exists()
     (target / "local.txt").write_text("child changes")
     assert (source / "local.txt").read_text() == "not pushed\n"

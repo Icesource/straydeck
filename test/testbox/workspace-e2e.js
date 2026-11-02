@@ -107,6 +107,7 @@ subprocess.run(['git','clone','-q',(root/'remote').as_uri(),str(root/'old-card/f
     const extraView=cli('repo','add',toolsUrl,'--base','main','--card',parent.card_id);
     const toolsRepo=extraView.repositories.find(r=>r.id===extraView.added_repo);
     assert.ok(toolsRepo.path.startsWith('external/'));
+    assert.equal(toolsRepo.git.upstream,'origin/main');
     python(`
 import subprocess
 from pathlib import Path
@@ -141,6 +142,7 @@ Path(${JSON.stringify(toolsRepo.absolute_path + '/README.md')}).write_text('pare
     const extraChild=cli('repo','add',toolsUrl,'--card',child.card_id);
     const childTools=extraChild.repositories.find(r=>r.id===extraChild.added_repo);
     assert.notEqual(childTools.absolute_path,toolsRepo.absolute_path);
+    assert.equal(childTools.git.upstream,'origin/main');
     const adoptedChild=cli('repo','add',testUrl,'--card',child.card_id);
     const childTest=adoptedChild.repositories.find(r=>r.id===adoptedChild.added_repo);
     assert.ok(childTest.path.startsWith('external/'));
@@ -159,6 +161,8 @@ Path(${JSON.stringify(childTools.absolute_path + '/README.md')}).write_text('sup
     assert.ok((await extraGuard.json()).reasons.some(reason=>reason.includes(toolsRepo.id)));
     const repo = view.repositories.find(r => r.id === 'failover');
     assert.equal(repo.source_dirty, true);
+    assert.equal(repo.git.upstream,'origin/main');
+    assert.equal(repo.git.ahead,0); assert.equal(repo.git.behind,0);
     const check = python(`
 from pathlib import Path
 p=Path(${JSON.stringify(repo.absolute_path)})
@@ -170,6 +174,16 @@ assert Path(${JSON.stringify(root + '/hsf-workspace/failover/README.md')}).read_
 print('independent')
 `);
     assert.equal(check, 'independent');
+    // Preparation repairs missing tracking without changing this Card's work.
+    python(`
+import subprocess
+subprocess.run(['git','-C',${JSON.stringify(repo.absolute_path)},'branch','--unset-upstream'],check=True)
+`);
+    const repaired=await json(await request.post(base+'/api/workspace/ensure',{data:{card:child.card_id,repo:'failover'}}));
+    const repairedRepo=repaired.repositories.find(r=>r.id==='failover');
+    assert.equal(repairedRepo.git.upstream,'origin/main');
+    assert.equal(repairedRepo.git.sha,repo.git.sha);
+    assert.equal(repairedRepo.git.changed_files,2);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));

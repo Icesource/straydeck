@@ -49,6 +49,50 @@ def head(path):
     return {"sha": sha, "branch": branch.strip() if branch else None}
 
 
+def upstream(path, url, branch=None):
+    """Capture a source branch's remote tip, never substitute its local HEAD."""
+    branch = branch or head(path)["branch"]
+    if not branch:
+        return None
+    ref = "refs/heads/" + branch
+    rows = git(path, "for-each-ref", "--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)", ref)
+    row = next((r.split("\0") for r in rows.splitlines() if r.split("\0")[0] == ref), None)
+    if not row:
+        return None
+    _, remote, remote_ref, local_ref = row
+    if not remote or remote == "." or not remote_ref.startswith("refs/heads/"):
+        return None
+    remote_url = git(path, "remote", "get-url", remote).strip()
+    if remote_key(remote_url) != remote_key(url):
+        return None
+    sha = git(path, "rev-parse", "--verify", local_ref + "^{commit}", optional=True)
+    return {"branch": remote_ref.removeprefix("refs/heads/"), "sha": sha.strip() if sha else None}
+
+
+def has_upstream(path, branch):
+    # Preserve even a manually configured upstream whose ref is not fetched yet.
+    return any(git(path, "config", "--get", f"branch.{branch}.{key}", optional=True)
+               for key in ("remote", "merge"))
+
+
+def ensure_upstream(path, url, branch, tracking, *, source=None):
+    """Fill missing tracking config; fetching observed refs never moves local HEAD."""
+    if not tracking or has_upstream(path, branch):
+        return
+    if remote_key(git(path, "remote", "get-url", "origin").strip()) != remote_key(url):
+        return
+    remote_branch = tracking["branch"]
+    ref = "refs/remotes/origin/" + remote_branch
+    if (source and Path(source).is_dir() and tracking.get("sha")
+            and not git(path, "rev-parse", "--verify", ref, optional=True)):
+        # This SHA came from the source's remote-tracking ref, not its unpublished
+        # commits. Import locally so inheritance does not require network access.
+        git(path, "fetch", "--no-tags", "--", str(source),
+            f"{tracking['sha']}:{ref}", timeout=180)
+    git(path, "config", f"branch.{branch}.remote", "origin")
+    git(path, "config", f"branch.{branch}.merge", "refs/heads/" + remote_branch)
+
+
 def status(path, base=None):
     current = head(path)
     raw = git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
@@ -63,9 +107,10 @@ def status(path, base=None):
         files.append({"path": name, "previous_path": previous, "xy": xy,
                       "staged": xy[0] not in " ?", "unstaged": xy[1] not in " ?",
                       "untracked": xy == "??", "conflict": conflict})
-    upstream = git(path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", optional=True)
+    upstream = (git(path, "for-each-ref", "--format=%(upstream:short)",
+                    "refs/heads/" + current["branch"]).strip() if current["branch"] else None)
     ahead = behind = None
-    if upstream:
+    if upstream and git(path, "rev-parse", "--verify", "@{upstream}", optional=True):
         counts = git(path, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
         ahead, behind = map(int, counts)
     base_ahead = None
@@ -100,7 +145,7 @@ def diff(path, name, staged=False):
     return result[:200000] + ("\n… diff 已截断，请在本地查看完整内容。" if len(result) > 200000 else "")
 
 
-def prepare(path, url, branch, *, source=None, sha=None, base=None):
+def prepare(path, url, branch, *, source=None, sha=None, base=None, tracking=None):
     """Import source objects into a self-contained repo without inventing origin refs."""
     git(path, "init", "--quiet")
     git(path, "remote", "add", "origin", url)
@@ -112,7 +157,9 @@ def prepare(path, url, branch, *, source=None, sha=None, base=None):
         git(path, "fetch", "--no-tags", "origin",
             f"refs/heads/{base}:refs/remotes/origin/{base}", timeout=180)
         sha = git(path, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}").strip()
+        tracking = {"branch": base}
     git(path, "checkout", "--quiet", "-b", branch, sha, timeout=120)
+    ensure_upstream(path, url, branch, tracking, source=source)
     return head(path)
 
 

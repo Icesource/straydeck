@@ -61,6 +61,11 @@ the behavior on current `main`.
   Child Cards inherit the selected source Card's committed repository tips,
   prepare self-contained nested Git copies on demand, and retain independent
   indexes/refs/objects. Auxiliary in-card forks share the Card's workspace.
+  Repository preparation tracks an explicit remote base or the source branch's
+  recorded upstream for the same repository. Import only observed remote tips;
+  unpublished source commits never become origin refs. Keep existing upstreams,
+  local branches and files; reads never repair Git config. Re-running preparation
+  may fill missing tracking on an unchanged Stray-created branch.
   CLI and UI must call the same serve-owned preparation command. Adopt existing
   matching directories without changing branches/files; never overwrite or move
   mismatches. A clean outer context repo does not prove delivery of nested repos.

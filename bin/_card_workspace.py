@@ -310,8 +310,11 @@ class Workspaces:
             for repo_id, record in self.records(source_card["id"]).items():
                 if record["state"] == "ready":
                     self._verify(record, definitions[repo_id])
-                    seeds[repo_id] = {**G.head(record["path"]), "path": record["path"],
+                    tip = G.head(record["path"])
+                    seeds[repo_id] = {**tip, "path": record["path"],
                                      "card_id": source_card["id"],
+                                     "upstream": G.upstream(record["path"], definitions[repo_id]["url"], tip["branch"])
+                                     if tip["branch"] else None,
                                      "dirty": G.status(record["path"])["dirty"]}
             self._bind(card, manifest, manifest_path, source_card["id"], seeds)
         else:
@@ -398,7 +401,11 @@ class Workspaces:
             # A recorded SHA is immutable, including after the source advances.
             G.identity(seed["path"], repo["url"])
             G.git(seed["path"], "cat-file", "-e", seed["sha"] + "^{commit}")
-            return seed
+            # Older snapshots did not record tracking. Resolve the recorded
+            # source branch, even if that checkout has since switched branches.
+            return seed if "upstream" in seed else {
+                **seed, "upstream": G.upstream(seed["path"], repo["url"], seed["branch"])
+                if seed.get("branch") else None}
         if binding["source_card_id"]:
             try:
                 source_card = self.card(binding["source_card_id"])
@@ -420,7 +427,9 @@ class Workspaces:
                 self._verify(record, repo)
             if path.exists():
                 G.identity(path, repo["url"])
-                return {**G.head(path), "path": str(path), "card_id": source_card["id"],
+                tip = G.head(path)
+                return {**tip, "path": str(path), "card_id": source_card["id"],
+                        "upstream": G.upstream(path, repo["url"], tip["branch"]) if tip["branch"] else None,
                         "dirty": G.status(path)["dirty"]}
         return None
 
@@ -473,10 +482,12 @@ class Workspaces:
             self._check_ignored(Path(binding["root"]), path)
         if record and record["state"] == "ready":
             self._verify(record, repo)
+            self._ensure_upstream(record, repo)
             return
         if record and record.get("staging"):
             recovered = self._recover_prepare(card["id"], key, repo, path, record)
             if recovered:
+                self._ensure_upstream(record, repo)
                 return
         if path.exists():
             self._adopt(card["id"], key, repo, path)
@@ -495,12 +506,14 @@ class Workspaces:
                    "base_branch": source.get("branch") if source else base,
                    "source_path": source["path"] if source else None,
                    "source_card_id": source.get("card_id") if source else None,
+                   "upstream": source.get("upstream") if source else {"branch": base},
                    "source_dirty": source.get("dirty", False) if source else False}
         details["staging"] = {"path": str(staging), **self._directory_identity(staging)}
         try:
             self._write(card["id"], key, path, "preparing", **details)
             tip = G.prepare(staging, repo["url"], "worktree-" + hashlib.sha256(card["id"].encode()).hexdigest()[:12],
-                            source=details["source_path"], sha=details["base_sha"], base=base)
+                            source=details["source_path"], sha=details["base_sha"], base=base,
+                            tracking=details["upstream"])
             details["base_sha"] = tip["sha"]
             details["staging_git"] = G.identity(staging, repo["url"])
             # This receipt makes the rename/SQLite boundary recoverable without
@@ -518,6 +531,26 @@ class Workspaces:
             if staging.is_dir() and self._directory_identity(staging) == {
                     k: details["staging"][k] for k in ("device", "inode")}:
                 shutil.rmtree(staging)
+
+    def _ensure_upstream(self, record, repo):
+        # Only repair Stray-created branches. Adoption or a user's later branch
+        # switch is not permission to change that branch's tracking policy.
+        path = record["path"]
+        branch = "worktree-" + hashlib.sha256(record["card_id"].encode()).hexdigest()[:12]
+        if (record.get("kind") != "created" or G.head(path)["branch"] != branch
+                or G.has_upstream(path, branch)):
+            return
+        tracking = record.get("upstream")
+        source = record.get("source_path")
+        if "upstream" not in record:
+            if source:
+                if not Path(source).is_dir() or not record.get("base_branch"):
+                    return
+                G.identity(source, repo["url"])
+                tracking = G.upstream(source, repo["url"], record["base_branch"])
+            elif record.get("base_branch"):
+                tracking = {"branch": record["base_branch"]}
+        G.ensure_upstream(path, repo["url"], branch, tracking, source=source)
 
     @staticmethod
     def _directory_identity(path):

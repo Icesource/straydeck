@@ -95,6 +95,25 @@ async function setup(page, attached = true) {
   await expect(page.locator('.workspace-panel')).toBeVisible();
 }
 
+test('workspace distinguishes a tracked branch with unknown remote tip from no upstream', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    Object.assign(window.__workspace.repositories[0].git, {
+      upstream: 'origin/feature/warmup', ahead: null, behind: null,
+    });
+  });
+  await page.getByLabel('查看卡片').selectOption('child');
+  await page.locator('[data-repo="failover"]').click();
+  await expect(page.locator('.wp-facts')).toContainText('origin/feature/warmup · 尚未获取远端提交');
+  await expect(page.locator('.wp-facts')).not.toContainText('领先 null');
+  await page.evaluate(() => {
+    Object.assign(window.__workspace.repositories[0].git, { ahead: 2, behind: 1 });
+  });
+  await page.getByLabel('查看卡片').selectOption('root');
+  await page.locator('[data-repo="failover"]').click();
+  await expect(page.locator('.wp-facts')).toContainText('领先 2 / 落后 1（本地已知）');
+});
+
 test('real cockpit workspace panel prepares explicit branches, shows diff and keeps history optional', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));

@@ -43,6 +43,7 @@ def test_add_is_idempotent_and_family_catalog_does_not_download_or_mutate_manife
     sibling, sibling_root = child(env, tmp_path)
     remote = extra_remote(tmp_path)
     row = added(svc.add(parent, remote.as_uri(), base="main"))
+    assert row["git"]["upstream"] == "origin/main"
     assert row["supplemental"] and row["path"].startswith("external/local/")
     assert row["state"] == "ready"
     path = root / row["path"]
@@ -98,6 +99,7 @@ def test_later_source_uses_adopted_location_and_selected_sibling(env, tmp_path):
     row = added(svc.add(parent, remote.as_uri(), adopt="other"))
     commit(root / "other", "late addition\n")
     svc.ensure(first, row["id"])
+    assert next(r for r in svc.view(first)["repositories"] if r["id"] == row["id"])["git"]["upstream"] == "origin/main"
     first_repo = first_root / definition(remote.as_uri())[2]["path"]
     assert (first_repo / "README.md").read_text() == "late addition\n"
     commit(first_repo, "sibling work\n")
