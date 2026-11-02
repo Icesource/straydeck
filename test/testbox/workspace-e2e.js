@@ -226,6 +226,33 @@ launcher.chmod(0o755)
     assert.deepEqual(errors, []);
     // Test the CLI adapter against the real owner too.
     assert.equal(cli('workspace','show','--card',child.card_id).card_id, child.card_id);
+    // Reproduce legacy/manual clones that were never enrolled. A normal close
+    // warns; explicit force removes this whole worktree, even with dirty repos.
+    python(`
+import subprocess
+subprocess.run(['git','clone','-q',${JSON.stringify(toolsUrl)},${JSON.stringify(view.root + '/external/unregistered')}],check=True)
+`);
+    const unknownClose = await request.post(base+'/api/subcard-close', {data:{id:child.card_id}});
+    assert.equal(unknownClose.status(),409);
+    const guard = await unknownClose.json();
+    assert.equal(guard.unknown,true);
+    assert.equal(guard.needs_confirm,true);
+    assert.ok(guard.hint.includes('/external/unregistered'));
+    const forced = await json(await request.post(base+'/api/subcard-close', {data:{id:child.card_id,force:true}}));
+    assert.equal(forced.ok,true);
+    assert.equal(forced.removed_worktree,view.root);
+    python(`
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+assert not Path(${JSON.stringify(view.root)}).exists()
+assert Path(${JSON.stringify(root + '/hsf-workspace/failover/README.md')}).read_text() == 'parent uncommitted work\\n'
+assert Path(${JSON.stringify(toolsRepo.absolute_path + '/README.md')}).read_text() == 'parent extra dirty\\n'
+with closing(sqlite3.connect('/app/cache/control-plane.sqlite')) as conn:
+    conn.execute('PRAGMA query_only=ON')
+    assert conn.execute('SELECT deleted_at FROM cards WHERE id=?',(${JSON.stringify(child.card_id)},)).fetchone()[0]
+    assert not conn.execute('SELECT deleted_at FROM cards WHERE id=?',(${JSON.stringify(parent.card_id)},)).fetchone()[0]
+`);
     const evidence = { parent: parent.card_id, child: child.card_id, root, artifacts, base };
     fs.writeFileSync(path.join(artifacts, 'workspace-e2e.json'), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({ passed: true, ...evidence }));

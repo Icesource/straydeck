@@ -64,9 +64,12 @@ the behavior on current `main`.
   CLI and UI must call the same serve-owned preparation command. Adopt existing
   matching directories without changing branches/files; never overwrite or move
   mismatches. A clean outer context repo does not prove delivery of nested repos.
-  Manifest Cards reject legacy whole-Card merge/land commands; destructive close
-  checks nested repos, stashes and local-only commits, and fails closed on unknown
-  ownership or Git errors. Keep Git scans out of Hooks and dashboard hot reads.
+  Manifest Cards reject legacy whole-Card merge/land commands. Ordinary close
+  checks nested repos, stashes and local-only commits; unregistered repos and
+  unverifiable Git data also require confirmation. Explicit force accepts loss
+  of the whole Card worktree and bypasses these checks, retaining the close
+  command's exact Card/terminal ownership. Keep Git scans out of Hooks and
+  dashboard hot reads.
   Existing Cards display discovered manifests and their own local Git state/diffs
   directly, including metadata from the original checkout of an old worktree.
   Viewing must not enroll repositories or change lifecycle/delivery policy;

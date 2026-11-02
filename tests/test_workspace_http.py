@@ -5,7 +5,7 @@ import pytest
 
 from test_manifest_workspace import env
 from _workspace_api import WorkspaceAPI
-from test_manifest_workspace import repository
+from test_manifest_workspace import git, repository
 
 
 class Legacy:
@@ -48,10 +48,40 @@ def test_workspace_api_read_prepare_and_diff(env):
     assert status == 200 and "+HTTP diff" in result["diff"]
     status, result = handler._handle_subcard_close({"id": card})
     assert status == 409 and result["needs_confirm"]
-    # An unknown directory must still block even if force was requested.
+    assert handler._handle_subcard_close({"id": card, "force": True}) == (200, {"legacy_close": True})
+    # Unverified data needs confirmation, just like known unsaved changes.
     svc._write(card, "code", root / "code", "error", error="unverified directory")
-    status, result = handler._handle_subcard_close({"id": card, "force": True})
-    assert status == 409 and not result["needs_confirm"]
+    status, result = handler._handle_subcard_close({"id": card})
+    assert status == 409 and result["unknown"] and result["needs_confirm"]
+    assert handler._handle_subcard_close({"id": card, "force": True}) == (200, {"legacy_close": True})
+
+
+def test_unregistered_repository_can_be_force_deleted(env):
+    svc, _, card, root, remote, _ = env
+    git(root, "clone", "-q", remote.as_uri(), "other")
+    handler = Handler(svc)
+    status, result = handler._handle_subcard_close({"id": card})
+    assert status == 409 and result["unknown"] and result["needs_confirm"]
+    assert any(str(root / "other") in reason for reason in result["reasons"])
+    assert handler._handle_subcard_close({"id": card, "force": True}) == (200, {"legacy_close": True})
+
+
+def test_failed_git_check_can_be_force_deleted(env, monkeypatch):
+    from _workspace_manifest import WorkspaceError
+    import _workspace_git as G
+
+    svc, _, card, *_ = env
+    svc.ensure(card, "code", bases={"code": "main"})
+
+    def unavailable(*args, **kwargs):
+        raise WorkspaceError("Git unavailable", "git_failed")
+
+    monkeypatch.setattr(G, "cleanup_reasons", unavailable)
+    handler = Handler(svc)
+    status, result = handler._handle_subcard_close({"id": card})
+    assert status == 409 and result["unknown"] and result["needs_confirm"]
+    assert "Git unavailable" in result["hint"]
+    assert handler._handle_subcard_close({"id": card, "force": True}) == (200, {"legacy_close": True})
 
 
 @pytest.mark.parametrize("body", [

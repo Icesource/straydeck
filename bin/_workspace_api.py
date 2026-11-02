@@ -103,11 +103,14 @@ class WorkspaceAPI:
             # This lock spans the existing close command, including tombstoning
             # and filesystem cleanup, so ensure cannot race the deletion guard.
             with svc.lock(card_id):
-                if Path(binding["root"]).is_dir():
+                # Force is the user's acceptance of losing the whole worktree,
+                # including unregistered repositories or unverifiable Git data.
+                # Keep the lock and the close command's exact terminal ownership.
+                if not body.get("force") and Path(binding["root"]).is_dir():
                     guard = svc.cleanup_guard(card_id, binding["root"], locked=True)
-                    if guard and guard["reasons"] and (guard["unknown"] or not body.get("force")):
+                    if guard and guard["reasons"]:
                         return self._reply(409, {"error": "workspace_cleanup_blocked",
-                            "needs_confirm": not guard["unknown"], "hint": "；".join(guard["reasons"]),
+                            "needs_confirm": True, "hint": "；".join(guard["reasons"]),
                             **guard})
                 return super()._handle_subcard_close(body)
         except WorkspaceError as error:

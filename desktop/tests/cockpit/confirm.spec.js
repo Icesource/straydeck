@@ -178,3 +178,46 @@ test('blank Codex sub-card closes by stable Card id before it has a SID', async 
     sid: '', id: 'card-unbound', force: false,
   });
 });
+
+for (const confirm of [false, true]) {
+  test(`unknown workspace data: ${confirm ? 'force confirmation deletes' : 'cancel keeps'} the child`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const parent = { id: 'parent', name: '主卡', sessions: ['sid-parent'] };
+      const child = { id: 'child', name: '有未登记仓库的子卡', parent_id: 'parent', sessions: ['sid-child'] };
+      let deleted = false;
+      window.__CLOSE_REQUESTS = [];
+      const response = (body, status = 200) => Promise.resolve({
+        ok: status === 200, status, json: () => Promise.resolve(body),
+      });
+      window.fetch = (url, opts) => {
+        if (String(url).includes('/api/data')) return response({
+          mindmap: { workspaces: [{ name: 'workspace', initiatives: deleted ? [parent] : [parent, child] }] },
+          live: {}, archived: [], config: { lang: 'zh' },
+        });
+        if (String(url).includes('/api/subcard-close')) {
+          const body = JSON.parse(opts.body);
+          window.__CLOSE_REQUESTS.push(body);
+          if (!body.force) return response({ error: 'workspace_cleanup_blocked',
+            unknown: true, needs_confirm: true, hint: '尚未登记的 Git 仓库：/workspace/child/failover' }, 409);
+          deleted = true;
+          return response({ ok: true, card_id: 'child' });
+        }
+        return response({});
+      };
+      window.EventSource = class { constructor() {} close() {} };
+    });
+    await page.goto(COCKPIT);
+    const childRow = page.locator('.subrow[data-sid="sid-child"]');
+    await childRow.locator('.sr-close').click();
+    await page.locator('#cfDlg #cfYes').click();
+    await expect(page.locator('#cfDlg')).toContainText('尚未登记的 Git 仓库');
+    await expect(page.locator('#cfDlg #cfYes')).toHaveText('强制删除');
+    await page.locator(confirm ? '#cfDlg #cfYes' : '#cfDlg #cfNo').click();
+    await expect(childRow).toHaveCount(confirm ? 0 : 1);
+    const requests = await page.evaluate(() => window.__CLOSE_REQUESTS);
+    expect(requests.map(r => r.force)).toEqual(confirm ? [false, true] : [false]);
+    if (confirm) expect(requests[1]).toMatchObject({
+      id: 'child', sid: 'sid-child', event_id: requests[0].event_id,
+    });
+  });
+}
