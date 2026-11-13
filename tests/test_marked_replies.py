@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -81,6 +82,120 @@ def test_codex_visible_messages_exclude_response_item_and_dedupe(tmp_path):
     assert _marked_replies.questions_at_sources(path, "codex", {1}) == {1: "带我走读"}
 
 
+def test_large_codex_context_is_not_decoded_and_source_lines_stay_exact(tmp_path, monkeypatch):
+    path = tmp_path / "large-rollout.jsonl"
+    answer = "完整回答" * 20000  # Visible replies may themselves span read chunks.
+    _write(path, [
+        {"timestamp": "2026-11-13", "ordinal": 0, "type": "compacted",
+         "payload": {"text": "context" * 100000}},
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "问题"}},
+        {"type": "response_item", "payload": {"output": "tool" * 100000}},
+        # A different key order must fall back to JSON, not mistake payload.type
+        # for the envelope type and drop this visible reply.
+        {"payload": {"type": "agent_message", "message": answer}, "type": "event_msg"},
+    ])
+    loads = json.loads
+    parsed = []
+
+    def visible_only(text):
+        row = loads(text)
+        assert row["type"] == "event_msg", "large context/tool record was decoded"
+        parsed.append(row)
+        return row
+
+    monkeypatch.setattr(_marked_replies.json, "loads", visible_only)
+    assert _marked_replies.replies(path, "codex") == [
+        {"source_index": 3, "text": answer, "question": "问题"}]
+    assert len(parsed) == 2
+    assert _marked_replies.questions_at_sources(path, "codex", {3}) == {3: "问题"}
+
+
+def test_reply_cache_reuses_only_unchanged_files_and_does_not_share_mutable_rows(tmp_path, monkeypatch):
+    path = tmp_path / "claude.jsonl"
+    _write(path, [{"type": "assistant", "message": {"content": "first"}}])
+    reads = []
+    read = _marked_replies._read_replies
+
+    def counted(path, agent):
+        reads.append(path)
+        return read(path, agent)
+
+    monkeypatch.setattr(_marked_replies, "_read_replies", counted)
+    first = _marked_replies.replies(path, "claude")
+    first[0]["text"] = "client mutation"
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "first"
+    assert len(reads) == 1
+
+    # An incomplete appended row must not make a later completed reply vanish.
+    with path.open("a") as stream:
+        stream.write('{"type":"assistant","message":{"content":"sec')
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "first"
+    with path.open("a") as stream:
+        stream.write('ond"}}\n')
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "first\n\nsecond"
+    assert len(reads) == 3
+
+    _write(path, [{"type": "assistant", "message": {"content": "short"}}])
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "short"
+    stamp = path.stat()
+    replacement = tmp_path / "replacement.jsonl"
+    _write(replacement, [{"type": "assistant", "message": {"content": "other"}}])
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(path)
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "other"
+    # Even an in-place rewrite with the same size/mtime is a different input.
+    _write(path, [{"type": "assistant", "message": {"content": "third"}}])
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "third"
+    path.unlink()
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        _marked_replies.replies(path, "claude")
+
+
+def test_changed_during_read_is_not_cached(tmp_path, monkeypatch):
+    path = tmp_path / "changing.jsonl"
+    _write(path, [{"type": "assistant", "message": {"content": "old"}}])
+    read = _marked_replies._read_replies
+
+    def append_after_read(path, agent):
+        rows = read(path, agent)
+        _write(path, [{"type": "assistant", "message": {"content": "new"}}])
+        return rows
+
+    monkeypatch.setattr(_marked_replies, "_read_replies", append_after_read)
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "old"
+    monkeypatch.setattr(_marked_replies, "_read_replies", read)
+    assert _marked_replies.replies(path, "claude")[0]["text"] == "new"
+
+
+def test_reply_cache_limits_retention_without_limiting_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(_marked_replies, "_CACHE_ENTRIES", 2)
+    monkeypatch.setattr(_marked_replies, "_CACHE_TEXT_LIMIT", 200)
+    monkeypatch.setattr(_marked_replies, "_REPLY_CACHE", _marked_replies.OrderedDict())
+    read = _marked_replies._read_replies
+    reads = []
+
+    def counted(path, agent):
+        reads.append(path)
+        return read(path, agent)
+
+    monkeypatch.setattr(_marked_replies, "_read_replies", counted)
+    paths = [tmp_path / f"{i}.jsonl" for i in range(3)]
+    for path in paths:
+        _write(path, [{"type": "assistant", "message": {"content": "reply"}}])
+        _marked_replies.replies(path, "claude")
+    _marked_replies.replies(paths[1], "claude")
+    assert len(reads) == 3
+    _marked_replies.replies(paths[0], "claude")
+    assert len(reads) == 4
+    large = "large reply" * 100
+    _write(paths[2], [{"type": "assistant", "message": {"content": large}}])
+    for _ in range(2):
+        assert _marked_replies.replies(paths[2], "claude")[0]["text"] == large
+    assert len(reads) == 6
+
+
 def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypatch):
     monkeypatch.setattr(serve, "CACHE_DIR", tmp_path)
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
@@ -96,6 +211,14 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     bound = store.bind_session(sid="conversation-one", agent="claude",
                                launch_token="mark-token", transcript_path=str(path))
     conversation_id = bound["conversation_id"]
+    reads = []
+    read = _marked_replies._read_replies
+
+    def counted(path, agent):
+        reads.append(path)
+        return read(path, agent)
+
+    monkeypatch.setattr(_marked_replies, "_read_replies", counted)
     status, found = _handler()._marked_reply_candidates({
         "card_id": card_id, "selection": "状态机、资源、界面。"})
     assert status == 200 and found["matched"]
@@ -110,6 +233,7 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
             "text": "client text must not be stored"}
     assert _handler()._mark_reply(body)[0] == 200
     assert _handler()._mark_reply(body)[0] == 200
+    assert len(reads) == 1, "saving must reuse the unchanged transcript read by the chooser"
     saved = store.marked_replies(card_id)
     assert len(saved) == 1 and saved[0]["text"] == full
     assert saved[0]["question_preview"] == "走读"

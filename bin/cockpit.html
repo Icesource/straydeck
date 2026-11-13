@@ -3519,8 +3519,12 @@
   }
   let _markedLoadSeq=0;
   async function markedRequest(path,body){
-    const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    try{
+      const r=await fetch(ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+      const value=await r.json();if(!r.ok)throw new Error(value.error||'请求失败');return value;
+    }catch(error){if(error.name==='AbortError')throw new Error('请求超时，请重试');throw error;}
+    finally{clearTimeout(timer);}
   }
   function markedReplyHtml(src,preview=false){
     const wrapper=document.createElement('div');wrapper.innerHTML=markdownHtml(src,true);
@@ -3634,14 +3638,24 @@
       finally{more.disabled=false;}
     };
   }
+  function resetMarkedReplyRead(){
+    WORKBENCH.invalidate('marked-reply-read');
+    const button=document.querySelector('#termModal .term-mark-btn');if(!button)return;
+    button.disabled=false;button.textContent='标记 AI 回复';button.removeAttribute('aria-busy');
+  }
   async function markSelectedReply(){
     const cardId=currentReaderCard(),selection='';if(!cardId)return;
+    const modal=document.getElementById('termModal'),button=modal?.querySelector('.term-mark-btn');
+    if(!button||button.disabled||document.getElementById('markReplyDialog'))return;
+    const token=WORKBENCH.begin('marked-reply-read');
+    button.disabled=true;button.textContent='正在读取…';button.setAttribute('aria-busy','true');
     try{
       const result=await markedRequest('/api/marked-replies/candidates',{card_id:cardId,selection});
-      if(currentReaderCard()!==cardId)return;
+      if(!WORKBENCH.isCurrent(token)||currentReaderCard()!==cardId||modal.style.display==='none')return;
       if(!result.candidates.length){toast('当前对话没有可标记的 AI 回复');return;}
       chooseMarkedReply(cardId,selection,result);
-    }catch(error){toast('查找回复失败：'+error.message);}
+    }catch(error){if(WORKBENCH.isCurrent(token))toast('查找回复失败：'+error.message);}
+    finally{if(WORKBENCH.isCurrent(token))resetMarkedReplyRead();}
   }
   function getTermModal(){
     let m=document.getElementById('termModal');
@@ -5037,7 +5051,7 @@
   function setActiveTerm(sid){
     const m=getTermModal(),changed=m.dataset.sid!==sid; m.dataset.sid=sid;
     window.StrayWorkspace?.present();
-    if(changed)m.querySelector('.marked-panel').hidden=true;
+    if(changed){m.querySelector('.marked-panel').hidden=true;resetMarkedReplyRead();}
     if(sid)WORKBENCH.rememberTerminal(terminalView(sid).key);
     if(window.StrayDeliveryMap&&StrayDeliveryMap.isActive())StrayDeliveryMap.deactivate();
     paintTermLoading(sid);
@@ -5216,7 +5230,7 @@
     sids.forEach(s=>endTermOne(null,s));
   }
   // 关闭:只隐藏面板,所有 iframe + WebSocket 保持连接 → 各自的 claude 继续跑,秒回。
-  function hideTerm(){ hideNativeResource();if(document.body.classList.contains('board-surface-mode'))return exitBoardSurface();const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
+  function hideTerm(){ resetMarkedReplyRead();hideNativeResource();if(document.body.classList.contains('board-surface-mode'))return exitBoardSurface();const m=document.getElementById('termModal'); if(m)m.style.display='none'; }
   const _refreshingAdapters=new Set();
   async function refreshTerminalAdapter(e){
     if(e)e.stopPropagation();

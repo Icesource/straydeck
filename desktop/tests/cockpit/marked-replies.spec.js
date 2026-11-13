@@ -68,6 +68,85 @@ async function mount(page, { native = false, replyText = '' } = {}) {
   await expect(page.locator('.term-mark-btn')).toBeVisible();
 }
 
+async function holdCandidates(page) {
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.__candidateCalls = 0;
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith('/api/marked-replies/candidates')) return fetch(url, options);
+      window.__candidateCalls++;
+      return new Promise(resolve => { window.__releaseCandidates = () => resolve(fetch(url, options)); });
+    };
+  });
+}
+
+test('slow reply reads show feedback and repeated clicks open one chooser', async ({ page }) => {
+  await mount(page);
+  await holdCandidates(page);
+  const button = page.locator('.term-mark-btn');
+  await button.click();
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveText('正在读取…');
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => { void markSelectedReply(); void markSelectedReply(); });
+  expect(await page.evaluate(() => window.__candidateCalls)).toBe(1);
+  await page.evaluate(() => window.__releaseCandidates());
+  await expect(page.locator('#markReplyDialog')).toHaveCount(1);
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveText('标记 AI 回复');
+  await page.evaluate(() => { void markSelectedReply(); });
+  expect(await page.evaluate(() => window.__candidateCalls)).toBe(1);
+  await expect(page.locator('#markReplyDialog')).toHaveCount(1);
+});
+
+test('reply read timeout restores the button and permits retry', async ({ page }) => {
+  await mount(page);
+  await page.clock.install();
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.__restoreFetch = () => { window.fetch = fetch; };
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith('/api/marked-replies/candidates')) return fetch(url, options);
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+    };
+  });
+  const button = page.locator('.term-mark-btn');
+  await button.click();
+  await expect(button).toBeDisabled();
+  await page.clock.fastForward(15000);
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveText('标记 AI 回复');
+  await expect(page.getByText('查找回复失败：请求超时，请重试', { exact: true })).toBeVisible();
+  await page.evaluate(() => window.__restoreFetch());
+  await button.click();
+  await expect(page.locator('.marked-choice')).toHaveCount(1);
+});
+
+test('closing the work surface discards a late reply chooser', async ({ page }) => {
+  await mount(page);
+  await holdCandidates(page);
+  await page.locator('.term-mark-btn').click();
+  await page.evaluate(() => hideTerm());
+  await page.evaluate(() => window.__releaseCandidates());
+  await expect(page.locator('.term-mark-btn')).toBeEnabled();
+  await expect(page.locator('#markReplyDialog')).toHaveCount(0);
+});
+
+test('switching away and back releases loading and ignores the old response', async ({ page }) => {
+  await mount(page);
+  await holdCandidates(page);
+  await page.locator('.term-mark-btn').click();
+  await page.evaluate(() => { setActiveTerm('sid-two'); setActiveTerm('sid-one'); });
+  await expect(page.locator('.term-mark-btn')).toBeEnabled();
+  await page.evaluate(() => window.__releaseCandidates());
+  await expect(page.locator('#markReplyDialog')).toHaveCount(0);
+  await page.locator('.term-mark-btn').click();
+  await page.evaluate(() => window.__releaseCandidates());
+  await expect(page.locator('#markReplyDialog')).toHaveCount(1);
+});
+
 test('choose an older AI reply without selecting terminal text', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {

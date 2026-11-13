@@ -48,6 +48,9 @@ the behavior on current `main`.
   presentation. Exact replay preserves one contiguous buffer region, blank cells,
   repeated/decorative lines, saved columns, typography and Unicode cell widths;
   never assemble it by deduplicating rows from different render events.
+  Reply discovery skips non-visible Codex record payloads in bounded chunks.
+  Its bounded read cache is keyed by transcript identity and file signature;
+  changed files must be reread before choosing or saving a reply.
 - A Card's parent relation is task organization, not a Git delivery policy. A
   sub-card remains a normal Agent session in an isolated worktree: an explicit
   user instruction may either merge it back through Stray or push a confirmed

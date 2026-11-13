@@ -3,9 +3,55 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from _codex_extract import _visible_message, _transition_duplicate
+
+
+# Only recognize a top-level type after known scalar envelope fields. Unknown
+# key orders fall back to JSON parsing; a nested tool's "type" is not evidence.
+_CODEX_TYPE = re.compile(
+    rb'^\s*\{\s*(?:(?:"timestamp"\s*:\s*"(?:[^"\\]|\\.)*"|'
+    rb'"ordinal"\s*:\s*\d+)\s*,\s*)*"type"\s*:\s*"([^"\\]*)"')
+_REPLY_CACHE = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+_CACHE_ENTRIES = 8
+_CACHE_TEXT_LIMIT = 2_000_000
+
+
+def _records(path: Path, agent: str, last: int | None = None):
+    """Skip non-message Codex records without allocating their large payloads."""
+    with path.open("rb", buffering=1024 * 1024) as stream:
+        index = 0
+        while last is None or index <= last:
+            chunk = stream.readline(65536)
+            if not chunk:
+                break
+            kind = _CODEX_TYPE.match(chunk) if agent == "codex" else None
+            skip = kind is not None and kind[1] != b"event_msg"
+            chunks = [] if skip else [chunk]
+            while not chunk.endswith(b"\n"):
+                chunk = stream.readline(65536)
+                if not chunk:
+                    break
+                if not skip:
+                    chunks.append(chunk)
+            if not skip:
+                try:
+                    row = json.loads(b"".join(chunks).decode("utf-8", "replace"))
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    if isinstance(row, dict):
+                        yield index, row
+            index += 1
+
+
+def _signature(path: Path):
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
 def _text(content) -> str:
@@ -36,6 +82,27 @@ def _claude_message(row: dict, index: int):
 
 def replies(path: str | Path, agent: str) -> list[dict]:
     """Group assistant text between actual user prompts; never include tools."""
+    path = Path(path).resolve()
+    key, signature = (str(path), agent), _signature(path)
+    with _CACHE_LOCK:
+        cached = _REPLY_CACHE.pop(key, None)
+        if cached is not None and cached[0] == signature:
+            _REPLY_CACHE[key] = cached
+            return [row.copy() for row in cached[1]]
+    rows = _read_replies(path, agent)
+    # Cache only unchanged inputs, bounded by both conversations and text size.
+    # Any append, replacement or truncation rebuilds from transcript authority.
+    if (sum(len(r["text"]) + len(r["question"]) + 128 for r in rows)
+            <= _CACHE_TEXT_LIMIT and _signature(path) == signature):
+        with _CACHE_LOCK:
+            _REPLY_CACHE[key] = (signature, rows)
+            _REPLY_CACHE.move_to_end(key)
+            while len(_REPLY_CACHE) > _CACHE_ENTRIES:
+                _REPLY_CACHE.popitem(last=False)
+    return [row.copy() for row in rows]
+
+
+def _read_replies(path: Path, agent: str) -> list[dict]:
     out: list[dict] = []
     parts: list[str] = []
     first = -1
@@ -50,34 +117,29 @@ def replies(path: str | Path, agent: str) -> list[dict]:
                         "question": question})
         parts, first = [], -1
 
-    with Path(path).open(encoding="utf-8", errors="replace") as stream:
-        for index, line in enumerate(stream):
-            try:
-                row = json.loads(line)
-            except (ValueError, TypeError):
+    for index, row in _records(path, agent):
+        if agent == "codex":
+            candidate = _visible_message(row, index)
+            if not candidate or _transition_duplicate(candidate, previous_codex):
                 continue
-            if agent == "codex":
-                candidate = _visible_message(row, index)
-                if not candidate or _transition_duplicate(candidate, previous_codex):
-                    continue
-                previous_codex = candidate
-                role, _, value, _, _ = candidate
-            else:
-                candidate = _claude_message(row, index)
-                if not candidate:
-                    continue
-                role, value, _, uuid = candidate
-                if uuid and uuid in seen_claude:
-                    continue
-                if uuid:
-                    seen_claude.add(uuid)
-            if role == "user":
-                flush()
-                question = value
-            elif value:
-                if first < 0:
-                    first = index
-                parts.append(value)
+            previous_codex = candidate
+            role, _, value, _, _ = candidate
+        else:
+            candidate = _claude_message(row, index)
+            if not candidate:
+                continue
+            role, value, _, uuid = candidate
+            if uuid and uuid in seen_claude:
+                continue
+            if uuid:
+                seen_claude.add(uuid)
+        if role == "user":
+            flush()
+            question = value
+        elif value:
+            if first < 0:
+                first = index
+            parts.append(value)
     flush()
     return out
 
@@ -99,29 +161,22 @@ def questions_at_sources(path: str | Path, agent: str,
     question = ""
     previous_codex = None
     last = max(source_indices)
-    with Path(path).open(encoding="utf-8", errors="replace") as stream:
-        for index, line in enumerate(stream):
-            if index > last:
-                break
-            try:
-                row = json.loads(line)
-            except (ValueError, TypeError):
+    for index, row in _records(Path(path), agent, last):
+        if agent == "codex":
+            candidate = _visible_message(row, index)
+            if not candidate or _transition_duplicate(candidate, previous_codex):
                 continue
-            if agent == "codex":
-                candidate = _visible_message(row, index)
-                if not candidate or _transition_duplicate(candidate, previous_codex):
-                    continue
-                previous_codex = candidate
-                role, _, value, _, _ = candidate
-            else:
-                candidate = _claude_message(row, index)
-                if not candidate:
-                    continue
-                role, value, _, _ = candidate
-            if role == "user":
-                question = value
-            elif index in source_indices:
-                found[index] = question_preview(question)
+            previous_codex = candidate
+            role, _, value, _, _ = candidate
+        else:
+            candidate = _claude_message(row, index)
+            if not candidate:
+                continue
+            role, value, _, _ = candidate
+        if role == "user":
+            question = value
+        elif index in source_indices:
+            found[index] = question_preview(question)
     return found
 
 
