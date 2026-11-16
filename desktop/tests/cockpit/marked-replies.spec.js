@@ -11,7 +11,7 @@ const TERMINAL_RENDER = fs.readFileSync(path.resolve(__dirname, '../../../bin/ma
 
 test.use({ viewport: { width: 1512, height: 945 } });
 
-async function mount(page, { native = false, replyText = '' } = {}) {
+async function mount(page, { native = false, replyText = '', questionText = '' } = {}) {
   await page.route('http://stray.test/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (route.request().resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: HTML });
@@ -22,8 +22,9 @@ async function mount(page, { native = false, replyText = '' } = {}) {
     if (pathname === '/marked-reply-terminal.js') return route.fulfill({ status: 200, contentType: 'application/javascript', body: TERMINAL_RENDER });
     return route.fulfill({ status: 204, body: '' });
   });
-  await page.addInitScript(({ native, replyText }) => {
+  await page.addInitScript(({ native, replyText, questionText }) => {
     window.__NATIVE_CALLS = [];
+    window.__questionReads = 0;
     if (native) window.__TAURI__ = {
       core: { invoke: (cmd, args) => { window.__NATIVE_CALLS.push({ cmd, args }); return Promise.resolve(); } },
       event: { listen: () => Promise.resolve(() => {}) },
@@ -38,6 +39,10 @@ async function mount(page, { native = false, replyText = '' } = {}) {
       if (pathname === '/api/terminals') return ok({ terminals: [{ sid: 'sid-one', url: 'about:blank#sid-one' }] });
       if (pathname === '/api/terminal') return ok({ url: 'about:blank#sid-one', sid: 'sid-one', reused: true });
       if (pathname === '/api/marked-replies') return ok({ card_id: 'card-one', replies });
+      if (pathname === '/api/marked-replies/question') {
+        window.__questionReads++;
+        return ok({ reply_id: 'reply-one', question: questionText || '带我走读代码 <img src=x onerror=alert(1)>' });
+      }
       if (pathname === '/api/marked-replies/candidates') {
         const { offset = 0 } = JSON.parse(options.body || '{}');
         return ok({ matched: false, conversation_id: 'conv-one', reply_count: 2,
@@ -60,7 +65,7 @@ async function mount(page, { native = false, replyText = '' } = {}) {
       return ok({});
     };
     window.EventSource = class { addEventListener() {} close() {} };
-  }, { native, replyText });
+  }, { native, replyText, questionText });
 
   await page.goto('http://stray.test/' + (native ? '#surface=sid-one' : ''));
   await page.waitForFunction(() => typeof window.openTerminal === 'function');
@@ -147,6 +152,55 @@ test('switching away and back releases loading and ignores the old response', as
   await expect(page.locator('#markReplyDialog')).toHaveCount(1);
 });
 
+test('marked questions expand on demand with original line breaks and can collapse', async ({ page }, testInfo) => {
+  const question = '1. 请查看 SelfHealPolicy.Action 的执行逻辑。\n\n'
+    + '中间的详细要求也必须完整保留。'.repeat(30)
+    + '\n2. 对齐容量保护规则，保留 <img src=x onerror=alert(1)> 原文。';
+  await mount(page, { questionText: question });
+  await page.locator('.term-mark-btn').click();
+  await page.locator('.marked-choice').first().click();
+  const text = page.locator('.marked-question-text'), toggle = page.locator('.marked-question-toggle');
+  await expect(text).toHaveText('带我走读代码 <img src=x onerror=alert(1)>');
+  expect(await page.evaluate(() => window.__questionReads)).toBe(0);
+  await toggle.click();
+  await expect(toggle).toHaveText('收起');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(await text.textContent()).toBe(question);
+  await expect(text).toHaveCSS('white-space', 'pre-wrap');
+  await expect(page.locator('.marked-item-question img')).toHaveCount(0);
+  await page.locator('.marked-item-question').screenshot({ path: testInfo.outputPath('expanded-question.png') });
+  await toggle.click();
+  await expect(toggle).toHaveText('展开完整问题');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(text).toHaveText('带我走读代码 <img src=x onerror=alert(1)>');
+  await toggle.click();
+  expect(await text.textContent()).toBe(question);
+  expect(await page.evaluate(() => window.__questionReads)).toBe(1);
+});
+
+test('unavailable old questions keep their preview and allow an explicit retry', async ({ page }) => {
+  await mount(page, { questionText: '恢复后的完整问题\n保留原来的换行' });
+  await page.locator('.term-mark-btn').click();
+  await page.locator('.marked-choice').first().click();
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.__restoreQuestionFetch = () => { window.fetch = fetch; };
+    window.fetch = (url, options) => String(url).endsWith('/api/marked-replies/question')
+      ? Promise.resolve({ ok: false, status: 410, json: async () => ({ error: '原会话记录已不可用，目前仅保留问题摘要' }) })
+      : fetch(url, options);
+  });
+  const toggle = page.locator('.marked-question-toggle');
+  await toggle.click();
+  await expect(page.locator('.marked-question-status')).toHaveText('原会话记录已不可用，目前仅保留问题摘要');
+  await expect(page.locator('.marked-question-text')).toHaveText('带我走读代码 <img src=x onerror=alert(1)>');
+  await expect(toggle).toHaveText('重试展开');
+  await expect(toggle).toBeEnabled();
+  await page.evaluate(() => window.__restoreQuestionFetch());
+  await toggle.click();
+  await expect(page.locator('.marked-question-text')).toHaveText('恢复后的完整问题\n保留原来的换行');
+  await expect(page.locator('.marked-question-status')).toBeHidden();
+});
+
 test('choose an older AI reply without selecting terminal text', async ({ page }) => {
   await mount(page);
   await page.evaluate(() => {
@@ -182,7 +236,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   await expect(page.locator('.marked-choice').last().locator('h2')).toHaveText('阅读顺序');
   await page.locator('.marked-choice').last().click();
   await expect(page.locator('.marked-panel')).toBeVisible();
-  await expect(page.locator('.marked-item-question')).toHaveText('带我走读代码 <img src=x onerror=alert(1)>');
+  await expect(page.locator('.marked-question-text')).toHaveText('带我走读代码 <img src=x onerror=alert(1)>');
   await expect(page.locator('.marked-item-question img')).toHaveCount(0);
   await expect(page.locator('.marked-item .marked-terminal')).toContainText('先看入口，然后看状态机');
   await expect(page.locator('.marked-item .marked-terminal span').first()).toHaveCSS('color', 'rgb(255, 0, 255)');
@@ -231,7 +285,7 @@ test('choose an older AI reply without selecting terminal text', async ({ page }
   expect(longReplay).toEqual({ mounted: true, cols: expect.any(Number), rows: 70,
     horizontalOverflow: true, listScrollTop: 240 });
   expect(longReplay.cols).toBeGreaterThan(140);
-  await page.locator('.marked-item button').click();
+  await page.getByRole('button', { name: '取消标记', exact: true }).click();
   await expect(page.locator('.marked-open-btn')).toBeHidden();
 });
 

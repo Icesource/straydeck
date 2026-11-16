@@ -6553,8 +6553,36 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
                 continue
             for reply in replies:
                 if reply["conversation_id"] == conversation_id and reply["source_index"] in found:
-                    reply["question_preview"] = found[reply["source_index"]]
+                    reply["question_preview"] = _marked_replies.question_preview(
+                        found[reply["source_index"]])
         return self._reply(200, {"card_id": card_id, "replies": replies})
+
+    def _marked_reply_question(self, body: dict):
+        card_id = str(body.get("card_id") or "")
+        reply_id = str(body.get("reply_id") or "")
+        store = _control_store()
+        if not store:
+            return self._reply(503, {"error": "control plane unavailable"})
+        saved = store.marked_reply_question(card_id, reply_id)
+        if not saved:
+            return self._reply(404, {"error": "标记不存在"})
+        question = saved["question_text"]
+        if question is None:
+            # Older marks saved only a preview. Recover on demand from their
+            # exact original Conversation, never the Card's current transcript.
+            source = store.marked_reply_source(card_id, saved["conversation_id"])
+            if _marked_replies is None:
+                return self._reply(503, {"error": "reply reader unavailable"})
+            try:
+                found = (_marked_replies.questions_at_sources(
+                    source["transcript_path"], source["agent"], {saved["source_index"]})
+                    if source and source["transcript_path"] else {})
+            except OSError:
+                found = {}
+            question = found.get(saved["source_index"])
+            if question is None:
+                return self._reply(410, {"error": "原会话记录已不可用，目前仅保留问题摘要"})
+        return self._reply(200, {"reply_id": reply_id, "question": question})
 
     def _marked_reply_candidates(self, body: dict):
         if _marked_replies is None:
@@ -6623,7 +6651,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
             if _marked_reply_terminal is not None else None)
         saved = store.save_marked_reply(card_id, conversation_id,
                                         source_index, row["text"], terminal_render,
-                                        _marked_replies.question_preview(row["question"]))
+                                        _marked_replies.question_preview(row["question"]),
+                                        question_text=row["question"])
         return self._reply(200, {"reply": saved}) if saved else self._reply(
             404, {"error": "card not found"})
 
@@ -7990,6 +8019,7 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/reader/state": "_handle_reader_state_save",
         "/api/reader/hide": "_handle_reader_hide",
         "/api/marked-replies/candidates": "_marked_reply_candidates",
+        "/api/marked-replies/question": "_marked_reply_question",
         "/api/marked-replies/mark": "_mark_reply",
         "/api/marked-replies/unmark": "_unmark_reply",
         "/api/delivery-map/dependency": "_handle_delivery_dependency",

@@ -34,7 +34,7 @@ from _card_lifecycle import (
 import _workline_layout
 
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 LEGACY_IMPORT_VERSION = 4
 READER_IMPORT_VERSION = 1
 TERMINAL_RUNTIME_IMPORT_VERSION = 1
@@ -623,6 +623,7 @@ class Store:
                       source_index INTEGER NOT NULL,
                       text TEXT NOT NULL,
                       question_preview TEXT,
+                      question_text TEXT,
                       terminal_render_json TEXT,
                       created_at TEXT NOT NULL,
                       UNIQUE(card_id, conversation_id, source_index)
@@ -1367,6 +1368,14 @@ class Store:
                 migrate_workspace_extras(con)
                 con.execute("PRAGMA user_version=21")
                 version = 21
+            if version < 22:
+                if not allow_migrate:
+                    raise ControlPlaneError(f"control plane schema {version} requires explicit migration to {SCHEMA_VERSION}")
+                columns = {row["name"] for row in con.execute("PRAGMA table_info(marked_replies)")}
+                if "question_text" not in columns:
+                    con.execute("ALTER TABLE marked_replies ADD COLUMN question_text TEXT")
+                con.execute("PRAGMA user_version=22")
+                version = 22
             con.execute(
                 "INSERT OR IGNORE INTO workbench_state"
                 "(profile, open_card_ids, active_card_id, open_tab_refs, active_tab_ref,"
@@ -4318,14 +4327,29 @@ class Store:
         self.initialize()
         with self.connection() as con:
             return [dict(row) for row in con.execute(
-                "SELECT m.* FROM marked_replies m JOIN cards c ON c.id=m.card_id "
+                "SELECT m.id,m.card_id,m.conversation_id,m.source_index,m.text,"
+                "m.question_preview,m.terminal_render_json,m.created_at "
+                "FROM marked_replies m JOIN cards c ON c.id=m.card_id "
                 "WHERE m.card_id=? AND c.deleted_at IS NULL "
                 "ORDER BY m.created_at DESC,m.id DESC", (card_id,))]
+
+    def marked_reply_question(self, card_id: str, reply_id: str) -> dict[str, Any] | None:
+        """Read a saved question only when its owning Card asks to expand it."""
+        self.initialize()
+        with self.connection() as con:
+            row = con.execute(
+                "SELECT m.id,m.conversation_id,m.source_index,m.question_text "
+                "FROM marked_replies m JOIN cards c ON c.id=m.card_id "
+                "WHERE m.card_id=? AND m.id=? AND c.deleted_at IS NULL",
+                (card_id, reply_id),
+            ).fetchone()
+            return dict(row) if row else None
 
     def save_marked_reply(self, card_id: str, conversation_id: str,
                           source_index: int, text: str,
                           terminal_render_json: str | None = None,
-                          question_preview: str = "") -> dict[str, Any] | None:
+                          question_preview: str = "",
+                          question_text: str | None = None) -> dict[str, Any] | None:
         self.initialize()
         with self.transaction() as con:
             owner = con.execute(
@@ -4338,11 +4362,18 @@ class Store:
             reply_id = "reply::" + str(uuid.uuid4())
             con.execute(
                 "INSERT OR IGNORE INTO marked_replies "
-                "(id,card_id,conversation_id,source_index,text,question_preview,terminal_render_json,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?)",
+                "(id,card_id,conversation_id,source_index,text,question_preview,question_text,terminal_render_json,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
                 (reply_id, card_id, conversation_id, source_index, text,
-                 question_preview[:180], terminal_render_json, _now()),
+                 question_preview[:180], question_text, terminal_render_json, _now()),
             )
+            if question_text is not None:
+                con.execute(
+                    "UPDATE marked_replies SET question_text=? "
+                    "WHERE card_id=? AND conversation_id=? AND source_index=? "
+                    "AND question_text IS NULL",
+                    (question_text, card_id, conversation_id, source_index),
+                )
             if question_preview:
                 con.execute(
                     "UPDATE marked_replies SET question_preview=? "

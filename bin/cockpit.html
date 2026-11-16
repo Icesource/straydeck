@@ -851,6 +851,11 @@
   .marked-item-head{display:flex;justify-content:space-between;gap:12px;align-items:center;padding-bottom:10px;margin:0 20px 10px;color:#8787af;font-size:11px}
   .marked-item-head .marked-date{font-family:var(--mono);font-size:10px;letter-spacing:.01em}
   .marked-item-question{margin:0 20px 12px;padding:8px 10px;border-left:2px solid var(--run);background:color-mix(in srgb,var(--run) 5%,transparent);color:var(--ink-dim);font:12px/1.55 var(--sans);overflow-wrap:anywhere}
+  .marked-question-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px;font-size:11px}
+  .marked-question-toggle{border:0;padding:2px 0;background:transparent;color:var(--run);font:inherit;cursor:pointer}
+  .marked-question-toggle:disabled{opacity:.65;cursor:wait}
+  .marked-question-text{white-space:pre-wrap}
+  .marked-question-status{margin-top:6px;color:var(--ink-dim);font-size:11px}
   .marked-item .readerdoc{max-width:none;margin:0;padding:0;color:#c0caf5;font:13px/1.65 var(--mono),"PingFang SC",sans-serif;overflow-wrap:anywhere}
   .marked-terminal-fallback.transcript{display:flex;gap:10px;margin:0 20px}
   .marked-terminal-fallback.transcript:before{content:'•';flex:none;color:#9ece6a;font:14px/1.65 var(--mono)}
@@ -3567,10 +3572,12 @@
         try{render=MarkedReplyTerminal.render(JSON.parse(row.terminal_render_json),esc);}catch(_){}
         let exact=false;try{exact=JSON.parse(row.terminal_render_json)?.version===2;}catch(_){}
         const note=render?(exact?'终端原样 · 只读':'旧版颜色记录 · 取消后重新标记可更新排版'):'终端式重排 · 原色未记录';
-        const question=row.question_preview?`<div class="marked-item-question">${esc(row.question_preview)}</div>`:'';
+        const question=row.question_preview?`<div class="marked-item-question" data-question-id="${esc(row.id)}"><div class="marked-question-head"><span>问题</span><button class="marked-question-toggle" aria-expanded="false" aria-controls="marked-question-${esc(row.id)}">展开完整问题</button></div><div class="marked-question-text" id="marked-question-${esc(row.id)}">${esc(row.question_preview)}</div><div class="marked-question-status" role="status" hidden></div></div>`:'';
         return `<article class="marked-item"><div class="marked-item-head"><span class="marked-date">标记于 ${esc((row.created_at||'').slice(0,16).replace('T',' '))}</span><button class="btn" data-reply-id="${esc(row.id)}">取消标记</button></div>${question}<p class="marked-render-note">${note}</p><div class="marked-terminal-host" data-render-id="${esc(row.id)}"></div><div class="marked-terminal-fallback${render?'':' transcript'}">${render||markedReplyHtml(row.text)}</div></article>`;
       }).join(''):'<div class="readerempty">这张卡还没有标记的回复</div>';
       rows.forEach(row=>{
+        const question=list.querySelector(`[data-question-id="${cssEsc(row.id)}"]`);
+        if(question)question.querySelector('.marked-question-toggle').onclick=()=>toggleMarkedQuestion(cardId,question,row.question_preview);
         const host=list.querySelector(`[data-render-id="${cssEsc(row.id)}"]`);if(!host)return;
         if(row.terminal_render_json)try{host.__markedSnapshot=JSON.parse(row.terminal_render_json);}catch(_){}
       });
@@ -3579,6 +3586,24 @@
       requestAnimationFrame(mountMarkedReplyTerminals);
       return true;
     }catch(_){if(requestSeq===_markedLoadSeq){button.hidden=true;panel.hidden=true;}return false;}
+  }
+  async function toggleMarkedQuestion(cardId,block,preview){
+    const button=block.querySelector('.marked-question-toggle'),text=block.querySelector('.marked-question-text'),status=block.querySelector('.marked-question-status');
+    if(button.disabled)return;
+    if(button.getAttribute('aria-expanded')==='true'){
+      text.textContent=preview;button.textContent='展开完整问题';button.setAttribute('aria-expanded','false');return;
+    }
+    button.disabled=true;button.textContent='正在读取…';status.hidden=true;
+    try{
+      if(block.__fullQuestion===undefined){
+        const result=await markedRequest('/api/marked-replies/question',{card_id:cardId,reply_id:block.dataset.questionId});
+        if(!block.isConnected||currentReaderCard()!==cardId)return;
+        block.__fullQuestion=result.question;
+      }
+      text.textContent=block.__fullQuestion;button.textContent='收起';button.setAttribute('aria-expanded','true');
+    }catch(error){
+      if(block.isConnected&&currentReaderCard()===cardId){status.textContent=error.message;status.hidden=false;button.textContent='重试展开';}
+    }finally{button.disabled=false;}
   }
   function toggleMarkedReplies(){
     const m=document.getElementById('termModal'),panel=m&&m.querySelector('.marked-panel');

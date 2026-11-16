@@ -154,7 +154,7 @@ def question_preview(question: str) -> str:
 
 def questions_at_sources(path: str | Path, agent: str,
                          source_indices: set[int]) -> dict[int, str]:
-    """Recover questions for older marks without reading past their last reply."""
+    """Recover full questions for older marks, stopping at their last reply."""
     if not source_indices:
         return {}
     found: dict[int, str] = {}
@@ -176,7 +176,7 @@ def questions_at_sources(path: str | Path, agent: str,
         if role == "user":
             question = value
         elif index in source_indices:
-            found[index] = question_preview(question)
+            found[index] = question
     return found
 
 

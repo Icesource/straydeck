@@ -205,7 +205,9 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     card_id = created["card_id"]
     path = tmp_path / "original.jsonl"
     full = "阅读顺序：\n" + "状态机、资源、界面。\n" * 180
-    _write(path, [{"type": "user", "message": {"content": "走读"}},
+    question = "走读\n\n" + "请保留问题中的全部内容和换行。\n" * 40 + "最后说明边界"
+    preview = _marked_replies.question_preview(question)
+    _write(path, [{"type": "user", "message": {"content": question}},
                   {"type": "assistant", "uuid": "reply-one", "message": {
                       "content": [{"type": "text", "text": full}]}}])
     bound = store.bind_session(sid="conversation-one", agent="claude",
@@ -226,40 +228,58 @@ def test_marked_reply_http_saves_source_snapshot_across_clear(tmp_path, monkeypa
     assert found["reply_count"] == 1
     assert found["candidates"][0]["source_index"] == 1
     assert found["candidates"][0]["reply_number"] == 1
-    assert found["candidates"][0]["question_preview"] == "走读"
+    assert found["candidates"][0]["question_preview"] == preview
     assert len(found["candidates"][0]["preview"]) == 500
 
     body = {"card_id": card_id, "conversation_id": conversation_id, "source_index": 1,
-            "text": "client text must not be stored"}
+            "text": "client text must not be stored", "question_text": "forged question"}
     assert _handler()._mark_reply(body)[0] == 200
     assert _handler()._mark_reply(body)[0] == 200
     assert len(reads) == 1, "saving must reuse the unchanged transcript read by the chooser"
     saved = store.marked_replies(card_id)
     assert len(saved) == 1 and saved[0]["text"] == full
-    assert saved[0]["question_preview"] == "走读"
+    assert saved[0]["question_preview"] == preview
+    assert "question_text" not in saved[0], "list reads must stay compact"
+    question_body = {"card_id": card_id, "reply_id": saved[0]["id"]}
+    assert _handler()._marked_reply_question(question_body) == (
+        200, {"reply_id": saved[0]["id"], "question": question})
+    assert _handler()._marked_reply_question({**question_body, "card_id": "another-card"})[0] == 404
 
     # Marks saved before question snapshots can still show the prompt while
     # their original Conversation is readable; the GET does not write state.
     with store.transaction() as con:
         con.execute("UPDATE marked_replies SET question_preview=NULL WHERE id=?", (saved[0]["id"],))
     status, listed = _handler(f"/api/marked-replies?card_id={card_id}")._handle_marked_replies()
-    assert status == 200 and listed["replies"][0]["question_preview"] == "走读"
+    assert status == 200 and listed["replies"][0]["question_preview"] == preview
     assert store.marked_replies(card_id)[0]["question_preview"] is None
     assert _handler()._mark_reply(body)[0] == 200
-    assert store.marked_replies(card_id)[0]["question_preview"] == "走读"
+    assert store.marked_replies(card_id)[0]["question_preview"] == preview
 
     second = tmp_path / "cleared.jsonl"
     _write(second, [{"type": "user", "message": {"content": "新话题"}}])
     store.bind_session(sid="conversation-two", agent="claude", card_id=card_id,
                        source="clear", transcript_path=str(second))
+    # Legacy previews expand from the original Conversation, even after /clear.
+    # This read must not quietly backfill SQLite or borrow the new prompt.
+    with store.transaction() as con:
+        con.execute("UPDATE marked_replies SET question_text=NULL WHERE id=?", (saved[0]["id"],))
+    assert _handler()._marked_reply_question(question_body)[1]["question"] == question
+    assert store.marked_reply_question(card_id, saved[0]["id"])["question_text"] is None
+    assert _handler()._mark_reply(body)[0] == 200
     path.unlink()
-    assert store.marked_replies(card_id)[0]["question_preview"] == "走读"
+    assert store.marked_replies(card_id)[0]["question_preview"] == preview
     assert store.marked_replies(card_id)[0]["text"] == full
     store.set_work_state(card_id, "archived")
     assert store.marked_replies(card_id)[0]["text"] == full
+    assert _handler()._marked_reply_question(question_body)[1]["question"] == question
+    with store.transaction() as con:
+        con.execute("UPDATE marked_replies SET question_text=NULL WHERE id=?", (saved[0]["id"],))
+    status, missing = _handler()._marked_reply_question(question_body)
+    assert status == 410 and "仅保留问题摘要" in missing["error"]
     assert _handler()._unmark_reply({"card_id": card_id,
                                      "reply_id": saved[0]["id"]}) == (200, {"removed": True})
     assert store.marked_replies(card_id) == []
+    assert _handler()._marked_reply_question(question_body)[0] == 404
 
 
 def test_candidate_numbers_follow_conversation_order_after_filtering(tmp_path, monkeypatch):
@@ -416,6 +436,35 @@ def test_schema_13_requires_serve_migration_for_marked_replies(tmp_path):
     with store.connection() as con:
         assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert con.execute("SELECT count(*) FROM marked_replies").fetchone()[0] == 0
+
+
+def test_schema_21_preserves_legacy_marks_and_gates_full_question_migration(tmp_path):
+    import pytest
+    from _control_plane import ControlPlaneError, Store, SCHEMA_VERSION
+
+    store = Store(tmp_path / "control-plane.sqlite")
+    store.initialize(allow_migrate=True)
+    card = store.create_card(agent="claude", idempotency_key="legacy-question", launch_token="old-mark")
+    path = tmp_path / "old.jsonl"
+    _write(path, [{"type": "user", "message": {"content": "the original question"}},
+                  {"type": "assistant", "message": {"content": "saved answer"}}])
+    conversation = store.bind_session(sid="old-question", agent="claude", launch_token="old-mark",
+                                      transcript_path=str(path))
+    saved = store.save_marked_reply(card["card_id"], conversation["conversation_id"], 1,
+                                    "saved answer", question_preview="only a preview")
+    assert saved
+    with store.transaction() as con:
+        con.execute("ALTER TABLE marked_replies DROP COLUMN question_text")
+        con.execute("PRAGMA user_version=21")
+    with pytest.raises(ControlPlaneError, match="explicit migration"):
+        store.initialize()
+    store.initialize(allow_migrate=True)
+    store.initialize(allow_migrate=True)  # Startup is idempotent.
+    assert store.marked_replies(card["card_id"])[0]["text"] == "saved answer"
+    assert store.marked_replies(card["card_id"])[0]["question_preview"] == "only a preview"
+    assert store.marked_reply_question(card["card_id"], saved["id"])["question_text"] is None
+    with store.connection() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_schema_15_adds_question_snapshot_only_at_serve_migration(tmp_path):
