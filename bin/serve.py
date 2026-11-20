@@ -7937,6 +7937,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
             return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
         if path == "/fork-sessions-ui.js":
             return self._serve_file(REPO_ROOT / "bin" / "fork-sessions-ui.js", "application/javascript")
+        if path == "/subcard-lifecycle-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "subcard-lifecycle-ui.js", "application/javascript")
         if path == "/marked-reply-terminal.js":
             return self._serve_file(MARKED_REPLY_TERMINAL_FILE, "application/javascript")
         if path in ("/m", "/m.html", "/mobile", "/mobile.html"):

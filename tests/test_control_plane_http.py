@@ -1208,8 +1208,13 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     monkeypatch.setenv("STRAY_CONTROL_PLANE_AUTHORITATIVE", "1")
     (tmp_path / "created-cards.json").write_text("{}")
     store = serve._control_store()
+    parent_id = store.create_card(name="主卡", idempotency_key="archive-parent")["card_id"]
+    worktree = tmp_path / "child-worktree"
+    worktree.mkdir()
+    (worktree / "uncommitted.txt").write_text("keep this work")
     created = store.create_card(
         name="还没有 dashboard 的新卡", agent="codex", cwd=str(tmp_path / "repo"),
+        parent_id=parent_id, worktree=str(worktree),
         idempotency_key="create-card-actions", launch_token="new-card-actions",
     )
     card_id = created["card_id"]
@@ -1233,6 +1238,8 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     status, archived = h._handle_archive({"id": card_id})
     assert status == 200 and archived["ok"] is True
     assert store.card(card_id)["work_state"] == "archived"
+    assert store.card(card_id)["parent_id"] == parent_id
+    assert (worktree / "uncommitted.txt").read_text() == "keep this work"
     records = list((tmp_path / "archive").glob("*/*.json"))
     assert len(records) == 1
     assert json.loads(records[0].read_text())["initiative"]["id"] == card_id
@@ -1240,6 +1247,10 @@ def test_authoritative_park_archive_and_reader_accept_card_before_dashboard(
     status, restored = h._handle_unarchive({"id": card_id})
     assert status == 200 and restored["ok"] is True
     assert store.card(card_id)["work_state"] == "active"
+    assert store.card(card_id)["parent_id"] == parent_id
+    assert store.card(card_id)["worktree"] == str(worktree)
+    assert (worktree / "uncommitted.txt").read_text() == "keep this work"
+    assert store.card(parent_id)["work_state"] == "active"
     dashboard = json.loads((tmp_path / "dashboard.json").read_text())
     assert dashboard["workspaces"][0]["initiatives"][0]["id"] == card_id
 

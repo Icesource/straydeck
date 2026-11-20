@@ -44,6 +44,11 @@ the behavior on current `main`.
   an enrolled launch, never adopt an external session merely by cwd.
 - A card id is stable.  Closing a tab closes a view; it does not delete a card,
   kill an Agent or erase its Conversation.  A terminal is disposable and rebuildable.
+- A sub-card's cross offers Archive or Delete. Archive retains its parent id,
+  conversations and worktree; restoring returns it to the same family. The
+  parent's archive entry reads all archived children from SQLite on demand,
+  independent of the current-week dashboard projection. Deleted children never
+  appear there. Delete retains the existing explicit force-confirmation path.
 - Marked AI replies keep transcript text as authority and terminal layout as
   presentation. Exact replay preserves one contiguous buffer region, blank cells,
   repeated/decorative lines, saved columns, typography and Unicode cell widths;

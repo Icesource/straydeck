@@ -966,6 +966,27 @@
   .tside-add:disabled{opacity:.45;cursor:default}
   .context-source-picker{margin:auto;max-height:calc(100vh - 40px);width:min(380px,calc(100vw - 40px));box-sizing:border-box;padding:18px;border:1px solid var(--hair);border-radius:14px;background:var(--bg-elev);color:var(--ink);box-shadow:0 18px 60px #0008}
   .context-source-picker::backdrop{background:#0006}
+  .subcard-dialog{width:min(560px,calc(100vw - 40px))}
+  .subcard-dialog-body{font-size:13px;color:var(--ink-dim)}
+  .subcard-action-options{display:grid;gap:10px}
+  .subcard-action-options button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:14px;border:1px solid var(--hair);border-radius:10px;background:var(--bg-row);color:var(--ink);cursor:pointer}
+  .subcard-action-options button:hover{border-color:var(--run);background:var(--run-bg)}
+  .subcard-action-options strong{font-size:14px}
+  .subcard-action-options span{font-size:12px;color:var(--ink-dim);line-height:1.6}
+  .subcard-action-options .subcard-delete strong{color:var(--needs)}
+  .subcard-dialog .subcard-dialog-error{margin:12px 0;color:var(--needs);white-space:pre-wrap}
+  .subcard-dialog-error:empty{display:none}
+  .subcard-dialog-dismiss{margin-top:14px;float:right}
+  .subcard-archive-search{box-sizing:border-box;width:100%;padding:9px 12px;border:1px solid var(--hair);border-radius:8px;background:var(--bg-row);color:var(--ink);font:inherit;margin-bottom:8px}
+  .subcard-archive-list{max-height:50vh;overflow:auto;padding:4px 0}
+  .subcard-archive-row{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--hair)}
+  .subcard-archive-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
+  .subcard-archive-copy strong{font-weight:500;overflow-wrap:anywhere;color:var(--ink)}
+  .subcard-archive-copy small{font-size:11px;color:var(--ink-faint)}
+  .subcard-archive-row .btn{flex:none}
+  .family-archive-entry{display:flex;align-items:center;justify-content:space-between;margin:4px 8px 4px 26px;padding:5px 10px;width:calc(100% - 34px);border:0;border-radius:6px;background:transparent;color:var(--ink-faint);font:inherit;font-size:11px;text-align:left;cursor:pointer}
+  .family-archive-entry:hover{background:var(--bg-row);color:var(--ink)}
+
   .context-source-picker h3{margin:0 0 8px;font-size:15px}
   .context-source-picker p{margin:0 0 14px;color:var(--ink-faint);font-size:12px;line-height:1.5}
   .context-source-options{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;margin-bottom:14px}
@@ -1341,6 +1362,7 @@
 <script src="../desktop/island/workset.js"></script>
 <link rel="stylesheet" href="workspace-ui.css">
 <script src="project-ide-ui.js"></script>
+<script src="subcard-lifecycle-ui.js"></script>
 <script src="workspace-ui.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
@@ -2145,7 +2167,7 @@
     tier_main:'Main', tier_side:'Side · personal / interests',
     mind_head:'Project map · project → family → child',
     sub_exp:'Expand details', sub_term:'Open the sub-task terminal',
-    sub_close:'Close sub-card (deletes its worktree + branch)', sd_aw:'Waiting on you',
+    sub_close:'Archive or delete sub-card', sd_aw:'Waiting on you',
     merge_dirty:'✎ uncommitted', merge_dirty_t:'worktree has uncommitted changes — closing loses them',
     merge_merged:'✓ merged', merge_merged_t:'all commits are merged back to the trunk — safe to close',
     seal_sealed:'sealed', seal_arch:'📦 archived', woke_due:'⏰ due',
@@ -2587,10 +2609,12 @@
       : (r.band==='done_unread'
         ? `<button class="btn primary" onclick="viewHistory(event,'${sid0}',false)">${LANG==='en'?'View result ▸':'查看结果 ▸'}</button>`
         : `<button class="btn primary" onclick="openTerminal(event,'${sid0}')">${r.sealed?t('btn_resume_src','回到源会话'):t('btn_terminal','终端 ▸')}</button>`);
+    const familyHistory=(!r.parent_id&&!r.parent_session_id&&!r.sealed&&r.id)
+      ? `<button class="btn" data-parent-id="${esc(r.id)}" data-parent-name="${esc(r.name||'')}" onclick="StraySubcardLifecycle.history(event,this.dataset.parentId,this.dataset.parentName)">${LANG==='en'?'Archived sub-cards':'已归档子卡'}</button>`:'';
     const historyBtn=r.band==='done_unread'?'':`<button class="btn" onclick="viewHistory(event,'${sid0}',${_hibernated?'true':'false'})">${t('btn_history','查看对话')}</button>`;
     const continueBtn=(_hibernated&&!r.archived)
       ? `<button class="btn" onclick="continueCard(event,'${_pid}','${sid0}')">${LANG==='en'?'Continue':'继续'}</button>`:'';
-    h+=`<div class="acts">${primaryBtn}${historyBtn}${continueBtn}${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
+    h+=`<div class="acts">${primaryBtn}${historyBtn}${familyHistory}${continueBtn}${titleBtn}<span class="acts-sp"></span>${parkBtn}${dimBtn}<button class="btn" onclick="archiveInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_archive','归档')}</button><button class="btn danger" onclick="deleteInit(event,'${esc(r.id||'')}','${esc(r.name||'')}')">${t('btn_delete','删除')}</button></div>`;
     return `<div class="detail">${h}</div>`;}
   // DD-037: 刷新主标题。主标题最初就冻结了;这里换一个 —— 输入框预填 AI 当前的
   // 建议(live title),用户直接用或改 → POST /api/set-anchor。清空 = 恢复 AI 自动。
@@ -2654,7 +2678,7 @@
         `<button class="sr-exp" title="${esc(t('sub_exp','展开详情'))}" onclick="event.stopPropagation();this.closest('.subwrap').classList.toggle('open')">⌄</button>`+
         `<button class="sr-go" title="${esc(t('sub_term','打开子任务终端'))}" onclick="event.stopPropagation();openTerminal(event,'${sid}')">▸</button>`+
         mergeOrLandBtn(c,sid)+
-        `<button class="sr-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="closeSubcard(event,'${sid}','${esc(c.id||'')}','${esc((c.name||'').replace(/'/g,''))}')">×</button></div>`+
+        `<button class="sr-close" title="${esc(t('sub_close','归档或删除子卡'))}" onclick="StraySubcardLifecycle.choose(event,'${sid}','${esc(c.id||'')}','${esc((c.name||'').replace(/'/g,''))}')">×</button></div>`+
         subDetailEl(c)+`</div>`;
     }).join('');
     return `<div class="subcards">${rows}</div>`;}
@@ -3282,13 +3306,18 @@
       if(!r.ok)throw 0; toast(on?t('to_dimmed','已降为闲置'):t('to_undimmed','已恢复'));
       setTimeout(()=>loadData(),400);}catch(_){toast(t('to_dim_fail','操作失败'));}
   }
+  if(window.StraySubcardLifecycle)StraySubcardLifecycle.configure({
+    origin:()=>ORIGIN, english:()=>LANG==='en', eventId:lifecycleEvent,
+    changed:async()=>{await loadData();refreshUI(true);}, notify:message=>toast(message,3000),
+    remove:(sid,id,name)=>closeSubcard(null,sid,id,name),
+  });
   // DD-025: close a sub-card — removes the card AND deletes its git worktree + branch.
   // Blank Codex Cards intentionally have no SID before their first prompt.
   // Keep the stable Card id as a complete close-command identity.
   async function closeSubcard(e,sid,id,name){ if(e)e.stopPropagation(); if(!sid&&!id)return;
-    if(!await confirmBox({title:LANG==='en'?`Close sub-card “${name}”?`:'关闭子卡「'+name+'」?',
+    if(!await confirmBox({title:LANG==='en'?`Delete sub-card “${name}”?`:'删除子卡「'+name+'」?',
       sub:LANG==='en'?'This deletes its git worktree + local branch and removes it from the board.\nMake sure its work was merged or pushed; local-only changes are lost.':'会删除它的 git worktree + 本地分支，并从看板移除。\n请确保代码已合并或推送；仅存在于本地的改动会丢失。',
-      ok:LANG==='en'?'Close ▸':'关闭 ▸',danger:true})) return;
+      ok:LANG==='en'?'Delete':'删除',danger:true})) return;
     _beginPendingDelete(id);
     await _closeSubcardReq(sid,id,false,lifecycleEvent('subcard-close',id||sid));
   }
@@ -4827,7 +4856,7 @@
     const worksetRemove=(s,name)=>s?`<span class="ts-workset-remove" role="button" tabindex="0" title="将整个 family 移出工作集；保留 Card、对话与 Agent" aria-label="将 ${esc(name||'这个 family')} 移出工作集" onclick="event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();removeFamilyFromWorkset(event,'${esc(s)}')}">移出</span>`:'';
     const item=(r,inCurrentFamily)=>{ const s=route(r);
       const on=(r.id&&r.id===activeKey)||s===sid;
-      const close=`<span class="ts-close" title="${esc(t('sub_close','关闭子卡(删除它的 worktree + 分支)'))}" onclick="event.stopPropagation();closeSubcard(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`;
+      const close=`<span class="ts-close" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();this.click();}" title="${esc(t('sub_close','归档或删除子卡'))}" onclick="event.stopPropagation();StraySubcardLifecycle.choose(event,'${esc(s)}','${esc(r.id||'')}','${esc((r.name||'').replace(/'/g,''))}')">×</span>`;
       // DD-034 single button (same logic as the dashboard): merge / merging / queued / land-blocked
       let mrg='';
       const _mj=(MJOBS||[]).find(j=>j.sub_sid===s);
@@ -4878,6 +4907,7 @@
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
         for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button><button class="tside-add tside-inherit" onclick="chooseSubcardContext(event,'${esc(rootSid)}')" title="${esc(t('ts_inherit_t','选择主卡或子卡继承'))}">${t('ts_inherit','＋ 继承')}</button></div>`;
+      if(inCurrentFamily&&root.id)h+=`<button class="family-archive-entry" data-parent-id="${esc(root.id)}" data-parent-name="${esc(root.name||'')}" onclick="StraySubcardLifecycle.history(event,this.dataset.parentId,this.dataset.parentName)">${LANG==='en'?'Archived sub-cards':'已归档子卡'} <span aria-hidden="true">›</span></button>`;
       return h+`</section>`;
     };
     const chatHtml=chatSid=>{

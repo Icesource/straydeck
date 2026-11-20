@@ -683,6 +683,16 @@ Codex 来源卡当前持久 Conversation 的真实 rollout。界面将所选稳�
 - snooze/archive/delete 父卡是否级联必须由命令显式指定；
 - clear、resume 和 terminal replacement 永远不改变 parent id。
 
+**2026-11-20 子卡归档入口**：子卡右侧 × 先弹出「归档 / 删除」选择。归档复用
+`/api/archive`，停止该卡 Agent 和终端，保留对话、工作目录及 `parent_id`；删除仍走
+现有 `/api/subcard-close` 和显式强制确认。归档子卡退出活跃列表，恢复复用
+`/api/unarchive`，回到原父卡下，不自动启动 Agent。
+
+当前 family 底部与父卡详情提供「已归档子卡」，打开后按归档时间展示，支持名称搜索
+和恢复。`/api/subtasks?parent=<card_id>&work_state=archived` 按需查询 SQLite 的直接
+子卡，排除已删除记录，不受看板本周归档窗口限制；无首条对话的子卡也可恢复。
+读取不扫描 Git、不改变生命周期，不向工作面热读加入历史载荷。
+
 ## 9. 持久化与单 writer
 
 ```text

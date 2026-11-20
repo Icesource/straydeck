@@ -172,6 +172,7 @@ test('blank Codex sub-card closes by stable Card id before it has a SID', async 
   const close = page.locator('.subrow[data-card-id="card-unbound"] .sr-close');
   await expect(close).toBeVisible();
   await close.click();
+  await page.locator('.subcard-dialog .subcard-delete').click();
   await page.locator('#cfDlg #cfYes').click();
   await page.waitForFunction(() => window.__CLOSE_BODY !== null);
   expect(await page.evaluate(() => window.__CLOSE_BODY)).toMatchObject({
@@ -209,6 +210,7 @@ for (const confirm of [false, true]) {
     await page.goto(COCKPIT);
     const childRow = page.locator('.subrow[data-sid="sid-child"]');
     await childRow.locator('.sr-close').click();
+    await page.locator('.subcard-dialog .subcard-delete').click();
     await page.locator('#cfDlg #cfYes').click();
     await expect(page.locator('#cfDlg')).toContainText('尚未登记的 Git 仓库');
     await expect(page.locator('#cfDlg #cfYes')).toHaveText('强制删除');

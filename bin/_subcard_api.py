@@ -317,7 +317,28 @@ class SubcardAPI:
 
     def _handle_subtasks(self):
         from urllib.parse import parse_qs
-        parent = (parse_qs(urlparse(self.path).query).get("parent") or [""])[0]
+        query = parse_qs(urlparse(self.path).query)
+        parent = (query.get("parent") or [""])[0]
+        if (query.get("work_state") or [""])[0] == "archived":
+            # Family history is an on-demand SQLite read, independent of the
+            # current-week dashboard archive and retired creation registry.
+            store = S._control_store()
+            if store is None:
+                return self._reply(503, {"error": "归档记录暂不可用，请重试"})
+            parent_id = store.resolve_card_id(parent) if parent else None
+            with store.connection() as con:
+                if not parent_id or not con.execute(
+                    "SELECT id FROM cards WHERE id=? AND deleted_at IS NULL",
+                    (parent_id,),
+                ).fetchone():
+                    return self._reply(404, {"error": "父卡不存在"})
+                rows = [dict(row) for row in con.execute(
+                    "SELECT c.id,c.name,c.parent_id,c.archived_at,c.work_state FROM cards c "
+                    "WHERE c.parent_id=? AND c.work_state='archived' "
+                    "AND c.deleted_at IS NULL ORDER BY c.archived_at DESC,c.id",
+                    (parent_id,),
+                )]
+            return self._reply(200, {"parent": parent_id, "subcards": rows})
         if not parent or S._created is None:
             return self._reply(200, {"parent": parent, "subcards": []})
         try:

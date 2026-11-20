@@ -42,6 +42,7 @@ RUNTIME_SOURCE_FILES = (
     "bin/_fork_api.py",
     "bin/_fork_launcher.py",
     "bin/fork-sessions-ui.js",
+    "bin/subcard-lifecycle-ui.js",
     "bin/_terminal_supervisor.py",
     "bin/_session_recovery.py",
     "bin/cockpit.html",
