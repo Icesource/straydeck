@@ -91,16 +91,29 @@ sys.exit(s.serve(open_browser=False))
         wait_for(lambda:api('/ping'))
     try:
         start()
+        assert len(api('/api/resource-inbox')['watches'])==1  # discover before ready, not on first timer
         with store.connection() as con:assert con.execute('PRAGMA user_version').fetchone()[0]==23
         wait_for(lambda:any(w['checked_at'] for w in api('/api/resource-inbox')['watches']))
         assert api('/api/resource-inbox')['items']==[]
         # No /api/data or delivery-map request has occurred: invisibility must
         # not pause this monitored MR. Remove the weekly projection altogether.
         (cache/'dashboard.json').write_text('{"workspaces":[]}')
+        stream=urlopen(base+'/api/events',timeout=10)
+        def inbox_event():
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                line=stream.readline().decode()
+                if line.startswith('event: resource-inbox'):
+                    return stream.readline().decode()
+            raise AssertionError('no resource inbox SSE event')
+        inbox_event()  # initial state is sent on every (re)connection
         state.write_text(json.dumps({'phase':'success'}))
-        wait_for(lambda:api('/api/resource-inbox')['unread_count']==1)
+        while True:
+            inbox_event()
+            if api('/api/resource-inbox/feed')['unread_count']==1:break
+        stream.close()
         message=api('/api/resource-inbox')['items'][0]
-        assert message['changes'][0]['text']=='单测 通过'
+        assert message['changes'][0]['text']=='UT / E2E 全部通过'
         assert message['changes'][0]['commit']=='a'*40
         revision=store.card(cid)['revision']
         proc.terminate();proc.wait(timeout=15)
@@ -121,10 +134,11 @@ sys.exit(s.serve(open_browser=False))
                 except OSError:pass
             return total
         baseline=sqlite_fds()
-        for _ in range(30):api('/api/resource-inbox');api('/api/data')
+        for _ in range(30):api('/api/resource-inbox/feed');api('/api/resource-inbox');api('/api/data')
         assert sqlite_fds()<=baseline+3
         print(json.dumps({'migration':'22 -> 23','background_without_dashboard':'passed',
                           'baseline':'quiet','restart_and_ack':'passed','archive':'preserved history',
+                          'sse_and_compact_feed':'passed','startup_discovery':'before HTTP ready',
                           'sqlite_fds':'plateau','scope':'temporary cache only'}))
     finally:
         if proc and proc.poll() is None:proc.terminate();proc.wait(timeout=15)

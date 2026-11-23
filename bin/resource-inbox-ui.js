@@ -1,126 +1,160 @@
-/* Resource changes are independent of terminal activity and acknowledgement. */
+/* One resource feed, projected into the work surface without taking terminal focus. */
 (() => {
   'use strict';
-  let config = {}, count = 0, dialog = null, generation = 0;
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const safeUrl = value => { try { const u=new URL(value); return ['https:','http:'].includes(u.protocol)?u.href:''; } catch { return ''; } };
-  const date = value => value ? new Date(value*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '尚未检查';
-  async function request(path, body) {
-    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),15000);
-    try {
+  let config={}, feed={items:[],unread_count:0,tracking_count:0,pending_count:0}, panel=null;
+  let flight=null, queued=false, observer=null, observed=null, feedError='';
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const safeUrl=value=>{try{const u=new URL(value);return /^https?:$/.test(u.protocol)?u.href:'';}catch{return '';}};
+  const date=value=>value?new Date(value*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'等待首次检查';
+  const terminal=w=>['merged','closed'].includes(w.facts?.status);
+  async function request(path,body){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    try{
       const r=await fetch((config.origin?.()||'')+path,{signal:controller.signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
-      const data=await r.json();
-      if(!r.ok)throw new Error(data.error||'读取失败');
-      return data;
-    } catch(e) { if(e.name==='AbortError')throw new Error('请求超时，请重试'); throw e; }
-    finally { clearTimeout(timer); }
+      const data=await r.json();if(!r.ok)throw new Error(data.error||'读取失败');return data;
+    }catch(e){if(e.name==='AbortError')throw new Error('请求超时，请重试');throw e;}
+    finally{clearTimeout(timer);}
   }
-  function setUnread(value) {
-    count=Number(value)||0;
-    document.querySelectorAll('[data-resource-inbox-count]').forEach(el=>{el.textContent=count?String(count):'';});
+  function setUnread(value){
+    feed.unread_count=Number(value)||0;
+    document.querySelectorAll('[data-resource-inbox-count]').forEach(el=>{el.textContent=feed.unread_count||'';});
   }
-  function entry() {
-    return `<button class="resource-inbox-entry" onclick="StrayResourceInbox.open(event)"><span>收件箱</span><b data-resource-inbox-count>${count||''}</b><span class="ri-entry-note">MR · CI · 评论</span></button>`;
+  function entry(){
+    return `<button class="resource-inbox-entry" onclick="StrayResourceInbox.open(event)"><span class="ri-dot"></span>动态 <b data-resource-inbox-count>${feed.unread_count||''}</b><span class="ri-entry-note">MR / CI</span></button><div class="resource-inbox-inline"></div>`;
   }
-  function open(event, options={}) {
-    event?.preventDefault(); event?.stopPropagation();
-    dialog?.close();
-    const trigger=event?.currentTarget, token=++generation, d=document.createElement('dialog');dialog=d;
-    d.className='context-source-picker resource-inbox-dialog';
-    d.innerHTML='<header><div><h3>收件箱</h3><p>关联 MR 的变化，保留到你查看。</p></div><button class="btn ri-close">关闭</button></header><nav><button class="btn on" data-filter="unread">未读</button><button class="btn" data-filter="all">全部消息</button><button class="btn" data-filter="watches">正在跟踪</button><button class="btn ri-refresh">刷新</button></nav><p class="ri-error" role="status"></p><div class="ri-layout"><div class="ri-list"></div><section class="ri-detail"><p>选择一条消息查看详情。</p></section></div>';
-    let data={items:[],watches:[]}, filter=options.tab||'unread', selected=null, before=null, loading=false;
-    const list=d.querySelector('.ri-list'), detail=d.querySelector('.ri-detail'), error=d.querySelector('.ri-error');
-    d.querySelector('.ri-close').onclick=()=>d.close();
-    d.addEventListener('close',()=>{d.remove();if(dialog===d){dialog=null;generation++;if(trigger?.isConnected)trigger.focus();}},{once:true});
-    d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}});
-    const current=()=>dialog===d&&token===generation&&d.open;
-    function link(url,label) {
-      const b=document.createElement('button');b.className='btn';b.textContent=label;b.disabled=!safeUrl(url);
-      b.onclick=()=>config.openUrl?.(safeUrl(url)); return b;
+  function caption(){
+    if(feedError)return feedError;
+    if(feed.pending_count)return `正在检查 ${feed.pending_count} 个 MR`;
+    if(feed.error_count)return `${feed.error_count} 个 MR 检查异常`;
+    return feed.tracking_count?`跟踪 ${feed.tracking_count} 个 MR · 暂无新变化`:'暂无关联 MR';
+  }
+  function noticeRows(){
+    return (feed.items||[]).map(row=>`<article class="ri-notice ${esc(row.tone)}"><button class="ri-notice-open" data-message="${row.id}"><small>${esc(row.cards?.[0]?.name||'MR 更新')}<time>${esc(date(row.created_at))}</time></small><strong>${esc(row.title)}</strong><span>${esc(row.summary)}</span></button><button class="ri-notice-read" data-read="${row.id}" aria-label="标为已读" title="标为已读">✓</button></article>`).join('');
+  }
+  function paintNotices(){
+    document.querySelectorAll('.ri-notices').forEach(box=>{
+      const html=noticeRows();if(box.innerHTML!==html)box.innerHTML=html;
+      box.querySelectorAll('[data-message]').forEach(b=>b.onclick=e=>open(e,{message:Number(b.dataset.message)}));
+      box.querySelectorAll('[data-read]').forEach(b=>b.onclick=async e=>{
+        e.stopPropagation();b.disabled=true;
+        try{await request('/api/resource-inbox/read',{ids:[Number(b.dataset.read)]});await refresh();}
+        catch(error){b.disabled=false;config.notify?.(error.message);}
+      });
+    });
+    document.querySelectorAll('.ri-feed-caption').forEach(el=>{el.textContent=caption();el.hidden=!!feed.items?.length&&!feedError;});
+    setUnread(feed.unread_count);
+  }
+  function attach(){
+    const modal=document.getElementById('termModal'),side=modal?.querySelector('.termside');
+    if(!side)return;
+    let rail=modal.querySelector('.resource-notifications');
+    if(!rail){
+      rail=document.createElement('aside');rail.className='resource-notifications';rail.setAttribute('aria-label','工作动态');
+      rail.innerHTML='<header><span>工作动态</span><button onclick="StrayResourceInbox.open(event)">全部 <b data-resource-inbox-count></b> ↗</button></header><div class="ri-notices" aria-live="polite"></div><button class="ri-feed-caption" onclick="StrayResourceInbox.open(event,{tab:\'watches\'})"></button>';
+      modal.append(rail);
     }
-    function owners(cards) {
-      const box=document.createElement('div');box.className='ri-owners';
-      for(const c of cards||[]){
-        const b=document.createElement('button');b.className='btn';b.textContent=c.name||c.id;
-        b.disabled=c.work_state!=='active'||!c.current_session_id;
-        b.title=b.disabled?'卡片已归档或暂无可打开会话':'';
-        b.onclick=()=>{d.close();config.openCard?.(c);};box.append(b);
-      }
-      return box;
+    const inline=side.querySelector('.resource-inbox-inline');
+    if(inline&&!inline.firstChild)inline.innerHTML='<div class="ri-notices" aria-live="polite"></div><button class="ri-feed-caption" onclick="StrayResourceInbox.open(event,{tab:\'watches\'})"></button>';
+    if(observed!==side){observer?.disconnect();observer=new ResizeObserver(place);observer.observe(side);observed=side;}
+    place();paintNotices();
+  }
+  function place(){
+    const side=document.querySelector('#termModal .termside'),rail=document.querySelector('.resource-notifications');
+    if(!side||!rail)return;
+    const rect=side.getBoundingClientRect(),wide=document.body.classList.contains('surface-mode')&&rect.left>=206;
+    rail.hidden=!wide;
+    const inline=side.querySelector('.resource-inbox-inline');if(inline)inline.hidden=wide;
+    if(wide){const width=Math.min(248,rect.left-28);Object.assign(rail.style,{left:`${rect.left-width-14}px`,top:`${rect.top+14}px`,width:`${width}px`,maxHeight:`${Math.max(180,rect.height-80)}px`});}
+    if(panel){
+      const width=Math.min(380,innerWidth-24),left=wide?parseFloat(rail.style.left):Math.max(12,rect.left+12);
+      Object.assign(panel.node.style,{left:`${Math.min(left,innerWidth-width-12)}px`,top:`${Math.max(12,rect.top+14)}px`,width:`${width}px`});
     }
-    function show(row,watch=false) {
-      selected=watch?row.resource_key:row.id;
-      const facts=row.facts||{}, title=watch?(facts.title||row.artifact.title||'MR'):row.title;
-      detail.innerHTML=`<h3>${esc(title)}</h3><p class="ri-meta">${esc(date(watch?row.checked_at:row.created_at))}</p>`;
-      detail.append(owners(row.cards));
-      detail.append(link(watch?(facts.url||row.artifact.url):row.url,'打开 MR'));
+  }
+  async function refresh(){
+    if(flight){queued=true;return flight;}
+    flight=(async()=>{
+      try{
+        const next=await request('/api/resource-inbox/feed');
+        if(!Array.isArray(next.items))throw new Error('动态暂不可用');
+        feed=next;feedError='';attach();paintNotices();panel?.reload();
+      }catch(e){feedError=e.message;attach();paintNotices();}
+      finally{flight=null;if(queued){queued=false;refresh();}}
+    })();return flight;
+  }
+  function close(){if(!panel)return;const previous=panel;panel=null;previous.node.remove();if(previous.trigger?.isConnected)previous.trigger.focus();}
+  function open(event,options={}){
+    event?.preventDefault();event?.stopPropagation();close();attach();
+    const host=document.getElementById('termModal')||document.body,node=document.createElement('section');
+    node.className='ri-panel';node.setAttribute('aria-label','动态详情');
+    node.innerHTML='<header><strong>工作动态</strong><button class="ri-refresh" title="刷新" aria-label="刷新">↻</button><button class="ri-close" aria-label="关闭">×</button></header><nav><button data-filter="unread">未读</button><button data-filter="all">全部</button><button data-filter="watches">跟踪</button></nav><p class="ri-error" role="status"></p><div class="ri-list"></div>';
+    const state={node,trigger:event?.currentTarget,tab:options.tab||'unread',selected:options.message||options.url||null,data:{items:[],watches:[]},before:null,loading:false,again:false};panel=state;
+    const list=node.querySelector('.ri-list'),error=node.querySelector('.ri-error');
+    const current=()=>panel===state;
+    function link(url,label){const b=document.createElement('button');b.className='ri-link';b.textContent=label;b.disabled=!safeUrl(url);b.onclick=()=>config.openUrl?.(safeUrl(url));return b;}
+    function detail(row,watch){
+      const box=document.createElement('div');box.className='ri-detail';
+      for(const c of row.cards||[]){const b=document.createElement('button');b.className='ri-link ri-owner';b.textContent=c.name||'打开卡片';b.disabled=c.work_state!=='active'||!c.current_session_id;b.onclick=()=>{close();config.openCard?.(c);};box.append(b);}
+      const facts=row.facts||{};box.append(link(watch?(facts.url||row.artifact.url):row.url,'打开 MR ↗'));
       if(watch){
         const labels={passed:'通过',failed:'失败',running:'进行中',approved:'已通过',pending:'等待中',open:'有未解决讨论',closed:'已解决',unknown:'未知',waived:'无需检查'};
         const dl=document.createElement('dl');dl.className='ri-facts';
         dl.innerHTML=`<dt>MR</dt><dd>${esc({pending:'进行中',merged:'已合并 · 已停止检查',closed:'已关闭 · 已停止检查'}[facts.status]||'等待首次检查')}</dd>`;
-        for(const [key,label] of [['ci','CI'],['review','评审'],['comments','评论']]){
-          const g=facts.gates?.[key]||{};dl.innerHTML+=`<dt>${label}</dt><dd>${esc(g.summary||labels[g.state]||'等待首次检查')}</dd>`;
-        }
-        detail.append(dl);
-        if(facts.ci){const p=document.createElement('p');p.className='ri-meta';p.textContent='最近确认的提交 '+facts.ci.commit.slice(0,12);detail.append(p);}
-        const errs=[row.error,...Object.values(facts.errors||{})].filter(Boolean);
-        if(errs.length){const p=document.createElement('p');p.className='ri-error';p.textContent='状态可能过期：'+errs.join('；');detail.append(p);}
-        else if(!['merged','closed'].includes(facts.status)&&row.checked_at&&Date.now()/1000-row.checked_at>600){const p=document.createElement('p');p.className='ri-error';p.textContent='已超过 10 分钟未更新，显示上次结果';detail.append(p);}
+        for(const [key,label] of [['ci','CI'],['review','评审'],['comments','评论']]){const g=facts.gates?.[key]||{};dl.innerHTML+=`<dt>${label}</dt><dd>${esc(g.summary||labels[g.state]||'等待首次检查')}</dd>`;}
+        box.append(dl);
+        if(facts.ci){const p=document.createElement('small');p.textContent='提交 '+facts.ci.commit.slice(0,12);box.append(p);}
+        const errors=[row.error,...Object.values(facts.errors||{})].filter(Boolean);
+        if(errors.length){const p=document.createElement('p');p.className='ri-error';p.textContent='状态可能过期：'+errors.join('；');box.append(p);}
       }else{
-        if(row.ai_summary){const p=document.createElement('p');p.className='ri-ai';p.textContent='AI 归纳 · '+row.ai_summary;detail.append(p);}
-        for(const change of row.changes||[]){
-          const section=document.createElement('section');section.className='ri-change';
-          section.innerHTML=`<strong>${esc(change.text)}</strong>${change.author?`<small>${esc(change.author)}</small>`:''}${change.commit?`<small>提交 ${esc(change.commit.slice(0,12))}</small>`:''}`;
-          if(change.detail){const p=document.createElement('p');p.textContent=change.detail;section.append(p);}
-          if(safeUrl(change.url))section.append(link(change.url,change.kind==='ci'?'查看检查':'查看评论'));
-          detail.append(section);
-        }
-        const read=document.createElement('button');read.className='btn ri-read';read.textContent=row.read_at?'已读':'标为已读';read.disabled=!!row.read_at;
-        read.onclick=async()=>{
-          read.disabled=true;error.textContent='';
-          try{await request('/api/resource-inbox/read',{ids:[row.id]});if(!current())return;row.read_at=Date.now()/1000;setUnread(Math.max(0,count-1));render();show(row);}
-          catch(e){if(current()){error.textContent=e.message;read.disabled=false;}}
-        };detail.append(read);
-      }
-      list.querySelectorAll('[data-key]').forEach(b=>b.classList.toggle('selected',b.dataset.key===String(selected)));
+        if(row.ai_summary){const p=document.createElement('p');p.className='ri-ai';p.textContent='AI 归纳 · '+row.ai_summary;box.append(p);}
+        for(const change of row.changes||[]){const section=document.createElement('section');section.className='ri-change';section.innerHTML=`<strong>${esc(change.text)}</strong>${change.author?`<small>${esc(change.author)}</small>`:''}${change.commit?`<small>提交 ${esc(change.commit.slice(0,12))}</small>`:''}`;if(change.issues?.length){const ul=document.createElement('ul');ul.className='ri-failed-checks';for(const issue of change.issues){const li=document.createElement('li');li.append(link(issue.url,issue.name+' · '+issue.state));ul.append(li);}section.append(ul);}if(change.detail){const p=document.createElement('p');p.textContent=change.detail;section.append(p);}if(safeUrl(change.url))section.append(link(change.url,change.kind==='ci'?'查看检查 ↗':'查看评论 ↗'));box.append(section);}
+        const b=document.createElement('button');b.className='ri-read ri-link';b.textContent=row.read_at?'已读':'标为已读';b.disabled=!!row.read_at;
+        b.onclick=async()=>{b.disabled=true;error.textContent='';try{await request('/api/resource-inbox/read',{ids:[row.id]});if(!current())return;await refresh();await load();}catch(e){if(current()){error.textContent=e.message;b.disabled=false;}}};box.append(b);
+      }return box;
     }
     function render(){
-      list.replaceChildren();
-      const rows=filter==='watches'?data.watches:data.items.filter(r=>filter!=='unread'||!r.read_at);
-      if(!rows.length){const p=document.createElement('p');p.className='ri-empty';p.textContent=filter==='watches'?'尚无关联 MR。会话明确交付的 MR 会自动加入。':'暂无'+(filter==='unread'?'未读':'')+'消息';list.append(p);}
-      for(const row of rows){
-        const watch=filter==='watches', b=document.createElement('button');b.className='ri-row';b.dataset.key=String(watch?row.resource_key:row.id);
-        const title=watch?(row.facts.title||row.artifact.title||'MR'):row.title;
-        const description=watch?((row.error||Object.keys(row.facts.errors||{}).length)?'检查异常 · 可查看上次结果':{merged:'已合并 · 已停止检查',closed:'已关闭 · 已停止检查'}[row.facts.status]||(row.checked_at?'已跟踪 · '+date(row.checked_at):'等待首次检查')):(row.changes||[]).map(c=>c.text).slice(0,3).join(' · ');
-        b.innerHTML=`<strong>${!watch&&!row.read_at?'<i aria-label="未读"></i>':''}${esc(title)}</strong><span>${esc(description)}</span><small>${esc((row.cards||[]).map(c=>c.name).join(' · '))}</small>`;
-        b.onclick=()=>show(row,watch);list.append(b);
+      const scroll=list.scrollTop;list.replaceChildren();
+      node.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('on',b.dataset.filter===state.tab));
+      const watching=state.tab==='watches';
+      const rows=watching?state.data.watches:state.data.items.filter(r=>state.tab!=='unread'||!r.read_at);
+      const active=watching?rows.filter(w=>!terminal(w)):rows;
+      function append(row,container=list){
+        const key=watching?row.artifact.url:row.id,wrap=document.createElement('article');wrap.className='ri-row';
+        const title=watching?(row.facts.title||row.artifact.title||'MR'):row.title;
+        const description=watching?(row.error?'检查异常':terminal(row)?'已结束':row.checked_at?'已跟踪 · '+date(row.checked_at):'等待首次检查'):(row.changes||[]).map(c=>c.text).slice(0,2).join(' · ');
+        const b=document.createElement('button');b.className='ri-row-open';b.setAttribute('aria-expanded',String(state.selected===key));
+        b.innerHTML=`<small>${esc(row.cards?.[0]?.name||'MR')}<time>${esc(date(watching?row.checked_at:row.created_at))}</time></small><strong>${!watching&&!row.read_at?'<i></i>':''}${esc(title)}</strong><span>${esc(description)}</span>`;
+        b.onclick=()=>{state.selected=state.selected===key?null:key;render();};wrap.append(b);if(state.selected===key)wrap.append(detail(row,watching));container.append(wrap);
       }
-      if(filter!=='watches'&&before){const more=document.createElement('button');more.className='btn';more.textContent='加载更早消息';more.onclick=()=>load(true);list.append(more);}
+      active.forEach(row=>append(row));
+      if(!active.length){const p=document.createElement('p');p.className='ri-empty';p.textContent=watching?'当前没有进行中的 MR':state.tab==='unread'?'没有新变化':'暂无消息';list.append(p);}
+      if(watching&&rows.length>active.length){const history=document.createElement('details');history.className='ri-ended';history.innerHTML=`<summary>已结束 ${rows.length-active.length}</summary>`;rows.filter(terminal).forEach(row=>append(row,history));history.open=rows.some(row=>terminal(row)&&state.selected===row.artifact.url);list.append(history);}
+      if(!watching&&state.before){const more=document.createElement('button');more.className='ri-link';more.textContent='更早消息';more.onclick=()=>load(true);list.append(more);}
+      list.scrollTop=scroll;
     }
     async function load(append=false){
-      if(loading)return;loading=true;error.textContent='正在读取…';
+      if(state.loading){state.again=true;return;}state.loading=true;error.textContent='正在读取…';
       try{
-        const query=new URLSearchParams();if(filter==='unread')query.set('unread','1');if(append&&before)query.set('before',before);
-        const result=await request('/api/resource-inbox?'+query);
-        if(!current())return;
-        if(!Array.isArray(result.items)||!Array.isArray(result.watches))throw new Error('收件箱尚不可用，请重启服务后重试');
-        data={...result,items:append?[...data.items,...result.items]:result.items};before=result.next_before;setUnread(result.unread_count);error.textContent='';render();
-        if(options.url&&filter==='watches'){const match=data.watches.find(w=>w.artifact.url===options.url||w.facts.url===options.url);if(match)show(match,true);}
-      }catch(e){if(current())error.textContent=e.message;}finally{loading=false;}
+        const q=new URLSearchParams();if(state.tab==='unread')q.set('unread','1');if(append&&state.before)q.set('before',state.before);
+        const next=await request('/api/resource-inbox?'+q);if(!current())return;
+        if(!Array.isArray(next.items)||!Array.isArray(next.watches))throw new Error('动态暂不可用，请重试');
+        state.data={...next,items:append?[...state.data.items,...next.items]:next.items};state.before=next.next_before;error.textContent='';setUnread(next.unread_count);render();
+      }catch(e){if(current())error.textContent=e.message;}finally{state.loading=false;if(state.again&&current()){state.again=false;load();}}
     }
-    d.querySelector('.ri-refresh').onclick=()=>load();
-    d.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{if(loading)return;filter=b.dataset.filter;selected=null;detail.innerHTML='<p>选择一项查看详情。</p>';d.querySelectorAll('[data-filter]').forEach(n=>n.classList.toggle('on',n===b));load();});
-    d.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('on',b.dataset.filter===filter));
-    document.body.append(d);d.showModal();load();
+    state.reload=()=>load();node.querySelector('.ri-refresh').onclick=()=>{refresh();load();};node.querySelector('.ri-close').onclick=close;
+    node.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{if(state.loading)return;state.tab=b.dataset.filter;state.selected=null;load();});
+    host.append(node);place();load();
+    // Explicit opening may focus its close control. Incoming notices never do.
+    node.querySelector('.ri-close').focus();
   }
-  function configure(c){config=c;const style=document.createElement('style');style.textContent=`
-.resource-inbox-entry{display:flex;align-items:center;gap:9px;width:100%;margin-top:12px;padding:9px 0 0;border:0;border-top:1px solid var(--hair);background:none;color:var(--ink);text-align:left;cursor:pointer;font:500 12px var(--sans)}.resource-inbox-entry b{color:var(--needs)}.ri-entry-note{margin-left:auto;color:var(--ink-faint);font-size:10px}
-.resource-inbox-dialog{width:min(1000px,90vw)!important;max-width:90vw!important;padding:22px!important;color:var(--ink);background:var(--bg-elev);border:1px solid var(--hair);border-radius:12px}.resource-inbox-dialog header{display:flex;justify-content:space-between;align-items:start;gap:16px}.resource-inbox-dialog header h3{margin:0}.resource-inbox-dialog header p{font-size:12px;color:var(--ink-dim)}.resource-inbox-dialog nav{display:flex;gap:8px;border-bottom:1px solid var(--hair);padding-bottom:12px}.resource-inbox-dialog .on{color:var(--run);border-color:var(--run)}.ri-refresh{margin-left:auto}.ri-error{color:var(--needs);font-size:12px;min-height:16px}.ri-layout{display:grid;grid-template-columns: minmax(220px,.9fr) minmax(300px,1.5fr);height:min(60vh,600px);min-height:240px}.ri-list,.ri-detail{overflow:auto}.ri-list{border-right:1px solid var(--hair);padding-right:14px}.ri-detail{padding:0 0 12px 22px}.ri-row{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--hair-soft);padding:15px 10px;color:var(--ink);cursor:pointer}.ri-row:hover,.ri-row.selected{background:var(--bg-row-hover)}.ri-row strong{display:block;font-size:13px}.ri-row span,.ri-row small{display:block;font-size:11px;color:var(--ink-dim);margin-top:7px;line-height:1.5}.ri-row i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--needs);margin-right:7px}.ri-empty,.ri-meta{color:var(--ink-faint);font-size:12px}.ri-owners{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.ri-change{margin:18px 0;padding-top:14px;border-top:1px solid var(--hair)}.ri-change strong{font-size:13px}.ri-change small{display:block;font-size:11px;color:var(--ink-dim);margin-top:6px}.ri-change p,.ri-ai{font-size:12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}.ri-ai{color:var(--ink-dim);border-left:2px solid var(--run);padding-left:12px}.ri-facts{display:grid;grid-template-columns:50px 1fr;gap:12px;font-size:12px}.ri-facts dd{margin:0}.resource-inbox-dialog button:focus-visible{outline:2px solid var(--run);outline-offset:2px}@media(max-width:650px){.ri-layout{grid-template-columns:1fr;overflow:auto;height:65vh}.ri-list{max-height:24vh;border-right:0;border-bottom:1px solid var(--hair)}.ri-detail{padding:16px 0}}
-`;document.head.append(style);}
-  async function track(event, card, url){
-    event?.stopPropagation();
-    try{await request('/api/resource-inbox/track',{card,url});open(event,{tab:'watches',url});}
-    catch(e){config.notify?.(e.message);}
+  function configure(c){
+    config=c;const style=document.createElement('style');style.textContent=`
+.resource-inbox-entry{display:flex;align-items:center;gap:7px;width:100%;margin-top:10px;padding:9px 0 0;border:0;border-top:1px solid var(--hair);background:none;color:var(--ink-dim);text-align:left;cursor:pointer;font:11px var(--sans)}.resource-inbox-entry b{color:var(--needs);font:10px var(--mono)}.ri-dot{width:5px;height:5px;border-radius:50%;background:var(--run)}.ri-entry-note{margin-left:auto;color:var(--ink-faint);font:9px var(--mono)}
+.resource-notifications{position:fixed;z-index:74;overflow:auto;color:var(--ink)}.resource-notifications[hidden],.resource-inbox-inline[hidden]{display:none}.resource-notifications>header{display:flex;align-items:center;justify-content:space-between;margin:0 2px 12px;color:var(--ink-dim);font:10px var(--mono);letter-spacing:1px}.resource-notifications>header button,.ri-feed-caption{border:0;background:transparent;color:var(--ink-faint);font:10px var(--sans);cursor:pointer}.resource-inbox-inline{padding-top:8px}.resource-inbox-inline .ri-notices{max-height:210px;overflow:auto}.ri-feed-caption{text-align:left;line-height:1.6;padding:4px 0}.ri-feed-caption:hover{color:var(--run)}.ri-notice{position:relative;margin-bottom:8px;border:1px solid rgba(255,255,255,.08);border-left:2px solid var(--run);border-radius:9px;background:rgba(20,20,25,.78);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 8px 24px #0002}.ri-notice.bad{border-left-color:var(--needs)}.ri-notice-open{display:block;text-align:left;border:0;background:none;color:var(--ink);padding:11px 12px;width:100%;cursor:pointer}.ri-notice small,.ri-row-open small{display:flex;gap:8px;color:var(--ink-faint);font:9px var(--sans);line-height:1.4}.ri-notice time,.ri-row-open time{margin-left:auto;white-space:nowrap;font:8px var(--mono)}.ri-notice strong,.ri-row-open strong{display:block;font-size:12px;font-weight:550;line-height:1.5;margin:7px 0 4px;padding-right:12px;overflow-wrap:anywhere}.ri-notice-open>span,.ri-row-open>span{display:block;color:var(--ink-dim);font-size:11px;line-height:1.6}.ri-notice-read{position:absolute;right:4px;bottom:4px;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;padding:4px;font-size:11px}.ri-notice-read:hover{color:var(--run)}
+.ri-panel{position:fixed;z-index:88;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:80vh;display:flex;flex-direction:column;border:1px solid var(--hair);border-radius:12px;background:rgba(22,23,29,.97);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:var(--ink);box-shadow:0 18px 55px #0006;padding:14px}.ri-panel>header{display:flex;align-items:center;gap:10px;margin-bottom:12px}.ri-panel>header strong{font:600 13px var(--sans)}.ri-panel>header button{border:0;background:none;color:var(--ink-dim);font-size:17px;cursor:pointer}.ri-refresh{margin-left:auto}.ri-panel nav{display:flex;gap:16px;border-bottom:1px solid var(--hair);padding:0 0 8px}.ri-panel nav button{border:0;background:none;color:var(--ink-faint);font:11px var(--sans);cursor:pointer;padding:3px 0}.ri-panel nav button.on{color:var(--run)}.ri-error{font-size:11px;color:var(--needs);line-height:1.6}.ri-error:empty{display:none}.ri-list{min-height:0;overflow:auto}.ri-row{border-bottom:1px solid var(--hair-soft)}.ri-row-open{width:100%;padding:12px 3px;text-align:left;border:0;background:none;color:var(--ink);cursor:pointer}.ri-row-open:hover{background:var(--bg-row-hover)}.ri-row-open i{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--needs);margin-right:6px}.ri-detail{padding:0 4px 14px;font-size:11px;line-height:1.65}.ri-link{border:0;background:none;color:var(--run);font:10px var(--sans);padding:5px 8px 5px 0;cursor:pointer;text-align:left}.ri-link:disabled{color:var(--ink-faint);cursor:default}.ri-owner{display:block}.ri-facts{display:grid;grid-template-columns:34px 1fr;gap:7px;font-size:11px}.ri-facts dt{color:var(--ink-faint)}.ri-facts dd{margin:0}.ri-change{padding:10px 0;border-top:1px solid var(--hair-soft)}.ri-change strong{font-size:11px}.ri-change small{display:block;color:var(--ink-faint);font-size:9px}.ri-failed-checks{padding-left:14px;margin:6px 0}.ri-failed-checks li{margin:3px 0}.ri-change p,.ri-ai{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.ri-ai{border-left:2px solid var(--run);padding-left:8px;color:var(--ink-dim)}.ri-empty,.ri-ended summary{padding:15px 3px;color:var(--ink-faint);font-size:11px}.ri-ended summary{cursor:pointer}.ri-panel button:focus-visible,.resource-notifications button:focus-visible{outline:1px solid var(--run);outline-offset:2px}
+`;document.head.append(style);
+    window.addEventListener('resize',place);
+    document.addEventListener('keydown',e=>{if(panel&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}},true);
   }
-  window.StrayResourceInbox={configure,entry,open,setUnread,track};
+  async function track(event,card,url){event?.stopPropagation();try{await request('/api/resource-inbox/track',{card,url});refresh();open(event,{tab:'watches',url});}catch(e){config.notify?.(e.message);}}
+  window.StrayResourceInbox={configure,entry,attach,open,setUnread,track,refresh};
 })();

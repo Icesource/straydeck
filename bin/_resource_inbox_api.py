@@ -3,6 +3,12 @@ from urllib.parse import parse_qs, urlparse
 
 
 class ResourceInboxAPI:
+    def _handle_resource_inbox_feed(self):
+        try:
+            return self._reply(200, self._resource_inbox_service().feed())
+        except Exception:
+            return self._reply(503, {'error':'动态暂不可用，请重试'})
+
     def _handle_resource_inbox(self):
         try:
             q = parse_qs(urlparse(self.path).query)

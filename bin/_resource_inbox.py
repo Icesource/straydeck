@@ -1,10 +1,47 @@
 """Durable MR observations and inbox, owned by the existing serve process."""
 from __future__ import annotations
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 import _resources
+
+
+_TEST_CHECK = re.compile(r'单元|单测|端到端|e2e|end[\s_-]*to[\s_-]*end|unit[\s_-]*test|(?:^|[^a-z])ut(?:$|[^a-z])', re.I)
+_CI_DONE = {'success','passed','failed','failure','error','canceled','cancelled','skipped','neutral'}
+_CI_PASS = {'success','passed'}
+# Superseded per-check notifications stay in the ledger, but no longer occupy
+# unread attention. Mixed messages retain their comment/MR changes.
+_RELEVANT_MESSAGE = "EXISTS (SELECT 1 FROM json_each(i.payload_json,'$.changes') e WHERE json_extract(e.value,'$.kind')!='ci')"
+
+
+def test_checks(ci):
+    return [c for c in (ci or {}).get('checks',[]) if _TEST_CHECK.search(c.get('name') or '')]
+
+
+def ci_finished(ci):
+    return bool(ci and ci.get('checks')) and all(c['state'] in _CI_DONE for c in ci['checks'])
+
+
+def ci_notice_key(ci):
+    return encode([ci['commit'], sorted((c['id'],c['state']) for c in test_checks(ci))])
+
+
+def ci_summary(previous, current):
+    before, after = previous.get('ci'), current.get('ci')
+    focused = test_checks(after)
+    if not before or not focused or not ci_finished(after):
+        return None
+    last = previous.get('ci_notice', ci_notice_key(before) if ci_finished(before) else None)
+    if last == ci_notice_key(after):
+        return None
+    labels = {'failed':'失败','failure':'失败','error':'失败','canceled':'取消','cancelled':'取消','skipped':'跳过','neutral':'跳过'}
+    issues = [{'name':c['name'],'state':labels[c['state']],'url':c['url']}
+              for c in focused if c['state'] not in _CI_PASS]
+    text = 'UT / E2E 全部通过' if not issues else f'UT / E2E：{len(issues)} 项未通过'
+    return {'kind':'ci_summary','text':text,'commit':after['commit'],
+            'total':len(focused),'issues':issues}
 
 
 def encode(value):
@@ -96,18 +133,9 @@ def changes(old, new):
         label = {'merged':'MR 已合并', 'closed':'MR 已关闭', 'pending':'MR 已重新打开'}.get(new['status'])
         if label:
             events.append({'kind':'mr', 'text':label})
-    previous_ci, current_ci = old.get('ci'), new.get('ci')
-    if previous_ci and current_ci:
-        previous_checks = {c['id']:c for c in previous_ci['checks']}
-        terminal = {'success':'通过', 'passed':'通过', 'failed':'失败', 'failure':'失败',
-                    'error':'失败', 'canceled':'已取消', 'cancelled':'已取消'}
-        for check in current_ci['checks']:
-            before = previous_checks.get(check['id'])
-            if check['state'] in terminal and (before is None or before['state'] != check['state']
-                    or previous_ci['commit'] != current_ci['commit']):
-                events.append({'kind':'ci', 'text': f"{check['name'] or 'CI'} {terminal[check['state']]}",
-                               'commit':current_ci['commit'], 'check_id':check['id'],
-                               'url':check['url'], 'detail':check['description']})
+    completion = ci_summary(old,new)
+    if completion:
+        events.append(completion)
     previous_comments, comments = old.get('comments'), new.get('comments')
     if previous_comments is not None and comments is not None:
         for cid, comment in comments.items():
@@ -154,24 +182,34 @@ class Inbox:
             "SELECT c.id,c.name,c.current_session_id,c.work_state FROM resource_watch_cards w JOIN cards c ON c.id=w.card_id "
             "WHERE w.resource_key=? AND c.deleted_at IS NULL AND c.work_state!='archived'", (key,))]
 
-    def due(self, now=None, limit=12):
+    def due(self, now=None, limit=12, foreground_ids=()):
         now = time.time() if now is None else now
         with self.store.connection() as con:
+            recent = dict(con.execute('SELECT id,updated_at FROM cards'))
             rows = con.execute('SELECT * FROM resource_watches WHERE next_check_at<=? ORDER BY next_check_at,resource_key', (now,))
             result = []
             for row in rows:
                 row = dict(row)
-                if not self._owners(con, row['resource_key']):
+                owners = self._owners(con, row['resource_key'])
+                if not owners:
                     continue
                 previous = json.loads(row['snapshot_json']) if row['snapshot_json'] else None
                 if previous and previous.get('status') in {'merged','closed'}:
                     continue
                 row['artifact'] = json.loads(row['artifact_json'])
                 row['previous'] = previous
+                row['latest_card_at'] = max((recent.get(c['id']) or '' for c in owners), default='')
                 result.append(row)
-                if len(result) >= limit:
-                    break
-            return result
+            def priority(row):
+                artifact = row['artifact']
+                # Old completed deliveries must not delay a fresh active MR.
+                return (artifact.get('identity') not in foreground_ids,
+                        artifact.get('status') in {'merged','closed'},
+                        row['next_check_at'])
+            # Stable recent-first tie breaking without reversing due time.
+            result.sort(key=lambda r:r['latest_card_at'], reverse=True)
+            result.sort(key=priority)
+            return result[:limit]
 
     def record(self, target, observation=None, error='', now=None, interval=180):
         now = time.time() if now is None else now
@@ -195,20 +233,28 @@ class Inbox:
             for field in ('ci','comments'):
                 if saved.get(field) is None and previous:
                     saved[field] = previous.get(field)
+            ci = observation.get('ci')
+            saved['ci_notice'] = (previous or {}).get('ci_notice')
+            if ci:
+                if any(c['state'] not in _CI_DONE for c in test_checks(ci)):
+                    saved['ci_notice'] = None
+                elif ci_finished(ci):
+                    saved['ci_notice'] = ci_notice_key(ci)
             con.execute('UPDATE resource_watches SET snapshot_json=?,revision=?,checked_at=?,next_check_at=?,error=NULL,failures=0 WHERE resource_key=?',
                         (encode(saved),revision,now,now+interval,key))
             if events:
                 artifact = json.loads(row['artifact_json'])
                 payload = {'title':observation.get('title') or artifact.get('title') or 'MR',
                            'url':observation.get('url') or artifact.get('url'), 'changes':events}
-                con.execute('INSERT INTO resource_inbox(resource_key,revision,created_at,payload_json,card_ids_json) VALUES(?,?,?,?,?)',
-                            (key,revision,now,encode(payload),encode([c['id'] for c in owners])))
+                ai_state = 'skipped' if all(c['kind']=='ci_summary' for c in events) else 'pending'
+                con.execute('INSERT INTO resource_inbox(resource_key,revision,created_at,payload_json,card_ids_json,ai_state) VALUES(?,?,?,?,?,?)',
+                            (key,revision,now,encode(payload),encode([c['id'] for c in owners]),ai_state))
             return bool(events)
 
     def counts(self):
         with self.store.connection() as con:
             count = con.execute("SELECT COUNT(*) FROM resource_inbox i WHERE read_at IS NULL AND EXISTS ("
-                                "SELECT 1 FROM json_each(i.card_ids_json) j JOIN cards c ON c.id=j.value WHERE c.deleted_at IS NULL)").fetchone()[0]
+                                "SELECT 1 FROM json_each(i.card_ids_json) j JOIN cards c ON c.id=j.value WHERE c.deleted_at IS NULL) AND "+_RELEVANT_MESSAGE).fetchone()[0]
         return {'unread_count':count}
 
     def tracked_identities(self):
@@ -219,11 +265,42 @@ class Inbox:
                 "SELECT 1 FROM resource_watch_cards a JOIN cards c ON c.id=a.card_id "
                 "WHERE a.resource_key=w.resource_key AND c.deleted_at IS NULL AND c.work_state!='archived')")}
 
-    def view(self, *, before=None, unread=False, limit=50):
+    def signal(self):
+        """Small SQLite-derived SSE invalidation, never a second state owner."""
+        with self.store.connection() as con:
+            watches = tuple(con.execute('SELECT COUNT(*),COALESCE(SUM(revision),0) FROM resource_watches').fetchone())
+            messages = tuple(con.execute("SELECT COUNT(*),COUNT(read_at),SUM(ai_state='ready') FROM resource_inbox").fetchone())
+            owners = tuple(con.execute("SELECT COUNT(*),SUM(c.work_state='archived'),COUNT(c.deleted_at) "
+                                       "FROM resource_watch_cards w JOIN cards c ON c.id=w.card_id").fetchone())
+        return encode([watches,messages,owners])
+
+    def feed(self):
+        view = self.view(unread=True, limit=3, include_watches=False)
+        items = []
+        for row in view['items']:
+            changes = row['changes']
+            ci = [c for c in changes if c['kind']=='ci_summary']
+            comments = [c for c in changes if c['kind']=='comment']
+            failed = any(c.get('issues') for c in ci)
+            parts = [c['text'] for c in ci]
+            if comments:
+                parts.append(f'{len(comments)} 条评论变化')
+            parts.extend(c['text'] for c in changes if c['kind']=='mr')
+            items.append({k:row[k] for k in ('id','title','created_at','cards')} |
+                         {'summary':' · '.join(parts), 'tone':'bad' if failed else 'update'})
+        with self.store.connection() as con:
+            row = con.execute("SELECT COUNT(*),SUM(w.checked_at IS NULL),SUM(w.error IS NOT NULL) "
+                "FROM resource_watches w WHERE COALESCE(json_extract(w.snapshot_json,'$.status'),'') NOT IN ('merged','closed') "
+                "AND EXISTS (SELECT 1 FROM resource_watch_cards a JOIN cards c ON c.id=a.card_id "
+                "WHERE a.resource_key=w.resource_key AND c.deleted_at IS NULL AND c.work_state!='archived')").fetchone()
+        return {'unread_count':view['unread_count'], 'items':items,
+                'tracking_count':row[0], 'pending_count':row[1] or 0, 'error_count':row[2] or 0}
+
+    def view(self, *, before=None, unread=False, limit=50, include_watches=True):
         with self.store.connection() as con:
             cards = {r['id']:dict(r) for r in con.execute('SELECT id,name,current_session_id,work_state FROM cards WHERE deleted_at IS NULL')}
             visible = ("EXISTS (SELECT 1 FROM json_each(i.card_ids_json) j "
-                       "JOIN cards c ON c.id=j.value WHERE c.deleted_at IS NULL)")
+                       "JOIN cards c ON c.id=j.value WHERE c.deleted_at IS NULL) AND "+_RELEVANT_MESSAGE)
             unread_count = con.execute('SELECT COUNT(*) FROM resource_inbox i WHERE read_at IS NULL AND '+visible).fetchone()[0]
             where, params = [visible], []
             if before is not None:
@@ -237,10 +314,14 @@ class Inbox:
             for raw in rows[:limit]:
                 row = dict(raw)
                 owners = [cards[c] for c in json.loads(row['card_ids_json']) if c in cards]
+                payload = json.loads(row['payload_json'])
+                if any(c['kind']=='ci' for c in payload['changes']):
+                    row['ai_summary'] = None
+                payload['changes'] = [c for c in payload['changes'] if c['kind']!='ci']
                 items.append({k:row[k] for k in ('id','created_at','read_at','ai_summary','ai_state')} |
-                             {'resource_key':row['resource_key'],'cards':owners, **json.loads(row['payload_json'])})
+                             {'resource_key':row['resource_key'],'cards':owners, **payload})
             watches = []
-            for raw in con.execute('SELECT * FROM resource_watches'):
+            for raw in con.execute('SELECT * FROM resource_watches') if include_watches else ():
                 row = dict(raw)
                 owners = self._owners(con,row['resource_key'])
                 if owners:
@@ -280,7 +361,7 @@ class Inbox:
     def summarize_one(self, runner):
         """One bounded, optional AI explanation; facts and unread never depend on it."""
         with self.store.transaction() as con:
-            row = con.execute("SELECT id,payload_json FROM resource_inbox WHERE ai_state='pending' ORDER BY id LIMIT 1").fetchone()
+            row = con.execute("SELECT i.id,i.payload_json FROM resource_inbox i WHERE ai_state='pending' AND "+_RELEVANT_MESSAGE+" ORDER BY id LIMIT 1").fetchone()
             if not row:
                 return
             con.execute("UPDATE resource_inbox SET ai_state='running' WHERE id=?", (row['id'],))

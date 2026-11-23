@@ -76,3 +76,41 @@ def test_missing_cli_is_visible_without_fabricating_changes(setup,tmp_path,monke
         store.apply_lifecycle(cid,'CardArchived',event_id='archive')
         assert inbox.tracked_identities()==set()
     finally:monitor.close()
+
+
+def test_startup_lists_owned_mrs_before_any_network_poll(setup,tmp_path):
+    import json
+    from _resource_inbox_runtime import Monitor
+    store,cid,_=setup
+    (tmp_path/'dashboard.json').write_text(json.dumps({'workspaces':[{'initiatives':[{'id':cid,'artifacts':[ART]}]}]}))
+    monitor=Monitor(store,tmp_path,lambda _:pytest.fail('startup must not wait for network'),None)
+    try:
+        assert monitor.inbox.feed()['pending_count']==1
+        assert monitor.inbox.view()['watches'][0]['cards'][0]['id']==cid
+    finally:monitor.close()
+
+
+def test_slow_mr_does_not_hold_back_finished_observations(setup,tmp_path,monkeypatch):
+    import threading
+    import _resource_inbox_runtime as runtime
+    store,cid,_=setup
+    slow_started=threading.Event();release=threading.Event();published=threading.Event()
+    monkeypatch.setattr(runtime.shutil,'which',lambda _:True)
+    def observe(artifact,*_):
+        if artifact['ref_id']=='12345':
+            slow_started.set();assert release.wait(5)
+        return fact()
+    monkeypatch.setattr(runtime,'observe',observe)
+    monitor=runtime.Monitor(store,tmp_path,lambda _:None,None)
+    monitor.inbox.register([(cid,ART),(cid,dict(ART,url=ART['url'].replace('12345','99999')))])
+    original=monitor.inbox.record
+    def record_done(*args,**kwargs):
+        value=original(*args,**kwargs);published.set();return value
+    monitor.inbox.record=record_done
+    thread=threading.Thread(target=monitor.tick,args=({},))
+    try:
+        thread.start();assert slow_started.wait(5);assert published.wait(5)
+        rows={w['artifact']['ref_id']:w for w in monitor.inbox.view()['watches']}
+        assert rows['12345']['checked_at'] is None
+        assert rows['99999']['checked_at'] is not None
+    finally:release.set();thread.join(5);monitor.close()

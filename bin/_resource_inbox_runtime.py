@@ -1,5 +1,7 @@
 """Bounded inbox work on serve's existing resource refresh loop."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+from pathlib import Path
 import shutil
 import threading
 from _resource_inbox import Inbox, discover
@@ -20,6 +22,13 @@ class Monitor:
         # Interrupted explanations are presentation failures, not lost messages.
         with store.transaction() as con:
             con.execute("UPDATE resource_inbox SET ai_state='failed' WHERE ai_state='running'")
+        # Publish known associations before HTTP becomes ready. Platform reads
+        # remain asynchronous; opening the UI must not race a 30-second timer.
+        try:
+            dashboard = json.loads((Path(cache_dir) / 'dashboard.json').read_text())
+        except (OSError, ValueError):
+            dashboard = {}
+        self.inbox.register(discover(store, cache_dir, dashboard))
 
     def tick(self, dashboard, foreground_ids=()):
         with self.tick_lock:
@@ -28,7 +37,7 @@ class Monitor:
 
     def _tick(self, dashboard, foreground_ids=()):
         self.inbox.register(discover(self.inbox.store, self.cache_dir, dashboard))
-        targets = self.inbox.due()
+        targets = self.inbox.due(foreground_ids=foreground_ids)
         available = bool(shutil.which('a1'))
         def fetch(target):
             if not available:
@@ -37,8 +46,9 @@ class Monitor:
                 return observe(target['artifact'], self.run, target['previous']), ''
             except Exception as error:
                 return None, str(error)
-        futures = [(target,self.pool.submit(fetch,target)) for target in targets]
-        for target, future in futures:
+        futures = {self.pool.submit(fetch,target):target for target in targets}
+        for future in as_completed(futures):
+            target = futures[future]
             observation, error = future.result()
             if self.stopped.is_set():
                 return

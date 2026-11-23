@@ -2,12 +2,12 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
-async function mount(page, activeChild=false) {
-  await page.setViewportSize({width:1440, height:900});
+async function mount(page, activeChild=false, width=1440) {
+  await page.setViewportSize({width, height:900});
   await page.addInitScript(({activeChild}) => {
     const parent = {id:'parent', name:'HSF 支持 JDK 25', agent:'codex', sessions:['sid-parent'], current_session_id:'sid-parent', work_state:'active'};
     const child = {...parent, id:'child', name:'Dosa Rapid Hessian 故障排查', sessions:['sid-child'], current_session_id:'sid-child', parent_id:'parent', parent_session_id:'sid-parent'};
-    window.__calls = []; window.__inboxRead=[]; window.__inboxFailure=false;
+    window.__resourceEvent=()=>{};window.__inboxEmpty=false;window.__ciIssues=false;window.__calls = []; window.__inboxRead=[]; window.__inboxFailure=false;
     const ok = (data, status=200) => Promise.resolve({ok:status===200,status,json:async()=>data});
     window.fetch = (url, opts={}) => {
       const u = String(url), body = opts.body ? JSON.parse(opts.body) : null;
@@ -16,14 +16,19 @@ async function mount(page, activeChild=false) {
         if(window.__inboxFailure)return ok({error:'保存失败，请重试'},500);
         window.__inboxRead.push(...body.ids);return ok({ok:true});
       }
+      if(u.includes('/api/resource-inbox/feed')){
+        if(window.__inboxFailure)return ok({error:'读取失败，请重试'},500);
+        const items=window.__inboxEmpty||window.__inboxRead.includes(1)?[]:[{id:1,title:'Kryo 5 序列化修复',created_at:1795500000,cards:[child],summary:window.__ciIssues?'UT / E2E：2 项未通过 · 1 条评论变化':'UT / E2E 全部通过 · 1 条评论变化',tone:'bad'}];
+        return ok({unread_count:items.length,items,tracking_count:1,pending_count:0});
+      }
       if(u.includes('/api/resource-inbox')){
         if(window.__inboxFailure)return ok({error:'读取失败，请重试'},500);
         return ok({unread_count:window.__inboxRead.includes(1)?0:1,next_before:null,
           items:[{id:1,title:'Kryo 5 序列化修复',url:'https://code.example/group/repo/codereview/1',created_at:1795500000,
             read_at:window.__inboxRead.includes(1)?1795500100:null,ai_summary:'新增意见涉及兼容性；单测已通过。',cards:[child],
-            changes:[{kind:'ci',text:'单测 通过',commit:'abcdef123456789',url:'https://ci.example/run/1'},
+            changes:[{kind:'ci_summary',text:window.__ciIssues?'UT / E2E：2 项未通过':'UT / E2E 全部通过',commit:'abcdef123456789',issues:window.__ciIssues?[{name:'HSF E2E [11,8]',state:'失败',url:'https://ci.example/e2e/1'},{name:'Duct 单元测试',state:'失败',url:'https://ci.example/ut/2'}]:[]},
               {kind:'comment',text:'新增评论',author:'评审人',detail:'请补充边界测试 <script>alert(1)</script>'}]}],
-          watches:[{resource_key:'mr1',artifact:{url:'https://code.example/group/repo/codereview/1',title:'Kryo 5 序列化修复'},
+          watches:window.__inboxEmpty?[]:[{resource_key:'mr1',artifact:{url:'https://code.example/group/repo/codereview/1',title:'Kryo 5 序列化修复'},
             facts:{gates:{ci:{state:'running'},comments:{state:'open',summary:'1 条未解决讨论'}},errors:{ci:'提交正在变化'}},
             cards:[child],checked_at:1795500000,error:null}]});
       }
@@ -38,7 +43,7 @@ async function mount(page, activeChild=false) {
       if (u.includes('/api/terminals')) return ok({terminals:[{sid:'sid-parent',kind:'card',agent:'codex',url:'about:blank'},...(activeChild?[{sid:'sid-child',kind:'card',agent:'codex',url:'about:blank'}]:[])]});
       return ok({});
     };
-    window.EventSource = class { addEventListener() {} close() {} };
+    window.EventSource = class { addEventListener(name,fn) {if(name==='resource-inbox')window.__resourceEvent=fn;} close() {} };
   }, {activeChild});
   await page.goto(COCKPIT);
   await page.waitForFunction(() => DATA.allRows?.some(r=>r.id==='child'));
@@ -55,7 +60,7 @@ async function mount(page, activeChild=false) {
 test('inbox preserves terminal, groups changes and marks only the selected message read',async({page})=>{
   await mount(page,true);
   await page.locator('.resource-inbox-entry').click();
-  const dialog=page.locator('.resource-inbox-dialog');
+  const dialog=page.locator('.ri-panel');
   await expect(dialog.locator('.ri-row')).toHaveCount(1);
   await dialog.locator('.ri-row').click();
   await expect(dialog.locator('.ri-detail')).toContainText('AI 归纳');
@@ -76,7 +81,7 @@ test('inbox preserves terminal, groups changes and marks only the selected messa
 test('watch facts and stale errors are available without reading any message',async({page})=>{
   await mount(page);
   await page.locator('.resource-inbox-entry').click();
-  const dialog=page.locator('.resource-inbox-dialog');
+  const dialog=page.locator('.ri-panel');
   await dialog.locator('[data-filter="watches"]').click();
   await dialog.locator('.ri-row').click();
   await expect(dialog.locator('.ri-facts')).toContainText('进行中');
@@ -91,7 +96,7 @@ test('failed reads and acknowledgements stay retryable, without falsely clearing
   await mount(page);
   await page.evaluate(()=>{window.__inboxFailure=true;});
   await page.locator('.resource-inbox-entry').click();
-  const dialog=page.locator('.resource-inbox-dialog');
+  const dialog=page.locator('.ri-panel');
   await expect(dialog.locator('.ri-error').first()).toContainText('读取失败');
   await page.evaluate(()=>{window.__inboxFailure=false;});
   await dialog.locator('.ri-refresh').click();
@@ -109,9 +114,62 @@ test('right rail exposes current MR facts and opens its watch without marking me
   const status=page.locator('.termres button.dm-watch-summary');
   await expect(status).toContainText('CI 运行中 · 1 条未解决讨论');
   await status.click();
-  const dialog=page.locator('.resource-inbox-dialog');
+  const dialog=page.locator('.ri-panel');
   await expect(dialog.locator('[data-filter="watches"]')).toHaveClass(/on/);
-  await expect(dialog.locator('.ri-detail')).toContainText('Kryo 5 序列化修复');
+  await expect(dialog.locator('.ri-row:has(.ri-detail)')).toContainText('Kryo 5 序列化修复');
   await expect(dialog.locator('.ri-facts')).toContainText('1 条未解决讨论');
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+});
+
+test('wide work surface receives notices in the unused left margin without a click or focus change',async({page})=>{
+  await mount(page,true,2560);
+  const rail=page.locator('.resource-notifications');
+  await expect(rail).toBeVisible();
+  await expect(rail.locator('.ri-notice')).toHaveCount(1);
+  await expect(page.locator('.ri-panel')).toHaveCount(0);
+  const geometry=await page.evaluate(()=>({notice:document.querySelector('.resource-notifications').getBoundingClientRect().right,side:document.querySelector('.termside').getBoundingClientRect().left}));
+  expect(geometry.notice).toBeLessThan(geometry.side);
+  await page.evaluate(()=>{window.__inboxEmpty=true;window.__resourceEvent();});
+  await expect(rail.locator('.ri-notice')).toHaveCount(0);
+  await page.evaluate(()=>{document.querySelector('.resource-inbox-entry').focus();window.__inboxEmpty=false;window.__ciIssues=true;window.__resourceEvent();});
+  await expect(rail.locator('.ri-notice')).toContainText('UT / E2E：2 项未通过');
+  await expect(page.locator('.resource-inbox-entry')).toBeFocused();
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+  await page.evaluate(()=>Promise.allSettled([...document.querySelectorAll('.termbox,.termside,.termres')].flatMap(el=>el.getAnimations().map(a=>a.finished))));
+  await page.screenshot({path:test.info().outputPath('resource-notifications-wide.png')});
+  await rail.locator('.ri-notice-read').click();
+  await expect(rail.locator('.ri-notice')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([1]);
+});
+
+test('an open empty tracking panel updates when discovery arrives via SSE',async({page})=>{
+  await mount(page);
+  await page.evaluate(()=>{window.__inboxEmpty=true;});
+  await page.locator('.resource-inbox-entry').click();
+  const panel=page.locator('.ri-panel');
+  await panel.locator('[data-filter="watches"]').click();
+  await expect(panel.locator('.ri-row')).toHaveCount(0);
+  await page.evaluate(()=>{window.__inboxEmpty=false;window.__resourceEvent();});
+  await expect(panel.locator('.ri-row')).toHaveCount(1);
+  await expect(page.locator('.resource-inbox-inline .ri-notice')).toBeVisible();
+  await expect(page.locator('.resource-notifications')).toBeHidden();
+  await page.evaluate(()=>Promise.allSettled([...document.querySelectorAll('.termbox,.termside,.termres')].flatMap(el=>el.getAnimations().map(a=>a.finished))));
+  await page.screenshot({path:test.info().outputPath('resource-notifications-compact.png')});
+});
+
+test('CI details show one success line or only the failed UT and E2E checks',async({page})=>{
+  await mount(page,true);
+  await page.locator('.resource-inbox-entry').click();
+  let panel=page.locator('.ri-panel');
+  await panel.locator('.ri-row-open').click();
+  await expect(panel.locator('.ri-change').first()).toContainText('UT / E2E 全部通过');
+  await expect(panel.locator('.ri-failed-checks')).toHaveCount(0);
+  await panel.locator('.ri-close').click();
+  await page.evaluate(()=>{window.__ciIssues=true;window.__resourceEvent();});
+  await page.locator('.resource-inbox-entry').click();
+  await panel.locator('.ri-row-open').click();
+  await expect(panel.locator('.ri-failed-checks li')).toHaveCount(2);
+  await expect(panel.locator('.ri-failed-checks')).toContainText('HSF E2E [11,8] · 失败');
+  await expect(panel.locator('.ri-failed-checks')).toContainText('Duct 单元测试 · 失败');
+  await expect(panel).not.toContainText('SOC');
 });

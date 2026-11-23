@@ -2064,7 +2064,7 @@
         LIVE=l.live||{};_liveSnapshotReady=true;_liveSnapshotVersion++;
       }
       if(d&&d.agents) AGENTS=d.agents;   // DD-045: 刷新可用 agent + 默认
-      window.StrayResourceInbox?.setUnread(d?.resource_inbox?.unread_count||0);
+      window.StrayResourceInbox?.refresh();
       MJOBS=(d&&d.merge_jobs)||[];
       ARCHIVED=(d&&d.archived)||[];
       LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
@@ -2107,6 +2107,7 @@
       es.onmessage=e=>{ try{ LIVE=JSON.parse(e.data)||{};_liveSnapshotReady=true;_liveSnapshotVersion++;buildRows();refreshUI(); }catch(error){console.error('[cockpit] live render failed',error);}};
       if(es.addEventListener) es.addEventListener('terminals',()=>syncOpenTerminals());
       if(es.addEventListener) es.addEventListener('fork-sessions',()=>window.StrayForkUI?.refresh());
+      if(es.addEventListener) es.addEventListener('resource-inbox',()=>window.StrayResourceInbox?.refresh());
       if(es.addEventListener) es.addEventListener('git-status',()=>{
         clearTimeout(_gitReloadTimer);_gitReloadTimer=setTimeout(loadData,80);
       });
@@ -4927,6 +4928,7 @@
     let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div>${window.StrayResourceInbox?.entry()||''}</div><div class="tside-children">`;
     html+=navEntries.map(entry=>entry.kind==='chat'?chatHtml(entry.sid):familyHtml(entry.family)).join('')+`</div>`;
     side.innerHTML=html;
+    window.StrayResourceInbox?.attach();
     if(changed)requestAnimationFrame(()=>{const el=side.querySelector('.family-nav-group.current');if(!el)return;const sc=side.querySelector('.tside-children'),er=el.getBoundingClientRect(),sr=sc&&sc.getBoundingClientRect();if(sc&&sr&&(er.top<sr.top||er.bottom>sr.bottom))el.scrollIntoView({block:'nearest'});});
   }
   function openDeliveryMap(e,rootId){
@@ -5876,7 +5878,7 @@
       // themselves must be part of the safe hit region.
       // Modal choices live under body, outside .termbox. Their capture-phase
       // mousedown must not dismiss the native surface before the click saves.
-      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.workspace-panel,dialog[open],.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
+      if(t && t.closest && t.closest('.termbox,.termside,.termres,.shotbox,.histmask,.workspace-panel,.resource-notifications,.ri-panel,dialog[open],.tside-item,.reschip,.tside-h,.tside-sub-h,button,a,input,textarea,select')) return;
       try{ if(window.__TAURI__) window.__TAURI__.core.invoke('peek_work_surface'); }catch(_){}
     }, true);
     // 拖终端头部空白处 → 整窗拖动(两段式 set_position:drag_begin 记起点,pointermove 报位移)。

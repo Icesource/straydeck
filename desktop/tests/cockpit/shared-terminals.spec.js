@@ -1382,6 +1382,7 @@ test('clicking either complete workbench rail and webterminal content never dism
       left.querySelector('.tside-context'),
       right,
       right.querySelector('.reader-rail-head'),
+      ...['resource-notifications','ri-panel'].map(className=>{const el=document.createElement('section');el.className=className;document.getElementById('termModal').append(el);return el;}),
     ]) for(const type of ['pointerdown','mousedown','mouseup','click'])
       target.dispatchEvent(new MouseEvent(type,{bubbles:true}));
   });

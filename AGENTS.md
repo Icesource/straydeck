@@ -324,6 +324,10 @@ the behavior on current `main`.
   compared by identity/content rather than counts. Archive/delete suppress late
   observations; reading/acknowledging messages never resumes a Card. AI explains
   persisted evidence and cannot hide it or invent platform facts.
+  CI notifications wait for the whole confirmed MR check set to finish, then
+  summarize UT/E2E once per observed test round; name only unsuccessful tests.
+  Scanner/title checks never produce individual notifications. Work-surface
+  notices reuse SSE invalidation and stay visible without taking terminal focus.
 - A CI run URL is a CI resource even when it shares an MR's code host. URL
   canonicalization must correct legacy AI types before dedupe and MR admission;
   CI results can be validation attachments, never merge-dependency vertices.

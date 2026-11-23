@@ -5006,7 +5006,11 @@ def _resource_poll_loop(stop_event: threading.Event) -> None:
     if _status_refresh is None:
         return
     last_background_sweep = 0.0
-    while not stop_event.wait(_RES_POLL_FOREGROUND_INTERVAL):
+    first = True
+    while first or not stop_event.wait(_RES_POLL_FOREGROUND_INTERVAL):
+        first = False
+        if stop_event.is_set():
+            break
         try:
             now_ts = time.time()
             try:
@@ -6433,6 +6437,7 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
         last_sig = None
         last_term_sig = None
         last_fork_seq = -1
+        last_inbox_sig = None
         last_git_seq = _CODELOC_EVENT_SEQ[0]
         with _LIVE_STATUS_CONDITION:
             last_live_seq = _LIVE_STATUS_SEQ[0]
@@ -6446,6 +6451,13 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
                 snap = _ui_live_snapshot()
                 sig = json.dumps(snap, sort_keys=True, ensure_ascii=False)
                 now = time.time()
+                store = _control_store()
+                if store is not None:
+                    inbox_sig = _resource_inbox.Inbox(store).signal()
+                    if inbox_sig != last_inbox_sig:
+                        self.wfile.write(("event: resource-inbox\ndata: " + inbox_sig + "\n\n").encode())
+                        self.wfile.flush()
+                        last_inbox_sig = inbox_sig
                 if sig != last_sig:
                     self.wfile.write(("data: " + sig + "\n\n").encode("utf-8"))
                     self.wfile.flush()
@@ -7781,6 +7793,7 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
         "/api/resource-inbox": "_handle_resource_inbox",
+        "/api/resource-inbox/feed": "_handle_resource_inbox_feed",
         "/api/marked-replies": "_handle_marked_replies",
         "/api/workspace": "_handle_workspace",
         "/api/workspace/diff": "_handle_workspace_diff",
