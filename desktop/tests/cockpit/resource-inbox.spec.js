@@ -2,9 +2,11 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html');
 
-async function mount(page, activeChild=false, width=1440) {
+async function mount(page, activeChild=false, width=1440, nativeSurface=false) {
   await page.setViewportSize({width, height:900});
-  await page.addInitScript(({activeChild}) => {
+  await page.addInitScript(({activeChild,nativeSurface}) => {
+    window.__nativeCalls=[];
+    if(nativeSurface)window.__TAURI__={core:{invoke:async cmd=>{window.__nativeCalls.push(cmd);}}};
     const parent = {id:'parent', name:'HSF 支持 JDK 25', agent:'codex', sessions:['sid-parent'], current_session_id:'sid-parent', work_state:'active'};
     const child = {...parent, id:'child', name:'Dosa Rapid Hessian 故障排查', sessions:['sid-child'], current_session_id:'sid-child', parent_id:'parent', parent_session_id:'sid-parent'};
     window.__resourceEvent=()=>{};window.__inboxEmpty=false;window.__ciIssues=false;window.__calls = []; window.__inboxRead=[]; window.__inboxFailure=false;
@@ -44,8 +46,8 @@ async function mount(page, activeChild=false, width=1440) {
       return ok({});
     };
     window.EventSource = class { addEventListener(name,fn) {if(name==='resource-inbox')window.__resourceEvent=fn;} close() {} };
-  }, {activeChild});
-  await page.goto(COCKPIT);
+  }, {activeChild,nativeSurface});
+  await page.goto(COCKPIT+(nativeSurface?'#surface=sid-child':''));
   await page.waitForFunction(() => DATA.allRows?.some(r=>r.id==='child'));
   await page.evaluate(async ({activeChild}) => {
     document.documentElement.classList.add('surface-host');
@@ -61,6 +63,8 @@ test('inbox preserves terminal, groups changes and marks only the selected messa
   await mount(page,true);
   await page.locator('.resource-inbox-entry').click();
   const dialog=page.locator('.ri-panel');
+  await expect(dialog).toHaveJSProperty('open',true);
+  expect(await dialog.evaluate(el=>el.matches(':modal'))).toBe(true);
   await expect(dialog.locator('.ri-row')).toHaveCount(1);
   await dialog.locator('.ri-row').click();
   await expect(dialog.locator('.ri-detail')).toContainText('AI 归纳');
@@ -92,6 +96,24 @@ test('watch facts and stale errors are available without reading any message',as
   await expect(dialog).toHaveCount(0);
 });
 
+test('inbox backdrop closes only the dialog and restores its entry focus',async({page})=>{
+  await mount(page,true,1440,true);
+  await page.locator('.resource-inbox-entry').click();
+  const dialog=page.locator('dialog.ri-panel');
+  await expect(dialog).toBeVisible();
+  const rect=await dialog.boundingBox();
+  expect(Math.abs(rect.x+rect.width/2-720)).toBeLessThan(2);
+  await page.mouse.click(8,8);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#termModal')).toBeVisible();
+  await expect(page.locator('#termModal iframe[data-sid="sid-child"]')).toHaveCount(1);
+  await expect(page.locator('.resource-inbox-entry')).toBeFocused();
+  expect(await page.evaluate(()=>window.__nativeCalls.filter(c=>c==='peek_work_surface'))).toEqual([]);
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+  await page.mouse.click(8,8);
+  await expect.poll(()=>page.evaluate(()=>window.__nativeCalls.includes('peek_work_surface'))).toBe(true);
+});
+
 test('failed reads and acknowledgements stay retryable, without falsely clearing unread',async({page})=>{
   await mount(page);
   await page.evaluate(()=>{window.__inboxFailure=true;});
@@ -116,7 +138,7 @@ test('right rail exposes current MR facts and opens its watch without marking me
   await status.click();
   const dialog=page.locator('.ri-panel');
   await expect(dialog.locator('[data-filter="watches"]')).toHaveClass(/on/);
-  await expect(dialog.locator('.ri-row:has(.ri-detail)')).toContainText('Kryo 5 序列化修复');
+  await expect(dialog.locator('.ri-row-open.selected')).toContainText('Kryo 5 序列化修复');
   await expect(dialog.locator('.ri-facts')).toContainText('1 条未解决讨论');
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
 });
@@ -137,6 +159,14 @@ test('wide work surface receives notices in the unused left margin without a cli
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
   await page.evaluate(()=>Promise.allSettled([...document.querySelectorAll('.termbox,.termside,.termres')].flatMap(el=>el.getAnimations().map(a=>a.finished))));
   await page.screenshot({path:test.info().outputPath('resource-notifications-wide.png')});
+  await rail.locator('.ri-notice-open').click();
+  const dialog=page.locator('dialog.ri-panel');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.ri-detail')).toContainText('CI：2 项失败');
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(rail.locator('.ri-notice')).toBeVisible();
   await rail.locator('.ri-notice-read').click();
   await expect(rail.locator('.ri-notice')).toHaveCount(0);
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([1]);

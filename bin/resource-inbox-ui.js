@@ -65,10 +65,6 @@
     rail.hidden=!wide;
     const inline=side.querySelector('.resource-inbox-inline');if(inline)inline.hidden=wide;
     if(wide){const width=Math.min(248,rect.left-28);Object.assign(rail.style,{left:`${rect.left-width-14}px`,top:`${rect.top+14}px`,width:`${width}px`,maxHeight:`${Math.max(180,rect.height-80)}px`});}
-    if(panel){
-      const width=Math.min(380,innerWidth-24),left=wide?parseFloat(rail.style.left):Math.max(12,rect.left+12);
-      Object.assign(panel.node.style,{left:`${Math.min(left,innerWidth-width-12)}px`,top:`${Math.max(12,rect.top+14)}px`,width:`${width}px`});
-    }
   }
   async function refresh(){
     if(flight){queued=true;return flight;}
@@ -81,14 +77,14 @@
       finally{flight=null;if(queued){queued=false;refresh();}}
     })();return flight;
   }
-  function close(){if(!panel)return;const previous=panel;panel=null;previous.node.remove();if(previous.trigger?.isConnected)previous.trigger.focus();}
+  function close(){if(!panel)return;const previous=panel;panel=null;previous.node.close();previous.node.remove();if(previous.trigger?.isConnected)previous.trigger.focus();}
   function open(event,options={}){
     event?.preventDefault();event?.stopPropagation();close();attach();
-    const host=document.getElementById('termModal')||document.body,node=document.createElement('section');
+    const node=document.createElement('dialog');
     node.className='ri-panel';node.setAttribute('aria-label','动态详情');
-    node.innerHTML='<header><strong>工作动态</strong><button class="ri-refresh" title="刷新" aria-label="刷新">↻</button><button class="ri-close" aria-label="关闭">×</button></header><nav><button data-filter="unread">未读</button><button data-filter="all">全部</button><button data-filter="watches">跟踪</button></nav><p class="ri-error" role="status"></p><div class="ri-list"></div>';
+    node.innerHTML='<header><strong>工作动态</strong><button class="ri-refresh" title="刷新" aria-label="刷新">↻</button><button class="ri-close" aria-label="关闭">关闭</button></header><nav><button data-filter="unread">未读</button><button data-filter="all">全部消息</button><button data-filter="watches">正在跟踪</button></nav><p class="ri-error" role="status"></p><div class="ri-layout"><div class="ri-list"></div><section class="ri-preview"></section></div>';
     const state={node,trigger:event?.currentTarget,tab:options.tab||'unread',selected:options.message||options.url||null,data:{items:[],watches:[]},before:null,loading:false,again:false};panel=state;
-    const list=node.querySelector('.ri-list'),error=node.querySelector('.ri-error');
+    const list=node.querySelector('.ri-list'),preview=node.querySelector('.ri-preview'),error=node.querySelector('.ri-error');
     const current=()=>panel===state;
     function link(url,label){const b=document.createElement('button');b.className='ri-link';b.textContent=label;b.disabled=!safeUrl(url);b.onclick=()=>config.openUrl?.(safeUrl(url));return b;}
     function detail(row,watch){
@@ -112,7 +108,7 @@
       }return box;
     }
     function render(){
-      const scroll=list.scrollTop;list.replaceChildren();
+      const scroll=list.scrollTop,detailScroll=preview.scrollTop;list.replaceChildren();preview.replaceChildren();
       node.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('on',b.dataset.filter===state.tab));
       const watching=state.tab==='watches';
       const rows=watching?state.data.watches:state.data.items.filter(r=>state.tab!=='unread'||!r.read_at);
@@ -123,13 +119,20 @@
         const description=watching?(row.error?'检查异常':terminal(row)?'已结束':row.checked_at?'已跟踪 · '+date(row.checked_at):'等待首次检查'):(row.changes||[]).map(c=>c.text).slice(0,2).join(' · ');
         const b=document.createElement('button');b.className='ri-row-open';b.setAttribute('aria-expanded',String(state.selected===key));
         b.innerHTML=`<small>${esc(row.cards?.[0]?.name||'MR')}<time>${esc(date(watching?row.checked_at:row.created_at))}</time></small><strong>${!watching&&!row.read_at?'<i></i>':''}${esc(title)}</strong><span>${esc(description)}</span>`;
-        b.onclick=()=>{state.selected=state.selected===key?null:key;render();};wrap.append(b);if(state.selected===key)wrap.append(detail(row,watching));container.append(wrap);
+        b.onclick=()=>{state.selected=key;preview.scrollTop=0;render();};wrap.append(b);
+        if(state.selected===key){
+          b.classList.add('selected');const heading=document.createElement('h3');heading.textContent=title;
+          preview.append(heading,detail(row,watching));
+        }
+        container.append(wrap);
       }
       active.forEach(row=>append(row));
       if(!active.length){const p=document.createElement('p');p.className='ri-empty';p.textContent=watching?'当前没有进行中的 MR':state.tab==='unread'?'没有新变化':'暂无消息';list.append(p);}
       if(watching&&rows.length>active.length){const history=document.createElement('details');history.className='ri-ended';history.innerHTML=`<summary>已结束 ${rows.length-active.length}</summary>`;rows.filter(terminal).forEach(row=>append(row,history));history.open=rows.some(row=>terminal(row)&&state.selected===row.artifact.url);list.append(history);}
       if(!watching&&state.before){const more=document.createElement('button');more.className='ri-link';more.textContent='更早消息';more.onclick=()=>load(true);list.append(more);}
+      if(!preview.firstChild){const p=document.createElement('p');p.className='ri-empty';p.textContent='选择一项查看详情';preview.append(p);}
       list.scrollTop=scroll;
+      preview.scrollTop=detailScroll;
     }
     async function load(append=false){
       if(state.loading){state.again=true;return;}state.loading=true;error.textContent='正在读取…';
@@ -142,7 +145,9 @@
     }
     state.reload=()=>load();node.querySelector('.ri-refresh').onclick=()=>{refresh();load();};node.querySelector('.ri-close').onclick=close;
     node.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{if(state.loading)return;state.tab=b.dataset.filter;state.selected=null;load();});
-    host.append(node);place();load();
+    node.addEventListener('cancel',e=>{e.preventDefault();close();});
+    node.addEventListener('click',e=>{if(e.target===node){const r=node.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}});
+    document.body.append(node);node.showModal();load();
     // Explicit opening may focus its close control. Incoming notices never do.
     node.querySelector('.ri-close').focus();
   }
@@ -150,7 +155,7 @@
     config=c;const style=document.createElement('style');style.textContent=`
 .resource-inbox-entry{display:flex;align-items:center;gap:7px;width:100%;margin-top:10px;padding:9px 0 0;border:0;border-top:1px solid var(--hair);background:none;color:var(--ink-dim);text-align:left;cursor:pointer;font:11px var(--sans)}.resource-inbox-entry b{color:var(--needs);font:10px var(--mono)}.ri-dot{width:5px;height:5px;border-radius:50%;background:var(--run)}.ri-entry-note{margin-left:auto;color:var(--ink-faint);font:9px var(--mono)}
 .resource-notifications{position:fixed;z-index:74;overflow:auto;color:var(--ink)}.resource-notifications[hidden],.resource-inbox-inline[hidden]{display:none}.resource-notifications>header{display:flex;align-items:center;justify-content:space-between;margin:0 2px 12px;color:var(--ink-dim);font:10px var(--mono);letter-spacing:1px}.resource-notifications>header button,.ri-feed-caption{border:0;background:transparent;color:var(--ink-faint);font:10px var(--sans);cursor:pointer}.resource-inbox-inline{padding-top:8px}.resource-inbox-inline .ri-notices{max-height:210px;overflow:auto}.ri-feed-caption{text-align:left;line-height:1.6;padding:4px 0}.ri-feed-caption:hover{color:var(--run)}.ri-notice{position:relative;margin-bottom:8px;border:1px solid rgba(255,255,255,.08);border-left:2px solid var(--run);border-radius:9px;background:rgba(20,20,25,.78);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 8px 24px #0002}.ri-notice.bad{border-left-color:var(--needs)}.ri-notice-open{display:block;text-align:left;border:0;background:none;color:var(--ink);padding:11px 12px;width:100%;cursor:pointer}.ri-notice small,.ri-row-open small{display:flex;gap:8px;color:var(--ink-faint);font:9px var(--sans);line-height:1.4}.ri-notice time,.ri-row-open time{margin-left:auto;white-space:nowrap;font:8px var(--mono)}.ri-notice strong,.ri-row-open strong{display:block;font-size:12px;font-weight:550;line-height:1.5;margin:7px 0 4px;padding-right:12px;overflow-wrap:anywhere}.ri-notice-open>span,.ri-row-open>span{display:block;color:var(--ink-dim);font-size:11px;line-height:1.6}.ri-notice-read{position:absolute;right:4px;bottom:4px;border:0;background:transparent;color:var(--ink-faint);cursor:pointer;padding:4px;font-size:11px}.ri-notice-read:hover{color:var(--run)}
-.ri-panel{position:fixed;z-index:88;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:80vh;display:flex;flex-direction:column;border:1px solid var(--hair);border-radius:12px;background:rgba(22,23,29,.97);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:var(--ink);box-shadow:0 18px 55px #0006;padding:14px}.ri-panel>header{display:flex;align-items:center;gap:10px;margin-bottom:12px}.ri-panel>header strong{font:600 13px var(--sans)}.ri-panel>header button{border:0;background:none;color:var(--ink-dim);font-size:17px;cursor:pointer}.ri-refresh{margin-left:auto}.ri-panel nav{display:flex;gap:16px;border-bottom:1px solid var(--hair);padding:0 0 8px}.ri-panel nav button{border:0;background:none;color:var(--ink-faint);font:11px var(--sans);cursor:pointer;padding:3px 0}.ri-panel nav button.on{color:var(--run)}.ri-error{font-size:11px;color:var(--needs);line-height:1.6}.ri-error:empty{display:none}.ri-list{min-height:0;overflow:auto}.ri-row{border-bottom:1px solid var(--hair-soft)}.ri-row-open{width:100%;padding:12px 3px;text-align:left;border:0;background:none;color:var(--ink);cursor:pointer}.ri-row-open:hover{background:var(--bg-row-hover)}.ri-row-open i{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--needs);margin-right:6px}.ri-detail{padding:0 4px 14px;font-size:11px;line-height:1.65}.ri-link{border:0;background:none;color:var(--run);font:10px var(--sans);padding:5px 8px 5px 0;cursor:pointer;text-align:left}.ri-link:disabled{color:var(--ink-faint);cursor:default}.ri-owner{display:block}.ri-facts{display:grid;grid-template-columns:34px 1fr;gap:7px;font-size:11px}.ri-facts dt{color:var(--ink-faint)}.ri-facts dd{margin:0}.ri-change{padding:10px 0;border-top:1px solid var(--hair-soft)}.ri-change strong{font-size:11px}.ri-change small{display:block;color:var(--ink-faint);font-size:9px}.ri-failed-checks{padding-left:14px;margin:6px 0}.ri-failed-checks li{margin:3px 0}.ri-change p,.ri-ai{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.ri-ai{border-left:2px solid var(--run);padding-left:8px;color:var(--ink-dim)}.ri-empty,.ri-ended summary{padding:15px 3px;color:var(--ink-faint);font-size:11px}.ri-ended summary{cursor:pointer}.ri-panel button:focus-visible,.resource-notifications button:focus-visible{outline:1px solid var(--run);outline-offset:2px}
+.ri-panel{position:fixed;inset:0;margin:auto;width:960px;height:min(720px,82vh);z-index:88;box-sizing:border-box;max-width:calc(100vw - 40px);max-height:82vh;display:flex;flex-direction:column;border:1px solid var(--hair);border-radius:12px;background:rgba(22,23,29,.97);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:var(--ink);box-shadow:0 18px 55px #0006;padding:24px}.ri-panel::backdrop{background:rgba(0,0,0,.42);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}.ri-panel>header{display:flex;align-items:center;gap:10px;margin-bottom:12px}.ri-panel>header strong{font:600 18px var(--sans)}.ri-panel>header button{border:0;background:none;color:var(--ink-dim);font-size:17px;cursor:pointer}.ri-refresh{margin-left:auto}.ri-panel nav{display:flex;gap:16px;border-bottom:1px solid var(--hair);padding:0 0 8px}.ri-panel nav button{border:0;background:none;color:var(--ink-faint);font:13px var(--sans);cursor:pointer;padding:3px 0}.ri-panel nav button.on{color:var(--run)}.ri-error{font-size:11px;color:var(--needs);line-height:1.6}.ri-error:empty{display:none}.ri-layout{display:grid;grid-template-columns:minmax(220px,35%) minmax(0,1fr);flex:1;min-height:0;margin-top:16px}.ri-list{min-height:0;overflow:auto;padding-right:16px}.ri-preview{min-width:0;overflow:auto;border-left:1px solid var(--hair);padding-left:24px}.ri-preview>h3{font:600 16px var(--sans);line-height:1.5;margin:0 0 16px;overflow-wrap:anywhere}.ri-row-open.selected{background:var(--bg-row-hover);box-shadow:inset 2px 0 var(--run)}.ri-panel .ri-detail,.ri-panel .ri-change strong,.ri-panel .ri-facts{font-size:13px}.ri-panel .ri-link{font-size:12px}.ri-panel .ri-close{font-size:13px;padding:7px 12px;border:1px solid var(--hair);border-radius:7px}.ri-panel .ri-row-open{padding:12px 10px}.ri-panel .ri-row-open strong{font-size:13px}@media(max-width:640px){.ri-panel{padding:16px}.ri-layout{grid-template-columns:1fr;grid-template-rows:minmax(100px,35%) minmax(0,1fr)}.ri-list{padding-right:0}.ri-preview{border-left:0;border-top:1px solid var(--hair);padding:16px 0 0}}.ri-row{border-bottom:1px solid var(--hair-soft)}.ri-row-open{width:100%;padding:12px 3px;text-align:left;border:0;background:none;color:var(--ink);cursor:pointer}.ri-row-open:hover{background:var(--bg-row-hover)}.ri-row-open i{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--needs);margin-right:6px}.ri-detail{padding:0 4px 14px;font-size:11px;line-height:1.65}.ri-link{border:0;background:none;color:var(--run);font:10px var(--sans);padding:5px 8px 5px 0;cursor:pointer;text-align:left}.ri-link:disabled{color:var(--ink-faint);cursor:default}.ri-owner{display:block}.ri-facts{display:grid;grid-template-columns:34px 1fr;gap:7px;font-size:11px}.ri-facts dt{color:var(--ink-faint)}.ri-facts dd{margin:0}.ri-change{padding:10px 0;border-top:1px solid var(--hair-soft)}.ri-change strong{font-size:11px}.ri-change small{display:block;color:var(--ink-faint);font-size:9px}.ri-failed-checks{padding-left:14px;margin:6px 0}.ri-failed-checks li{margin:3px 0}.ri-change p,.ri-ai{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.ri-ai{border-left:2px solid var(--run);padding-left:8px;color:var(--ink-dim)}.ri-empty,.ri-ended summary{padding:15px 3px;color:var(--ink-faint);font-size:11px}.ri-ended summary{cursor:pointer}.ri-panel button:focus-visible,.resource-notifications button:focus-visible{outline:1px solid var(--run);outline-offset:2px}
 `;document.head.append(style);
     window.addEventListener('resize',place);
     document.addEventListener('keydown',e=>{if(panel&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}},true);
