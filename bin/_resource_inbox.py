@@ -1,14 +1,12 @@
 """Durable MR observations and inbox, owned by the existing serve process."""
 from __future__ import annotations
 import json
-import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 import _resources
 
 
-_TEST_CHECK = re.compile(r'单元|单测|端到端|e2e|end[\s_-]*to[\s_-]*end|unit[\s_-]*test|(?:^|[^a-z])ut(?:$|[^a-z])', re.I)
 _CI_DONE = {'success','passed','failed','failure','error','canceled','cancelled','skipped','neutral'}
 _CI_PASS = {'success','passed'}
 # Superseded per-check notifications stay in the ledger, but no longer occupy
@@ -16,32 +14,35 @@ _CI_PASS = {'success','passed'}
 _RELEVANT_MESSAGE = "EXISTS (SELECT 1 FROM json_each(i.payload_json,'$.changes') e WHERE json_extract(e.value,'$.kind')!='ci')"
 
 
-def test_checks(ci):
-    return [c for c in (ci or {}).get('checks',[]) if _TEST_CHECK.search(c.get('name') or '')]
-
-
 def ci_finished(ci):
     return bool(ci and ci.get('checks')) and all(c['state'] in _CI_DONE for c in ci['checks'])
 
 
 def ci_notice_key(ci):
-    return encode([ci['commit'], sorted((c['id'],c['state']) for c in test_checks(ci))])
+    return encode([ci['commit'], sorted((c['id'],c['state']) for c in ci['checks'])])
 
 
 def ci_summary(previous, current):
     before, after = previous.get('ci'), current.get('ci')
-    focused = test_checks(after)
-    if not before or not focused or not ci_finished(after):
+    if not before or not ci_finished(after):
         return None
-    last = previous.get('ci_notice', ci_notice_key(before) if ci_finished(before) else None)
+    # Compare the full previous observation, including snapshots written when
+    # notifications still selected UT/E2E. Expanding scope alone is not a new run.
+    last = ci_notice_key(before) if ci_finished(before) else previous.get('ci_notice')
     if last == ci_notice_key(after):
         return None
     labels = {'failed':'失败','failure':'失败','error':'失败','canceled':'取消','cancelled':'取消','skipped':'跳过','neutral':'跳过'}
     issues = [{'name':c['name'],'state':labels[c['state']],'url':c['url']}
-              for c in focused if c['state'] not in _CI_PASS]
-    text = 'UT / E2E 全部通过' if not issues else f'UT / E2E：{len(issues)} 项未通过'
+              for c in after['checks'] if c['state'] not in _CI_PASS]
+    succeeded = len(after['checks']) - len(issues)
+    if not issues:
+        text = f'CI 全部成功 · {succeeded} 项成功'
+    else:
+        counts = [(label,sum(c['state']==label for c in issues)) for label in ('失败','取消','跳过')]
+        text = 'CI：' + ' · '.join(f'{count} 项{label}' for label,count in counts if count)
+        text += f' · {succeeded} 项成功'
     return {'kind':'ci_summary','text':text,'commit':after['commit'],
-            'total':len(focused),'issues':issues}
+            'total':len(after['checks']),'issues':issues}
 
 
 def encode(value):
@@ -236,7 +237,7 @@ class Inbox:
             ci = observation.get('ci')
             saved['ci_notice'] = (previous or {}).get('ci_notice')
             if ci:
-                if any(c['state'] not in _CI_DONE for c in test_checks(ci)):
+                if any(c['state'] not in _CI_DONE for c in ci['checks']):
                     saved['ci_notice'] = None
                 elif ci_finished(ci):
                     saved['ci_notice'] = ci_notice_key(ci)

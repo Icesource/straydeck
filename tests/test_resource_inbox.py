@@ -90,7 +90,7 @@ def test_errors_do_not_complete_ci_and_recovery_keeps_baseline(env):
     assert inbox.due(now=401)==[]
     assert inbox.view()['watches'][0]['error']=='offline'
     record(inbox,fact('success'),1000)
-    assert inbox.view()['items'][0]['changes'][0]['text']=='UT / E2E 全部通过'
+    assert inbox.view()['items'][0]['changes'][0]['text']=='CI 全部成功 · 1 项成功'
 
 
 def test_new_commit_and_same_comment_count_are_not_missed(env):
@@ -152,7 +152,7 @@ def test_feed_reports_pending_then_pushes_grouped_changes_without_reading(env):
     assert inbox.feed()['items']==[] and inbox.feed()['pending_count']==0
     record(inbox,fact('failed',note='新意见'),200)
     feed=inbox.feed()
-    assert feed['items'][0]['summary']=='UT / E2E：1 项未通过 · 1 条评论变化'
+    assert feed['items'][0]['summary']=='CI：1 项失败 · 0 项成功 · 1 条评论变化'
     assert feed['items'][0]['cards'][0]['id']==card
     assert 'changes' not in feed['items'][0]  # compact notifications do not send full discussions
     before=inbox.signal()
@@ -211,7 +211,7 @@ def test_uncertain_ci_never_presents_success(options):
     assert result['comments'] is not None
 
 
-def test_ci_waits_for_whole_round_and_only_reports_ut_e2e_once(env):
+def test_ci_waits_for_whole_round_and_reports_all_checks_once(env):
     _,inbox,_,_=env
     def round(unit,scan,e2e='success'):
         value=fact(unit)
@@ -223,18 +223,18 @@ def test_ci_waits_for_whole_round_and_only_reports_ut_e2e_once(env):
     record(inbox,round('running','running'),1)
     record(inbox,round('success','running'),200)
     assert inbox.view()['items']==[]  # even successful UT waits for the whole MR round
-    record(inbox,round('success','failed'),400)
+    record(inbox,round('success','success'),400)
     item=inbox.view()['items'][0]
-    assert item['changes']==[{'kind':'ci_summary','text':'UT / E2E 全部通过','commit':'a'*40,'total':2,'issues':[]}]
+    assert item['changes']==[{'kind':'ci_summary','text':'CI 全部成功 · 3 项成功','commit':'a'*40,'total':3,'issues':[]}]
     assert item['ai_state']=='skipped'  # no AI paragraph for a one-line result
     record(inbox,round('success','success'),600)
-    assert len(inbox.view()['items'])==1  # scanning changes cannot repeat the test result
-    record(inbox,round('running','success'),800)
+    assert len(inbox.view()['items'])==1  # unchanged complete observations cannot repeat the result
+    record(inbox,round('success','running'),800)
     record(inbox,round('success','success'),1000)
-    assert len(inbox.view()['items'])==2  # an observed new test round may finish again
+    assert len(inbox.view()['items'])==2  # any check rerun, including a scan, forms a new observed round
 
 
-def test_ci_summary_names_only_unsuccessful_tests_and_keeps_their_links(env):
+def test_ci_summary_names_only_unsuccessful_checks_and_keeps_their_links(env):
     _,inbox,_,_=env
     start=fact();start['ci']['checks'].append({'id':'e2e','name':'端到端测试','state':'pending','url':'https://ci.example/e2e','description':''})
     record(inbox,start,1)
@@ -243,10 +243,43 @@ def test_ci_summary_names_only_unsuccessful_tests_and_keeps_their_links(env):
     end['ci']['checks'][1]['state']='failed'
     record(inbox,end,200)
     event=inbox.view()['items'][0]['changes'][0]
-    assert event['text']=='UT / E2E：1 项未通过'
+    assert event['text']=='CI：1 项失败 · 1 项成功'
     assert event['issues']==[{'name':'端到端测试','state':'失败','url':'https://ci.example/e2e'}]
     record(inbox,end,400)
     assert len(inbox.view()['items'])==1
+
+
+@pytest.mark.parametrize('state,label',[('canceled','取消'),('skipped','跳过'),('neutral','跳过')])
+def test_finished_non_success_checks_are_not_reported_as_success(env,state,label):
+    _,inbox,_,_=env
+    record(inbox,fact(),1)
+    record(inbox,fact(state),200)
+    event=inbox.view()['items'][0]['changes'][0]
+    assert event['text']==f'CI：1 项{label} · 0 项成功'
+    assert event['issues'][0]['state']==label
+
+
+def test_existing_filtered_notice_does_not_reannounce_unchanged_complete_ci(env):
+    store,inbox,_,_=env
+    value=fact('success')
+    value['ci']['checks'].append({'id':'scan','name':'SOC','state':'success','url':'','description':''})
+    record(inbox,value,1)
+    # Previous release only included the UT result in its persisted fingerprint.
+    with store.transaction() as con:
+        row=con.execute('SELECT resource_key,snapshot_json FROM resource_watches').fetchone()
+        snapshot=json.loads(row['snapshot_json'])
+        snapshot['ci_notice']=json.dumps(['a'*40,[['run1','success']]])
+        con.execute('UPDATE resource_watches SET snapshot_json=? WHERE resource_key=?',
+                    (json.dumps(snapshot),row['resource_key']))
+    record(inbox,value,200)
+    assert inbox.view()['items']==[]
+    value['ci']['checks'][1]['state']='running'
+    record(inbox,value,400)
+    value['ci']['checks'][1]['state']='failed'
+    record(inbox,value,600)
+    event=inbox.view()['items'][0]['changes'][0]
+    assert event['text']=='CI：1 项失败 · 1 项成功'
+    assert event['issues'][0]['name']=='SOC'
 
 
 def test_legacy_per_check_noise_disappears_but_comment_messages_remain(env):
@@ -266,10 +299,12 @@ def test_legacy_per_check_noise_disappears_but_comment_messages_remain(env):
 
 
 @pytest.mark.parametrize('name',['SOC 安全扫描','CR title检查 & code lines检查','Error-Prone 代码扫描'])
-def test_non_test_checks_never_generate_ci_notifications(env,name):
+def test_check_names_do_not_filter_ci_notifications(env,name):
     _,inbox,_,_=env
     value=fact();value['ci']['checks'][0]['name']=name
     record(inbox,value,1)
     value['ci']['checks'][0]['state']='failed'
     record(inbox,value,200)
-    assert inbox.view()['items']==[]
+    event=inbox.view()['items'][0]['changes'][0]
+    assert event['text']=='CI：1 项失败 · 0 项成功'
+    assert event['issues'][0]['name']==name

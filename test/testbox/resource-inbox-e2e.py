@@ -113,7 +113,7 @@ sys.exit(s.serve(open_browser=False))
             if api('/api/resource-inbox/feed')['unread_count']==1:break
         stream.close()
         message=api('/api/resource-inbox')['items'][0]
-        assert message['changes'][0]['text']=='UT / E2E 全部通过'
+        assert message['changes'][0]['text']=='CI 全部成功 · 1 项成功'
         assert message['changes'][0]['commit']=='a'*40
         revision=store.card(cid)['revision']
         proc.terminate();proc.wait(timeout=15)

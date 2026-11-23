@@ -18,7 +18,7 @@ async function mount(page, activeChild=false, width=1440) {
       }
       if(u.includes('/api/resource-inbox/feed')){
         if(window.__inboxFailure)return ok({error:'读取失败，请重试'},500);
-        const items=window.__inboxEmpty||window.__inboxRead.includes(1)?[]:[{id:1,title:'Kryo 5 序列化修复',created_at:1795500000,cards:[child],summary:window.__ciIssues?'UT / E2E：2 项未通过 · 1 条评论变化':'UT / E2E 全部通过 · 1 条评论变化',tone:'bad'}];
+        const items=window.__inboxEmpty||window.__inboxRead.includes(1)?[]:[{id:1,title:'Kryo 5 序列化修复',created_at:1795500000,cards:[child],summary:window.__ciIssues?'CI：2 项失败 · 8 项成功 · 1 条评论变化':'CI 全部成功 · 10 项成功 · 1 条评论变化',tone:'bad'}];
         return ok({unread_count:items.length,items,tracking_count:1,pending_count:0});
       }
       if(u.includes('/api/resource-inbox')){
@@ -26,7 +26,7 @@ async function mount(page, activeChild=false, width=1440) {
         return ok({unread_count:window.__inboxRead.includes(1)?0:1,next_before:null,
           items:[{id:1,title:'Kryo 5 序列化修复',url:'https://code.example/group/repo/codereview/1',created_at:1795500000,
             read_at:window.__inboxRead.includes(1)?1795500100:null,ai_summary:'新增意见涉及兼容性；单测已通过。',cards:[child],
-            changes:[{kind:'ci_summary',text:window.__ciIssues?'UT / E2E：2 项未通过':'UT / E2E 全部通过',commit:'abcdef123456789',issues:window.__ciIssues?[{name:'HSF E2E [11,8]',state:'失败',url:'https://ci.example/e2e/1'},{name:'Duct 单元测试',state:'失败',url:'https://ci.example/ut/2'}]:[]},
+            changes:[{kind:'ci_summary',text:window.__ciIssues?'CI：2 项失败 · 8 项成功':'CI 全部成功 · 10 项成功',commit:'abcdef123456789',issues:window.__ciIssues?[{name:'HSF E2E [11,8]',state:'失败',url:'https://ci.example/e2e/1'},{name:'SOC 安全扫描',state:'失败',url:'https://ci.example/ut/2'}]:[]},
               {kind:'comment',text:'新增评论',author:'评审人',detail:'请补充边界测试 <script>alert(1)</script>'}]}],
           watches:window.__inboxEmpty?[]:[{resource_key:'mr1',artifact:{url:'https://code.example/group/repo/codereview/1',title:'Kryo 5 序列化修复'},
             facts:{gates:{ci:{state:'running'},comments:{state:'open',summary:'1 条未解决讨论'}},errors:{ci:'提交正在变化'}},
@@ -132,7 +132,7 @@ test('wide work surface receives notices in the unused left margin without a cli
   await page.evaluate(()=>{window.__inboxEmpty=true;window.__resourceEvent();});
   await expect(rail.locator('.ri-notice')).toHaveCount(0);
   await page.evaluate(()=>{document.querySelector('.resource-inbox-entry').focus();window.__inboxEmpty=false;window.__ciIssues=true;window.__resourceEvent();});
-  await expect(rail.locator('.ri-notice')).toContainText('UT / E2E：2 项未通过');
+  await expect(rail.locator('.ri-notice')).toContainText('CI：2 项失败 · 8 项成功');
   await expect(page.locator('.resource-inbox-entry')).toBeFocused();
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
   await page.evaluate(()=>Promise.allSettled([...document.querySelectorAll('.termbox,.termside,.termres')].flatMap(el=>el.getAnimations().map(a=>a.finished))));
@@ -157,12 +157,12 @@ test('an open empty tracking panel updates when discovery arrives via SSE',async
   await page.screenshot({path:test.info().outputPath('resource-notifications-compact.png')});
 });
 
-test('CI details show one success line or only the failed UT and E2E checks',async({page})=>{
+test('CI details show one success line or only failed checks with a success count',async({page})=>{
   await mount(page,true);
   await page.locator('.resource-inbox-entry').click();
   let panel=page.locator('.ri-panel');
   await panel.locator('.ri-row-open').click();
-  await expect(panel.locator('.ri-change').first()).toContainText('UT / E2E 全部通过');
+  await expect(panel.locator('.ri-change').first()).toContainText('CI 全部成功 · 10 项成功');
   await expect(panel.locator('.ri-failed-checks')).toHaveCount(0);
   await panel.locator('.ri-close').click();
   await page.evaluate(()=>{window.__ciIssues=true;window.__resourceEvent();});
@@ -170,6 +170,6 @@ test('CI details show one success line or only the failed UT and E2E checks',asy
   await panel.locator('.ri-row-open').click();
   await expect(panel.locator('.ri-failed-checks li')).toHaveCount(2);
   await expect(panel.locator('.ri-failed-checks')).toContainText('HSF E2E [11,8] · 失败');
-  await expect(panel.locator('.ri-failed-checks')).toContainText('Duct 单元测试 · 失败');
-  await expect(panel).not.toContainText('SOC');
+  await expect(panel.locator('.ri-failed-checks')).toContainText('SOC 安全扫描 · 失败');
+  await expect(panel.locator('.ri-change').first()).toContainText('8 项成功');
 });
