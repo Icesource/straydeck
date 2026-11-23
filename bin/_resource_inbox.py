@@ -287,7 +287,7 @@ class Inbox:
             if comments:
                 parts.append(f'{len(comments)} 条评论变化')
             parts.extend(c['text'] for c in changes if c['kind']=='mr')
-            items.append({k:row[k] for k in ('id','title','created_at','cards')} |
+            items.append({k:row[k] for k in ('id','title','url','repo','created_at','cards')} |
                          {'summary':' · '.join(parts), 'tone':'bad' if failed else 'update'})
         with self.store.connection() as con:
             row = con.execute("SELECT COUNT(*),SUM(w.checked_at IS NULL),SUM(w.error IS NOT NULL) "
@@ -308,7 +308,8 @@ class Inbox:
                 where.append('i.id<?');params.append(before)
             if unread:
                 where.append('i.read_at IS NULL')
-            rows = con.execute('SELECT i.* FROM resource_inbox i WHERE '+ ' AND '.join(where)+
+            rows = con.execute("SELECT i.*,json_extract(w.artifact_json,'$.res_ctx.repo') AS repo "
+                               'FROM resource_inbox i LEFT JOIN resource_watches w ON w.resource_key=i.resource_key WHERE '+ ' AND '.join(where)+
                                ' ORDER BY i.id DESC LIMIT ?', (*params,limit+1)).fetchall()
             has_more = len(rows)>limit
             items = []
@@ -320,7 +321,7 @@ class Inbox:
                     row['ai_summary'] = None
                 payload['changes'] = [c for c in payload['changes'] if c['kind']!='ci']
                 items.append({k:row[k] for k in ('id','created_at','read_at','ai_summary','ai_state')} |
-                             {'resource_key':row['resource_key'],'cards':owners, **payload})
+                             {'resource_key':row['resource_key'],'cards':owners, **payload, 'repo':row['repo'] or ''})
             watches = []
             for raw in con.execute('SELECT * FROM resource_watches') if include_watches else ():
                 row = dict(raw)

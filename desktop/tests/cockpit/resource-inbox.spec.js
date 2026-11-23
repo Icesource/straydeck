@@ -5,7 +5,7 @@ const COCKPIT = 'file://' + path.resolve(__dirname, '../../../bin/cockpit.html')
 async function mount(page, activeChild=false, width=1440, nativeSurface=false) {
   await page.setViewportSize({width, height:900});
   await page.addInitScript(({activeChild,nativeSurface}) => {
-    window.__nativeCalls=[];
+    window.__nativeCalls=[];window.__openedUrls=[];window.open=url=>window.__openedUrls.push(url);
     if(nativeSurface)window.__TAURI__={core:{invoke:async cmd=>{window.__nativeCalls.push(cmd);}}};
     const parent = {id:'parent', name:'HSF 支持 JDK 25', agent:'codex', sessions:['sid-parent'], current_session_id:'sid-parent', work_state:'active'};
     const child = {...parent, id:'child', name:'Dosa Rapid Hessian 故障排查', sessions:['sid-child'], current_session_id:'sid-child', parent_id:'parent', parent_session_id:'sid-parent'};
@@ -20,7 +20,7 @@ async function mount(page, activeChild=false, width=1440, nativeSurface=false) {
       }
       if(u.includes('/api/resource-inbox/feed')){
         if(window.__inboxFailure)return ok({error:'读取失败，请重试'},500);
-        const items=window.__inboxEmpty||window.__inboxRead.includes(1)?[]:[{id:1,title:'Kryo 5 序列化修复',created_at:1795500000,cards:[child],summary:window.__ciIssues?'CI：2 项失败 · 8 项成功 · 1 条评论变化':'CI 全部成功 · 10 项成功 · 1 条评论变化',tone:'bad'}];
+        const items=window.__inboxEmpty||window.__inboxRead.includes(1)?[]:[{id:1,url:'https://code.example/group/repo/codereview/1',repo:'group/repo',title:'Kryo 5 序列化修复',created_at:1795500000,cards:[window.__archivedOwner?{...child,work_state:'archived'}:child],summary:window.__ciIssues?'CI：2 项失败 · 8 项成功 · 1 条评论变化':'CI 全部成功 · 10 项成功 · 1 条评论变化',tone:'bad'}];
         return ok({unread_count:items.length,items,tracking_count:1,pending_count:0});
       }
       if(u.includes('/api/resource-inbox')){
@@ -202,4 +202,30 @@ test('CI details show one success line or only failed checks with a success coun
   await expect(panel.locator('.ri-failed-checks')).toContainText('HSF E2E [11,8] · 失败');
   await expect(panel.locator('.ri-failed-checks')).toContainText('SOC 安全扫描 · 失败');
   await expect(panel.locator('.ri-change').first()).toContainText('8 项成功');
+});
+
+test('notice shortcuts open the MR and owning conversation without acknowledging the message',async({page})=>{
+  await mount(page,true,2560);
+  await page.evaluate(()=>setActiveTerm('sid-parent'));
+  const rail=page.locator('.resource-notifications');
+  await expect(rail.locator('.ri-notice-repo')).toHaveText('repo');
+  await expect(rail.locator('.ri-notice-repo')).toHaveAttribute('title','group/repo');
+  await rail.getByRole('button',{name:'打开 MR',exact:true}).click();
+  expect(await page.evaluate(()=>window.__openedUrls)).toEqual(['https://code.example/group/repo/codereview/1']);
+  await rail.getByRole('button',{name:'跳转到对应会话',exact:true}).click();
+  await expect(page.locator('#termModal')).toHaveAttribute('data-sid','sid-child');
+  await expect(page.locator('.ri-panel')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+  await expect(rail.locator('.ri-notice')).toBeVisible();
+});
+
+test('archived notice owner cannot resume through the conversation shortcut',async({page})=>{
+  await mount(page,true);
+  await page.evaluate(()=>{window.__archivedOwner=true;window.__resourceEvent();});
+  const notices=page.locator('.resource-inbox-inline');
+  await expect(notices.getByRole('button',{name:'跳转到对应会话',exact:true})).toBeDisabled();
+  await expect(notices.getByRole('button',{name:'打开 MR',exact:true})).toBeEnabled();
+  await notices.locator('.ri-notice-open').click();
+  await expect(page.locator('dialog.ri-panel')).toBeVisible();
+  expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
 });

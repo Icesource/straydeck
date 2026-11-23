@@ -154,6 +154,8 @@ def test_feed_reports_pending_then_pushes_grouped_changes_without_reading(env):
     feed=inbox.feed()
     assert feed['items'][0]['summary']=='CI：1 项失败 · 0 项成功 · 1 条评论变化'
     assert feed['items'][0]['cards'][0]['id']==card
+    assert feed['items'][0]['url']==ART['url']
+    assert feed['items'][0]['repo']=='group/repo'
     assert 'changes' not in feed['items'][0]  # compact notifications do not send full discussions
     before=inbox.signal()
     inbox.mark_read([feed['items'][0]['id']])
