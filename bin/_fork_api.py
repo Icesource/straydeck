@@ -307,6 +307,12 @@ class ForkAPI:
                             _start(row, repo)
                         payload['url'] = self._term_url(fid)
                     repo.select(card_id, fid)
+                elif action == 'acknowledge':
+                    revision = body.get('expected_revision')
+                    if not row or type(revision) is not int:
+                        raise ForkError('缺少 fork 结果版本', 400)
+                    if row['phase'] == 'done_unread' and not row['ended']:
+                        repo.update(fid, expected_revision=revision, phase='needs_user')
                 elif action == 'select':
                     repo.select(card_id, fid)
                 elif action == 'rename':

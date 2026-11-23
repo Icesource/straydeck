@@ -36,6 +36,8 @@ async function mount(page) {
     window.fetch = (url, options = {}) => {
       const value = String(url);
       window.__FETCHES.push({ url: value, options });
+      if (value.includes('/api/terminal-tabs')) return response({sids:(window.__READY_TERMS||[]).map(t=>t.sid),active:window.__READY_TERMS?.[0]?.sid||''});
+      if (value.includes('/api/terminals')) return response({terminals:window.__READY_TERMS||[]});
       if (value.includes('/api/data')) return response({
         mindmap: { workspaces: [{ name: 'status-copy', initiatives }] },
         live: {}, archived: [], config: { lang: 'zh' },
@@ -149,4 +151,58 @@ test('viewing a modal does not clear the result until an Agent result is rendere
     card_id: 'card-review', turn_id: 'turn::review', expected_revision: 7,
     event_id: 'card-command::ack-result::card-review::turn::review',
   });
+});
+
+for (const fork of [false,true]) {
+  test(`foreground return acknowledges only the visible ${fork?'fork':'main'} result`,async({page})=>{
+    await mount(page);
+    await page.evaluate(async fork=>{
+      window.__READY_TERMS=[{sid:'sid-review',url:'about:blank',agent:'codex'}];
+      const card=MINDMAP.workspaces[0].initiatives.find(r=>r.id==='card-review');
+      card.agent='codex';
+      window.__ACKS=[];
+      window.__FORK_ROW={id:'fork-test',name:'fork 1',phase:'done_unread',revision:8,connected:true};
+      const original=window.fetch;
+      window.fetch=(url,opts={})=>{
+        if(String(url).includes('/api/fork-sessions')){
+          const body=JSON.parse(opts.body);
+          if(body.action==='acknowledge'){
+            window.__ACKS.push(body);window.__FORK_ROW={...window.__FORK_ROW,phase:'needs_user',revision:9};
+          }
+          return Promise.resolve({ok:true,json:async()=>({card_id:'card-review',sessions:fork?[window.__FORK_ROW]:[],selected:fork?'fork-test':''})});
+        }
+        if(String(url).includes('/api/cards/acknowledge-result')){window.__ACKS.push(JSON.parse(opts.body));card.agent_activity='needs_user';card.card_revision=8;}
+        return original(url,opts);
+      };
+      buildRows();const m=getTermModal();_revealTerm(m);
+      addTerm('sid-review','about:blank',true);setActiveTerm('sid-review');
+      if(fork){const f=document.createElement('iframe');f.className='termframe';f.dataset.fork='fork-test';f.dataset.sid='fork-test';m.querySelector('.termstack').append(f);}
+      await StrayForkUI.refresh();
+      m.querySelectorAll('iframe').forEach(f=>f.dataset.ready='1');
+    },fork);
+    await page.evaluate(()=>window.dispatchEvent(new Event('stray:foreground')));
+    await expect.poll(()=>page.evaluate(()=>window.__ACKS.length)).toBe(1);
+    const ack=await page.evaluate(()=>window.__ACKS[0]);
+    expect(ack).toMatchObject(fork?{action:'acknowledge',fork_id:'fork-test',expected_revision:8}:{card_id:'card-review',turn_id:'turn::review',expected_revision:7});
+    if(fork){await expect(page.locator('.fork-tab.selected')).toHaveAttribute('data-phase','needs_user');}
+    await page.evaluate(()=>window.dispatchEvent(new Event('stray:foreground')));
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    expect(await page.evaluate(()=>window.__ACKS.length)).toBe(1);
+  });
+}
+
+test('foreground return does not acknowledge a covered or unready terminal',async({page})=>{
+  await mount(page);
+  await page.evaluate(()=>{window.__READY_TERMS=[{sid:'sid-review',url:'about:blank'}];const m=getTermModal();_revealTerm(m);addTerm('sid-review','about:blank',true);setActiveTerm('sid-review');});
+  for(const cover of ['unready','hidden','workspace']){
+    await page.evaluate(async cover=>{
+      const f=document.querySelector('#termModal iframe');
+      if(cover!=='unready')f.dataset.ready='1';
+      document.getElementById('termModal').style.display=cover==='hidden'?'none':'flex';
+      if(cover==='workspace')StrayWorkspace.isActive=()=>true;
+      await refreshForeground();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    },cover);
+    expect(await page.evaluate(()=>window.__FETCHES.filter(c=>c.url.includes('/api/cards/acknowledge-result')).length)).toBe(0);
+  }
 });

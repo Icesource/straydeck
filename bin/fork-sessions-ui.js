@@ -184,6 +184,22 @@
     }
     return command({action: 'open', fork_id: fid});
   }
+  const acknowledging = new Set();
+  function acknowledge(f, visible) {
+    const row = rows.find(r => r.id === selected), card = owner, version = sequence;
+    if (!row || row.phase !== 'done_unread' || f !== frame()) return;
+    const key = `${row.id}:${row.revision}`;
+    requestAnimationFrame(() => requestAnimationFrame(async () => {
+      if (document.hidden || !visible() || version !== sequence || current()?.id !== card
+          || selected !== row.id || f !== frame() || acknowledging.has(key)) return;
+      acknowledging.add(key);
+      try {
+        const value = await request({action:'acknowledge',card_id:card,fork_id:row.id,expected_revision:row.revision});
+        if (version === sequence && current()?.id === card && selected === row.id) adopt(value);
+      } catch (_) { /* Keep unread on failure; another foreground visit can retry. */ }
+      finally { acknowledging.delete(key); }
+    }));
+  }
   function create() {
     const row = current(); if (!row) return;
     window.StrayWorkspace?.deactivate();
@@ -204,7 +220,7 @@
     mainSid = sid; present(true); void refresh();
   }
   function error(f, message) { f.remove(); present(); toast(message); }
-  window.StrayForkUI = {refresh, activate, create, choose, frame, present, error,
+  window.StrayForkUI = {refresh, activate, create, choose, frame, present, error, acknowledge,
     ready: f => { present(true); if (f.dataset.fork === selected) void command({action:'refresh',fork_id:selected}); },
     selected: () => selected,
     interrupt: fid => command({action:'interrupt',fork_id:fid})};

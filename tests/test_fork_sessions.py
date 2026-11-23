@@ -389,3 +389,30 @@ def test_card_display_priority_and_work_state(main, fork, ended, work, expected)
     result = project(card, [dict(phase=fork, ended=ended, reason=None, updated_at='now', revision=7)])
     assert result['display_activity'] == expected
     assert result['activity_revision'] == 11
+
+
+def test_foreground_ack_only_clears_observed_fork_revision(setup, monkeypatch):
+    import contextlib
+    import _fork_api as api
+    store, repo, card = setup
+    row = create(repo, card)
+    other = create(repo, card, 'other')
+    repo.select(card['id'], other['id'])
+    repo.update(row['id'], phase='done_unread', turn_id='one')
+    observed = repo.get(row['id'])
+    monkeypatch.setattr(api, 'repository', lambda: repo)
+    monkeypatch.setattr(api, 'S', SimpleNamespace(_term_lock=lambda _: contextlib.nullcontext(), _TERMINALS={}))
+    monkeypatch.setattr(api, 'changed', lambda: None)
+    class Handler(api.ForkAPI):
+        def _reply(self, status, payload):
+            return status, payload
+    body = dict(action='acknowledge', card_id=card['id'], fork_id=row['id'], expected_revision=observed['revision'])
+    repo.update(row['id'], turn_id='two')
+    assert Handler()._handle_fork_sessions(body)[0] == 200
+    assert repo.get(row['id'])['phase'] == 'done_unread'
+    body['expected_revision'] = repo.get(row['id'])['revision']
+    assert Handler()._handle_fork_sessions(body)[0] == 200
+    assert repo.get(row['id'])['phase'] == 'needs_user'
+    assert repo.selection(card['id']) == other['id']
+    assert store.card(card['id']) == card
+    assert Handler()._handle_fork_sessions({**body, 'expected_revision':None})[0] == 400

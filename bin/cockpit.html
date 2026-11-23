@@ -2120,7 +2120,11 @@
   // When the cockpit tab regains focus (you came back from the terminal/ghostty),
   // browsers throttle the background poll and may queue SSE — so live status can
   // look stale. Force an immediate refresh + SSE reconnect the instant you return.
-  function refreshForeground(){loadData();window.StrayWorkspace?.refresh();if(!_es)startLive();}
+  async function refreshForeground(){
+    await loadData();await window.StrayForkUI?.refresh();
+    window.StrayWorkspace?.refresh();if(!_es)startLive();
+    acknowledgeForegroundTerminalResult(activeTerminalFrame());
+  }
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshForeground();});
   // A hidden Tauri window keeps its WKWebView alive. Native show/focus does not
   // reliably produce a browser visibility transition, so the host dispatches
@@ -3450,7 +3454,12 @@
     if(!modal||!frame.dataset.ready||!isForegroundTermFrame(frame)||document.hidden)return;
     const style=getComputedStyle(modal);
     if(style.display==='none'||style.visibility==='hidden'||!frame.getClientRects().length)return;
-    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid),()=>isForegroundTermFrame(frame));
+    const visible=()=>isForegroundTermFrame(frame)&&getComputedStyle(modal).display!=='none'
+      &&getComputedStyle(frame).visibility!=='hidden'&&!!frame.getClientRects().length
+      &&!document.querySelector('dialog[open]')&&!modal.querySelector('.marked-panel:not([hidden])');
+    if(!visible())return;
+    if(frame.dataset.fork){window.StrayForkUI?.acknowledge(frame,visible);return;}
+    acknowledgeResultAfterPaint(findRowForSid(frame.dataset.sid),visible);
   }
   async function loadHist(sid){
     const m=document.getElementById('histModal'); if(!m)return;
