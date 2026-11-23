@@ -317,6 +317,13 @@ the behavior on current `main`.
   polling must not be the only path that reveals a newly collected MR.
 - Resource facts, AI presentation and user overrides remain separate as defined
   by DD-049.  AI may label facts; it may not invent ownership or existence.
+- DD-063 resource inbox watches explicit MR associations independently of
+  dashboard visibility. SQLite owns watch snapshots, Card links and messages;
+  external changes never alter Agent Turn/attention. First successful reads
+  establish quiet baselines, CI retains check/commit identity, and comments are
+  compared by identity/content rather than counts. Archive/delete suppress late
+  observations; reading/acknowledging messages never resumes a Card. AI explains
+  persisted evidence and cannot hide it or invent platform facts.
 - A CI run URL is a CI resource even when it shares an MR's code host. URL
   canonicalization must correct legacy AI types before dedupe and MR admission;
   CI results can be validation attachments, never merge-dependency vertices.

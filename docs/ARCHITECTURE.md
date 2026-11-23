@@ -337,6 +337,14 @@ stable root Card and dispatches the separate family-level Builder asynchronously
 `_resource_candidates.py` supplies only deduplicated ResourceFact candidates;
 it does not know deliveries, dependencies, merge waves or UI placement.
 
+[DD-063](design/DD-063-resource-inbox.md) adds a durable resource inbox on the
+existing serve resource poller. `_resource_inbox_runtime.py` observes explicitly
+associated Aone MRs even without dashboard visits; `_resource_watch_provider.py`
+joins current MR checks to exact-commit results. `_resource_inbox.py` owns SQLite
+watch baselines, Card associations and unread messages. AI may explain a persisted
+change batch, but neither observations nor message acknowledgements change Agent
+attention. The work-surface inbox and resource rail read the same observations.
+
 DD-060's Work Map is a separate, explicitly triggered derived projection.
 `_work_map.py` mechanically joins Card families, summaries, bounded resource facts and
 Workbench evidence, calls one tool-less background worker, validates complete project/family/

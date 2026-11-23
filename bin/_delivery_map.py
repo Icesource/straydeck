@@ -389,6 +389,9 @@ def _resource_row(candidate: dict) -> dict:
         "url": str(fact.get("url") or ""),
         "locator": str(fact.get("locator") or fact.get("subtitle") or ""),
         "provider_identity": str(fact.get("provider_identity") or ""),
+        "status_error": str(fact.get("status_error") or ""),
+        "inbox_tracking": bool(fact.get("inbox_tracking")),
+        "status_fetched_at": str(fact.get("status_fetched_at") or ""),
         "reader_resource_id": str(fact.get("id") or ""),
     }
     if isinstance(fact.get("document"), dict):

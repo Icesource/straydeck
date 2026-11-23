@@ -1363,6 +1363,7 @@
 <link rel="stylesheet" href="workspace-ui.css">
 <script src="project-ide-ui.js"></script>
 <script src="subcard-lifecycle-ui.js"></script>
+<script src="resource-inbox-ui.js"></script>
 <script src="workspace-ui.js"></script>
 <script src="delivery-map-ui.js"></script>
 <script src="workline-ui.js"></script>
@@ -2063,6 +2064,7 @@
         LIVE=l.live||{};_liveSnapshotReady=true;_liveSnapshotVersion++;
       }
       if(d&&d.agents) AGENTS=d.agents;   // DD-045: 刷新可用 agent + 默认
+      window.StrayResourceInbox?.setUnread(d?.resource_inbox?.unread_count||0);
       MJOBS=(d&&d.merge_jobs)||[];
       ARCHIVED=(d&&d.archived)||[];
       LOCATIONS=(d&&d.locations&&d.locations.by_session_id)||{};
@@ -3306,6 +3308,7 @@
       if(!r.ok)throw 0; toast(on?t('to_dimmed','已降为闲置'):t('to_undimmed','已恢复'));
       setTimeout(()=>loadData(),400);}catch(_){toast(t('to_dim_fail','操作失败'));}
   }
+  window.StrayResourceInbox?.configure({origin:()=>ORIGIN,notify:toast,openUrl:openExternalUrl,openCard:c=>openTerminal(null,c.current_session_id)});
   if(window.StraySubcardLifecycle)StraySubcardLifecycle.configure({
     origin:()=>ORIGIN, english:()=>LANG==='en', eventId:lifecycleEvent,
     changed:async()=>{await loadData();refreshUI(true);}, notify:message=>toast(message,3000),
@@ -4921,7 +4924,7 @@
     const context=currentFam?workMapFamilyContext(currentFamilyKey):null;
     const changed=side.dataset.activeCard!==String(activeKey);side.dataset.activeCard=String(activeKey);
     const nav={kicker:'CURRENT WORKSET',title:context&&context.goal?context.goal.title:'当前工作集',meta:`${focusViewKeys.size} / 5 个工作项 · ${families.length} 个 family`,guide:context&&context.goal?`${context.project.project_key} · ${context.member.role}`:'闲聊与 Card 共用一个工作集；任一项都可一跳进入。'};
-    let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div></div><div class="tside-children">`;
+    let html=`<div class="tside-context"><div class="ws-kicker">${nav.kicker}</div><div class="ws-nav-title">${esc(nav.title)}</div><div class="ws-nav-meta">${nav.meta}</div><div class="ws-nav-guide">${nav.guide}</div>${window.StrayResourceInbox?.entry()||''}</div><div class="tside-children">`;
     html+=navEntries.map(entry=>entry.kind==='chat'?chatHtml(entry.sid):familyHtml(entry.family)).join('')+`</div>`;
     side.innerHTML=html;
     if(changed)requestAnimationFrame(()=>{const el=side.querySelector('.family-nav-group.current');if(!el)return;const sc=side.querySelector('.tside-children'),er=el.getBoundingClientRect(),sr=sc&&sc.getBoundingClientRect();if(sc&&sr&&(er.top<sr.top||er.bottom>sr.bottom))el.scrollIntoView({block:'nearest'});});

@@ -498,6 +498,7 @@ class Registry:
                 "status_source": art.get("status_source") or "",
                 "status_fetched_at": art.get("status_fetched_at") or "",
                 "status_error": art.get("status_error") or "",
+                "inbox_tracking": bool(art.get("inbox_tracking")),
                 "gates": art.get("gates") or {},
                 "last_mentioned_at": art.get("last_mentioned_at") or "",
             }))

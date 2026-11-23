@@ -4614,6 +4614,10 @@ import _fork_api
 import _fork_launcher
 _fork_api.install(_LiveGlobals())
 import _workspace_api
+import _resource_inbox
+import _resource_inbox_api
+import _resource_inbox_runtime
+_RESOURCE_MONITOR = None
 CREATED_JSON = CACHE_DIR / "created-cards.json"
 _RES_JSONL_CACHE: dict = {}    # jsonl_path -> (mtime, text)
 _RES_REMOTE_CACHE: dict = {}   # cwd -> (epoch, remote_url)
@@ -4915,7 +4919,11 @@ def _attach_resource_status(mindmap: dict) -> int:
     status, beating the stale session-text value. Pure read — no CLI here."""
     if _status_refresh is None or not mindmap:
         return 0
-    return _status_refresh.apply_status(mindmap, _load_resource_status())
+    count = _status_refresh.apply_status(mindmap, _load_resource_status())
+    store = _control_store()
+    if store is not None:
+        _resource_inbox.Inbox(store).overlay(mindmap)
+    return count
 
 
 def _load_parked() -> dict:
@@ -4981,18 +4989,41 @@ def _attach_dimmed(mindmap: dict) -> int:
     return n
 
 
-def _resource_poll_loop() -> None:
+def _summarize_inbox_changes(prompt):
+    agent = _background_worker()
+    import _agent
+    envelope, text, rc, duration = _agent.run_worker(agent, prompt, timeout=60, budget="0.08")
+    from _cost_log import log_cost
+    log_cost(layer="resource-inbox", envelope=envelope, duration_s=duration,
+             session_id=None, model=agent.worker_model(), ok=rc == 0)
+    if rc != 0:
+        raise RuntimeError("inbox explanation failed")
+    return text
+
+
+def _resource_poll_loop(stop_event: threading.Event) -> None:
     """Refresh foreground delivery facts at 30s and other active facts at 3m."""
     if _status_refresh is None:
         return
     last_background_sweep = 0.0
-    while True:
-        time.sleep(_RES_POLL_FOREGROUND_INTERVAL)
+    while not stop_event.wait(_RES_POLL_FOREGROUND_INTERVAL):
         try:
             now_ts = time.time()
+            try:
+                mm = _canonical_card_mindmap(json.loads(DASHBOARD_JSON.read_text()))
+            except (OSError, ValueError):
+                mm = {}
+            _attach_resource_urls(mm)
+            _attach_resource_identity(mm)
+            inbox_identities = set()
+            if _RESOURCE_MONITOR is not None and _owns_terminal_registry():
+                foreground = _delivery_map.current_provider_identities(
+                    CACHE_DIR, active_root_ids=_recent_delivery_roots({
+                        c['id'] for c in _control_store().cards() if c['work_state'] == 'active'}))
+                _RESOURCE_MONITOR.tick(mm, foreground)
+                inbox_identities = _RESOURCE_MONITOR.inbox.tracked_identities()
             if now_ts - _DASHBOARD_LAST_VIEW[0] > _RES_POLL_IDLE_PAUSE:
-                continue                           # idle — skip this cycle
-            mm = json.loads(DASHBOARD_JSON.read_text())
+                continue                           # only legacy resource polling pauses
             _attach_resource_urls(mm)              # backfill urls
             _attach_resource_identity(mm)          # canonical identity + deploy app_id
             store = _control_store()
@@ -5014,7 +5045,7 @@ def _resource_poll_loop() -> None:
                     evs.extend(_resource_status_sweep(
                         mm, budget=foreground_budget,
                         ttl_sec=_RES_POLL_FOREGROUND_TTL,
-                        allowed_identities=foreground_identities))
+                        allowed_identities=foreground_identities - inbox_identities))
                     remaining_budget -= foreground_budget
             if now_ts - last_background_sweep >= _RES_POLL_BACKGROUND_INTERVAL:
                 background_roots = active_roots - foreground_roots
@@ -5024,12 +5055,12 @@ def _resource_poll_loop() -> None:
                     evs.extend(_resource_status_sweep(
                         mm, budget=remaining_budget,
                         ttl_sec=_RES_POLL_BACKGROUND_TTL,
-                        allowed_identities=background_identities))
+                        allowed_identities=background_identities - inbox_identities))
                 last_background_sweep = now_ts
             if evs:
                 print(f"[resource-poll] {len(evs)} status transition(s)")
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"[resource-poll] {str(error)[:240]}", file=sys.stderr)
 
 
 _CODELOC_CACHE: dict = {}     # sid -> (ts, code_location|None, merge_status|None)
@@ -6275,7 +6306,18 @@ def _redact_http_log(message: str) -> str:
     return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
 
 
-class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+    def _resource_inbox_candidates(self, card_id):
+        _, _, _, cards, resources = _collect_delivery_map_family(card_id)
+        return [(card['id'], {'url':resource.get('url'), 'title':resource.get('title')})
+                for card in cards for resource in resources.get(card['id'], [])]
+
+    def _resource_inbox_service(self):
+        store = _control_store()
+        if store is None:
+            raise RuntimeError("control plane unavailable")
+        return _resource_inbox.Inbox(store)
+
     def _workspace_service(self):
         return _workspace_api.service(_control_store())
 
@@ -7221,6 +7263,10 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         except Exception:
             pass
         # Sync health for the empty/first-run state + configured AI worker.
+        try:
+            data["resource_inbox"] = _resource_inbox.Inbox(_control_store()).counts() if _control_store() else {}
+        except Exception:
+            data["resource_inbox"] = {"error":"收件箱暂不可用"}
         data["sync"] = _read_sync_status()
         worker = _background_worker()
         data["worker"] = {"agent": worker.name, "cli": worker.cli,
@@ -7734,6 +7780,7 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/reader/resources": "_handle_reader_resources",
         "/api/reader/content": "_handle_reader_content",
         "/api/reader/state": "_handle_reader_state",
+        "/api/resource-inbox": "_handle_resource_inbox",
         "/api/marked-replies": "_handle_marked_replies",
         "/api/workspace": "_handle_workspace",
         "/api/workspace/diff": "_handle_workspace_diff",
@@ -7937,6 +7984,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
             return self._serve_file(WORKLINE_UI_FILE, "application/javascript")
         if path == "/fork-sessions-ui.js":
             return self._serve_file(REPO_ROOT / "bin" / "fork-sessions-ui.js", "application/javascript")
+        if path == "/resource-inbox-ui.js":
+            return self._serve_file(REPO_ROOT / "bin" / "resource-inbox-ui.js", "application/javascript")
         if path == "/subcard-lifecycle-ui.js":
             return self._serve_file(REPO_ROOT / "bin" / "subcard-lifecycle-ui.js", "application/javascript")
         if path == "/marked-reply-terminal.js":
@@ -8024,6 +8073,8 @@ class Handler(_workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.Subca
         "/api/marked-replies/question": "_marked_reply_question",
         "/api/marked-replies/mark": "_mark_reply",
         "/api/marked-replies/unmark": "_unmark_reply",
+        "/api/resource-inbox/read": "_handle_resource_inbox_read",
+        "/api/resource-inbox/track": "_handle_resource_inbox_track",
         "/api/delivery-map/dependency": "_handle_delivery_dependency",
         "/api/delivery-map/resource": "_handle_delivery_resource",
         "/api/upload-image": "_handle_upload_image",
@@ -11887,11 +11938,13 @@ def serve(open_browser: bool = True, lan: bool = False):
                   file=sys.stderr)
 
             # DD-058: current-map Provider facts refresh independently of AI.
-            if (_status_refresh is not None and _DELIVERY_MAP is not None
-                    and (shutil.which("a1") or shutil.which("gh"))):
-                threading.Thread(target=_resource_poll_loop, daemon=True,
+            if _status_refresh is not None:
+                globals()["_RESOURCE_MONITOR"] = _resource_inbox_runtime.Monitor(
+                    _control_store(), CACHE_DIR, _run_status_cli,
+                    _summarize_inbox_changes if os.environ.get("STRAY_RESOURCE_AI", "1") != "0" else None)
+                threading.Thread(target=_resource_poll_loop, args=(stop_scheduler,), daemon=True,
                                  name="ccw-resource-poll").start()
-                print("[serve] resource poll: foreground 30s, board 3 min (idle pause 2h)",
+                print("[serve] resource poll: MR inbox independent of dashboard; foreground 30s, background 3 min",
                       file=sys.stderr)
 
             if (_DELIVERY_MAP is not None and _DELIVERY_MAP.enabled
@@ -11954,6 +12007,8 @@ def serve(open_browser: bool = True, lan: bool = False):
             httpd.serve_forever()
         finally:
             stop_scheduler.set()
+            if _RESOURCE_MONITOR is not None:
+                _RESOURCE_MONITOR.close()
             if _WORK_MAP is not None:
                 _WORK_MAP.close()
             if _WORKLINE_NAMER is not None:
