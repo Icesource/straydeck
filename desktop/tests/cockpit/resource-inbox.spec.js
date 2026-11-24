@@ -16,7 +16,7 @@ async function mount(page, activeChild=false, width=1440, nativeSurface=false) {
       window.__calls.push({url:u,body});
       if(u.includes('/api/resource-inbox/read')){
         if(window.__inboxFailure)return ok({error:'保存失败，请重试'},500);
-        window.__inboxRead.push(...body.ids);return ok({ok:true});
+        window.__inboxRead.push(...(body.ids||[body.through_id]));return ok({ok:true});
       }
       if(u.includes('/api/resource-inbox/feed')){
         if(window.__inboxFailure)return ok({error:'读取失败，请重试'},500);
@@ -229,3 +229,23 @@ test('archived notice owner cannot resume through the conversation shortcut',asy
   await expect(page.locator('dialog.ri-panel')).toBeVisible();
   expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
 });
+
+for(const width of [1440,2560]){
+  test(`read all notices at ${width}px keeps errors retryable and acknowledges without opening a dialog`,async({page})=>{
+    await mount(page,true,width);
+    const container=page.locator(width===2560?'.resource-notifications':'.resource-inbox-inline');
+    const button=container.getByRole('button',{name:'全部标为已读',exact:true});
+    await expect(button).toBeEnabled();
+    await page.evaluate(()=>window.__inboxFailure=true);
+    await button.click();
+    await expect(button).toBeEnabled();
+    await expect(container.locator('.ri-notice')).toBeVisible();
+    expect(await page.evaluate(()=>window.__inboxRead)).toEqual([]);
+    await page.evaluate(()=>window.__inboxFailure=false);
+    await button.click();
+    await expect(container.locator('.ri-notice')).toHaveCount(0);
+    await expect(button).toBeDisabled();
+    await expect(page.locator('.ri-panel')).toHaveCount(0);
+    expect(await page.evaluate(()=>window.__calls.filter(c=>c.url.includes('/api/resource-inbox/read')).at(-1).body)).toEqual({through_id:1});
+  });
+}

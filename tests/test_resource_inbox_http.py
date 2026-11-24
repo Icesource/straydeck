@@ -114,3 +114,22 @@ def test_slow_mr_does_not_hold_back_finished_observations(setup,tmp_path,monkeyp
         assert rows['12345']['checked_at'] is None
         assert rows['99999']['checked_at'] is not None
     finally:release.set();thread.join(5);monitor.close()
+
+
+def test_read_all_covers_hidden_pages_but_keeps_new_arrivals(setup):
+    store,cid,h=setup;inbox=Inbox(store);inbox.register([(cid,ART)])
+    record(inbox,fact(),1)
+    for i in range(105):
+        record(inbox,fact(note=f'更新 {i}'),200*(i+1))
+    feed=inbox.feed()
+    assert feed['unread_count']==105 and len(feed['items'])==3
+    boundary=feed['items'][0]['id']
+    record(inbox,fact(note='点击后到达的新评论'),22000)
+    assert h._handle_resource_inbox_read({'through_id':boundary})[0]==200
+    unread=inbox.view(unread=True)
+    assert unread['unread_count']==1
+    assert unread['items'][0]['changes'][0]['detail']=='点击后到达的新评论'
+    assert len(inbox.view(limit=200)['items'])==106
+    for invalid in [0,-1,True,'all']:
+        assert h._handle_resource_inbox_read({'through_id':invalid})[0]==400
+    assert h._handle_resource_inbox_read({'through_id':boundary,'ids':[boundary]})[0]==400

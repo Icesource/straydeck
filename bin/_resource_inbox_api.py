@@ -22,7 +22,7 @@ class ResourceInboxAPI:
 
     def _handle_resource_inbox_read(self, body):
         try:
-            return self._reply(200, self._resource_inbox_service().mark_read(body.get('ids')))
+            return self._reply(200, self._resource_inbox_service().mark_read(body.get('ids'), through_id=body.get('through_id')))
         except ValueError as error:
             return self._reply(400, {'error':str(error)})
         except Exception:

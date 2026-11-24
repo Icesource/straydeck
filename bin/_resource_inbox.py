@@ -333,7 +333,15 @@ class Inbox:
             return {'items':items, 'unread_count':unread_count, 'watches':watches,
                     'next_before':items[-1]['id'] if has_more and items else None}
 
-    def mark_read(self, ids):
+    def mark_read(self, ids=None, *, through_id=None):
+        if through_id is not None:
+            if ids is not None or type(through_id) is not int or through_id<=0:
+                raise ValueError('需要已展示的消息上界 ID')
+            with self.store.transaction() as con:
+                con.execute("UPDATE resource_inbox AS i SET read_at=? WHERE read_at IS NULL AND id<=? AND "
+                            "EXISTS (SELECT 1 FROM json_each(i.card_ids_json) j JOIN cards c ON c.id=j.value "
+                            "WHERE c.deleted_at IS NULL) AND "+_RELEVANT_MESSAGE, (time.time(),through_id))
+            return {'ok':True}
         if not isinstance(ids,list) or len(ids)>100 or any(type(i) is not int or i<=0 for i in ids):
             raise ValueError('需要具体消息 ID（最多 100 条）')
         with self.store.transaction() as con:
