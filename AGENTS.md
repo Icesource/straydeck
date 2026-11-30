@@ -267,6 +267,10 @@ the behavior on current `main`.
   snapshot. Restore/sync retain existing membership on failure; a successful
   membership change repaints the family rail even when the active Card and
   mounted frames are unchanged. A successful empty snapshot still applies.
+  Inactive terminal frames retain their size, connection and buffer but move
+  outside the viewport so xterm's own intersection observer suspends drawing.
+  Visibility alone does not suspend rendering; never substitute frame eviction
+  or private xterm renderer mutations for this presentation boundary.
 - A pending terminal iframe is only a view placeholder. Card and resident-chat
   open paths must bind it to the returned terminal URL before reusing it; a
   successful open API response alone does not prove a connected terminal view.

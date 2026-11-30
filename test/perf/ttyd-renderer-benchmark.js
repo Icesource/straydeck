@@ -137,7 +137,7 @@ function generatePatchedIndex(cacheDir) {
   return index;
 }
 
-function startTtyd({ port, renderer, index }) {
+function startTtyd({ port, renderer, index, fixture = FIXTURE }) {
   const args = [
     '-p', String(port),
     '-i', '127.0.0.1',
@@ -147,7 +147,7 @@ function startTtyd({ port, renderer, index }) {
     '-t', 'fontFamily=Menlo,monospace',
     '-t', 'fontSize=13',
     '-I', index,
-    'python3', FIXTURE,
+    'python3', fixture,
   ];
   const child = spawn('ttyd', args, {
     cwd: REPO,
@@ -489,7 +489,9 @@ async function main() {
   }
 }
 
-main().catch(error => {
+module.exports = { freePort, generatePatchedIndex, startTtyd, stopGroup, waitHttp, waitForTerminalText };
+
+if (require.main === module) main().catch(error => {
   console.error(error.stack || error);
   process.exitCode = 1;
 });

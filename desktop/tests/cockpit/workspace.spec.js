@@ -30,6 +30,7 @@ async function setup(page, attached = true) {
     window.__commands = [];
     window.__requests = [];
     window.__forks = []; window.__selectedFork = "";
+    window.__terminals = [];
     window.__native = [];
     window.__TAURI__ = { core: { invoke: async (name) => { window.__native.push(name); return {}; } } };
     window.EventSource = class { addEventListener() {} close() {} };
@@ -80,7 +81,7 @@ async function setup(page, attached = true) {
         })) }] }, archived: [], config: { lang: 'zh' },
       });
       if (u.pathname === '/api/live') return ok({ live: {} });
-      if (u.pathname === '/api/terminals') return ok({ terminals: [] });
+      if (u.pathname === '/api/terminals') return ok({ terminals: window.__terminals });
       return ok({});
     };
   }, { attached });
@@ -236,6 +237,9 @@ test('workspace and conversation tabs keep the same live frames without Agent co
   await page.evaluate(async () => {
     window.__forks = [{ id: 'fork-one', name: 'fork 1', phase: 'running' }];
     window.__selectedFork = 'fork-one';
+    // The live registry must agree with the mounted frame. Otherwise the
+    // delayed initial reconciliation correctly removes this synthetic frame.
+    window.__terminals = [{ sid: 'sid-root', url: 'about:blank' }];
     const stack = document.querySelector('.termstack');
     for (const id of ['sid-root', 'fork-one']) {
       const f = document.createElement('iframe'); f.className = 'termframe'; f.dataset.sid = id;
@@ -292,6 +296,7 @@ test('workspace remains tied to the active Card and rejects a late previous Card
 test('background terminal readiness cannot steal workspace input or acknowledge an unseen result', async ({ page }) => {
   await setup(page, false);
   await page.evaluate(() => {
+    window.__terminals = [{ sid: 'sid-root', url: 'about:blank' }];
     const f = document.createElement('iframe'); f.className = 'termframe'; f.dataset.sid = 'sid-root';
     document.querySelector('.termstack').appendChild(f);
     f.contentDocument.body.innerHTML = '<textarea class="xterm-helper-textarea"></textarea>';

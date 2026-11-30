@@ -1228,7 +1228,9 @@
      attach + SIGWINCH 抖动,足以把 claude 的 TUI 输入处理搞死(用户 2026-07-09:选择框
      里方向键/回车全不响应,tmux send-keys 直达也不响应)。visibility 保留布局,不塌尺寸。 */
   .termframe{position:absolute;inset:0;border:0;width:100%;height:100%;background:#1a1b26}/* = serve.py _TTYD_BG(Tokyo Night),同色消掉终端与面板间的黑边 */
-  .termframe.off{visibility:hidden}
+  /* Keep the live frame's size/buffer, but let xterm's IntersectionObserver
+     suspend background drawing. visibility alone leaves it intersecting. */
+  .termframe.off{visibility:hidden;transform:translateX(-200vw)}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   /* 归档周视图 */
   .aw-week{margin:14px 0;border:1px solid var(--hair-soft);border-radius:10px;padding:14px 16px;background:var(--bg-row)}
@@ -5150,8 +5152,8 @@
     if(changed){hideNativeResource();const pane=m.querySelector('.readerpane'),body=m.querySelector('.termbody');if(pane)pane.hidden=true;if(body)body.classList.remove('reader-open','reader-focus');}
     if(sid)WORKBENCH.dispatch({type:'TAB_ACTIVATE',sid,remember:sid.indexOf('new-')!==0});
     const frames=[...m.querySelectorAll('.termstack iframe:not([data-fork])')];
-    // 只切 visibility(.off),【不】切 display —— 见 .termframe 的注释。不给激活的那个强加
-    // visibility:visible,好让预连时整个 modal 的 visibility:hidden 仍能盖住它。
+    // .off 保留尺寸和连接，但移出视口，让 xterm 暂停后台绘制；不切 display。
+    // 不强加 visibility:visible，让预连时 modal 的 visibility:hidden 仍能盖住它。
     frames.forEach(f=>{ f.classList.toggle('off', f.dataset.sid!==sid); });
     renderTermRes(sid); renderTermSide(sid); renderTermTimeline(sid); renderTermIdentity(sid); renderTermShots(sid, true);  // 打开/切换=强制滚到最新
     void loadMarkedReplies();
