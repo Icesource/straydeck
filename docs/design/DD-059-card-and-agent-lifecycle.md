@@ -729,6 +729,11 @@ Runtime/Turn 账本重建的持久投影；snoozed/archived Card 的值固定为
 命令返回提交后的 `card_revision + snapshot_revision`；WebView 拒绝旧 revision，慢请求和多窗口
 不能回滚 UI。`dashboard.json` 只允许作为兼容导出，不再是在线 API 基表。
 
+工作集读取须区分「不可用」和「成功返回空列表」。`/api/terminal-tabs` 超时、非成功响应、
+JSON 损坏或缺少 `sids` 时，恢复和同步保留当前成员，不以空列表覆盖，也不据此移除终端帧。
+成功快照仍可缩减或清空工作集；成员或顺序变化必须同时刷新左侧 family 导航，不能只刷新
+顶部标签，否则恢复完整快照后左侧仍会停留在残缺视图。
+
 Attention Hook inbox 使用 `pending/` 目录 mtime 作为 serve owner 的低成本 generation 信号。
 Hook writer 必须先在同级 staging 目录写完并 fsync envelope，再把完整 JSON 原子 rename 进
 `pending/`；临时文件不得先修改 `pending/`。否则 owner 可能在 rename 前看到一次空 generation，

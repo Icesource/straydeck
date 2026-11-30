@@ -263,6 +263,10 @@ the behavior on current `main`.
   that tab. Browser restoration and reducers must retain the complete durable
   tab set; an iframe/connection budget must never truncate navigation or evict
   an older resident chat on the next sync.
+  A failed, timed-out or malformed workset read is unavailable, never an empty
+  snapshot. Restore/sync retain existing membership on failure; a successful
+  membership change repaints the family rail even when the active Card and
+  mounted frames are unchanged. A successful empty snapshot still applies.
 - A pending terminal iframe is only a view placeholder. Card and resident-chat
   open paths must bind it to the returned terminal URL before reusing it; a
   successful open API response alone does not prove a connected terminal view.

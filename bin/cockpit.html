@@ -4180,7 +4180,20 @@
   }
   async function serverTerminals(){ try{ const r=await fetch(ORIGIN+'/api/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!r.ok)return null;const j=await r.json().catch(()=>null);learnResidentChat(j);return j&&Array.isArray(j.terminals)?j.terminals:null;}catch(_){return null;} }
-  async function serverTerminalTabs(){try{const r=await fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},2500);if(!r.ok)return{sids:[],active:'',tabs:[]};const j=await r.json();learnResidentChat(j);return j;}catch(_){return{sids:[],active:'',tabs:[]};}}
+  async function serverTerminalTabs(){
+    try{
+      const r=await fetchDeadline(ORIGIN+'/api/terminal-tabs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},2500);
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const j=await r.json();
+      if(!j||!Array.isArray(j.sids))throw new Error('Missing workset snapshot');
+      learnResidentChat(j);return j;
+    }catch(error){
+      // An unavailable read is not an authoritative empty workset. Otherwise
+      // one timeout discards every tab and prunes its warm terminal frames.
+      console.warn('[cockpit] workset read failed; retaining current tabs',error);
+      return null;
+    }
+  }
   async function restoreOpenTerminals(focusSid,onLive){
     const token=WORKBENCH.begin('terminal-restore');
     const livePromise=serverTerminals(),statePromise=serverTerminalTabs();
@@ -4188,8 +4201,10 @@
     if(liveRaw&&typeof onLive==='function')onLive(live);
     const state=await statePromise;
     if(!WORKBENCH.isCurrent(token))return{list:[],active:WORKBENCH.tabs().active||'',stale:true};
-    const sids=[...new Set(state.sids||[])];if(focusSid&&!sids.includes(focusSid))sids.push(focusSid);
-    WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:focusSid||state.active||''});
+    if(state){
+      const sids=[...new Set(state.sids)];if(focusSid&&!sids.includes(focusSid))sids.push(focusSid);
+      WORKBENCH.commit(token,{type:'TABS_REPLACE',sids,active:focusSid||state.active||''});
+    }
     // Saved tabs are navigation intent, not a command to resume every Agent.
     // Only already-live ttyds are attached here; focusSid is started lazily by surfaceOpen.
     const tabs=WORKBENCH.tabs(),allowed=new Set(tabs.sids);if(focusSid)allowed.add(focusSid);
@@ -4266,7 +4281,7 @@
   }
   async function _syncOpenTerminals(){
     if(document.hidden||releaseNativeBoardTerminals())return[];
-    const token=WORKBENCH.begin('terminal-sync');const [live,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]);if(live===null)return[];
+    const token=WORKBENCH.begin('terminal-sync');const [live,state]=await Promise.all([serverTerminals(),serverTerminalTabs()]);if(live===null||state===null)return[];
     // A newer reconciliation or foreground click/close owns the workbench.
     if(!WORKBENCH.isCurrent(token))return[];
     let requested=resolveSurfaceRequest(live,state);
@@ -4281,6 +4296,8 @@
     const serverSids=[...new Set(state.sids||[])];
     const sids=requested&&!serverSids.includes(requested)?[...serverSids,requested]:serverSids;
     const preferred=requested||state.active||WORKBENCH.tabs().active;
+    const previousSids=WORKBENCH.tabs().sids;
+    const membershipChanged=previousSids.length!==sids.length||previousSids.some((sid,index)=>sid!==sids[index]);
     // A recovery snapshot is a backstop, not authority over a later foreground
     // click. Keep that click in the local projection until its command result is
     // visible in the authoritative active identity.
@@ -4298,6 +4315,9 @@
         clearSurfaceRequest(requested);
       }
     }else if(m.dataset.sid)renderTermTabs(m.dataset.sid);
+    // The rail projects durable membership too. A recovered snapshot may add
+    // families without changing the active Card or any mounted iframe.
+    if(membershipChanged&&m.dataset.sid)renderTermSide(m.dataset.sid);
     const rekeySid=_surfaceRekeyActivationSid;
     if(rekeySid&&_surfaceRequestedSid===rekeySid){
       _surfaceRekeyActivationSid='';
