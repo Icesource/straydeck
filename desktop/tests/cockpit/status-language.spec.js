@@ -206,3 +206,98 @@ test('foreground return does not acknowledge a covered or unready terminal',asyn
     expect(await page.evaluate(()=>window.__FETCHES.filter(c=>c.url.includes('/api/cards/acknowledge-result')).length)).toBe(0);
   }
 });
+
+async function mountUnreadConversations(page) {
+  await mount(page);
+  await page.evaluate(async () => {
+    window.__READY_TERMS=[{sid:'sid-review',url:'about:blank',agent:'codex'}];
+    const card=MINDMAP.workspaces[0].initiatives.find(r=>r.id==='card-review');
+    card.agent='codex';
+    window.__ACKS=[];
+    window.__SELECTED_FORK='fork-test';
+    window.__FORK_ROW={id:'fork-test',name:'fork 1',phase:'done_unread',revision:8,connected:true};
+    const original=window.fetch;
+    window.fetch=(url,opts={})=>{
+      if(String(url).includes('/api/fork-sessions')){
+        const body=JSON.parse(opts.body);
+        if(['select','open'].includes(body.action))window.__SELECTED_FORK=body.fork_id;
+        if(body.action==='acknowledge'){
+          window.__ACKS.push(body);
+          window.__FORK_ROW={...window.__FORK_ROW,phase:'needs_user',revision:9};
+        }
+        return Promise.resolve({ok:true,json:async()=>({card_id:'card-review',
+          sessions:[window.__FORK_ROW],selected:window.__SELECTED_FORK,
+          ...(body.action==='open'&&body.fork_id?{fork_id:body.fork_id,url:'about:blank'}:{})})});
+      }
+      if(String(url).includes('/api/cards/acknowledge-result')){
+        window.__ACKS.push(JSON.parse(opts.body));card.agent_activity='needs_user';card.card_revision=8;
+      }
+      return original(url,opts);
+    };
+    buildRows();const m=getTermModal();_revealTerm(m);
+    addTerm('sid-review','about:blank',true);setActiveTerm('sid-review');
+    const f=document.createElement('iframe');f.className='termframe';
+    f.dataset.fork='fork-test';f.dataset.sid='fork-test';m.querySelector('.termstack').append(f);
+    await StrayForkUI.refresh();
+    m.querySelectorAll('iframe').forEach(f=>f.dataset.ready='1');
+  });
+}
+
+test('conversation tab switches acknowledge only the displayed result without a Card click',async({page})=>{
+  await mountUnreadConversations(page);
+  await page.getByRole('button',{name:'主会话',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>__ACKS)).toEqual([
+    expect.objectContaining({card_id:'card-review',turn_id:'turn::review',expected_revision:7}),
+  ]);
+  await expect(page.locator('.fork-tab.selected')).toHaveAttribute('data-phase','needs_user');
+  await expect(page.locator('.fork-tab[data-phase="done_unread"] .fork-name')).toHaveText('fork 1');
+  await page.getByRole('button',{name:'fork 1',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>__ACKS)).toEqual([
+    expect.objectContaining({turn_id:'turn::review'}),
+    expect.objectContaining({action:'acknowledge',fork_id:'fork-test',expected_revision:8}),
+  ]);
+  await expect(page.locator('.fork-tab[data-phase="done_unread"]')).toHaveCount(0);
+});
+
+test('switching to an unready or covered main conversation preserves its unread result',async({page})=>{
+  await mountUnreadConversations(page);
+  await page.evaluate(()=>delete document.querySelector('iframe[data-sid="sid-review"]').dataset.ready);
+  await page.getByRole('button',{name:'主会话',exact:true}).click();
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  expect(await page.evaluate(()=>__ACKS)).toEqual([]);
+  await page.evaluate(async()=>{
+    document.querySelector('iframe[data-sid="sid-review"]').dataset.ready='1';
+    document.querySelector('#termModal .marked-panel').hidden=false;
+    await StrayForkUI.choose('');
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  });
+  expect(await page.evaluate(()=>__ACKS)).toEqual([]);
+});
+
+test('leaving a conversation before paint does not acknowledge its result',async({page})=>{
+  await mountUnreadConversations(page);
+  await page.evaluate(async()=>{
+    await StrayForkUI.choose('');
+    await StrayForkUI.choose('fork-test');
+  });
+  await expect.poll(()=>page.evaluate(()=>__ACKS)).toEqual([
+    expect.objectContaining({action:'acknowledge',fork_id:'fork-test',expected_revision:8}),
+  ]);
+  await expect(page.locator('.fork-tab[data-phase="done_unread"] .fork-name')).toHaveText('主会话');
+});
+
+test('a selected fork acknowledges on first content readiness, never while still loading',async({page})=>{
+  await mountUnreadConversations(page);
+  await page.evaluate(()=>delete document.querySelector('iframe[data-fork]').dataset.ready);
+  await page.getByRole('button',{name:'fork 1',exact:true}).click();
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  expect(await page.evaluate(()=>__ACKS)).toEqual([]);
+  await page.evaluate(async()=>{
+    const f=document.querySelector('iframe[data-fork]');f.dataset.ready='1';
+    await StrayForkUI.ready(f);
+  });
+  await expect.poll(()=>page.evaluate(()=>__ACKS)).toEqual([
+    expect.objectContaining({action:'acknowledge',fork_id:'fork-test',expected_revision:8}),
+  ]);
+  await expect(page.locator('.fork-tab[data-phase="done_unread"] .fork-name')).toHaveText('主会话');
+});

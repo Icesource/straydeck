@@ -140,6 +140,9 @@ the behavior on current `main`.
   selected Conversation after paint. Native `stray:foreground` uses the same
   path as browser visibility restoration; fork acknowledgement checks its exact
   observed revision and never changes selection or the main Driver's Turn.
+  Main/fork tab switches use that same acknowledgement path for warm frames;
+  newly loaded forks wait for first content readiness. Switching away before
+  paint or covering the terminal must retain its unread result.
   Full and live reads share the projection and its monotonic activity_revision
   (Card revision plus all retained fork revisions), alongside card_revision.
 - User-ending a fork closes its exact holder and removes it from Card navigation

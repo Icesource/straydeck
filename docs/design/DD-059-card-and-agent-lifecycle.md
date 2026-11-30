@@ -430,6 +430,10 @@ snooze_due = work_state == snoozed
 `needs_user(next_step)`；否则只给对应历史 Turn 写 acknowledged_at。终止事件同理，不能结束
 另一轮新 Turn。`CardIdled` 是用户命令，不是 Hook 推断；它使用 Card revision 做 compare-and-set。
 
+工作面中的主会话/fork tab 切换与左侧 Card 点击共用“内容显示后已读”路径：已加载的终端在
+切换后确认，尚未加载的终端等首帧内容就绪。两帧绘制后仍须是当前可见且未被遮挡的会话；
+绘制前切走不得清除黄点。主会话确认精确 Turn，fork 确认观察到的 revision，其他会话保持未读。
+
 ### 6.2 Claude Code / Codex Hook 映射
 
 [Codex Hooks](https://learn.chatgpt.com/docs/hooks) 与

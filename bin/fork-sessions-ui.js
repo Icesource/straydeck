@@ -175,14 +175,20 @@
     finally { busy = false; void refresh(); }
   }
   async function choose(fid) {
-    const workspace = window.StrayWorkspace?.isActive();
+    const workspace = window.StrayWorkspace?.isActive(), card = current()?.id;
     window.StrayWorkspace?.deactivate();
-    if (workspace && fid === selected && (!selected || frame())) { present(true); return; }
-    if (fid === '' && selected) {
+    let value;
+    if (workspace && fid === selected && (!selected || frame())) { present(true); }
+    else if (fid === '' && selected) {
       selected = ''; present(true);
-      return command({action: 'select', fork_id: ''});
+      value = await command({action: 'select', fork_id: ''});
+    } else {
+      value = await command({action: 'open', fork_id: fid});
     }
-    return command({action: 'open', fork_id: fid});
+    // Switching a warm iframe does not fire its first-frame callback again.
+    // Use the same paint/visibility guard as opening a Card from the rail.
+    if (current()?.id === card && selected === fid) acknowledgeForegroundTerminalResult(activeTerminalFrame());
+    return value;
   }
   const acknowledging = new Set();
   function acknowledge(f, visible) {
@@ -221,7 +227,13 @@
   }
   function error(f, message) { f.remove(); present(); toast(message); }
   window.StrayForkUI = {refresh, activate, create, choose, frame, present, error, acknowledge,
-    ready: f => { present(true); if (f.dataset.fork === selected) void command({action:'refresh',fork_id:selected}); },
+    ready: async f => {
+      present(true);
+      if (f.dataset.fork === selected) {
+        await command({action:'refresh',fork_id:selected});
+        acknowledgeForegroundTerminalResult(f);
+      }
+    },
     selected: () => selected,
     interrupt: fid => command({action:'interrupt',fork_id:fid})};
 })();
