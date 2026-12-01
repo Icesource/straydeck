@@ -27,12 +27,25 @@ async function command(body){const r=await fetch(base+'/api/context',{method:'PO
     await page.locator('.cx-body').waitFor();
     await page.screenshot({path:'/tmp/stray-context-real-wide.png'});
     await page.setViewportSize({width:820,height:900});await page.screenshot({path:'/tmp/stray-context-real-compact.png'});
-    await page.locator('.cx-edit').click();await page.locator('[name=summary]').fill('真实界面保存：Java 并发任务读取此约定。');await page.locator('button[type=submit]').click();
+    await page.locator('.cx-edit').click();await page.locator('.cx-metadata summary').click();await page.locator('[name=summary]').fill('真实界面保存：Java 并发任务读取此约定。');await page.locator('button[type=submit]').click();
     await page.waitForFunction(()=>document.querySelector('.cx-detail-head p')?.textContent==='真实界面保存：Java 并发任务读取此约定。');
     const rows=await command({action:'list',query:'Java 并发'});
     const result=await command({action:'read',id:rows.items[0].id});
     if(result.characters<2000||result.summary!=='真实界面保存：Java 并发任务读取此约定。')throw Error('UI save lost content');
     fs.writeFileSync('/tmp/stray-context-real-restart.json',JSON.stringify({id:result.id,revision:result.revision,body:result.body}));
+    if(process.argv.includes('--ai')){
+      await page.setViewportSize({width:1440,height:950});await page.locator('.cx-new').click();
+      await page.locator('.cx-thought').fill('Java 方法注释应说明调用约束、边界条件与副作用。自解释的方法不用机械补注释。只修改本次任务涉及的代码，不做全仓补注释。');
+      await page.screenshot({path:'/tmp/stray-context-compose.png'});
+      await page.locator('.cx-generate').click();
+      await page.locator('.cx-save-draft').waitFor({timeout:110000});
+      await page.screenshot({path:'/tmp/stray-context-ai-preview.png'});
+      const title=await page.locator('.cx-detail-head h2').textContent();
+      await page.locator('.cx-save-draft').click();await page.locator('.cx-edit').waitFor();
+      const saved=await command({action:'list',query:title});
+      if(!saved.items.some(r=>r.title===title&&r.tags.length&&r.mode==='on_demand'))throw Error('AI preview was not saved');
+      console.log(JSON.stringify({ai:'real worker passed',title}));
+    }
     if(errors.length)throw Error(errors.join('\n'));
     console.log(JSON.stringify({ok:true,id:result.id,revision:result.revision,characters:result.characters,cli:'passed',browser:'passed'}));
   }finally{await browser.close();}

@@ -2,19 +2,27 @@
 (() => {
   'use strict';
   let config={}, panel=null, rows=[], selected=null, session='', tag='', query='', onlyApplicable=true;
+  let pageMode=false, pagePushed=false, returnHash='', scrollY=0;
   let detailEpoch=0, listEpoch=0, editing=false, dirty=false, busy=false, trigger=null, pendingSave=null;
   const modes={always:'始终提供',on_demand:'按需读取',manual:'手动使用'};
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const el=s=>panel?.querySelector(s);
   async function request(body){
-    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),30000);
+    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),body.action==='draft'?110000:30000);
     try{const r=await fetch((config.origin?.()||'')+'/api/context',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
       const data=await r.json();if(!r.ok)throw Error(data.error||'请求失败');return data;
     }catch(error){throw Error(error.name==='AbortError'?'请求超时，请重试':error.message);}finally{clearTimeout(timer);}
   }
   function notice(message){const n=el('.cx-notice');if(n){n.textContent=message;n.hidden=!message;}}
   function discard(){return !dirty||window.confirm('有尚未保存的修改，确定放弃吗？');}
-  function close(){if(busy||!discard())return;detailEpoch++;listEpoch++;panel?.close();panel?.remove();panel=null;trigger?.focus();}
+  function close(updateRoute=true){
+    if(busy||!discard())return false;
+    detailEpoch++;listEpoch++;const wasPage=pageMode;
+    if(!wasPage)panel?.close();panel?.remove();panel=null;
+    document.body.classList.remove('context-page-mode');
+    if(wasPage){window.scrollTo(0,scrollY);if(updateRoute){if(pagePushed)window.history.back();else window.history.replaceState(null,'',location.pathname+location.search+returnHash);}}
+    pageMode=false;trigger?.focus();return true;
+  }
   function chips(tags){return (tags||[]).map(t=>`<span class="cx-chip">${esc(t)}</span>`).join('');}
   function drawList(){
     const filtered=rows.filter(r=>(!tag||r.tags.includes(tag))&&(!session||!onlyApplicable||r.applicable));
@@ -62,15 +70,46 @@
       if(heading)heading.scrollIntoView({block:'start'});
     });
   }
-  function edit(value={}){
-    if(busy)return;selected=value;editing=true;dirty=false;++detailEpoch;
+  function compose(source=null, text=''){
+    if(busy||!discard())return;
+    ++detailEpoch;editing=true;dirty=!!text;selected=null;notice('');drawList();
+    el('.cx-detail').innerHTML=`<div class="cx-compose"><small>AI 整理</small><h2>${source?'收录 '+esc(source.title):'把经验写下来'}</h2><p class="cx-hint">${source?'读取这个 Skill，自动整理名称、摘要、标签和适用条件。正文保留在原文件。':'说说你希望 AI 遵守什么，或粘贴讨论、规范原文。名称和分类交给 AI 整理。'}</p>${source?`<p class="cx-source">${esc(source.path)}</p>`:`<label class="cx-input-label" for="cx-thought">想法或原文</label><textarea id="cx-thought" class="cx-thought" placeholder="例如：Java 方法注释要解释调用约束和边界情况，自解释的代码不要机械补注释。">${esc(text)}</textarea>`}<div class="cx-actions"><button class="btn cx-primary cx-generate">${source?'AI 整理 Skill':'AI 整理'}</button><button class="btn cx-manual">手动编辑</button></div><div class="cx-generating" role="status" hidden>正在整理名称、摘要、标签与适用条件…</div></div>`;
+    const input=el('.cx-thought');if(input){input.oninput=()=>dirty=!!input.value;input.focus();}
+    el('.cx-manual').onclick=()=>edit(source?{title:source.title,source_path:source.path,mode:source.manual?'manual':'on_demand'}:{body:input.value});
+    el('.cx-generate').onclick=()=>generate(source,input?.value||'');
+    if(source)generate(source,'');
+  }
+  async function generate(source,text){
+    if(!source&&!text.trim()){notice('先写下想法或粘贴内容');return;}
+    const node=panel,epoch=++detailEpoch;
+    notice('');el('.cx-generate').disabled=true;el('.cx-generating').hidden=false;
+    if(el('.cx-thought'))el('.cx-thought').readOnly=true;
+    try{
+      const result=await request({action:'draft',text,source_path:source?.path||''});
+      if(panel!==node||epoch!==detailEpoch)return;
+      dirty=true;reviewDraft(result,source,text);
+    }catch(error){if(panel===node&&epoch===detailEpoch)notice(error.message);}
+    finally{if(panel===node&&epoch===detailEpoch&&el('.cx-generate')){el('.cx-generate').disabled=false;el('.cx-generating').hidden=true;if(el('.cx-thought'))el('.cx-thought').readOnly=false;}}
+  }
+  function reviewDraft(result,source,text){
+    const rule=result.rule,preview=result.preview||rule;
+    selected=rule;editing=true;
+    el('.cx-detail').innerHTML=`<div class="cx-detail-head"><small>AI 已整理 · 尚未保存</small><h2>${esc(rule.title)}</h2><p>${esc(rule.summary)}</p><div>${chips(rule.tags)}</div></div><div class="cx-facts"><span>${modes[rule.mode]}</span><span>${esc(rule.condition)}</span><span>全部项目</span></div><div class="cx-actions"><button class="btn cx-primary cx-save-draft">保存规则</button><button class="btn cx-adjust">调整内容与设置</button><button class="btn cx-again">重新整理</button></div>${source?'<p class="cx-hint">引用原 Skill，正文保留在源文件中。</p>':''}<article class="cx-body">${renderBody(preview)}</article>`;
+    el('.cx-save-draft').onclick=()=>save(rule);el('.cx-adjust').onclick=()=>edit(rule,true);
+    el('.cx-again').onclick=()=>{dirty=false;compose(source,text);};
+  }
+  function edit(value={},unsaved=false){
+    if(busy)return;selected=value;editing=true;dirty=unsaved||(!value.id&&!!value.body);++detailEpoch;
     const field=(name,label,content,extra='')=>`<label>${label}<input name="${name}" value="${esc(content)}" ${extra}></label>`;
-    el('.cx-detail').innerHTML=`<form class="cx-form"><h2>${value.id?'编辑规则':'新建规则'}</h2>${field('title','名称',value.title||'','required')}
+    el('.cx-detail').innerHTML=`<form class="cx-form"><h2>${value.id?'编辑规则':'调整规则'}</h2>${field('title','名称',value.title||'','required')}
+      ${value.source_path?`<p class="cx-source">引用 ${esc(value.source_path)}<br>正文保留在原文件中。</p>`:`<label>完整正文<textarea name="body" class="cx-editor" required>${esc(value.body||'')}</textarea></label>`}
+      <details class="cx-metadata" ${value.summary?'':'open'}><summary>检索信息 <small>名称、摘要和标签可由 AI 整理</small></summary>
       <label>摘要 <small>最多 300 字 · 说明何时使用</small><textarea name="summary" rows="3" required>${esc(value.summary||'')}</textarea></label>
-      ${field('tags','标签 · 逗号分隔',value.tags?.join('，')||'')}${field('condition','适用条件',value.condition||'')}${field('projects','项目根目录 · 逗号分隔，留空为全局',value.projects?.join(', ')||'')}
+      ${field('tags','标签 · 逗号分隔',value.tags?.join('，')||'')}${field('condition','适用条件',value.condition||'')}</details>
+      <details class="cx-settings"><summary>更多设置 <small>${modes[value.mode||'on_demand']} · ${value.projects?.length?'指定项目':'全部项目'}</small></summary>
+      ${field('projects','项目根目录 · 逗号分隔，留空为全局',value.projects?.join(', ')||'')}
       <label>加载方式<select name="mode">${Object.entries(modes).map(([v,t])=>`<option value="${v}" ${v===(value.mode||'on_demand')?'selected':''}>${t}</option>`).join('')}</select></label>
-      <p class="cx-hint">常驻正文限单条 1,000 字、合计 4,000 字；超限仍保存内容，但需调整后分发。</p><label class="cx-inline"><input type="checkbox" name="enabled" ${value.enabled!==false?'checked':''}>启用规则</label>
-      ${value.source_path?`<p class="cx-source">引用 ${esc(value.source_path)}<br>正文保留在原文件中。</p>`:`<label>完整正文 <small>建议 2,000 字以内；长文可按章节读取</small><textarea name="body" class="cx-editor" required>${esc(value.body||'')}</textarea></label>`}
+      <p class="cx-hint">常驻正文限单条 1,000 字、合计 4,000 字；超限仍保存内容，但需调整后分发。</p><label class="cx-inline"><input type="checkbox" name="enabled" ${value.enabled!==false?'checked':''}>启用规则</label></details>
       <div class="cx-actions"><button class="btn cx-primary" type="submit">保存规则</button><button class="btn cx-cancel" type="button">取消</button></div></form>`;
     el('.cx-form').oninput=()=>{dirty=true;};
     el('.cx-cancel').onclick=()=>{if(!discard())return;dirty=false;editing=false;if(selected.id)drawDetail();else el('.cx-detail').innerHTML='<div class="cx-empty">选择一条规则查看内容</div>';};
@@ -86,7 +125,7 @@
     const serialized=JSON.stringify(rule);
     if(!pendingSave||pendingSave.serialized!==serialized)pendingSave={serialized,id:crypto.randomUUID()};
     try{const value=await request({action:'put',rule,operation_id:pendingSave.id});if(panel!==node)return;pendingSave=null;
-      dirty=false;editing=false;busy=false;await refresh();await loadDetail(value.id);
+      dirty=false;editing=false;busy=false;if(!rule.id){query='';tag='';el('.cx-search input').value='';}await refresh();await loadDetail(value.id);
       notice(value.publication?.ok?'已保存。常驻指令已分发，新会话加载；按需查询可立即获得更新。':'已保存，分发未完成：'+(value.publication?.targets||[]).filter(t=>t.error).map(t=>t.error).join('；'));
     }catch(error){if(panel===node)notice(error.message);}finally{busy=false;panel?.querySelectorAll('button').forEach(b=>b.disabled=false);}
   }
@@ -101,21 +140,29 @@
     if(!discard())return;const epoch=++detailEpoch,node=panel;editing=false;dirty=false;
     try{const data=await request({action:'sources'});if(panel!==node||epoch!==detailEpoch)return;
       el('.cx-detail').innerHTML='<h2>收录已有 Skill</h2><p class="cx-hint">引用原文件，不复制正文。手动调用限制会保留。</p>'+data.items.map((s,i)=>`<button class="cx-source-item" data-source="${i}"><strong>${esc(s.title)}</strong><small>${esc(s.path)}</small><span>${s.manual?'仅手动使用':'可按需读取'}</span></button>`).join('');
-      el('.cx-detail').querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>{const s=data.items[Number(b.dataset.source)];edit({title:s.title,source_path:s.path,mode:s.manual?'manual':'on_demand',enabled:true});});
+      el('.cx-detail').querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>{const s=data.items[Number(b.dataset.source)];compose(s);});
     }catch(error){if(panel===node)notice(error.message);}
   }
   async function open(current=false,event){
     if(panel){panel.focus();return;}trigger=event?.currentTarget||document.activeElement;
     session=current?(config.session?.()||''):'';tag='';query='';selected=null;dirty=false;editing=false;onlyApplicable=true;
-    const node=document.createElement('dialog');node.className='cx-panel';node.setAttribute('aria-label',current?'当前会话上下文':'上下文库');panel=node;
-    node.innerHTML=`<header><div><small>PERSONAL CONTEXT</small><h1>${current?'当前会话上下文':'上下文库'}</h1><p>${current?'按任务查找约定 · 当前主会话与 fork 分别管理':'让每次积累，成为下次任务可用的约定'}</p></div><button class="btn cx-close">关闭</button></header><div class="cx-toolbar"><form class="cx-search"><input aria-label="搜索规则" placeholder="搜索标题、标签或正文"><button class="btn">搜索</button></form><span class="cx-count"></span>${current?'<label class="cx-inline"><input type="checkbox" class="cx-filter" checked>只看候选适用</label><button class="btn cx-global">管理全部</button>':'<button class="btn cx-sources">收录 Skill</button><button class="btn cx-publish">重新分发</button><button class="btn cx-new cx-primary">＋ 新建规则</button>'}</div><div class="cx-notice" role="status" hidden></div><div class="cx-columns"><nav class="cx-tags" aria-label="规则标签"></nav><section class="cx-list"></section><section class="cx-detail"><div class="cx-empty">选择一条规则查看内容<br><small>短约定常驻，长文按需读取。</small></div></section></div>`;
-    document.body.appendChild(node);node.showModal();
-    node.oncancel=ev=>{ev.preventDefault();close();};el('.cx-close').onclick=close;
+    pageMode=!current;pagePushed=false;
+    if(pageMode){scrollY=window.scrollY;returnHash=location.hash==='#context'?'':location.hash;if(location.hash!=='#context'){window.history.pushState(null,'',location.pathname+location.search+'#context');pagePushed=true;}document.body.classList.add('context-page-mode');}
+    const node=document.createElement(current?'dialog':'main');node.className='cx-panel'+(current?'':' cx-page');node.setAttribute('aria-label',current?'当前会话上下文':'上下文库');panel=node;
+    node.innerHTML=`<header><div><small>PERSONAL CONTEXT</small><h1>${current?'当前会话上下文':'上下文库'}</h1><p>${current?'按任务查找约定 · 当前主会话与 fork 分别管理':'让每次积累，成为下次任务可用的约定'}</p></div><button class="btn cx-close">${current?'关闭':'← 返回看板'}</button></header><div class="cx-toolbar"><form class="cx-search"><input aria-label="搜索规则" placeholder="搜索标题、标签或正文"><button class="btn">搜索</button></form><span class="cx-count"></span>${current?'<label class="cx-inline"><input type="checkbox" class="cx-filter" checked>只看候选适用</label><button class="btn cx-global">管理全部</button>':'<button class="btn cx-sources">收录 Skill</button><button class="btn cx-publish">重新分发</button><button class="btn cx-new cx-primary">＋ 新建规则</button>'}</div><div class="cx-notice" role="status" hidden></div><div class="cx-columns"><nav class="cx-tags" aria-label="规则标签"></nav><section class="cx-list"></section><section class="cx-detail"><div class="cx-empty">选择一条规则查看内容<br><small>短约定常驻，长文按需读取。</small></div></section></div>`;
+    if(current){document.body.appendChild(node);node.showModal();}else{const top=document.querySelector('.topbar');if(top)top.after(node);else document.body.appendChild(node);}
+    node.oncancel=ev=>{ev.preventDefault();close();};el('.cx-close').onclick=()=>close();
     node.addEventListener('keydown',ev=>ev.stopPropagation());
     el('.cx-search').onsubmit=ev=>{ev.preventDefault();query=el('.cx-search input').value;refresh();};
-    if(current){el('.cx-filter').onchange=ev=>{onlyApplicable=ev.target.checked;drawList();};el('.cx-global').onclick=()=>{if(!discard())return;dirty=false;close();open(false);};}
-    else{el('.cx-new').onclick=()=>{if(discard())edit();};el('.cx-sources').onclick=sources;el('.cx-publish').onclick=async()=>{try{const p=await request({action:'publish'});notice(p.ok?'分发完成，新会话加载。':p.targets.filter(t=>t.error).map(t=>t.error).join('；'));}catch(e){notice(e.message);}};}
+    if(current){el('.cx-filter').onchange=ev=>{onlyApplicable=ev.target.checked;drawList();};el('.cx-global').onclick=()=>{window.open((config.origin?.()||location.pathname)+'/#context','_blank');};}
+    else{el('.cx-new').onclick=()=>{compose();};el('.cx-sources').onclick=sources;el('.cx-publish').onclick=async()=>{try{const p=await request({action:'publish'});notice(p.ok?'分发完成，新会话加载。':p.targets.filter(t=>t.error).map(t=>t.error).join('；'));}catch(e){notice(e.message);}};}
     if(current&&!session)notice('当前会话尚未绑定；暂时展示全局规则。');await refresh();
   }
-  window.StrayContext={configure:c=>config=c,open,isOpen:()=>!!panel};
+  function route(){
+    if(location.hash==='#context'){if(!panel)open(false);}
+    else if(panel&&pageMode&&!close(false))window.history.replaceState(null,'',location.pathname+location.search+'#context');
+  }
+  window.addEventListener('popstate',route);window.addEventListener('hashchange',route);
+  document.addEventListener('click',ev=>{if(panel&&pageMode&&ev.target.closest('#viewtog button')&&!close())ev.stopImmediatePropagation();},true);
+  window.StrayContext={configure:c=>{config=c;if(location.hash==='#context')queueMicrotask(route);},open,isOpen:()=>!!panel&&!pageMode};
 })();

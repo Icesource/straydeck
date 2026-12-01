@@ -491,6 +491,11 @@ full-repository gate, not a default pre-commit hook.
 
 ## Personal context library
 
+- The global library is a board page, while the current-session chooser stays
+  lightweight. AI drafts are explicit user actions via the existing worker;
+  they return a preview without writing rules or publishing instructions.
+  Preserve input on failure and reject late results after navigation. Keep
+  project paths and loading policy deterministic, including Skill restrictions.
 - DD-064 rules and versions are SQLite-owned; UI and `stray context` share the
   serve command adapter. Existing Skill references retain source-file authority.
   Never copy an external Skill into another independently editable authority.

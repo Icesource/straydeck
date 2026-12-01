@@ -11,6 +11,13 @@ async function mount(page,surface=false){
       const u=String(url),b=options.body?JSON.parse(options.body):{};
       if(u.endsWith('/api/context')){
         window.__cxCalls.push(b);
+        if(b.action==='draft'){
+          if(window.__cxDraftFailure)return ok({error:'AI 整理失败；输入已保留'},502);
+          const rule={...window.__cxRules[0],source_path:b.source_path||'',mode:b.source_path?'manual':'on_demand'};delete rule.id;delete rule.revision;
+          const result={rule,preview:{...rule,body:rule.body}};if(b.source_path)rule.body='';
+          if(window.__cxDelayDraft)return new Promise(resolve=>window.__cxFinishDraft=()=>resolve({ok:true,status:200,json:async()=>result}));
+          return ok(result);
+        }
         if(b.action==='list')return ok({items:window.__cxRules.filter(r=>!b.query||JSON.stringify(r).includes(b.query)),binding:b.session?{key:b.session}:null,publication:[]});
         if(b.action==='read')return ok(window.__cxRules.find(r=>r.id===b.id));
         if(b.action==='put'){
@@ -40,27 +47,47 @@ async function mount(page,surface=false){
 test('board library tags, edit, history, long content and Skill reference',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));await mount(page);
   await page.locator('#contextLibraryBtn').click();
-  await expect(page.locator('.cx-panel')).toHaveJSProperty('open',true);
+  await expect(page.locator('main.cx-page')).toBeVisible();await expect(page.locator('dialog.cx-panel')).toHaveCount(0);await expect(page).toHaveURL(/#context$/);
   await expect(page.locator('.cx-item')).toHaveCount(2);
   await page.locator('.cx-tags [data-tag="Java"]').click();await expect(page.locator('.cx-item')).toHaveCount(1);
   await page.locator('.cx-item').click();await expect(page.locator('.cx-body')).toContainText('<script>window.BAD=1</script>');
   expect(await page.evaluate(()=>window.BAD)).toBeUndefined();
   await page.screenshot({path:test.info().outputPath('context-library-wide.png')});
-  await page.locator('.cx-edit').click();await page.locator('[name=title]').fill('Java 契约注释');await page.locator('[name=tags]').fill('编码，Java，注释，可维护性');
+  await page.locator('.cx-edit').click();await page.locator('[name=title]').fill('Java 契约注释');await page.locator('.cx-metadata summary').click();await page.locator('[name=tags]').fill('编码，Java，注释，可维护性');
   await page.locator('button[type=submit]').click();await expect(page.locator('.cx-detail-head h2')).toHaveText('Java 契约注释');
   await page.locator('.cx-history').click();await expect(page.locator('.cx-version')).toHaveCount(1);await page.locator('.cx-back').click();
   await page.setViewportSize({width:820,height:900});await page.screenshot({path:test.info().outputPath('context-library-compact.png')});
-  await page.locator('.cx-sources').click();await page.locator('.cx-source-item').click();await expect(page.locator('[name=mode]')).toHaveValue('manual');
+  await page.locator('.cx-sources').click();await page.locator('.cx-source-item').click();await expect(page.locator('.cx-detail-head')).toContainText('AI 已整理');await expect(page.locator('.cx-facts')).toContainText('手动使用');await expect(page.locator('.cx-form')).toHaveCount(0);await page.locator('.cx-adjust').click();await expect(page.locator('.cx-settings')).not.toHaveAttribute('open');await expect(page.locator('[name=mode]')).toHaveValue('manual');
   expect(errors).toEqual([]);
 });
 
-test('failed save preserves draft and retry operation identity',async({page})=>{
-  await mount(page);await page.locator('#contextLibraryBtn').click();await page.locator('.cx-new').click();
-  await page.locator('[name=title]').fill('命名规则');await page.locator('[name=summary]').fill('命名时使用');await page.locator('[name=body]').fill('使用准确名称');
-  await page.evaluate(()=>window.__cxFailure=true);await page.locator('button[type=submit]').click();
-  await expect(page.locator('.cx-notice')).toContainText('规则已被修改');await expect(page.locator('[name=body]')).toHaveValue('使用准确名称');
-  await page.evaluate(()=>window.__cxFailure=false);await page.locator('button[type=submit]').click();await expect(page.locator('.cx-detail-head h2')).toHaveText('命名规则');
+test('AI creates a draft from one input, failure preserves text and save retries same operation',async({page})=>{
+  await mount(page);await page.locator('#contextLibraryBtn').click();
+  await page.locator('.cx-search input').fill('设计');await page.locator('.cx-search button').click();await expect(page.locator('.cx-item')).toHaveCount(1);
+  await page.locator('.cx-new').click();
+  await expect(page.locator('.cx-detail input')).toHaveCount(0);
+  await page.locator('.cx-thought').fill('说明 Java 核心方法的调用约束');
+  await page.evaluate(()=>window.__cxDraftFailure=true);await page.locator('.cx-generate').click();
+  await expect(page.locator('.cx-notice')).toContainText('输入已保留');await expect(page.locator('.cx-thought')).toHaveValue('说明 Java 核心方法的调用约束');
+  await page.evaluate(()=>window.__cxDraftFailure=false);await page.locator('.cx-generate').click();
+  await expect(page.locator('.cx-detail-head')).toContainText('AI 已整理');
+  expect(await page.evaluate(()=>window.__cxCalls.some(c=>c.action==='put'))).toBe(false);
+  await page.evaluate(()=>window.__cxFailure=true);await page.locator('.cx-save-draft').click();
+  await expect(page.locator('.cx-notice')).toContainText('规则已被修改');await expect(page.locator('.cx-body')).toContainText('核心方法说明契约');
+  await page.evaluate(()=>window.__cxFailure=false);await page.locator('.cx-save-draft').click();await expect(page.locator('.cx-detail-head h2')).toHaveText('Java 注释规范');
+  await expect(page.locator('.cx-search input')).toHaveValue('');await expect(page.locator('.cx-item.selected')).toContainText('Java 注释规范');
   const calls=await page.evaluate(()=>window.__cxCalls.filter(c=>c.action==='put'));expect(calls).toHaveLength(2);expect(calls[0].operation_id).toBe(calls[1].operation_id);
+});
+
+test('board navigation returns without a modal and late AI drafts cannot replace another rule',async({page})=>{
+  await mount(page);await page.locator('#contextLibraryBtn').click();await page.locator('.cx-new').click();
+  await page.locator('.cx-thought').fill('待整理的内容');await page.evaluate(()=>window.__cxDelayDraft=true);await page.locator('.cx-generate').click();
+  await expect(page.locator('.cx-generating')).toBeVisible();
+  page.on('dialog',d=>d.accept());await page.locator('.cx-item').first().click();await expect(page.locator('.cx-detail-head h2')).toHaveText('Java 注释规范');
+  await page.evaluate(()=>window.__cxFinishDraft());await expect(page.locator('.cx-save-draft')).toHaveCount(0);
+  await page.locator('.cx-close').click();await expect(page.locator('.cx-page')).toHaveCount(0);await expect(page.locator('#board')).toBeVisible();
+  await page.locator('#contextLibraryBtn').click();await page.goBack();await expect(page.locator('.cx-page')).toHaveCount(0);
+  await page.goForward();await expect(page.locator('.cx-page')).toBeVisible();
 });
 
 test('session view uses exact fork identity and preserves terminal on close',async({page})=>{

@@ -11,7 +11,10 @@ class ContextAPI:
                 raise ContextError('需要 JSON 对象')
             library = Library(self._context_store(), home=os.environ.get('STRAY_CONTEXT_HOME'))
             action = body.get('action')
-            if action == 'list':
+            if action == 'draft':
+                from _context_draft import draft
+                result = draft(library, text=body.get('text', ''), source_path=body.get('source_path', ''))
+            elif action == 'list':
                 result = library.view(query=body.get('query', ''), tags=body.get('tags'),
                                       session=body.get('session', ''), project=body.get('project', ''),
                                       applicable=body.get('applicable') is True)

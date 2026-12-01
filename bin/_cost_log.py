@@ -50,6 +50,7 @@ def log_cost(
     session_id: str | None = None,
     model: str | None = None,
     ok: bool = True,
+    path: Path | None = None,
 ) -> None:
     """Append one cost record to cache/cost_log.jsonl.
 
@@ -72,8 +73,9 @@ def log_cost(
         "ok": bool(ok),
     }
     try:
-        COST_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with open(COST_LOG, "a", encoding="utf-8") as f:
+        target = path if path is not None else COST_LOG
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
         # Never let logging failure poison the caller.
