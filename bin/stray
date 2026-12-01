@@ -15,6 +15,11 @@ if [ "${1:-}" = "workspace" ] || [ "${1:-}" = "repo" ]; then
   exec python3 "$REPO_ROOT/bin/_workspace_cli.py" "$@"
 fi
 
+if [ "${1:-}" = "context" ]; then
+  shift
+  exec python3 "$REPO_ROOT/bin/_context_cli.py" "$@"
+fi
+
 # --- Subcommand: spawn (DD-025) ---------------------------------------------
 # Fan out a sub-card from the CURRENT session: starts an independent Agent in a
 # new git worktree, working on <task>, linked as a child of this session (parent

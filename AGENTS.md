@@ -489,6 +489,20 @@ full-repository gate, not a default pre-commit hook.
   visible instance.  Record the invariant in code, the smallest regression
   test, the active DD and this repository memory when the lesson is reusable.
 
+## Personal context library
+
+- DD-064 rules and versions are SQLite-owned; UI and `stray context` share the
+  serve command adapter. Existing Skill references retain source-file authority.
+  Never copy an external Skill into another independently editable authority.
+- Tags organize content; project scope, task condition and loading mode determine
+  applicability. Main/fork selections and read receipts require exact current
+  conversation ownership, never cwd/Card-only inference. A chapter receipt does
+  not mean the whole document was read or that the Agent obeyed the rule.
+- Keep long rules intact and read them on demand. Saving and native-instruction
+  publication are separate outcomes: a budget/file failure must preserve saved
+  content and show the publication error. Never inject the full library in Hooks
+  or pretend an existing Agent reloaded changed native instructions.
+
 ## Hook and development-loop performance invariants
 
 - Stray skill installation covers Claude Code's `~/.claude/skills/` and Codex's

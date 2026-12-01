@@ -6310,7 +6310,13 @@ def _redact_http_log(message: str) -> str:
     return _HTTP_LOG_SECRET_RE.sub(r"\1<redacted>", message)
 
 
-class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+import _context_api
+
+
+class Handler(_context_api.ContextAPI, _resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI, _fork_api.ForkAPI, _subcard_api.SubcardAPI, BaseHTTPRequestHandler):
+    def _context_store(self):
+        return _control_store()
+
     def _resource_inbox_candidates(self, card_id):
         _, _, _, cards, resources = _collect_delivery_map_family(card_id)
         return [(card['id'], {'url':resource.get('url'), 'title':resource.get('title')})
@@ -7987,6 +7993,8 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
             return self._serve_file(REPO_ROOT / "desktop" / "island" / "workset.js", "application/javascript")
         if path == "/delivery-map-ui.js":
             return self._serve_file(DELIVERY_MAP_UI_FILE, "application/javascript")
+        if path in ("/context-ui.js", "/context-ui.css"):
+            return self._serve_file(REPO_ROOT / "bin" / path[1:], "application/javascript" if path.endswith(".js") else "text/css")
         if path == "/workspace-ui.js":
             return self._serve_file(REPO_ROOT / "bin" / "workspace-ui.js", "application/javascript")
         if path == "/project-ide-ui.js":
@@ -8086,6 +8094,7 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
         "/api/marked-replies/question": "_marked_reply_question",
         "/api/marked-replies/mark": "_mark_reply",
         "/api/marked-replies/unmark": "_unmark_reply",
+        "/api/context": "_handle_context",
         "/api/resource-inbox/read": "_handle_resource_inbox_read",
         "/api/resource-inbox/track": "_handle_resource_inbox_track",
         "/api/delivery-map/dependency": "_handle_delivery_dependency",
@@ -8105,6 +8114,8 @@ class Handler(_resource_inbox_api.ResourceInboxAPI, _workspace_api.WorkspaceAPI,
         path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/context" and length > 2 * 1024 * 1024:
+                return self._reply(413, {"error": "上下文请求超过 2 MiB，请缩小单次内容"})
             if path == "/api/upload-image" and length > 12 * 1024 * 1024:
                 return self._reply(413, {"error": "image too large", "max_bytes": UPLOAD_MAX_BYTES})
             if path == "/api/marked-replies/mark" and length > 2 * 1024 * 1024:

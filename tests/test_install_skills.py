@@ -7,7 +7,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ("stray", "stray-subcard", "stray-subcards", "stray-progress")
+NAMES = ("stray", "stray-subcard", "stray-subcards", "stray-progress", "stray-context")
 START = "<!-- claude-stray:resource-prompt START -->"
 END = "<!-- claude-stray:resource-prompt END -->"
 

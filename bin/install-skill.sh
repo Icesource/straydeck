@@ -31,6 +31,7 @@ install_one "$REPO_ROOT/SKILL.md" "stray"
 install_one "$REPO_ROOT/skills/stray-subcard/SKILL.md" "stray-subcard"
 install_one "$REPO_ROOT/skills/stray-subcards/SKILL.md" "stray-subcards"
 install_one "$REPO_ROOT/skills/stray-progress/SKILL.md" "stray-progress"
+install_one "$REPO_ROOT/skills/stray-context/SKILL.md" "stray-context"
 
 if [ "${NO_RESOURCE_PROMPT:-0}" != "1" ]; then
   python3 "$REPO_ROOT/bin/install-agent-context.py"

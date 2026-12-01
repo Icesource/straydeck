@@ -1362,6 +1362,8 @@
 </head>
 <script src="workbench-state.js"></script>
 <script src="../desktop/island/workset.js"></script>
+<link rel="stylesheet" href="context-ui.css">
+<script src="context-ui.js"></script>
 <link rel="stylesheet" href="workspace-ui.css">
 <script src="project-ide-ui.js"></script>
 <script src="subcard-lifecycle-ui.js"></script>
@@ -1396,6 +1398,7 @@
         </div>
       </div>
       <div class="lanwrap">
+        <button class="btn" id="contextLibraryBtn" onclick="StrayContext.open(false,event)">上下文库</button>
         <button class="iconbtn" id="settingsBtn" title="全局设置" aria-label="全局设置" aria-expanded="false">⚙</button>
         <div id="settingsPanel">
           <div class="settings-head">全局设置</div>
@@ -3733,7 +3736,7 @@
       // 标签/按钮标 data-tauri-drag-region="false" 保持可点;board 模式不加(主窗自带标题栏)。
       const _d=document.body.classList.contains('surface-mode')?' data-tauri-drag-region':'';
       const _dn=_d?' data-tauri-drag-region="false"':'';
-      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="surface-card-title"></span><span class="tsp"></span><span class="reader-count"></span><button class="btn term-mark-btn" hidden${_dn} onclick="markSelectedReply()">标记 AI 回复</button><button class="btn marked-open-btn" hidden${_dn} onclick="toggleMarkedReplies()">已标记 <span class="marked-count">0</span></button><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden aria-live="polite"><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div><button class="tl-action" hidden onclick="retryTermFromLoading()">重试终端</button></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div><section class="marked-panel" hidden><div class="marked-panel-head"><b>已标记的 AI 回复</b><button class="btn" onclick="toggleMarkedReplies()">收起</button></div><div class="marked-panel-list"></div></section></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
+      m.innerHTML=`<div class="termside" hidden></div><div class="termbox"><div class="termhead"${_d}><span class="termtabs"${_dn}></span><span class="surface-card-title"></span><span class="tsp"></span><span class="reader-count"></span><button class="btn term-context-btn"${_dn} onclick="StrayContext.open(true,event)">上下文</button><button class="btn term-mark-btn" hidden${_dn} onclick="markSelectedReply()">标记 AI 回复</button><button class="btn marked-open-btn" hidden${_dn} onclick="toggleMarkedReplies()">已标记 <span class="marked-count">0</span></button><input class="term-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="uploadTermImage(this)"><button class="btn term-image-btn"${_dn} onclick="pickTermImage()" title="从当前设备上传截图到 Mac，并插入当前会话">📎</button><span class="termtheme"><button class="btn" onclick="toggleThemeMenu(event)" title="${esc(t('tt_theme_t','终端配色·点一条实时试用'))}">🎨</button><div class="termtheme-menu" hidden></div></span><a class="btn ttnew"${_dn} target="_blank" rel="noopener" title="${esc(t('tt_newtab_t','若终端空白(ttyd 拒绝被内嵌),用此在新标签打开'))}">${t('tt_newtab','↗ 新标签')}</a><button class="btn"${_dn} onclick="hideTerm()" title="${esc(t('tt_close_t','保留所有终端运行,随时点卡片「终端」秒回'))}">${t('tt_close','关闭')}</button></div><div class="termtl" hidden></div><div class="termidentity"><span>webterminal · <b>当前卡片</b></span><span class="term-agent">agent · connected</span></div><div class="termbody"><div class="termwork"><div class="termstack"><div class="term-loading" hidden aria-live="polite"><div class="tl-spin"></div><div class="tl-txt"><b class="tl-msg">${t('tt_starting','正在启动终端…')}</b><span class="tl-sub"></span></div><button class="tl-action" hidden onclick="retryTermFromLoading()">重试终端</button></div></div><section class="readerpane" hidden><div class="readerhead"><div class="readertabs"></div><div class="readeractions"><button class="reader-external" hidden onclick="openReaderOriginal()">↗ 原页面</button><button class="reader-source" hidden onclick="toggleReaderSource()">源码</button><button onclick="toggleReaderFocus()">聚焦</button><button onclick="hideReader()">收起</button></div></div><div class="readerbody"><div class="readerempty">从右侧选择资料</div></div></section></div><div class="termshots" hidden></div></div><section class="marked-panel" hidden><div class="marked-panel-head"><b>已标记的 AI 回复</b><button class="btn" onclick="toggleMarkedReplies()">收起</button></div><div class="marked-panel-list"></div></section></div><div class="termres" hidden></div><div class="shotbox" hidden onclick="this.hidden=true;this.innerHTML=''"></div>`;
       document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) hideTerm(); };
       const markedList=m.querySelector('.marked-panel-list');
       markedList.addEventListener('wheel',ev=>{
@@ -4970,6 +4973,7 @@
     const m=document.getElementById('termModal');
     if(m&&m.dataset.sid){renderTermSide(m.dataset.sid);renderTermRes(m.dataset.sid);}
   }
+  if(window.StrayContext)StrayContext.configure({origin:()=>ORIGIN,markdown:src=>markdownHtml(src,true),session:()=>window.StrayForkUI?.selected()||findRowForSid(document.getElementById('termModal')?.dataset.sid)?.current_conversation_id||document.getElementById('termModal')?.dataset.sid||''});
   if(window.StrayWorkspace)StrayWorkspace.configure({
     origin:()=>ORIGIN,
     notify:message=>toast(message,2600),
@@ -5186,8 +5190,8 @@
   // main:把键盘焦点交给活跃终端 iframe(board 用)—— 否则切 tab/点子卡族后 Enter/方向键会打进
   // 页面而非终端(「终端突然不收键」,用户 2026-07-01)。iframe.focus() 跨源也生效;
   // contentWindow.focus() 同源时再补一手直达 xterm。display 刚切 block,用 rAF 等布局生效。
-  function focusTerm(f){ if(!f||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()) return; if(_imeComposing){ return; }
-    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()){ return; } try{
+  function focusTerm(f){ if(!f||window.StrayContext?.isOpen()||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()) return; if(_imeComposing){ return; }
+    requestAnimationFrame(()=>{ if(_imeComposing||window.StrayContext?.isOpen()||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen()){ return; } try{
     const d=f.contentDocument;
     if(!d){ try{ f.contentWindow&&f.contentWindow.focus(); }catch(_){} return; }
     const ta=d.querySelector('.xterm-helper-textarea')||d.querySelector('textarea');
@@ -5213,6 +5217,7 @@
   // iframe 尚未加载时只记录 pending generation，由 load/setActiveTerm 消费；不再用
   // 80/250/600/1200ms 多轮定时 focus 干扰 NSTextInputContext。
   function wsFocusTerm(f,forceRebind){
+    if(window.StrayContext?.isOpen())return;
     if(!f||f.dataset.pending||_imeComposing||window.StrayWorkspace?.isActive()||window.StrayProjectIDE?.isOpen())return false;
     try{
       const d=f.contentDocument;

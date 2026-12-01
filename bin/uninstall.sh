@@ -78,7 +78,7 @@ done
 
 # 3. Stray skills in both Agent discovery directories.
 for skills_dir in "$HOME_DIR/.claude/skills" "$HOME_DIR/.agents/skills"; do
-  for skill_name in stray stray-subcard stray-subcards stray-progress; do
+  for skill_name in stray stray-subcard stray-subcards stray-progress stray-context; do
     SKILL_DIR="$skills_dir/$skill_name"
     if [ -d "$SKILL_DIR" ]; then
       rm -rf "$SKILL_DIR"
