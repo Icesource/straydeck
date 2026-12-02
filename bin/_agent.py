@@ -311,7 +311,14 @@ class CodexAgent(Agent):
     # hide this production boundary through its global config; make every
     # managed interactive launch deterministic without editing the user's
     # ~/.codex/config.toml.
-    _MANAGED_TUI_FLAGS = ["-c", "check_for_update_on_startup=false"]
+    # Keep managed startup on the configured network route. Codex's automatic
+    # system-proxy fallback can switch a fresh account/routing lookup onto a
+    # stale OS proxy and exit before SessionStart, even when a bare CLI still
+    # opens successfully. Explicit proxy settings remain in effect.
+    _MANAGED_TUI_FLAGS = [
+        "-c", "check_for_update_on_startup=false",
+        "-c", "features.system_proxy_fallback=false",
+    ]
 
     def __init__(self, sessions_dir: Path | None = None,
                  config_path: Path | None = None):

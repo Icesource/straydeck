@@ -249,6 +249,7 @@ def test_codex_start_flags_have_no_session_id(codex):
     assert flags == [
         "--dangerously-bypass-approvals-and-sandbox",
         "-c", "check_for_update_on_startup=false",
+        "-c", "features.system_proxy_fallback=false",
         "-c", "developer_instructions=I am a sub-card",
         "go",
     ]
@@ -263,15 +264,20 @@ def test_codex_resume_uses_subcommand(codex):
     assert codex.resume_flags("SID7") == [
         "--dangerously-bypass-approvals-and-sandbox",
         "-c", "check_for_update_on_startup=false",
+        "-c", "features.system_proxy_fallback=false",
         "resume", "SID7",
     ]
 
 
-def test_codex_managed_tui_disables_upstream_update_prompt(codex):
-    expected = ["-c", "check_for_update_on_startup=false"]
+def test_codex_managed_tui_keeps_startup_options_across_entry_points(codex):
+    expected = ["-c", "check_for_update_on_startup=false",
+                "-c", "features.system_proxy_fallback=false"]
     assert codex.start_flags(None, skip_perms=False) == expected
     assert codex.resume_flags("SID7", skip_perms=False) == [
         *expected, "resume", "SID7",
+    ]
+    assert codex.fork_flags("SID7", cwd="/repo", skip_perms=False) == [
+        *expected, "fork", "SID7", "--cd", "/repo",
     ]
 
 
