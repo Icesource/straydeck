@@ -2205,7 +2205,7 @@
     ts_inherit_unsupported:'Context inheritance currently supports Codex only',
     ts_inherit_update:'Update and restart Stray to enable context inheritance',
     ts_inherit_check_failed:'Could not check context inheritance support. Please try again',
-    ts_creating:'creating…', ts_pending_t:'The blank sub-card and terminal are starting; its first message begins the work.',
+    ts_creating:'creating…', ts_pending_t:'Loading the new sub-card; it will appear here shortly.',
     ts_root_here:'click — (you’re already on the main card)', ts_root_back:'click to jump back to the main card’s terminal',
     sc_no_parent:'No session to use as the parent card',
     // chat-history + AI next-message modals
@@ -4832,7 +4832,7 @@
       }
     }).catch(()=>{strip.hidden=true;});
   }
-  let PENDING_SUB=[];   // DD-025: optimistic just-spawned sub-cards awaiting the pipeline
+  let PENDING_SUB=[];   // Created children awaiting their family read-model row.
   // DD-025: the current main card's family for the terminal sidebar — the top-level
   // parent card + its sub-cards (groupSubcards already nested them as r.children).
   function termFamily(sid){
@@ -4925,17 +4925,18 @@
       const focused=focusKeys.has(r.id||s);
       return `<div class="tside-item sub${on&&!deliveryMapActive?' on':''}${focused?' focus-member':''}${deliveryOwnerOn?' delivery-owner-on':''}${subt?' two':''}" data-card-id="${esc(r.id||'')}" data-card-kind="child" aria-current="${on?'true':'false'}" role="button" tabindex="0" onclick="${click}" onkeydown="${key}" title="${tip}">`+
         statusIcon(r.band,10)+bodyHtml+(on?`<span class="ts-current">当前</span>`:'')+mergeBadge(r,true)+mrg+rename+reload+close+`</div>`; };
-    // DD-025: optimistic "creating…" rows — a freshly-spawned sub-card needs ~10-40s
-    // (worktree → -p turn → summarize → classify) before it's a real card. Show a
-    // pending tab the instant you hit 起子卡, so there's no "where did it go" gap.
+    // The Card can reach the read model before the create response. Consume its
+    // placeholder by identity, never by sibling count (concurrent creates or
+    // archives can change that count independently). Once consumed, it stays gone.
     const now=Date.now();
-    PENDING_SUB=PENDING_SUB.filter(p=>now-p.since<120000);                  // expire stale
+    PENDING_SUB=PENDING_SUB.filter(p=>now-p.since<120000&&!families.some(fam=>fam.kids.some(r=>
+      p.cardId?r.id===p.cardId:[route(r),...(r.sessions||[])].includes(p.sid))));
     const familyHtml=fam=>{
       const root=fam.root,rootSid=route(root),inCurrentFamily=familyKey(root)===currentFamilyKey;
       const rootOn=(root.id&&root.id===activeKey)||rootSid===sid,rootFocused=focusKeys.has(root.id||rootSid);
       const rootBand=(BANDS.find(b=>b.key===root.band)||{}).label||root.band||'闲置';
       const rootLive=root.reason||root.subtitle||root.next_step||'';
-      const myPending=PENDING_SUB.filter(p=>p.parent===rootSid&&fam.kids.length<=p.baseKids);
+      const myPending=PENDING_SUB.filter(p=>p.parent===familyKey(root)||p.parent===rootSid);
       const nSub=fam.kids.length+myPending.length;
       const rootActions=worksetRemove(rootSid,root.name)+(inCurrentFamily?((root.id?`<span class="ts-rename" title="${esc(LANG==='en'?'Rename this card':'重命名这张卡')}" onclick="event.stopPropagation();renameCardDialog(event,'${esc(root.id)}','${esc((root.name||'').replace(/'/g,'’'))}','',true)">✎</span>`:'')+
         `<span class="ts-reload" title="重启 Agent 并继续主卡；Codex 升级后用它切换到新 CLI" onclick="event.stopPropagation();refreshCardSession(event,'${esc(rootSid)}','${esc((root.name||'').replace(/'/g,''))}')">↻</span>`):'');
@@ -4943,7 +4944,7 @@
       const rootKey=`if(event.target!==this)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal(event,'${esc(rootSid)}')}`;
       let h=`<section class="family-nav-group${inCurrentFamily?' current':''}" data-family-id="${esc(familyKey(root))}"><div class="tside-h family-nav-root${rootOn&&!deliveryMapActive?' on':''}${rootFocused?' focus-member':''}" data-card-id="${esc(root.id||'')}" aria-current="${rootOn?'true':'false'}" role="button" tabindex="0" title="${esc(root.name||'')} · ${esc(rootBand)}" onclick="openTerminal(event,'${esc(rootSid)}')" onkeydown="${rootKey}">${statusIcon(root.band,11)}<span class="fn-copy"><span class="fn-name">${esc(root.name||rootSid.slice(0,8))}</span><span class="fn-meta">${esc(meta)}</span></span>${rootOn?'<span class="ts-current">当前</span>':''}<span class="fn-count">${nSub?nSub+' 子':'主卡'}</span>${rootActions}</div>`;
       if(nSub){h+=`<div class="family-nav-children">`;for(const c of fam.kids)h+=item(c,inCurrentFamily);
-        for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','子卡正在后台创建+总结,稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
+        for(const p of myPending)h+=`<div class="tside-item sub pending" title="${esc(t('ts_pending_t','正在加载新子卡，稍候自动出现并可点击'))}"><span class="ts-spin"></span><span class="ts-name">${esc(p.label)} · ${t('ts_creating','创建中…')}</span></div>`;h+=`</div>`;}
       if(inCurrentFamily)h+=`<div class="family-nav-actions"><button class="tside-add" onclick="spawnSubcardFromUI(event,'${esc(rootSid)}')" title="${esc(t('ts_add_t','立即创建一张空白子卡(独立 worktree，继承主卡 Agent)，在新终端输入第一条任务后开工'))}">${t('ts_add','＋ 子卡')}</button><button class="tside-add tside-inherit" onclick="chooseSubcardContext(event,'${esc(rootSid)}')" title="${esc(t('ts_inherit_t','选择主卡或子卡继承'))}">${t('ts_inherit','＋ 继承')}</button></div>`;
       if(inCurrentFamily&&root.id)h+=`<button class="family-archive-entry" data-parent-id="${esc(root.id)}" data-parent-name="${esc(root.name||'')}" onclick="StraySubcardLifecycle.history(event,this.dataset.parentId,this.dataset.parentName)">${LANG==='en'?'Archived sub-cards':'已归档子卡'} <span aria-hidden="true">›</span></button>`;
       return h+`</section>`;
@@ -5775,8 +5776,10 @@
         // using its token until SessionStart rekeys it.
         const route=j.sid||j.token;
         if(opts.parent){
-          PENDING_SUB.push({parent:opts.parent,label:j.name||j.worktree_name||'新子卡',since:Date.now(),
-                            baseKids:((termFamily(opts.parent)||{}).kids||[]).length});
+          const source=(DATA.allRows||[]).find(row=>row.id===opts.parent)||findRowForSid(opts.parent);
+          const family=termFamily((source&&source.session)||opts.parent);
+          PENDING_SUB.push({parent:(family&&family.root.id)||opts.parent,cardId:j.card_id||'',sid:route,
+                            label:j.name||j.worktree_name||'新子卡',since:Date.now()});
         }
         const current=WORKBENCH.isCurrent(openToken),active=WORKBENCH.tabs().active;
         WORKBENCH.dispatch({type:'TAB_OPEN',sid:route,activate:current});persistTermIntent('open',route);if(!current&&active)persistTermIntent('activate',active);
